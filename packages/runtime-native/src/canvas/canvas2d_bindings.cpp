@@ -462,42 +462,34 @@ js::JSValueHandle createCanvas2DJSObject(js::Engine* engine, Canvas2DContext* ct
 
             // Check if it's a canvas element (has getContext method and _context2d)
             auto context2d = engine->getProperty(imageArg, "_context2d");
+            // This host's own canvases name no `_context2d`: a createElement canvas is found by its
+            // id and an offscreen one holds `_context`. Both answer getContext with their context.
+            if (engine->isUndefined(context2d) &&
+                (!engine->isUndefined(engine->getProperty(imageArg, "_offscreenCanvasId")) ||
+                 !engine->isUndefined(engine->getProperty(imageArg, "_context")))) {
+                const auto getContext = engine->getProperty(imageArg, "getContext");
+                if (engine->isFunction(getContext)) {
+                    context2d = engine->call(getContext, imageArg, {engine->newString("2d")});
+                }
+            }
             if (!engine->isUndefined(context2d) && !engine->isNull(context2d)) {
                 // It's a canvas element, get its Canvas2DContext
                 Canvas2DContext* sourceCtx = static_cast<Canvas2DContext*>(engine->getPrivateData(context2d));
                 if (sourceCtx) {
-                    // Get source canvas dimensions
-                    int srcWidth = sourceCtx->getWidth();
-                    int srcHeight = sourceCtx->getHeight();
-
-                    // Get the pixel data from source canvas
-                    ImageData srcData = sourceCtx->getImageData(0, 0, srcWidth, srcHeight);
-
-                    if (args.size() == 3) {
-                        // drawImage(image, dx, dy)
-                        int dx = static_cast<int>(engine->toNumber(args[1]));
-                        int dy = static_cast<int>(engine->toNumber(args[2]));
-                        capturedCtx->putImageData(srcData, dx, dy);
-                    } else if (args.size() == 5) {
-                        // drawImage(image, dx, dy, dWidth, dHeight) - scaled
-                        // For now, just use putImageData without scaling
-                        // TODO: Implement scaling
-                        int dx = static_cast<int>(engine->toNumber(args[1]));
-                        int dy = static_cast<int>(engine->toNumber(args[2]));
-                        capturedCtx->putImageData(srcData, dx, dy);
-                    } else if (args.size() >= 9) {
-                        // drawImage(image, sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight)
-                        int sx = static_cast<int>(engine->toNumber(args[1]));
-                        int sy = static_cast<int>(engine->toNumber(args[2]));
-                        int sWidth = static_cast<int>(engine->toNumber(args[3]));
-                        int sHeight = static_cast<int>(engine->toNumber(args[4]));
-                        int dx = static_cast<int>(engine->toNumber(args[5]));
-                        int dy = static_cast<int>(engine->toNumber(args[6]));
-                        // dWidth and dHeight for scaling (ignored for now)
-
-                        // Get sub-region of source
-                        ImageData subData = sourceCtx->getImageData(sx, sy, sWidth, sHeight);
-                        capturedCtx->putImageData(subData, dx, dy);
+                    const auto number = [engine, &args](size_t index) {
+                        return static_cast<float>(engine->toNumber(args[index]));
+                    };
+                    const float width = static_cast<float>(sourceCtx->getWidth());
+                    const float height = static_cast<float>(sourceCtx->getHeight());
+                    if (args.size() >= 9) {
+                        capturedCtx->drawImage(*sourceCtx, number(1), number(2), number(3), number(4),
+                                               number(5), number(6), number(7), number(8));
+                    } else if (args.size() >= 5) {
+                        capturedCtx->drawImage(*sourceCtx, 0, 0, width, height,
+                                               number(1), number(2), number(3), number(4));
+                    } else if (args.size() >= 3) {
+                        capturedCtx->drawImage(*sourceCtx, 0, 0, width, height,
+                                               number(1), number(2), width, height);
                     }
                 }
             }

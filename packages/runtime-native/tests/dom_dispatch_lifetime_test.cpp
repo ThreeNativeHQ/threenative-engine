@@ -241,5 +241,28 @@ int main() {
         std::cerr << "FAILED: listener options\n";
         return 1;
     }
+    // drawImage scales to the destination size, in both forms that name one.
+    if (!runtime->evalScript(R"JS(
+        const source = document.createElement('canvas');
+        const from = source.getContext('2d');
+        from.fillStyle = '#ff0000';
+        from.fillRect(0, 0, source.width, source.height);
+        const to = document.createElement('canvas').getContext('2d');
+        const at = (x, y) => Array.from(to.getImageData(x, y, 1, 1).data).join(',');
+        to.drawImage(source, 0, 0, 8, 8);
+        const five = at(4, 4) + ';' + at(12, 12);
+        to.clearRect(0, 0, 64, 64);
+        to.drawImage(source, 0, 0, 2, 2, 0, 0, 16, 16);
+        const nine = at(12, 12) + ';' + at(20, 20);
+        const started = performance.now();
+        for (let i = 0; i < 100; i++) to.drawImage(source, 0, 0, 8, 8);
+        console.log('[draw-image] five=' + five + ' nine=' + nine + ' us=' +
+                    ((performance.now() - started) * 10).toFixed(1));
+        if (five !== '255,0,0,255;0,0,0,0') throw new Error('5-argument form ignored the size: ' + five);
+        if (nine !== '255,0,0,255;0,0,0,0') throw new Error('9-argument form ignored the size: ' + nine);
+    )JS", "draw-image-scale")) {
+        std::cerr << "FAILED: drawImage scale\n";
+        return 1;
+    }
     return 0;
 }
