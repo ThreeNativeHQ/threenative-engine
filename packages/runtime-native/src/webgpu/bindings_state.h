@@ -363,6 +363,14 @@ struct PresentationState {
     void* surfaceNativeHandle = nullptr;
     bool contextConfigured = false;
     WGPUTexture currentTexture = nullptr;
+    // The bridged canvas texture, kept while its size and format hold. `linearTextureDiscarded`
+    // says the last blit dropped its pixels, so handing it out again reads as a new texture.
+    WGPUTexture linearTexture = nullptr;
+    uint32_t linearTextureWidth = 0;
+    uint32_t linearTextureHeight = 0;
+    WGPUTextureFormat linearTextureFormat = WGPUTextureFormat_Undefined;
+    bool linearTextureDiscarded = false;
+    uint64_t linearTextureCreates = 0;  // contract observation
     WGPUTextureView currentTextureView = nullptr;
     // A renderer may create multiple views of one canvas texture in a frame (for example an
     // MSAA resolve target plus a later overlay). They all retain the acquired surface output.

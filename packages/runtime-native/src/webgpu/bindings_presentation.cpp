@@ -260,7 +260,57 @@ static WGPUTexture createLinearPresentationTexture(BindingsState* state) {
     descriptor.usage = WGPUTextureUsage_RenderAttachment |
                        WGPUTextureUsage_TextureBinding |
                        WGPUTextureUsage_CopySrc;
+    ++state->presentation.linearTextureCreates;
     return wgpuDeviceCreateTexture(state->device, &descriptor);
+}
+
+void releaseLinearPresentationTexture(BindingsState* state) {
+    if (state->presentation.linearTexture) wgpuTextureRelease(state->presentation.linearTexture);
+    state->presentation.linearTexture = nullptr;
+    state->presentation.linearTextureDiscarded = false;
+}
+
+// A full-size texture a frame was about 0.6 ms of CPU at 2400x1080 on a desktop, so one is kept.
+// The caller owns one reference, as it does for a swapchain image.
+static WGPUTexture acquireLinearPresentationTexture(BindingsState* state) {
+    PresentationState& presentation = state->presentation;
+    if (!presentation.linearTextureDiscarded ||
+        presentation.linearTextureWidth != presentation.canvasWidth ||
+        presentation.linearTextureHeight != presentation.canvasHeight ||
+        presentation.linearTextureFormat != presentation.surfaceFormat) {
+        releaseLinearPresentationTexture(state);
+    }
+    if (!presentation.linearTexture) {
+        presentation.linearTexture = createLinearPresentationTexture(state);
+        if (!presentation.linearTexture) return nullptr;
+        presentation.linearTextureWidth = presentation.canvasWidth;
+        presentation.linearTextureHeight = presentation.canvasHeight;
+        presentation.linearTextureFormat = presentation.surfaceFormat;
+    }
+    presentation.linearTextureDiscarded = false;
+    wgpuTextureAddRef(presentation.linearTexture);
+    return presentation.linearTexture;
+}
+
+// An empty pass that drops the pixels: the next read of the texture sees zeros, as a new one would.
+static void discardLinearPresentationTexture(BindingsState* state, WGPUCommandEncoder encoder) {
+    WGPUTextureView view = wgpuTextureCreateView(state->presentation.linearTexture, nullptr);
+    if (!view) return;
+    WGPURenderPassColorAttachment color = {};
+    color.view = view;
+    color.loadOp = WGPULoadOp_Clear;
+    color.storeOp = WGPUStoreOp_Discard;
+    color.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+    WGPURenderPassDescriptor descriptor = {};
+    descriptor.colorAttachmentCount = 1;
+    descriptor.colorAttachments = &color;
+    WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encoder, &descriptor);
+    if (pass) {
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+        state->presentation.linearTextureDiscarded = true;
+    }
+    wgpuTextureViewRelease(view);
 }
 
 static bool ensureSrgbPresentationPipeline(BindingsState* state) {
@@ -414,6 +464,10 @@ bool blitPresentationTexture(BindingsState* state, WGPUTextureView sourceView,
     wgpuRenderPassEncoderDraw(renderPass, 3, 1, 0, 0);
     wgpuRenderPassEncoderEnd(renderPass);
     wgpuRenderPassEncoderRelease(renderPass);
+    if (state->presentation.linearTexture &&
+        state->presentation.currentViewSourceTexture == state->presentation.linearTexture) {
+        discardLinearPresentationTexture(state, encoder);
+    }
 
     WGPUCommandBufferDescriptor commandBufferDescriptor = {};
     WGPUCommandBuffer commandBuffer =
@@ -554,7 +608,7 @@ WGPUTexture getCurrentSwapchainTexture(BindingsState* state) {
     }
 
     if (requiresPresentationBridge(state)) {
-        return createLinearPresentationTexture(state);
+        return acquireLinearPresentationTexture(state);
     }
 
     WGPUSurfaceTexture surfaceTexture = {};
@@ -603,6 +657,7 @@ void detachSurfaceForRebuild(BindingsState* state) {
         wgpuTextureRelease(state->presentation.currentTexture);
         state->presentation.currentTexture = nullptr;
     }
+    releaseLinearPresentationTexture(state);
     state->presentation.currentViewSourceTexture = nullptr;
     state->presentation.surfaceRenderEncoder = nullptr;
     state->presentation.surfaceRenderPassEnded = false;

@@ -18,6 +18,12 @@
 #include <sstream>
 #include <string>
 
+namespace mystral::webgpu {
+WGPUTexture getCurrentSwapchainTexture(BindingsState* state);
+bool blitPresentationTexture(BindingsState* state, WGPUTextureView sourceView,
+                             WGPUTextureView surfaceView);
+}  // namespace mystral::webgpu
+
 namespace {
 
 int failures = 0;
@@ -1119,6 +1125,134 @@ void runWriteBufferContract(bool direct, const char* proofBundle) {
 }
 
 #if defined(MYSTRAL_WEBGPU_WGPU) && TN_WEBGPU_UPLOAD_STAGING
+// A canvas that differs from the drawable renders into a linear texture that is blitted at present.
+// The texture is kept across frames, and a kept one must read as a new one does: all zeros.
+void runCanvasReuseContract() {
+    mystral::RuntimeConfig config;
+    config.width = 1;
+    config.height = 1;
+    config.noSdl = true;
+    const auto runtime = mystral::Runtime::create(config);
+    if (!runtime || !runtime->getWebGPUBindingsState()) {
+        expect(false, "headless runtime for the canvas reuse contract");
+        return;
+    }
+    auto* state = static_cast<mystral::webgpu::BindingsState*>(runtime->getWebGPUBindingsState());
+    auto* engine = state->engine;
+    expect(engine->evalScript(
+               "(async () => { await (await navigator.gpu.requestAdapter()).requestDevice(); "
+               "globalThis.__tnCanvasReady = true; })()", "tn-canvas-reuse.js"),
+           "canvas reuse device");
+    awaitFlag(runtime.get(), engine, "__tnCanvasReady");
+
+    auto& presentation = state->presentation;
+    // Never dereferenced: a surface that is not null takes the bridged path.
+    state->surface = reinterpret_cast<WGPUSurface>(static_cast<uintptr_t>(1));
+    presentation.canvasWidth = 2400;
+    presentation.canvasHeight = 1080;
+    presentation.surfaceWidth = 32;
+    presentation.surfaceHeight = 32;
+
+    WGPUTextureDescriptor targetDescriptor = {};
+    targetDescriptor.size = {32, 32, 1};
+    targetDescriptor.mipLevelCount = 1;
+    targetDescriptor.sampleCount = 1;
+    targetDescriptor.dimension = WGPUTextureDimension_2D;
+    targetDescriptor.format = presentation.nativeSurfaceFormat;
+    targetDescriptor.usage = WGPUTextureUsage_RenderAttachment;
+    WGPUTexture target = wgpuDeviceCreateTexture(state->device, &targetDescriptor);
+    WGPUTextureView targetView = wgpuTextureCreateView(target, nullptr);
+
+    const auto drawRed = [&](WGPUTextureView view) {
+        WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(state->device, nullptr);
+        WGPURenderPassColorAttachment color = {};
+        color.view = view;
+        color.loadOp = WGPULoadOp_Clear;
+        color.storeOp = WGPUStoreOp_Store;
+        color.clearValue = {1.0, 0.0, 0.0, 1.0};
+        color.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+        WGPURenderPassDescriptor pass = {};
+        pass.colorAttachmentCount = 1;
+        pass.colorAttachments = &color;
+        WGPURenderPassEncoder render = wgpuCommandEncoderBeginRenderPass(encoder, &pass);
+        wgpuRenderPassEncoderEnd(render);
+        wgpuRenderPassEncoderRelease(render);
+        WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, nullptr);
+        wgpuQueueSubmit(state->queue, 1, &commands);
+        wgpuCommandBufferRelease(commands);
+        wgpuCommandEncoderRelease(encoder);
+    };
+
+    const int frames = 120;
+    const uint64_t createdBefore = presentation.linearTextureCreates;
+    double cpuUs = 0;
+    for (int frame = 0; frame < frames; ++frame) {
+        const auto begin = std::chrono::steady_clock::now();
+        WGPUTexture texture = mystral::webgpu::getCurrentSwapchainTexture(state);
+        WGPUTextureView view = wgpuTextureCreateView(texture, nullptr);
+        presentation.currentViewSourceTexture = texture;
+        drawRed(view);
+        expect(mystral::webgpu::blitPresentationTexture(state, view, targetView), "canvas blit");
+        presentation.currentViewSourceTexture = nullptr;
+        wgpuTextureViewRelease(view);
+        wgpuTextureRelease(texture);  // what present does with the frame's canvas texture
+        cpuUs += std::chrono::duration<double, std::micro>(
+            std::chrono::steady_clock::now() - begin).count();
+        wgpuDevicePoll(state->device, true, nullptr);  // the GPU keeps up, as at vsync
+    }
+    const double frameUs = cpuUs / frames;
+    const uint64_t created = presentation.linearTextureCreates - createdBefore;
+    std::cout << "[canvas-reuse] created=" << created << " frames=" << frames
+              << " usPerFrame=" << frameUs << std::endl;
+    expect(created == 1, "one canvas texture for every frame: " + std::to_string(created));
+
+    // Read the kept texture before anything draws into it: a canvas texture starts at zero.
+    WGPUTexture texture = mystral::webgpu::getCurrentSwapchainTexture(state);
+    state->presentation.currentTexture = texture;
+    engine->evalScript("globalThis.__tnPixel = undefined", "tn-canvas-pixel.js");
+    WGPUBufferDescriptor bufferDescriptor = {};
+    bufferDescriptor.size = 256;
+    bufferDescriptor.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
+    WGPUBuffer read = wgpuDeviceCreateBuffer(state->device, &bufferDescriptor);
+    WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(state->device, nullptr);
+    WGPUImageCopyTexture_Compat source = {};
+    source.texture = texture;
+    source.aspect = WGPUTextureAspect_All;
+    WGPUImageCopyBuffer_Compat destination = {};
+    destination.buffer = read;
+    destination.layout.bytesPerRow = 256;
+    destination.layout.rowsPerImage = 1;
+    const WGPUExtent3D one = {1, 1, 1};
+    wgpuCommandEncoderCopyTextureToBuffer(encoder, &source, &destination, &one);
+    WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, nullptr);
+    wgpuQueueSubmit(state->queue, 1, &commands);
+    wgpuCommandBufferRelease(commands);
+    wgpuCommandEncoderRelease(encoder);
+    bool mapped = false;
+    WGPUBufferMapCallbackInfo callback = {};
+    callback.mode = WGPUCallbackMode_AllowSpontaneous;
+    callback.callback = [](WGPUMapAsyncStatus, WGPUStringView, void* done, void*) {
+        *static_cast<bool*>(done) = true;
+    };
+    callback.userdata1 = &mapped;
+    wgpuBufferMapAsync(read, WGPUMapMode_Read, 0, 256, callback);
+    for (int pump = 0; pump < 200 && !mapped; ++pump) wgpuDevicePoll(state->device, true, nullptr);
+    const auto* pixel = static_cast<const uint8_t*>(wgpuBufferGetConstMappedRange(read, 0, 4));
+    expect(mapped && pixel && pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0 && pixel[3] == 0,
+           "a kept canvas texture starts at zero, not with the last frame");
+
+    // A frame that was never presented keeps its pixels, so its texture is not handed out again.
+    state->presentation.currentTexture = nullptr;
+    WGPUTexture next = mystral::webgpu::getCurrentSwapchainTexture(state);
+    expect(next != texture, "an unpresented canvas texture is replaced");
+    wgpuTextureRelease(next);
+    wgpuTextureRelease(texture);
+    wgpuBufferRelease(read);
+    wgpuTextureViewRelease(targetView);
+    wgpuTextureRelease(target);
+    state->surface = nullptr;
+}
+
 // The cost of one upload frame: batches flushed, sleeps waiting for a block, and clock reads per record. The bytes are read back, so fewer flushes cannot lose a write.
 void runUploadCostContract() {
     mystral::RuntimeConfig config;
@@ -1207,6 +1341,7 @@ int main(int argc, char** argv) {
 #if defined(MYSTRAL_WEBGPU_WGPU) && TN_WEBGPU_UPLOAD_STAGING
     if (argc > 1 && std::string(argv[1]) == "upload-cost") {
         runUploadCostContract();
+        runCanvasReuseContract();
         return failures == 0 ? 0 : 1;
     }
 #endif
@@ -1214,7 +1349,10 @@ int main(int argc, char** argv) {
         argc > 1 && std::string(argv[1]) == "disabled-stream-control";
     runContract(disableStreamControl);
 #if defined(MYSTRAL_WEBGPU_WGPU) && TN_WEBGPU_UPLOAD_STAGING
-    if (!disableStreamControl) runUploadCostContract();
+    if (!disableStreamControl) {
+        runUploadCostContract();
+        runCanvasReuseContract();
+    }
 #endif
     // Compiled frame plans run after the default contract, and only then: the recorder reads the
     // diagnostic override when the device is created, so a forced-plan runtime would change what the assertions

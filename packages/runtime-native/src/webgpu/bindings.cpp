@@ -479,6 +479,9 @@ void destroyBindingsState(BindingsState*& state) {
         if (state->presentation.currentTexture && state->surface) {
             wgpuTextureRelease(state->presentation.currentTexture);
         }
+        if (state->presentation.linearTexture) {
+            wgpuTextureRelease(state->presentation.linearTexture);
+        }
         if (state->presentation.srgbPresentationPipeline) {
             wgpuRenderPipelineRelease(state->presentation.srgbPresentationPipeline);
         }
