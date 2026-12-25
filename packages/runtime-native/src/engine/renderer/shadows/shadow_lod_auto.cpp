@@ -6,8 +6,6 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -67,6 +65,39 @@ struct TriKeyHash {
         h ^= uint64_t(t.c) * 0x94d049bb133111ebull + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
         return static_cast<std::size_t>(h);
     }
+};
+
+/**
+ * Keys in the order they were first added, found through one flat table. Every vertex and triangle of a caster
+ * asks once per grid on the load's own thread, where a node per key of std::unordered_map was most of the cost.
+ */
+template <class Key, class Hash>
+class FirstSeen {
+public:
+    /** The key's place in that order, and whether this call added it. */
+    std::pair<uint32_t, bool> add(const Key& key) {
+        if (keys_.size() * 2 >= slots_.size()) grow();
+        uint32_t& slot = find(key);
+        if (slot != 0) return {slot - 1, false};
+        keys_.push_back(key);
+        slot = uint32_t(keys_.size());
+        return {slot - 1, true};
+    }
+
+private:
+    uint32_t& find(const Key& key) {
+        const std::size_t mask = slots_.size() - 1;
+        const uint64_t hash = Hash{}(key);
+        std::size_t at = std::size_t(hash ^ (hash >> 29)) & mask;
+        while (slots_[at] != 0 && !(keys_[slots_[at] - 1] == key)) at = (at + 1) & mask;
+        return slots_[at];
+    }
+    void grow() {
+        slots_.assign(std::max<std::size_t>(1024, slots_.size() * 4), 0);
+        for (std::size_t i = 0; i < keys_.size(); ++i) find(keys_[i]) = uint32_t(i + 1);
+    }
+    std::vector<Key> keys_;
+    std::vector<uint32_t> slots_;  // 0 is free, else the key's place + 1
 };
 
 TriKey canonicalTri(uint32_t a, uint32_t b, uint32_t c) {
@@ -180,7 +211,7 @@ ShadowLodChain buildAutoShadowLodChain(const BufferGeometry& geometry,
     std::array<Clustering, kGridFractions.size()> grids;
     JobPool::shared().forEach(uint32_t(grids.size()), [&](uint32_t g) {
         const double invH = 1.0 / (kGridFractions[g] * diag);
-        std::unordered_map<CellKey, uint32_t, CellKeyHash> cells;
+        FirstSeen<CellKey, CellKeyHash> cells;
         std::vector<Cluster> clusters;
         std::vector<uint32_t> clusterOf(posCount, 0);
         for (uint32_t v = 0; v < posCount; ++v) {
@@ -190,9 +221,9 @@ ShadowLodChain buildAutoShadowLodChain(const BufferGeometry& geometry,
                               static_cast<int32_t>(std::floor((double(p[1]) - minY) * invH)),
                               static_cast<int32_t>(std::floor((double(p[2]) - minZ) * invH)),
                               dominantBone.empty() ? uint16_t(0) : dominantBone[v]};
-            const auto [cell, added] = cells.try_emplace(key, uint32_t(clusters.size()));
+            const auto [cell, added] = cells.add(key);
             if (added) clusters.emplace_back();
-            Cluster& cluster = clusters[clusterOf[v] = cell->second];
+            Cluster& cluster = clusters[clusterOf[v] = cell];
             cluster.x += p[0];
             cluster.y += p[1];
             cluster.z += p[2];
@@ -228,13 +259,13 @@ ShadowLodChain buildAutoShadowLodChain(const BufferGeometry& geometry,
         }
         grids[g].maxErr = std::sqrt(maxErrSq);
         std::vector<uint32_t>& newIndices = grids[g].indices;
-        std::unordered_set<TriKey, TriKeyHash> seenTris;
+        FirstSeen<TriKey, TriKeyHash> seenTris;
         for (std::size_t i = 0; i < srcIndices.size(); i += 3) {
             const uint32_t r0 = rep[srcIndices[i]];
             const uint32_t r1 = rep[srcIndices[i + 1]];
             const uint32_t r2 = rep[srcIndices[i + 2]];
             if (r0 == r1 || r1 == r2 || r2 == r0) continue;
-            if (seenTris.insert(canonicalTri(r0, r1, r2)).second) {
+            if (seenTris.add(canonicalTri(r0, r1, r2)).second) {
                 newIndices.push_back(r0);
                 newIndices.push_back(r1);
                 newIndices.push_back(r2);
