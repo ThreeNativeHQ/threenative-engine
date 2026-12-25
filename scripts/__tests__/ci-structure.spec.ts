@@ -3771,6 +3771,8 @@ describe("CI pipeline structure", () => {
     // and every one died on a missing Chromium, because the install step ran for `full` only.
     const ci = await readFile(path.join(repo, ".github/workflows/ci.yml"), "utf8");
     const job = requiredJob(ci, "test-unit");
+    expect(job).toContain('pnpm exec vitest run --shard "$TN_SUITE_UNIT_SHARD"');
+    expect(job).toContain('if [ "$TN_SUITE_UNIT_SHARD" = "1/1" ]');
     const prepare =
       "if: needs.scope.outputs.selection == 'full' || needs.scope.outputs.selection == 'review'";
     expect(job).toContain(`uses: ./.github/actions/playwright-chromium\n        ${prepare}`);
