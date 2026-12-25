@@ -50,7 +50,7 @@ const emptied = new WeakSet<object>();
 /** Uploads so far. Each one makes the engine clear the ranges it sent. */
 let uploads = 0;
 
-/** Called where the engine uploads: before a draw, and when a storage read runs the queued kernels. */
+/** Called where the engine uploads: before a draw, and in a read that runs the queued kernels. */
 export function noteUpload(): void {
   uploads += 1;
 }

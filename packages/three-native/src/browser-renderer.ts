@@ -33,6 +33,7 @@ import { defineSphereReflectionCapture } from "./sphere-reflection-capture.js";
 import { readStorageBytes } from "./storage.js";
 import type { INodeFrame } from "./temp-node.js";
 import { defineToneMappingLibrary } from "./tone-mapping.js";
+import { noteUpload } from "./update-ranges.js";
 
 /** The product host's exports beside the catalog ABI (all numbers: pointers, sizes, status). */
 type HostCall =
@@ -1396,6 +1397,7 @@ export function defineWebRenderer(
     if (attachment !== undefined) {
       const name = string(attachment);
       try {
+        noteUpload(); // the read runs the queued kernels, and writes no handle that would flush
         const id = module._tnw_web_read_mrt(name, x, y, width, height);
         if (id === 0) check(1);
         return await take(id, size);
