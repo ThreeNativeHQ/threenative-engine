@@ -394,7 +394,8 @@ pub struct Simulation {
     vehicles: BTreeMap<u32, VehicleEntry>,
     collision_events: CollisionEventCollector,
     events: VecDeque<[u32; EVENT_WIDTH]>,
-    query_dirty: bool,
+    /// Colliders added, moved or reshaped since the query tree last held them.
+    query_stale: Vec<ColliderHandle>,
 }
 
 impl Simulation {
@@ -423,7 +424,7 @@ impl Simulation {
             vehicles: BTreeMap::new(),
             collision_events: CollisionEventCollector::default(),
             events: VecDeque::new(),
-            query_dirty: true,
+            query_stale: Vec::new(),
         })
     }
 
@@ -480,7 +481,7 @@ impl Simulation {
         // Rapier wakes the bodies touching a collider whose shape changed; the test holds it to that.
         collider.set_shape(shape.clone());
         entry.shape = shape;
-        self.query_dirty = true;
+        self.query_stale.push(entry.collider);
         true
     }
 
@@ -610,7 +611,7 @@ impl Simulation {
                 shape,
             },
         );
-        self.query_dirty = true;
+        self.query_stale.push(collider);
         true
     }
 
@@ -862,7 +863,7 @@ impl Simulation {
         body.set_angvel(Vector::zeros(), true);
         self.bodies
             .propagate_modified_body_positions_to_colliders(&mut self.colliders);
-        self.query_dirty = true;
+        self.query_stale.push(entry.collider);
         true
     }
 
@@ -882,7 +883,6 @@ impl Simulation {
         self.vehicles.retain(|_, vehicle| vehicle.body_id != id);
         self.joints
             .retain(|_, handle| self.impulse_joints.contains(*handle));
-        self.query_dirty = true;
         true
     }
 
@@ -1011,7 +1011,7 @@ impl Simulation {
         body.set_next_kinematic_translation(vector![x, y, z]);
         self.bodies
             .propagate_modified_body_positions_to_colliders(&mut self.colliders);
-        self.query_dirty = true;
+        self.query_stale.push(entry.collider);
         true
     }
 
@@ -1419,7 +1419,7 @@ impl Simulation {
                 self.events.push_back([smaller, larger, u32::from(started), 1]);
             }
         }
-        self.query_dirty = false;
+        self.query_stale.clear();
         true
     }
 
@@ -1491,21 +1491,20 @@ impl Simulation {
             .map(|entry| (id, entry))
     }
 
-    /// Puts each collider in the query tree where it is now. `set_aabb` leaves the new pairs to the
-    /// broad phase of the next step: an update here found them first, and its events, which the
-    /// narrow phase needs to make a contact, were dropped.
+    /// Puts each stale collider in the query tree where it is now; a removed one is skipped. Only
+    /// these: a streamed world adds one collider a step to thousands. `set_aabb` leaves the new pairs
+    /// to the broad phase of the next step: an update here found them first, and its events, which
+    /// the narrow phase needs to make a contact, were dropped.
     fn refresh_query_pipeline(&mut self) {
-        if !self.query_dirty {
-            return;
-        }
-        for entry in self.entries.values() {
-            let collider = &self.colliders[entry.collider];
+        for handle in self.query_stale.drain(..) {
+            let Some(collider) = self.colliders.get(handle) else {
+                continue;
+            };
             if collider.is_enabled() {
                 let aabb = collider.compute_broad_phase_aabb(&self.integration, &self.bodies);
-                self.broad_phase.set_aabb(&self.integration, entry.collider, aabb);
+                self.broad_phase.set_aabb(&self.integration, handle, aabb);
             }
         }
-        self.query_dirty = false;
     }
 
     fn write_character_states(&self, output: &mut [f32]) -> Option<usize> {
