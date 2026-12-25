@@ -4,7 +4,7 @@
 
 **Result**
 
-1. **19 rows have a fix**, most of them reviewed. None is merged.
+1. **20 rows have a fix**, most of them reviewed. None is merged.
 2. **81 items are open:** 13 quick wins, 15 larger bets and 53 small or rare ones.
 3. **11 are closed or parked.** The survey also rejected 36 leads.
 
@@ -28,8 +28,8 @@ Impact and effort are judgments from the evidence in this file, not measurements
 
 | Order | ID | What | Gain | Risk | State | Branch, commit |
 | ---: | --- | --- | --- | --- | --- | --- |
-| 1 | S1 (X057) | Frozen roots stay in memory after their scene or block is gone | 500 blocks, 58 MB kept in a probe. **Needed before K1** | low | ready for integration | `fix/static-root-release`, `57b5b3d345` |
-| 2 | K1 | Shooter kit: the fixed town is marked static | 1.63 ms a frame less, 26%, in 3 pairs | low | ready for integration, after S1 | `perf/shooter-static-town`, `e68e7268d1` |
+| 1 | S1 (X057) | Frozen roots stay in memory after their scene or block is gone | 500 blocks, 58 MB kept in a probe. **Needed before K1** | low | ready for integration | `fix/static-root-release`, `57b5b3d345`, test `4f1bf91cd9` |
+| 2 | K1 | Shooter kit: the fixed town is marked static | 1.63 ms a frame less, 26%, in 3 pairs | low | ready for integration, after S1 | `perf/shooter-static-town`, `e68e7268d1`, merge `62a719f6bc` |
 | 3 | X093, X095 | Textures of disposed node materials stay in the renderer. Temporal AA history never shrinks | 876 to 232 MB after 200 materials with 4 MB each | low | ready for integration | `fix/renderer-age-sweeps`, `7b3a66b6bc` |
 | 4 | L1 | Asset memo hashes by word, not by byte | collectathon repeat visit 1,369 to 1,083 ms, open-world 1,580 to 1,474 ms | low | reviewed | `perf/memo-one-hash`, `b19c497b27` |
 | 5 | X097 | Merged sources of a town are read twice a frame | 0.53 ms a frame less, 11%, in 5 pairs | low | ready for integration | `perf/merged-source-checks`, `b1a3d30b64` |
@@ -39,14 +39,15 @@ Impact and effort are judgments from the evidence in this file, not measurements
 | 9 | X100 | RTS batches that stand still are uploaded each frame | About 0.3 ms a frame less, in 2 pairs | low | reviewed | `perf/rts-still-batches`, `9b7db405de`, on X098 |
 | 10 | X098 | RTS fog of war is blurred and uploaded each tick | 2.56 to 2.39 ms a frame, 7% | low | ready for integration | `perf/rts-fog-once`, `72dd34028d` |
 | 11 | D1 | dispose() of instanced or batched meshes and lights fires no event on native | Correctness bug | low | ready for integration | `fix/static-root-release`, `a11cf9fd74` |
-| 12 | K (X039, X052) | Lost clip repair, track copies, rig bounds | Bug fix. Rig bounds 17.8 to 0.5 ms per model load in a probe | low | ready for integration | `fix/keyframe-track-copies`, `d54be65037`, `76b6f0feda` |
+| 12 | K (X039, X052) | Lost clip repair, track copies, rig bounds | Bug fix. Rig bounds 17.8 to 0.5 ms per model load in a probe | low | ready for integration | `fix/keyframe-track-copies`, `d54be65037`, `76b6f0feda`, test `3b27d5c746` |
 | 13 | X089 | The mesh pool keeps the geometry of released models | Leak, source only | very low | ready for integration | `fix/static-root-release`, `527c387c97` |
 | 14 | X001 | Camera cull walks the camera subtree a second time | About 1.4% of an Omaha web camera turn | very low | reviewed, no game timing | `perf/camera-cull-one-walk`, `144e4f0f86` |
 | 15 | O3 | posedBounds uses the C++ envelope build | First call 16 to 2.4 ms. No kit calls it | low | reviewed, web gate open | `audit/cpp-bridge-opportunities`, `5ce51f1311` |
 | 16 | A1 (X006) | A silent voice costs a bridge read each frame | 8.1 to 0.95 µs for 48 voices | low | reviewed, web timing open | `perf/idle-voices`, `114102b585` |
 | 17 | T1 | Profiler stopped on a page with a blocked worker | Tool fix | low | tests passing | `fix/profile-blocked-worker`, `c9e896e332` |
-| 18 | X009 | Sky decode and noise volume on the main thread at load | First call in Node: 2K sky 120 to 48 ms, noise 126 to 93 ms. No kit uses them | very low | reviewed | `perf/load-loops`, `02a1ea49bf` |
+| 18 | X009 | Sky decode and noise volume on the main thread at load | First call in Node: 2K sky 120 to 48 ms, noise 126 to 93 ms. No kit uses them | very low | reviewed | `perf/load-loops`, `e3c18daac4` (`02a1ea49bf` plus a test) |
 | 19 | X078 | The pipeline record hashed each shader with BigInt | In Node: 40 KB of source 1.4 to 0.26 ms. No phone timing | very low | reviewed | `perf/pipeline-record-hash`, `8215472e79` |
+| 20 | X101 | The web engine finds each JavaScript object by a text key | In Node: a repeated read 0.47 to 0.74 µs down to 0.25 to 0.42 µs. The lookup was about 205 ms (7%) of a shooter load profile. No browser timing with the fix yet | low | tests passing, review by Astra runs | `perf/wrapper-by-number`, `3fcbffb529` |
 
 ## B. Open: quick wins
 
@@ -185,13 +186,32 @@ Take one only when the same file is open for another reason.
 - **Memory:** no heap sample of a running game. Only that can confirm that no leak is left.
 - **GPU time:** no GPU timing. X032 and X088 depend on it.
 - **Play profiles:** only shooter, collectathon, rts and open-world. MetaHuman and the other kits have none.
-- **Shooter load profile:** the bench timed out, because the page runs in a worker.
 
 **Correctness notes from the survey, source reading only, not run:** listener options stored as `capture` in the legacy host (`runtime.cpp`), canvas `drawImage` ignores scale there (`canvas2d_bindings.cpp`), instance positions ignored in the texture detail scan (`assets.ts`), a transposed Metal ray tracing transform (`metal_rt.mm`), and recorded image copies that drop `premultipliedAlpha`.
 
 ## Proof for each fix
 
 Copied from the map of the manager. A box is ticked only after its check ran and passed. Nothing is integrated yet.
+
+### Red-green proof of every branch
+
+2026-12-25, against base `c8a7d69bd6`: each source file with a behavior change was put back alone, and a committed test failed. With the fix, the tests passed.
+
+- [x] All 17 TypeScript, script and physics Wasm changes. Logs: `proofs/red-green/summary.txt` and `per-file.txt` in the task home.
+- [x] Three tests were too weak and are fixed: K tested the built package instead of the source, X009 did not notice a lost noise fix, and S1 had no test for the open-world kit.
+- [x] X093, X095 and X097 (C++): red on a base Wasm build and green with the fix, on the laptop, before this pass.
+- Not covered by a failing test of their own: the call sites of D1 in `browser-entry.ts`, `browser-backend.ts` and `core-three.mjs`. They pass on one shared function, which has a test.
+
+### X101: engine objects found by number
+
+- **Branch:** `perf/wrapper-by-number`, `3fcbffb529`. No PR.
+- **Cause:** each object that the engine hands out got a text key such as `5:2:7:9`, and the map hashed that text. This also happened when the JavaScript object already existed, for example for each `children` read in a walk.
+- **Fix:** the map keys on one exact number made of slot, generation and context. The text is built only when something reads it. A handle too large for an exact number keeps its text key.
+- [x] Red on base: 103 text reads for 101 object reads, 1 with the fix (the one in the test).
+- [x] 740 package tests pass, typecheck clean.
+- [x] Benchmark of the bundled bridge code: `proofs/x101/wrapbench.ts`, 3 pairs.
+- [ ] Independent review.
+- [ ] Shooter load profile in a browser with the fix. The laptop GPU is booked until about 03:20.
 
 ### O3: posed bounds
 
@@ -423,7 +443,7 @@ A counter from `Area3D` removed the walk between contacts, with tests. The walk 
 - **Play profiles, 2026-12-24**, same laptop, 60 fps. CPU work for each frame: shooter 6.21 ms, open-world 4.99, collectathon 4.36, rts 2.59.
 - **Largest items in play:** the shooter matrix walk 18.8% and the merge guard 7.0% (now K1), the open-world physics Wasm 34% (now X099), the rts fog of war in kit JS 7.1% (now X098), `playtest()` 0.9 to 2.9% (X077).
 - [x] Wasm pair built from the audit source on the laptop.
-- [ ] Load profiles: 3 of 4 done, shooter open.
+- [x] Load profiles: 4 of 4 done. Shooter: about 3.0 s of main thread work, with and without the static town. The largest single item is the lookup of X101.
 - [x] Play profiles of 4 kits.
 - [x] Ranked list by self time.
 
@@ -502,6 +522,7 @@ Line numbers refer to `c8a7d69bd6`. Paths that start with `core/` or `runtime-na
 ### X078: The pipeline record hashes each shader byte by byte with BigInt
 
 - **Host:** phones, desktop engine threejs; owned engine unverified. **Evidence type:** isolated Node 24 probe of the function.
+- **Fixed:** `8215472e79` keeps the old 64-bit FNV-1a value with exact double products and one encode. The proposal and the uncertainty below are from before the fix.
 - **Evidence:** hashText multiplies a BigInt for each byte of the shader, and utf8Bytes encodes the text a second time (pipeline-census.ts:1395-1413). It runs for each shader module while the record is on, which is the default (renderer.ts:2030-2034). Probe: 0.45 ms for 10 KB, 0.81 ms for 40 KB, 2.05 ms for 100 KB on the desktop CPU; two 32-bit lanes take 0.02, 0.09 and 0.20 ms (proofs/x078-census-hash/result.txt).
 - **Path:** core/src/profiling/pipeline-census.ts:1052-1064,1395-1413
 - **Proposal:** Use two Math.imul lanes and take the byte count from the same encoded array.
