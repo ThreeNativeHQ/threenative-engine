@@ -435,6 +435,47 @@ describe("browser texture sources", () => {
     vi.unstubAllGlobals();
   });
 
+  it("reads a decoded ImageBitmap back once: its pixels cannot change before needsUpdate", () => {
+    const { bound, writes } = recording();
+    let reads = 0;
+    vi.stubGlobal(
+      "OffscreenCanvas",
+      class {
+        getContext() {
+          return {
+            drawImage: () => undefined,
+            getImageData: () => {
+              reads += 1;
+              return { data: new Uint8ClampedArray([reads, 6, 7, 8]), width: 1, height: 1 };
+            },
+          };
+        }
+      },
+    );
+    class Bitmap {
+      width = 1;
+      height = 1;
+    }
+    vi.stubGlobal("ImageBitmap", Bitmap);
+    const sent = () => writes.filter(([, name]) => name === "image.data").length;
+    const texture = new (bound.Texture as Ctor)(new Bitmap());
+    texture.needsUpdate = true;
+    expect(reads).toBe(1);
+    expect(sent()).toBe(0);
+    expect(writes.at(-1)?.slice(1)).toEqual(["needsUpdate", true]);
+    // Another bitmap is another picture, read once too.
+    texture.image = new Bitmap();
+    texture.needsUpdate = true;
+    texture.needsUpdate = true;
+    expect(reads).toBe(2);
+    expect(sent()).toBe(1);
+    // An `<img>` can load another file, so it is read again as before.
+    const image = new (bound.Texture as Ctor)({ width: 1, height: 1 });
+    image.needsUpdate = true;
+    expect(reads).toBe(4);
+    vi.unstubAllGlobals();
+  });
+
   it("gives an adopted image three's mipmap chain, so a minified dial or label does not shimmer (Midway's cockpit)", () => {
     const { bound, writes } = recording();
     const Texture = bound.Texture as Ctor;

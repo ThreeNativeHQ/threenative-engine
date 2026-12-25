@@ -91,6 +91,14 @@ export function defineTextureSources(
   );
   if (BaseCanvas === undefined) throw new TypeError("TN_BROWSER_UNBOUND: CanvasTexture");
   const sources = new WeakMap<object, unknown>();
+  // The ImageBitmap whose pixels a texture's engine copy already holds. A bitmap never changes, so one read is
+  // enough: the read back is the costly part of a texture load, and every loader sets `needsUpdate` after the build.
+  const bitmaps = new WeakMap<object, unknown>();
+  const holds = (texture: object, image: unknown): void => {
+    if (typeof ImageBitmap !== "undefined" && image instanceof ImageBitmap)
+      bitmaps.set(texture, image);
+    else bitmaps.delete(texture);
+  };
   const prototype = BaseData.prototype as object;
   for (const Native of [BaseTexture, BaseData, BaseCanvas, BaseVolume, BaseLayers]) {
     if (Native === undefined) continue;
@@ -133,7 +141,7 @@ export function defineTextureSources(
         configurable: true,
         set(this: object, value: unknown) {
           const image = value ? sources.get(this) : undefined;
-          if (image !== undefined) {
+          if (image !== undefined && bitmaps.get(this) !== image) {
             const data = pixelsOf(image).data;
             const pixels =
               runtime.typedArrays === true &&
@@ -142,6 +150,7 @@ export function defineTextureSources(
                 ? (data as EngineValue)
                 : Array.from(data);
             runtime.set(engineRef(this) as IEngineRef, "image.data", pixels);
+            holds(this, image);
           }
           needsUpdate.call(this, value);
         },
@@ -160,6 +169,7 @@ export function defineTextureSources(
     Object.setPrototypeOf(texture, target);
     Object.assign(texture, IMAGE_DEFAULTS);
     sources.set(texture, image);
+    holds(texture, image);
     return texture;
   };
 
