@@ -123,7 +123,7 @@ Owner, 2026-12-25: "i need all holes found on the reports fixed". Each row ends 
 | 26 | X043 | The same, found in review: a FIFO or device blocked the shutdown | FIXED | 0d72054a9b, c6426d6238 | the shutdown hangs, `ETIMEDOUT` | refused with `TN_FILE_NOT_REGULAR` |
 | 26 | X043 | Phones: asset reads block the game thread | 204 streamed reads of 4 MiB, no error, one more thread. Time off the game thread UNVERIFIED |  |  |  |
 | 27 | X066 | One streamed texture step drops every bind group and render bundle | FIXED | 51024a737a | each finer texture level dropped all bind groups and bundles | no drop |
-| 28 | X086 | iOS: the table from JavaScript objects to native data never shrinks | CLOSED, not fixed: iOS JSC (the existing wrapper JSClass can hold the private data, needs a Mac) and the QuickJS rollback engine. The stale-pointer risk REMAINS and needs an owner with a Mac | none, see "iOS rows X085 and X086" | unmeasured | unchanged |
+| 28 | X086 | iOS: the table from JavaScript objects to native data never shrinks | FIXED (PRD-1032) for host objects on QuickJS and JSC: the native pointer lives in the object and dies with it. On JSC, arrays, functions and game objects keep the table, and no engine code stores private data on them. Tested with the real JSC engine file on Linux, not on an iOS device | see "iOS rows X085 and X086" | 1,000 dropped wrappers left 1,000 table entries, and a new object got the pointer of a collected one | 0 of 200,000 new objects get a stale pointer |
 | 29 | X090 | Phones: each added or removed object makes the shadow node read the whole scene again | FIXED the re-listen part; the caster table walk and the per-receiver box pass stay | 824ae7f053 | 2,000 objects: 0.79 ms of listener work per spawn frame (10,000: 5.8 ms) | 0.23 ms (10,000: 1.0 ms) |
 | 30 | X011 | Terrain tile meshes are built vertex by vertex in JavaScript although a tested C++ tile system exists | FIXED | 7b59d1740b | 129x129 tile 5.0 ms; 65x65 0.94 ms | 1.37 ms; 0.40 ms |
 | 31 | P1b | RTS kit: needsUpdate reads update ranges back from Wasm as JSON | FIXED | 21c23cb8ca, 118490898c and "kept upload ranges end with every upload and copy" | the read back is 2.8% of rts busy time on #1018 alone, 1.75% after wave 1 | no read back between a clear and the next upload. No browser time with the fix yet |
@@ -161,7 +161,7 @@ Owner, 2026-12-25: "i need all holes found on the reports fixed". Each row ends 
 | 57 | X074 | Loading a world cell composes all its placements in one step outside the time budget | FIXED | 12179510be | 10,000 placements reload 1.36 ms | 0.001 ms |
 | 58 | X076 | Web property reads and writes look up names as text although numbered calls exist | FIXED | 552b139ebc | 185 to 193 ns a read of a long name | 165 to 173 ns, short names the same |
 | 59 | X080 | Each character measures its own walking speed from the same clip | FIXED | 0d9dd3e4b9 | standalone 65-bone player 9.06 ms | 1.4-2.6 ms |
-| 60 | X085 | iOS: each property that the host sets costs a descriptor object and a call into JavaScript | CLOSED, not fixed: iOS JSC only. No Mac here to build or time it, so there is no number, and a blind change to property definition risks the iOS build and prototype-setter safety | none, see "iOS rows X085 and X086" | unmeasured | unchanged |
+| 60 | X085 | iOS: each property that the host sets costs a descriptor object and a call into JavaScript | FIXED (PRD-1032): a new plain property of a host object is set directly. All other cases keep the descriptor. Timed with the JSC engine on Linux, not on an iOS device | see "iOS rows X085 and X086" | 208 ms for 100,000 property sets, 58 ms for 100,000 index sets | 69 ms and 11.6 ms |
 | 61 | X013 | Bone palettes are composed one rig at a time on the main thread | CLOSED: the job pool cannot pay. One 65-bone palette takes 0.99 to 1.03 us, so the 13 people of open-world cost 13 us a frame, and a held pose composes none (PRD-878) | none | 1.0 us a rig | unchanged |
 | 62 | X034 | Phones: render pipelines and layouts are never released | FIXED (blend state copies stay, about 24 bytes a target) | 4d31825459 | 33 pipelines held after 32 were dropped | 1 pipeline, 0 bind group layouts |
 | 62 | X034 | The same, found in review: a live pipeline layout at exit | FIXED | d8593ff2f2 | 1 layout left at exit | 0 |
@@ -208,11 +208,12 @@ Owner, 2026-12-25: "i need all holes found on the reports fixed". Each row ends 
 
 ### iOS rows X085 and X086
 
-These steps come from the source. A Mac or an iOS device has not run them.
+PRD-1032 built this. The real engine file runs on Linux against `javascriptcoregtk-4.1`. A Mac or an iOS device has not run it.
 
 - **X086, stale pointer and table growth** (`packages/runtime-native/src/js/jsc_engine.mm`). `newObject()` already makes objects of `ordinaryObjectClass_`, and private data of such an object dies with it. `setPrivateData` and `getPrivateData` use `JSObjectSetPrivate` and `JSObjectGetPrivate` when `JSValueIsObjectOfClass` is true, and keep the table for all other objects. The receiver lookup in `nativeCallback` calls `getPrivateData`.
 - **X085, cost of a property.** For an object of that class, when `JSObjectHasProperty` is false, no setter can run, so `JSObjectSetProperty` is safe. All other cases keep the descriptor. The four descriptor strings are made once.
-- **Still to do on a device:** make a wrapper, drop it, collect, and make objects until one has the same address. Its private data must be empty.
+- **Proof:** `threenative-js-engine-contract-test` runs each check on QuickJS and JSC. It is red without the fix: the first new object (QuickJS) and object 30,626 (JSC) got the pointer of a collected object.
+- **Still to do on a device:** the same test on iOS. It needs a Mac.
 
 ## Audit after both waves
 
@@ -220,9 +221,9 @@ PRD-1032 owns these rows.
 
 | ID | Hole | State |
 | --- | --- | --- |
-| X086 | QuickJS (Android rollback) and JSC (iOS): a new object can inherit the native pointer of a collected one | in work, lane map-host |
-| X085 | JSC: a plain property costs a descriptor object and a JavaScript call | in work, lane map-host |
-| X-N32 | The screen recorder keeps full frames without a limit | in work, lane map-host |
+| X086 | QuickJS (Android rollback) and JSC (iOS): a new object can inherit the native pointer of a collected one | FIXED, tested on Linux. No device run |
+| X085 | JSC: a plain property costs a descriptor object and a JavaScript call | FIXED, 3.0 times faster on Linux. No device run |
+| X-N32 | The screen recorder keeps full frames without a limit | FIXED. The queue stops at 30 frames and reports the dropped ones. A dropped frame leaves a gap in time, so the video keeps its speed. No run with a slow encoder |
 | X-N10 | Shadow proxy parts read `geometry.groups` once for each part. A probe gave 4.33 ms for 128 parts against 0.031 ms with one read | in work, lane map-core |
 | X099 rest | A new or teleported character can get stuck on its first movement | in work, lane map-core |
 | L1 rest | A memo field with the name `__proto__` is lost | in work, lane map-core |

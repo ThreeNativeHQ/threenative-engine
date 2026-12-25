@@ -12,15 +12,16 @@
 
 ### Phase 1: holes in the code
 
-- [ ] **X086.** A new JavaScript object can inherit the native pointer of a collected one at the same address, in the JSC engine (iOS) and in the QuickJS engine (Android rollback). The pointer dies with its object in both. proof: a red and green test for QuickJS, and one for the JSC C API that builds against `javascriptcoregtk-4.1` on Linux.
-- [ ] **X085.** The JSC engine sets a plain property without a descriptor object and without a JavaScript call where no setter can run. proof: the same Linux JSC test, with the time of 100,000 property sets before and after.
-- [ ] **X-N32, X-N10, X099 rest, L1 rest, X009 rest.** The recorder queue has a limit. Shadow proxy parts read `geometry.groups` once. A new or teleported character does not get stuck on its first movement. A memo field named `__proto__` survives a round trip. A truncated HDR scanline is refused. proof: one red and green test for each.
+- [x] **X086.** A new JavaScript object can inherit the native pointer of a collected one at the same address, in the JSC engine (iOS) and in the QuickJS engine (Android rollback). The pointer dies with its object in both. proof: a red and green test for QuickJS, and one for the JSC C API that builds against `javascriptcoregtk-4.1` on Linux. Result: both red before and green after, 0 of 200,000 new objects get a stale pointer (`026f6e446e`, `a14b52a7ca`).
+- [x] **X085.** The JSC engine sets a plain property without a descriptor object and without a JavaScript call where no setter can run. proof: the same Linux JSC test, with the time of 100,000 property sets before and after. Result: 208 ms to 69 ms, median of 5 pairs on a loaded host (`890258c6ae`).
+- [ ] **X-N32, X-N10, X099 rest, L1 rest, X009 rest, X008 rest.** The recorder queue has a limit. Shadow proxy parts read `geometry.groups` once. A new or teleported character does not get stuck on its first movement. A memo field named `__proto__` survives a round trip. A truncated HDR scanline is refused. Text decodes in blocks. proof: one red and green test for each.
 
 ### Phase 2: holes in the proof
 
 - [ ] **Phones.** The counters of X027, X029, X041, X043, X044, X081 and X083 are read on the Android emulator, before and after. proof: the logcat lines, in this box.
 - [ ] **Games.** The kit scenarios of shooter, rts, open-world and squad-commander pass on the web, and shooter, rts and open-world run in the native player. proof: `packages/playtest` runs.
 - [ ] **Numbers.** Load time of the shooter (X101, X102, X103), web time of A1 and O3, memory of a long open-world walk (heap samples), and play profiles of the kits that have none. A new hot spot becomes a new row with an end state. proof: the table in the map.
+- [ ] **Stress lab** (owner, 2026-12-25: "make sure we run some stresslabs on these new fixes with the new engine, and it doesnt blow up, you profile it to make sure no bugs"). The lab runs on the desktop player and on the web with the engine of `63caac827c`, `2a9f14d2ab` and this branch: no engine error, equal pictures, no memory growth in 10 minutes, and a CPU profile without a new hot spot. proof: the table in the map.
 
 ### Phase 3: the map tells the truth
 
