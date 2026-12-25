@@ -956,6 +956,41 @@ describe("generated template ordinary-frame runtime cost", () => {
     expect(() => occupancyBlocked(index, 0, 0, index.pad + 0.01)).toThrow(RangeError);
   });
 
+  it("freezes the shooter's town, and leaves everything that moves outside the frozen part", async () => {
+    const { isStatic } = await import("@threenative/core");
+    const { buildTown } = await import("../templates/shooter/src/render/town.js");
+    const { createTownMaterials } = await import(
+      "../templates/shooter/src/render/townMaterials.js"
+    );
+    const town = buildTown(createTownMaterials());
+    const frozen: Object3D[] = [];
+    const live: Object3D[] = [];
+    const split = (node: Object3D, inside: boolean): void => {
+      const here = inside || isStatic(node);
+      (here ? frozen : live).push(node);
+      for (const child of node.children) split(child, here);
+    };
+    split(town.group, false);
+    // Thousands of authored meshes: composed and checked on each frame, they were a quarter of the
+    // kit's CPU work.
+    expect(frozen.length).toBeGreaterThan(5_000);
+    expect(live.length).toBeLessThan(400);
+    const pose = (node: Object3D): number[] => [
+      ...node.position,
+      ...node.quaternion,
+      ...node.scale,
+    ];
+    const poses = new Map(frozen.map((node) => [node, pose(node)]));
+    const boats = live.map(pose);
+    const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 1_300);
+    town.updateSwell();
+    clock.mockRestore();
+    expect(live.map(pose), "the boats still ride the swell").not.toEqual(boats);
+    expect([...poses].filter(([node, was]) => pose(node).join() !== was.join())).toEqual([]);
+    // The plates of the shooting range hang from the town and swing.
+    expect(isStatic(town.group)).toBe(false);
+  });
+
   it("keeps the shooter's aim on the camera under yaw, pitch and shake", async () => {
     const { FpsPlayer } = await import("../templates/shooter/src/entities/FpsPlayer.js");
     const physics = await physicsFixture();
