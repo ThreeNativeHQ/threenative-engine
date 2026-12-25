@@ -2069,24 +2069,31 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
         const auto slot = batchSlot(identity);
         while (batchStores_.size() <= slot) batchStores_.push_back(std::make_shared<BufferStore>(Scalar::F32, 0));
         BufferStore& store = *batchStores_[slot];
-        if (store.count() != run.size() * 16)
-            store.resize(run.size() * 16);
+        // A run whose members, order and colours hold sends nothing to the GPU, as the opaque groups do.
+        bool matricesChanged = store.count() != run.size() * 16;
+        if (matricesChanged) store.resize(run.size() * 16);
         if (batchColors_.size() <= slot) batchColors_.resize(slot + 1);
         auto& colorStore = batchColors_[slot];
         if (uniform && !colorStore) colorStore = std::make_shared<BufferStore>(Scalar::F32, 0);
-        if (uniform && colorStore->count() != run.size() * 3) colorStore->resize(run.size() * 3);
+        bool colorsChanged = uniform && colorStore->count() != run.size() * 3;
+        if (colorsChanged) colorStore->resize(run.size() * 3);
+        const auto put = [](float& at, float value, bool& changed) {
+            if (at == value) return;
+            at = value;
+            changed = true;
+        };
         auto* matrices = reinterpret_cast<float*>(store.data());
         auto* colors = uniform ? reinterpret_cast<float*>(colorStore->data()) : nullptr;
         std::size_t matrixOffset = 0, colorOffset = 0;
         for (std::size_t k : run) {
             // The run's own order is the blend order: the farthest first, so the pixels composite as before.
             for (double e : items[k].matrixWorld)
-                matrices[matrixOffset++] = static_cast<float>(e);
+                put(matrices[matrixOffset++], static_cast<float>(e), matricesChanged);
             if (colors)
-                for (float c : items[k].material->color) colors[colorOffset++] = c;
+                for (float c : items[k].material->color) put(colors[colorOffset++], c, colorsChanged);
             absorbed_[k] = true;
         }
-        store.needsUpdate();
+        if (matricesChanged) store.needsUpdate();
         // Every member is absorbed; move the first (the farthest) directly into the output, as the opaque groups do.
         double runMaxScale = 0.0;
         for (std::size_t k : run) {
@@ -2117,7 +2124,7 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
         d.cache = &batchCaches_[slot];
         d.key = (uint64_t{2} << 62) | (identity & ((uint64_t{1} << 62) - 1));
         if (uniform) {
-            colorStore->needsUpdate();
+            if (colorsChanged) colorStore->needsUpdate();
             d.instanceColors = colorStore.get();
             while (batchParams_.size() <= slot) batchParams_.push_back(std::make_unique<shader::StandardMaterial>());
             auto& params = *batchParams_[slot];
