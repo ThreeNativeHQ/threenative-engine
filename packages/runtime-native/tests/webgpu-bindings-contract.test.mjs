@@ -844,6 +844,22 @@ test("GPU video fallback rejects missing binding state before callback registrat
   );
 });
 
+test("the GPU readback recorder queue stops at 30 frames and reports the drops (X-N32)", () => {
+  const fallback = read("src/video/gpu_readback_recorder.cpp");
+  const drain = functionBody(fallback, "void processPendingBuffers()");
+  assert.match(fallback, /static constexpr size_t kMaxQueuedFrames = 30;/u);
+  // The limit is read before the frame copy, and a full queue takes the dropped-frame branch.
+  const limit = drain.search(/frameQueue_\.size\(\) >= kMaxQueuedFrames/u);
+  const copy = drain.indexOf("frame.pixels.resize");
+  const push = drain.indexOf("frameQueue_.push");
+  assert.ok(limit >= 0 && limit < copy && copy < push, "the queue limit is checked before the copy");
+  assert.match(drain, /queueFull\s*\?\s*nullptr[\s\S]*if \(!mappedData\) \{[\s\S]*?droppedFrames_\+\+;/u);
+  assert.match(
+    functionBody(fallback, "VideoRecorderStats getStats() const override"),
+    /stats\.droppedFrames = droppedFrames_\.load\(\);/u,
+  );
+});
+
 test("the missing-state video guard is wired to a native executable", () => {
   assert.match(
     read("CMakeLists.txt"),
