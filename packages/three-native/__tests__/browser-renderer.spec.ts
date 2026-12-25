@@ -1646,6 +1646,37 @@ describe("the Wasm engine's cover repaint under the frame gate", () => {
     expect(drawn).toBe(2);
     expect(renderer.info.engine.frameGateSkips).toBe(1);
   });
+
+  // Core's GpuScatter asks for this method by name before it culls. Without it the culling of every
+  // declined frame waits in the queue for the next draw.
+  it("answers frameGated as render() decides, and asking counts no skip", async () => {
+    let onGpu = 0;
+    const { Renderer, canvas, scene, camera } = host(
+      (field) => (field === 11 ? (onGpu >= 1 ? 1 : 0) : 0),
+      () => {
+        onGpu += 1;
+        return 0;
+      },
+    );
+    const renderer = new Renderer({ canvas }) as {
+      frameGated(): boolean;
+      info: { engine: { frameGateSkips: number } };
+      init(): Promise<unknown>;
+      render(scene: unknown, camera: unknown): void;
+    };
+    await renderer.init();
+    expect(renderer.frameGated()).toBe(false);
+    renderer.render(scene, camera);
+    // The same task: a second draw belongs to the frame that got through.
+    expect(renderer.frameGated()).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(renderer.frameGated()).toBe(true);
+    expect(renderer.info.engine.frameGateSkips).toBe(0);
+    renderer.render(scene, camera);
+    expect(renderer.info.engine.frameGateSkips).toBe(1);
+    onGpu = 0;
+    expect(renderer.frameGated()).toBe(false);
+  });
 });
 
 describe("the Wasm engine's environment preparation deadline", () => {
