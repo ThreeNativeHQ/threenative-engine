@@ -1423,12 +1423,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 for (const auto& target : g->morphNormals) g->morphPackedAt_.emplace_back(target.get(), target->version());
                 ++morphPacks_;
             }
-            // Draws of one geometry read one copy, and a draw whose influences are all zero reads any: zero times it.
-            if (std::ranges::any_of(*drawn->morphInfluences, [](double influence) { return influence != 0; })) {
-                const auto [base, fresh] = morphBases.try_emplace(g, double(morphData.size() / 4));
-                if (fresh) morphData.insert(morphData.end(), g->morphPacked_.begin(), g->morphPacked_.end());
-                d.morphBase = base->second;
-            }
+            // Draws of one geometry read one copy. A face at rest needs it too: the shader reads before it weighs.
+            const auto [base, fresh] = morphBases.try_emplace(g, double(morphData.size() / 4));
+            if (fresh) morphData.insert(morphData.end(), g->morphPacked_.begin(), g->morphPacked_.end());
+            d.morphBase = base->second;
             d.morphInfluenceBase = double(morphInfluences.size());
             double sum = 0;
             for (const double influence : *drawn->morphInfluences) {
