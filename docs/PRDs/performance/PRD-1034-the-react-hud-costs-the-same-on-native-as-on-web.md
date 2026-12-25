@@ -1,6 +1,6 @@
 # PRD-1034: The React HUD costs the same on native as on web
 
-**Status:** PARTIAL. The code of phase 1 is written. Nothing is measured yet.
+**Status:** PARTIAL. Phase 1 is written and its unit tests pass. Native against web is not measured yet.
 **Owner goal (2026-12-25):** "react UI on native must have same performance as on web. no lag at all, including when drawing huds and etc."
 **Test ground:** Omaha Beach (owner, 2026-12-25), a HUD whose markers follow the camera in each frame.
 **Follows:** #1018 (menus answer at once) and #1030 (the page is drawn on the graphics card, 16 to 18 pictures a second became 48 to 51).
@@ -21,7 +21,7 @@ A marker of 64 x 64 pixels pays for the full 1920 x 1080 picture three times. Th
 ### Phase 1: pay only for what changed
 
 - [x] The merge scans the picture and writes only the tiles (64 x 64) that changed, into buffers that go round. Proof: `cargo test --lib` in `native/ui-overlay`, 37 passed in 5 of 6 runs (`the_mailbox_learns_how_long_the_games_frames_take` is a wall-clock test that also fails 1 run in 6 on the baseline, at load 110), with `recycled_buffers_catch_up_with_the_pictures_they_missed` and `two_far_parts_of_a_hud_are_two_small_rectangles`.
-- [ ] The renderer uploads only those tiles. Tests are written (`render_database_test`, `gpu_resources_test`), and they are not run yet. The files pass a syntax check only.
+- [x] The renderer uploads only those tiles. Proof: `gpu_resources_test borrowed_texture_writes` (two far parts arrive and nothing around them does) and `render_database_test overlay_over_frame` (4 + 28 bytes for the parts, 64 for a frame with an unknown base) exit 0 on Debian, Iris Xe, 2026-12-25, with 7 neighbor cases.
 - [x] A state of the game wakes the web thread at once, not at its next 8 ms timer. Proof: `a_command_wakes_the_web_thread_once_until_it_is_served` passes, and it fails when `send` only queues.
 
 ### Phase 2: measure native against web
