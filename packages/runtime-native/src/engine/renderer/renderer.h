@@ -1530,6 +1530,7 @@ private:
     // Moves whenever the per-draw bind groups (mapGroups_) are released, so a DrawCache's group
     // handles built under an older epoch are never reused.
     uint64_t groupEpoch_ = 0;
+    uint64_t viewEpoch_ = 0;  // moves when a map's view does: a draw looks its group up again, and no group is dropped
     bool writesOutput_ = true;
     bool skipShadows_ = false;
     WGPUTexture lut_ = nullptr;
@@ -1623,6 +1624,7 @@ private:
         std::vector<uint8_t> uploadRowPadding;
         std::unordered_set<uint64_t> pendingUploads;  // resumable uploads, by texture id
         uint64_t generation = 0;  // moves when a record's view is replaced or released
+        std::vector<WGPUTextureView> supersededViews;  // coarser views of live textures, held so no address comes back
         uint64_t uploadBytes = 0;
         uint64_t frameUploadBytes = 0;
         std::chrono::steady_clock::duration frameUploadTime{};
@@ -1797,9 +1799,9 @@ private:
     uint64_t renderId_ = 0;
     std::array<std::atomic<double>, kCpuStageCount> cpuStageMs_{};
     bool cpuMetered_ = true;
+    uint64_t stateCommands_ = 0;
     /** Adds the ms since `started` to a stage; the encode half adds its own from the render thread. */
     void addCpuStage(CpuStage stage, double started);
-    uint64_t stateCommands_ = 0;
     struct CpuStageMeter {
         std::atomic<double>& total;
         double started;

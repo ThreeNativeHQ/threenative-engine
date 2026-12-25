@@ -3426,7 +3426,7 @@ void lateShadowTextureKeepsGroups() {
     RenderDatabase database;
     database.shadowMapEnabled = true;
     for (int frame = 0; frame < 3; ++frame) database.render(renderer, scene, camera, {0, 0, 0, 1});
-    const uint64_t before = renderer.currentGroupEpoch();
+    const uint64_t before = renderer.currentGroupEpoch(), views = renderer.texturesSeenGeneration();
     uint32_t shadowDraws = 0;  // a still caster is drawn once, then its map is kept
     tree->setVisible(true);
     bool refused = false;
@@ -3441,7 +3441,8 @@ void lateShadowTextureKeepsGroups() {
         refused = true;
     }
     CHECK(!refused);
-    CHECK(renderer.currentGroupEpoch() != before);              // the caster's texture did drop the groups
+    CHECK(renderer.texturesSeenGeneration() != views);          // the caster's texture did arrive late
+    CHECK(renderer.currentGroupEpoch() == before);              // and its first view dropped no group
     CHECK(refused || shadowDraws > 0);                          // and the caster is in the shadow pass
     CHECK(read(renderer, events).size() == 64 * 64 * 4);
 }

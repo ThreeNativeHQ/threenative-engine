@@ -5425,6 +5425,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         mix(reinterpret_cast<uintptr_t>(viewportColorView_));
         mix(reinterpret_cast<uintptr_t>(viewportDepthView_));
         mix(groupEpoch_);
+        mix(viewEpoch_);
         return h;
     };
 

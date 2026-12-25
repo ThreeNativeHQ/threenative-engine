@@ -747,6 +747,17 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
         record.view = next;
         record.viewBase = view.baseMipLevel + key.mipBase;
     };
+    // A finer mip moves the view within its texture, so the old view may live on: its address does not come back, and
+    // every group and bundle that names it stays right for what it binds. Only this texture's draws take a new group.
+    const auto moveView = [&](uint32_t base) {
+        const WGPUTextureView old = std::exchange(record.view, nullptr);
+        if (old) textures_->supersededViews.push_back(old);
+        createView(base);
+        ++viewEpoch_;
+        fastQuad_.valid = false;
+        texturesSeen_ = ++textures_->generation;
+        if (textures_->supersededViews.size() >= 256) texturesChanged();  // bounds the groups they keep, too
+    };
     const bool deferUpload = allowDeferred && textures_->limitUpload;
     // Only a texture already on screen spreads its upload over frames; it keeps its last view meanwhile.
     // One with no view yet takes its coarsest level (compressed) or its whole base (RGBA) at once, so no
@@ -801,10 +812,7 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
             uint32_t base = record.replacementUploadBase.value_or(record.viewBase);
             if (!deferUpload && rewroteMip && !record.replacementUploadBase && record.view) {
                 account([&] { uploadCompressedLevels(record.texture, texture, ~0u, key.mipBase); });
-                if (resident != record.viewBase) {
-                    texturesChanged();
-                    createView(resident);
-                }
+                if (resident != record.viewBase) moveView(resident);
             } else if (resident < base) {
                 while (base > resident) {
                     const uint32_t level = base - 1;
@@ -827,8 +835,7 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
                         if (record.replacementUploadBase) {
                             record.replacementUploadBase = level;
                         } else {
-                            texturesChanged();
-                            createView(level);
+                            moveView(level);
                         }
                     }
                 }
@@ -888,8 +895,7 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
             if (!record.uploadPending) {
                 if (key.levels > 1)
                     account([&] { generateMipmaps(record.texture, key.format, key.levels, 1); });
-                texturesChanged();
-                createView(0);
+                moveView(0);  // its first view: no group names it yet
                 record.uploadRow = 0;
                 record.version = texture.version();
             }
@@ -1064,6 +1070,9 @@ void Renderer::dropMapGroups() {
 
 void Renderer::texturesChanged() {
     dropMapGroups();
+    // No group names them now, and a view keeps the memory of a texture that is released.
+    for (WGPUTextureView view : textures_->supersededViews) wgpuTextureViewRelease(view);
+    textures_->supersededViews.clear();
     texturesSeen_ = ++textures_->generation;
 }
 
@@ -1097,6 +1106,7 @@ WGPUSampler Renderer::samplerFor(const WGPUSamplerDescriptor& descriptor) {
 Renderer::MaterialTextureStore::~MaterialTextureStore() {
     for (auto& placeholder : placeholders) placeholder.release();
     for (auto& [id, record] : records) record.release();
+    for (WGPUTextureView view : supersededViews) wgpuTextureViewRelease(view);
     for (auto& [key, sampler] : samplers)
         if (sampler) wgpuSamplerRelease(sampler);
 }
