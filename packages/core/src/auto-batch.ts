@@ -791,22 +791,29 @@ export class AutoBatch {
       else list.push(mesh);
     }
     const before = this.#draws;
+    const kindOf = new Map<Mesh, Mesh[]>();
+    const merges: Mesh[][] = [];
     for (const byMaterial of kinds.values()) {
-      const members = new Set<Mesh>();
+      const members: Mesh[] = [];
       for (const list of byMaterial.values())
-        if (list.length > 1) for (const mesh of list) members.add(mesh);
-      if (members.size > 0) this.#mergeKind(members);
+        if (list.length > 1) for (const mesh of list) kindOf.set(mesh, members);
+      merges.push(members);
     }
+    if (kindOf.size > 0) {
+      // One update and one walk for every kind: the parts join in scene order, where they stand now.
+      this.#scene.updateMatrixWorld(true);
+      this.#scene.traverse((object) => kindOf.get(object as Mesh)?.push(object as Mesh));
+    }
+    for (const members of merges) if (members.length > 0) this.#mergeKind(members);
     if (this.#draws === before && this.#refused === 0) return;
     noteFrameEvent("autoBatch.merge", performance.now() - started, meshes.length);
     this.#report(`${AUTO_BATCH_MARKER}:${JSON.stringify({ event: "merged", ...this.census })}`);
   }
 
-  #mergeKind(members: Set<Mesh>): void {
-    const first = members.values().next().value as Mesh;
+  #mergeKind(members: readonly Mesh[]): void {
+    const first = members[0] as Mesh;
     const groups: Array<{ merged: Mesh; sources: readonly Mesh[] }> = [];
     try {
-      // The snapshot that found them has just brought their world matrices up to date.
       mergeMeshesByMaterial(this.#scene, members, {
         label: "autobatch",
         maxGroupVertices: MAX_GROUP_VERTICES,
