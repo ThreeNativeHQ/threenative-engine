@@ -82,3 +82,9 @@ test("fails closed on zero engine tests and on a bad job count", async () => {
   );
   assert.throws(() => sanitizerJobs("0"), /positive integer/u);
 });
+
+test("reads a native behavior test that prints more than Node's 1 MB default", async () => {
+  const { runNativeBehavior } = await import("../scripts/run-native-behavior.mjs");
+  const script = 'console.log("x".repeat(2 * 1024 * 1024)); console.log("proof: loud");';
+  assert.deepEqual(runNativeBehavior(process.execPath, ["loud"], ["-e", script]).proofs, ["loud"]);
+});
