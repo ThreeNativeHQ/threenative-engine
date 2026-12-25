@@ -244,13 +244,14 @@ struct ClassBinding {
     // The constructor reads a typed array argument as Value::bytes, so it is not widened to doubles.
     bool ctorTakesBytes = false;
     // The setters that read a typed array value as Value::bytes in the same way.
-    std::set<std::string> settersTakeBytes;
-    std::map<std::string, Method> methods;
-    std::map<std::string, Getter> getters;  // keyed by full path: "x", "position.x", "matrixWorld.elements"
-    std::map<std::string, Setter> setters;
+    std::set<std::string, std::less<>> settersTakeBytes;
+    // std::less<>: a name from the caller is compared as it is, no string is built to look it up.
+    std::map<std::string, Method, std::less<>> methods;
+    std::map<std::string, Getter, std::less<>> getters;  // keyed by full path: "x", "position.x", "matrixWorld.elements"
+    std::map<std::string, Setter, std::less<>> setters;
     // Member objects (`position`, `matrixWorld`): read as properties, answered with the one alias Ref
     // of that member (memberAlias), so they need the Store a plain getter does not get.
-    std::map<std::string, Method> members;
+    std::map<std::string, Method, std::less<>> members;
     // The members that name a field of the object itself (`position`, `material.color`): the same
     // object for the owner's whole life, so a caller may keep the Ref it got the first time. A member
     // that can be reassigned (`mesh.material`, `geometry.attributes.position`) is never listed.
