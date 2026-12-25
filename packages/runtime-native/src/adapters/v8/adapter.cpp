@@ -46,6 +46,7 @@ struct Adapter::Wrapper {
     std::set<std::string> callbacks;  // JS callbacks set on the object, by name
     bool held = false;                // strong: another engine object references this one
     bool undecided = false;           // queued in Adapter::undecided_ for the next safe point
+    size_t at = 0;                    // its place in Adapter::order_
 };
 
 
@@ -479,6 +480,96 @@ v8::Local<v8::Function> engineConstructor(v8::Isolate* isolate, v8::Local<v8::Va
     return newTarget.As<v8::Function>();
 }
 
+/** The store of the attribute a call is made on, or null after it throws. */
+const std::shared_ptr<engine::BufferStore>* attributeStore(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    Adapter& a = *static_cast<Adapter*>(info.Data().As<v8::External>()->Value());
+    tn_handle_t h{};
+    tn::binding::Object* object = a.unwrap(info.This(), h) ? tn::abi::objectOf(h) : nullptr;
+    if (object == nullptr || !isAttributeClass(object->cls)) {
+        v8::Isolate* isolate = info.GetIsolate();
+        isolate->ThrowException(v8::Exception::TypeError(str(isolate, "TN_NATIVE_UNSUPPORTED array: not an attribute")));
+        return nullptr;
+    }
+    return &static_cast<engine::BufferAttribute*>(object->ptr.get())->store;
+}
+template <bool kExpose>
+void attributeArray(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    const auto* held = attributeStore(info);
+    if (held == nullptr) return;
+    const auto& store = *held;
+    if (kExpose) store->expose();
+    v8::Isolate* isolate = info.GetIsolate();
+    v8::Local<v8::Context> ctx = isolate->GetCurrentContext();
+    v8::Local<v8::Private> viewKey = v8::Private::ForApi(isolate, str(isolate, "tn:array-view"));
+    v8::Local<v8::Private> storeKey = v8::Private::ForApi(isolate, str(isolate, "tn:array-store"));
+    v8::Local<v8::Value> cached, cachedStore;
+    if (info.This()->GetPrivate(ctx, viewKey).ToLocal(&cached) && cached->IsTypedArray() &&
+        info.This()->GetPrivate(ctx, storeKey).ToLocal(&cachedStore) && cachedStore->IsExternal() &&
+        cachedStore.As<v8::External>()->Value() == store.get()) {
+        info.GetReturnValue().Set(cached);
+        return;
+    }
+    v8::Local<v8::Value> view = arrayView(isolate, store);
+    info.This()->SetPrivate(ctx, viewKey, view).Check();
+    info.This()->SetPrivate(ctx, storeKey, v8::External::New(isolate, store.get())).Check();
+    info.GetReturnValue().Set(view);
+}
+// BufferStore::itemWrites in place: a script that writes an item through the view records it there with no call.
+void attributeItemWrites(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    const auto* store = attributeStore(info);
+    if (store == nullptr) return;
+    (*store)->acquireLease();
+    auto backing = v8::ArrayBuffer::NewBackingStore((*store)->itemWrites(), engine::BufferStore::kItemWriteWords * sizeof(uint32_t),
+                                                    releaseArrayView, new ArrayViewHold{*store});
+    info.GetReturnValue().Set(v8::Uint32Array::New(v8::ArrayBuffer::New(info.GetIsolate(), std::move(backing)), 0,
+                                                   engine::BufferStore::kItemWriteWords));
+}
+
+// The typed array an attribute was made from (`source`) against the engine's storage, with `synced` as both were at
+// the last call: what the game changed goes to the engine, what the engine changed comes back, and the game wins a tie.
+template <typename T>
+void syncSource(engine::BufferStore& store, std::byte* sourceBytes, std::byte* syncedBytes) {
+    constexpr size_t kBlock = 1024 / sizeof(T);
+    T* const source = reinterpret_cast<T*>(sourceBytes);
+    T* const synced = reinterpret_cast<T*>(syncedBytes);
+    T* const view = reinterpret_cast<T*>(store.writableBytesNoDirty());
+    const size_t count = store.byteLength() / sizeof(T);
+    for (size_t at = 0; at < count; at += kBlock) {
+        const size_t n = std::min(kBlock, count - at);
+        if (std::memcmp(source + at, synced + at, n * sizeof(T)) == 0 && std::memcmp(view + at, synced + at, n * sizeof(T)) == 0) continue;
+        T* const s = source + at;
+        T* const was = synced + at;
+        T* const v = view + at;
+        T wrote = 0;
+        for (size_t i = 0; i < n; ++i) {
+            const T next = s[i] != was[i] ? s[i] : v[i];
+            wrote |= next ^ v[i];
+            s[i] = was[i] = v[i] = next;
+        }
+        if (wrote != 0) store.markWritten(at * sizeof(T), n * sizeof(T));
+    }
+}
+void attributeSyncSource(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    const auto* held = attributeStore(info);
+    if (held == nullptr) return;
+    engine::BufferStore& store = **held;
+    std::byte* bytes[2]{};
+    for (int i = 0; i < 2; ++i) {
+        v8::Local<v8::TypedArray> array = info[i]->IsTypedArray() ? info[i].As<v8::TypedArray>() : v8::Local<v8::TypedArray>();
+        if (array.IsEmpty() || array->ByteLength() != store.byteLength() || array->Length() != store.count()) {
+            info.GetIsolate()->ThrowException(v8::Exception::TypeError(
+                str(info.GetIsolate(), "TN_NATIVE_ATTRIBUTE_SOURCE: the arrays do not fit the attribute")));
+            return;
+        }
+        bytes[i] = static_cast<std::byte*>(array->Buffer()->Data()) + array->ByteOffset();
+    }
+    switch (engine::scalarSize(store.scalar())) {
+        case 1: return syncSource<uint8_t>(store, bytes[0], bytes[1]);
+        case 2: return syncSource<uint16_t>(store, bytes[0], bytes[1]);
+        case 4: return syncSource<uint32_t>(store, bytes[0], bytes[1]);
+        default: return syncSource<uint64_t>(store, bytes[0], bytes[1]);
+    }
+}
 }  // namespace
 
 Adapter::Adapter(v8::Isolate* isolate, tn_context_t* context) : tsl_(std::make_unique<Tsl>(isolate)), isolate_(isolate), context_(context) {
@@ -498,7 +589,7 @@ Adapter::~Adapter() {
     }
     // The isolate may outlive this adapter: wrappers left alive stop pointing at it, and the engine
     // stops calling into it.
-    for (auto& [k, w] : wrappers_) {
+    for (Wrapper* w : order_) {
         for (const std::string& name : w->callbacks) {
             tn_diagnostic_t diagnostic{nullptr, 0};
             tn_set_callback(w->handle, name.c_str(), nullptr, nullptr, nullptr, &diagnostic);
@@ -520,6 +611,10 @@ void Adapter::forget(uint64_t k) {
     }
     tn_object_release(it->second->handle, &diagnostic);
     tn_diagnostic_release(&diagnostic);
+    Wrapper* last = order_.back();
+    last->at = it->second->at;
+    order_[last->at] = last;
+    order_.pop_back();
     delete it->second;
     wrappers_.erase(it);
 }
@@ -540,7 +635,6 @@ v8::Local<v8::Value> Adapter::wrap(tn_handle_t handle) {
     }
     auto* w = new Wrapper{this, handle, {}};
     track(w, object);
-    wrappers_[k] = w;
     decideAtNextSafePoint(w);
     return scope.Escape(object);
 }
@@ -569,6 +663,9 @@ bool Adapter::unwrapForCall(v8::Local<v8::Value> value, tn_handle_t& out) {
 void Adapter::track(Wrapper* w, v8::Local<v8::Object> object) {
     object->SetAlignedPointerInInternalField(0, w);
     w->object.Reset(isolate_, object);
+    w->at = order_.size();
+    order_.push_back(w);
+    wrappers_[key(w->handle)] = w;
     weak(w);
 }
 
@@ -601,6 +698,19 @@ void Adapter::decideAtNextSafePoint(Wrapper* w) {
     undecided_.push_back(key(w->handle));
 }
 
+Adapter::OwnershipNote::OwnershipNote(Adapter& adapter, const v8::FunctionCallbackInfo<v8::Value>& info)
+    : adapter_(adapter), info_(info), before_(tn::abi::ownershipEpoch()) {}
+Adapter::OwnershipNote::~OwnershipNote() {
+    if (tn::abi::ownershipEpoch() == before_) return;
+    const auto note = [this](v8::Local<v8::Value> value) {
+        tn_handle_t h{};
+        if (adapter_.unwrap(value, h))
+            adapter_.decideAtNextSafePoint(static_cast<Wrapper*>(value.As<v8::Object>()->GetAlignedPointerFromInternalField(0)));
+    };
+    note(info_.This());
+    for (int i = 0; i < info_.Length(); ++i) note(info_[i]);
+}
+
 void Adapter::visit(Wrapper* w) {
     ++collectVisits_;
     w->undecided = false;
@@ -611,8 +721,12 @@ void Adapter::visit(Wrapper* w) {
 // Which wrappers the engine still holds only changes when it starts or stops holding an object, and the ABI
 // counts those moments (ownershipEpoch). With the epoch unmoved, only a wrapper made or held by a call since
 // the last safe point needs a decision, so a steady frame decides for none of them. Something the epoch cannot
-// see, an engine-side drop with no call and no hierarchy change, is caught by the full pass every
-// kFullEvery safe points, so a wrapper is never kept longer than that by a missed change.
+// see, an engine-side drop with no call and no hierarchy change, is caught by the full round every
+// kFullEvery safe points.
+// A round is spread over at most kRoundPoints safe points: with 10,000 wrappers, a game that added one object a
+// frame paid 1.1 ms in each of them for the whole round. A late decision only releases an object some frames later,
+// and the objects of the call that moved the epoch (`parent.remove(child)`) do not wait for it: see OwnershipNote.
+// The other direction cannot be late: promote() holds what the engine took before any collection.
 void Adapter::collect() {
     constexpr unsigned kFullEvery = 512;
     drainArrayViews();
@@ -621,12 +735,18 @@ void Adapter::collect() {
     if (epoch != ownershipSeen_ || ++safePointsSinceFull_ >= kFullEvery) {
         ownershipSeen_ = epoch;
         safePointsSinceFull_ = 0;
-        for (auto& [k, w] : wrappers_) visit(w);
-    } else {
-        for (const uint64_t k : undecided_)
-            if (const auto it = wrappers_.find(k); it != wrappers_.end()) visit(it->second);
+        roundLeft_ = order_.size();
     }
+    for (const uint64_t k : undecided_)
+        if (const auto it = wrappers_.find(k); it != wrappers_.end()) visit(it->second);
     undecided_.clear();
+    constexpr size_t kRoundPoints = 16, kLeastVisits = 512;
+    size_t visits = std::min({roundLeft_, order_.size(), std::max(kLeastVisits, order_.size() / kRoundPoints + 1)});
+    roundLeft_ -= visits;
+    for (; visits > 0; --visits) {
+        if (roundNext_ == 0 || roundNext_ > order_.size()) roundNext_ = order_.size();
+        visit(order_[--roundNext_]);
+    }
 }
 
 void Adapter::enableGcTelemetry() {
@@ -657,7 +777,7 @@ void Adapter::promote(v8::Isolate*, v8::GCType, v8::GCCallbackFlags, void* data)
     // Only up: a wrapper the engine took since the last safe point survives this collection. Down
     // waits for collect(), which also ends holdIfCallback's hold.
     auto* a = static_cast<Adapter*>(data);
-    for (auto& [k, w] : a->wrappers_) {
+    for (Wrapper* w : a->order_) {
         if (!w->held && tn::abi::engineReferences(w->handle) > 0) a->strong(w);
     }
 }
@@ -915,7 +1035,6 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                 v8::Local<v8::Object> object = info.This();
                 auto* w = new Wrapper{&a, h, {}};
                 a.track(w, object);
-                a.wrappers_[key(h)] = w;
                 if (parameters) setValues(a, isolate, *cls, object, info[0].As<v8::Object>());
             },
             self);
@@ -946,6 +1065,7 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                if (!d->intersections && fastArguments(*d->adapter, info, fast)) {
                                    tn_value_t result{};
                                    tn_diagnostic_t diagnostic{nullptr, 0};
+                                   const OwnershipNote note(*d->adapter, info);
                                    if (tn::abi::invokeMethod(h, d->method, d->name, fast, static_cast<uint32_t>(info.Length()), &result,
                                                              &diagnostic) != TN_OK) {
                                        throwStatus(isolate, diagnostic);
@@ -974,6 +1094,7 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                tn_value_t result{};
                                tn_diagnostic_t diagnostic{nullptr, 0};
                                const bool flat = intersections && d->adapter->math() != nullptr;
+                               const OwnershipNote note(*d->adapter, info);
                                if (tn::abi::invokeMethod(h, flat ? d->flatMethod : d->method, flat ? d->flatName : d->name, args.data(),
                                                          static_cast<uint32_t>(args.size()), &result, &diagnostic) != TN_OK) {
                                    throwStatus(isolate, diagnostic);
@@ -1507,32 +1628,15 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
         if (!cls->second.Get(isolate_)->GetFunction(context).ToLocalChecked()->Get(context, str(isolate_, "prototype")).ToLocal(&prototype) ||
             !prototype->IsObject())
             continue;
-        prototype.As<v8::Object>()->SetAccessorProperty(str(isolate_, "array"),
-            v8::Function::New(context, [](const v8::FunctionCallbackInfo<v8::Value>& info) {
-                v8::Isolate* isolate = info.GetIsolate();
-                Adapter& a = *static_cast<Adapter*>(info.Data().As<v8::External>()->Value());
-                tn_handle_t h{};
-                tn::binding::Object* object = a.unwrap(info.This(), h) ? tn::abi::objectOf(h) : nullptr;
-                if (object == nullptr || !isAttributeClass(object->cls)) {
-                    isolate->ThrowException(v8::Exception::TypeError(str(isolate, "TN_NATIVE_UNSUPPORTED array: not an attribute")));
-                    return;
-                }
-                const auto& store = static_cast<engine::BufferAttribute*>(object->ptr.get())->store;
-                v8::Local<v8::Context> ctx = isolate->GetCurrentContext();
-                v8::Local<v8::Private> viewKey = v8::Private::ForApi(isolate, str(isolate, "tn:array-view"));
-                v8::Local<v8::Private> storeKey = v8::Private::ForApi(isolate, str(isolate, "tn:array-store"));
-                v8::Local<v8::Value> cached, cachedStore;
-                if (info.This()->GetPrivate(ctx, viewKey).ToLocal(&cached) && cached->IsTypedArray() &&
-                    info.This()->GetPrivate(ctx, storeKey).ToLocal(&cachedStore) && cachedStore->IsExternal() &&
-                    cachedStore.As<v8::External>()->Value() == store.get()) {
-                    info.GetReturnValue().Set(cached);
-                    return;
-                }
-                v8::Local<v8::Value> view = arrayView(isolate, store);
-                info.This()->SetPrivate(ctx, viewKey, view).Check();
-                info.This()->SetPrivate(ctx, storeKey, v8::External::New(isolate, store.get())).Check();
-                info.GetReturnValue().Set(view);
-            }, v8::External::New(isolate_, this)).ToLocalChecked());
+        // `__view` is the same array for core-three.mjs, which tells the store what it writes (`__itemWrites`,
+        // `__syncSource`). A game that reads `array` can write anywhere, so its next `needsUpdate` counts as a write.
+        const auto method = [&](v8::FunctionCallback callback) {
+            return v8::Function::New(context, callback, v8::External::New(isolate_, this)).ToLocalChecked();
+        };
+        prototype.As<v8::Object>()->SetAccessorProperty(str(isolate_, "array"), method(&attributeArray<true>));
+        prototype.As<v8::Object>()->SetAccessorProperty(str(isolate_, "__view"), method(&attributeArray<false>), {}, v8::DontEnum);
+        prototype.As<v8::Object>()->SetAccessorProperty(str(isolate_, "__itemWrites"), method(&attributeItemWrites), {}, v8::DontEnum);
+        prototype.As<v8::Object>()->DefineOwnProperty(context, str(isolate_, "__syncSource"), method(&attributeSyncSource), v8::DontEnum).Check();
     }
     // Keep array mutations and the renderer's range clearing on the same native store.
     const char* rangesSource = R"JS((prototype) => {

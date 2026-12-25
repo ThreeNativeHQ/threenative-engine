@@ -9,7 +9,7 @@
  * Usage:
  *   auto worker = std::make_unique<WorkerThread>(id, jsCode);
  *   worker->start();
- *   worker->postMessage(data, transfers);
+ *   worker->postMessage(data, buffers);
  *   // ... later ...
  *   while (worker->hasMessages()) {
  *       auto msg = worker->popMessage();
@@ -31,16 +31,9 @@
 namespace mystral {
 namespace js {
 class Engine;
+struct JSValueHandle;
 }
 namespace workers {
-
-/**
- * Shared ArrayBuffer data for transfer between threads
- */
-struct ArrayBufferData {
-    std::vector<uint8_t> data;
-    bool transferred = false;  // If true, original is detached
-};
 
 /**
  * Message passed between main thread and worker
@@ -54,13 +47,18 @@ struct WorkerMessage {
 
     Type type = Type::MESSAGE;
     std::vector<uint8_t> payload;  // JSON-serialized data
-    std::vector<std::shared_ptr<ArrayBufferData>> transfers;
+    std::vector<std::vector<uint8_t>> buffers;  // the bytes of each binary value, which the JSON names by index
 };
 
 /**
  * Callback for receiving messages from a worker
  */
 using WorkerMessageCallback = std::function<void(int workerId, WorkerMessage msg)>;
+
+/** Copies the bytes of each Uint8Array in a JavaScript list, for a message. */
+std::vector<std::vector<uint8_t>> takeBuffers(js::Engine& engine, js::JSValueHandle list);
+/** Gives the buffers of a received message to JavaScript, as a list of ArrayBuffers. */
+js::JSValueHandle giveBuffers(js::Engine& engine, std::vector<std::vector<uint8_t>>&& buffers);
 
 /**
  * WorkerThread - Runs JS code in a separate thread
@@ -83,10 +81,10 @@ public:
     /**
      * Post a message to the worker
      * @param data JSON-serialized message data
-     * @param transfers ArrayBuffers to transfer (not copy)
+     * @param buffers The bytes of the binary values in the message
      */
     void postMessage(std::vector<uint8_t> data,
-                     std::vector<std::shared_ptr<ArrayBufferData>> transfers = {});
+                     std::vector<std::vector<uint8_t>> buffers = {});
 
     /**
      * Terminate the worker

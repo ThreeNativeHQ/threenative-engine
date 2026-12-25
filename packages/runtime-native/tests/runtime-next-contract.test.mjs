@@ -43,7 +43,7 @@ const RUNTIME_SCRIPT_HASHES = {
   'storage-polyfill.js': '7e03f256b0e11b5370bf86ccb5ae286be221080a1baa8339efe2aa570dd3c25d',
   'fetch-polyfill.js': '8935e9a46f67e94f8b777a0487906c4dca9ae62d75180e681c459ae476e97071',
   'streams-polyfill.js': 'b57569ac2079bc5864eb7c8aefef6b03321acad8b6f6364b3de714e2bee64d83',
-  'url-worker-polyfill.js': 'fb709b56f527c82cc7ba4d2c3430a6f17c81e0550f736d145819b25463811af3',
+  'url-worker-polyfill.js': '46f28491943e537054cfdbee822ffa07f103d6c520cb841e81092cb3f273a965',
   'create-element-setup.js': '3891c716e3e7b8801f45306b50c5c8c5990042276524fbaac745b157389d1bee',
   'event-constructors-setup.js': 'a618eb6f8c67db452f3b6bcd2299fed82b79b1d23ec72b5f5631d6ab10aeba6c',
   'image-support-init.js': '1a674470d63a89e607d065c4b19794e28e87b955b292d63dbd2f974e94e1e6ee',

@@ -99,6 +99,27 @@ binary.onmessage = (event) => {
 const binaryInput = new Uint8Array([3, 1, 4, 1]).buffer;
 binary.postMessage({ buffer: binaryInput }, [binaryInput]);
 
+// --- largeBinaryRoundTrip -------------------------------------------------------------------
+// A decoded texture is some megabytes. Each view keeps its type and its own range of the buffer.
+const large = new Worker(blobUrl(`
+  self.onmessage = (event) => { postMessage(event.data); };
+`));
+globalThis.__largeResult = null;
+globalThis.__largeMs = 0;
+const largeBytes = new Uint8Array(8 << 20);
+for (let i = 0; i < largeBytes.length; i += 1) largeBytes[i] = (i * 31) & 255;
+large.onmessage = (event) => {
+  const { bytes, floats, view, none } = event.data;
+  let same = bytes.length === largeBytes.length;
+  for (let i = 0; same && i < bytes.length; i += 1) same = bytes[i] === largeBytes[i];
+  __largeResult = same && floats instanceof Float32Array && floats.join() === "2.5,-3" &&
+    view instanceof DataView && view.byteLength === 3 && view.getUint8(0) === largeBytes[5] && none.byteLength === 0;
+};
+const largeStart = performance.now();
+large.postMessage({ bytes: largeBytes, floats: new Float32Array([1, 2.5, -3]).subarray(1),
+  view: new DataView(largeBytes.buffer, 5, 3), none: new ArrayBuffer(0) });
+__largeMs = performance.now() - largeStart;
+
 // --- wasmPromiseTasksAfterMessage -----------------------------------------------------------
 const promised = new Worker(blobUrl(`
   self.addEventListener("message", (event) => {
@@ -189,6 +210,9 @@ globalThis.__settle = () => {
     __binaryResult.typed === true;
   record("binaryCloneAndWorkerEventListener", binaryOk, binaryOk ? "" : JSON.stringify(__binaryResult));
 
+  record("largeBinaryRoundTrip", __largeResult === true, "value=" + String(__largeResult));
+  console.log("WORKER_POST_8MB_MS " + __largeMs.toFixed(2));
+
   record(
     "wasmPromiseTasksAfterMessage",
     __promiseResult === true,
@@ -224,6 +248,7 @@ globalThis.__ready = () =>
   __fifoSeen.length === 6 &&
   __echoed !== null &&
   __binaryResult !== null &&
+  __largeResult !== null &&
   __promiseResult !== null &&
   __topLevelError !== null &&
   __handlerError !== null &&

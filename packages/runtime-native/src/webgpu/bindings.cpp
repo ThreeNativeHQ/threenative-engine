@@ -312,9 +312,6 @@ void flushUploadStaging(BindingsState* state) {
     wgpuQueueSubmit(state->queue, 1, &commandBuffer);
     wgpuCommandBufferRelease(commandBuffer);
 
-    // Distinct local name on purpose: webgpu-async-observation.test.mjs mutates the first
-    // `state->queue, callbackInfo` work-done registration to prove its failure is observed;
-    // this recycling registration must not shadow that one.
     WGPUQueueWorkDoneCallbackInfo stagingCallbackInfo = {};
     stagingCallbackInfo.callback = onUploadStagingWorkDone;
     stagingCallbackInfo.userdata1 = state;
@@ -756,15 +753,6 @@ struct ErrorScopeData {
     std::string message;
 };
 
-struct QueueWorkDoneData {
-    std::atomic<int> callbackReferences{2};
-    std::atomic<bool> completed{false};
-    std::mutex waitMutex;
-    std::condition_variable waitCondition;
-    WGPUQueueWorkDoneStatus status = WGPUQueueWorkDoneStatus_Error;
-    std::string message;
-};
-
 template <typename CallbackData>
 static void releaseCallbackData(CallbackData* data) {
     if (data->callbackReferences.fetch_sub(1, std::memory_order_acq_rel) == 1) delete data;
@@ -794,45 +782,6 @@ static void onErrorScopePopped(WGPUErrorType type, const char* message, void* us
         std::lock_guard<std::mutex> lock(data->waitMutex);
         data->type = type;
         data->message = message ? message : "";
-    }
-    data->completed.store(true, std::memory_order_release);
-    data->waitCondition.notify_all();
-    releaseCallbackData(data);
-}
-#endif
-
-#if defined(MYSTRAL_WEBGPU_DAWN)
-static void onQueueWorkDone(WGPUQueueWorkDoneStatus status,
-                            WGPUStringView message,
-                            void* userdata1,
-                            void*) {
-    auto* data = static_cast<QueueWorkDoneData*>(userdata1);
-    {
-        std::lock_guard<std::mutex> lock(data->waitMutex);
-        data->status = status;
-        data->message = WGPU_PRINT_STRING_VIEW(message);
-    }
-    data->completed.store(true, std::memory_order_release);
-    data->waitCondition.notify_all();
-    releaseCallbackData(data);
-}
-#elif defined(MYSTRAL_WEBGPU_WGPU_MODERN)
-static void onQueueWorkDone(WGPUQueueWorkDoneStatus status, void* userdata1, void*) {
-    auto* data = static_cast<QueueWorkDoneData*>(userdata1);
-    {
-        std::lock_guard<std::mutex> lock(data->waitMutex);
-        data->status = status;
-    }
-    data->completed.store(true, std::memory_order_release);
-    data->waitCondition.notify_all();
-    releaseCallbackData(data);
-}
-#else
-static void onQueueWorkDone(WGPUQueueWorkDoneStatus status, void* userdata) {
-    auto* data = static_cast<QueueWorkDoneData*>(userdata);
-    {
-        std::lock_guard<std::mutex> lock(data->waitMutex);
-        data->status = status;
     }
     data->completed.store(true, std::memory_order_release);
     data->waitCondition.notify_all();
@@ -1171,7 +1120,7 @@ static js::JSValueHandle handleWebGpuDecodeImageData(BindingsState* state, Bindi
                         // The ImageBitmap-like object the polyfill wraps: dimensions and the RGBA
                         // payload as an ArrayBuffer, built here because only this thread owns V8.
                         result = engine->newObject();
-                        auto arrayBuffer = engine->newArrayBuffer(image.rgba.data(), image.rgba.size());
+                        auto arrayBuffer = engine->newArrayBufferOwned(std::move(image.rgba));
                         engine->setProperty(result, "width", engine->newNumber(image.width));
                         engine->setProperty(result, "height", engine->newNumber(image.height));
                         engine->setProperty(result, "_data", arrayBuffer);
@@ -1347,34 +1296,7 @@ static js::JSValueHandle handleGpuQueueOnSubmittedWorkDone(BindingsState* state,
                             // The promise must cover every write enqueued before it was created,
                             // including ones still sitting in the staging batch.
                             flushUploadStaging(state);
-                            auto* data = new QueueWorkDoneData();
-#if WGPU_USES_CALLBACK_INFO_PATTERN
-                            WGPUQueueWorkDoneCallbackInfo callbackInfo = {};
-                            callbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
-                            callbackInfo.callback = onQueueWorkDone;
-                            callbackInfo.userdata1 = data;
-                            callbackInfo.userdata2 = nullptr;
-                            (void)wgpuQueueOnSubmittedWorkDone(state->queue, callbackInfo);
-#else
-                            wgpuQueueOnSubmittedWorkDone(state->queue, onQueueWorkDone, data);
-#endif
-                            if (!waitForWebGpuCallback(state, data)) {
-                                releaseCallbackData(data);
-                                return rejectedPromise(state,
-                                    "GPUQueue.onSubmittedWorkDone timed out waiting for native completion.",
-                                    "onSubmittedWorkDone-timeout"
-                                );
-                            }
-                            const WGPUQueueWorkDoneStatus status = data->status;
-                            const std::string nativeMessage = data->message;
-                            releaseCallbackData(data);
-                            if (status != WGPUQueueWorkDoneStatus_Success) {
-                                std::string message = "GPUQueue.onSubmittedWorkDone failed with native status "
-                                    + std::to_string(static_cast<int>(status));
-                                if (!nativeMessage.empty()) message += ": " + nativeMessage;
-                                return rejectedPromise(state, message, "onSubmittedWorkDone-error");
-                            }
-                            return resolvedPromise(state, "undefined", "onSubmittedWorkDone-success");
+                            return queueWorkDonePromise(state);
 }
 
 /** An upload this slow is what the next present fences on. */
@@ -3015,7 +2937,8 @@ void endDawnFrame(BindingsState* state) {
     // individual queue.submit (a frame may contain several submits).
     emitAndroidJsNativeProfile(state, 0, state->profiling.lastPresentNs);
 #endif
-    // Composite Canvas 2D content to WebGPU if the main canvas uses 2D context
+    const uint64_t presentsBefore = state->profiling.presentCount;
+    // Composite Canvas 2D content to WebGPU if the main canvas uses 2D context (this path presents the frame itself)
     compositeCanvas2DToWebGPU(state);
 
     // The native UI layer, over whatever the world left in the frame's colour target and before
@@ -3029,7 +2952,6 @@ void endDawnFrame(BindingsState* state) {
     }
 
     // Every pass this frame has been submitted; put the one image on screen.
-    const uint64_t presentsBefore = state->profiling.presentCount;
     const steady::time_point presentBegin = steady::now();
     presentPendingSurface(state);
     const uint64_t presentNs = static_cast<uint64_t>(

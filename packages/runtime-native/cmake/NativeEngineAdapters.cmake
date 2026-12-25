@@ -202,6 +202,16 @@ if(TN_NODE_EXECUTABLE AND NOT TN_PS4)
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-attribute-source.mjs
             $<TARGET_FILE:tn-native-engine-player-v8>)
     set_tests_properties(native_engine_player_attribute_source PROPERTIES LABELS "native-engine")
+    # setMatrixAt, `attribute.array` and the source array in one frame: the partial upload loses none of them.
+    add_test(NAME native_engine_player_item_writes
+        COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-item-writes.mjs
+            $<TARGET_FILE:tn-native-engine-player-v8>)
+    set_tests_properties(native_engine_player_item_writes PROPERTIES LABELS "native-engine")
+    # onFrameUpdate once in a frame, onRenderUpdate with its own camera, and the main camera last.
+    add_test(NAME native_engine_player_uniform_hooks
+        COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-uniform-hooks.mjs
+            $<TARGET_FILE:tn-native-engine-player-v8>)
+    set_tests_properties(native_engine_player_uniform_hooks PROPERTIES LABELS "native-engine")
     add_test(NAME native_engine_player_exports
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-exports.mjs
             $<TARGET_FILE:tn-native-engine-player-v8>)
@@ -413,6 +423,11 @@ if(TN_NODE_EXECUTABLE)
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-target-draw-present.mjs
             $<TARGET_FILE:tn-native-engine-player-v8>)
     set_tests_properties(native_engine_player_target_draw_present PROPERTIES LABELS "native-engine")
+    # The poll of an open compile does not wait for the render thread in each frame (Xvfb, real window).
+    add_test(NAME native_engine_player_compile_overlap
+        COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-compile-overlap.mjs
+            $<TARGET_FILE:tn-native-engine-player-v8>)
+    set_tests_properties(native_engine_player_compile_overlap PROPERTIES LABELS "native-engine")
     # PRD-551: QuadMesh into RenderTargets and readRenderTargetPixelsAsync on the real player (headless GPU).
     add_test(NAME native_engine_player_render_target
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-render-target.mjs

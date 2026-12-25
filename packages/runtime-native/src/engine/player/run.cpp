@@ -68,6 +68,7 @@
 #include "engine/animation/mixer.h"
 #include "engine/inspect/endpoint.h"
 #include "engine/player/mailbox.h"
+#include "engine/renderer/frame_gate.h"
 #include "engine/renderer/presentation.h"
 #include "engine/renderer/render_database.h"
 #include "engine/scene/projected_cull.h"
@@ -1131,6 +1132,8 @@ struct Session {
     double renderJobCpuMs = -1;     // written by that job; copied above only after a wait
     std::exception_ptr renderError;  // an encode failure, rethrown on the game thread at the next handoff
     bool renderJobPosted = false;
+    uint64_t barriers = 0;           // since the last metrics line: the script reached the renderer and waited here
+    double barrierMs = 0;
     uint64_t renderFallbacks = 0;    // frames that took the inline path while the render thread was on
     /**
      * Dawn holds its device lock for the whole present, including a FIFO acquire's wait for vblank
@@ -1196,6 +1199,7 @@ struct Session {
     // queue them ahead of the next readback faster than a software GPU executes them.
     uint64_t lastRenderedTick = UINT64_MAX;
     bool hasRendered = false;
+    FrameGate headlessGate;
 #if defined(TN_PS4)
     // A console has no frame meter and no shell to ask: the frames this loop presented are counted
     // here and printed every 100 by step(), which is the account a judged run reads.
@@ -1374,7 +1378,10 @@ int Session::initialize() {
             renderer->collectFrame();
             game.setRenderBarrier([this](bool touch) {
                 rendererTouched |= touch;
+                const auto begin = metrics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                 waitRenderThread(false, false);
+                barriers += touch;
+                if (metrics) barrierMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
             });
         }
     }
@@ -1802,6 +1809,8 @@ int Session::initialize() {
                 if (renderThreadCpuMs >= 0)  // the previous frame's encode and submit, now off the game thread
                     members.emplace_back("renderThreadCpuMs", json::Value::makeNumber(renderThreadCpuMs));
                 members.emplace_back("renderThreadFallbacks", json::Value::makeNumber(double(renderFallbacks)));
+                members.emplace_back("renderBarriers", json::Value::makeNumber(double(std::exchange(barriers, 0))));
+                members.emplace_back("renderBarrierMs", json::Value::makeNumber(std::exchange(barrierMs, 0.0)));
                 sample = json::Value::makeObject(std::move(members));
             }
             if (gpuThread && gpuThreadCpuMs >= 0) {
@@ -1955,8 +1964,18 @@ int Session::step() {
     // Counted replays draw in host.step, including untimed captures. While the runner reads
     // checkpoints, keep pumping the UI and GPU without advancing render callbacks on a frozen tick.
     const bool drivenOnly = countedReplay && runner && drivenTicks > 0 && !endpoint->liveClock();
+    // One frame a tick is still too many for a GPU slower than the ticks: each readback then waited three times
+    // as long as the one before it (0.7 s to 53 s in five readbacks). The web host's gate bounds that queue.
+    const bool unpaced = !presenter && (!runner || endpoint->liveClock());
+    if (unpaced && hasRendered && tick() != lastRenderedTick &&
+        headlessGate.decline(renderer->gpu().completedSerial(), nowMs, renderer->lastGpuMs()))
+        lastRenderedTick = tick();  // this tick goes without a picture, as a page skips a frame
     if ((presenter && (!drivenOnly || mailbox->screenshotRequested())) || !hasRendered || tick() != lastRenderedTick) {
         renderFrame();
+        if (unpaced && lastRenderedTick == tick()) {
+            GpuResources::flushSubmits();
+            headlessGate.submitted(renderer->gpu().submittedSerial(), nowMs);
+        }
 #if defined(TN_PS4)
         if (++presentedFrames % 100 == 0) {
             // PRD-784 E5: the game's JS update time and the whole frame's wall time, each averaged

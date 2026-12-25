@@ -296,41 +296,44 @@ void compositeCanvas2DToWebGPU(BindingsState* state) {
     wgpuRenderPassEncoderEnd(renderPass);
     wgpuRenderPassEncoderRelease(renderPass);
 
-    // Copy rendered texture to screenshot buffer
-    uint32_t bytesPerRow = ((state->presentation.canvasWidth * 4 + 255) / 256) * 256; // Align to 256
-    size_t requiredSize = bytesPerRow * state->presentation.canvasHeight;
+    // Copy the frame only for a consumer that asked for it (captureFrameScreenshot has the same rule).
+    const bool capture = state->screenshot.screenshotRequested;
+    if (capture) {
+        uint32_t bytesPerRow = ((state->presentation.canvasWidth * 4 + 255) / 256) * 256; // Align to 256
+        size_t requiredSize = bytesPerRow * state->presentation.canvasHeight;
 
-    if (!state->screenshot.screenshotBuffer || state->screenshot.screenshotBufferSize < requiredSize) {
-        if (state->screenshot.screenshotBuffer) {
-            wgpuBufferDestroy(state->screenshot.screenshotBuffer);
-            wgpuBufferRelease(state->screenshot.screenshotBuffer);
+        if (!state->screenshot.screenshotBuffer || state->screenshot.screenshotBufferSize < requiredSize) {
+            if (state->screenshot.screenshotBuffer) {
+                wgpuBufferDestroy(state->screenshot.screenshotBuffer);
+                wgpuBufferRelease(state->screenshot.screenshotBuffer);
+            }
+
+            WGPUBufferDescriptor bufferDesc = {};
+            bufferDesc.size = requiredSize;
+            bufferDesc.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
+            bufferDesc.mappedAtCreation = false;
+
+            state->screenshot.screenshotBuffer = wgpuDeviceCreateBuffer(state->device, &bufferDesc);
+            state->screenshot.screenshotBufferSize = requiredSize;
         }
-
-        WGPUBufferDescriptor bufferDesc = {};
-        bufferDesc.size = requiredSize;
-        bufferDesc.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
-        bufferDesc.mappedAtCreation = false;
-
-        state->screenshot.screenshotBuffer = wgpuDeviceCreateBuffer(state->device, &bufferDesc);
-        state->screenshot.screenshotBufferSize = requiredSize;
         state->screenshot.screenshotBytesPerRow = bytesPerRow;
+
+        // Copy surface texture to screenshot buffer
+        WGPUImageCopyTexture_Compat srcCopy = {};
+        srcCopy.texture = surfaceTexture.texture;
+        srcCopy.mipLevel = 0;
+        srcCopy.origin = {0, 0, 0};
+        srcCopy.aspect = WGPUTextureAspect_All;
+
+        WGPUImageCopyBuffer_Compat dstCopy = {};
+        dstCopy.buffer = state->screenshot.screenshotBuffer;
+        dstCopy.layout.offset = 0;
+        dstCopy.layout.bytesPerRow = bytesPerRow;
+        dstCopy.layout.rowsPerImage = state->presentation.canvasHeight;
+
+        WGPUExtent3D copySize = {state->presentation.canvasWidth, state->presentation.canvasHeight, 1};
+        wgpuCommandEncoderCopyTextureToBuffer_Compat(encoder, &srcCopy, &dstCopy, &copySize);
     }
-
-    // Copy surface texture to screenshot buffer
-    WGPUImageCopyTexture_Compat srcCopy = {};
-    srcCopy.texture = surfaceTexture.texture;
-    srcCopy.mipLevel = 0;
-    srcCopy.origin = {0, 0, 0};
-    srcCopy.aspect = WGPUTextureAspect_All;
-
-    WGPUImageCopyBuffer_Compat dstCopy = {};
-    dstCopy.buffer = state->screenshot.screenshotBuffer;
-    dstCopy.layout.offset = 0;
-    dstCopy.layout.bytesPerRow = bytesPerRow;
-    dstCopy.layout.rowsPerImage = state->presentation.canvasHeight;
-
-    WGPUExtent3D copySize = {state->presentation.canvasWidth, state->presentation.canvasHeight, 1};
-    wgpuCommandEncoderCopyTextureToBuffer_Compat(encoder, &srcCopy, &dstCopy, &copySize);
 
     WGPUCommandBufferDescriptor cmdDesc = {};
     WGPUCommandBuffer cmdBuffer = wgpuCommandEncoderFinish(encoder, &cmdDesc);
@@ -347,10 +350,13 @@ void compositeCanvas2DToWebGPU(BindingsState* state) {
 
     // Present
     wgpuSurfacePresent(state->surface);
+    state->profiling.presentCount += 1;
 
-    // Track for screenshot
     state->presentation.currentTexture = surfaceTexture.texture;
-    state->screenshot.screenshotReady = true;
+    if (capture) {
+        state->screenshot.screenshotReady = true;
+        state->screenshot.screenshotRequested = false;
+    }
 }
 
 }  // namespace webgpu

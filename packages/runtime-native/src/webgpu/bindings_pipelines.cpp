@@ -258,7 +258,7 @@ void ensureCompilePool(BindingsState* state) {
                 {
                     std::unique_lock<std::mutex> lock(pool.mutex);
                     pool.wake.wait(lock, [&pool]() { return pool.stopping || !pool.queue.empty(); });
-                    if (pool.stopping && pool.queue.empty()) return;
+                    if (pool.stopping) return;  // the queue is dropped by shutdownAsyncPipelineCompiles
                     job = std::move(pool.queue.front());
                     pool.queue.pop_front();
                 }
@@ -963,9 +963,14 @@ static js::JSValueHandle createComputePipelineImpl(BindingsState* state, Binding
                                 state->asyncPipelines.started += 1;
                                 const double enqueuedMs = pipelineClockMs();
                                 WGPUDevice device = state->device;
+                                // The job owns its references: one that shutdown drops releases them too.
                                 if (module != nullptr) wgpuShaderModuleAddRef(module);
                                 if (layout != nullptr) wgpuPipelineLayoutAddRef(layout);
-                                enqueueCompile(state, [state, device, requestId, module, layout,
+                                const std::shared_ptr<void> references(nullptr, [module, layout](void*) {
+                                    if (module != nullptr) wgpuShaderModuleRelease(module);
+                                    if (layout != nullptr) wgpuPipelineLayoutRelease(layout);
+                                });
+                                enqueueCompile(state, [state, device, requestId, module, layout, references,
                                                        entryPoint, computeHash, computeBytes,
                                                        enqueuedMs]() {
                                     const double startedMs = pipelineClockMs();
@@ -993,8 +998,6 @@ static js::JSValueHandle createComputePipelineImpl(BindingsState* state, Binding
                                     if (completion.computePipeline == nullptr) {
                                         completion.error = "Failed to create compute pipeline";
                                     }
-                                    if (module != nullptr) wgpuShaderModuleRelease(module);
-                                    if (layout != nullptr) wgpuPipelineLayoutRelease(layout);
                                     std::lock_guard<std::mutex> lock(state->asyncPipelines.completedMutex);
                                     state->asyncPipelines.completed.push_back(std::move(completion));
                                 });
@@ -1624,8 +1627,10 @@ void shutdownAsyncPipelineCompiles(BindingsState* state) {
     // Left in the queue they would die with `BindingsState` — which is freed *after* the device —
     // and release handles into a destroyed device. That is a SIGSEGV during shutdown, and it is
     // what this clear exists to prevent: drop them here, while the device is still alive.
+    uint64_t dropped = 0;
     {
         std::lock_guard<std::mutex> lock(pool.mutex);
+        dropped = pool.queue.size();
         pool.queue.clear();
     }
     // A worker can finish after the last pollEvents() call. Drain those completions while the
@@ -1644,7 +1649,8 @@ void shutdownAsyncPipelineCompiles(BindingsState* state) {
     // PRD-368. Only now is it safe: a worker still compiling would be reading the handle this
     // releases. The report it prints is the last statement of what the cache actually did.
     releasePipelineCache(state);
-    reportPipelineCaptureComplete(pool.nextRequestId - 1);
+    // A dropped compile never ran and wrote no event.
+    reportPipelineCaptureComplete(pool.nextRequestId - 1 - dropped);
 }
 
 js::JSValueHandle handleGpuDeviceCreateShaderModule(BindingsState* state, BindingDestination bindingDestination, const std::vector<js::JSValueHandle>& args) {

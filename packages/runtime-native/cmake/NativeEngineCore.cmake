@@ -559,7 +559,8 @@ target_link_libraries(tn-native-engine-tonemap-test PRIVATE tn_engine_shader)
 tn_native_engine_test(tn-native-engine-package-test tests/native-engine/package_test.cpp
     native_engine_package_sha256=sha256
     native_engine_cooked_package_parse=load
-    native_engine_cooked_package_reject=reject)
+    native_engine_cooked_package_reject=reject
+    native_engine_cooked_package_first_use=first_use)
 target_link_libraries(tn-native-engine-package-test PRIVATE tn_engine_assets)
 # PRD-515: every format qualified or refused on this target, mobile and Wasm included.
 tn_native_engine_test(tn-native-engine-decoder-matrix-test tests/native-engine/decoder_matrix_test.cpp
@@ -575,6 +576,7 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_abi_argument_position=argument_position
     native_engine_abi_scene=scene
     native_engine_abi_lifetime=lifetime
+    native_engine_abi_handle_records=handle_records
     native_engine_unsupported_member=unsupported_member
     native_engine_abi_material=material
     native_engine_abi_light=light
@@ -886,6 +888,7 @@ tn_native_engine_test(tn-native-engine-buffers-test tests/native-engine/buffers_
     native_engine_buffers_views=views
     native_engine_buffer_view_regrowth=view_regrowth
     native_engine_buffers_writes=writes
+    native_engine_buffers_item_writes=item_writes
     native_engine_buffers_deferred=deferred
     native_engine_buffers_lazy_zero=lazy_zero)
 

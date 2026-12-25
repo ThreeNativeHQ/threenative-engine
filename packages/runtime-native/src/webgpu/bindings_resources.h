@@ -8,6 +8,8 @@ namespace mystral::webgpu {
 #if defined(MYSTRAL_WEBGPU_WGPU) || defined(MYSTRAL_WEBGPU_DAWN)
 
 void startDeferredBufferMaps(BindingsState* state);
+/** The promise of `queue.onSubmittedWorkDone()`: a map request with no buffer, settled by the same drain. */
+js::JSValueHandle queueWorkDonePromise(BindingsState* state);
 
 const char* formatToString(WGPUTextureFormat format);
 WGPUTextureFormat stringToFormat(const std::string& format);
