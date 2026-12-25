@@ -2675,6 +2675,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
             ${DAWN_INCLUDE_DIR})
         target_include_directories(threenative-frame-op-stream-replay-test PRIVATE
             ${DAWN_INCLUDE_DIR})
+        target_include_directories(threenative-dom-dispatch-lifetime-test PRIVATE
+            ${DAWN_INCLUDE_DIR})
     elseif(MYSTRAL_USE_WGPU AND TARGET wgpu::wgpu)
         get_target_property(WGPU_TEST_INCLUDES wgpu::wgpu INTERFACE_INCLUDE_DIRECTORIES)
         target_include_directories(threenative-webgpu-bindings-reentrancy-test PRIVATE
@@ -2686,6 +2688,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         target_include_directories(threenative-render-pass-class-table-test PRIVATE
             ${WGPU_TEST_INCLUDES})
         target_include_directories(threenative-frame-op-stream-replay-test PRIVATE
+            ${WGPU_TEST_INCLUDES})
+        target_include_directories(threenative-dom-dispatch-lifetime-test PRIVATE
             ${WGPU_TEST_INCLUDES})
     endif()
 

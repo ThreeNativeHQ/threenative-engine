@@ -3503,6 +3503,8 @@ private:
     // Event listeners: target -> eventType -> list of listeners
     // Targets: "document", "window", "canvas"
     std::map<std::string, std::map<std::string, std::vector<EventListener>>> eventListeners_;
+    js::JSValueHandle ignoredPreventDefault_{};
+    js::JSValueHandle ignoredStopPropagation_{};
 
     // Cached canvas element (created once, returned by getElementById)
     js::JSValueHandle canvasElement_;
@@ -4341,7 +4343,31 @@ private:
         return true;
     }
 
+    bool hasDomListeners(const std::string& eventType) const {
+        for (const char* target : {"document", "window", "canvas"}) {
+            const auto targetIt = eventListeners_.find(target);
+            if (targetIt == eventListeners_.end()) continue;
+            const auto typeIt = targetIt->second.find(eventType);
+            if (typeIt != targetIt->second.end() && !typeIt->second.empty()) return true;
+        }
+        return false;
+    }
+
+    // preventDefault and stopPropagation do nothing on this host: one function each for every event.
+    js::JSValueHandle ignoredEventMethod(const char* name) {
+        js::JSValueHandle& method =
+            name[0] == 'p' ? ignoredPreventDefault_ : ignoredStopPropagation_;
+        if (!method.ptr) {
+            method = jsEngine_->newFunction(name, [](void*, const std::vector<js::JSValueHandle>&) {
+                return js::JSValueHandle{nullptr, nullptr};
+            });
+            jsEngine_->freezeHandle(method);
+        }
+        return method;
+    }
+
     void dispatchKeyboardEvent(const platform::KeyboardEventData& e) {
+        if (!hasDomListeners(e.type)) return;
         auto event = jsEngine_->newObject();
         jsEngine_->setProperty(event, "type", jsEngine_->newString(e.type.c_str()));
         jsEngine_->setProperty(event, "key", jsEngine_->newString(e.key.c_str()));
@@ -4353,17 +4379,8 @@ private:
         jsEngine_->setProperty(event, "altKey", jsEngine_->newBoolean(e.altKey));
         jsEngine_->setProperty(event, "metaKey", jsEngine_->newBoolean(e.metaKey));
 
-        // preventDefault and stopPropagation (stubs)
-        jsEngine_->setProperty(event, "preventDefault",
-            jsEngine_->newFunction("preventDefault", [](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                return js::JSValueHandle{nullptr, nullptr};
-            })
-        );
-        jsEngine_->setProperty(event, "stopPropagation",
-            jsEngine_->newFunction("stopPropagation", [](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                return js::JSValueHandle{nullptr, nullptr};
-            })
-        );
+        jsEngine_->setProperty(event, "preventDefault", ignoredEventMethod("preventDefault"));
+        jsEngine_->setProperty(event, "stopPropagation", ignoredEventMethod("stopPropagation"));
 
         // Dispatch to document, window, and canvas listeners
         dispatchToListeners("document", e.type, event);
@@ -4372,6 +4389,7 @@ private:
     }
 
     void dispatchMouseEvent(const platform::MouseEventData& e) {
+        if (!hasDomListeners(e.type)) return;
         auto event = jsEngine_->newObject();
         jsEngine_->setProperty(event, "type", jsEngine_->newString(e.type.c_str()));
         jsEngine_->setProperty(event, "clientX", jsEngine_->newNumber(e.clientX));
@@ -4389,16 +4407,8 @@ private:
         jsEngine_->setProperty(event, "altKey", jsEngine_->newBoolean(e.altKey));
         jsEngine_->setProperty(event, "metaKey", jsEngine_->newBoolean(e.metaKey));
 
-        jsEngine_->setProperty(event, "preventDefault",
-            jsEngine_->newFunction("preventDefault", [](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                return js::JSValueHandle{nullptr, nullptr};
-            })
-        );
-        jsEngine_->setProperty(event, "stopPropagation",
-            jsEngine_->newFunction("stopPropagation", [](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                return js::JSValueHandle{nullptr, nullptr};
-            })
-        );
+        jsEngine_->setProperty(event, "preventDefault", ignoredEventMethod("preventDefault"));
+        jsEngine_->setProperty(event, "stopPropagation", ignoredEventMethod("stopPropagation"));
 
         dispatchToListeners("document", e.type, event);
         dispatchToListeners("window", e.type, event);
@@ -4406,6 +4416,7 @@ private:
     }
 
     void dispatchPointerEvent(const platform::PointerEventData& e) {
+        if (!hasDomListeners(e.type)) return;
         auto event = jsEngine_->newObject();
         jsEngine_->setProperty(event, "type", jsEngine_->newString(e.type.c_str()));
         jsEngine_->setProperty(event, "clientX", jsEngine_->newNumber(e.clientX));
@@ -4430,16 +4441,8 @@ private:
         jsEngine_->setProperty(event, "height", jsEngine_->newNumber(e.height));
         jsEngine_->setProperty(event, "pressure", jsEngine_->newNumber(e.pressure));
 
-        jsEngine_->setProperty(event, "preventDefault",
-            jsEngine_->newFunction("preventDefault", [](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                return js::JSValueHandle{nullptr, nullptr};
-            })
-        );
-        jsEngine_->setProperty(event, "stopPropagation",
-            jsEngine_->newFunction("stopPropagation", [](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                return js::JSValueHandle{nullptr, nullptr};
-            })
-        );
+        jsEngine_->setProperty(event, "preventDefault", ignoredEventMethod("preventDefault"));
+        jsEngine_->setProperty(event, "stopPropagation", ignoredEventMethod("stopPropagation"));
 
         dispatchToListeners("document", e.type, event);
         dispatchToListeners("window", e.type, event);
@@ -4447,6 +4450,7 @@ private:
     }
 
     void dispatchWheelEvent(const platform::WheelEventData& e) {
+        if (!hasDomListeners(e.type)) return;
         auto event = jsEngine_->newObject();
         jsEngine_->setProperty(event, "type", jsEngine_->newString(e.type.c_str()));
         jsEngine_->setProperty(event, "clientX", jsEngine_->newNumber(e.clientX));
@@ -4460,11 +4464,7 @@ private:
         jsEngine_->setProperty(event, "altKey", jsEngine_->newBoolean(e.altKey));
         jsEngine_->setProperty(event, "metaKey", jsEngine_->newBoolean(e.metaKey));
 
-        jsEngine_->setProperty(event, "preventDefault",
-            jsEngine_->newFunction("preventDefault", [](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                return js::JSValueHandle{nullptr, nullptr};
-            })
-        );
+        jsEngine_->setProperty(event, "preventDefault", ignoredEventMethod("preventDefault"));
 
         dispatchToListeners("document", e.type, event);
         dispatchToListeners("window", e.type, event);

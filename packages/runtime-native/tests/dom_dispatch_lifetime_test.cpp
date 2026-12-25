@@ -8,6 +8,11 @@
 // on both targets, asserting each listener ran with its target identity intact.
 
 #include "mystral/runtime.h"
+#include "mystral/js/engine.h"
+#include "mystral/platform/window.h"
+#include "../src/webgpu/bindings_state.h"
+
+#include <SDL3/SDL.h>
 
 #include <iostream>
 
@@ -86,5 +91,62 @@ int main() {
 
     std::cout << "[dom-dispatch-lifetime] window and document dispatch survived clearFrameHandles"
               << std::endl;
+    // Input: a fast mouse sends many moves a frame. They arrive as one, and cost nothing when no
+    // listener wants them.
+    if (!SDL_InitSubSystem(SDL_INIT_EVENTS)) {
+        std::cerr << "FAILED: SDL events " << SDL_GetError() << "\n";
+        return 1;
+    }
+    auto* engine = static_cast<mystral::webgpu::BindingsState*>(runtime->getWebGPUBindingsState())->engine;
+    const auto push = [](Uint32 type, float x, float xrel) {
+        SDL_Event event{};
+        event.type = type;
+        if (type == SDL_EVENT_MOUSE_MOTION) {
+            event.motion.x = x;
+            event.motion.xrel = xrel;
+        } else {
+            event.button.x = x;
+            event.button.button = SDL_BUTTON_LEFT;
+        }
+        SDL_PushEvent(&event);
+    };
+    const auto burst = [&]() {
+        for (int i = 1; i <= 16; ++i) push(SDL_EVENT_MOUSE_MOTION, i, 1);
+        push(SDL_EVENT_MOUSE_BUTTON_DOWN, 16, 0);
+        for (int i = 17; i <= 32; ++i) push(SDL_EVENT_MOUSE_MOTION, i, 1);
+        mystral::platform::pollEvents();
+    };
+    engine->clearFrameHandles();
+    const size_t idleBefore = engine->outstandingHandleCount();
+    burst();
+    const size_t idleHandles = engine->outstandingHandleCount() - idleBefore;
+    engine->clearFrameHandles();
+
+    if (!runtime->evalScript(R"JS(
+        globalThis.__seen = [];
+        for (const type of ['mousemove', 'mousedown']) {
+            window.addEventListener(type, (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                __seen.push(type + ':' + e.clientX + ':' + e.movementX);
+            });
+        }
+    )JS", "dom-input-listeners")) return 1;
+    burst();
+    std::cout << "[input] handles with no listener=" << idleHandles << std::endl;
+    if (!runtime->evalScript(R"JS(
+        console.log('[input] deliveries=' + __seen.join(' '));
+        if (__seen.join(' ') !== 'mousemove:16:16 mousedown:16:0 mousemove:32:16') {
+            throw new Error('moves were not merged in order');
+        }
+    )JS", "dom-input-check")) {
+        std::cerr << "FAILED: mouse moves\n";
+        return 1;
+    }
+    if (idleHandles != 0) {
+        std::cerr << "FAILED: events nobody listens for still cost " << idleHandles << " handles\n";
+        return 1;
+    }
+    std::cout << "[input] merged and idle-free" << std::endl;
     return 0;
 }

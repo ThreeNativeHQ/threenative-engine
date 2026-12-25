@@ -435,7 +435,16 @@ bool routeWheelToUi(const SDL_MouseWheelEvent& wheel) {
  */
 bool pollEvents() {
     SDL_Event event;
+    // Consecutive mouse moves reach the game as one, as a browser delivers them once a frame: a
+    // 1,000 Hz mouse sends about 16. Any other event delivers the pending move first, so order holds.
+    SDL_MouseMotionEvent motion{};
+    bool motionPending = false;
+    const auto deliverMotion = [&]() {
+        if (motionPending) processMouseMotion(motion);
+        motionPending = false;
+    };
     while (SDL_PollEvent(&event)) {
+        if (event.type != SDL_EVENT_MOUSE_MOTION) deliverMotion();
         // The UI is offered every pointer event before the game sees it, and either takes it or
         // declines. `uiOverlayAttached()` is false for a `renderer: "native"` game and on every
         // platform without an offscreen UI, which is what keeps those targets on the exact path
@@ -526,7 +535,18 @@ bool pollEvents() {
                 break;
 
             case SDL_EVENT_MOUSE_MOTION:
-                processMouseMotion(event.motion);
+                if (motionPending && motion.which == event.motion.which &&
+                    motion.windowID == event.motion.windowID) {
+                    const float xrel = motion.xrel + event.motion.xrel;
+                    const float yrel = motion.yrel + event.motion.yrel;
+                    motion = event.motion;
+                    motion.xrel = xrel;
+                    motion.yrel = yrel;
+                } else {
+                    deliverMotion();
+                    motion = event.motion;
+                    motionPending = true;
+                }
                 break;
 
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -558,6 +578,7 @@ bool pollEvents() {
         }
     }
 
+    deliverMotion();
     return !g_window.shouldQuit;
 }
 
