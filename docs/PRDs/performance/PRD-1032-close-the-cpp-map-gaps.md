@@ -1,0 +1,41 @@
+# PRD-1032 — Close the gaps of the C++ map
+
+**Status:** PARTIAL
+
+**Goal:** each row of `docs/performance/cpp-js-wasm-map.md` says what the code on `develop` does, and each hole that the audit of 2026-12-25 found is fixed or closed with a number.
+
+**Audit, 2026-12-25 (`e13f5a14fd`):** the added lines of the 136 commits that the map and its ledger name were compared with `develop`. The fixes are there. X026 is not, because it was taken back on purpose, but the map called it fixed. The holes below are the rest.
+
+**Complexity:** 7
+
+## Phases
+
+### Phase 1: holes in the code
+
+- [ ] **X086.** A new JavaScript object can inherit the native pointer of a collected one at the same address, in the JSC engine (iOS) and in the QuickJS engine (Android rollback). The pointer dies with its object in both. proof: a red and green test for QuickJS, and one for the JSC C API that builds against `javascriptcoregtk-4.1` on Linux.
+- [ ] **X085.** The JSC engine sets a plain property without a descriptor object and without a JavaScript call where no setter can run. proof: the same Linux JSC test, with the time of 100,000 property sets before and after.
+- [ ] **X-N32, X-N10, X099 rest, L1 rest, X009 rest.** The recorder queue has a limit. Shadow proxy parts read `geometry.groups` once. A new or teleported character does not get stuck on its first movement. A memo field named `__proto__` survives a round trip. A truncated HDR scanline is refused. proof: one red and green test for each.
+
+### Phase 2: holes in the proof
+
+- [ ] **Phones.** The counters of X027, X029, X041, X043, X044, X081 and X083 are read on the Android emulator, before and after. proof: the logcat lines, in this box.
+- [ ] **Games.** The kit scenarios of shooter, rts, open-world and squad-commander pass on the web, and shooter, rts and open-world run in the native player. proof: `packages/playtest` runs.
+- [ ] **Numbers.** Load time of the shooter (X101, X102, X103), web time of A1 and O3, memory of a long open-world walk (heap samples), and play profiles of the kits that have none. A new hot spot becomes a new row with an end state. proof: the table in the map.
+
+### Phase 3: the map tells the truth
+
+- [ ] The map has the correct state for X018, X023, X024, X026, X104, X105 and the correctness notes, contains the exact iOS text that it points to, and holds no box of merged work that is still open. proof: `pnpm check:docs`.
+
+## Acceptance criteria
+
+- [ ] Local gates pass on the merged tree: typecheck, lint, quality, budgets, the related unit tests, the Wasm engine tests and the native tests. proof: the commands with their exit codes, in the PR.
+
+## Blocked on
+
+- A run on a real iPhone or iPad (X085, X086): needs a Mac. The Linux test proves the logic of the C API, not the device.
+- A run on a real phone: needs the owner's permission for his Pixel 8.
+
+## Decisions
+
+- 2026-12-25: X028 stays closed. Two attempts failed four review rounds, because a game could wait for ever.
+- 2026-12-25: one PR for this PRD. The three lanes hand their commits to the coordinator.
