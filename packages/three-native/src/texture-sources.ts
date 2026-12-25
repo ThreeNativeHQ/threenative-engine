@@ -12,6 +12,7 @@ import {
  * the browser decodes images itself, so no bitmap needs the engine decoder here.
  */
 import { defineCompressedTexture } from "./compressed-texture.js";
+import { decodePicture } from "./decode-picture.js";
 
 type EngineClass = new (...args: unknown[]) => object;
 
@@ -303,10 +304,8 @@ export function defineTextureSources(
         throw new Error(
           `TN_BROWSER_IMAGE_FETCH: ${this.path + url} answered ${String(response.status)}`,
         );
-      return createImageBitmap(await response.blob(), {
-        ...this.options,
-        colorSpaceConversion: "none",
-      });
+      const type = response.headers.get("content-type") ?? "";
+      return decodePicture(new Uint8Array(await response.arrayBuffer()), type, this.options);
     }
   }
 

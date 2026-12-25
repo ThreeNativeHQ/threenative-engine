@@ -479,6 +479,11 @@ BufferStore* RenderDatabase::floatStore(const BufferAttribute& attribute) {
     return copy.store.get();
 }
 
+const std::shared_ptr<RenderDatabase::AutoShadowLods>& RenderDatabase::sharedShadowLods() {
+    static thread_local const auto lods = std::make_shared<AutoShadowLods>();
+    return lods;
+}
+
 const shadows::ShadowLodChain* RenderDatabase::autoShadowLodFor(
     const std::shared_ptr<const BufferGeometry>& geometry,
     const BufferAttribute* skinIndex,
@@ -1098,22 +1103,29 @@ DirectLight::Shadow RenderDatabase::shadowOnPolicy(const Light& light, LightShad
 
 /** Every light under `root`, shown or not, in scene order; kept until a hierarchy changes. */
 const std::vector<Object3D*>& RenderDatabase::lightsUnder(Object3D& root) {
-    if (shadowLightsRoot_ != &root || shadowLightsVersion_ != Object3D::hierarchyVersion()) {
-        shadowLightsRoot_ = &root;
-        shadowLightsVersion_ = Object3D::hierarchyVersion();
-        shadowLights_.clear();
+    const uint64_t version = Object3D::hierarchyVersion();
+    if (shadowLightsRoot_ == &root && shadowLightsVersion_ == version) return shadowLights_;
+    // A start compiles a scene part by part, each part in a database of its own: one walk serves them all.
+    static thread_local struct { const Object3D* root = nullptr; uint64_t version = 0; std::vector<Object3D*> lights; } last;
+    if (last.root != &root || last.version != version) {
+        last.root = &root;
+        last.version = version;
+        last.lights.clear();
         auto collect = [&](auto& self, Object3D& obj) -> void {
             const std::string_view type = obj.type();
             // One look at the end of the name first: a load changes the tree on every frame, and few objects are lights.
             if (type.ends_with("Light") &&
                 (type == "DirectionalLight" || type == "SpotLight" || type == "PointLight" || type == "AmbientLight" ||
                  type == "HemisphereLight"))
-                shadowLights_.push_back(&obj);
+                last.lights.push_back(&obj);
             for (Object3D* child : obj.children)
                 if (child) self(self, *child);
         };
         collect(collect, root);
     }
+    shadowLightsRoot_ = &root;
+    shadowLightsVersion_ = version;
+    shadowLights_ = last.lights;
     return shadowLights_;
 }
 
@@ -2947,8 +2959,6 @@ void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera&
     if (hiddenQueue_.empty()) return;
     if (!hiddenPrecache_) {
         hiddenPrecache_ = std::make_unique<RenderDatabase>(features_);
-        // A chain simplifies a whole mesh: built once, then the frame that first shows the object finds it.
-        hiddenPrecache_->autoShadowLods_ = autoShadowLods_;
     }
     hiddenPrecache_->batching = batching;
     hiddenPrecache_->shadowMapEnabled = shadowMapEnabled;

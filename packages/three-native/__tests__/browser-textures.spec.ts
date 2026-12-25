@@ -520,7 +520,7 @@ describe("browser texture sources", () => {
 
   it("loads an ImageBitmap as three's ImageBitmapLoader does: fetch, then createImageBitmap", async () => {
     const { bound } = recording();
-    const blob = new Blob([new Uint8Array([1])]);
+    let blob = new Blob([new Uint8Array([1])]);
     const decode = vi.fn(async () => ({ width: 1, height: 1 }));
     vi.stubGlobal("createImageBitmap", decode);
     vi.stubGlobal("fetch", async (url: string) =>
@@ -533,7 +533,12 @@ describe("browser texture sources", () => {
     const loader = new Loader();
     loader.setOptions({ imageOrientation: "flipY" });
     expect(await loader.loadAsync("/assets/dial.png")).toEqual({ width: 1, height: 1 });
-    expect(decode).toHaveBeenCalledWith(expect.any(Blob), {
+    expect(decode).toHaveBeenLastCalledWith(expect.any(Blob), { imageOrientation: "flipY" });
+    // Chrome copies a picture's pixels again on the page's thread for `colorSpaceConversion: "none"`, so only a
+    // file that names a colour space asks for it.
+    blob = new Blob(["\u00ff\u00d8 ICC_PROFILE"]);
+    await loader.loadAsync("/assets/dial.png");
+    expect(decode).toHaveBeenLastCalledWith(expect.any(Blob), {
       colorSpaceConversion: "none",
       imageOrientation: "flipY",
     });

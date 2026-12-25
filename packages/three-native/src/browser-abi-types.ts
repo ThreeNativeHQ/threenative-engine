@@ -6,6 +6,7 @@ import type { TypedArray } from "./browser-marshal.js";
  */
 import type { ITslRuntime, TslArgValue } from "./browser-tsl.js";
 import type { DebugTelemetry } from "./debug-telemetry.js";
+import { decodePicture } from "./decode-picture.js";
 
 /** A ref with its handle words kept (see `createWasmRuntime`): type | context << 16, index, generation. */
 export interface IPackedRef extends IEngineRef {
@@ -304,6 +305,51 @@ function splitModel(refs: IEngineRef[], scenes: number) {
   };
 }
 
+let lastImage = 0;
+
+/** Keeps `bitmap` where the web host finds it by id; the engine drops it with the last texture that shares it. */
+export function holdImage(abi: TnAbiModule, bitmap: ImageBitmap): { id: number; drop(): void } {
+  abi.tnImages ??= new Map();
+  const images = abi.tnImages;
+  const id = ++lastImage;
+  images.set(id, bitmap);
+  return { id, drop: () => void images.delete(id) };
+}
+
+/** The PNG, JPEG and WebP pictures stored inside a GLB, by glTF image index. */
+export function embeddedPictures(
+  bytes: Uint8Array,
+): { index: number; type: string; content: Uint8Array<ArrayBuffer> }[] {
+  if (bytes.byteLength < 20) return [];
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint32(0, true) !== 0x46546c67 || view.getUint32(16, true) !== 0x4e4f534a) return [];
+  const json = 20 + view.getUint32(12, true);
+  if (json + 8 > bytes.byteLength) return [];
+  let file: {
+    images?: { bufferView?: number; mimeType?: string }[];
+    bufferViews?: {
+      buffer?: number;
+      byteOffset?: number;
+      byteLength: number;
+      extensions?: object;
+    }[];
+  };
+  try {
+    file = JSON.parse(new TextDecoder().decode(bytes.subarray(20, json))) as typeof file;
+  } catch {
+    return []; // the engine's loader names what is wrong with the file
+  }
+  return (file.images ?? []).flatMap(({ bufferView, mimeType }, index) => {
+    const part = bufferView === undefined ? undefined : file.bufferViews?.[bufferView];
+    if (part === undefined || part.buffer !== 0 || part.extensions !== undefined) return [];
+    if (mimeType === undefined || !/^image\/(?:png|jpeg|webp)$/u.test(mimeType)) return [];
+    const from = json + 8 + (part.byteOffset ?? 0);
+    // quality-allow: a model file is fetched into a plain ArrayBuffer, which is what the decoder takes.
+    const content = bytes.subarray(from, from + part.byteLength) as Uint8Array<ArrayBuffer>;
+    return [{ index, type: mimeType, content }];
+  });
+}
+
 /** The engine glTF loader over the product web host's `tnw_web_load_gltf`, when the module has it. */
 export function gltfOf(
   abi: TnAbiModule,
@@ -321,6 +367,7 @@ export function gltfOf(
       | "_tnw_web_load_error"
       | "_tnw_web_has_decoded_image"
       | "_tnw_web_gltf_file"
+      | "_tnw_web_gltf_image"
       | "_tnw_web_gltf_files_clear",
       (...args: number[]) => number
     >
@@ -333,6 +380,7 @@ export function gltfOf(
     _tnw_web_load_gltf_finish: finish,
     _tnw_web_load_error: error,
     _tnw_web_gltf_file: file,
+    _tnw_web_gltf_image: image,
     _tnw_web_has_decoded_image: imageResident,
     _tnw_web_gltf_files_clear: clearFiles,
   } = host;
@@ -422,8 +470,27 @@ export function gltfOf(
     hasDecodedImage,
     // A ticket's atomic word wakes the owning browser thread when the engine finishes parsing.
     loadGltfAsync: async (bytes, files, immutableFiles) => {
+      // The browser decodes the pictures on its own threads and copies them to the GPU, so none of their pixels
+      // passes through the engine's memory. One it cannot decode stays with the engine's decoder, which names it.
+      const pictures =
+        image === undefined || typeof createImageBitmap === "undefined"
+          ? []
+          : embeddedPictures(bytes);
+      const bitmaps =
+        pictures.length === 0
+          ? []
+          : await Promise.all(
+              pictures.map(({ content, type }) =>
+                decodePicture(content, type, { premultiplyAlpha: "none" }).catch(() => undefined),
+              ),
+            );
       const ticket = h.scoped(() => {
         try {
+          bitmaps.forEach((bitmap, i) => {
+            if (bitmap === undefined) return;
+            const { id, drop } = holdImage(abi, bitmap);
+            if (image?.(pictures[i]?.index ?? 0, id, bitmap.width, bitmap.height) !== 0) drop();
+          });
           stageFiles(files, immutableFiles);
           const data = h.alloc(Math.max(1, bytes.byteLength), false);
           heapFor(abi, data + bytes.byteLength).set(bytes, data);

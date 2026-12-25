@@ -14568,6 +14568,11 @@ void hiddenPrecacheSharesShadowLodChains() {
     titan->setVisible(true);
     frames(3);
     CHECK(database.autoShadowLodBuilds() == 2);
+    // The web start compiles each part of a scene in a database of its own: it built every chain once more.
+    RenderDatabase start;
+    const uint64_t built = start.autoShadowLodBuilds();
+    (void)start.compileAsync(renderer, scene, camera, nullptr, WGPUTextureFormat_RGBA8Unorm);
+    CHECK(start.autoShadowLodBuilds() == built);
 }
 
 void autoShadowLodChainReducesSkinnedMeshWithExactError() {

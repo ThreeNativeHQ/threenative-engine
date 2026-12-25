@@ -14,6 +14,7 @@ import {
   VALUE,
   gltfOf,
   heapFor,
+  holdImage,
   isRef,
   packedRef,
   tslOf,
@@ -351,8 +352,6 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
     }, "vi");
   };
 
-  let imageId = 0;
-
   // A view over the attribute's storage, used only inside one call: the lease pins the storage and
   // nothing in between can grow the memory and detach the view. A kept view would detach on growth,
   // so the back end keeps JS arrays and copies through this (see defineBrowserClasses).
@@ -498,14 +497,12 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
       : {
           textureImage: (self: IEngineRef, bitmap: ImageBitmap) =>
             scoped(() => {
-              const images = (abi.tnImages ??= new Map());
-              const id = ++imageId;
-              images.set(id, bitmap);
+              const { id, drop } = holdImage(abi, bitmap);
               if (
                 abi._tnw_web_texture_image?.(handleOf(self), id, bitmap.width, bitmap.height) === 0
               )
                 return;
-              images.delete(id);
+              drop();
               throw new TypeError(abi.UTF8ToString(abi._tnw_web_error?.() ?? 0));
             }),
         }),

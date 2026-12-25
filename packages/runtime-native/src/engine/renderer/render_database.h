@@ -155,7 +155,7 @@ class RenderDatabase {
     /** How many projection decisions batching has made (PRD-613): a settled scene makes none per frame. */
     [[nodiscard]] uint64_t batchDecisions() const { return batchDecisions_; }
     [[nodiscard]] uint64_t paletteBuilds() const { return paletteBuilds_; }
-    /** Shadow LOD chains built so far, the hidden precache's included. */
+    /** Shadow LOD chains built so far on this thread, by every database. */
     [[nodiscard]] uint64_t autoShadowLodBuilds() const { return autoShadowLods_->builds; }
 
     /** Refreshed texture(object) bindings when `material` has no reflectors, storages, or PMREM source. */
@@ -520,7 +520,9 @@ class RenderDatabase {
         std::size_t sweepAt = 64;
         uint64_t builds = 0;
     };
-    std::shared_ptr<AutoShadowLods> autoShadowLods_ = std::make_shared<AutoShadowLods>();
+    /** One cache for every database of the thread: a chain simplifies a whole mesh and depends on nothing but the mesh. */
+    static const std::shared_ptr<AutoShadowLods>& sharedShadowLods();
+    std::shared_ptr<AutoShadowLods> autoShadowLods_ = sharedShadowLods();
     const shadows::ShadowLodChain* autoShadowLodFor(const std::shared_ptr<const BufferGeometry>& geometry,
                                                     const BufferAttribute* skinIndex,
                                                     const BufferAttribute* skinWeight);

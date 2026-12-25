@@ -85,7 +85,7 @@ namespace {
 // 12 = tnw_web_load_gltf_begin/done/finish (PRD-860, the loader thread).
 // 13 = the merged host: the Strata lane's 12 and 13 (tnw_web_load_gltf returns every scene, tnw_web_device_feature)
 // over PRD-860's 12, with tnw_web_load_gltf_finish returning the scenes too.
-// 16 = tnw_web_texture_image (a decoded ImageBitmap goes to the GPU without a read back).
+// 16 = tnw_web_texture_image and tnw_web_gltf_image (a decoded ImageBitmap goes to the GPU without a read back).
 constexpr uint32_t kWebHostAbi = 16;
 
 enum WebState : int { Pending = 0, Ready = 1, Failed = 2 };
@@ -820,6 +820,14 @@ extern "C" uint32_t tnw_web_read_target(const tn_handle_t* targetHandle, uint32_
 }
 
 namespace {
+/** The facade's bitmap `id` as an engine image; the facade's hold ends with its last owner. */
+std::shared_ptr<const ExternalImage> hostImage(uint32_t id, uint32_t w, uint32_t h) {
+    return std::make_shared<const ExternalImage>(id, w, h, [](uint32_t released) {
+        // The last owner can end on a pool worker, whose Module is another object.
+        MAIN_THREAD_ASYNC_EM_ASM({ Module["tnImages"]?.delete($0); }, released);
+    });
+}
+
 /** Any texture class, as the renderer reads it: the cast every material map takes (abi/bindings_material.cpp). */
 Texture* textureOf(const tn_handle_t* handle) {
     auto* object = handle == nullptr ? nullptr : tn::abi::objectOf(*handle);
@@ -860,10 +868,7 @@ extern "C" int tnw_web_texture_image(const tn_handle_t* textureHandle, uint32_t 
     std::vector<uint8_t>().swap(texture->data);
     texture->width = w;
     texture->height = h;
-    texture->external = std::make_shared<const ExternalImage>(id, w, h, [](uint32_t released) {
-        // The last owner can end on a pool worker, whose Module is another object.
-        MAIN_THREAD_ASYNC_EM_ASM({ Module["tnImages"]?.delete($0); }, released);
-    });
+    texture->external = hostImage(id, w, h);
     return 0;
 }
 
@@ -1150,10 +1155,17 @@ struct GltfFile {
 };
 using GltfFiles = std::map<std::string, GltfFile>;
 GltfFiles modelFiles;
+// The pictures inside the next model that the browser decoded, by glTF image index.
+using GltfImages = std::map<std::size_t, std::shared_ptr<const ExternalImage>>;
+GltfImages modelImages;
 
 #if TN_WEB_GLTF
-gltf::LoadResult loadModel(std::span<const uint8_t> bytes, const GltfFiles& files) {
+gltf::LoadResult loadModel(std::span<const uint8_t> bytes, const GltfFiles& files, const GltfImages& images) {
     gltf::LoadOptions options;
+    if (!images.empty()) options.externalImage = [&images](std::size_t index) -> std::shared_ptr<const ExternalImage> {
+        const auto found = images.find(index);
+        return found == images.end() ? nullptr : found->second;
+    };
     options.readUri = [&files](const std::string& uri) -> std::span<const uint8_t> {
         const auto found = files.find(uri);
         return found == files.end() ? std::span<const uint8_t>{} : std::span<const uint8_t>(found->second.bytes);
@@ -1217,6 +1229,7 @@ int shareModel(tn_context_t* context, const gltf::LoadResult& loaded, tn_handle_
 struct GltfJob {
     std::vector<uint8_t> bytes;
     GltfFiles files;
+    GltfImages images;
     gltf::LoadResult result;
     std::atomic<uint32_t> done{0};
 };
@@ -1224,9 +1237,10 @@ std::map<uint32_t, std::shared_ptr<GltfJob>> gltfJobs;  // main thread only
 uint32_t lastGltfJob = 0;
 
 void runGltfJob(GltfJob& job) {
-    job.result = loadModel(job.bytes, job.files);
+    job.result = loadModel(job.bytes, job.files, job.images);
     job.bytes = {};
     job.files = {};
+    job.images = {};
     job.done.store(1, std::memory_order_release);
 #ifdef __EMSCRIPTEN_PTHREADS__
     emscripten_futex_wake(&job.done, 1);
@@ -1313,8 +1327,18 @@ extern "C" int tnw_web_has_decoded_image(const char* uri) {
 #endif
 }
 
-/** Drops every file tnw_web_gltf_file kept. */
-extern "C" void tnw_web_gltf_files_clear() { modelFiles.clear(); }
+/** Image `index` of the next model is the bitmap the facade holds as `id`: the loader decodes and keeps no bytes of it. */
+extern "C" int tnw_web_gltf_image(uint32_t index, uint32_t id, uint32_t w, uint32_t h) {
+    if (w == 0 || h == 0) return 1;
+    modelImages[index] = hostImage(id, w, h);
+    return 0;
+}
+
+/** Drops every file and picture kept for the next model. */
+extern "C" void tnw_web_gltf_files_clear() {
+    modelFiles.clear();
+    modelImages.clear();
+}
 
 /** Why the last tnw_web_load_gltf call refused, or empty. */
 extern "C" const char* tnw_web_load_error() { return loadFailure.c_str(); }
@@ -1334,7 +1358,7 @@ extern "C" int tnw_web_load_gltf(tn_context_t* context, const uint8_t* bytes, ui
     loadFailure.clear();
 #if TN_WEB_GLTF
     if (!context || !bytes || !size || !count || !scenes) return loadFailure = "TN_WASM_GLTF: invalid arguments", 1;
-    return shareModel(context, loadModel(std::span<const uint8_t>(bytes, size), modelFiles), out, capacity, count, scenes);
+    return shareModel(context, loadModel(std::span<const uint8_t>(bytes, size), modelFiles, modelImages), out, capacity, count, scenes);
 #else
     (void)context; (void)bytes; (void)size; (void)out; (void)capacity; (void)count; (void)scenes;
     loadFailure = "TN_WASM_GLTF_UNAVAILABLE: this web engine was built without cgltf";
@@ -1356,6 +1380,7 @@ extern "C" uint32_t tnw_web_load_gltf_begin(const uint8_t* bytes, uint32_t size)
     auto job = std::make_shared<GltfJob>();
     job->bytes.assign(bytes, bytes + size);
     job->files = std::exchange(modelFiles, {});
+    job->images = std::exchange(modelImages, {});
     gltfJobs[++lastGltfJob] = job;
     queueGltfJob(std::move(job));
     return lastGltfJob;
