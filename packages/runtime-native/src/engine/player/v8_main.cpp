@@ -116,9 +116,10 @@ v8::Local<v8::String> v8str(v8::Isolate* isolate, const std::string& s) {
 // The shim manifest's pure-JS globals (URL, URLSearchParams, AbortController, TextEncoder/Decoder, Blob,
 // Headers, streams, the Event classes), from the same embedded scripts the legacy host evaluates. Without
 // them a game that reads `location.search` or aborts a request died at startup on the player (PRD-784
-// sweep: skinned-crowd, procedural-animals). Scripts that need host natives the player lacks stay out:
-// storage, image-bitmap and scheduler-yield. tests/player-host-globals.test.mjs runs this list.
-constexpr const char* kPlayerRuntimeScripts[] = {"fetch-polyfill", "streams-polyfill", "url-worker-polyfill", "event-constructors-setup"};
+// sweep: skinned-crowd, procedural-animals). The storage script reaches the file through the functions that
+// installLocalStorage() adds. Scripts that need host natives the player lacks stay out: image-bitmap and
+// scheduler-yield. tests/player-host-globals.test.mjs runs this list.
+constexpr const char* kPlayerRuntimeScripts[] = {"fetch-polyfill", "streams-polyfill", "url-worker-polyfill", "event-constructors-setup", "storage-polyfill"};
 // Keep the shim's local blob/data handling for the packaged fetch facade. Do not install its
 // network fetch as the default: the player has no __httpRequestAsync binding.
 constexpr const char* kPlayerRuntimeTail = R"JS(
@@ -272,10 +273,12 @@ class V8Game {
     uint64_t liveHandles() const { return services_ ? services_->outstandingHandleCount() : 0; }
     /** Tells the game's page whether its window is hidden, as a browser sets `document.hidden` (PRD-906). */
     void setVisibility(bool hidden);
+    void losePointer() { tell("__tnPointerLost", false); }
     /** The code a game passed to `process.exit`, or -1 while it asked for none. */
     int quitCode() const { return quitCode_; }
 
   private:
+    void tell(const char* name, bool value);
 #if TN_PLAYER_CANVAS2D
     // Declared before services_ so the contexts outlive the JS objects that point at them.
     std::vector<std::unique_ptr<mystral::canvas::Canvas2DContext>> canvases_;
@@ -314,6 +317,7 @@ class V8Game {
     inspect::Endpoint* endpoint_ = nullptr;
     std::string assetPath_;
     std::unique_ptr<mystral::storage::DerivedAssetStore> derivedAssets_;
+    mystral::storage::LocalStorage localStorage_;
     std::vector<uint8_t> assetBytes_;
     assets::Package assets_;
     shader::graph::Node post_;
@@ -363,6 +367,7 @@ class V8Game {
     static void assetMemoRead(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void assetMemoWrite(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void assetMemoDelete(const v8::FunctionCallbackInfo<v8::Value>& info);
+    void installLocalStorage(v8::Local<v8::Context> ctx, const std::string& gamePath);
     v8::Local<v8::Value> adapterValue();
   public:
     void setAdapter(std::vector<std::pair<std::string, std::string>> info) { adapterInfo_ = std::move(info); }
@@ -936,6 +941,46 @@ void V8Game::assetMemoDelete(const v8::FunctionCallbackInfo<v8::Value>& info) {
         removed = game.derivedAssets_->remove(std::string(*keyValue, keyValue.length()));
     }
     info.GetReturnValue().Set(v8::Boolean::New(isolate, removed));
+}
+
+// The file behind the game's localStorage: the legacy host's store, file name and functions (runtime.cpp
+// setupStorage), so a game keeps its save on either host. A check has no player, so it stays in memory.
+void V8Game::installLocalStorage(v8::Local<v8::Context> ctx, const std::string& gamePath) {
+    using mystral::storage::LocalStorage;
+    if (hasGpu_) {
+        std::error_code noFolder;
+        localStorage_.init(LocalStorage::prepareStorageFile(LocalStorage::getStorageDirectory(), gamePath,
+                                                            std::filesystem::current_path(noFolder).string()));
+    }
+    const auto install = [&](const char* name, v8::FunctionCallback call) {
+        ctx->Global()
+            ->Set(ctx, v8str(isolate_, name),
+                  v8::Function::New(ctx, call, v8::External::New(isolate_, &localStorage_)).ToLocalChecked())
+            .Check();
+    };
+    using Info = v8::FunctionCallbackInfo<v8::Value>;
+    static const auto store = [](const Info& info) -> LocalStorage& {
+        return *static_cast<LocalStorage*>(info.Data().As<v8::External>()->Value());
+    };
+    static const auto text = [](const Info& info, int index) {
+        v8::String::Utf8Value value(info.GetIsolate(), info[index]);
+        return *value ? std::string(*value, value.length()) : std::string();
+    };
+    install("__storageGetItem", [](const Info& info) {
+        const std::string key = text(info, 0);
+        if (store(info).has(key)) info.GetReturnValue().Set(v8str(info.GetIsolate(), store(info).getItem(key)));
+        else info.GetReturnValue().SetNull();
+    });
+    install("__storageSetItem", [](const Info& info) { store(info).setItem(text(info, 0), text(info, 1)); });
+    install("__storageRemoveItem", [](const Info& info) { store(info).removeItem(text(info, 0)); });
+    install("__storageClear", [](const Info& info) { store(info).clear(); });
+    install("__storageKey", [](const Info& info) {
+        const int index = info[0]->Int32Value(info.GetIsolate()->GetCurrentContext()).FromMaybe(-1);
+        if (index >= 0 && index < store(info).length())
+            info.GetReturnValue().Set(v8str(info.GetIsolate(), store(info).key(index)));
+        else info.GetReturnValue().SetNull();
+    });
+    install("__storageLength", [](const Info& info) { info.GetReturnValue().Set(store(info).length()); });
 }
 
 void V8Game::waitForRenderer(const v8::FunctionCallbackInfo<v8::Value>& info) {
@@ -2047,6 +2092,7 @@ bool V8Game::start(const std::string& path, std::string& error) {
                       v8::Function::New(ctx, callback, self).ToLocalChecked())
                 .Check();
     }
+    installLocalStorage(ctx, path);
     v8::Local<v8::Script> script;
     v8::ScriptOrigin origin(
 #if V8_MAJOR_VERSION < 12
@@ -2385,6 +2431,8 @@ void V8Game::safePoint() {
     services_->clearFrameHandles();
     services_->beginFrame();
     adapter_->collect();
+    // Here and not at exit only: a player that is killed keeps what its last frame saved.
+    localStorage_.flushIfDirty();
 }
 
 json::Value V8Game::resource(const std::string& id, uint64_t tick) const {
@@ -2401,20 +2449,23 @@ json::Value V8Game::resource(const std::string& id, uint64_t tick) const {
     return json::Value::makeNull();
 }
 
-void V8Game::setVisibility(bool hidden) {
+void V8Game::setVisibility(bool hidden) { tell("__tnSetVisibility", hidden); }
+
+/** Call a global that the host's script installed for a window event; one that is absent is skipped. */
+void V8Game::tell(const char* name, bool value) {
     if (isolate_ == nullptr || js_.IsEmpty()) return;
     v8::Isolate::Scope isolateScope(isolate_);
     v8::HandleScope scope(isolate_);
     v8::Local<v8::Context> ctx = js_.Get(isolate_);
     v8::Context::Scope contextScope(ctx);
     v8::Local<v8::Value> set;
-    if (!ctx->Global()->Get(ctx, v8str(isolate_, "__tnSetVisibility")).ToLocal(&set) || !set->IsFunction()) return;
+    if (!ctx->Global()->Get(ctx, v8str(isolate_, name)).ToLocal(&set) || !set->IsFunction()) return;
     // The shim reports a listener that throws itself; this catches a shim that is missing or broken,
     // which would otherwise drop the window's event without a word.
     v8::TryCatch tryCatch(isolate_);
-    v8::Local<v8::Value> hiddenValue = v8::Boolean::New(isolate_, hidden);
-    (void)set.As<v8::Function>()->Call(ctx, ctx->Global(), 1, &hiddenValue);
-    if (tryCatch.HasCaught()) std::cerr << "TN_PLAYER_VISIBILITY: __tnSetVisibility threw\n";
+    v8::Local<v8::Value> argument = v8::Boolean::New(isolate_, value);
+    (void)set.As<v8::Function>()->Call(ctx, ctx->Global(), 1, &argument);
+    if (tryCatch.HasCaught()) std::cerr << "TN_PLAYER_WINDOW_EVENT: " << name << " threw\n";
 }
 
 }  // namespace
@@ -2536,6 +2587,10 @@ int main(int argc, char** argv) {
         const char* set = std::getenv("GST_PLUGIN_PATH_1_0");
         setenv("GST_PLUGIN_PATH_1_0",
                (set && set[0] ? plugins.string() + ":" + set : plugins.string()).c_str(), 1);
+        // The libraries a system may not have under the same name (libvpx) travel with them.
+        const char* libraries = std::getenv("LD_LIBRARY_PATH");
+        setenv("LD_LIBRARY_PATH",
+               (libraries && libraries[0] ? std::string(libraries) + ":" + plugins.string() : plugins.string()).c_str(), 1);
     }
 #endif
     if (!checkRequest.empty() && !checkGame)
@@ -2632,6 +2687,7 @@ int main(int argc, char** argv) {
     configured.frameWithoutView = [&game] { game.frameWithoutView(); };
     // PRD-906: the window the person hid is the page's visibility, and a game's process.exit ends the run.
     configured.visibility = [&game](bool hidden) { game.setVisibility(hidden); };
+    configured.pointerLost = [&game] { game.losePointer(); };
     configured.exitCode = [&game] { return game.quitCode(); };
     configured.overlay = [&game] { return game.overlay(); };
     configured.drawOverlay = [&game](Renderer& renderer) { game.drawOverlay(renderer); };

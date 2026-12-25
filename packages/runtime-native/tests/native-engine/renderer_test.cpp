@@ -3858,7 +3858,7 @@ void mainPassRecordsChangedBlocks() {
     std::vector<DrawItem> changed = items;
     changed[70].positions = &wide->positions; changed[70].indices = &wide->indices;
     const std::vector<DrawItem> fewer(items.begin(), items.begin() + 40);
-    struct Seen { std::vector<uint8_t> pixels; uint32_t recorded, draws; uint64_t triangles; };
+    struct Seen { std::vector<uint8_t> pixels; uint32_t recorded, draws; uint64_t triangles; uint32_t bundles; };
     const auto run = [&](const std::vector<const std::vector<DrawItem>*>& frames) {
         EventQueue events;
         Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
@@ -3872,7 +3872,8 @@ void mainPassRecordsChangedBlocks() {
             const auto& f = renderer.lastFrame();
             const uint32_t recorded = f.mainRecorded, draws = f.draws;
             const uint64_t triangles = f.triangles;
-            seen.push_back({read(renderer, events), recorded, draws, triangles});
+            const uint32_t bundles = f.mainBundles;
+            seen.push_back({read(renderer, events), recorded, draws, triangles, bundles});
         }
         return seen;
     };
@@ -3890,6 +3891,47 @@ void mainPassRecordsChangedBlocks() {
     CHECK(seen[3].pixels != seen[2].pixels);  // the changed draw reached the screen
     CHECK(seen[2].recorded == 0 && seen[4].recorded == 0);
     CHECK(seen[3].recorded == 16);  // rows 64 to 79, not all 80
+    // A block that changes frame after frame goes straight into the pass: one bundle at its first change, none while it
+    // keeps changing, one when it settles, and every frame's picture and counters stay those of a fresh renderer.
+    const std::vector<const std::vector<DrawItem>*> turning = {&items, &changed, &items, &changed, &items, &items, &items};
+    const auto moved = run(turning);
+    const uint32_t bundles[] = {3, 1, 0, 0, 0, 1, 0}, recorded[] = {80, 16, 16, 16, 16, 16, 0};
+    for (std::size_t f = 0; f < turning.size(); ++f) {
+        const Seen whole = run({turning[f]}).back();
+        std::printf("moving block frame %zu: bundles %u, recorded %u, draws %u/%u\n", f, moved[f].bundles, moved[f].recorded,
+                    moved[f].draws, whole.draws);
+        CHECK(moved[f].bundles == bundles[f] && moved[f].recorded == recorded[f]);
+        CHECK(!whole.pixels.empty() && moved[f].pixels == whole.pixels);
+        CHECK(moved[f].draws == whole.draws && moved[f].triangles == whole.triangles);
+    }
+    // The draws after the viewport copy (from the first one that samples the frame behind it) follow the same rule, and a
+    // change before the copy leaves them alone.
+    std::vector<DrawItem> soft = items;
+    shader::MaterialNodes behind;
+    behind.colorNode = shader::graph::vec4({shader::graph::viewportDepth(shader::graph::screenUV()), shader::graph::float_(0.5),
+                                            shader::graph::float_(0.25), shader::graph::float_(0.5)});
+    std::array<shader::StandardMaterial, 80> softMaterials = materials;
+    for (std::size_t i = 0; i < soft.size(); ++i) {
+        soft[i].material = &softMaterials[i];
+        if (i < 40) continue;
+        soft[i].transparent = true;
+        soft[i].nodes = &behind;
+    }
+    std::vector<DrawItem> softChanged = soft, solidChanged = soft;
+    softChanged[75].positions = &wide->positions; softChanged[75].indices = &wide->indices;
+    solidChanged[5].positions = &wide->positions; solidChanged[5].indices = &wide->indices;
+    const std::vector<const std::vector<DrawItem>*> drifting = {&soft, &softChanged, &soft, &softChanged, &soft, &soft, &soft, &solidChanged};
+    const auto drifted = run(drifting);
+    const uint32_t softBundles[] = {4, 1, 0, 0, 0, 1, 0, 1}, softRecorded[] = {80, 8, 8, 8, 8, 8, 0, 32};
+    for (std::size_t f = 0; f < drifting.size(); ++f) {
+        const Seen whole = run({drifting[f]}).back();
+        std::printf("after the copy, frame %zu: bundles %u, recorded %u, draws %u/%u\n", f, drifted[f].bundles, drifted[f].recorded,
+                    drifted[f].draws, whole.draws);
+        CHECK(drifted[f].bundles == softBundles[f] && drifted[f].recorded == softRecorded[f]);
+        CHECK(!whole.pixels.empty() && drifted[f].pixels == whole.pixels);
+        CHECK(drifted[f].draws == whole.draws && drifted[f].triangles == whole.triangles);
+    }
+    CHECK(drifted[1].pixels != drifted[0].pixels && drifted[0].pixels != seen[0].pixels);
 }
 
 // PRD-754: two exactly coplanar quads, where three's order (equal depth, then id) and a state order (material first)

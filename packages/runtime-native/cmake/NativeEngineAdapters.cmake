@@ -352,6 +352,11 @@ if(TN_NODE_EXECUTABLE)
             COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-real-input.mjs
                 $<TARGET_FILE:tn-native-engine-player-v8>)
         set_tests_properties(native_engine_player_real_input PROPERTIES LABELS "native-engine" TIMEOUT 300)
+        # Switching to another window and back keeps mouse look, and ends the game's pointer capture on the way.
+        add_test(NAME native_engine_player_focus_input
+            COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-focus-input.mjs
+                $<TARGET_FILE:tn-native-engine-player-v8>)
+        set_tests_properties(native_engine_player_focus_input PROPERTIES LABELS "native-engine" TIMEOUT 300)
         if(TN_ENGINE_PLAYER_UI_OVERLAY)
             add_test(NAME native_engine_player_ui_keyboard
                 COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-keyboard.mjs
@@ -366,6 +371,10 @@ if(TN_NODE_EXECUTABLE)
                 COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-real-input.mjs
                     $<TARGET_FILE:tn-native-engine-player-v8> --ui)
             set_tests_properties(native_engine_player_real_input_ui PROPERTIES LABELS "native-engine" TIMEOUT 300)
+            add_test(NAME native_engine_player_focus_input_ui
+                COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-focus-input.mjs
+                    $<TARGET_FILE:tn-native-engine-player-v8> --ui)
+            set_tests_properties(native_engine_player_focus_input_ui PROPERTIES LABELS "native-engine" TIMEOUT 300)
         endif()
     endif()
     add_test(NAME native_engine_player_async_bridge

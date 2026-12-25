@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 
 namespace tn::engine::world {
 
@@ -13,7 +14,8 @@ namespace tn::engine::world {
  */
 class FixedStepClock {
   public:
-    FixedStepClock(double step, uint32_t maxSteps);
+    /** `maxElapsed` is loop.ts's `maxPhysicsDeltaTime`: the most wall time, in seconds, that one frame adds. */
+    FixedStepClock(double step, uint32_t maxSteps, double maxElapsed = std::numeric_limits<double>::infinity());
 
     /** Begin at `nowMs`; the next advance from that same timestamp banks nothing. */
     void start(double nowMs);
@@ -30,6 +32,7 @@ class FixedStepClock {
   private:
     double step_;
     uint32_t maxSteps_;
+    double maxElapsed_;
     double accumulator_ = 0.0;
     double lastTime_ = 0.0;
     bool started_ = false;

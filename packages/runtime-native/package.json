@@ -55,6 +55,7 @@
     "scripts/bundle.mjs",
     "scripts/check-android-16kb-alignment.mjs",
     "scripts/check-source-list.mjs",
+    "scripts/collect-gstreamer.mjs",
     "scripts/desktop-distribution.mjs",
     "scripts/windows-installer.mjs",
     "scripts/windows-installer.nsi",

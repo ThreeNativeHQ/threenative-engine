@@ -236,6 +236,7 @@ namespace {
 constexpr uint32_t kWidth = 1280;
 constexpr uint32_t kHeight = 720;
 constexpr double kTickStep = 1.0 / 60;
+constexpr double kMaxElapsed = 1.0 / 20;  // loop.ts MAX_PHYSICS_DELTA_SECONDS: a late frame slows the game instead of making the next one later still
 // How long a launched runner may take to send its first request before the host stops holding the
 // boot for it. The game's own attach timeout is the same 30 s (PLAYTEST_ATTACH_TIMEOUT_MS), so the
 // two never disagree about when a missing runner is a failure.
@@ -491,6 +492,9 @@ bool offerToUi(Window& window, const Game& game, const SDL_Event& event) {
         window.buttons = down ? window.buttons | button : window.buttons & ~button;
     }
     if (!game.uiPointer || window.width == 0 || window.height == 0) return false;
+    // A captured pointer is the game's, as under a page's pointer lock: the cursor's hidden position under a HUD
+    // region took the whole mouse look. A release still ends a press the page holds.
+    if (event.type != SDL_EVENT_MOUSE_BUTTON_UP && SDL_GetWindowRelativeMouseMode(window.handle)) return false;
     const float x = motion ? event.motion.x : event.button.x, y = motion ? event.motion.y : event.button.y;
     return game.uiPointer(motion ? "pointermove" : down ? "pointerdown" : "pointerup", x / float(window.width),
                           y / float(window.height), window.buttons);
@@ -519,6 +523,14 @@ bool pumpEvents(Window& window, const Game& game) {
         }
         if (event.type == SDL_EVENT_WINDOW_RESTORED || event.type == SDL_EVENT_WINDOW_SHOWN) {
             if (game.visibility) game.visibility(false);
+            continue;
+        }
+        // A browser ends pointer lock when its window loses the focus, and tells the page. SDL keeps the capture
+        // and takes the mouse again on return, so the game never learns that the player left.
+        if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+            window.buttons = 0;  // their releases go to another window
+            if (game.uiPointer) game.uiPointer("pointercancel", 0, 0, 0);
+            if (game.pointerLost && SDL_GetWindowRelativeMouseMode(window.handle)) game.pointerLost();
             continue;
         }
         if (!offered && offerToUi(window, game, event)) continue;
@@ -1126,7 +1138,11 @@ struct Session {
      * JavaScript stalls every wgpu call that script makes, such as a synchronous target draw (PRD-854). After a
      * frame whose script touched the renderer, the next present waits here and the next frame-boundary wait posts
      * it; any other frame posts its present at once, so it still overlaps the next frame's script.
+     * A script that touched the renderer once does it again: a game that draws a target every few frames met the
+     * present on each of them (13 ms of a 16.7 ms frame). So the present stays behind for kTouchMemory frames.
      */
+    static constexpr int kTouchMemory = 120;
+    int touchedFrames = 0;
     std::function<void()> pendingPresent;
     bool rendererTouched = false;  // the game's script reached the render barrier since the last frame was posted
     /**
@@ -1147,7 +1163,7 @@ struct Session {
         if (renderThread && renderer) renderer->collectFrame();
         if (rethrow && renderError) std::rethrow_exception(std::exchange(renderError, nullptr));
     }
-    world::FixedStepClock clock{kTickStep, 5};
+    world::FixedStepClock clock{kTickStep, 5, kMaxElapsed};
     uint64_t drivenTicks = 0;
     double nowMs = 0;
     std::unique_ptr<inspect::Endpoint> endpoint;
@@ -1369,7 +1385,7 @@ int Session::initialize() {
     host.tick = [this] { return tick(); };
     host.setLiveClock = [this](bool) {
         waitRenderThread(true);
-        clock = world::FixedStepClock{kTickStep, 5};
+        clock = world::FixedStepClock{kTickStep, 5, kMaxElapsed};
         clock.start(0);
         freeRunStart = std::chrono::steady_clock::now();
     };
@@ -1564,8 +1580,9 @@ int Session::initialize() {
                 // The jobs hold renderers, never scene data, and the game thread does not touch them until
                 // its next waitRenderThread().
                 renderJobPosted = true;
+                touchedFrames = std::exchange(rendererTouched, false) ? kTouchMemory : std::max(0, touchedFrames - 1);
                 renderThread->post([this, format, queue = context->getQueue(), presentationEpoch,
-                                    deferPresent = std::exchange(rendererTouched, false)]() mutable {
+                                    deferPresent = touchedFrames > 0]() mutable {
                     const double begin = threadCpuMs();
                     try {
                         for (auto& job : encodeJobs) job();

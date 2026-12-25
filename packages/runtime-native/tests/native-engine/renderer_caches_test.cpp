@@ -251,6 +251,7 @@ void pipelines() {
     CHECK(depthOnly != nullptr && depthOnly != first);
     CHECK(cache.get(vs, nullptr, shadow) == depthOnly);
     CHECK(cache.compiles() == 2);
+    CHECK(cache.shaderModules() == 2);  // both pipelines read one vertex module
 
     // Emitted stages answer from their ids: after the first lookup of each, no text is built.
     const uint64_t texts = cache.textLookups();
@@ -274,6 +275,7 @@ void pipelines() {
     edited.wgsl.code += "\n// edited\n";
     WGPURenderPipeline other = cache.get(edited, &fs, color);
     CHECK(other != nullptr && other != first && cache.compiles() == 3);
+    CHECK(cache.shaderModules() == 3);  // only the edited text is new
 
     // Every field of the target is part of the key, by id as by text.
     PipelineTarget blended = color;

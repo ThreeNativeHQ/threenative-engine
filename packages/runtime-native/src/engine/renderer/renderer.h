@@ -960,6 +960,7 @@ public:
         /** PRD-754: the draws the main pass recorded into its bundle this frame (zero while it holds), why its key
          *  moved (RecordCause), and the wall ms spent recording bundles and encoding the shadow passes directly. */
         uint32_t mainRecorded = 0, shadowRecorded = 0;
+        uint32_t mainBundles = 0;  // the bundles made for the main pass's blocks
         uint8_t recordCause = 0;
         double recordMs = 0, shadowEncodeMs = 0;
         /** The shadow maps (sun or lamp, not virtual) kept from the last frame because nothing they draw changed: their
@@ -1823,11 +1824,16 @@ private:
         uint32_t draws = 0;
         uint64_t triangles = 0;
         FrameStats::SkinnedPass skinned;
+        bool moving = false;         // a main block: its rows changed in the frame before too
+        std::vector<uint32_t> rows;  // a main block without a bundle: the draws this frame's pass encodes itself
     };
     std::vector<ShadowBundle> shadowBundles_;
-    /** The main pass without retained rows, up to its viewport copy: its depth-only rows and its draws, each in blocks
-     *  that replay while their own rows hold. `mainBundle_` is null then. */
-    std::array<std::vector<ShadowBundle>, 2> mainBlocks_;
+    /** The main pass without retained rows: its depth-only rows and its draws, then the same two for the draws after its
+     *  viewport copy, each in blocks that replay while their own rows hold. `mainBundle_` and `viewportBundle_` are null then. A block that changes frame after frame (depth
+     *  order under a moving camera) goes straight into the pass: a bundle has no destroy(), so on the web thousands of
+     *  one-frame bundles waited for the garbage collector and were freed at once, a stall of 50 to 240 ms. */
+    std::array<std::vector<ShadowBundle>, 4> mainBlocks_;
+    bool mainOpen_ = false;  // a block has no bundle, so an unchanged frame still visits the blocks
     std::vector<WGPURenderBundle> mainExecute_;
     void dropMainBlocks();
     RenderFeatures features_ = kBuildRenderFeatures;  // the host's (PRD-840); read through features()
