@@ -1498,9 +1498,10 @@ describe("IAssetLoader compressed textures", () => {
   });
 
   it.each([
-    ["a replaced matrix attribute at the same version and count", false],
-    ["a replaced authored bounding sphere", true],
-  ])("sizes a streamed texture again after %s", async (_name, authored) => {
+    ["a replaced matrix attribute at the same version and count", true, false],
+    ["a replaced matrix attribute and authored sphere", true, true],
+    ["a replaced authored sphere alone", false, true],
+  ])("sizes a streamed texture again after %s", async (_name, replaceMatrix, authored) => {
     const host = ktx2Host(wholeKtx2(2048, 12, 0), { ranges: true });
     vi.stubGlobal("fetch", host.read);
     let clock = 0;
@@ -1515,7 +1516,7 @@ describe("IAssetLoader compressed textures", () => {
     const texture = (await assets.texture("rock.png")) as CompressedTexture;
     const width = texture.image.width;
     const field = new InstancedMesh(new BoxGeometry(), new MeshBasicMaterial({ map: texture }), 1);
-    field.setMatrixAt(0, new Matrix4().makeTranslation(0, 0, 100));
+    field.setMatrixAt(0, new Matrix4().makeTranslation(0, 0, replaceMatrix ? 100 : -2));
     if (authored) field.boundingSphere = new Sphere(new Vector3(0, 0, 100), 1);
     field.updateMatrixWorld(true);
     const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
@@ -1526,7 +1527,7 @@ describe("IAssetLoader compressed textures", () => {
     const moved = new InstancedBufferAttribute(new Float32Array(16), 16);
     new Matrix4().makeTranslation(0, 0, -2).toArray(moved.array);
     moved.version = field.instanceMatrix.version;
-    field.instanceMatrix = moved;
+    if (replaceMatrix) field.instanceMatrix = moved;
     if (authored) field.boundingSphere = new Sphere(new Vector3(0, 0, -2), 1);
     clock += 1000;
     assets.updateTextureMips?.(field, camera, 2048);

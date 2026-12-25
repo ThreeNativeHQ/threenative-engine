@@ -34,6 +34,12 @@
       "screenshot": "sunset.png"
     },
     {
+      "kind": "wait",
+      "waitTicks": 600,
+      "release": true,
+      "label": "frozen"
+    },
+    {
       "kind": "input",
       "press": "KeyR",
       "holdTicks": 1,
@@ -147,6 +153,16 @@
           {
             "label": "dark",
             "equals": "stranded"
+          }
+        ]
+      },
+      {
+        "entity": "follower.0",
+        "component": "posed",
+        "atSteps": [
+          {
+            "label": "frozen",
+            "gte": 800
           }
         ]
       },
