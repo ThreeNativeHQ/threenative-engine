@@ -377,7 +377,7 @@ jobs:
                   pnpm exec vitest run scripts/__tests__/ci-*.spec.ts
                 fi
               else
-                # A manifest or Vite config already selects every spec, including CI contracts.
+                # A package.json change already selects every spec, including CI contracts.
                 pnpm exec vitest run --shard "$TN_SUITE_UNIT_SHARD"
               fi
               ;;

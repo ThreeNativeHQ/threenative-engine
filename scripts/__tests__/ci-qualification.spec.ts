@@ -340,7 +340,8 @@ describe("PRD-731 the review lane", () => {
   });
 
   it("splits review changes that trigger the entire Vitest suite and rejects a missing shard", () => {
-    for (const file of ["packages/core/package.json", "examples/game-kernels/vite.config.ts"]) {
+    expect(review("examples/game-kernels/vite.config.ts").unitMatrix.shard).toEqual(["1/1"]);
+    for (const file of ["packages/core/package.json", "examples/game-kernels/package.json"]) {
       const plan = review(file);
       expect(plan.selection).toBe("review");
       expect(plan.unitMatrix.shard).toEqual(["1/4", "2/4", "3/4", "4/4"]);

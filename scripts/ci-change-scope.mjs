@@ -126,10 +126,9 @@ export function selectionPlan(
   const template = selection === "template";
   const engine = selection === "native-engine";
   const review = selection === "review";
-  // Vitest's forceRerunTriggers turn related into the entire suite for these inputs.
+  // A package.json change makes Vitest related select every spec.
   const allUnits =
-    review &&
-    files.some((file) => /(^|\/)(package\.json|(?:vite|vitest)\.config\.[^/]+)$/.test(file));
+    review && files.some((file) => file === "package.json" || file.endsWith("/package.json"));
   const representative = full && !qualification && representativeTemplates(files, target);
   const checks = {
     docs: !reused,
