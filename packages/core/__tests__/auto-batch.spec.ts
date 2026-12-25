@@ -619,11 +619,13 @@ describe("AutoBatch", () => {
     town(100, scene);
     let watches = 0;
     let changed: number[] = [];
+    let watched: readonly Mesh[] = [];
     Object.assign(scene, {
       __tnGuardCheck: () => changed.splice(0),
       __tnGuardCheckAncestors: () => [],
       __tnGuardWatch: (sources: readonly Mesh[]) => {
         watches += 1;
+        watched = sources;
         return sources.length;
       },
     });
@@ -637,10 +639,15 @@ describe("AutoBatch", () => {
     }
     expect(batch.census.restored).toBe(10);
     expect(watches).toBe(settled);
+    // A second merge sends the list again, with the sources that are still in it and no empty place.
+    town(4, scene);
+    run(batch, 8);
+    expect(watches).toBe(settled + 1);
+    expect(watched.map((mesh) => mesh?.isMesh)).toEqual(Array(94).fill(true));
     changed = Array.from({ length: 40 }, (_, at) => 20 + at);
     run(batch, 1);
     expect(batch.census.restored).toBe(50);
-    expect(watches).toBe(settled + 1);
+    expect(watches).toBe(settled + 2);
   });
 
   it("stops a lap at its time budget also where sources came back", () => {

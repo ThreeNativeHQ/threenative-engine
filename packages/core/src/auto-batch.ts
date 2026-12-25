@@ -908,9 +908,7 @@ export class AutoBatch {
     // when a quarter of it is holes, not for each source that comes back.
     this.#holes += given;
     if (this.#holes * 4 >= this.#records.length) {
-      this.#records = this.#records.filter((record) => !record.out);
-      this.#holes = 0;
-      this.#cursor = 0;
+      this.#closeHoles();
       this.#watchEngine();
     } else {
       this.#records.forEach((record, at) => {
@@ -1005,12 +1003,19 @@ export class AutoBatch {
     return given;
   }
 
+  #closeHoles(): void {
+    this.#records = this.#records.filter((record) => !record.out);
+    this.#holes = 0;
+    this.#cursor = 0;
+  }
+
   /**
    * Hands the engine's guard the sources as they are now. It runs in the same frame as each merge
    * and each give-back, so no game code runs between the state merged and the state watched.
    */
   #watchEngine(): void {
     if (this.#engine === undefined) return;
+    if (this.#holes > 0) this.#closeHoles();
     const ancestors = [...this.#ancestors.keys()];
     this.#watchedAncestors = ancestors;
     this.#engine.__tnGuardWatch(
