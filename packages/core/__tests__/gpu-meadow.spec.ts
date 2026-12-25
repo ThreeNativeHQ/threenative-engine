@@ -1,9 +1,11 @@
 import {
   type BufferGeometry,
+  Group,
   type Material,
   Mesh,
   PerspectiveCamera,
   PlaneGeometry,
+  Scene,
   Vector3,
 } from "three";
 import { vec3 } from "three/tsl";
@@ -112,6 +114,38 @@ describe("MeadowGrass3D", () => {
       "raise heightSampleSpacing",
     );
     expect(() => meadow().attachRenderer(renderer([], [], "webgl2"))).toThrow("needs WebGPU");
+  });
+
+  // Nothing submits the culling of a scene that is not drawn. Behind a menu it piled up, and the
+  // first frame after it sent hundreds of frames of culling at once: 20 s on an Intel HD 620.
+  it("asks for no work while the scene or a group above it is hidden", () => {
+    const grass = meadow();
+    const group = new Group().add(grass);
+    const scene = new Scene().add(group);
+    const dispatched: unknown[] = [];
+    const frame = () => grass.process(renderer(dispatched), new PerspectiveCamera());
+    for (const above of [scene, group, grass]) {
+      above.visible = false;
+      frame();
+      expect(dispatched).toEqual([]);
+      above.visible = true;
+    }
+    frame();
+    expect(dispatched).toEqual([grass.warmupNodes]);
+  });
+
+  // The Wasm engine keeps kernels until the next draw, and declines draws while the GPU is behind.
+  it("asks for no work on a frame the renderer will not draw", () => {
+    const grass = meadow();
+    const dispatched: unknown[] = [];
+    const gated = renderer(dispatched);
+    let busy = true;
+    Object.assign(gated.raw as object, { frameGated: () => busy });
+    grass.process(gated, new PerspectiveCamera());
+    expect(dispatched).toEqual([]);
+    busy = false;
+    grass.process(gated, new PerspectiveCamera());
+    expect(dispatched).toEqual([grass.warmupNodes]);
   });
 
   it("stops and lets go of its draws when it leaves the tree", () => {

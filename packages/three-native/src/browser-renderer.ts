@@ -719,6 +719,15 @@ export function defineWebRenderer(
       return this.backend.hasFeature(name);
     }
 
+    /**
+     * Whether a draw started now would be declined, because two drawn frames are still on the GPU. Kernels
+     * wait for the next draw, so work that only that draw reads asks here first: queued on every declined
+     * frame it ran all at once, 406 frames of leaf culling in one submission of 20 s.
+     */
+    frameGated(): boolean {
+      return !this.#frameOpen && module._tnw_web_frame(WEB_FRAME_FIELD.gpuBusy) === 1;
+    }
+
     render(scene: unknown, camera: unknown): void {
       if (this.#adapter === undefined)
         throw new Error("TN_WASM_RENDERER: render() before init() finished.");
@@ -731,7 +740,7 @@ export function defineWebRenderer(
       // texture already taken, so refusing it saves no frame and presents the world without it.
       // Measured on Lantern Vale: every cover over a drawn frame was refused, so the loading screen
       // flickered black for the whole environment bake and then showed the unfinished world.
-      if (!this.#frameOpen && module._tnw_web_frame(WEB_FRAME_FIELD.gpuBusy) === 1) {
+      if (this.frameGated()) {
         // A lost device leaves its frames on the GPU for good, so the gate declines every later frame
         // and no draw ever returns a status: name the loss here, where the frame poll just ran.
         if (this.#noticeLost()) return;
