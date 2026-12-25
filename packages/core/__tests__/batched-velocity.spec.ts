@@ -2,10 +2,10 @@ import {
   BatchedMesh,
   BoxGeometry,
   DataTexture,
-  Matrix4,
   Mesh,
   MeshStandardMaterial,
   Scene,
+  type Texture,
 } from "three";
 import { describe, expect, it, vi } from "vitest";
 
@@ -15,7 +15,6 @@ import {
   isBatchedMeshVelocityPatched,
   readBatchedMeshPreviousMatrices,
   setBatchedMeshPreviousMatrices,
-  setBatchedMeshPreviousMatrix,
 } from "../src/render/batched-velocity.js";
 import { SceneRenderProjection } from "../src/renderProjection.js";
 
@@ -112,6 +111,39 @@ describe("BatchedMesh velocity", () => {
     projection.dispose();
   });
 
+  it("writes and uploads no previous matrix while the batch is at rest", () => {
+    const scene = new Scene();
+    const material = new MeshStandardMaterial();
+    const shared = new BoxGeometry(1, 1, 1);
+    for (let index = 0; index < 8; index += 1) scene.add(new Mesh(shared, material));
+    const meshes = Array.from({ length: 8 }, (_, index) => {
+      const mesh = new Mesh(new BoxGeometry(1, 2 + index, 1), material);
+      mesh.position.x = index * 3;
+      scene.add(mesh);
+      return mesh;
+    });
+    const projection = new SceneRenderProjection(scene, { minMeshes: 2, velocity: true });
+    projection.reconcile();
+    const uploads = (frames: number) => {
+      const texture = readBatchedMeshPreviousMatrices(materialBatch(projection.root)) as Texture;
+      const { version } = texture;
+      for (let frame = 0; frame < frames; frame += 1) projection.reconcile();
+      return texture.version - version;
+    };
+    uploads(1);
+    expect(uploads(10)).toBe(0);
+    // One slot moves: its old matrix goes in, then its new one, then the batch is at rest again.
+    (meshes[1] as Mesh).position.x += 2;
+    expect(uploads(1)).toBe(1);
+    expect(uploads(1)).toBe(1);
+    expect(uploads(10)).toBe(0);
+    const batch = materialBatch(projection.root);
+    expect(matrixData(batch, "_previousMatricesTexture")).toEqual(
+      matrixData(batch, "_matricesTexture"),
+    );
+    projection.dispose();
+  });
+
   it("initializes a new sub-draw to zero velocity and allocates no storage when disabled", () => {
     const scene = new Scene();
     const material = new MeshStandardMaterial();
@@ -190,26 +222,6 @@ describe("BatchedMesh velocity", () => {
     expect(() => setBatchedMeshPreviousMatrices(mesh, new Float32Array(15))).toThrow(
       /does not match/,
     );
-  });
-
-  it("uploads the previous matrices only when one of them changed", () => {
-    const current = new DataTexture(new Float32Array(32), 4, 8);
-    const mesh = { _matricesTexture: current } as unknown as BatchedMesh;
-    // 0.1 has no exact 32-bit form, so the check must compare the stored value.
-    const pose = new Matrix4().makeTranslation(0.1, 2, 3);
-    setBatchedMeshPreviousMatrix(mesh, 1, pose);
-    const texture = readBatchedMeshPreviousMatrices(mesh) as DataTexture;
-    const written = texture.version;
-    setBatchedMeshPreviousMatrix(mesh, 1, pose);
-    setBatchedMeshPreviousMatrices(mesh, (texture.image.data as Float32Array).slice());
-    expect(texture.version).toBe(written);
-
-    setBatchedMeshPreviousMatrix(mesh, 1, pose.setPosition(0.1, 2, 4));
-    expect(texture.version).toBe(written + 1);
-    expect(texture.image.data?.[30]).toBe(4);
-    setBatchedMeshPreviousMatrices(mesh, new Float32Array(32));
-    expect(texture.version).toBe(written + 2);
-    expect(texture.image.data?.[30]).toBe(0);
   });
 
   it("disposes the previous texture and forgets it", () => {
