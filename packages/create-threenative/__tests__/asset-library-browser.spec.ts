@@ -47,7 +47,8 @@ addEventListener("message", (e) => window.got.push(e.data));
     configFile: false,
     logLevel: "silent",
     server: { port: 0, host: "127.0.0.1" },
-    plugins: [createAssetLibraryPlugin()],
+    // The stock effects appear when the install lets this folder find core: the tests bring their own.
+    plugins: [createAssetLibraryPlugin({ vfx: false })],
   });
   await server.listen();
   const address = server.httpServer?.address();

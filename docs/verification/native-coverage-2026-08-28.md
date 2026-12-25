@@ -8,14 +8,14 @@ targets could not be built and are named below.
 | Subsystem | Instrumented lines | Covered | Line coverage |
 | --- | ---: | ---: | ---: |
 | `src/async/` | 73 | 60 | 82.19% |
-| `src/audio/` | 1845 | 1617 | 87.64% |
+| `src/audio/` | 1874 | 1646 | 87.83% |
 | `src/canvas/` | 1438 | 1143 | 79.49% |
 | `src/cli/` | 1691 | 1243 | 73.51% |
-| `src/engine/` | 56435 | 46796 | 82.92% |
+| `src/engine/` | 56848 | 47080 | 82.82% |
 | `src/fs/` | 236 | 197 | 83.47% |
 | `src/http/` | 630 | 581 | 92.22% |
 | `src/js/` | 2854 | 2248 | 78.77% |
-| `src/platform/` | 1639 | 1115 | 68.03% |
+| `src/platform/` | 1641 | 1116 | 68.01% |
 | `src/raytracing/` | 643 | 543 | 84.45% |
 | `src/runtime.cpp` | 2710 | 2010 | 74.17% |
 | `src/screenshot_gate.cpp` | 27 | 24 | 88.89% |
@@ -25,10 +25,10 @@ targets could not be built and are named below.
 | `src/webgpu/` | 10210 | 7848 | 76.87% |
 | `src/websocket/` | 491 | 444 | 90.43% |
 | `src/webtransport/` | 1391 | 1088 | 78.22% |
-| `src/workers/` | 615 | 524 | 85.20% |
-| **TOTAL** | **83840** | **68269** | **81.43%** |
+| `src/workers/` | 615 | 527 | 85.69% |
+| **TOTAL** | **84284** | **68586** | **81.37%** |
 
-Source digest: `sha256:da544225b4599b24b08d3e5b8307ba589e29352e6509c89db070f0b73a0bc10b`
+Source digest: `sha256:743a469fd81f2b14c49aeeb5e934b8698f18a2ad3983bf20f22b54cf5b99ff09`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
