@@ -2990,7 +2990,7 @@ private:
                     }
                     activeWorkerIds_.insert(workerId);
                     workerRegistry->registerCallback(workerId,
-                        [this](int id, const workers::WorkerMessage& message) {
+                        [this](int id, workers::WorkerMessage& message) {
                             // processWorkerMessages may already have collected more than one
                             // completion. terminate() removes the id before joining, so a later
                             // collected completion cannot callback after termination.
@@ -3002,6 +3002,7 @@ private:
                                 jsEngine_->newNumber(id),
                                 jsEngine_->newNumber(static_cast<int>(message.type)),
                                 jsEngine_->newString(payload.c_str()),
+                                workers::giveBuffers(*jsEngine_, std::move(message.buffers)),
                             });
                         });
                     const std::string workerCreatedMarker =
@@ -3023,6 +3024,7 @@ private:
                     workers::WorkerMessage message;
                     message.type = workers::WorkerMessage::Type::MESSAGE;
                     message.payload.assign(payload.begin(), payload.end());
+                    if (args.size() > 2) message.buffers = workers::takeBuffers(*jsEngine_, args[2]);
                     workerRegistry->postToWorker(workerId, std::move(message));
                     return jsEngine_->newBoolean(true);
                 }));

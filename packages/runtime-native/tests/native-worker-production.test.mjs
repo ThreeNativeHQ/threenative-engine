@@ -55,8 +55,8 @@ function createNativeWorkerHarness() {
         created.push(source);
         return nextId++;
       },
-      __tnNativeWorkerPost(id, payload) {
-        posted.push({ id, payload });
+      __tnNativeWorkerPost(id, payload, buffers = []) {
+        posted.push({ id, payload, ...(buffers.length > 0 ? { buffers } : {}) });
         return true;
       },
       __tnNativeWorkerTerminate(id) {
@@ -300,7 +300,15 @@ test("should copy transferable binary values across the native worker wire", () 
   expect(result.thrown).toBeNull();
   expect(result.byteLength).toBe(4);
   expect(harness.posted).toHaveLength(1);
-  expect(harness.posted[0].payload).toContain("__tnNativeWorkerBinary");
+  // The bytes travel beside the JSON: as a JSON number list, 1 MB cost the game's thread 45 ms.
+  expect(JSON.parse(harness.posted[0].payload)).toEqual({
+    buffer: { __tnNativeWorkerBinary: "ArrayBuffer", buffer: 0, byteLength: 4 },
+    bytes: { __tnNativeWorkerBinary: "Uint8Array", buffer: 1, byteLength: 2 },
+  });
+  expect(harness.posted[0].buffers.map((bytes) => Array.from(bytes))).toEqual([
+    [3, 1, 4, 1],
+    [2, 7],
+  ]);
 
   const observed = vm.runInContext(
     `(() => {
@@ -314,10 +322,14 @@ test("should copy transferable binary values across the native worker wire", () 
        };
        __tnNativeWorkerDispatch(globalThis.__probe._id, 0, ${JSON.stringify(
          JSON.stringify({
-           buffer: { __tnNativeWorkerBinary: "ArrayBuffer", bytes: [3, 1, 4, 1] },
-           bytes: { __tnNativeWorkerBinary: "Uint8Array", bytes: [2, 7] },
+           buffer: { __tnNativeWorkerBinary: "ArrayBuffer", buffer: 0, byteLength: 4 },
+           bytes: { __tnNativeWorkerBinary: "Uint8Array", buffer: 1, byteLength: 2 },
          }),
-       )});
+       )}, [new Uint8Array([3, 1, 4, 1]).buffer, new Uint8Array([2, 7]).buffer]);
+       globalThis.__probe.onmessage = () => { seen.lost = "delivered"; };
+       globalThis.__probe.onerror = (event) => { seen.lost = event.message; };
+       __tnNativeWorkerDispatch(globalThis.__probe._id, 0,
+         '{"__tnNativeWorkerBinary":"Uint8Array","buffer":0,"byteLength":2}', []);
        return seen;
      })()`,
     context,
@@ -325,6 +337,7 @@ test("should copy transferable binary values across the native worker wire", () 
   expect(Array.from(observed.buffer)).toEqual([3, 1, 4, 1]);
   expect(Array.from(observed.bytes)).toEqual([2, 7]);
   expect(observed.typed).toBe(true);
+  expect(observed.lost).toContain("TN_NATIVE_WORKER_CLONE_FAILED");
 });
 
 // ---------------------------------------------------------------------------
