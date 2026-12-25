@@ -899,3 +899,28 @@ describe("TerrainTiles level selection", () => {
     fresh.dispose();
   });
 });
+
+describe("TerrainTiles level build", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("writes a level into buffers sized once, with no boxed array to convert", () => {
+    const floats = vi.spyOn(Float32Array, "from");
+    const indices = vi.spyOn(Uint32Array, "from");
+    const tiles = new TerrainTiles({
+      mergeTiles: false,
+      residentByteBudget: 100_000_000,
+      residentTileBudget: 1,
+      sampleHeight,
+      streamRadius: 0,
+      surface: new MeshBasicMaterial(),
+      tileResolution: 65,
+      tileSize: 64,
+      validate: false,
+    });
+    tiles.follow({ x: 0, z: 0 });
+    expect(tiles.residentTileCount).toBe(1);
+    expect(floats.mock.calls.filter(([source]) => Array.isArray(source))).toEqual([]);
+    expect(indices).not.toHaveBeenCalled();
+    tiles.dispose();
+  });
+});
