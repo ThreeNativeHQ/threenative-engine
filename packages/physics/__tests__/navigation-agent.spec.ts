@@ -4,6 +4,7 @@ import { BoxGeometry, Mesh, MeshBasicMaterial, Object3D, Vector3 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "../src/index.js";
 import { NavigationAgent3D } from "../src/navigation/NavigationAgent3D.js";
+import { NavigationObstacle3D } from "../src/navigation/NavigationObstacle3D.js";
 import { NavigationRegion3D } from "../src/navigation/NavigationRegion3D.js";
 import { recast } from "../src/navigation/index.js";
 import { type IPhysicsContext, rapier } from "../src/plugin.js";
@@ -414,6 +415,40 @@ describe("NavigationAgent3D hot-path cost", () => {
     expect(search).toHaveBeenCalledTimes(3);
     search.mockRestore();
     request.mockRestore();
+  });
+
+  it("walks to a moved target and around an obstacle that appears on the way", async () => {
+    const { ctx } = await setup();
+    new NavigationRegion3D({ meshes: levelMeshes(), navigation: navigation(ctx) });
+    const object = new Object3D();
+    object.position.set(7.5, 0.75, 0);
+    const agent = new NavigationAgent3D({ navigation: navigation(ctx), object });
+    const next = new Vector3();
+    let closest = Number.POSITIVE_INFINITY;
+    const walk = (ticks: number, obstacle?: Object3D): void => {
+      for (let tick = 0; tick < ticks; tick += 1) {
+        agent.syncCrowd();
+        navigation(ctx).crowd?.update(1 / 60);
+        agent.advance();
+        agent.getNextPathPosition(next).sub(object.position).setY(0);
+        if (next.lengthSq() > 1e-4) object.position.addScaledVector(next.normalize(), 3 / 60);
+        if (obstacle !== undefined)
+          closest = Math.min(closest, object.position.distanceTo(obstacle.position));
+      }
+    };
+    agent.setTargetPosition(new Vector3(7.5, 0.75, 2.8));
+    walk(20);
+    // The crowd steers from the polygon the search found, so a held stale one walks to the old end.
+    agent.setTargetPosition(new Vector3(-4, 0.75, 0));
+    walk(150);
+    const obstacle = new Object3D();
+    obstacle.position.set(-1, 0.75, object.position.z);
+    new NavigationObstacle3D({ navigation: navigation(ctx), object: obstacle, radius: 0.5 });
+    navigation(ctx).obstacles.forEach((entry) => entry.syncCrowd());
+    walk(450, obstacle);
+    expect(object.position.x).toBeCloseTo(-4, 0);
+    expect(object.position.z).toBeCloseTo(0, 0);
+    expect(closest).toBeGreaterThan(0.4);
   });
 
   it("reuses target validation storage across repeated avoidance retargets", async () => {
