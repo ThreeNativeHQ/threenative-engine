@@ -417,10 +417,19 @@ test("descriptor snapshot ownership is explicit for V8, QuickJS, and JSC", () =>
     implementation,
     /for \(auto it = protectedExpectedValues\.rbegin\(\)[\s\S]*engine->freeHandle\(\*it\)/u,
   );
-  assert.doesNotMatch(
-    blockBetween(jsc, "bool setProperty(JSValueHandle obj", "JSValueHandle getProperty"),
-    /JSObjectSetProperty/u,
+  // X085: a plain set only where no setter can run (a host object with the name nowhere on its
+  // prototype chain); every other set defines an own data property. The JS engine contract test
+  // runs the inherited-setter case on JSC through javascriptcoregtk-4.1 on Linux.
+  const jscSetProperty = blockBetween(
+    jsc,
+    "bool setProperty(JSValueHandle obj",
+    "JSValueHandle getProperty",
   );
+  assert.match(
+    jscSetProperty,
+    /JSValueIsObjectOfClass\(context_, object, ordinaryObjectClass_\) &&\s*!JSObjectHasProperty\(context_, object, nameStr\)\) \{[\s\S]*JSObjectSetProperty\(/u,
+  );
+  assert.match(jscSetProperty, /return defineOwnDataProperty\(/u);
   assert.match(
     nativeControl,
     /setProperty\(revoked[\s\S]*engine->gc\(\);[\s\S]*engine->getException\(\)/u,

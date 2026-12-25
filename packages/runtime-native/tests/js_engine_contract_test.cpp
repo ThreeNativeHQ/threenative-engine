@@ -139,6 +139,46 @@ bool checkPrivateDataDiesWithObject(mystral::js::Engine& engine) {
     return passed;
 }
 
+// X085: the time of 100,000 host property sets (10,000 new objects with 10 fields each) and of
+// 100,000 index sets. Printed for the record, with no threshold.
+bool timeHostPropertySets(mystral::js::Engine& engine) {
+    static const char* const fields[] = {"f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9"};
+    const auto value = engine.newNumber(7);
+    bool passed = value.ptr != nullptr;
+    const auto namedStart = std::chrono::steady_clock::now();
+    for (int objectIndex = 0; passed && objectIndex < 10000; ++objectIndex) {
+        const auto object = engine.newObject();
+        for (const char* field : fields) passed = passed && engine.setProperty(object, field, value);
+        engine.freeHandle(object);
+    }
+    const auto namedEnd = std::chrono::steady_clock::now();
+    // The fast path keeps the old answer for an object that refuses a new property.
+    const auto frozen = engine.newObject();
+    passed = passed && engine.setGlobalProperty("__tnFrozenHostObject", frozen) &&
+        engine.evalScript("Object.freeze(__tnFrozenHostObject);", "frozen-host-object.js");
+    const bool frozenAccepted = engine.setProperty(frozen, "added", value);
+    if (engine.hasException()) engine.getException();
+    passed = passed && !frozenAccepted &&
+        engine.evalScript(R"JS((() => {
+            if ("added" in __tnFrozenHostObject) throw new Error("a frozen host object took a property");
+            delete globalThis.__tnFrozenHostObject;
+        })())JS", "frozen-host-object-check.js");
+    if (!passed) std::cerr << "js-engine-contract: a frozen host object accepted a property" << std::endl;
+    engine.freeHandle(frozen);
+    const auto array = engine.newArray(0);
+    for (uint32_t index = 0; passed && index < 100000; ++index) {
+        passed = engine.setPropertyIndex(array, index, value);
+    }
+    const auto indexEnd = std::chrono::steady_clock::now();
+    engine.freeHandle(array);
+    engine.freeHandle(value);
+    engine.clearFrameHandles();
+    using Ms = std::chrono::duration<double, std::milli>;
+    std::cout << "js-engine-contract: property-sets=100000 ms=" << Ms(namedEnd - namedStart).count()
+              << " index-sets=100000 ms=" << Ms(indexEnd - namedEnd).count() << std::endl;
+    return passed;
+}
+
 bool checkNestedNativeCallbacks(mystral::js::Engine& engine) {
     int outerCalls = 0;
     int innerCalls = 0;
@@ -351,6 +391,11 @@ int main() {
         if (!checkPrivateDataDiesWithObject(*engine)) {
             std::cerr << "js-engine-contract: " << engineCase.name
                       << " private data outlived its object" << std::endl;
+            return EXIT_FAILURE;
+        }
+        if (!timeHostPropertySets(*engine)) {
+            std::cerr << "js-engine-contract: " << engineCase.name
+                      << " a host property set failed" << std::endl;
             return EXIT_FAILURE;
         }
         if (engineCase.checkNestedCallbacks && !checkNestedNativeCallbacks(*engine)) {

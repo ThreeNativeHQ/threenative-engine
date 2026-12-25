@@ -63,6 +63,11 @@ public:
         nativeFunctionDefinition.callAsFunction = &nativeCallback;
         nativeFunctionClass_ = JSClassCreate(&nativeFunctionDefinition);
 
+        descriptorValueName_ = JSStringCreateWithUTF8CString("value");
+        descriptorWritableName_ = JSStringCreateWithUTF8CString("writable");
+        descriptorEnumerableName_ = JSStringCreateWithUTF8CString("enumerable");
+        descriptorConfigurableName_ = JSStringCreateWithUTF8CString("configurable");
+
         cacheIntrinsics();
 
         // Set up standard globals
@@ -100,6 +105,10 @@ public:
         }
         if (nativeFunctionClass_) JSClassRelease(nativeFunctionClass_);
         if (ordinaryObjectClass_) JSClassRelease(ordinaryObjectClass_);
+        for (JSStringRef name : {descriptorValueName_, descriptorWritableName_,
+                                 descriptorEnumerableName_, descriptorConfigurableName_}) {
+            if (name) JSStringRelease(name);
+        }
         if (contextGroup_) {
             JSContextGroupRelease(contextGroup_);
         }
@@ -555,11 +564,32 @@ public:
     // ========================================================================
 
     bool setProperty(JSValueHandle obj, const char* name, JSValueHandle value) override {
+        JSObjectRef object = (JSObjectRef)obj.ptr;
         JSStringRef nameStr = JSStringCreateWithUTF8CString(name);
+        // A host object with no such property on itself or its prototype chain has no setter
+        // that a plain set could run, so it takes an ordinary set instead of a descriptor object
+        // and a call to Object.defineProperty (X085). The check after the set keeps the old
+        // failure for an object that refused the new property (frozen or not extensible).
+        if (ordinaryObjectClass_ &&
+            JSValueIsObjectOfClass(context_, object, ordinaryObjectClass_) &&
+            !JSObjectHasProperty(context_, object, nameStr)) {
+            JSValueRef exception = nullptr;
+            JSObjectSetProperty(
+                context_, object, nameStr, (JSValueRef)value.ptr,
+                kJSPropertyAttributeNone, &exception);
+            if (exception != nullptr) {
+                JSStringRelease(nameStr);
+                recordException(exception);
+                return false;
+            }
+            if (JSObjectHasProperty(context_, object, nameStr)) {
+                JSStringRelease(nameStr);
+                return true;
+            }
+        }
         JSValueRef propertyName = JSValueMakeString(context_, nameStr);
         JSStringRelease(nameStr);
-        return defineOwnDataProperty(
-            (JSObjectRef)obj.ptr, propertyName, (JSValueRef)value.ptr);
+        return defineOwnDataProperty(object, propertyName, (JSValueRef)value.ptr);
     }
 
     JSValueHandle getProperty(JSValueHandle obj, const char* name) override {
@@ -736,10 +766,14 @@ public:
     }
 
     bool setPropertyIndex(JSValueHandle arr, uint32_t index, JSValueHandle value) override {
-        return setPropertyWithReflect(
-            (JSObjectRef)arr.ptr,
-            JSValueMakeNumber(context_, static_cast<double>(index)),
-            (JSValueRef)value.ptr);
+        JSValueRef exception = nullptr;
+        JSObjectSetPropertyAtIndex(
+            context_, (JSObjectRef)arr.ptr, index, (JSValueRef)value.ptr, &exception);
+        if (exception != nullptr) {
+            recordException(exception);
+            return false;
+        }
+        return true;
     }
 
     JSValueHandle getPropertyIndex(JSValueHandle arr, uint32_t index) override {
@@ -1027,18 +1061,17 @@ private:
         JSObjectSetPrototype(context_, descriptor, JSValueMakeNull(context_));
         JSValueRef exception = nullptr;
         const auto setDescriptorProperty = [this, descriptor, &exception](
-            const char* name, JSValueRef descriptorValue) {
-            JSStringRef propertyName = JSStringCreateWithUTF8CString(name);
+            JSStringRef propertyName, JSValueRef descriptorValue) {
             JSObjectSetProperty(
                 context_, descriptor, propertyName, descriptorValue,
                 kJSPropertyAttributeNone, &exception);
-            JSStringRelease(propertyName);
             return exception == nullptr;
         };
-        if (!setDescriptorProperty("value", value) ||
-            !setDescriptorProperty("writable", JSValueMakeBoolean(context_, true)) ||
-            !setDescriptorProperty("enumerable", JSValueMakeBoolean(context_, true)) ||
-            !setDescriptorProperty("configurable", JSValueMakeBoolean(context_, true))) {
+        const JSValueRef yes = JSValueMakeBoolean(context_, true);
+        if (!setDescriptorProperty(descriptorValueName_, value) ||
+            !setDescriptorProperty(descriptorWritableName_, yes) ||
+            !setDescriptorProperty(descriptorEnumerableName_, yes) ||
+            !setDescriptorProperty(descriptorConfigurableName_, yes)) {
             recordException(exception);
             return false;
         }
@@ -1235,6 +1268,10 @@ private:
     JSObjectRef functionPrototype_ = nullptr;
     JSClassRef ordinaryObjectClass_ = nullptr;
     JSClassRef nativeFunctionClass_ = nullptr;
+    JSStringRef descriptorValueName_ = nullptr;
+    JSStringRef descriptorWritableName_ = nullptr;
+    JSStringRef descriptorEnumerableName_ = nullptr;
+    JSStringRef descriptorConfigurableName_ = nullptr;
     JSValueRef lastException_ = nullptr;
     int nativeCallbackDepth_ = 0;
     bool exceptionFromNativeCallback_ = false;
