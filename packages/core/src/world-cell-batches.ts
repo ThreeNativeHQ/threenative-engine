@@ -1,5 +1,6 @@
 import {
   Box3,
+  type BufferAttribute,
   BufferGeometry,
   DynamicDrawUsage,
   InstancedBufferAttribute,
