@@ -903,7 +903,7 @@ static bool replayFrameRecords(BindingsState* state, const uint8_t* data, size_t
                     fail("upload payload exceeds record");
                     break;
                 }
-                flushUploadStaging(state);
+                // No staging flush: the batch holds buffer copies only, and they read no texture.
                 if (state->profiling.frameOpStreamNativeCallObserver)
                     state->profiling.frameOpStreamNativeCallObserver("writeTexture");
                 wgpuQueueWriteTexture(state->queue, &d, data + r.cursor, n, &l, &z);
@@ -949,7 +949,7 @@ static bool replayFrameRecords(BindingsState* state, const uint8_t* data, size_t
                 WGPUTextureDataLayout_Compat l{};
                 l.bytesPerRow = z.width * 4;
                 l.rowsPerImage = z.height;
-                flushUploadStaging(state);
+                // No staging flush: the batch holds buffer copies only, and they read no texture.
                 if (state->profiling.frameOpStreamNativeCallObserver)
                     state->profiling.frameOpStreamNativeCallObserver("writeTexture");
                 wgpuQueueWriteTexture(state->queue, &d, cropped.data(), cropped.size(), &l, &z);
