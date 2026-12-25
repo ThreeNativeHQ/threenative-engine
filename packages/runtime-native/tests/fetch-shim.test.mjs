@@ -361,6 +361,31 @@ test("fallback TextDecoder answers as the platform for valid, malformed and spli
   }
 });
 
+test("fallback TextDecoder decodes in bounded blocks, also when a character crosses a block edge", () => {
+  const { context } = setupFetchContext();
+  vm.runInContext(
+    `globalThis.largest = 0;
+    const Units = Uint16Array;
+    globalThis.Uint16Array = new Proxy(Units, {
+      construct(target, args) {
+        if (typeof args[0] === "number") largest = Math.max(largest, args[0]);
+        return Reflect.construct(target, args);
+      },
+    });`,
+    context,
+  );
+  const Fallback = vm.runInContext("TextDecoder", context);
+  const megabyte = mixedUtf8(7, 1 << 20);
+  assert.equal(new Fallback().decode(megabyte), new TextDecoder().decode(megabyte));
+  const scratch = vm.runInContext("largest", context);
+  assert.ok(scratch <= 8192, `${scratch} units of scratch for 1 MB`);
+  // A surrogate pair, a two-byte and a three-byte character on each side of the 8,192-unit edge.
+  for (let prefix = 8186; prefix <= 8194; prefix += 1) {
+    const input = Uint8Array.from([...Buffer.alloc(prefix, "a"), 0xf0, 0x9f, 0x98, 0x80, 0xc3, 0xa9, 0xe6, 0xbc, 0xa2]);
+    assert.equal(new Fallback().decode(input), new TextDecoder().decode(input), `prefix ${prefix}`);
+  }
+});
+
 test("text and data URL decoding builds no string for each character", async () => {
   const { context } = setupFetchContext();
   vm.runInContext(
