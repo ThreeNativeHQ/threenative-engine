@@ -1,5 +1,6 @@
 // The renderer: the output pass, post inputs, size and sample count, readbacks, mipmaps, compute and blits. PRD-840 split renderer.cpp by concern; renderer_internal.h holds what they share.
 #include "engine/renderer/renderer_internal.h"
+#include "engine/renderer/compile_meter.h"
 
 namespace tn::engine {
 
@@ -255,7 +256,7 @@ void Renderer::resolveDepth(WGPUCommandEncoder encoder) {
         desc.multisample.mask = 0xffffffffu;
         desc.depthStencil = &depth;
         desc.fragment = &fragment;
-        depthResolve_ = wgpuDeviceCreateRenderPipeline(device_, &desc);
+        depthResolve_ = createRenderPipelineNow(device_, &desc);
         wgpuShaderModuleRelease(module);
         if (!depthResolve_) throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: depth resolve");
     }

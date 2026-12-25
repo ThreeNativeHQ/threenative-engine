@@ -68,6 +68,7 @@
 #include "engine/animation/mixer.h"
 #include "engine/inspect/endpoint.h"
 #include "engine/player/mailbox.h"
+#include "engine/renderer/compile_meter.h"
 #include "engine/renderer/frame_gate.h"
 #include "engine/renderer/presentation.h"
 #include "engine/renderer/render_database.h"
@@ -1361,6 +1362,7 @@ int Session::initialize() {
     renderer = std::make_unique<Renderer>(context->getInstance(), context->getDevice(), context->getQueue(), events, features);
     const uint32_t width = presenter ? presenter->width() : surfaceConfig().width;
     const uint32_t height = presenter ? presenter->height() : surfaceConfig().height;
+    CompileMeter::enabled() = metrics;
     renderer->setGpuTimer(gpuTiming);
     renderer->setSize(width, height);
     renderer->setOutput(OutputState{shader::ToneMapping::ACESFilmic, 1, true});
@@ -1728,6 +1730,20 @@ int Session::initialize() {
                     {"prePresent", V::makeNumber(presentCpuStart - (renderCpuBegin + renderCpuMs))},
                     {"postPresent", V::makeNumber(threadCpuMs() - presentCpuEnd)},
                     {"update", V::makeNumber(updateCpuMs)}}));
+                sample = V::makeObject(std::move(members));
+            }
+            if (const auto compiles = CompileMeter::drain(); !compiles.empty()) {
+                // [kind, source line, wall ms, CPU ms, on a worker]: what held this frame, and what ran beside it.
+                using V = json::Value;
+                std::vector<V> rows;
+                for (const CompileSample& c : compiles) {
+                    const std::string file = c.file;
+                    rows.push_back(V::makeArray({V::makeString(c.kind),
+                        V::makeString(file.substr(file.find_last_of("/\\") + 1) + ":" + std::to_string(c.line)),
+                        V::makeNumber(c.wallMs), V::makeNumber(c.cpuMs), V::makeBool(c.worker)}));
+                }
+                auto members = sample.members();
+                members.emplace_back("compiles", V::makeArray(std::move(rows)));
                 sample = V::makeObject(std::move(members));
             }
             if (renderSplitMs[0] >= 0) {
