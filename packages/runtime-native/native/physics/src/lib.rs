@@ -3,7 +3,9 @@ use rapier3d::control::{
     WheelTuning,
 };
 use rapier3d::na::{DMatrix, Point3, Quaternion, UnitQuaternion};
+use rapier3d::parry::query::contact;
 use rapier3d::prelude::*;
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ptr;
 use std::sync::Mutex;
@@ -204,6 +206,35 @@ struct CharacterEntry {
     ground_normal: [f32; 3],
     one_way_layers: u32,
     pushes_dynamic_bodies: bool,
+}
+
+/// The half length of the axis and the radius of an upright capsule or a ball.
+fn upright_round(shape: &dyn Shape, rotation: &UnitQuaternion<Real>) -> Option<(Real, Real)> {
+    if let Some(ball) = shape.as_ball() {
+        return Some((0.0, ball.radius));
+    }
+    let upright = rotation.i.hypot(rotation.k) < 1.0e-4;
+    shape
+        .as_capsule()
+        .filter(|_| upright)
+        .map(|capsule| (capsule.half_height(), capsule.radius))
+}
+
+/// How far past its offset Rapier's character controller looks for ground and platforms.
+const GROUND_REACH: Real = 0.05;
+/// The gap to another character that a step along it may lose over a millimetre: a slope of 0.2
+/// percent and the noise of the query.
+const GAP_LOSS: Real = 3.0e-6;
+
+impl CharacterEntry {
+    /// How far from its shape this character touches others: its offset plus `GROUND_REACH`.
+    fn reach(&self) -> Real {
+        match self.controller.offset {
+            CharacterLength::Absolute(offset) | CharacterLength::Relative(offset) => {
+                offset + GROUND_REACH
+            }
+        }
+    }
 }
 
 /// A chassis plus its ray-cast wheels. A vehicle lives and dies with its body: `remove_body`
@@ -1108,8 +1139,11 @@ impl Simulation {
                 let upward = desired.y > 0.0;
                 let one_way_layers = character.one_way_layers;
                 let groups = self.colliders[entry.collider].collision_groups();
-                let predicate = |_: ColliderHandle, collider: &Collider| {
+                let leaving = self.characters_to_leave(entry.body, groups, &character, &desired);
+                let ignoring = Cell::new(!leaving.is_empty());
+                let predicate = |handle: ColliderHandle, collider: &Collider| {
                     !collider.is_sensor()
+                        && !(ignoring.get() && leaving.contains(&handle))
                         && (!upward
                             || (collider.collision_groups().memberships.bits() & one_way_layers)
                                 == 0)
@@ -1127,43 +1161,58 @@ impl Simulation {
                     &self.colliders,
                     filter,
                 );
-                let mut ground_collider = None;
-                let mut ground_normal = None;
+                let mut ground_collider;
+                let mut ground_normal;
                 // Rapier flags ground at any positive up component. Contacts that are all steeper
                 // than 60 degrees from up mean a wall, matching the web backend; a snap-to-ground
                 // step records no contact and keeps Rapier's answer.
-                let mut walkable = false;
-                let mut contacts = 0u32;
+                let mut walkable;
+                let mut contacts: u32;
                 let mut collisions = Vec::new();
-                let movement = character.controller.move_shape(
-                    delta_time,
-                    &query,
-                    character.shape.as_ref(),
-                    body.position(),
-                    desired,
-                    |collision| {
-                        contacts += 1;
-                        if collision.hit.normal1.y >= 0.5 {
-                            walkable = true;
-                            // The first walkable contact with a body is the ground, as on the web
-                            // backend; a later one (a trimesh's next face) does not replace it.
-                            if ground_collider.is_none() {
-                                let collider = &self.colliders[collision.handle];
-                                if let Some((body_id, _)) = self.entry_for(collision.handle, collider) {
-                                    ground_collider = Some(body_id);
-                                    ground_normal = Some([
-                                        collision.hit.normal1.x,
-                                        collision.hit.normal1.y,
-                                        collision.hit.normal1.z,
-                                    ]);
+                let movement = loop {
+                    ground_collider = None;
+                    ground_normal = None;
+                    walkable = false;
+                    contacts = 0;
+                    collisions.clear();
+                    let movement = character.controller.move_shape(
+                        delta_time,
+                        &query,
+                        character.shape.as_ref(),
+                        body.position(),
+                        desired,
+                        |collision| {
+                            contacts += 1;
+                            if collision.hit.normal1.y >= 0.5 {
+                                walkable = true;
+                                // The first walkable contact with a body is the ground, as on the web
+                                // backend; a later one (a trimesh's next face) does not replace it.
+                                if ground_collider.is_none() {
+                                    let collider = &self.colliders[collision.handle];
+                                    if let Some((body_id, _)) = self.entry_for(collision.handle, collider) {
+                                        ground_collider = Some(body_id);
+                                        ground_normal = Some([
+                                            collision.hit.normal1.x,
+                                            collision.hit.normal1.y,
+                                            collision.hit.normal1.z,
+                                        ]);
+                                    }
                                 }
                             }
-                        }
-                        if character.pushes_dynamic_bodies {
-                            collisions.push(collision);
-                        }
-                    },
-                );
+                            if character.pushes_dynamic_bodies {
+                                collisions.push(collision);
+                            }
+                        },
+                    );
+                    // A floor or a wall can turn the move towards a character that it ignored. Then
+                    // the move is made again with every character solid.
+                    if !ignoring.get()
+                        || !self.enters(entry.body, &character, &leaving, &movement.translation)
+                    {
+                        break movement;
+                    }
+                    ignoring.set(false);
+                };
                 if character.pushes_dynamic_bodies && !collisions.is_empty() {
                     let mut query = self.broad_phase.as_query_pipeline_mut(
                         self.narrow_phase.query_dispatcher(),
@@ -1209,6 +1258,100 @@ impl Simulation {
             }
         }
         true
+    }
+
+    /// The characters this one overlaps or touches, when `desired` does not start towards them.
+    ///
+    /// Rapier has no way out of an overlap: it repeats one zero-length hit until its 20 iterations
+    /// run out, and its platform friction cancels a step away from any kinematic body in reach. Two
+    /// characters in one spot stood in each other for good. A move ignores these until they part.
+    ///
+    /// The signed gap of two convex shapes is convex along a straight path, so a gap that does not
+    /// shrink over the first millimetre does not shrink later (`gap_change`). A floor or a wall can
+    /// turn the move, so `enters` asks the same of the move that results.
+    fn characters_to_leave(
+        &self,
+        body: RigidBodyHandle,
+        groups: InteractionGroups,
+        character: &CharacterEntry,
+        desired: &Vector<Real>,
+    ) -> Vec<ColliderHandle> {
+        let reach = character.reach();
+        let position = self.bodies[body].position();
+        let shape = character.shape.as_ref();
+        let filter = QueryFilter {
+            flags: QueryFilterFlags::EXCLUDE_SENSORS,
+            groups: Some(groups),
+            exclude_rigid_body: Some(body),
+            ..QueryFilter::default()
+        };
+        self.broad_phase
+            .as_query_pipeline(
+                self.narrow_phase.query_dispatcher(),
+                &self.bodies,
+                &self.colliders,
+                filter,
+            )
+            .intersect_aabb_conservative(shape.compute_aabb(position).loosened(reach))
+            .filter_map(|(handle, collider)| {
+                let (_, entry) = self.entry_for(handle, collider)?;
+                if !entry.character {
+                    return None;
+                }
+                let (gap, change) = self.gap_change(body, character, collider, desired)?;
+                (change > 1.0e-5 || (gap < 0.0 && change > -GAP_LOSS)).then_some(handle)
+            })
+            .collect()
+    }
+
+    /// The signed distance from a character to `other` and its change over the first millimetre along
+    /// `direction`, or `None` out of its reach. The poses are relative, so that the gap is exact far
+    /// out too. The contact query is exact for two boxes. For overlapping round shapes it can be wrong
+    /// by a centimetre, so upright capsules and balls use the distance between their axes. Any other
+    /// pair has no gap here and stays solid.
+    fn gap_change(
+        &self,
+        body: RigidBodyHandle,
+        character: &CharacterEntry,
+        other: &Collider,
+        direction: &Vector<Real>,
+    ) -> Option<(Real, Real)> {
+        let position = self.bodies[body].position();
+        let own = Isometry::from_parts(Translation::identity(), position.rotation);
+        let apart = other.translation() - position.translation.vector;
+        let shape = character.shape.as_ref();
+        let rounds = upright_round(shape, &position.rotation)
+            .zip(upright_round(other.shape(), other.rotation()));
+        let gap = |moved: Vector<Real>| {
+            let apart = apart - moved;
+            if let Some(((half, radius), (other_half, other_radius))) = rounds {
+                let above = (apart.y.abs() - half - other_half).max(0.0);
+                return Some(vector![apart.x, above, apart.z].norm() - radius - other_radius);
+            }
+            shape.as_cuboid().zip(other.shape().as_cuboid())?;
+            let pose = Isometry::from_parts(apart.into(), *other.rotation());
+            contact(&own, shape, &pose, other.shape(), character.reach())
+                .ok()
+                .flatten()
+                .map(|near| near.dist)
+        };
+        let start = direction.try_normalize(1.0e-9).unwrap_or_default() * 0.001;
+        let now = gap(Vector::zeros()).filter(|now| *now <= character.reach())?;
+        Some((now, gap(start).map_or(Real::MAX, |after| after - now)))
+    }
+
+    /// Whether the resolved `translation` starts towards one of `leaving`.
+    fn enters(
+        &self,
+        body: RigidBodyHandle,
+        character: &CharacterEntry,
+        leaving: &[ColliderHandle],
+        translation: &Vector<Real>,
+    ) -> bool {
+        leaving.iter().any(|handle| {
+            self.gap_change(body, character, &self.colliders[*handle], translation)
+                .is_some_and(|(_, change)| change < -GAP_LOSS)
+        })
     }
 
     fn step(&mut self, delta_time: f32, kinematic: &[f32]) -> bool {
@@ -3247,6 +3390,81 @@ mod tests {
         let character = simulation.characters[&2].clone();
         assert!(character.grounded);
         assert_eq!(character.ground_collider, Some(1));
+    }
+
+    #[test]
+    fn overlapping_characters_walk_apart_and_solid_ones_still_block() {
+        // Two characters of radius 0.3, `gap` metres apart, that ask for one fixed step a tick.
+        let run = |gap: f32, left: f32, right: f32, ticks: u32| {
+            let mut simulation = Simulation::new(TnPhysicsWorldOptions {
+                gravity_x: 0.0,
+                gravity_y: 0.0,
+                gravity_z: 0.0,
+            })
+            .unwrap();
+            let body = |id, body_type, x, y, shape_x, shape_y, shape_z| TnPhysicsBodyOptions {
+                id,
+                body_type,
+                shape_type: if body_type == 3 { 2 } else { 0 },
+                position_x: x,
+                position_y: y,
+                position_z: 0.0,
+                rotation_x: 0.0,
+                rotation_y: 0.0,
+                rotation_z: 0.0,
+                rotation_w: 1.0,
+                shape_x,
+                shape_y,
+                shape_z,
+                mass: 0.0,
+                collision_layer: 1,
+                collision_mask: u16::MAX.into(),
+                sensor: false,
+                continuous_collision: true,
+            };
+            assert!(simulation.add_body(body(1, 1, 0.0, -0.5, 50.0, 0.5, 50.0)));
+            for (id, x) in [(2, 0.0), (3, gap)] {
+                assert!(simulation.add_body(body(id, 3, x, 0.92, 0.6, 0.3, 0.0)));
+                assert!(simulation.configure_character(TnPhysicsCharacterOptions {
+                    id,
+                    offset: 0.01,
+                    max_slope_climb_angle: std::f32::consts::FRAC_PI_4,
+                    autostep_enabled: true,
+                    autostep_max_height: 0.4,
+                    autostep_min_width: 0.2,
+                    autostep_include_dynamic_bodies: false,
+                    snap_to_ground_enabled: true,
+                    snap_to_ground: 0.3,
+                    one_way_layers: 0,
+                    pushes_dynamic_bodies: false,
+                }));
+            }
+            let at = |simulation: &Simulation, id: u32| {
+                *simulation.bodies[simulation.entries[&id].body].translation()
+            };
+            // The first step only builds the query tree, as before a scene's first input.
+            assert!(simulation.step(1.0 / 60.0, &[]));
+            for _ in 0..ticks {
+                let mut input = Vec::new();
+                for (id, speed) in [(2, left), (3, right)] {
+                    let p = at(&simulation, id);
+                    input.extend([id as f32, p.x + speed, p.y - 0.03, 0.0, 0.0, 0.0, 0.0, 1.0]);
+                }
+                assert!(simulation.step(1.0 / 60.0, &input));
+            }
+            assert!(simulation.characters[&2].grounded && simulation.characters[&3].grounded);
+            (at(&simulation, 2).x, at(&simulation, 3).x)
+        };
+        let (left, right) = run(0.2, -0.02, 0.02, 60);
+        assert!(left < -1.0 && right > 1.2, "stuck at {left} and {right}");
+        let (left, right) = run(0.0, 0.02, 0.0, 60);
+        assert!(left > 1.0 && left > right + 0.6, "stuck at {left} and {right}");
+        // A character that starts clear of a standing one does not walk through it.
+        let (left, right) = run(1.0, 0.02, 0.0, 60);
+        assert!(left < right - 0.55, "walked into {right}: {left}");
+        // Both sweeps see the old positions, so a tick may overlap. They must not pass each other.
+        let (left, right) = run(0.65, 0.05, -0.05, 16);
+        assert!(left < right - 0.4, "walked through: {left} and {right}");
     }
 
     #[test]

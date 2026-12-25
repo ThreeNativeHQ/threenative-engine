@@ -1,6 +1,7 @@
 import { type Box3, type Matrix4, Vector3 } from "three";
 import type { Camera } from "three";
 import type { IRendererLike } from "./renderer.js";
+import { unmarkStatic } from "./static-transform.js";
 import type { CellChunks } from "./world-cell-chunks.js";
 import type {
   IBuildJob,
@@ -731,6 +732,7 @@ export class CellResidency {
     this.#host.parts().render.dropChunkBundles(cell);
     for (const chunk of cell.chunks) {
       chunk.removeFromParent();
+      unmarkStatic(chunk);
       this.#host.addFailures(this.#host.parts().models.disposeLoaded(chunk));
     }
     cell.chunks.length = 0;

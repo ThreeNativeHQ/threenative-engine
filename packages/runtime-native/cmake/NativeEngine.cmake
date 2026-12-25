@@ -371,6 +371,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_virtual_shadow_bounds_cache=virtual_shadow_bounds_cache
         native_engine_virtual_shadow_bounds_arvo_parity=virtual_shadow_bounds_arvo_parity
         native_engine_bone_chains_are_not_projected=bone_chains_are_not_projected
+        native_engine_merged_sources_are_not_projected=merged_sources_are_not_projected
         native_engine_palette_lifetime=palette_lifetime
         native_engine_batch_compacts_in_place=batch_compacts_in_place
         native_engine_gpu_scene_dirty_uploads=gpu_scene_dirty_uploads
@@ -452,6 +453,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_skinned_crowd_beside_exact_draws=skinned_crowd_beside_exact_draws
         native_engine_empty_instanced_sets_are_not_projected=empty_instanced_sets_are_not_projected
         native_engine_hidden_precache_visits_what_it_compiles=hidden_precache_visits_what_it_compiles
+        native_engine_node_textures_leave_the_database=node_textures_leave_the_database
+        native_engine_node_textures_leave_the_renderer=node_textures_leave_the_renderer
         native_engine_skinned_projecting_cadence=skinned_projecting_cadence
         native_engine_skinned_normalized_weights=skinned_normalized_weights
         native_engine_normal_map_tilt=normal_map_tilt
@@ -564,7 +567,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     target_link_libraries(tn-native-engine-renderer-caches-test PRIVATE tn_engine_renderer tn_host_services)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND MYSTRAL_USE_DAWN)
         target_compile_definitions(tn-native-engine-renderer-caches-test PRIVATE TN_TEST_PIPELINE_WORKERS)
-        target_link_options(tn-native-engine-renderer-caches-test PRIVATE "-Wl,--wrap=wgpuDeviceCreateRenderPipeline")
+        target_link_options(tn-native-engine-renderer-caches-test PRIVATE "-Wl,--wrap=wgpuDeviceCreateRenderPipeline,--wrap=_ZNSt6thread20hardware_concurrencyEv")
         # PRD-876 Phase 1: `compile_reaches_off_screen` was in TN_TEST_MAIN but no ctest entry named it;
         # `sync_creates_counted` is Phase 1's own case.
         foreach(case compile_reaches_off_screen sync_creates_counted failed_ticket synchronous_adoption shutdown_queue nonstandard_exception deferred_draw interleaved_tickets)

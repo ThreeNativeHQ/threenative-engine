@@ -23,6 +23,7 @@ import {
   SRGBColorSpace,
   Skeleton,
   SkinnedMesh,
+  Sphere,
   Texture,
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -1433,6 +1434,34 @@ describe("IAssetLoader compressed textures", () => {
     await vi.waitFor(() => expect(texture.image.width).toBe(initialWidth * 2));
     expect(host.ranges).toHaveLength(2);
     expect(host.ranges[1]).not.toMatch(/^bytes=0-/u);
+    assets.dispose();
+  });
+
+  it("projects a mesh once for a mip scan, however many streamed textures it has", async () => {
+    const host = ktx2Host(wholeKtx2(2048, 12, 0), { ranges: true });
+    vi.stubGlobal("fetch", host.read);
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    const map = (await assets.texture("rock.png")) as CompressedTexture;
+    const width = map.image.width;
+    const bumpMap = await assets.texture("rock.png", { repeat: 3, wrap: RepeatWrapping });
+    const mesh = new Mesh(new BoxGeometry(), new MeshStandardMaterial({ bumpMap, map }));
+    mesh.position.z = -2;
+    mesh.updateMatrixWorld(true);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+    await assets.startBackgroundFill();
+    const projected = vi.spyOn(Sphere.prototype, "applyMatrix4");
+    assets.updateTextureMips?.(mesh, camera, 2048);
+    const projections = projected.mock.calls.length;
+    projected.mockRestore();
+    expect(projections).toBe(1);
+    await vi.waitFor(() => expect(map.image.width).toBeGreaterThan(width));
     assets.dispose();
   });
 

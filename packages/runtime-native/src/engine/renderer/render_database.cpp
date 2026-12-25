@@ -969,6 +969,7 @@ const RenderDatabase::GraphSources& RenderDatabase::graphSources(const Material&
         for (const auto& [name, mirror] : cached.reflectors)
             cached.reflectorViews.push_back(GraphReflector{name, mirror.get()});
     }
+    cached.seen = frame_;
     for (size_t i = 0; i < cached.textureNodes.size(); ++i)
         cached.textures[i].second = static_cast<const Texture*>(cached.textureNodes[i]->textureObject().get());
     return cached;
@@ -1637,8 +1638,10 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
         markSeen(*found); // in the scene, on another camera's layer: its record stays
     }
     const bool ordered = !updateChildren && &object == slotRoot_;
+    BatchHiddenChildren* merged = !updateChildren && !ordered && object.children.size() >= 64 ? &batchHiddenChildren_[&object] : nullptr;
     for (std::size_t i = 0; i < object.children.size(); ++i) {
         Object3D* child = object.children[i];
+        if (merged && merged->holds(i, child)) continue;
         Record* slot = updateChildren ? &flatRecords_[i] : nullptr;
         bool plainChild = updateChildren && flatPlainMeshes_[i];
         if (ordered && i < slotRecords_.size() && typeid(*child) == typeid(Mesh)) {
@@ -2480,6 +2483,7 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
     const auto start = profiling ? Clock::now() : Clock::time_point{};
     if (targetScene && targetScene != &scene && targetScene->matrixWorldAutoUpdate) targetScene->updateMatrixWorld();
     ++frame_;
+    if (frame_ % 256 == 0) batchHiddenChildren_.clear();  // a removed parent leaves no entry behind
     mapSeen_ = 0;
     ++projection::detail::uniformEpoch();
     diagnostics_.clear();
@@ -2667,7 +2671,11 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
         r = Record{};
     }
     // A chain unseen for 256 renders leaves the cache: its bone may be gone, and the entry never reads its pointer.
-    if (frame_ % 256 == 0) std::erase_if(boneChains_, [&](const auto& entry) { return frame_ - entry.second.seen > 256; });
+    if (frame_ % 256 == 0) {
+        const auto unseen = [&](const auto& entry) { return frame_ - entry.second.seen > 256; };
+        std::erase_if(boneChains_, unseen);
+        std::erase_if(graphSources_, unseen);  // every draw's material asks again below
+    }
     // Objects that left the scene leave the database.
     // When every record in the map was seen this render, there is nothing to sweep.
     bool erased = false;
@@ -2955,7 +2963,12 @@ void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera&
         hiddenRoots(scene, false, warming, hiddenPrecached_, hiddenQueue_);
         std::reverse(hiddenQueue_.begin(), hiddenQueue_.end());
     }
-    if (hiddenQueue_.empty()) return;
+    if (hiddenQueue_.empty()) {
+        // It renders no frame that would sweep its materials and textures, so it goes after 256 idle ones; the programs stay.
+        if (hiddenPrecache_ && ++hiddenIdle_ > 256) hiddenPrecache_.reset();
+        return;
+    }
+    hiddenIdle_ = 0;
     if (!hiddenPrecache_) {
         hiddenPrecache_ = std::make_unique<RenderDatabase>(features_);
     }

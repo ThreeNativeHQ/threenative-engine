@@ -12,7 +12,6 @@ import {
   Vector3,
 } from "three";
 import type { ICasterMesh } from "./render/virtual-shadow-casters.js";
-import { markStatic } from "./static-transform.js";
 
 export const CHUNK_NAME = "world-chunk";
 
@@ -103,7 +102,6 @@ export function buildChunkShadowProxies(
     proxy.castShadow = true;
     proxy.receiveShadow = false;
     chunk.add(proxy);
-    markStatic(proxy);
     proxies.push(proxy);
     for (const mesh of group.meshes) {
       mesh.castShadow = false;

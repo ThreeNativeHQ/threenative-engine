@@ -465,6 +465,15 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     }
     const Matrix& view = camera.matrixWorldInverse;
     ++planSerial_;  // FM2: a program's frame slab is one plan old at most
+    if (planSerial_ % 256 == 0) {
+        std::erase_if(mirrors_, [](const auto& entry) { return entry.second.first.expired(); });
+        for (auto& [key, program] : programs_)
+            if (program) {
+                program->variant.nodes = {};
+                program->variant.positionNode = nullptr;
+                program->graphsDropped = true;
+            }
+    }
     if (ownsPassTimer_) {
         geometry_->cache.sweep();  // GPU copies of attributes released since the last frame
         sweepTextures();    // ...and of textures that no longer exist
@@ -1998,6 +2007,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             }
         }
         Program& program = *built;
+        if (std::exchange(program.graphsDropped, false)) {
+            program.variant.nodes = variant.nodes;
+            program.variant.positionNode = variant.positionNode;
+        }
         if (!compilation && revealed_ && item.instanceCount == 0) continue;
         const bool lit = item.kind != MaterialKind::Basic;
         if (!item.positions || (lit && !item.normals && !item.flatShading) || !item.material) continue;

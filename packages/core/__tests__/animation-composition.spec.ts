@@ -1,4 +1,3 @@
-import { AnimationComposer, AnimationPlayer, BlendSpace1D, BlendSpace2D } from "@threenative/core";
 import {
   AnimationClip,
   Bone,
@@ -10,7 +9,9 @@ import {
 } from "three";
 import { describe, expect, it } from "vitest";
 import { canonicalAnimationClip, prepareAnimationLayers } from "../src/animation-layers.js";
+import { AnimationComposer, AnimationPlayer, BlendSpace1D, BlendSpace2D } from "../src/index.js";
 import { compositionRig } from "./fixtures/composition-rig.js";
+import { copyingTracks } from "./fixtures/copying-tracks.js";
 
 describe("one normalized phase owner", () => {
   it("holds all contributing sample phases through speed changes, interruption, loop and pause", () => {
@@ -44,6 +45,34 @@ describe("one normalized phase owner", () => {
     expect(composer.sampleTimes[0]).toBeCloseTo(0.0875);
     expect(composer.sampleTimes[1]).toBeCloseTo(0.175);
     composer.dispose();
+  });
+
+  it.each([
+    ["a bone's", "Leg", false],
+    ["the root motion's", "Hips", true],
+  ])("reads %s track a fixed number of times, however many keys it holds", (_, bone, moves) => {
+    const reads = (keys: number): number => {
+      const r = compositionRig();
+      const body = new Group();
+      body.add(r.root);
+      const times = Array.from({ length: keys }, (_, key) => key / keys);
+      const clip = new AnimationClip("turn", 1, [
+        new QuaternionKeyframeTrack(
+          `${bone}.quaternion`,
+          times,
+          times.flatMap((time) => [0, Math.sin(time / 2), 0, Math.cos(time / 2)]),
+        ),
+      ]);
+      const seen = copyingTracks(clip);
+      new AnimationComposer({
+        root: r.root,
+        clips: [clip],
+        samples: ["turn"],
+        ...(moves ? { rootMotion: { bone, body } } : {}),
+      }).dispose();
+      return seen.reads;
+    };
+    expect(reads(200)).toBe(reads(4));
   });
 
   it("rejects zero, negative/nonfinite weights, invalid speed and action capacity", () => {

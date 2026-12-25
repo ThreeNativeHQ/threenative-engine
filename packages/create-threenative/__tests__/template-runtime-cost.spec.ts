@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   BoxGeometry,
   BufferAttribute,
@@ -53,6 +54,7 @@ const COMBAT_CLIPS = [
 ] as const;
 
 const probeState = vi.hoisted(() => ({
+  fixedTown: undefined as object | undefined,
   colliderReads: 0,
   vector2Allocations: 0,
   vector3Allocations: 0,
@@ -106,6 +108,7 @@ vi.mock("../templates/shooter/src/render/town.js", async (importOriginal) => {
     ...actual,
     buildTown: (...args: Parameters<typeof actual.buildTown>) => {
       const town = actual.buildTown(...args);
+      probeState.fixedTown = town.fixed;
       return { ...town, colliders: town.colliders.map(counted) };
     },
   };
@@ -849,6 +852,10 @@ describe("generated template ordinary-frame runtime cost", () => {
         },
       } as never);
       const frame = play.enter(context as never);
+      const { isStatic } = await import("@threenative/core");
+      expect(isStatic(probeState.fixedTown as Object3D), "the scene freezes the fixed town").toBe(
+        true,
+      );
       const walks = countKitWalks();
       try {
         runSceneFrames(frame, context, () => {
@@ -891,6 +898,53 @@ describe("generated template ordinary-frame runtime cost", () => {
       entities.clear();
       physics.dispose();
     }
+  });
+
+  it("lets go of every frozen block of the open world's city that it frees", async () => {
+    const { isStatic } = await import("@threenative/core");
+    const { CityStreamer } = await import("../templates/open-world/src/systems/streaming.js");
+    const fixture = await physicsFixture();
+    try {
+      const city = new CityStreamer(fixture.physics as never);
+      city.update(new Vector3(), Number.POSITIVE_INFINITY);
+      const blocks = [...city.root.children];
+      expect(blocks.length).toBeGreaterThan(0);
+      expect(blocks.every(isStatic)).toBe(true);
+      city.update(new Vector3(10_000, 0, 0), 0);
+      expect(city.root.children).toEqual([]);
+      expect(blocks.filter(isStatic)).toEqual([]);
+    } finally {
+      fixture.dispose();
+    }
+  });
+
+  it("draws the muzzle flash with each ray's direction worked out once, not for each pixel", async () => {
+    const { flashTexture } = await import("../templates/shooter/src/render/gunfx.js");
+    const cos = vi.spyOn(Math, "cos");
+    const { data } = flashTexture().image as { data: Uint8Array };
+    const directions = cos.mock.calls.length;
+    cos.mockRestore();
+    expect(directions).toBe(6);
+    expect(createHash("sha256").update(data).digest("hex").slice(0, 16)).toBe("c5f456c119675b08");
+  });
+
+  it("builds each piece of the shooter's town once, with no copy that it throws away", async () => {
+    const { buildTown } = await import("../templates/shooter/src/render/town.js");
+    const { createTownMaterials } = await import(
+      "../templates/shooter/src/render/townMaterials.js"
+    );
+    const materials = createTownMaterials();
+    const dispose = vi.spyOn(BufferGeometry.prototype, "dispose");
+    const town = buildTown(materials);
+    const thrownAway = dispose.mock.calls.length;
+    dispose.mockRestore();
+    let meshes = 0;
+    town.group.traverse((node) => {
+      if ((node as Mesh).isMesh) meshes += 1;
+    });
+    expect(meshes).toBeGreaterThan(5_000);
+    // Thousands of boxes were made, copied and dropped while the player waited for the first frame.
+    expect(thrownAway).toBeLessThan(200);
   });
 
   it("answers the shooter's navigation queries like a full scan of the town", async () => {
@@ -936,6 +990,42 @@ describe("generated template ordinary-frame runtime cost", () => {
     expect(mismatch, "bucketed wall test against the full scan").toBeUndefined();
     // A body wider than the index files for is a broken query, not a slow one.
     expect(() => occupancyBlocked(index, 0, 0, index.pad + 0.01)).toThrow(RangeError);
+  });
+
+  it("freezes the shooter's town, and leaves everything that moves outside the frozen part", async () => {
+    const { isStatic, markStatic } = await import("@threenative/core");
+    const { buildTown } = await import("../templates/shooter/src/render/town.js");
+    const { createTownMaterials } = await import(
+      "../templates/shooter/src/render/townMaterials.js"
+    );
+    const town = buildTown(createTownMaterials());
+    markStatic(town.fixed);
+    const frozen: Object3D[] = [];
+    const live: Object3D[] = [];
+    const split = (node: Object3D, inside: boolean): void => {
+      const here = inside || isStatic(node);
+      (here ? frozen : live).push(node);
+      for (const child of node.children) split(child, here);
+    };
+    split(town.group, false);
+    // Thousands of authored meshes: composed and checked on each frame, they were a quarter of the
+    // kit's CPU work.
+    expect(frozen.length).toBeGreaterThan(5_000);
+    expect(live.length).toBeLessThan(400);
+    const pose = (node: Object3D): number[] => [
+      ...node.position,
+      ...node.quaternion,
+      ...node.scale,
+    ];
+    const poses = new Map(frozen.map((node) => [node, pose(node)]));
+    const boats = live.map(pose);
+    const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 1_300);
+    town.updateSwell();
+    clock.mockRestore();
+    expect(live.map(pose), "the boats still ride the swell").not.toEqual(boats);
+    expect([...poses].filter(([node, was]) => pose(node).join() !== was.join())).toEqual([]);
+    // The plates of the shooting range hang from the town and swing.
+    expect(isStatic(town.group)).toBe(false);
   });
 
   it("keeps the shooter's aim on the camera under yaw, pitch and shake", async () => {

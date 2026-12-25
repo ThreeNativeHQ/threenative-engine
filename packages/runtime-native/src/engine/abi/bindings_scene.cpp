@@ -195,6 +195,7 @@ struct SourceGuard {
         const Object3D* parent = nullptr;
         const void* geometry = nullptr;
         const void* material = nullptr;
+        std::size_t index = 0;          // where the caller listed it
         std::array<double, 15> lanes{};
         bool manual = false;
         std::array<double, 16> matrix{};
@@ -1190,8 +1191,8 @@ void registerObject3D(ClassBinding& b) {
         return Value::of(frustum.intersectsBox(world));
     };
     // Engine-internal: core's AutoBatch guard. `__tnGuardWatch(sources)` replaces the watched list with
-    // each source's state now; `__tnGuardCheck(limit)` compares up to `limit` sources from where the last
-    // check stopped and answers the indices that changed, which it stops watching. An optional second list
+    // each source's state now; `__tnGuardCheck(limit)` compares up to `limit` sources, in the order they were
+    // created, from where the last check stopped and answers the indices that changed, which it stops watching. An optional second list
     // watches the sources' ancestors, checked whole by `__tnGuardCheckAncestors()`.
     b.methods["__tnGuardWatch"] = [](void* self, const Args& a, Store& store) {
         SourceGuard& guard = sourceGuardOf(*as<Object3D>(self));
@@ -1200,8 +1201,14 @@ void registerObject3D(ClassBinding& b) {
         for (const Value& ref : refsOf(a.at(0))) {
             SourceGuard::Entry entry;
             SourceGuard::watch(objectArg(store, ref), entry);
+            entry.index = guard.entries.size();
             guard.entries.push_back(std::move(entry));
         }
+        // Creation order, which is near memory order: core lists sources by material, and a lap in that
+        // order missed the cache on each of thousands of sources.
+        std::stable_sort(guard.entries.begin(), guard.entries.end(), [](const SourceGuard::Entry& a, const SourceGuard::Entry& b) {
+            return a.object->id() < b.object->id();
+        });
         guard.ancestors.clear();
         if (a.size() > 1)
             for (const Value& ref : refsOf(a.at(1))) {
@@ -1231,11 +1238,10 @@ void registerObject3D(ClassBinding& b) {
         const std::size_t checks = count == 0 ? 0 : limit >= double(count) ? count : limit > 0 ? std::size_t(limit) : 0;
         for (std::size_t checked = 0; checked < checks; ++checked) {
             SourceGuard::Entry& entry = guard.entries[guard.cursor];
-            const std::size_t index = guard.cursor;
             guard.cursor = (guard.cursor + 1) % count;
             if (entry.out || SourceGuard::same(entry)) continue;
             entry.out = true;
-            changed.push_back(double(index));
+            changed.push_back(double(entry.index));
         }
         return Value::list(std::move(changed));
     };

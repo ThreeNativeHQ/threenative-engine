@@ -20,16 +20,16 @@ function reports(): Array<Record<string, unknown>> {
     .map((line) => JSON.parse(line.slice("TN_ASSET_MEMO:".length)) as Record<string, unknown>);
 }
 
-/** Recompute the envelope checksum over [0, 8) and [12, end), as the codec defines it. */
+/** Recompute the envelope checksum over every 32-bit word but the checksum itself, as the codec defines it. */
 function setChecksum(buffer: ArrayBuffer): void {
-  const bytes = new Uint8Array(buffer);
+  const words = new Uint32Array(buffer);
   let hash = 0x811c9dc5;
-  for (let index = 0; index < bytes.length; index += 1) {
-    if (index >= 8 && index < 12) continue;
-    hash ^= bytes[index] as number;
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  new DataView(buffer).setUint32(8, hash, true);
+  words.forEach((word, index) => {
+    if (index === 2) return;
+    hash = Math.imul(hash ^ word, 0x5bd1e995);
+    hash ^= hash >>> 15;
+  });
+  words[2] = hash;
 }
 
 describe("ctx.assets.memo (PRD-860)", () => {
@@ -168,14 +168,16 @@ describe("ctx.assets.memo (PRD-860)", () => {
     expect(() => decodeMemo(encoded.slice(0, encoded.byteLength - 4))).toThrow(
       /TN_ASSET_MEMO_INVALID/,
     );
+    // Cut inside the padding: every array byte is still there, but the write did not finish.
+    const padded = encodeMemo({ v: new Uint8Array([1, 2, 3, 4, 5]) });
+    expect(() => decodeMemo(padded.slice(0, -3))).toThrow(/truncated/u);
     const crafted = (headerJson: string): ArrayBuffer => {
       const header = new TextEncoder().encode(headerJson);
-      const buffer = new ArrayBuffer(12 + header.byteLength + 8);
+      const buffer = new ArrayBuffer(Math.ceil((12 + header.byteLength) / 8) * 8 + 8);
       const view = new DataView(buffer);
-      view.setUint32(0, 0x324d4e54, true);
+      view.setUint32(0, 0x334d4e54, true);
       view.setUint32(4, header.byteLength, true);
       new Uint8Array(buffer, 12, header.byteLength).set(header);
-      new Uint8Array(buffer, 12 + header.byteLength, 8).fill(0);
       setChecksum(buffer);
       return buffer;
     };
@@ -195,6 +197,45 @@ describe("ctx.assets.memo (PRD-860)", () => {
         ),
       ),
     ).toThrow(/TN_ASSET_MEMO_INVALID/);
+  });
+
+  it("rejects an entry whose arrays changed anywhere, sign bits in pairs included", () => {
+    const encoded = encodeMemo({ v: new Float32Array(64).fill(1.5) });
+    const flip = (...bits: number[]): ArrayBuffer => {
+      const bytes = new Uint8Array(encoded.slice(0));
+      for (const bit of bits) {
+        const at = bytes.length - 1 - (bit >> 3);
+        bytes[at] = (bytes[at] ?? 0) ^ (1 << (bit & 7));
+      }
+      return bytes.buffer;
+    };
+    for (let bit = 0; bit < 64 * 32; bit += 1)
+      expect(() => decodeMemo(flip(bit))).toThrow(/checksum does not match/u);
+    expect(() => decodeMemo(flip(7, 39))).toThrow(/checksum does not match/u);
+  });
+
+  it("writes the checksum that the codec defines, so an entry survives into the next release", () => {
+    const encoded = encodeMemo({ v: new Float32Array([1, 2, 3]), w: new Uint8Array([1, 2, 3]) });
+    const expected = encoded.slice(0);
+    setChecksum(expected);
+    expect(new Uint8Array(encoded)).toEqual(new Uint8Array(expected));
+  });
+
+  it("reports one hash for equal values, whatever built them, and another for a changed one", async () => {
+    // A view that starts off a word boundary, with a tail shorter than a word.
+    const odd = new Uint8Array([9, 1, 2, 3, 4, 5]).subarray(1);
+    await createAssetMemo("game")("k", () => ({ b: odd, a: new Float32Array([0.5]) }));
+    await createAssetMemo("game")("k", () => ({}));
+    const rebuilt = (last: number) => () => ({
+      a: new Float32Array([0.5]),
+      b: new Uint8Array([1, 2, 3, 4, last]),
+    });
+    await createAssetMemo("game")("k", rebuilt(5), { bypass: true });
+    await createAssetMemo("game")("k", rebuilt(6), { bypass: true });
+    await vi.waitFor(() => expect(reports()).toHaveLength(4));
+    const hit = reports().find((entry) => entry.hit === true)?.hash;
+    const others = reports().filter((entry) => entry.hit === false);
+    expect(others.map((entry) => entry.hash === hit).sort()).toEqual([false, true, true]);
   });
 
   it("shares one build between concurrent callers with the same inputs and retries a failed build", async () => {

@@ -534,6 +534,8 @@ interface ISimulationBody {
   readonly characterState: IStoredCharacterState;
   readonly entity?: string;
   readonly type: PhysicsBodyType;
+  /** For a character: the radius around its origin that holds its whole shape. */
+  readonly boundingRadius?: number;
   controller?: rapier.KinematicCharacterController;
   controllerHandle?: IPhysicsHandle;
   character?: IPhysicsCharacterOptions;
@@ -651,8 +653,17 @@ const kinematicScratch = {
 // One closure instead of one per character per step; the layers it tests are set right before
 // computeColliderMovement, which consumes it synchronously.
 let oneWayFilterLayers = 0;
-const oneWayFilterPredicate = (collider: rapier.Collider): boolean =>
-  ((collider.collisionGroups() >>> 16) & oneWayFilterLayers) === 0;
+/** The characters a move ignores (`charactersToLeave`). */
+const leavingHandles = new Set<number>();
+const nearbyColliders: rapier.Collider[] = [];
+const collectNearby = (collider: rapier.Collider): boolean => {
+  nearbyColliders.push(collider);
+  return true;
+};
+const characterFilterPredicate = (collider: rapier.Collider): boolean =>
+  !leavingHandles.has(collider.handle) &&
+  // Read the groups only for one-way layers: Rapier 0.19.3 leaks a borrow for each such read here.
+  (oneWayFilterLayers === 0 || ((collider.collisionGroups() >>> 16) & oneWayFilterLayers) === 0);
 
 const QUERY_SHAPE_KINDS = new Set<PhysicsShapeKind>([
   "box",
@@ -1043,6 +1054,86 @@ function writeContactRecord(
   buffer[offset + 7] = impulse;
 }
 
+/** The radius around a shape's origin that holds the whole shape. */
+function boundingRadius({ kind, vertices, x, y, z }: IPhysicsShapeDescriptor): number {
+  if (kind === "sphere") return x;
+  if (kind === "capsule") return x + y;
+  let radius = kind === "box" ? Math.hypot(x, y, z) : 0;
+  for (let i = 0; vertices !== undefined && i + 2 < vertices.length; i += 3)
+    radius = Math.max(radius, Math.hypot(...vertices.subarray(i, i + 3)));
+  return radius;
+}
+
+/** How far past its offset Rapier's character controller looks for ground and platforms. */
+const GROUND_REACH = 0.05;
+
+/**
+ * The gap to another character that a step along it may lose over a millimetre: a slope of 0.2
+ * percent and the noise of the query.
+ */
+const GAP_LOSS = 3e-6;
+/** Rapier's `ShapeType` values; this module imports Rapier's types only. */
+const BALL = 0;
+const CUBOID = 1;
+const CAPSULE = 2;
+
+/** The half length of the axis and the radius of an upright capsule or a ball. */
+function uprightRound(collider: rapier.Collider): readonly [number, number] | undefined {
+  const shape = collider.shape as { halfHeight?: number; radius?: number; type: number };
+  if (shape.radius === undefined) return undefined;
+  if (shape.type === BALL) return [0, shape.radius];
+  const { x, z } = collider.rotation();
+  if (shape.type !== CAPSULE || shape.halfHeight === undefined || Math.hypot(x, z) >= 1e-4)
+    return undefined;
+  return [shape.halfHeight, shape.radius];
+}
+
+/**
+ * The signed distance to `other` and its change over the first millimetre along `direction`, or
+ * undefined out of `reach`. `gap_change` in the native backend says why only two boxes ask Rapier.
+ */
+function gapChange(
+  entry: ISimulationBody,
+  other: rapier.Collider,
+  current: IPhysicsVector3,
+  direction: IPhysicsVector3,
+  reach: number,
+): { readonly change: number; readonly gap: number } | undefined {
+  const { collider } = entry;
+  const { x, y, z } = other.translation();
+  const own = uprightRound(collider);
+  const round = uprightRound(other);
+  if (
+    (own === undefined || round === undefined) &&
+    (collider.shape.type !== CUBOID || other.shape.type !== CUBOID)
+  )
+    return undefined;
+  const gapAt = (scale: number): number | undefined => {
+    const apart = {
+      x: x - current.x - direction.x * scale,
+      y: y - current.y - direction.y * scale,
+      z: z - current.z - direction.z * scale,
+    };
+    if (own !== undefined && round !== undefined) {
+      const above = Math.max(0, Math.abs(apart.y) - own[0] - round[0]);
+      return Math.hypot(apart.x, above, apart.z) - own[1] - round[1];
+    }
+    return collider.shape.contactShape(
+      { x: 0, y: 0, z: 0 },
+      collider.rotation(),
+      other.shape,
+      apart,
+      other.rotation(),
+      reach,
+    )?.distance;
+  };
+  const gap = gapAt(0);
+  if (gap === undefined || gap > reach) return undefined;
+  const length = Math.hypot(direction.x, direction.y, direction.z);
+  const after = gapAt(length > 1e-9 ? 0.001 / length : 0) ?? Number.POSITIVE_INFINITY;
+  return { change: after - gap, gap };
+}
+
 /** Web adapter. It is the only implementation that names Rapier's JS objects. */
 export function createWebPhysicsSimulation(
   options: IWebPhysicsSimulationOptions,
@@ -1059,6 +1150,54 @@ export function createWebPhysicsSimulation(
   let areaIntersectionId = -1;
   let areaIntersectionMask = 0;
   let areaIntersectionMembers: Set<number> | undefined;
+  /**
+   * Collect in `leavingHandles` the characters that `entry` overlaps or touches when `desired` does
+   * not start towards them. Rapier has no way out of an overlap: it repeats one zero-length hit until
+   * its 20 iterations run out, and its platform friction cancels a step away from any kinematic body
+   * in reach (the offset plus 0.05). Two characters in one spot stood in each other for good. The
+   * native backend applies the same rule, and `characters_to_leave` there says why the first
+   * millimetre decides.
+   */
+  const charactersToLeave = (
+    entry: ISimulationBody,
+    reach: number,
+    current: IPhysicsVector3,
+    desired: IPhysicsVector3,
+    groups: number,
+  ): void => {
+    leavingHandles.clear();
+    nearbyColliders.length = 0;
+    options.world.intersectionsWithShape(
+      current,
+      { w: 1, x: 0, y: 0, z: 0 },
+      new options.rapier.Ball((entry.boundingRadius ?? 0) + reach),
+      collectNearby,
+      options.rapier.QueryFilterFlags.EXCLUDE_SENSORS,
+      groups,
+      undefined,
+      entry.body,
+    );
+    for (const other of nearbyColliders) {
+      if (byCollider.get(other.handle)?.type !== "character") continue;
+      const near = gapChange(entry, other, current, desired, reach);
+      if (near !== undefined && (near.change > 1e-5 || (near.gap < 0 && near.change > -GAP_LOSS)))
+        leavingHandles.add(other.handle);
+    }
+  };
+  /** Whether the resolved `movement` starts towards an ignored character. */
+  const entersIgnored = (
+    entry: ISimulationBody,
+    reach: number,
+    current: IPhysicsVector3,
+    movement: IPhysicsVector3,
+  ): boolean => {
+    for (const handle of leavingHandles) {
+      const other = byCollider.get(handle)?.collider;
+      const near = other && gapChange(entry, other, current, movement, reach);
+      if (near !== undefined && near.change < -GAP_LOSS) return true;
+    }
+    return false;
+  };
   const areaIntersectionCallback = (collider: rapier.Collider): boolean => {
     const members = areaIntersectionMembers;
     if (members === undefined) return true;
@@ -1218,6 +1357,8 @@ export function createWebPhysicsSimulation(
       const entry: ISimulationBody = {
         body: rawBody,
         bodyHandle,
+        boundingRadius:
+          bodyOptions.type === "character" ? boundingRadius(bodyOptions.shape) : undefined,
         characterState: { grounded: false, groundNormal: { x: 0, y: 1, z: 0 } },
         collider: rawCollider,
         entity: bodyOptions.entity,
@@ -1399,19 +1540,32 @@ export function createWebPhysicsSimulation(
                   characterGroups & 0xffff & (0xffff ^ config.oneWayLayers),
                 )
               : characterGroups;
-            let filterPredicate: ((collider: rapier.Collider) => boolean) | undefined;
-            if (oneWayActive) {
-              oneWayFilterLayers = config.oneWayLayers;
-              filterPredicate = oneWayFilterPredicate;
+            const reach = config.offset + GROUND_REACH;
+            charactersToLeave(entry, reach, current, desired, characterGroups);
+            oneWayFilterLayers = oneWayActive ? config.oneWayLayers : 0;
+            const pushes = config.pushesDynamicBodies === true;
+            const slide = (): IPhysicsVector3 => {
+              controller.computeColliderMovement(
+                entry.collider,
+                desired,
+                options.rapier.QueryFilterFlags.EXCLUDE_SENSORS,
+                filterGroups,
+                oneWayActive || leavingHandles.size > 0 ? characterFilterPredicate : undefined,
+              );
+              return controller.computedMovement();
+            };
+            // Rapier pushes crates while it computes a move, and the first one may be thrown away.
+            const trial = leavingHandles.size > 0;
+            if (trial && pushes) controller.setApplyImpulsesToDynamicBodies(false);
+            let movement = slide();
+            if (trial) {
+              if (pushes) controller.setApplyImpulsesToDynamicBodies(true);
+              // A floor or a wall can turn the move towards a character that it ignored. Then the
+              // move is made again with every character solid.
+              const entered = entersIgnored(entry, reach, current, movement);
+              if (entered) leavingHandles.clear();
+              if (entered || pushes) movement = slide();
             }
-            controller.computeColliderMovement(
-              entry.collider,
-              desired,
-              options.rapier.QueryFilterFlags.EXCLUDE_SENSORS,
-              filterGroups,
-              filterPredicate,
-            );
-            const movement = controller.computedMovement();
             entry.held = desired.y < -1e-4 && Math.abs(movement.y) < 1e-4;
             const nextTranslation = kinematicScratch.nextTranslation;
             nextTranslation.x = current.x + movement.x;

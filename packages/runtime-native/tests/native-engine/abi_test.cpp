@@ -954,6 +954,16 @@ void source_guard() {
     CHECK(tn_set(meshes[2], "position.x", &far, &d.value) == TN_OK);
     CHECK(changed(2).empty());  // sources 0 and 1
     CHECK((changed(2) == std::vector<double>{2}));
+    // Listed in any order, sources are checked in the order they were created, and answered by their own index.
+    const tn_value_t shuffled[3] = {ref(meshes[2]), ref(meshes[0]), ref(meshes[1])};
+    tn_value_t shuffledList = list;
+    shuffledList.values = shuffled;
+    CHECK(tn_invoke(scene, "__tnGuardWatch", &shuffledList, 1, &result, &d.value) == TN_OK && result.number == 3);
+    CHECK(tn_set(meshes[0], "position.x", &far, &d.value) == TN_OK);
+    CHECK(tn_set(meshes[2], "position.x", &zero, &d.value) == TN_OK);
+    CHECK((changed(1) == std::vector<double>{1}));
+    CHECK(changed(1).empty());
+    CHECK((changed(1) == std::vector<double>{0}));
     // PRD-828: a second list watches the sources' ancestors, all checked by __tnGuardCheckAncestors.
     tn_handle_t holder{}, still{};
     CHECK(tn_construct(ctx, "Group", nullptr, 0, &holder, &d.value) == TN_OK);

@@ -51,7 +51,8 @@ if (typeof TextDecoder === "undefined") {
 
   function malformed(fatal, out) {
     if (fatal) throw new TypeError("TextDecoder: malformed UTF-8 sequence");
-    out.push("�");
+    out.units[out.length] = 0xfffd;
+    out.length += 1;
   }
 
   // Lead byte -> { needed continuations, first-continuation bounds, point }.
@@ -113,16 +114,29 @@ if (typeof TextDecoder === "undefined") {
     return { incomplete: false, point };
   }
 
+  // The text of the decoded UTF-16 units, in parts an engine takes as arguments. One string for each
+  // character made a glTF of a few MB cost hundreds of ms and a garbage collection.
+  function textOf(out) {
+    const parts = [];
+    for (let at = 0; at < out.length; at += 8192)
+      parts.push(
+        String.fromCharCode.apply(null, out.units.subarray(at, Math.min(at + 8192, out.length))),
+      );
+    return parts.join("");
+  }
+
   // Decodes bytes as UTF-8. Returns { text, rest }: rest is the incomplete
   // trailing sequence a streaming caller keeps for the next chunk, or null
   // when everything was consumed (a truncated tail on flush is an error).
   function decodeUtf8(bytes, fatal, stream) {
-    const out = [];
+    // No sequence has more UTF-16 units than bytes.
+    const out = { units: new Uint16Array(bytes.length), length: 0 };
     const cursor = { index: 0 };
     while (cursor.index < bytes.length) {
       const lead = bytes[cursor.index];
       if (lead <= 0x7f) {
-        out.push(String.fromCharCode(lead));
+        out.units[out.length] = lead;
+        out.length += 1;
         cursor.index += 1;
         continue;
       }
@@ -133,12 +147,19 @@ if (typeof TextDecoder === "undefined") {
         continue;
       }
       const step = consumeSequence(bytes, cursor, plan, fatal, out, stream);
-      if (step.incomplete) return { text: out.join(""), rest: bytes.slice(cursor.index) };
+      if (step.incomplete) return { text: textOf(out), rest: bytes.slice(cursor.index) };
       if (step.point === null) continue;
-      out.push(String.fromCodePoint(step.point));
+      if (step.point > 0xffff) {
+        out.units[out.length] = 0xd7c0 + (step.point >> 10);
+        out.units[out.length + 1] = 0xdc00 + (step.point & 0x3ff);
+        out.length += 2;
+      } else {
+        out.units[out.length] = step.point;
+        out.length += 1;
+      }
     }
     const rest = cursor.index < bytes.length ? bytes.slice(cursor.index, bytes.length) : null;
-    return { text: out.join(""), rest };
+    return { text: textOf(out), rest };
   }
 
   class TextDecoder {
@@ -705,19 +726,17 @@ function decodeBase64Bytes(text) {
   else if (data.length % 4 === 0 && data.endsWith("=")) data = data.slice(0, -1);
   if (data.length % 4 === 1 || !/^[A-Za-z0-9+/]*$/.test(data))
     throw new TypeError("fetch: invalid base64 in data: URL");
-  const tail = data.length % 4;
-  const bytes = new Uint8Array(
-    ((data.length - tail) / 4) * 3 + (tail === 2 ? 1 : tail === 3 ? 2 : 0),
-  );
+  const bytes = new Uint8Array(Math.floor((data.length * 3) / 4));
   let write = 0;
-  for (let i = 0; i < data.length; i += 4) {
-    const group = data.slice(i, i + 4);
-    let bits = 0;
-    for (let j = 0; j < group.length; j += 1) bits = bits * 64 + BASE64_VALUES[group.charCodeAt(j)];
-    bits *= 2 ** (6 * (4 - group.length)); // left-align the group to the full 24 bits
-    const carried = group.length - 1;
-    for (let j = 0; j < carried; j += 1) bytes[write + j] = (bits >> (16 - 8 * j)) & 0xff;
-    write += carried;
+  let bits = 0;
+  let held = 0;
+  for (let i = 0; i < data.length; i += 1) {
+    bits = (bits << 6) | BASE64_VALUES[data.charCodeAt(i)];
+    held += 6;
+    if (held < 8) continue;
+    held -= 8;
+    bytes[write] = bits >> held;
+    write += 1;
   }
   return bytes;
 }
@@ -787,15 +806,13 @@ function decodeDataUrl(url) {
   const payload = source.slice(comma + 1);
   let bytes;
   if (base64) {
-    // The body is percent-decoded before base64-decoding (WHATWG fetch). Only
-    // ASCII can survive into the base64 alphabet, so a byte above 0x7f rejects.
-    const decoded = decodePercentBytes(payload);
-    let ascii = "";
-    for (let i = 0; i < decoded.length; i += 1) {
-      if (decoded[i] > 0x7f) throw new TypeError("fetch: invalid base64 in data: URL");
-      ascii += String.fromCharCode(decoded[i]);
-    }
-    bytes = decodeBase64Bytes(ascii);
+    // The body is percent-decoded before base64-decoding (WHATWG fetch). A malformed escape or a
+    // byte above 0x7f stays outside the base64 alphabet, so the decoder rejects it.
+    bytes = decodeBase64Bytes(
+      payload.replace(/%([0-9A-Fa-f]{2})/g, (_escape, hex) =>
+        String.fromCharCode(Number.parseInt(hex, 16)),
+      ),
+    );
   } else {
     bytes = decodePercentBytes(payload);
   }

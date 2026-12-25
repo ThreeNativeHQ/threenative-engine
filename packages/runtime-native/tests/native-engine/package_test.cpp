@@ -3,6 +3,8 @@
 #include "engine/foundation/job_pool.h"
 #include "package_writer.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <string>
 
@@ -34,6 +36,30 @@ void sha() {
     CHECK(hex(sha256(abc.data(), abc.size())) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     const auto two = bytes("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq");
     CHECK(hex(sha256(two.data(), two.size())) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+    // The CPU's SHA instructions answer what the plain code answers, at every tail length and alignment.
+    std::vector<uint8_t> noise(8 << 20);
+    uint32_t seed = 1;
+    for (uint8_t& b : noise) b = static_cast<uint8_t>((seed = seed * 1664525 + 1013904223) >> 24);
+    bool same = true;
+    for (size_t n = 0; n < 300; ++n) same = same && sha256(noise.data() + n % 7, n) == sha256Portable(noise.data() + n % 7, n);
+    CHECK(same);
+    // The player hashes the whole game package at the first asset request: 1.7 s of one game's start.
+    if (!sha256Accelerated()) {
+        std::printf("sha256: this CPU has no SHA instructions, speed not checked\n");
+        return;
+    }
+    const auto fastest = [&](Sha256Digest (*hash)(const uint8_t*, size_t)) {
+        double best = 1e9;
+        for (int i = 0; i < 5; ++i) {
+            const auto from = std::chrono::steady_clock::now();
+            CHECK(hash(noise.data(), noise.size())[0] == hash(noise.data(), noise.size())[0]);
+            best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count());
+        }
+        return best;
+    };
+    const double ratio = fastest(sha256Portable) / fastest(sha256);
+    std::printf("sha256: %.1f times the plain code\n", ratio);
+    CHECK(ratio > 2);
 }
 
 void load() {

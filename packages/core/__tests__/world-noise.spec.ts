@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
 import { NOISE_PERIOD, NOISE_TEXELS, bakeNoiseVolume, mxPerlin3 } from "../src/world-noise.js";
 
 const SIZE = NOISE_PERIOD * NOISE_TEXELS;
@@ -31,6 +32,41 @@ describe("baked MaterialX noise volume", () => {
       // Away from the last cell (whose far corners wrap to 0) the tile is three's own field.
       if (x < NOISE_PERIOD - 1 && y < NOISE_PERIOD - 1 && z < NOISE_PERIOD - 1)
         expect(mxPerlin3(x, y, z, NOISE_PERIOD)).toBeCloseTo(mxPerlin3(x, y, z), 6);
+    }
+  });
+
+  it("bakes the same bytes on every version, so a faster bake changes no material", () => {
+    expect(createHash("sha256").update(bakeNoiseVolume()).digest("hex")).toMatch(
+      /^9388e88635a918ed/,
+    );
+  });
+
+  it("reads the gradients once for each row of a cell, not once for each texel", () => {
+    let reads = 0;
+    const Floats = globalThis.Float32Array;
+    // The gradient table is the one array of 4 channels x 512 corners x 3 components.
+    vi.stubGlobal(
+      "Float32Array",
+      new Proxy(Floats, {
+        construct(target, [size]: [number]) {
+          const table = new target(size);
+          if (size !== 6144) return table;
+          return new Proxy(table, {
+            get(array, key) {
+              if (typeof key === "string" && /^\d/.test(key)) reads += 1;
+              const value = Reflect.get(array, key) as unknown;
+              return typeof value === "function" ? value.bind(array) : value;
+            },
+          });
+        },
+      }),
+    );
+    try {
+      const bytes = bakeNoiseVolume().length;
+      expect(reads).toBeGreaterThan(0);
+      expect(reads / bytes).toBeLessThanOrEqual(4);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 

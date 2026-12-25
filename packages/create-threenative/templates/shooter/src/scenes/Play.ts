@@ -6,6 +6,7 @@ import {
   TracerPool3D,
   getPlatform,
   isMobile,
+  markStatic,
 } from "@threenative/core";
 import { type IEnvironmentSample, sampleEnvironment } from "@threenative/core/render/environment";
 import { CollisionShape3D, type IPhysicsContext, RigidBody3D } from "@threenative/physics";
@@ -213,6 +214,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     const loading = createLoadingScreen(ctx);
     const materials = createTownMaterials();
     const town: Town = buildTown(materials);
+    // About 8,000 meshes: without the promise the engine composes and checks each one every frame.
+    markStatic(town.fixed);
     this.#stopSwell = ctx.beforeRender(town.updateSwell);
     // The exact half of a sight answer reads the town's own pieces and their world boxes. The
     // engine's auto batch hides the pieces behind merged draws and keeps them; `matrixAutoUpdate`
