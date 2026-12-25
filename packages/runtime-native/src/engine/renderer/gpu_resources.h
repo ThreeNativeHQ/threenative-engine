@@ -20,6 +20,15 @@
 namespace tn::engine {
 
 /**
+ * Frees a texture that its owner replaces. A release alone is not enough in a browser: the memory then waits for the
+ * page's garbage collector, which does not see graphics memory. Work that is already submitted still finishes.
+ */
+inline void destroyTexture(WGPUTexture texture) {
+    wgpuTextureDestroy(texture);
+    wgpuTextureRelease(texture);
+}
+
+/**
  * WebGPU callbacks fire during a non-blocking poll; their results land here and run only when the
  * engine drains the queue at a frame boundary (PRD-509, §12). Nothing in the engine waits on the
  * device, so the same code runs on browser WebGPU.
