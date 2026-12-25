@@ -14,10 +14,39 @@
 #include <fstream>
 #include <mutex>
 
+#if !(defined(MYSTRAL_HAS_LIBUV) && !defined(__ANDROID__) && !defined(IOS))
+#include <condition_variable>
+#include <thread>
+#endif
+#if defined(__ANDROID__)
+#include <SDL3/SDL.h>
+#endif
+
 namespace mystral {
 namespace fs {
 
 /** `[offset, offset + length)` of the file, clamped to its end; a whole file by default. */
+#if defined(__ANDROID__)
+// SDL reads APK assets through AAssetManager and attaches this thread to the JVM itself.
+static bool readFileBytes(const std::string& path, uint64_t offset, uint64_t length,
+                          std::vector<uint8_t>& data, std::string& error) {
+    SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
+    if (!io) {
+        error = "Failed to open Android asset: " + path + " - " + SDL_GetError();
+        return false;
+    }
+    const Sint64 size = SDL_GetIOSize(io);
+    const uint64_t total = size < 0 ? 0 : static_cast<uint64_t>(size);
+    const uint64_t start = offset < total ? offset : total;
+    const uint64_t count = length < total - start ? length : total - start;
+    data.resize(static_cast<size_t>(count));
+    const bool ok = size >= 0 && SDL_SeekIO(io, static_cast<Sint64>(start), SDL_IO_SEEK_SET) >= 0 &&
+                    SDL_ReadIO(io, data.data(), data.size()) == data.size();
+    SDL_CloseIO(io);
+    if (!ok) error = "Failed to read Android asset: " + path;
+    return ok;
+}
+#else
 static bool readFileBytes(const std::string& path, uint64_t offset, uint64_t length,
                           std::vector<uint8_t>& data, std::string& error) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
@@ -36,6 +65,7 @@ static bool readFileBytes(const std::string& path, uint64_t offset, uint64_t len
     }
     return true;
 }
+#endif
 
 } // namespace fs
 } // namespace mystral
@@ -214,12 +244,41 @@ bool AsyncFileReader::processCompletedReads() {
 
 #else // No libuv or mobile platform
 
-// Stub implementation - falls back to synchronous reading
 namespace mystral {
 namespace fs {
 
+// Phones have no libuv: one worker thread reads in request order, and the main thread takes the
+// results in processCompletedReads(). Reading in place held the game thread for every asset.
 struct AsyncFileReader::Impl {
-    bool initialized = false;
+    struct Read {
+        std::string path;
+        uint64_t offset;
+        uint64_t length;
+        AsyncFileCallback callback;
+        std::vector<uint8_t> data;
+        std::string error;
+    };
+
+    std::mutex mutex;
+    std::condition_variable wake;
+    std::queue<Read> requested;
+    std::queue<Read> completed;
+    bool stopping = false;
+    std::thread worker;
+
+    void run() {
+        std::unique_lock<std::mutex> lock(mutex);
+        for (;;) {
+            wake.wait(lock, [this] { return stopping || !requested.empty(); });
+            if (stopping) return;
+            Read read = std::move(requested.front());
+            requested.pop();
+            lock.unlock();
+            if (!readFileBytes(read.path, read.offset, read.length, read.data, read.error)) read.data.clear();
+            lock.lock();
+            completed.push(std::move(read));
+        }
+    }
 };
 
 AsyncFileReader& AsyncFileReader::instance() {
@@ -228,26 +287,48 @@ AsyncFileReader& AsyncFileReader::instance() {
 }
 
 AsyncFileReader::AsyncFileReader() : impl_(std::make_unique<Impl>()) {}
-AsyncFileReader::~AsyncFileReader() = default;
+AsyncFileReader::~AsyncFileReader() { shutdown(); }
 
-void AsyncFileReader::init() {
-    std::cerr << "[AsyncFile] Not available (libuv not compiled in or mobile platform)" << std::endl;
+void AsyncFileReader::init() {}
+
+void AsyncFileReader::shutdown() {
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        impl_->stopping = true;
+    }
+    impl_->wake.notify_one();
+    if (impl_->worker.joinable()) impl_->worker.join();
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->requested = {};
+    impl_->completed = {};
+    impl_->stopping = false;
 }
 
-void AsyncFileReader::shutdown() {}
-
-bool AsyncFileReader::isReady() const { return false; }
+bool AsyncFileReader::isReady() const { return true; }
 
 void AsyncFileReader::readFile(const std::string& path, AsyncFileCallback callback,
                                uint64_t offset, uint64_t length) {
-    // Synchronous fallback
-    std::vector<uint8_t> data;
-    std::string error;
-    readFileBytes(path, offset, length, data, error);
-    if (callback) callback(std::move(data), std::move(error));
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        impl_->requested.push({path, offset, length, std::move(callback), {}, {}});
+        if (!impl_->worker.joinable()) impl_->worker = std::thread([impl = impl_.get()] { impl->run(); });
+    }
+    impl_->wake.notify_one();
 }
 
-bool AsyncFileReader::processCompletedReads() { return false; }
+bool AsyncFileReader::processCompletedReads() {
+    std::queue<Impl::Read> completed;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        completed.swap(impl_->completed);
+    }
+    const bool any = !completed.empty();
+    for (; !completed.empty(); completed.pop()) {
+        auto& read = completed.front();
+        if (read.callback) read.callback(std::move(read.data), std::move(read.error));
+    }
+    return any;
+}
 
 } // namespace fs
 } // namespace mystral

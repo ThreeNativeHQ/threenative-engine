@@ -174,29 +174,6 @@ static std::string resolveFetchFilePath(std::string path) {
 }
 
 #if defined(__ANDROID__)
-/** `[offset, offset + length)` of an APK asset, clamped to its end: one bounded `fetch` body read. */
-static bool readAndroidAssetRange(const std::string& path, uint64_t offset, uint64_t length,
-                                  std::vector<uint8_t>& data, std::string& error) {
-    SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
-    if (!io) {
-        error = "Failed to open Android asset: " + path + " - " + SDL_GetError();
-        return false;
-    }
-    const Sint64 size = SDL_GetIOSize(io);
-    const uint64_t total = size < 0 ? 0 : static_cast<uint64_t>(size);
-    const uint64_t start = offset < total ? offset : total;
-    const uint64_t count = length < total - start ? length : total - start;
-    data.resize(static_cast<size_t>(count));
-    const bool ok = SDL_SeekIO(io, static_cast<Sint64>(start), SDL_IO_SEEK_SET) >= 0 &&
-                    SDL_ReadIO(io, data.data(), data.size()) == data.size();
-    SDL_CloseIO(io);
-    if (!ok) {
-        error = "Failed to read Android asset: " + path;
-        data.clear();
-    }
-    return ok;
-}
-
 static bool readAndroidAsset(const std::string& path, std::vector<uint8_t>& data,
                              std::string& error) {
     SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
@@ -2650,16 +2627,6 @@ private:
                     return jsEngine_->newUndefined();
                 }
 
-#if defined(__ANDROID__)
-                std::string error;
-                if (readAndroidAsset(path, embeddedData, error)) {
-                    pendingFileCallbacks_.push({callback, std::move(embeddedData), ""});
-                } else {
-                    pendingFileCallbacks_.push({callback, {}, std::move(error)});
-                }
-                return jsEngine_->newUndefined();
-#endif
-
                 // Use the async file reader with libuv thread pool
                 // The callback will be queued and invoked during processCompletedReads()
                 fs::getAsyncFileReader().readFile(path, [this, callback](std::vector<uint8_t> data, std::string error) {
@@ -2693,14 +2660,6 @@ private:
                     pendingFileCallbacks_.push({callback, std::move(data), ""});
                     return jsEngine_->newUndefined();
                 }
-#if defined(__ANDROID__)
-                std::string error;
-                if (readAndroidAssetRange(path, offset, length, data, error))
-                    pendingFileCallbacks_.push({callback, std::move(data), ""});
-                else
-                    pendingFileCallbacks_.push({callback, {}, std::move(error)});
-                return jsEngine_->newUndefined();
-#endif
                 fs::getAsyncFileReader().readFile(path, [this, callback](std::vector<uint8_t> bytes, std::string error) {
                     pendingFileCallbacks_.push({callback, std::move(bytes), std::move(error)});
                 }, offset, length);
