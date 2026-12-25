@@ -2831,7 +2831,7 @@ void registerSkeleton(ClassBinding& b) {
         return Value{};
     };
     b.getters["boneMatrices"] = [](void* self) {
-        as<Skeleton>(self)->update();
+        as<Skeleton>(self)->refresh();
         const std::vector<float>& m = as<Skeleton>(self)->boneMatrices;
         return Value::list(std::vector<double>(m.begin(), m.end()));
     };

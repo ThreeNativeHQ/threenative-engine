@@ -178,6 +178,12 @@ void Skeleton::update() {
     updateAfterWorldWalk(0);
 }
 
+void Skeleton::refresh() {
+    for (std::size_t i = 0; i < bones.size(); ++i)
+        if (Bone* b = bone(i)) b->materializeWorldTransformIfPending();
+    updateAfterWorldWalk(1);  // the first evaluation there is: an unchanged pose keeps its palette
+}
+
 void Skeleton::deferWorldPalette(uint64_t firstEvaluation) {
     if (Bone::publicationCount_ != 0) return updateAfterWorldWalk(firstEvaluation);
     revokeGpuSkinning();

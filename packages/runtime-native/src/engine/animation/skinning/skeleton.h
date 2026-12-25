@@ -116,6 +116,8 @@ class Skeleton {
     void pose();
     /** Folds each bone's `matrixWorld` with its inverse into `boneMatrices`, as float32. */
     void update();
+    /** Brings `boneMatrices` up to date for a reader; a pose that did not change since the last update costs no palette. */
+    void refresh();
     // Internal renderer path, immediately after its world walk and before authored callbacks.
     void updateAfterWorldWalk(uint64_t firstEvaluation);
     /** The render database's update, held until a reader needs the world palette: a rig whose root-relative slot kept

@@ -3552,6 +3552,19 @@ void gpu_bind_escape() {
     auto* nativeSkeleton = static_cast<tn::engine::Skeleton*>(tn::abi::objectOf(skeleton)->ptr.get());
     nativeSkeleton->gpuSkinValidity = valid; *valid = true;
     CHECK(tn_get(skeleton, "boneMatrices", &result, &d.value) == TN_OK && !*valid);
+    // core updates a rig and then reads its matrices: the read composes nothing a second time.
+    auto bone = std::make_shared<tn::engine::Bone>();
+    tn::engine::Skeleton rigged({bone}, {tn::engine::Matrix4{}});
+    bone->position.x = 2;
+    bone->updateMatrixWorld(true);
+    rigged.update();
+    const uint64_t palettes = rigged.worldPaletteUpdates;
+    rigged.refresh();
+    CHECK(rigged.worldPaletteUpdates == palettes && rigged.boneMatrices[12] == 2);
+    bone->position.x = 3;
+    bone->updateMatrixWorld(true);
+    rigged.refresh();
+    CHECK(rigged.worldPaletteUpdates == palettes + 1 && rigged.boneMatrices[12] == 3);
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
