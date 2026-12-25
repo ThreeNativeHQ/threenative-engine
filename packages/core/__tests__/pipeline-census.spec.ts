@@ -1,5 +1,5 @@
 import { BoxGeometry, Mesh, MeshBasicMaterial } from "three";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   type IPipelineCensus,
   PIPELINE_CENSUS_CAPABILITY,
@@ -269,6 +269,25 @@ describe("pipeline census", () => {
     expect(events[0]?.fragment).toEqual({ bytes: 10, hash: "0e21106f2f89a3cf" });
     expect(events[1]?.vertex).toEqual(events[0]?.vertex);
     expect(counts).toMatchObject({ creations: 2, uniquePrograms: 1, uniquePipelines: 2 });
+  });
+
+  it("hashes shader text without a big integer for each byte", () => {
+    // A level compiles some 200 kB of shader text while it loads: 50 ms of big integers.
+    const wide = vi.spyOn(BigInt, "asUintN");
+    const backend = {
+      createRenderPipeline: (..._args: unknown[]) => undefined,
+      get: () => ({ pipeline: {} }),
+    };
+    const census = createPipelineCensus({ kind: "webgpu" });
+    census.installRenderer({ backend });
+    const code = source("é".repeat(500));
+    backend.createRenderPipeline(
+      renderObject({ vertexProgram: { code }, fragmentProgram: { code } }, {}, {}),
+      null,
+    );
+    expect(census.snapshot().events[0]?.vertex).toEqual({ bytes: 1019, hash: "c23b63b847881130" });
+    expect(wide).not.toHaveBeenCalled();
+    wide.mockRestore();
   });
 
   it("hashes the stage source when the backend exposes no module for it", () => {

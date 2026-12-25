@@ -1399,16 +1399,21 @@ function utf8Bytes(value: string): number {
 
 /** Stable non-cryptographic identity; the full shader is intentionally never retained. */
 function hashText(value: string): string {
-  let hash = 0xcbf29ce484222325n;
+  // 64-bit FNV-1a in two halves: a big integer for each byte took 50 ms of a large level's load.
+  let high = 0xcbf29ce4;
+  let low = 0x84222325;
   const bytes =
     typeof TextEncoder !== "undefined"
       ? new TextEncoder().encode(value)
       : [...unescape(encodeURIComponent(value))].map((character) => character.charCodeAt(0));
   for (const byte of bytes) {
-    hash ^= BigInt(byte);
-    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+    // The prime is 2^40 + 435.
+    const mixed = (low ^ byte) >>> 0;
+    const product = mixed * 435;
+    high = (high * 435 + Math.floor(product / 0x100000000) + ((mixed << 8) >>> 0)) >>> 0;
+    low = product >>> 0;
   }
-  return hash.toString(16).padStart(16, "0");
+  return high.toString(16).padStart(8, "0") + low.toString(16).padStart(8, "0");
 }
 
 function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
