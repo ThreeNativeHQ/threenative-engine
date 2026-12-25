@@ -21,13 +21,12 @@
 //! little-endian host is `B,G,R,A` — premultiplied, because cairo's ARGB32 is. The composite side
 //! uploads it as `BGRA8Unorm` and blends with `src = One`, which is what premultiplied means.
 //!
-//! **The web view must not use accelerated compositing.** A `GtkOffscreenWindow` has no `GdkWindow`
-//! to host a GL surface, and WebKit does not fall back from that — it aborts the process with
-//! "GDK is not able to create a GL context: The current backend does not support OpenGL" (measured;
-//! `probe-gtk-offscreen` with `TN_GTK_COMPOSITING=1` exits 134). So `hardware_acceleration_policy`
-//! is pinned to `Never` and the page rasterizes on the CPU inside the web process. That is the
-//! measured cost this backend carries, and the reason the snapshot cadence below is demand-driven
-//! rather than a fixed 60 Hz.
+//! **The page composites on the graphics card and hands its frames over in shared memory.** A
+//! `GtkOffscreenWindow` cannot host a GL surface, and WebKit's older GL path aborts on one ("GDK is
+//! not able to create a GL context"). Its DMA-BUF renderer forced to shared memory needs no GL in
+//! this process: the web process draws with the card and the frame arrives as pixels. On the CPU a
+//! full-screen menu with moving layers reached 3 to 6 pictures a second; on the card it reaches 60.
+//! Where that path is off (`gpu_compositing`) the page rasterizes on the CPU, as before.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -49,6 +48,15 @@ use webkit2gtk::{
 /// page's own compositor frames.
 fn compositor_capture_enabled() -> bool {
     std::env::var("TN_UI_OVERLAY_CAPTURE").map_or(true, |value| value != "snapshot")
+}
+
+/// Whether the page composites on the graphics card. From WebKitGTK 2.54 (the version this was
+/// measured on) the web process does so without a window and hands the frames over in shared memory;
+/// `abi.rs` asks for that. A caller who turns WebKit's DMA-BUF renderer off gets the CPU path.
+fn gpu_compositing() -> bool {
+    std::env::var("WEBKIT_DISABLE_DMABUF_RENDERER").map_or(true, |value| value == "0")
+        // SAFETY: two getters of the loaded library, no state.
+        && unsafe { (webkit2gtk::ffi::webkit_get_major_version(), webkit2gtk::ffi::webkit_get_minor_version()) } >= (2, 54)
 }
 
 /// The private script-message channel the page reports keyboard focus on.
@@ -122,6 +130,7 @@ struct Frame {
     height: u32,
     stride: u32,
     counter: u64,
+    published_at: Instant,
 }
 
 /// The newest frame, and the buffer the game is already looking at.
@@ -148,6 +157,9 @@ pub struct Mailbox {
     last_acquire_us: AtomicU64,
     frame_us: AtomicU64,
     counter: AtomicU64,
+    /// Distinct frames the game took, and how old the last one was when it took it.
+    taken: AtomicU64,
+    age_us: AtomicU64,
 }
 
 /// What the game thread is told about the frame it is currently holding.
@@ -173,6 +185,7 @@ impl Mailbox {
             height,
             stride,
             counter: state.published,
+            published_at: Instant::now(),
         });
         self.counter.store(state.published, Ordering::Release);
     }
@@ -212,6 +225,8 @@ impl Mailbox {
             .pending
             .take()
         {
+            self.taken.fetch_add(1, Ordering::Relaxed);
+            self.age_us.store(pending.published_at.elapsed().as_micros() as u64, Ordering::Relaxed);
             *held = Some(pending);
         }
         held.as_ref().map(|frame| FrameView {
@@ -455,8 +470,12 @@ fn web_thread(
     }
 
     let settings = webkit2gtk::Settings::new();
-    // See the module comment: accelerated compositing aborts the process on an offscreen window.
-    settings.set_hardware_acceleration_policy(webkit2gtk::HardwareAccelerationPolicy::Never);
+    // See the module comment.
+    settings.set_hardware_acceleration_policy(if gpu_compositing() {
+        webkit2gtk::HardwareAccelerationPolicy::Always
+    } else {
+        webkit2gtk::HardwareAccelerationPolicy::Never
+    });
 
     // The page is the player's own program, so its sound waits for no gesture, as wry's own views do.
     let policies = webkit2gtk::WebsitePolicies::builder()
@@ -1039,6 +1058,9 @@ struct Driver {
     /// Time the last completion spent copying and comparing, so the trace can separate WebKit's
     /// raster/IPC from this thread's own read of it.
     last_read: Duration,
+    /// The parts of the last compositor read: WebKit drawing into the surface, then the copy out.
+    last_draw: Duration,
+    last_copy: Duration,
     last_report: Instant,
     /// The bytes published last, kept so an unchanged frame is not published at all.
     previous: Option<Arc<Vec<u8>>>,
@@ -1095,6 +1117,8 @@ impl Driver {
             requests: 0,
             last_round_trip: Duration::ZERO,
             last_read: Duration::ZERO,
+            last_draw: Duration::ZERO,
+            last_copy: Duration::ZERO,
             last_report: Instant::now(),
             previous: None,
             pool: Vec::new(),
@@ -1118,7 +1142,7 @@ impl Driver {
         let now = self.last_report;
         let waiting = in_flight_since.map(|at| at.elapsed().as_millis()).unwrap_or(0);
         emit_snapshot_line(&format!(
-            "TN_UI_SNAPSHOT:{{\"requests\":{},\"inFlight\":{},\"waitingMs\":{},\"lastRoundTripMs\":{},\"intervalMs\":{},\"quietMs\":{},\"counter\":{},\"capture\":\"{}\",\"partialFrames\":{},\"gameFrameMs\":{}}}",
+            "TN_UI_SNAPSHOT:{{\"requests\":{},\"inFlight\":{},\"waitingMs\":{},\"lastRoundTripMs\":{},\"intervalMs\":{},\"quietMs\":{},\"counter\":{},\"capture\":\"{}\",\"partialFrames\":{},\"gameFrameMs\":{},\"taken\":{},\"ageMs\":{:.1},\"drawMs\":{:.1},\"copyMs\":{:.1}}}",
             self.requests,
             in_flight_since.is_some(),
             waiting,
@@ -1128,7 +1152,11 @@ impl Driver {
             self.shared.frames.published(),
             if self.compositor { "compositor" } else { "snapshot" },
             self.partial_frames,
-            self.shared.frames.game_pacing().1.as_millis()
+            self.shared.frames.game_pacing().1.as_millis(),
+            self.shared.frames.taken.load(Ordering::Relaxed),
+            self.shared.frames.age_us.load(Ordering::Relaxed) as f64 / 1000.0,
+            self.last_draw.as_secs_f64() * 1000.0,
+            self.last_copy.as_secs_f64() * 1000.0
         ));
     }
 
@@ -1519,6 +1547,7 @@ impl Driver {
             self.surface = Some(ImageSurface::create(Format::ARgb32, width, height).ok()?);
         }
         let surface = self.surface.as_mut()?;
+        let drawing = Instant::now();
         {
             let context = Context::new(&*surface).ok()?;
             context.set_operator(Operator::Clear);
@@ -1527,6 +1556,8 @@ impl Driver {
             self.view.draw(&context);
         }
         surface.flush();
+        self.last_draw = drawing.elapsed();
+        let copying = Instant::now();
         let stride = surface.stride();
         let length = stride as usize * height as usize;
         let data = surface.data().ok()?;
@@ -1539,6 +1570,7 @@ impl Driver {
             previous.as_deref().map(Vec::as_slice),
             &mut buffer,
         );
+        self.last_copy = copying.elapsed();
         match unchanged {
             Some(unchanged) => Some((width as u32, height as u32, stride as u32, buffer, unchanged)),
             None => {
