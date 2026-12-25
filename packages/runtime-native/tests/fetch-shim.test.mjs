@@ -329,6 +329,71 @@ test("fallback TextDecoder: fatal throws, nonfatal replaces, splits and offsets 
   });
 });
 
+// Every glTF JSON chunk and inlined asset of a native game goes through these decoders, so the
+// platform's own decoder is the oracle for the text and a count of strings holds the cost.
+function mixedUtf8(seed, length) {
+  let state = seed;
+  const next = (limit) => {
+    state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+    return (state >>> 8) % limit;
+  };
+  const pieces = [[0x41], [0x7f], [0xc3, 0xa9], [0xe6, 0xbc, 0xa2], [0xf0, 0x9f, 0x98, 0x80], [0xef, 0xbb, 0xbf],
+    [0xff], [0x80], [0xc0, 0xaf], [0xed, 0xa0, 0x80], [0xf4, 0x90, 0x80, 0x80], [0xe6, 0xbc], [0xf0, 0x9f]];
+  const out = [];
+  while (out.length < length) out.push(...pieces[next(pieces.length)]);
+  return Uint8Array.from(out);
+}
+
+test("fallback TextDecoder answers as the platform for valid, malformed and split input", () => {
+  const { context } = setupFetchContext();
+  const Fallback = vm.runInContext("TextDecoder", context);
+  for (let seed = 1; seed <= 200; seed += 1) {
+    // Past 8,192 units the text is built from more than one part.
+    const input = mixedUtf8(seed, seed <= 4 ? 20000 : 40);
+    assert.equal(new Fallback().decode(input), new TextDecoder().decode(input), `seed ${seed}`);
+    const fallback = new Fallback("utf-8", { ignoreBOM: true });
+    const platform = new TextDecoder("utf-8", { ignoreBOM: true });
+    for (let at = 0; at < input.length; at += 7) {
+      const part = input.subarray(at, at + 7);
+      assert.equal(fallback.decode(part, { stream: true }), platform.decode(part, { stream: true }), `seed ${seed} at ${at}`);
+    }
+    assert.equal(fallback.decode(), platform.decode(), `seed ${seed} flush`);
+  }
+});
+
+test("text and data URL decoding builds no string for each character", async () => {
+  const { context } = setupFetchContext();
+  vm.runInContext(
+    `globalThis.strings = 0;
+    const counted = (owner, name) => {
+      const original = owner[name];
+      owner[name] = function (...args) { strings += 1; return original.apply(this, args); };
+    };
+    counted(String, "fromCharCode");
+    counted(String, "fromCodePoint");
+    counted(String.prototype, "slice");
+    counted(Array.prototype, "push");`,
+    context,
+  );
+  const body = Buffer.alloc(65536, "abc");
+  context.__bytes = new Uint8Array(body);
+  context.__url = `data:;base64,${body.toString("base64")}`;
+  const result = await vm.runInContext(
+    `(async () => {
+      const text = new TextDecoder().decode(__bytes);
+      const decode = strings;
+      const response = await fetch(__url);
+      const length = (await response.arrayBuffer()).byteLength;
+      return { same: text === "abc".repeat(21846).slice(0, 65536), decode, length, url: strings - decode };
+    })()`,
+    context,
+  );
+  const { same, decode, length, url } = guest(result);
+  assert.deepEqual([same, length], [true, 65536]);
+  assert.ok(decode < 100, `${decode} strings for one decode`);
+  assert.ok(url < 100, `${url} strings for one data URL`);
+});
+
 // Three.js' SMAANode carries its two lookup tables as embedded base64 PNG data URIs; a native
 // host has no `atob`, so the fetch shim must decode the standard `data:` form byte-exactly.
 const SMAA_SEARCH_PNG =
@@ -407,6 +472,10 @@ test("data: URL fetch accepts empty payloads and rejects malformed input", async
     "data:image/png;base64,AAAA====",
     "data:image/png;base64,=AAA",
     "data:image/png;base64,A",
+    "data:image/png;base64,AA%",
+    "data:image/png;base64,%2541AAA",
+    "data:image/png;base64,%C3%A9AA",
+    "data:image/png;base64,\u00e9AAA",
     "data:text/plain,%ZZ",
     "data:text/plain,%A",
   ])
@@ -414,7 +483,7 @@ test("data: URL fetch accepts empty payloads and rejects malformed input", async
 
   // A malformed data URL is a real failure, not a 200 with truncated bytes.
   const observation = await vm.runInContext("fetch.network()", context);
-  assert.equal(observation.entries.length, 6);
+  assert.equal(observation.entries.length, 10);
 });
 
 // The standalone forgiving-base64 algorithm (WHATWG infra) plus the data: URL
@@ -430,6 +499,7 @@ const FORGIVING_DATA_URLS = [
   "data:;base64,AAAA",
   "data:;base64,T%57E=",
   "data:;base64,AAA%3D",
+  "data:;base64,%20T%0AWE%09%3d",
   "data:;base64,",
   "data:image/png;base64,iVBORw0KGgo=",
   "data:,body#fragment",
