@@ -57,6 +57,10 @@ Both targets ran 16,385 identical IDs. Wasm had 3,549 passes and 1,199 gaps. Nat
 
 The shared Object3D rotation setters, applyMatrix4 and updateMatrix now return undefined. With non-default inputs and observed quaternion, transform and matrix values, 184 native and 161 Wasm mismatches became passes. Another 23 Wasm updateMatrix cases gained state checks. All 184 pass on both targets. No other verdict changed across the same 16,385 IDs. There are 3,721 paired passes, 1,001 native gaps and 1,038 Wasm gaps. Native scene and geometry_shapes passed. Fixture results and registry IDs stayed unchanged. The paired check still fails.
 
+Independent review exposed identity-only rotation probes and missing observer provenance. The receipts now hash the runner and observers. Replaying the original binaries and corrected builds with identical checks for Euler synchronization, local matrices and world dirtiness yielded 322 native and 299 Wasm fixes. All 16,385 existing IDs kept their post-fix verdicts. Of 174 added shapes, 138 passed on both and 36 remain class-blocked. That gives 3,859 paired passes from 16,559 generated IDs. All 13 sweep unit tests passed.
+
+The native-engine job checks the fresh registry and compares it to the base registry using the same pinned scanner. The step passed locally against b994567a07 with the isolated build path. All 18 native-engine scope tests passed. Hosted CI remains unverified on the draft.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

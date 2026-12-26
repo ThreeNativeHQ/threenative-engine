@@ -298,6 +298,8 @@ async function main(argv: readonly string[]): Promise<number> {
     reference: JSON.parse(readFileSync(path.join(PACKAGE_ROOT, "api/catalog.json"), "utf8"))
       .reference,
     cases: hash(JSON.stringify(Object.keys(wasm.outcomes).sort())),
+    observers: hash(readFileSync(path.join(import.meta.dirname, "sweep-cases.ts"))),
+    runner: hash(readFileSync(import.meta.filename)),
     wasm: hash(readFileSync(modulePath.replace(/\.js$/u, ".wasm"))),
     glue: hash(readFileSync(modulePath)),
     native: driver ? hash(readFileSync(driver)) : null,

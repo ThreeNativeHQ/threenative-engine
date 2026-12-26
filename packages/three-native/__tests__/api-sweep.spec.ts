@@ -1,5 +1,6 @@
 // PRD-960: the parity sweep's case generator. The sweep itself runs as the
 // `native_engine_wasm_api_sweep` ctest over the Wasm ABI module; this spec pins how it expands types.
+import { Object3D, Quaternion } from "three";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -128,6 +129,7 @@ it("does not clear removed constructors, unobserved effects or numeric mismatche
 it("requires the same rotation after a void lookAt call", () => {
   class A {
     quaternion = { x: 0, y: 0, z: 0, w: 1 };
+    rotation = { x: 0, y: 0, z: 0 };
     lookAt() {
       this.quaternion.y = 1;
     }
@@ -181,4 +183,36 @@ it("rejects incomplete receipts and missing observations", () => {
   expect(() => validateSweep(report, report.outcomes)).toThrow(/Missing trace/);
   expect(() => validateSweep(report, { "A.y": "pass" })).toThrow(/inventory/);
   expect(() => validateSweep({ ...report, compared: 3 }, report.outcomes)).toThrow(/counts/);
+});
+
+it("detects a setter that always resets the quaternion to identity", () => {
+  class Reset extends Object3D {
+    override setRotationFromQuaternion() {
+      this.quaternion.identity();
+    }
+  }
+  const upstream = { Object3D, Quaternion };
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "Object3D",
+        {
+          name: "Object3D",
+          kind: "class",
+          constructor: [],
+          methods: [
+            {
+              name: "setRotationFromQuaternion",
+              overloads: [{ parameters: [{ name: "q", type: "Quaternion", optional: false }] }],
+            },
+          ],
+        },
+      ],
+    ]),
+  );
+  const setters = cases.filter(({ id }) => id.startsWith("Object3D.setRotationFromQuaternion("));
+  const { outcomes } = runCases(setters, upstream, () => ({ Object3D: Reset, Quaternion }));
+  expect(outcomes["Object3D.setRotationFromQuaternion(Quaternion)"]).toBe("pass");
+  expect(outcomes["Object3D.setRotationFromQuaternion(rotated Quaternion)"]).toBe("mismatch");
 });

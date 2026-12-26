@@ -361,19 +361,34 @@ function observedEffect(
   }
   if (method === "lookAt" || method.startsWith("setRotationFrom")) {
     const { x, y, z, w } = target.quaternion as Record<"x" | "y" | "z" | "w", number>;
-    return new ObservedEffect([x, y, z, w]);
+    const euler = target.rotation as Record<"x" | "y" | "z", number>;
+    return new ObservedEffect([x, y, z, w, euler.x, euler.y, euler.z]);
   }
   if (method === "applyMatrix4" && object3D) {
     const { x, y, z } = target.position as Record<"x" | "y" | "z", number>;
     const scale = target.scale as Record<"x" | "y" | "z", number>;
     const q = target.quaternion as Record<"x" | "y" | "z" | "w", number>;
-    return new ObservedEffect([x, y, z, q.x, q.y, q.z, q.w, scale.x, scale.y, scale.z]);
+    return new ObservedEffect([
+      x,
+      y,
+      z,
+      q.x,
+      q.y,
+      q.z,
+      q.w,
+      scale.x,
+      scale.y,
+      scale.z,
+      ...Array.from((target.matrix as { elements: ArrayLike<number> }).elements),
+    ]);
   }
   if (method === "updateMatrixWorld" || (method === "updateMatrix" && object3D)) {
     const matrix = target[method === "updateMatrix" ? "matrix" : "matrixWorld"] as {
       elements: ArrayLike<number>;
     };
-    return new ObservedEffect(Array.from(matrix.elements));
+    const values = Array.from(matrix.elements);
+    if (method === "updateMatrix") values.push(target.matrixWorldNeedsUpdate === true ? 1 : 0);
+    return new ObservedEffect(values);
   }
   return undefined;
 }
@@ -383,9 +398,10 @@ function methodCase(
   method: string,
   list: IArgumentList,
   object3D: boolean,
+  rotated = false,
 ): ICase {
   return {
-    id: `${className}.${method}(${list.label})`,
+    id: `${className}.${method}(${rotated ? "rotated " : ""}${list.label})`,
     owner: className,
     run: (ns, measure) => {
       const target = receiver(ns, className);
@@ -394,10 +410,38 @@ function methodCase(
         throw new Error(`TN_SWEEP_MISSING: ${className}.${method} is not a function`);
       if (method === "updateMatrixWorld" || (method === "updateMatrix" && object3D))
         (target.position as Obj).x = 3;
+      if (method === "updateMatrix" && object3D) target.matrixWorldNeedsUpdate = false;
       if (method.startsWith("setRotationFrom")) (target.rotation as Obj).x = 0.7;
       if (method === "clearGroups") (target.addGroup as Fn).call(target, 1, 2, 3);
       const args = list.make(ns);
-      if (method === "applyMatrix4" && object3D)
+      if (rotated) {
+        if (method === "setRotationFromAxisAngle") args[0] = neu(ns, "Vector3", 0, 0, 1);
+        else if (method === "setRotationFromQuaternion")
+          args[0] = neu(ns, "Quaternion", 0, 0, 0.6, 0.8);
+        else if (method === "setRotationFromMatrix")
+          (args[0] as { makeRotationZ(angle: number): void }).makeRotationZ(0.6);
+        else {
+          (target.position as Obj).x = 2;
+          (args[0] as { set(...values: number[]): void }).set(
+            0,
+            -3,
+            0,
+            1,
+            2,
+            0,
+            0,
+            2,
+            0,
+            0,
+            4,
+            3,
+            0,
+            0,
+            0,
+            1,
+          );
+        }
+      } else if (method === "applyMatrix4" && object3D)
         (args[0] as { makeTranslation(x: number, y: number, z: number): unknown }).makeTranslation(
           1,
           2,
@@ -431,6 +475,13 @@ function methodCases(
       for (const list of argumentLists(parameters) ?? []) {
         const one = methodCase(className, method, list, sample.isObject3D === true);
         if (!cases.has(one.id)) cases.set(one.id, one);
+        if (
+          sample.isObject3D &&
+          /^(applyMatrix4|setRotationFrom(AxisAngle|Matrix|Quaternion))$/u.test(method)
+        ) {
+          const rotated = methodCase(className, method, list, true, true);
+          cases.set(rotated.id, rotated);
+        }
       }
   }
   return [...cases.values()];

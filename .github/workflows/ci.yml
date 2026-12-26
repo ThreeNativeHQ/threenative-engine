@@ -1622,6 +1622,33 @@ jobs:
           cmake --build build/native-engine --target all tn-native-engine-core-tests --parallel "$(nproc)"
           ctest --test-dir build/native-engine -L native-engine --no-tests=error --output-on-failure
           ccache --show-stats
+      - name: Compare fresh Three bindings with the base revision
+        if: steps.engine.outputs.present == 'true'
+        env:
+          TN_CI_BASE_SHA: ${{ needs.scope.outputs.base_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dump=packages/runtime-native/build/native-engine/tn-native-engine-registry-dump
+          registry=packages/three-native/api/native-registry.json
+          scanner=packages/three-native/scripts/cpp-coverage.mjs
+          reports=$(mktemp -d)
+          trap 'rm -rf "$reports"' EXIT
+          "$dump" --check "$registry"
+          "$dump" > "$reports/fresh.json"
+          if [[ -z "$TN_CI_BASE_SHA" && "$GITHUB_EVENT_NAME" != pull_request && "$GITHUB_EVENT_NAME" != merge_group ]]; then
+            echo "::notice::No comparison base supplied for $GITHUB_EVENT_NAME. Checking the snapshot only."
+            node "$scanner" --registry "$reports/fresh.json"
+            exit 0
+          fi
+          [[ "$TN_CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git cat-file -e "$TN_CI_BASE_SHA^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$TN_CI_BASE_SHA"
+          git diff --exit-code --stat "$TN_CI_BASE_SHA" HEAD -- 'packages/core/patches/three@*.patch'
+          git show "$TN_CI_BASE_SHA:packages/three-native/api/catalog.json" > "$reports/catalog.json"
+          node -e 'require("node:assert/strict").deepEqual(require(process.argv[1]).reference, require("./packages/three-native/api/catalog.json").reference)' "$reports/catalog.json"
+          git show "$TN_CI_BASE_SHA:$registry" > "$reports/base.json"
+          node "$scanner" --registry "$reports/base.json" --out "$reports/before.json"
+          node "$scanner" --registry "$reports/fresh.json" --check "$reports/before.json"
       - name: Build and test the engine core as Wasm under node
         if: steps.engine.outputs.present == 'true'
         working-directory: packages/runtime-native
