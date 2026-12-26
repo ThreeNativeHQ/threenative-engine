@@ -886,6 +886,16 @@ test("the Linux lane runs a packed default-engine kit's own native proof (PRD-78
   assert.match(run, /prebuilt\/linux-x64\/tn-native-engine-player-v8/u);
 });
 
+test("Linux uploads the GStreamer tree the desktop packager extracts beside the player", () => {
+  const build = job("build");
+  const archive = "release/threenative-gstreamer-linux-x64.tar.gz";
+  const stage = script("Stage Linux media plugins");
+  assert.match(build, /Stage Linux media plugins\n +if: matrix\.key == 'linux-x64'/u);
+  assert.match(stage, /node packages\/runtime-native\/scripts\/collect-gstreamer\.mjs/u);
+  assert.ok(stage.includes(`tar -czf ${archive} -C "$media" gstreamer-1.0`));
+  assert.ok(build.includes(`release/\${{ matrix.player_asset }}\n            ${archive}\n`));
+});
+
 test("the same-run proof serves the published cohort, not every non-iOS key", () => {
   // macOS uploads under a name the `pattern: runtime-*` download does not collect, so a proof step
   // that demanded every non-iOS asset failed a run whose staging was exactly right:
