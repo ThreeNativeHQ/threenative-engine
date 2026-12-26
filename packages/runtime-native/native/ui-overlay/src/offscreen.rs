@@ -524,7 +524,8 @@ impl Overlay {
         if let Some(closed) = self.closed.take() {
             // The web thread sees `Stop` at once. Waited for, because a wrecked web view outliving
             // its window is worse than a short wait at shutdown.
-            let _ = closed.recv();
+            // A page that is still on its way up answers late, and a plugin that hangs never lets it.
+            let _ = closed.recv_timeout(READY_TIMEOUT);
         }
     }
 }
@@ -535,7 +536,8 @@ impl Drop for Overlay {
     }
 }
 
-/// Start the web view on its own thread and wait until it is up.
+/// Start the web view on its own thread, and wait until it is known which page can come up. The page itself comes
+/// later: the first start on a PC lets GStreamer read every plugin, for seconds, and the game does not wait for that.
 pub fn spawn(ui_root: PathBuf, width: u32, height: u32) -> Result<Overlay, ()> {
     let shared = Arc::new(Shared::default());
     let (ready_tx, ready_rx) = channel::<bool>();
@@ -619,6 +621,11 @@ fn web_thread(
         settings.set_gtk_enable_animations(pin != "1");
     }
     if shared.failed.load(Ordering::Acquire) {
+        return true;
+    }
+
+    // From here on nothing falls back, so the game goes on. See `spawn`.
+    if ready.send(true).is_err() {
         return true;
     }
 
@@ -782,7 +789,7 @@ fn web_thread(
         let mut borrowed = driver.borrow_mut();
         borrowed.main_loop = Some(main_loop.clone());
     }
-    if !shared.failed.load(Ordering::Acquire) && ready.send(true).is_ok() {
+    if !shared.failed.load(Ordering::Acquire) {
         main_loop.run();
     }
     service.remove();

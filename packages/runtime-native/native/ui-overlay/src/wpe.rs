@@ -1334,6 +1334,11 @@ pub fn web_thread(
                 (api.webkit_user_style_sheet_new)(style.as_ptr(), 0, 0, null_mut(), null_mut()),
             );
         }
+        // No refusal comes after this, so the game goes on. The next lines wait for GStreamer, which reads every
+        // plugin on the first start.
+        if ready.send(true).is_err() {
+            return Ok(());
+        }
         // Without an audio sink the page's process dies on the first media element that loads, so on such a
         // system none does: each one fails as it does for a film that a browser cannot decode.
         let mut policy = null::<c_char>();
@@ -1395,7 +1400,7 @@ pub fn web_thread(
             });
         });
         // Outside the borrow: these call back into the page.
-        let (visible, map, toplevel, resize, load) = Page::with(|page| {
+        let calls = Page::with(|page| {
             let api = &page.api;
             (
                 api.wpe_view_set_visible,
@@ -1404,8 +1409,11 @@ pub fn web_thread(
                 api.wpe_toplevel_resize,
                 api.webkit_web_view_load_uri,
             )
-        })
-        .ok_or("the page is in use")?;
+        });
+        let Some((visible, map, toplevel, resize, load)) = calls else {
+            eprintln!("TN_UI_PAGE_GONE: the HUD's page is in use while it starts, so the game goes on without it");
+            return Ok(());
+        };
         visible(wpe, 1);
         map(wpe);
         resize(toplevel(wpe), width as c_int, height as c_int);
@@ -1427,9 +1435,7 @@ pub fn web_thread(
         Page::with(|page| page.report());
         glib::ControlFlow::Continue
     });
-    if ready.send(true).is_ok() {
-        main_loop.run();
-    }
+    main_loop.run();
     Page::with(|page| {
         // SAFETY: the view is live until the process ends.
         unsafe { (page.api.webkit_web_view_stop_loading)(page.view) }
