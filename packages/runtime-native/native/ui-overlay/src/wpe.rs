@@ -43,14 +43,38 @@ fn screen_facts() -> (Vec<u64>, u32) {
         .clone()
 }
 
+/// The driver of each graphics card that a page can draw on.
+fn card_drivers() -> Vec<String> {
+    let nodes = std::fs::read_dir("/dev/dri")
+        .into_iter()
+        .flatten()
+        .flatten();
+    nodes
+        .filter_map(|node| node.file_name().into_string().ok())
+        .filter(|name| name.starts_with("renderD"))
+        .map(|name| {
+            let driver = std::fs::read_link(format!("/sys/class/drm/{name}/device/driver"));
+            let driver = driver
+                .ok()
+                .and_then(|path| Some(path.file_name()?.to_str()?.to_owned()));
+            driver.unwrap_or_default()
+        })
+        .collect()
+}
+
 /// Why the page is not WPE's, or `None` when it is to be. It is where the graphics device imports its pictures: through
-/// memory it has no advantage over the WebKitGTK page, and with the NVIDIA driver nothing can read them there. A PC
-/// without a graphics device draws them in memory, and `TN_UI_WPE=1` asks for that.
-fn refusal(flag: Option<&str>, layouts: &[u64], card: bool) -> Option<&'static str> {
+/// memory it has no advantage over the WebKitGTK page, and with the NVIDIA driver nothing can read them there. WebKit
+/// draws on the first card it finds, so beside a second card the game may refuse them. `TN_UI_WPE=1` tries that, and
+/// on a PC without a card it takes the pictures through memory.
+fn refusal(flag: Option<&str>, layouts: &[u64], drivers: &[String]) -> Option<&'static str> {
     match flag {
         Some("0") => Some("TN_UI_WPE=0"),
-        Some("1") if !card => None,
+        Some("1") if drivers.is_empty() => None,
         _ if layouts.is_empty() => Some("the graphics device imports no pictures"),
+        Some("1") => None,
+        _ if drivers.len() > 1 && drivers.iter().any(|driver| driver == "nvidia") => {
+            Some("this PC has two graphics cards, one of them with the NVIDIA driver")
+        }
         _ => None,
     }
 }
@@ -1097,7 +1121,7 @@ pub fn refused() -> Option<&'static str> {
     refusal(
         std::env::var("TN_UI_WPE").ok().as_deref(),
         &screen_facts().0,
-        std::path::Path::new("/dev/dri").exists(),
+        &card_drivers(),
     )
 }
 
@@ -1474,12 +1498,26 @@ mod tests {
 
     #[test]
     fn the_page_is_wpes_where_the_device_takes_its_pictures() {
-        assert_eq!(super::refusal(None, &[9, 0], true), None);
-        assert!(super::refusal(None, &[], true).is_some());
-        assert_eq!(super::refusal(Some("1"), &[9, 0], true), None);
-        assert!(super::refusal(Some("1"), &[], true).is_some());
-        assert_eq!(super::refusal(Some("1"), &[], false), None);
-        assert!(super::refusal(Some("0"), &[9, 0], false).is_some());
+        let cards = |drivers: &[&str]| {
+            drivers
+                .iter()
+                .map(|driver| driver.to_string())
+                .collect::<Vec<_>>()
+        };
+        let refusal =
+            |flag, layouts: &[u64], drivers| super::refusal(flag, layouts, &cards(drivers));
+        assert_eq!(refusal(None, &[9, 0], &["nvidia"]), None);
+        assert_eq!(refusal(None, &[9, 0], &["i915"]), None);
+        assert_eq!(refusal(None, &[9, 0], &["i915", "amdgpu"]), None);
+        assert!(refusal(None, &[9, 0], &["i915", "nvidia"])
+            .unwrap()
+            .contains("two graphics cards"));
+        assert!(refusal(None, &[9, 0], &["nvidia", "amdgpu"]).is_some());
+        assert_eq!(refusal(Some("1"), &[9, 0], &["i915", "nvidia"]), None);
+        assert!(refusal(None, &[], &["i915"]).is_some());
+        assert!(refusal(Some("1"), &[], &["nvidia"]).is_some());
+        assert_eq!(refusal(Some("1"), &[], &[]), None);
+        assert!(refusal(Some("0"), &[9, 0], &[]).is_some());
     }
 
     #[test]
