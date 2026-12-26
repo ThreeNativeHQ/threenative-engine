@@ -224,6 +224,40 @@ it("requires both targets to enter the inherited implementation before helpers",
   );
 });
 
+it("requires an ordered call, binding and receiver body when other bindings also run", () => {
+  class Box {
+    resize() {
+      return 1;
+    }
+  }
+  const id = "Box.resize()";
+  const site = "engine/abi/bindings_geometry.cpp:897";
+  const body = "engine/scene/geometry.cpp:963 Box::resize";
+  const call = ["@call resize", `@site ${site}`, `@self ${body}`];
+  const trace = (steps: string[]) =>
+    runCases(
+      [{ id, run: (_, measure) => measure(() => 1, { id: 1 }) }],
+      { Box },
+      () => ({ Box }),
+      () =>
+        [
+          "@call read",
+          "@site engine/abi/bindings_geometry.cpp:803",
+          ...steps,
+          "resize",
+          "read",
+        ].join("\n"),
+    );
+  const web = trace(call);
+  const ordered = (steps: string[]) => pairedImplementations({ Box }, web, trace(steps), "ordered");
+  expect(pairedImplementations({ Box }, web, web)).toEqual({});
+  expect(ordered(call)).toEqual({ [id]: { site, body } });
+  expect(ordered(["@call resize", ...call])).toEqual({});
+  expect(ordered(["@call resize", "@call helper", ...call.slice(1)])).toEqual({});
+  expect(ordered([...call.slice(0, 2), `@body ${body}`])).toEqual({});
+  expect(ordered([...call, `@site ${site}`])).toEqual({});
+});
+
 it("rejects a second measurement hiding a fallback", () => {
   const id = "A.invoke()";
   const report = runCases(
@@ -490,6 +524,57 @@ it("detects postmultiplication where applyQuaternion premultiplies", () => {
   const { outcomes } = runCases(group, upstream, () => ({ ...upstream, Object3D: Wrong }));
   expect(outcomes["Object3D.applyQuaternion(Quaternion)"]).toBe("pass");
   expect(outcomes["Object3D.applyQuaternion(rotated Quaternion)"]).toBe("mismatch");
+});
+
+it("detects geometry transforms that return the receiver but leave stale positions or bounds", () => {
+  class Silent extends BufferGeometry {
+    override translate() {
+      return this;
+    }
+  }
+  class Stale extends BufferGeometry {
+    override translate(x: number, y: number, z: number) {
+      const old = this.boundingBox?.clone();
+      super.translate(x, y, z);
+      if (old) this.boundingBox?.copy(old);
+      return this;
+    }
+  }
+  const upstream = { BufferGeometry, Float32BufferAttribute };
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "BufferGeometry",
+        {
+          name: "BufferGeometry",
+          kind: "class",
+          constructor: [],
+          methods: [
+            {
+              name: "translate",
+              overloads: [
+                {
+                  parameters: ["x", "y", "z"].map((name) => ({
+                    name,
+                    type: "number",
+                    optional: false,
+                  })),
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    ]),
+  );
+  const id = "BufferGeometry.translate(1, 1, 1)";
+  const group = cases.filter((one) => one.id === id);
+  for (const cls of [Silent, Stale])
+    expect(
+      runCases(group, upstream, () => ({ ...upstream, BufferGeometry: cls })).outcomes[id],
+    ).toBe("mismatch");
+  expect(runCases(group, upstream, () => upstream).outcomes[id]).toBe("pass");
 });
 
 it("requires matching passes on both targets before closing a gap", () => {

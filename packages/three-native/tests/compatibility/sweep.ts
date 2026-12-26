@@ -233,8 +233,16 @@ export function validateSweep(report: Omit<Report, "untyped" | "ungenerated">, e
 }
 
 // Only unambiguous dispatches. Multiple bindings need a correlated trace.
-type Dispatch = Pick<Report, "outcomes" | "sites" | "bodies" | "crossings" | "sameReceiver">;
-export function pairedImplementations(upstream: Ns, wasm: Dispatch, native: Dispatch) {
+type Dispatch = Pick<
+  Report,
+  "outcomes" | "sites" | "bodies" | "crossings" | "sameReceiver" | "dispatches"
+>;
+export function pairedImplementations(
+  upstream: Ns,
+  wasm: Dispatch,
+  native: Dispatch,
+  mode: "single" | "ordered" = "single",
+) {
   const matches: Record<string, { site: string; body: string }> = {};
   for (const [id, result] of Object.entries(wasm.outcomes)) {
     if (result !== "pass" || native.outcomes[id] !== "pass") continue;
@@ -249,7 +257,7 @@ export function pairedImplementations(upstream: Ns, wasm: Dispatch, native: Disp
     )
       continue;
     const owner = prototype.constructor.name;
-    const site = wasm.sites[id]?.[0];
+    const site = mode === "ordered" ? wasm.dispatches[id]?.site : wasm.sites[id]?.[0];
     const body = wasm.bodies[id]?.[0];
     if (
       !site ||
@@ -261,10 +269,15 @@ export function pairedImplementations(upstream: Ns, wasm: Dispatch, native: Disp
       [wasm, native].every(
         (r) =>
           r.sameReceiver[id] === true &&
-          r.crossings[id]?.length === 1 &&
-          r.crossings[id]?.[0] === method &&
-          r.sites[id]?.length === 1 &&
-          r.sites[id]?.[0] === site &&
+          (mode === "ordered"
+            ? r.dispatches[id]?.method === method &&
+              r.dispatches[id]?.site === site &&
+              r.crossings[id]?.includes(method) &&
+              r.sites[id]?.includes(site)
+            : r.crossings[id]?.length === 1 &&
+              r.crossings[id]?.[0] === method &&
+              r.sites[id]?.length === 1 &&
+              r.sites[id]?.[0] === site) &&
           r.bodies[id]?.[0] === body,
       )
     )
@@ -366,11 +379,14 @@ async function main(argv: readonly string[]): Promise<number> {
   const web = receipt("wasm", wasm, known, native?.outcomes);
   const desktop = native ? receipt("native", native, known, wasm.outcomes) : undefined;
   const implementations = native ? pairedImplementations(upstream, wasm, native) : undefined;
+  const orderedImplementations = native
+    ? pairedImplementations(upstream, wasm, native, "ordered")
+    : undefined;
   const { fixed, unrun, fresh } = web;
   if (out)
     writeFileSync(
       out,
-      `${JSON.stringify({ ...web, provenance, implementations, native: desktop }, null, 2)}\n`,
+      `${JSON.stringify({ ...web, provenance, implementations, orderedImplementations, native: desktop }, null, 2)}\n`,
     );
 
   if (write !== null) {

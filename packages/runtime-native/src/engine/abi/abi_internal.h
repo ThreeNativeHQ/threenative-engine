@@ -105,6 +105,9 @@ uint64_t ownershipEpoch();
  * frame spends them on. Enabling clears it; while on, its counts sum to the `crossings()` delta since then.
  * Off by default: a crossing then costs one relaxed load more.
  */
+#ifdef TN_TEST_BINDING_SITES
+inline thread_local void (*crossingTrace)(std::string_view) = nullptr;
+#endif
 void crossingHistogramEnable(bool on);
 std::vector<std::pair<std::string, uint64_t>> crossingHistogram();  // most crossed first
 

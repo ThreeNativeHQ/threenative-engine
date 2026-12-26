@@ -927,6 +927,7 @@ std::string BufferGeometry::mergeFrom(const std::vector<const BufferGeometry*>& 
 }
 
 BufferGeometry& BufferGeometry::applyMatrix4(const Matrix4& matrix) {
+    TN_TRACE_OPERATION();
     const std::shared_ptr<BufferAttribute> position = getAttribute("position");
     if (position != nullptr) {
         position->applyMatrix4(matrix);
@@ -952,36 +953,42 @@ BufferGeometry& BufferGeometry::applyMatrix4(const Matrix4& matrix) {
 }
 
 BufferGeometry& BufferGeometry::translate(double x, double y, double z) {
+    TN_TRACE_OPERATION();
     Matrix4 matrix;
     matrix.makeTranslation(x, y, z);
     return applyMatrix4(matrix);
 }
 
 BufferGeometry& BufferGeometry::rotateX(double angle) {
+    TN_TRACE_OPERATION();
     Matrix4 matrix;
     matrix.makeRotationX(angle);
     return applyMatrix4(matrix);
 }
 
 BufferGeometry& BufferGeometry::rotateY(double angle) {
+    TN_TRACE_OPERATION();
     Matrix4 matrix;
     matrix.makeRotationY(angle);
     return applyMatrix4(matrix);
 }
 
 BufferGeometry& BufferGeometry::rotateZ(double angle) {
+    TN_TRACE_OPERATION();
     Matrix4 matrix;
     matrix.makeRotationZ(angle);
     return applyMatrix4(matrix);
 }
 
 BufferGeometry& BufferGeometry::scale(double x, double y, double z) {
+    TN_TRACE_OPERATION();
     Matrix4 matrix;
     matrix.makeScale(x, y, z);
     return applyMatrix4(matrix);
 }
 
 BufferGeometry& BufferGeometry::center() {
+    TN_TRACE_OPERATION();
     computeBoundingBox();
     Vector3 offset;
     boundingBox->getCenter(offset);

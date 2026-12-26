@@ -565,6 +565,52 @@ function cameraEffect(target: Obj, held: unknown): ObservedEffect {
   );
 }
 
+function geometryTransform(ns: Ns, target: Obj, invoke: () => unknown) {
+  const { Float32BufferAttribute } = ns as typeof import("three");
+  const buffer = target as unknown as import("three").BufferGeometry;
+  const attributes = [
+    ["position", new Float32BufferAttribute(new Float32Array([1, 2, 3, 4, 1, 2, 1, 5, 4]), 3)],
+    [
+      "normal",
+      new Float32BufferAttribute(new Float32Array([0.6, 0.8, 0, 0, 0.6, 0.8, 0.8, 0, 0.6]), 3),
+    ],
+    [
+      "tangent",
+      new Float32BufferAttribute(
+        new Float32Array([0.8, -0.6, 0, 1, 0, 0.8, -0.6, -1, 0.6, 0, -0.8, 1]),
+        4,
+      ),
+    ],
+  ] as const;
+  for (const [name, attribute] of attributes) buffer.setAttribute(name, attribute);
+  buffer.computeBoundingBox();
+  buffer.computeBoundingSphere();
+  const box = buffer.boundingBox;
+  const sphere = buffer.boundingSphere;
+  const held = attributes.map(([name, attribute]) => ({
+    name,
+    attribute,
+    array: attribute.array,
+    version: attribute.version,
+  }));
+  const result = invoke();
+  const immediate = held.flatMap(({ array }) => Array.from(array));
+  return new ObservedEffect([
+    Number(result === target),
+    ...immediate,
+    ...held.flatMap(({ name, attribute, version, array }) => [
+      Number(buffer.getAttribute(name) === attribute),
+      Number(array === attribute.array),
+      attribute.version - version,
+      ...Array.from(attribute.array),
+    ]),
+    Number(box === buffer.boundingBox),
+    Number(sphere === buffer.boundingSphere),
+    ...geometryEffect("computeBoundingBox", buffer).values,
+    ...geometryEffect("computeBoundingSphere", buffer).values,
+  ]);
+}
+
 function geometryEffect(
   method: string,
   geometry: import("three").BufferGeometry,
@@ -1025,6 +1071,14 @@ function methodCase(
           ]),
         ]);
       }
+      if (
+        sample.isBufferGeometry &&
+        /^(rotate[XYZ]|translate|scale|center|applyMatrix4)$/u.test(method)
+      ) {
+        if (method === "applyMatrix4")
+          (args[0] as import("three").Matrix4).makeTranslation(2, 3, 4);
+        return geometryTransform(ns, target, invoke);
+      }
       if (geometry) {
         const buffer = target as unknown as import("three").BufferGeometry;
         const normal = buffer.getAttribute("normal") as import("three").BufferAttribute | undefined;
@@ -1312,6 +1366,7 @@ export function runCases(cases: readonly ICase[], upstream: Ns, engine: () => Ns
   const gaps: IGap[] = [];
   const crossings: Record<string, string[]> = {};
   const sites: Record<string, string[]> = {};
+  const dispatches: Record<string, { method: string; site: string }> = {};
   const sameReceiver: Record<string, boolean> = {};
   const bodies: Record<string, string[]> = {};
   const probes: Outcomes = Object.create(null);
@@ -1362,6 +1417,18 @@ export function runCases(cases: readonly ICase[], upstream: Ns, engine: () => Ns
           lines
             .find((line) => line.startsWith("@body ") || line.startsWith("@self "))
             ?.startsWith("@self ") === true;
+        const first = lines.findIndex((line) => line.startsWith("@self "));
+        const call = lines[first - 2];
+        const site = lines[first - 1];
+        if (
+          sameReceiver[one.id] &&
+          call?.startsWith("@call ") &&
+          site?.startsWith("@site ") &&
+          lines.filter((line) => line === call).length === 1 &&
+          lines.filter((line) => line === site).length === 1
+        ) {
+          dispatches[one.id] = { method: call.slice(6), site: site.slice(6) };
+        }
         bodies[one.id] = lines
           .filter((line) => line.startsWith("@body ") || line.startsWith("@self "))
           .map((line) => line.slice(6));
@@ -1388,7 +1455,18 @@ export function runCases(cases: readonly ICase[], upstream: Ns, engine: () => Ns
     )
       ns = engine();
   }
-  return { gaps, compared, refused, outcomes, probes, crossings, sites, bodies, sameReceiver };
+  return {
+    gaps,
+    compared,
+    refused,
+    outcomes,
+    probes,
+    crossings,
+    sites,
+    bodies,
+    sameReceiver,
+    dispatches,
+  };
 }
 
 export function runSweep(

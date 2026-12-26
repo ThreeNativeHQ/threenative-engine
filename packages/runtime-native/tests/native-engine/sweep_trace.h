@@ -24,6 +24,11 @@ inline const char* sweepTrace(bool start) {
         dispatch = nullptr;
         bindings = 0;
         sites.clear();
+        tn::abi::crossingTrace = [](std::string_view name) {
+            sites += "@call ";
+            sites += name;
+            sites += '\n';
+        };
         tn::binding::bindingSite = [](std::source_location at, const void* self) {
             ++bindings;
             dispatch = self;
@@ -51,6 +56,7 @@ inline const char* sweepTrace(bool start) {
     } else {
         tn::engine::operationTrace = nullptr;
         tn::binding::bindingSite = nullptr;
+        tn::abi::crossingTrace = nullptr;
         names = sites;
     }
 #endif

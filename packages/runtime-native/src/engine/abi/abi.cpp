@@ -657,6 +657,9 @@ std::mutex gHistogramLock;
 std::unordered_map<std::string, uint64_t, NameHash, std::equal_to<>> gHistogram;
 
 void crossed(std::string_view name) {
+#ifdef TN_TEST_BINDING_SITES
+    if (tn::abi::crossingTrace) tn::abi::crossingTrace(name);
+#endif
     gCrossings.fetch_add(1, std::memory_order_relaxed);
     if (!gHistogramOn.load(std::memory_order_relaxed)) return;
     const std::lock_guard<std::mutex> hold(gHistogramLock);
