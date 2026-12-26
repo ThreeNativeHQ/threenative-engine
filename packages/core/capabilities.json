@@ -2594,7 +2594,8 @@
 "stream takes Ogg Vorbis from https:, http: or an asset path, buffers at most 4 s of decoded audio and needs WebCodecs AudioDecoder",
 "create buses before playing clips and dispose them with the game",
 "refDistance and rolloffFactor tune positional falloff and apply to playAt only",
-"compressor takes threshold, knee, ratio, attack and release from the game and takes effect on the bus sum"
+"compressor takes threshold, knee, ratio, attack and release from the game and takes effect on the bus sum",
+"duck returns an idempotent release function. The smallest active gain factor wins"
 ],
 "example": "const effects = new AudioBus({ camera });",
 "importPath": "@threenative/core",
@@ -2618,6 +2619,7 @@
 "unsupported: readonly string[]",
 "compressor: DynamicsCompressorNode | undefined",
 "setVolume(volume: number, fade = 0): void",
+"duck(factor: number, attack = 0, release = 0): () => void",
 "pause(): void",
 "resume(): void",
 "setCamera(camera: Object3D): void",
@@ -2641,7 +2643,8 @@
 "hold a loud mix below clipping with a compressor on the bus",
 "play cannon, wave, and ship sound effects",
 "lower one category of sound, such as a roaring engine or a narrator voice, without touching the others",
-"stream a long music track from a URL without downloading the whole file first"
+"stream a long music track from a URL without downloading the whole file first",
+"duck effects while dialogue is playing and restore the latest volume"
 ],
 "source": "node_modules/@threenative/core/src/audio.ts",
 "summary": "Route effects through a named audio bus.",
@@ -3429,6 +3432,24 @@
 },
 {
 "aliases": [],
+"constraints": [
+"call beginStep once per simulation step. Earlier requests are discarded and their elapsed time is carried forward. Keep gameplay events outside the queue"
+],
+"example": "const batch = createPoseBatch(ctx); batch.beginStep(dt); batch.push((elapsed, mixers) => { mixers.push(mixer); });",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/core",
+"members": ["ctx: Pick<import(\"./scene.js\").ICtx, \"beforeRender\">"],
+"signature": "export function createPoseBatch<M extends IPosableMixer = IPosableMixer>( ctx: Pick<import(\"./scene.js\").ICtx, \"beforeRender\">, ): { … }",
+"situations": ["coalesce crowd animation poses across fixed steps before rendering"],
+"source": "node_modules/@threenative/core/src/animation-batch.ts",
+"summary": "Prepare the latest crowd poses once per rendered frame, then settle attachments after all matrices update.",
+"supersedes": [],
+"symbol": "createPoseBatch"
+},
+{
+"aliases": [],
 "constraints": ["use the returned source instead of Math.random for replayable behavior"],
 "example": "const random = createRandom(42);",
 "importPath": "@threenative/core",
@@ -3490,6 +3511,23 @@
 "summary": "Upload local ripple height, slope and foam to a filtered GPU texture when the field changes.",
 "supersedes": [],
 "symbol": "createRippleMap"
+},
+{
+"aliases": [],
+"constraints": [
+"ignore marks the current window ineligible. Compiling windows and fewer than five samples do not count. The threshold is 95% of the target"
+],
+"example": "const speed = createSlowdownMonitor(); if (speed.observe(report, 60)) showPerformanceHint();",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/core",
+"signature": "export function createSlowdownMonitor(): { … }",
+"situations": ["detect sustained low frame rate without changing graphics settings"],
+"source": "node_modules/@threenative/core/src/frame-budget.ts",
+"summary": "Signal two slow drawn windows after excluding the worst frame in each.",
+"supersedes": [],
+"symbol": "createSlowdownMonitor"
 },
 {
 "aliases": [],
@@ -4971,6 +5009,7 @@
 {
 "aliases": ["gamepad", "controller", "joypad", "xbox", "8bitdo", "steam deck"],
 "constraints": [
+"suppressUntilRelease consumes current button state and edges for one action",
 "`buttons` is the gamepad and `mouseButtons` the mouse; `up`/`down`/`left`/`right` are the directions of `vector(name)`, not the keys that press it",
 "scroll, pinch and pointer-relative sources are declared on the binding and read through `axis(name)`; a game adds no window listener of its own",
 "gamepad buttons are W3C standard indices on every pad: 0 south (A/Cross), 1 east, 2 west, 3 north, 4/5 shoulders, 6/7 triggers, 8 select, 9 start, 10/11 stick clicks; axes 0..3 are the sticks",
@@ -5004,6 +5043,7 @@
 "releaseMouse(): void",
 "vibrateHandheld(durationMs: number): boolean",
 "startJoyVibration(weak: number, strong: number, durationMs: number, device = 0): boolean",
+"suppressUntilRelease(name: string): void",
 "pressed(name: string): boolean",
 "justPressed(name: string): boolean",
 "justReleased(name: string): boolean",
@@ -5020,7 +5060,8 @@
 "the character drifts while the controller stick is idle",
 "the controller does nothing in Firefox on Linux",
 "a second controller or a wheel steals the input from the pad the player holds",
-"show a controls hint or key legend that follows the live bindings instead of a hardcoded string"
+"show a controls hint or key legend that follows the live bindings instead of a hardcoded string",
+"suppress a held fire action after a menu click until release"
 ],
 "source": "node_modules/@threenative/core/src/input.ts",
 "summary": "The map a game reads input through: named actions, 2D vectors and scalar axes resolved from keyboard, gamepad, mouse, wheel, pinch and touch. `defineGame({ input })` builds one and hands it to the running game as `ctx.input`, so the usual route is a binding in the config and `ctx.input.axis(\"move\")` in the update. Construct one directly to drive a menu, a replay or a test outside a running game.",
@@ -8063,6 +8104,29 @@
 {
 "aliases": [],
 "constraints": [
+"counts all completions on the manager, including errors. Call finish in finally to release the hold and restore the prior listener"
+],
+"example": "const loads = trackStartupLoads(ctx.startup, manager, \"models\"); try { await loadModels(); } finally { loads.finish(); }",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/core",
+"members": [
+"startup: Pick<import(\"./scene.js\").IStartupStatus, \"hold\">",
+"manager: ProgressManager",
+"label: string",
+"budgetMs?: number"
+],
+"signature": "export function trackStartupLoads( startup: Pick<import(\"./scene.js\").IStartupStatus, \"hold\">, manager: ProgressManager, label: string, budgetMs?: number, ): { … }",
+"situations": ["keep startup responsive while loading files outside ctx.assets"],
+"source": "node_modules/@threenative/core/src/streaming.ts",
+"summary": "Count external Three loader completions and custom work toward a startup hold.",
+"supersedes": [],
+"symbol": "trackStartupLoads"
+},
+{
+"aliases": [],
+"constraints": [
 "derived from the scene graph, not from a constant: cutout PBR with no environment in the scene and none on the material",
 "it changes nothing and never throws — the environment is appearance, so setting it stays the game's decision"
 ],
@@ -8677,6 +8741,27 @@
 "summary": "The node that says which lighting effects a scene runs and how strong they are, with a fresh Unreal 5.8.3 project's defaults: the filmic tone curve, Unreal-metered auto exposure, screen-space GI and ambient occlusion, SMAA, Unreal's bloom and local exposure. It builds the post chain through `renderer.createRenderChain()` and prints `TN_RENDER_CHAIN` naming every stage as applied or refused with a reason. Property names are Godot's `Environment` where it has one.",
 "supersedes": [],
 "symbol": "WorldEnvironment"
+},
+{
+"aliases": [],
+"constraints": [
+"await between bounded pieces of work, since one synchronous piece cannot be interrupted",
+"before reveal the host can advance without a rendered frame"
+],
+"example": "for (const tile of tiles) { buildTile(tile); await yieldForLoading(); }",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/core",
+"signature": "export function yieldForLoading(): Promise<void> | undefined { … }",
+"situations": [
+"yield between pieces of loading work while building a scene",
+"keep input responsive during procedural asset preparation"
+],
+"source": "node_modules/@threenative/core/src/streaming.ts",
+"summary": "Share the streaming frame budget between custom asset builders, yielding only when spent.",
+"supersedes": [],
+"symbol": "yieldForLoading"
 },
 {
 "aliases": [],

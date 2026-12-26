@@ -252,6 +252,8 @@ export type {
  * @constraint refDistance and rolloffFactor tune positional falloff and apply to playAt only
  * @constraint compressor takes threshold, knee, ratio, attack and release from the game and takes effect on the bus sum
  * @supersedes new Audio(
+ * @situation duck effects while dialogue is playing and restore the latest volume
+ * @constraint duck returns an idempotent release function. The smallest active gain factor wins
  * @example const effects = new AudioBus({ camera });
  */
 export { AudioBus } from "./audio.js";
@@ -1562,6 +1564,15 @@ export type { IVirtualShadowOptions, IVirtualShadowStats } from "./render/virtua
  * });
  */
 export { addInSlices } from "./streaming.js";
+/**
+ * Share the streaming frame budget between custom asset builders, yielding only when spent.
+ * @situation yield between pieces of loading work while building a scene
+ * @situation keep input responsive during procedural asset preparation
+ * @constraint await between bounded pieces of work, since one synchronous piece cannot be interrupted
+ * @constraint before reveal the host can advance without a rendered frame
+ * @example for (const tile of tiles) { buildTile(tile); await yieldForLoading(); }
+ */
+export { yieldForLoading } from "./streaming.js";
 export type {
   IAddInSlicesOptions,
   IAddInSlicesProgress,
@@ -2428,6 +2439,8 @@ export type {
  * @situation the controller does nothing in Firefox on Linux
  * @situation a second controller or a wheel steals the input from the pad the player holds
  * @situation show a controls hint or key legend that follows the live bindings instead of a hardcoded string
+ * @situation suppress a held fire action after a menu click until release
+ * @constraint suppressUntilRelease consumes current button state and edges for one action
  * @alias gamepad
  * @alias controller
  * @alias joypad
@@ -2470,3 +2483,27 @@ export type {
   IVfxPresetOverrides,
   VfxPresetCategory,
 } from "./vfx/catalog.js";
+
+/**
+ * Count external Three loader completions and custom work toward a startup hold.
+ * @situation keep startup responsive while loading files outside ctx.assets
+ * @constraint counts all completions on the manager, including errors. Call finish in finally to release the hold and restore the prior listener
+ * @example const loads = trackStartupLoads(ctx.startup, manager, "models"); try { await loadModels(); } finally { loads.finish(); }
+ */
+export { trackStartupLoads } from "./streaming.js";
+
+/**
+ * Prepare the latest crowd poses once per rendered frame, then settle attachments after all matrices update.
+ * @situation coalesce crowd animation poses across fixed steps before rendering
+ * @constraint call beginStep once per simulation step. Earlier requests are discarded and their elapsed time is carried forward. Keep gameplay events outside the queue
+ * @example const batch = createPoseBatch(ctx); batch.beginStep(dt); batch.push((elapsed, mixers) => { mixers.push(mixer); });
+ */
+export { createPoseBatch } from "./animation-batch.js";
+
+/**
+ * Signal two slow drawn windows after excluding the worst frame in each.
+ * @situation detect sustained low frame rate without changing graphics settings
+ * @constraint ignore marks the current window ineligible. Compiling windows and fewer than five samples do not count. The threshold is 95% of the target
+ * @example const speed = createSlowdownMonitor(); if (speed.observe(report, 60)) showPerformanceHint();
+ */
+export { createSlowdownMonitor } from "./frame-budget.js";

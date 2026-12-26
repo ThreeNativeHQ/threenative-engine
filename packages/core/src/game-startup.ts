@@ -1029,8 +1029,8 @@ export async function startGameWorld<TState extends object, TPhysics>(
       get progress() {
         return startupProgress.progress;
       },
-      hold: (label, work, budgetMs, progress) => {
-        startupReadiness.hold(label, work, budgetMs, progress);
+      hold: (label, work, budgetMs, progress, cleanup) => {
+        startupReadiness.hold(label, work, budgetMs, progress, cleanup);
       },
       get timeline() {
         return { ...timeline };
