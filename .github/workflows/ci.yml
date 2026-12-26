@@ -32,7 +32,19 @@ jobs:
           libxfixes-dev libxss-dev libxkbcommon-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxcomposite-dev
           xcompmgr libvulkan1 mesa-vulkan-drivers vulkan-tools zlib1g-dev xdotool xvfb x11-utils
       - run: sh scripts/retry-download.sh node packages/runtime-native/scripts/download-deps.mjs
+      - uses: ./.github/actions/native-engine-wasm
+      - uses: ./.github/actions/workspace-dist
+        with:
+          pack-archives: "false"
+          save-bundles: "false"
       - run: pnpm --filter @threenative/runtime-native native:coverage
+      - if: failure()
+        run: |
+          cd packages/runtime-native
+          find build -name LastTest.log -exec tail -100 {} \;
+          if test -x build/tn-linux-coverage/threenative-timestamp-query-test; then
+            sh ../../scripts/xvfb.sh build/tn-linux-coverage/threenative-timestamp-query-test
+          fi
       - uses: actions/upload-artifact@v7
         with:
           name: native-coverage-b553e82
