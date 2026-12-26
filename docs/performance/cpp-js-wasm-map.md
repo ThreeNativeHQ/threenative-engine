@@ -542,6 +542,9 @@ A counter from `Area3D` removed the walk between contacts, with tests. The walk 
 - **Quit:** 9 of 180 stress runs hung, now 0 of 180.
 - **Rule:** a present that is prepared late must go out before `Renderer::setSize` releases its targets, or one picture is black.
 - **Closed lever:** hold the present until just before the vblank. Two tests, no gain.
+- **Cause of the gap to web:** WebKitGTK composes and reads back the full 1920 x 1080 picture for each change of the page. In a large game the desktop HUD takes about half of the pictures: 54 to 76 a second with it, 113 to 140 with the page paused (one run each).
+- **Closed levers:** `UseSkiaForComposition=0` (about 5% more pictures), `UnifyDamagedRegions=0` (the page still repaints 100%), and a read in strips of 64 rows (31% more CPU on the HUD thread).
+- **Open lever, shown in a probe only:** WPE WebKit hands over DMA-BUF pictures that Dawn imports. 1,645 pictures, 0 torn, 0 errors, about 1 ms of CPU for each picture against about 7.5.
 - **Open:** parity with web in a large game. [PRD-1034](../PRDs/performance/PRD-1034-the-react-hud-costs-the-same-on-native-as-on-web.md) holds the numbers.
 
 ### P1: CPU profiles of real kits
