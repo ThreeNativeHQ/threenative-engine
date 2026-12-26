@@ -737,7 +737,7 @@ struct ThreadPlacement {
     }
     bool placed = false, priority = false, scoped = false;
     pid_t game = 0;
-    std::set<int> tried;              // tids a raise was asked for, once each
+    std::set<int> refused;            // tids whose raise setpriority refused, asked for once each
     std::string source = "none", reason, rtkitProblem, reported;
     struct Readout { int game = INT_MIN, render = INT_MIN, present = INT_MIN, jobs = INT_MIN, page = INT_MIN, background = INT_MAX; };
     Readout readout;
@@ -805,12 +805,13 @@ struct ThreadPlacement {
         return status >= 0;
     }
     void raise(int tid) {
-        if (!tried.insert(tid).second || niceOf(tid) <= kRaised) return;
+        if (niceOf(tid) <= kRaised || refused.count(tid)) return;
         if (setpriority(PRIO_PROCESS, static_cast<id_t>(tid), kRaised) == 0) {
             source = "setpriority";
             return;
         }
         const int error = errno;
+        refused.insert(tid);
         if (rtkitRaise(tid)) {
             source = "rtkit";
             return;

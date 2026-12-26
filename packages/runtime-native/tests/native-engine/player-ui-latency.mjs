@@ -76,7 +76,7 @@ PLAYER_PID=$!
 for i in $(seq 1 150); do grep -q "SEEN page ready" "$LOG" 2>/dev/null && break; sleep 0.2; done
 xdotool mousemove 1500 900
 sleep 4
-WEB=$(pstree -p $PLAYER_PID | grep -o 'WebKitWebProces([0-9]*)' | grep -o '[0-9]*' | head -1)
+WEB=$(pstree -p $PLAYER_PID | grep -oE '(WebKitWebProces|WPEWebProcess)\\([0-9]*\\)' | grep -o '[0-9]*' | head -1)
 ticks() { awk '{ print $14 + $15 }' /proc/$WEB/stat; }
 A=$(ticks); sleep 4; B=$(ticks)
 echo "STILL_TICKS $((B - A))" >> "$LOG"
