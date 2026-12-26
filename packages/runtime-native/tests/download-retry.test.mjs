@@ -10,12 +10,13 @@
 // Authorization header is ever attached — the last one because sending a token the upstream
 // cannot validate turns the retryable 429 into the 404 this function refuses to retry.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "vitest";
 
 import { makeTempDirSync } from "../../../test-support/temp-dir.js";
-import { downloadFile } from "../scripts/download-deps.mjs";
+import { downloadFile, downloadLockedArchive } from "../scripts/download-deps.mjs";
 
 function tempFile(name) {
   return join(makeTempDirSync("tn-download-retry-"), name);
@@ -167,4 +168,49 @@ test("a very large Retry-After is capped rather than obeyed", async () => {
   });
 
   assert.deepEqual(slept, [30_000]);
+});
+
+// Two merge-queue runs died on 2026-12-26 because one HTTP 503 from raw.githubusercontent.com ended
+// the job in 0.1 s: a pinned payload made one bare request and never reached the retry above.
+test("a pinned payload survives a transient status, and still fails closed on a lasting one", async () => {
+  const url = "https://raw.githubusercontent.com/nothings/stb/pinned/stb_image.h";
+  const body = "stb_image contents";
+  const sha256 = createHash("sha256").update(body).digest("hex");
+  const payloads = [{ id: "stb-stb_image.h", url, sha256 }];
+  const answer = (status) =>
+    Object.defineProperty(new Response(status === 200 ? body : "", { status }), "url", { value: url });
+  const run = async (statuses, dest) => {
+    let attempts = 0;
+    const options = {
+      fetchImpl: () => Promise.resolve(answer(statuses[Math.min(attempts++, statuses.length - 1)])),
+      sleep: () => Promise.resolve(),
+    };
+    const error = await downloadLockedArchive(payloads, "lock", "stb", url, dest, options).then(
+      () => null,
+      (reason) => reason,
+    );
+    return { attempts, error };
+  };
+
+  const recovered = tempFile("recovered.h");
+  assert.deepEqual(await run([503, 503, 200], recovered), { attempts: 3, error: null });
+  assert.equal(readFileSync(recovered, "utf8"), body);
+
+  const lasting = tempFile("lasting.h");
+  const down = await run([503], lasting);
+  assert.equal(down.attempts, 7, "the first attempt plus six retries: about a minute");
+  assert.match(down.error.message, /TN_NATIVE_DEP_FETCH_FAILED: .*HTTP 503/u);
+  assert.equal(existsSync(lasting), false);
+
+  const missing = await run([404], tempFile("missing.h"));
+  assert.equal(missing.attempts, 1, "a 404 is the answer, not a transient failure");
+  assert.match(missing.error.message, /HTTP 404/u);
+});
+
+test("only an Android dependency fetches the Gradle wrapper", async () => {
+  const { needsGradleWrapper } = await import("../scripts/download-deps.mjs");
+  // The host lanes fetch these too, and a 503 on the wrapper they never use failed one.
+  assert.equal(needsGradleWrapper(["webp-source", "meshopt", "basisu", "sdl3"]), false);
+  assert.equal(needsGradleWrapper(["v8-android"]), true);
+  assert.equal(needsGradleWrapper(["sdl3", "wgpu-android"]), true);
 });

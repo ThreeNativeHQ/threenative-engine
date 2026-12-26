@@ -806,9 +806,13 @@ public:
         entry_scope.enterContext(context);
 
         // Create a backing store with a copy of the data
+#if V8_MAJOR_VERSION >= 13
         std::unique_ptr<v8::BackingStore> backingStore = v8::ArrayBuffer::NewBackingStore(
             isolate_, length,
             data ? v8::BackingStoreInitializationMode::kUninitialized : v8::BackingStoreInitializationMode::kZeroInitialized);
+#else  // Android links V8 11, which always fills the store with zeros.
+        std::unique_ptr<v8::BackingStore> backingStore = v8::ArrayBuffer::NewBackingStore(isolate_, length);
+#endif
 
         // Copy the data into the backing store
         if (data && length > 0) {

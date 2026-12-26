@@ -160,13 +160,11 @@ describe("bakeVegetation", () => {
     expect([uMax, vMax].every((value) => value > 0 && value < 0.5)).toBe(true);
   });
 
-  it("bakes every preset, a leafless cactus included", async () => {
+  // One test per preset: a single test took 39 to over 120 s on CI runners and hit its own limit.
+  it.each(vegetationPresets().map(({ id }) => id))("bakes preset %s", async (preset) => {
     const out = await makeTempDir("tn-vegetation-");
-    const failed: string[] = [];
-    for (const { id } of vegetationPresets())
-      await bakeVegetation({ out, preset: id, lods: [2] }).catch(() => failed.push(id));
-    expect(failed).toEqual([]);
-  }, 120_000);
+    expect(await bakeVegetation({ out, preset, lods: [2] })).toHaveLength(1);
+  });
 
   it("paints a game's bark image on a leafless preset, with its relief and under its own file name", async () => {
     const out = await makeTempDir("tn-vegetation-");
