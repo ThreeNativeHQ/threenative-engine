@@ -868,13 +868,21 @@ struct ThreadPlacement {
         const cpu_set_t domain = readList(base + "/cache/index3/shared_cpu_list");
         cpu_set_t main;
         CPU_AND(&main, &domain, &allowed);
-        if (CPU_COUNT(&main) == 0 || CPU_EQUAL(&main, &allowed)) {
+        const bool oneCore = CPU_COUNT(&main) == 0 || CPU_EQUAL(&main, &allowed);
+        if (oneCore) {
             const cpu_set_t core = readList(base + "/topology/thread_siblings_list");
             CPU_AND(&main, &core, &allowed);
         }
         if (CPU_COUNT(&main) == 0) CPU_SET(chosen, &main);
         CPU_XOR(&helpers, &allowed, &main);
         if (CPU_COUNT(&helpers) == 0 || sched_setaffinity(0, sizeof main, &main) != 0) return false;
+        // In a domain of its own the game thread has cores to spare, and a new worker loses more by the move to the
+        // other L3 than it takes: the sweep moves it later.
+        if (oneCore) {
+            static cpu_set_t published;  // a worker may outlive the placement
+            published = helpers;
+            mystral::platform::helperCpus.store(&published, std::memory_order_release);
+        }
         std::string cpus;
         for (int c = 0; c < CPU_SETSIZE; ++c)
             if (CPU_ISSET(c, &main)) cpus += (cpus.empty() ? "" : ",") + std::to_string(c);
@@ -923,7 +931,8 @@ struct ThreadPlacement {
         moveTasks(static_cast<int>(getpid()), true);
         report();
     }
-    /** Threads started after `start` inherit the game thread's core and nice value; a sweep a second moves them. */
+    /** Threads started after `start` inherit the game thread's core and nice value. A worker that names itself leaves
+     *  a single core at once (thread_name.h); a sweep a second moves every other one and sets the nice values. */
     void sweepIfDue() {
         if (game != 0 && std::chrono::steady_clock::now() - lastSweep >= std::chrono::seconds(1)) sweep();
     }
