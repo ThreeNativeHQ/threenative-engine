@@ -23,7 +23,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { RectAreaLight } from "three/webgpu";
+import { Raycaster, RectAreaLight } from "three/webgpu";
 
 import type { TnAbiModule } from "../../src/browser-backend.js";
 import { bindWebEngine } from "../../src/browser-entry.js";
@@ -312,13 +312,74 @@ function areaPowerTrace(site: string, body: string) {
   );
 }
 
+// The web and desktop facades ask for flat hit records. Restrict both spellings
+// to the exact Raycaster binding and its receiver-taking C++ implementation.
+function rayTrace(method: "intersectObject" | "intersectObjects", helper: string) {
+  const binding = (name: string, pack: string) =>
+    traceLine(
+      "engine/abi/bindings_scene.cpp",
+      new RegExp(
+        String.raw`b\.methods\["${name}"\]\s*=\s*\[\][^{]*\{[^{}]*return\s+${pack}\(store,\s*as<Raycaster>\(self\)->${method}\(`,
+        "gu",
+      ),
+    );
+  const entry = traceLine(
+    "engine/scene/raycaster.cpp",
+    new RegExp(
+      String.raw`(?<=std::vector<Intersection>&\s+Raycaster::${method}\([^)]*std::vector<Intersection>&\s+target\)\s*const\s*\{\s*)TN_TRACE_OPERATION\(\);`,
+      "gu",
+    ),
+  );
+  return {
+    helper,
+    original: Raycaster.prototype[method],
+    direct: binding(method, "intersections"),
+    flat: binding(helper, "flatIntersections"),
+    body: entry && `${entry} Raycaster::${method}`,
+  };
+}
+const rays = {
+  intersectObject: rayTrace("intersectObject", "__tnIntersectObject"),
+  intersectObjects: rayTrace("intersectObjects", "__tnIntersectObjects"),
+};
+
+function raySample(
+  upstream: Ns,
+  op: NonNullable<ReturnType<typeof operation>>,
+  site: string,
+  body: string,
+  helper?: string,
+) {
+  const { receiver, owner, method } = op;
+  if (
+    (receiver !== "Raycaster" && owner !== "Raycaster") ||
+    (method !== "intersectObject" && method !== "intersectObjects")
+  )
+    return helper === undefined;
+  const expected = rays[method];
+  const descriptor = Object.getOwnPropertyDescriptor(Raycaster.prototype, method);
+  return (
+    owner === "Raycaster" &&
+    receiver === owner &&
+    upstream.Raycaster === Raycaster &&
+    Raycaster.prototype.constructor === Raycaster &&
+    typeof descriptor?.value === "function" &&
+    descriptor.value === expected.original &&
+    body === expected.body &&
+    (helper === undefined
+      ? site === expected.direct
+      : helper === expected.helper && site === expected.flat)
+  );
+}
+
 export function pairedImplementations(
   upstream: Ns,
   wasm: Dispatch,
   native: Dispatch,
   mode: "single" | "ordered" = "single",
 ) {
-  const matches: Record<string, { site: string; body: string; setter?: true }> = {};
+  const matches: Record<string, { site: string; body: string; setter?: true; helper?: string }> =
+    {};
   for (const [id, result] of Object.entries(wasm.outcomes)) {
     if (result !== "pass" || native.outcomes[id] !== "pass") continue;
     const op = operation(upstream, id);
@@ -327,6 +388,10 @@ export function pairedImplementations(
     const site = mode === "ordered" ? wasm.dispatches[id]?.site : wasm.sites[id]?.[0];
     const body = wasm.bodies[id]?.[0];
     const power = powerWrites.has(id);
+    const dispatch = mode === "ordered" ? wasm.dispatches[id]?.method : method;
+    if (!dispatch) continue;
+    const helper = dispatch === method ? undefined : dispatch;
+    if (mode === "ordered" && !raySample(upstream, op, site ?? "", body ?? "", helper)) continue;
     if (
       !body ||
       (power && !areaPowerTrace(site ?? "", body)) ||
@@ -347,12 +412,20 @@ export function pairedImplementations(
         (r) =>
           r.sameReceiver[id] === true &&
           (mode === "ordered"
-            ? r.dispatches[id]?.method === method &&
+            ? r.dispatches[id]?.method === dispatch &&
               r.dispatches[id]?.site === site &&
               r.dispatches[id]?.setter === (setter ? true : undefined) &&
               (!setter || (r.crossings[id]?.length === 1 && r.sites[id]?.length === 1)) &&
-              r.crossings[id]?.includes(method) &&
-              r.sites[id]?.includes(site)
+              r.crossings[id]?.includes(dispatch) &&
+              r.sites[id]?.includes(site) &&
+              (!helper ||
+                (r.crossings[id]?.filter((name) =>
+                  /^(?:__tnIntersectObjects?|__tnIntersectionPoints|intersectObjects?)$/u.test(
+                    name,
+                  ),
+                ).length === 1 &&
+                  r.sites[id]?.filter((name) => name === site).length === 1 &&
+                  r.bodies[id]?.filter((name) => name === body).length === 1))
             : r.crossings[id]?.length === 1 &&
               r.crossings[id]?.[0] === method &&
               r.sites[id]?.length === 1 &&
@@ -361,7 +434,11 @@ export function pairedImplementations(
           r.bodies[id]?.[0] === body,
       )
     )
-      matches[id] = setter ? { site, body, setter: true } : { site, body };
+      matches[id] = setter
+        ? { site, body, setter: true }
+        : helper
+          ? { site, body, helper }
+          : { site, body };
   }
   return matches;
 }
@@ -441,6 +518,10 @@ export function methodEvidence(
     if (
       !route ||
       sample.setter !== (setter ? true : undefined) ||
+      !raySample(upstream, op, sample.site, sample.body, sample.helper) ||
+      (sample.helper !== undefined &&
+        (resolve("classes", op.receiver) !== "three classes Raycaster" ||
+          route !== `three methods Raycaster.${method}`)) ||
       (setter && resolve("classes", owner) !== `${route.split(" ")[0]} classes ${owner}`) ||
       (powerWrites.has(signature)
         ? route !== "three accessors RectAreaLight.power" ||

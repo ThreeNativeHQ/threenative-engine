@@ -6364,6 +6364,90 @@ function morphFieldEffect(ns: Ns, className: string, target: Obj, measure: Measu
   ]);
 }
 
+const appearanceFields = new Set([
+  "color",
+  "emissive",
+  "groundColor",
+  "specular",
+  "specularColor",
+  "normalScale",
+  "clearcoatNormalScale",
+]);
+
+function appearanceRead(
+  ns: Ns,
+  className: string,
+  sample: Obj,
+  target: Obj,
+  field: string,
+  measure: Measure,
+) {
+  const { Color, Vector2 } = ns as typeof import("three");
+  const held = measure(
+    () => target[field],
+    target,
+    sample.isFog || sample.isFogExp2 ? "name" : "id",
+  );
+  const peer = receiver(ns, className);
+  const values = [Number(held === target[field]), Number(held !== peer[field])];
+  const vector = field === "normalScale" || field === "clearcoatNormalScale";
+  const record = (value: unknown) => {
+    if (vector) {
+      const scale = value as import("three").Vector2;
+      values.push(
+        Number(scale instanceof Vector2),
+        Number(scale.isVector2 === true),
+        scale.x,
+        scale.y,
+      );
+    } else {
+      const color = value as import("three").Color;
+      values.push(
+        Number(color instanceof Color),
+        Number(color.isColor === true),
+        color.r,
+        color.g,
+        color.b,
+      );
+    }
+  };
+  const siblings = Object.keys(sample).filter(
+    (key) =>
+      key !== field &&
+      appearanceFields.has(key) &&
+      (key === "normalScale" || key === "clearcoatNormalScale") === vector,
+  );
+  record(held);
+  for (const key of siblings) {
+    values.push(Number(target[key] !== held));
+    record(target[key]);
+  }
+  if (vector) {
+    const scale = held as import("three").Vector2;
+    values.push(Number(scale.set(-2.5, 3.25) === scale));
+    record(target[field]);
+    (target[field] as typeof scale).y = -0.75;
+  } else {
+    const color = held as import("three").Color;
+    values.push(Number(color.setRGB(0.125, 0.375, 0.625) === color));
+    record(target[field]);
+    (target[field] as typeof color).b = 0.875;
+  }
+  record(held);
+  for (const key of siblings) record(target[key]);
+  // Cloning reads engine state, so a detached JS object cannot pass on its own writes.
+  const clone = (target.clone as Fn).call(target) as Obj;
+  const copied = clone[field];
+  values.push(Number(copied !== held), Number(copied === clone[field]));
+  record(copied);
+  if (vector) (copied as import("three").Vector2).x = 13;
+  else (copied as import("three").Color).r = 0.75;
+  record(clone[field]);
+  record(target[field]);
+  record(peer[field]);
+  return new ObservedEffect([...values, Number(held === target[field])]);
+}
+
 /** Every own field upstream exposes must read back; one typed plain number or boolean must take a write. */
 function fieldCases(
   classes: Map<string, ICatalogClass>,
@@ -6444,6 +6528,12 @@ function fieldCases(
             values.push(light.color.r, light.color.g, light.color.b);
           }
           return new ObservedEffect(values);
+        }
+        if (
+          (sample.isLight || sample.isMaterial || sample.isFog || sample.isFogExp2) &&
+          appearanceFields.has(field)
+        ) {
+          return appearanceRead(ns, className, sample, target, field, measure);
         }
         if (className === "SphericalHarmonics3" && field === "coefficients") {
           const sh = target as unknown as Harmonics;

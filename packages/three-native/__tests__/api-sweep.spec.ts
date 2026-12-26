@@ -20,6 +20,8 @@ import {
   DirectionalLight,
   Euler,
   Float32BufferAttribute,
+  Fog,
+  FogExp2,
   Frustum,
   Group,
   HemisphereLight,
@@ -39,6 +41,9 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
+  MeshLambertMaterial,
+  MeshPhongMaterial,
+  MeshPhysicalMaterial,
   MeshStandardMaterial,
   Object3D,
   OrthographicCamera,
@@ -73,15 +78,20 @@ import {
   CubeRenderTarget,
   IESSpotLight,
   IndirectStorageBufferAttribute,
+  MeshBasicNodeMaterial,
+  MeshPhysicalNodeMaterial,
+  MeshStandardNodeMaterial,
   ProjectorLight,
   QuadMesh,
   RenderTarget3D,
+  SpriteNodeMaterial,
   Storage3DTexture,
   StorageBufferAttribute,
   StorageInstancedBufferAttribute,
   StorageTexture,
   Uint16BufferAttribute,
   Uint32BufferAttribute,
+  Raycaster as WebRaycaster,
 } from "three/webgpu";
 import { describe, expect, it, vi } from "vitest";
 
@@ -1514,6 +1524,86 @@ it("observes layered resize dimensions, attached images, rectangles and disposal
   ] as const) {
     const probe = selected.filter((c) => c.id === id);
     expect(runCases(probe, upstream, () => candidate).outcomes[id]).toBe("mismatch");
+  }
+});
+
+it("checks retained color and normal-scale defaults, writes, sibling isolation and clones", () => {
+  const upstream = {
+    AmbientLight,
+    Color,
+    DirectionalLight,
+    Fog,
+    FogExp2,
+    HemisphereLight,
+    IESSpotLight,
+    LineBasicMaterial,
+    MeshBasicMaterial,
+    MeshBasicNodeMaterial,
+    MeshLambertMaterial,
+    MeshPhongMaterial,
+    MeshPhysicalMaterial,
+    MeshPhysicalNodeMaterial,
+    MeshStandardMaterial,
+    MeshStandardNodeMaterial,
+    PointLight,
+    PointsMaterial,
+    ProjectorLight,
+    RectAreaLight,
+    SpotLight,
+    SpriteMaterial,
+    SpriteNodeMaterial,
+    Vector2,
+  };
+  const cases = buildCases(upstream, new Map()).cases.filter(({ id }) =>
+    /\.(color|emissive|groundColor|specular|specularColor|normalScale|clearcoatNormalScale) \(read\)$/u.test(
+      id,
+    ),
+  );
+  expect(cases).toHaveLength(40);
+  const { outcomes } = runCases(cases, upstream, () => upstream);
+  for (const { id } of cases) expect(outcomes[id], id).toBe("pass");
+  class Fresh extends MeshBasicMaterial {
+    constructor() {
+      super();
+      Object.defineProperty(this, "color", { get: () => new Color() });
+    }
+  }
+  class WrongDefault extends MeshPhongMaterial {
+    constructor() {
+      super();
+      this.specular.setRGB(0.75, 0, 0.25);
+    }
+  }
+  class Merged extends MeshPhysicalMaterial {
+    constructor() {
+      super();
+      this.clearcoatNormalScale = this.normalScale;
+    }
+  }
+  class SharedClone extends MeshStandardMaterial {
+    override clone() {
+      const copy = super.clone();
+      copy.normalScale = this.normalScale;
+      return copy;
+    }
+  }
+  const shared = new Color(0);
+  class SharedEmissive extends MeshStandardMaterial {
+    constructor() {
+      super();
+      this.emissive = shared;
+    }
+  }
+  for (const [id, override] of [
+    ["MeshBasicMaterial.color (read)", { MeshBasicMaterial: Fresh }],
+    ["MeshPhongMaterial.specular (read)", { MeshPhongMaterial: WrongDefault }],
+    ["MeshPhysicalMaterial.clearcoatNormalScale (read)", { MeshPhysicalMaterial: Merged }],
+    ["MeshStandardMaterial.normalScale (read)", { MeshStandardMaterial: SharedClone }],
+    ["MeshStandardMaterial.emissive (read)", { MeshStandardMaterial: SharedEmissive }],
+  ] as const) {
+    const probe = cases.filter((c) => c.id === id);
+    const result = runCases(probe, upstream, () => ({ ...upstream, ...override }));
+    expect(result.outcomes[id], id).toBe("mismatch");
   }
 });
 
@@ -5237,6 +5327,104 @@ it("detects a substituted array type and a getter that repairs a stale held view
     expect(runCases(selected, upstream, () => ({ Attribute: candidate })).outcomes[id]).toBe(
       "mismatch",
     );
+});
+
+it("pins flat Raycaster dispatches to their public method, overload and exact same-receiver entry", () => {
+  const upstream = { Raycaster: WebRaycaster };
+  const source = (file: string) =>
+    readFileSync(new URL(`../../runtime-native/src/${file}`, import.meta.url), "utf8").split("\n");
+  const abi = "engine/abi/bindings_scene.cpp";
+  const scene = "engine/scene/raycaster.cpp";
+  const siteOf = (name: string) =>
+    `${abi}:${source(abi).findIndex((line) => line.includes(`b.methods["${name}"]`)) + 1}`;
+  for (const [method, helper, other, arg] of [
+    ["intersectObject", "__tnIntersectObject", "__tnIntersectObjects", "Mesh"],
+    ["intersectObjects", "__tnIntersectObjects", "__tnIntersectObject", "[Mesh]"],
+  ] as const) {
+    const id = `Raycaster.${method}(${arg}, true)`;
+    const site = siteOf(helper);
+    const lines = source(scene);
+    const declaration = lines.findIndex((line) =>
+      line.startsWith(`std::vector<Intersection>& Raycaster::${method}(`),
+    );
+    expect(declaration).toBeGreaterThanOrEqual(0);
+    const line = lines.findIndex(
+      (text, i) => i > declaration && text.includes("TN_TRACE_OPERATION();"),
+    );
+    const body = `${scene}:${line + 1} Raycaster::${method}`;
+    const trace = (...steps: string[]) =>
+      runCases(
+        [{ id, run: (_, measure) => measure(() => 1, { near: 0 }, "near") }],
+        upstream,
+        () => upstream,
+        () => steps.join("\n"),
+      );
+    const call = `@call ${helper}`;
+    const binding = `@site ${site}`;
+    const self = `@self ${body}`;
+    const good = trace(
+      call,
+      binding,
+      self,
+      "@body engine/scene/geometry.cpp:1 BufferGeometry::getAttribute",
+      helper,
+    );
+    const pair = (a: typeof good, b: typeof good) =>
+      pairedImplementations(upstream, a, b, "ordered");
+    const sample = { site, body, helper };
+    expect(pair(good, good)).toEqual({ [id]: sample });
+    expect(pairedImplementations(upstream, good, good)).toEqual({});
+    const direct = trace(`@call ${method}`, `@site ${siteOf(method)}`, self, method);
+    expect(pair(direct, direct)).toEqual({ [id]: { site: siteOf(method), body } });
+    const route = `three methods Raycaster.${method}`;
+    const ids = ["three classes Raycaster", route];
+    const evidence = methodEvidence(ids, upstream, [id], pair(good, good));
+    expect(evidence.sampled).toEqual({ [route]: [id] });
+    expect(evidence.withoutSample).toEqual([ids[0]]);
+    for (const bad of [
+      trace(`@call ${other}`, binding, self, other),
+      trace("@call __tnIntersectionPoints", binding, self, "__tnIntersectionPoints"),
+      trace(call, `@site ${siteOf(other)}`, self, helper),
+      trace(call, `@site ${siteOf(method)}`, self, helper),
+      trace(call, binding, self.replace("raycaster.cpp:", "geometry.cpp:"), helper),
+      trace(call, binding, self.replace(" Raycaster::", "0 Raycaster::"), helper),
+      trace(call, binding, `@body ${body}`, helper),
+      trace(
+        "@body engine/scene/geometry.cpp:1 BufferGeometry::setGroupValues",
+        call,
+        binding,
+        self,
+        helper,
+      ),
+      trace(call, binding, "@call other", self, helper),
+      trace(call, call, binding, self, helper),
+      trace(call, binding, self, self, helper),
+      trace(call, binding, self, method),
+      trace(call, binding, self, helper, other),
+    ]) {
+      expect(pair(good, bad)).toEqual({});
+      expect(pair(bad, bad)).toEqual({});
+    }
+    expect(pair(good, direct)).toEqual({});
+    expect(
+      pairedImplementations({ Raycaster: class extends WebRaycaster {} }, good, good, "ordered"),
+    ).toEqual({});
+    for (const wrong of [
+      { site, body },
+      { ...sample, helper: other },
+      { ...sample, site: siteOf(other) },
+      { ...sample, body: `${body}s` },
+    ])
+      expect(methodEvidence(ids, upstream, [id], { [id]: wrong }).unproven).toEqual([id]);
+    expect(
+      methodEvidence(
+        ids.map((x) => x.replace("three ", "three/webgpu ")),
+        upstream,
+        [id],
+        pair(good, good),
+      ).unproven,
+    ).toEqual([id]);
+  }
 });
 
 it("requires an ordered RectAreaLight power setter and its exact C++ body on both targets", () => {

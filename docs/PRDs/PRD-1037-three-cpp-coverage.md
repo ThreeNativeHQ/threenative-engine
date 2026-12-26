@@ -493,6 +493,12 @@ The C++ picker now clips each material group against the draw range, follows gro
 
 On 21,666 identical inputs native rose from 16,021 to 16,029 passes, Wasm from 16,022 to 16,029 (73.98% paired). No prior IDs, passes or ordered matches were lost. Mesh.getVertexPosition gained a paired C++ sample, taking the total to 160 sampled IDs and 7,349 ordered matches. The strict comparison still reports 376 gaps including probes, 1,084 unsupported, 3,325 class blocked and 911 upstream refusals. Native ray tests went from 14 group differences to zero and the empty-group regression from two differences to zero. All 107 reference rays and 2,048 BVH comparisons matched. ABI, V8 and Wasm smoke passed. Native fixtures passed 96 with 111 blocked. Debian passed 912 tests with three skips before the final error check. After it, 217 focused tests and type checking passed locally. Both acceptance conditions remain open.
 
+### Color and normal-scale observations and flat raycast traces
+
+Against unchanged binaries, 40 previously unsupported field reads on each target now match upstream on class, defaults, retained writes, sibling and peer isolation and clone behavior. The paired pass count is 16,069 of 21,666 (74.17%). All prior cases, passes and ordered entries remain. The strict comparison still reports 376 gaps including probes, 1,044 unsupported, 3,325 blocked and 911 refused upstream. This is stronger observation of existing behavior.
+
+A focused test first failed to recognize the flat intersection helpers. Both targets now agree on the same receiver, exact helper and source location, and first C++ body for 116 calls (57 singular, 59 plural). Mismatched helpers, stale sites, repeated calls, a shadow receiver and point-only dispatch are rejected. Two cases with intervening geometry work remain unproven. This brings ordered matches to 7,465 and sampled IDs to 162. A sample does not establish complete route ownership or target-array behavior. All 122 sweep tests and package type checking passed. Both acceptance conditions remain open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.
