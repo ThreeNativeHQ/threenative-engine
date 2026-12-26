@@ -1489,12 +1489,14 @@ int Session::initialize() {
                 std::printf("TN_UI_STALL:{\"ms\":%lld,\"after\":\"%s\"}\n", static_cast<long long>(waitedMs), game.scriptPlace().c_str());
             serveUi();
         });
-    if (uiGuard)
-        renderer->setBetweenUploads([this, gameThread = std::this_thread::get_id()] {
+    if (uiGuard) {
+        database.betweenBuilds = [this, gameThread = std::this_thread::get_id()] {
             if (!uiGuard || std::this_thread::get_id() != gameThread || !uiGuard->due()) return;
             serveUi(true);
             uiGuard->served();
-        });
+        };
+        renderer->setBetweenUploads(database.betweenBuilds);
+    }
     freeRunStart = std::chrono::steady_clock::now();
     database.shadowMapEnabled = game.shadowMapEnabled;
     // Diagnostic (PRD-613 stage 0): per-frame prepare split and upload bytes in TN_PLAYER_FRAME.

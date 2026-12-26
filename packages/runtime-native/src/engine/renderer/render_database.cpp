@@ -523,6 +523,7 @@ const shadows::ShadowLodChain* RenderDatabase::autoShadowLodFor(
         if (entry.edits > 1) {
             entry.chain = {};
         } else {
+            if (betweenBuilds) betweenBuilds();
             ++builds;
             entry.chain = shadows::buildAutoShadowLodChain(*geometry, skinIndex, skinWeight);
         }

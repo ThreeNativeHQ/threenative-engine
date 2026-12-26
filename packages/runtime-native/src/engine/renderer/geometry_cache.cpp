@@ -75,6 +75,7 @@ Handle GeometryCache::sync(BufferStore& store, uint32_t usage, bool compiling) {
         isNew = true;
     }
     if (isNew) {
+        if (betweenUploads) betweenUploads();
         // The union, so a copy re-created for another reason keeps every usage an earlier caller asked for.
         const WGPUBufferUsage created = e.usage | usage | WGPUBufferUsage_CopyDst;
         e.buffer = gpu_.createBuffer(byteLength == 0 ? 4 : byteLength, created,
