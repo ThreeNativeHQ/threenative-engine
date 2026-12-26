@@ -4553,6 +4553,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetLevel",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",

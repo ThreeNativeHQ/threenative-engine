@@ -939,6 +939,115 @@ function objectCopyEffect(ns: Ns, target: Obj, args: unknown[], invoke: () => un
   ]);
 }
 
+function lookupEffect(ns: Ns, target: Obj, label: string, args: unknown[], invoke: () => unknown) {
+  const { Object3D } = ns as typeof import("three");
+  const node = target as unknown as import("three").Object3D;
+  const parent = new Object3D();
+  const child = new Object3D();
+  const hidden = new Object3D();
+  const leaf = new Object3D();
+  parent.add(node);
+  node.add(child);
+  node.add(hidden);
+  hidden.visible = false;
+  hidden.add(leaf);
+  if (label === "detached.id") {
+    node.getObjectById(leaf.id); // Warm any lookup cache before the hierarchy changes.
+    hidden.remove(leaf);
+  }
+  const ids: Record<string, number> = {
+    "self.id": node.id,
+    "child.id": child.id,
+    "hiddenLeaf.id": leaf.id,
+    "parent.id": parent.id,
+    "detached.id": leaf.id,
+  };
+  if (Object.hasOwn(ids, label)) args[0] = ids[label];
+  const found = invoke();
+  const nodes = [node, child, hidden, leaf, parent];
+  return new ObservedEffect([
+    Number(found === undefined),
+    ...nodes.map((item) => Number(found === item)),
+    Number(node.parent === parent),
+    Number(leaf.parent === hidden),
+    node.children.length,
+    Number(node.children[0] === child),
+    Number(node.children[1] === hidden),
+    Number(hidden.visible),
+  ]);
+}
+
+function levelEffect(
+  ns: Ns,
+  target: Obj,
+  args: unknown[],
+  invoke: () => unknown,
+  scenario: string,
+) {
+  const { Object3D } = ns as typeof import("three");
+  const lod = target as unknown as import("three").LOD;
+  const object = args[0] as import("three").Object3D;
+  const old = new Object3D();
+  const near = new Object3D();
+  const far = new Object3D();
+  lod.addLevel(far, 4, 0.15);
+  if (scenario === "repeated object") lod.addLevel(object, 1, 0.35);
+  else old.add(object);
+  lod.addLevel(near, 1, 0.2);
+  const held = scenario === "retained levels" ? lod.levels : undefined;
+  const previous = held?.[0];
+  const events: number[] = [];
+  const nodes = [lod, object, old, near, far];
+  const cleanup: (() => void)[] = [];
+  let result: unknown;
+  try {
+    for (const item of [lod, object, old]) {
+      for (const type of ["removed", "childremoved", "added", "childadded"] as const) {
+        function listener(
+          this: unknown,
+          event: { type: string; target: unknown; child?: import("three").Object3D },
+        ) {
+          events.push(
+            nodes.indexOf(item),
+            held?.length ?? -1,
+            Number(this === item),
+            Number(event.target === item),
+            ["removed", "childremoved", "added", "childadded"].indexOf(event.type),
+            event.child === undefined ? -2 : nodes.indexOf(event.child),
+          );
+        }
+        item.addEventListener(type, listener);
+        cleanup.push(() => item.removeEventListener(type, listener));
+      }
+    }
+    result = invoke();
+  } finally {
+    for (const remove of cleanup) remove();
+  }
+  const levels = (list: typeof lod.levels) => [
+    list.length,
+    ...list.flatMap((level) => [nodes.indexOf(level.object), level.distance, level.hysteresis]),
+  ];
+  // Read the retained array before a second getter could refresh it.
+  const immediate = held ? levels(held) : [];
+  const current = lod.levels;
+  return new ObservedEffect([
+    Number(result === lod),
+    ...immediate,
+    ...levels(current),
+    Number(held === current),
+    Number(previous !== undefined && current.includes(previous)),
+    lod.children.length,
+    ...lod.children.map((child) => nodes.indexOf(child)),
+    old.children.length,
+    Number(object.parent === lod),
+    Number(near.parent === lod),
+    Number(far.parent === lod),
+    events.length,
+    ...events,
+  ]);
+}
+
 function hierarchyEffect(
   ns: Ns,
   method: string,
@@ -1215,6 +1324,13 @@ function methodCase(
       }
       if (method === "copy" && /^(Object3D|Group|Bone)$/u.test(className))
         return objectCopyEffect(ns, target, args, invoke);
+      if (object3D && method === "getObjectById")
+        // The fixture reads id before measurement. Probe a fresh property on the same receiver.
+        return lookupEffect(ns, target, list.label, args, () =>
+          measure(() => (fn as Fn).apply(target, args), target, "uuid"),
+        );
+      if (className === "LOD" && method === "addLevel")
+        return levelEffect(ns, target, args, invoke, "");
       if (object3D && /^(add|remove|clear|removeFromParent|attach)$/u.test(method))
         return hierarchyEffect(ns, method, target, args, invoke);
       if (
@@ -1555,6 +1671,86 @@ function methodCases(
     if (SKIP_METHOD.test(method) && !(className === "Skeleton" && method === "init")) {
       ungenerated.push(`method ${className}.${method}`);
       continue;
+    }
+    if (sample.isObject3D && method === "getObjectById") {
+      for (const label of ["self.id", "child.id", "hiddenLeaf.id", "detached.id", "parent.id"]) {
+        const test = methodCase(className, method, { label, make: () => [] }, sample);
+        cases.set(test.id, test);
+      }
+    }
+    if (className === "LOD" && (method === "removeLevel" || method === "getObjectForDistance")) {
+      const id =
+        method === "removeLevel"
+          ? "LOD.removeLevel(4) [listener]"
+          : "LOD.getObjectForDistance(6) [edited level]";
+      cases.set(id, {
+        id,
+        owner: className,
+        run(ns, measure) {
+          const { Object3D, LOD } = ns as typeof import("three");
+          const lod = new LOD();
+          const near = new Object3D();
+          const far = new Object3D();
+          lod.addLevel(near, 0);
+          lod.addLevel(far, 4);
+          const held = lod.levels;
+          const entry = held[1];
+          if (!entry) throw Error("missing level");
+          if (method === "removeLevel") {
+            const events: number[] = [];
+            lod.addEventListener("childremoved", () => {
+              events.push(held.length, Number(lod.getObjectForDistance(9) === near));
+            });
+            const ok = measure(() => lod.removeLevel(4), lod as unknown as Obj);
+            return new ObservedEffect([
+              Number(ok === true),
+              ...events,
+              held.length,
+              Number(far.parent === null),
+            ]);
+          }
+          entry.distance = 8;
+          const selected = measure(() => lod.getObjectForDistance(6));
+          entry.hysteresis = 0.5;
+          const after = lod.getObjectForDistance(6);
+          const replacement = new Object3D();
+          entry.object = replacement;
+          return new ObservedEffect([
+            Number(selected === near),
+            Number(after === far),
+            Number(lod.getObjectForDistance(6) === replacement),
+            Number(lod.levels[1] === entry),
+            entry.distance,
+            entry.hysteresis,
+          ]);
+        },
+      });
+    }
+    if (className === "LOD" && method === "addLevel") {
+      for (const [label, values, scenario] of [
+        ["-1, 0.25", [-1, 0.25], ""],
+        ["undefined, 0.25", [undefined, 0.25], ""],
+        ["1, undefined", [1, undefined], ""],
+        ["1, 0.25", [1, 0.25], "repeated object"],
+        ["0, 0.25", [0, 0.25], "retained levels"],
+      ] as const) {
+        const id = `LOD.addLevel(Object3D, ${label})${scenario ? ` [${scenario}]` : ""}`;
+        cases.set(id, {
+          id,
+          owner: className,
+          run(ns, measure) {
+            const target = receiver(ns, className);
+            const args = [receiver(ns, "Object3D"), ...values];
+            return levelEffect(
+              ns,
+              target,
+              args,
+              () => measure(() => (target.addLevel as Fn).apply(target, args), target),
+              scenario,
+            );
+          },
+        });
+      }
     }
     if (className === "Uint8ClampedBufferAttribute") {
       // setComponent crosses the ABI. setX and setXYZ can also write a retained view directly.

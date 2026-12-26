@@ -255,8 +255,10 @@ function defineTraversal(
       );
     },
   };
-  for (const [name, value] of Object.entries(lookups))
+  for (const [name, value] of Object.entries(lookups)) {
+    if (name === "getObjectById" && Object.hasOwn(prototype, name)) continue;
     Object.defineProperty(prototype, name, { configurable: true, writable: true, value });
+  }
   // three's Object3D.raycast(raycaster, intersects): push this object's own hits, no recursion. The engine
   // answers them through Raycaster.intersectObject (the object's native raycast). A class the engine
   // raycasts nothing for (a Group, a Bone, a light) keeps three's empty raycast and crosses nothing.

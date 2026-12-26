@@ -14,6 +14,7 @@ export interface ISurfaceClasses {
   readonly bufferGeometry: Constructor;
   readonly geometries: readonly Constructor[];
   readonly shape?: Constructor;
+  readonly lod?: Constructor;
   readonly raycaster?: Constructor;
   readonly cameras?: readonly Constructor[];
   readonly skeleton?: Constructor;
@@ -552,9 +553,99 @@ export function createGraphMetadata() {
   };
 }
 
+// LOD owns the order in C++. Keep the array and surviving records live for game listeners.
+function defineLevelView(lod: Constructor) {
+  const proto = lod.prototype;
+  const read = Object.getOwnPropertyDescriptor(proto, "levels")?.get;
+  if (!read) return;
+  type Level = { object: object; distance: number; hysteresis: number };
+  const views = new WeakMap<object, { array: Level[]; refresh(): void }>();
+  const changing = new WeakSet<object>();
+  Object.defineProperty(proto, "levels", {
+    configurable: true,
+    get(this: object) {
+      const prior = views.get(this);
+      if (prior) return prior.array;
+      const records: Level[] = [];
+      const wrap = (entry: Level): Level => {
+        const view = new Proxy(entry, {
+          set: (target, key, value) => {
+            if (key === "distance" || key === "hysteresis" || key === "object") {
+              if (changing.has(this)) refresh();
+              const index = records.indexOf(view);
+              if (index >= 0) {
+                const next = { ...target, [key]: value };
+                proto.__tnSetLevel.call(this, index, next.object, next.distance, next.hysteresis);
+              }
+            }
+            return Reflect.set(target, key, value);
+          },
+        });
+        return view;
+      };
+      const refresh = () => {
+        const next = read.call(this) as Level[];
+        // Equal entries insert after their peers and are removed from the front.
+        const shrinking = next.length < records.length;
+        const step = shrinking ? -1 : 1;
+        let j = shrinking ? records.length - 1 : 0;
+        for (let i = shrinking ? next.length - 1 : 0; i >= 0 && i < next.length; i += step) {
+          const level = next[i];
+          while (level && records[j]) {
+            const prior = records[j];
+            if (
+              prior &&
+              prior.object === level.object &&
+              prior.distance === level.distance &&
+              prior.hysteresis === level.hysteresis
+            ) {
+              next[i] = prior;
+              j += step;
+              break;
+            }
+            if (!shrinking) break;
+            j += step;
+          }
+        }
+        records.splice(
+          0,
+          records.length,
+          ...next.map((item) => (records.includes(item) ? item : wrap(item))),
+        );
+      };
+      refresh();
+      const array = new Proxy(records, {
+        get: (items, key, receiver) => {
+          if (changing.has(this)) refresh();
+          return Reflect.get(items, key, receiver);
+        },
+      });
+      views.set(this, { array, refresh });
+      return array;
+    },
+  });
+  for (const name of ["addLevel", "removeLevel", "copy"]) {
+    const method = Object.getOwnPropertyDescriptor(proto, name)?.value;
+    if (!method) continue;
+    Object.defineProperty(proto, name, {
+      value(this: object, ...args: unknown[]) {
+        const nested = changing.has(this);
+        changing.add(this);
+        try {
+          return method.apply(this, args);
+        } finally {
+          if (!nested) changing.delete(this);
+          views.get(this)?.refresh();
+        }
+      },
+    });
+  }
+}
+
 /** Attaches the shared views to a back end's engine classes. */
 export function defineObjectSurface(classes: ISurfaceClasses): void {
   defineGeometrySurface(classes.bufferGeometry, classes.geometries, classes.bufferAttribute);
+  if (classes.lod !== undefined) defineLevelView(classes.lod);
   if (classes.shape !== undefined) defineShapeHoles(classes.shape);
   if (classes.skeleton !== undefined) defineSkeletonPalette(classes.skeleton);
   for (const camera of classes.cameras ?? []) defineCameraView(camera);

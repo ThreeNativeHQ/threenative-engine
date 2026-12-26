@@ -821,6 +821,7 @@ Object3D& Object3D::attach(Object3D& object) {
 }
 
 Object3D* Object3D::getObjectById(uint64_t id) {
+    TN_TRACE_OPERATION();
     if (id_ == id) return this;
     for (Object3D* child : children) {
         if (Object3D* found = child->getObjectById(id)) return found;

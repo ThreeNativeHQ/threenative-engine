@@ -1,4 +1,5 @@
 #include "engine/scene/raycaster.h"
+#include "engine/foundation/operation_trace.h"
 #include "engine/scene/nodes.h"
 #include "engine/scene/material.h"
 #include <algorithm>
@@ -673,6 +674,7 @@ bool InstancedMesh::raycast(const Raycaster& caster, std::vector<Intersection>& 
     return true;
 }
 LOD& LOD::addLevel(Object3D& object, double distance, double hysteresis) {
+    TN_TRACE_OPERATION();
     distance = std::fabs(distance);
     auto at = levels.begin();
     for (; at != levels.end(); ++at) if (distance < at->distance) break;
@@ -681,8 +683,13 @@ LOD& LOD::addLevel(Object3D& object, double distance, double hysteresis) {
     return *this;
 }
 bool LOD::removeLevel(double distance) {
+    TN_TRACE_OPERATION();
     for (auto at = levels.begin(); at != levels.end(); ++at) if (at->distance == distance) {
-        remove(*at->object); levels.erase(at); return true;
+        // Keep the object alive, but erase before callbacks can read or reallocate levels.
+        auto removed = std::move(*at);
+        levels.erase(at);
+        remove(*removed.object);
+        return true;
     }
     return false;
 }

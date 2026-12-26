@@ -8,6 +8,7 @@ import {
   DataArrayTexture,
   DepthTexture,
   Float32BufferAttribute,
+  LOD,
   LineCurve,
   MeshBasicMaterial,
   Object3D,
@@ -597,6 +598,113 @@ it("observes Object3D copy state, recursion, independent descendants and metadat
     expect(
       runCases(group, upstream, () => ({ ...upstream, Object3D: Candidate })).outcomes[id],
     ).toBe("mismatch");
+  }
+});
+
+it("requires exact lookup identity below an invisible parent and invalidation after removal", () => {
+  class Miss extends Object3D {
+    override getObjectById() {
+      return undefined;
+    }
+  }
+  class Stale extends Object3D {
+    private saved?: Object3D;
+    override getObjectById(id: number) {
+      this.saved ??= super.getObjectById(id);
+      return this.saved;
+    }
+  }
+  class Different extends Object3D {
+    override getObjectById(id: number) {
+      return super.getObjectById(id)?.clone();
+    }
+  }
+  const upstream = { Object3D };
+  const { cases } = buildCases(upstream, new Map());
+  for (const [label, Candidate] of [
+    ["self.id", Different],
+    ["hiddenLeaf.id", Miss],
+    ["detached.id", Stale],
+  ] as const) {
+    const id = `Object3D.getObjectById(${label})`;
+    const group = cases.filter((one) => one.id === id);
+    expect(runCases(group, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(runCases(group, upstream, () => ({ Object3D: Candidate })).outcomes[id]).toBe(
+      "mismatch",
+    );
+  }
+});
+
+it("checks LOD ties, duplicate objects, omitted distance and retained level records", () => {
+  class Deduplicate extends LOD {
+    override addLevel(object: Object3D, distance?: number, hysteresis?: number) {
+      if (this.levels.some((level) => level.object === object)) return this;
+      return super.addLevel(object, distance, hysteresis);
+    }
+  }
+  class WrongDefault extends LOD {
+    override addLevel(object: Object3D, distance = 7, hysteresis?: number) {
+      return super.addLevel(object, distance, hysteresis);
+    }
+  }
+  class Unstable extends LOD {
+    override addLevel(object: Object3D, distance?: number, hysteresis?: number) {
+      super.addLevel(object, distance, hysteresis);
+      if (this.levels.length === 3) this.levels.reverse();
+      return this;
+    }
+  }
+  class ReplaceRecord extends LOD {
+    override addLevel(object: Object3D, distance?: number, hysteresis?: number) {
+      super.addLevel(object, distance, hysteresis);
+      this.levels.splice(0, this.levels.length, ...this.levels.map((level) => ({ ...level })));
+      return this;
+    }
+  }
+  const upstream = { Object3D, LOD };
+  const { cases } = buildCases(upstream, new Map());
+  for (const [suffix, Candidate] of [
+    ["1, 0.25) [repeated object]", Deduplicate],
+    ["-1, 0.25)", Unstable],
+    ["undefined, 0.25)", WrongDefault],
+    ["0, 0.25) [retained levels]", ReplaceRecord],
+  ] as const) {
+    const id = `LOD.addLevel(Object3D, ${suffix}`;
+    const group = cases.filter((one) => one.id === id);
+    expect(runCases(group, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(runCases(group, upstream, () => ({ ...upstream, LOD: Candidate })).outcomes[id]).toBe(
+      "mismatch",
+    );
+  }
+});
+
+it("detects stale LOD selection after edits and removal callbacks before level erasure", () => {
+  class Stale extends LOD {
+    override getObjectForDistance() {
+      return this.levels[1]?.object ?? null;
+    }
+  }
+  class Late extends LOD {
+    override removeLevel(distance: number) {
+      const index = this.levels.findIndex((level) => level.distance === distance);
+      const level = this.levels[index];
+      if (!level) return false;
+      this.remove(level.object);
+      this.levels.splice(index, 1);
+      return true;
+    }
+  }
+  const upstream = { Object3D, LOD };
+  const { cases } = buildCases(upstream, new Map());
+  for (const [id, Candidate] of [
+    ["LOD.getObjectForDistance(6) [edited level]", Stale],
+    ["LOD.removeLevel(4) [listener]", Late],
+  ] as const) {
+    const group = cases.filter((one) => one.id === id);
+    expect(runCases(group, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(runCases(group, upstream, () => ({ ...upstream, LOD: Candidate })).outcomes[id]).toBe(
+      "mismatch",
+    );
   }
 });
 

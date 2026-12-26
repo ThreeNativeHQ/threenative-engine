@@ -671,6 +671,7 @@ defineObjectSurface({
   bufferAttribute: BufferAttribute,
   geometries,
   shape: Shape,
+  lod: LOD,
   raycaster: Raycaster,
   cameras: [PerspectiveCamera, OrthographicCamera],
   skeleton: Skeleton,

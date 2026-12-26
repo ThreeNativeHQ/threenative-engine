@@ -2728,8 +2728,21 @@ void registerLOD(ClassBinding& b) {
             {"object", foundObject(store, l.object)}, {"distance", Value::of(l.distance)}, {"hysteresis", Value::of(l.hysteresis)}}));
         return Value::array(std::move(levels));
     };
+    b.methods["__tnSetLevel"] = [](void* self, const Args& a, Store& store) {
+        auto& levels = as<LOD>(self)->levels;
+        const double index = number(a.at(0));
+        if (!(index >= 0 && index < levels.size()) || index != std::floor(index))
+            throw Unsupported{"invalid LOD level index"};
+        auto& object = objectArg(store, a.at(1));
+        levels[static_cast<size_t>(index)] = {&object, number(a.at(2)), number(a.at(3)), object.weak_from_this().lock()};
+        return Value::undefined();
+    };
     b.methods["addLevel"] = [](void* self, const Args& a, Store& store) {
-        as<LOD>(self)->addLevel(objectArg(store, a.at(0)), optional(a, 1, 0), optional(a, 2, 0)); return chain();
+        const auto value = [&a](size_t i) {
+            return i < a.size() && a.at(i).kind != Value::Kind::Undefined ? optional(a, i, 0) : 0;
+        };
+        as<LOD>(self)->addLevel(objectArg(store, a.at(0)), value(1), value(2));
+        return chain();
     };
     b.methods["removeLevel"] = [](void* self, const Args& a, Store&) { return Value::of(as<LOD>(self)->removeLevel(number(a.at(0)))); };
     b.methods["getCurrentLevel"] = [](void* self, const Args&, Store&) { return Value::of(double(as<LOD>(self)->getCurrentLevel())); };

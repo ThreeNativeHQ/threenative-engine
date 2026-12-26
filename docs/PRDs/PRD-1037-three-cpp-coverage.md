@@ -213,6 +213,12 @@ V8 returned -1, 256 and 3.5 in a clamped view. It now preserves the typed array 
 
 Of 19,629 cases, 9,682 pass together. There are 5,051 ordered C++ matches across 63 sampled method IDs. Game metadata and wrapper flags receive no C++ credit. Both targets still have 781 gaps, including meshPerAttribute assignment with different failure modes. Of the original 1,728 Wasm gaps, 962 pass on both targets. Neither acceptance condition is complete.
 
+### Object lookup and LOD records
+
+The Wasm facade now uses the registered C++ ID lookup. Tests cover the receiver, an invisible subtree, a removed child and an ancestor. Both targets passed 252 ID and insertion cases. Six unavailable classes still block 48 more. Native omitted arguments, stale level arrays, edits that missed distance selection and removal callbacks observing the deleted entry each failed before their fixes. Both targets passed the new edit and removal cases. Six native checks included duplicate records and a listener inserting a level during removal. Direct array restructuring by games remains unverified.
+
+Typecheck, 817 Debian tests and 219 local tests passed with three and two optional ScriptW skips respectively. The local generator ran. Native scene, geometry_shapes and V8 scene and raycaster_lod passed. Fixtures retained 96 passes and 111 blocked. The registry matched. Paired passes rose by 254 to 9,936 of 19,781 with no prior pass lost. Ordered C++ matches rose to 5,307 across 66 sampled method IDs. 7,018 inventory IDs still lack samples and 781 gaps remain on each target. Both acceptance conditions stay open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.
