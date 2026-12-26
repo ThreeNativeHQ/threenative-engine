@@ -172,7 +172,7 @@ void orderedFloatBounds() {
     };
     for (const int stride : {3, 4, 7})
         for (const uint64_t count : {uint64_t(1), uint64_t(2), uint64_t(3), uint64_t(17)})
-            for (int odd = 0; odd < 5; ++odd)
+            for (int odd = 0; odd < 6; ++odd)
                 for (bool limited : {false, true}) {
                     const uint64_t capacity = count + (limited ? 2 : 0);
                     std::vector<double> v(capacity * stride + (limited ? 1 : 0), NAN);
@@ -185,6 +185,7 @@ void orderedFloatBounds() {
                     if (odd == 2) v[0] = INFINITY;
                     if (odd == 3) v[(count - 1) * stride + 1] = -INFINITY;
                     if (odd == 4) v[0] = std::numeric_limits<float>::denorm_min();
+                    if (odd == 5) v[0] = NAN;
                     const auto attr = BufferAttribute::fromFloats(v, stride);
                     if (limited) attr->setCount(count);
                     Box3 expected, actual;
