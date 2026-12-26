@@ -298,7 +298,7 @@ wait "$child"
 
 test('desktop platform lanes build and retain executable evidence', () => {
   for (const token of [
-    'runner: macos-15',
+    'runner: macos-26',
     'runner: windows-2025',
     'native:build',
     'native:verify:desktop',
@@ -377,7 +377,7 @@ test('macOS runs the installed playtest against the relocated release and propag
 });
 
 test('iOS lane executes simulator proof and negative-control tests on an Apple runner', () => {
-  expect(workflow).toMatch(/ios-simulator:[\s\S]*runs-on: macos-15/);
+  expect(workflow).toMatch(/ios-simulator:[\s\S]*runs-on: macos-26/);
   expect(workflow).toContain('rustup target add aarch64-apple-ios-sim');
   expect(workflow).toContain('verify-ios-simulator.mjs');
   expect(workflow).toContain('ios-driver.spec.ts');

@@ -1763,7 +1763,7 @@ jobs:
       matrix:
         include:
           - platform: macOS
-            runner: macos-15
+            runner: macos-26
           - platform: Windows
             runner: windows-2025
     runs-on: ${{ matrix.runner }}
@@ -2990,12 +2990,12 @@ jobs:
   ios-simulator:
     name: iOS simulator runtime and no-Xcode consumer handoff
     needs: scope
-    # A macOS-15 runner and an Apple toolchain are the opposite of a Linux row, so an ordinary pull
+    # A macOS runner and an Apple toolchain are the opposite of a Linux row, so an ordinary pull
     # request's reduced matrix (PRD-380 phase 2) skips this leg. It still runs on main, the nightly,
     # an explicit audit and any merge group or pull request into main.
     if: needs.scope.outputs.selection == 'full' && needs.scope.outputs.native_tier == 'full'
     # Runs on every event since 2026-09-01 (owner call) — see android-emulator-parity.
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     # Non-blocking since 2026-09-23: iOS is not a supported target (owner decision, see
     # docs/PRDs/production-readiness/README.md). The lane still runs and reports its own red, but a
