@@ -90,7 +90,8 @@ const MEDIA_FILE = /\.(?:aac|flac|m4a|m4s|mov|mp3|mp4|oga|ogg|ogv|opus|wav|webm)
 /**
  * The directory of GStreamer plugins a Linux package carries, so that a page's video and audio play on
  * a system without them: `THREENATIVE_GSTREAMER_PLUGINS`, an engine checkout's `build/gstreamer-1.0`
- * (`collect-gstreamer.mjs`), or the release asset, checksum-verified like the player.
+ * (`collect-gstreamer.mjs`), the release asset, checksum-verified like the player, or, for a version
+ * that no release has published, the same files from Ubuntu's archive.
  */
 async function releasedPlugins() {
   const local = process.env.THREENATIVE_GSTREAMER_PLUGINS
@@ -98,7 +99,14 @@ async function releasedPlugins() {
   if (existsSync(local)) return local;
   const { ensureNativeBinary } = await import("./install-prebuilt.mjs");
   const staging = mkdtempSync(join(tmpdir(), "tn-gstreamer-"));
-  const archive = await ensureNativeBinary({ gstreamer: true });
+  let archive;
+  try {
+    archive = await ensureNativeBinary({ gstreamer: true });
+  } catch (unpublished) {
+    // ponytail: 4 MB for each build of an unpublished version, a cache if that matters.
+    const { downloadGstreamer } = await import("./collect-gstreamer.mjs");
+    return downloadGstreamer(staging).catch((error) => { throw new Error(`${unpublished.message}; ${error.message}`); });
+  }
   execFileSync("tar", ["-xzf", archive, "-C", staging]);
   return join(staging, "gstreamer-1.0");
 }
