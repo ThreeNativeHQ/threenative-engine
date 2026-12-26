@@ -524,6 +524,36 @@ function storageAttributeCases(name: string): ICase[] {
         return new ObservedEffect([...values, ...held, attr.getX(0), attr.version - version]);
       },
     });
+  if (!indirect)
+    cases.push({
+      id: `BufferGeometry.translate(5, 0, 0) [edited ${name}]`,
+      run(ns, measure) {
+        const held = new Float32Array([1, 2, 3, 1, 4, 5, 6, 1]);
+        const attr = neu(ns, name, held, 4) as unknown as import("three").BufferAttribute;
+        const raw = neu(ns, "BufferGeometry");
+        const geometry = raw as unknown as import("three").BufferGeometry;
+        geometry.setAttribute("position", attr);
+        const version = attr.version;
+        held[0] = 9;
+        held[6] = -11;
+        const answer = measure(() => geometry.translate(5, 0, 0), raw);
+        const values = [
+          ...held,
+          attr.getX(0),
+          attr.getZ(1),
+          attr.version - version,
+          Number(
+            answer === geometry &&
+              attr.array === held &&
+              geometry.getAttribute("position") === attr,
+          ),
+        ];
+        held[0] = 1;
+        held[4] = 17;
+        geometry.translate(2, 0, 0);
+        return new ObservedEffect([...values, ...held, attr.getX(1), attr.version - version]);
+      },
+    });
   cases.push({
     id: `${name}.setXYZW(1, 23, 29, 31, 37) [new ${name}(2, 4)]`,
     run(ns, measure) {
@@ -1467,6 +1497,61 @@ function batchBounds(method: string, populated: boolean): ICase {
       return new ObservedEffect([center.x, center.y, center.z, radius]);
     },
   };
+}
+
+// A nearer grandchild is visited after its parent. Correct hits must be distance-sorted
+// and point back to the original objects, including a renderable root when it is hit.
+function rayHits(ns: Ns, target: Obj, args: unknown[], invoke: () => unknown) {
+  const { Vector3, Vector2, Mesh, BoxGeometry, MeshBasicMaterial } = ns as typeof import("three");
+  const ray = target as unknown as import("three").Raycaster;
+  const root = (Array.isArray(args[0]) ? args[0][0] : args[0]) as import("three").Object3D;
+  const far = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
+  const near = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
+  far.position.z = -2;
+  near.position.z = 4;
+  far.add(near);
+  root.add(far);
+  root.updateMatrixWorld(true);
+  // Off the diagonal so a box face has just one front-facing triangle hit.
+  ray.set(new Vector3(0.125, 0.25 + root.position.y, 7), new Vector3(0, 0, -1));
+  const result = invoke();
+  if (!Array.isArray(result)) return result;
+  const hits = result as (import("three").Intersection & {
+    index?: number;
+    distanceToRay?: number;
+  })[];
+  const values = [root.position.y, hits.length];
+  const vector = (v: import("three").Vector3) => [Number(v instanceof Vector3), v.x, v.y, v.z];
+  for (const hit of hits) {
+    const { object, point, face, barycoord, normal, uv } = hit;
+    values.push(
+      object === root ? 1 : object === far ? 2 : object === near ? 3 : NaN,
+      hit.distance,
+      ...vector(point),
+      Number(hit.index !== undefined),
+      hit.index ?? -1,
+      Number(hit.instanceId !== undefined),
+      hit.instanceId ?? -1,
+      Number(hit.distanceToRay !== undefined),
+      hit.distanceToRay ?? -1,
+      Number(hit.faceIndex === undefined),
+      hit.faceIndex === null ? -2 : (hit.faceIndex ?? -1),
+      face === null ? -2 : face === undefined ? -1 : 1,
+      barycoord === null ? -2 : barycoord === undefined ? -1 : 1,
+      Number(normal !== undefined),
+      Number(uv !== undefined),
+    );
+    if (face) values.push(face.a, face.b, face.c, face.materialIndex, ...vector(face.normal));
+    if (barycoord) values.push(...vector(barycoord));
+    if (normal) values.push(...vector(normal));
+    if (uv) values.push(Number(uv instanceof Vector2), uv.x, uv.y);
+  }
+  if (
+    args[1] !== false &&
+    (!hits.some((h) => h.object === near) || !hits.some((h) => h.object === far))
+  )
+    values.push(NaN);
+  return new ObservedEffect(values);
 }
 
 function objectBoundsEffect(
@@ -2569,6 +2654,13 @@ function methodCase(
       if (method.startsWith("setRotationFrom")) (target.rotation as Obj).x = 0.7;
       if (method === "clearGroups") (target.addGroup as Fn).call(target, 1, 2, 3);
       const args = list.make(ns);
+      if (
+        className === "Raycaster" &&
+        (method === "intersectObject" || method === "intersectObjects")
+      )
+        return rayHits(ns, target, args, () =>
+          measure(() => (fn as Fn).apply(target, args), target, "near"),
+        );
       if (method === "addEventListener" || method === "removeEventListener")
         return eventEffect(target, String(args[0]), method, measure);
       const invoke = () =>
@@ -4079,6 +4171,38 @@ function fieldCases(
           );
           geometry.setDrawRange(4, 7);
           values.push(range.start, range.count, Number(range === geometry.drawRange));
+          return new ObservedEffect(values);
+        }
+        if (sample.isTexture && field === "unpackAlignment") {
+          const texture = target as unknown as import("three").Texture;
+          const initial = measure(() => texture.unpackAlignment, target);
+          const original = texture.version;
+          const before = texture.source.version;
+          const values = [Number(initial === value)];
+          for (const size of [1, 2, 4, 8]) {
+            texture.unpackAlignment = size;
+            values.push(
+              Number(texture.unpackAlignment === size),
+              texture.version - original,
+              texture.source.version - before,
+            );
+          }
+          const clone = texture.clone();
+          const copiedVersion = clone.version;
+          const sharedVersion = texture.source.version;
+          const copySourceVersion = clone.source.version;
+          values.push(Number(clone !== texture), Number(clone.unpackAlignment === 8));
+          texture.unpackAlignment = 2;
+          values.push(Number(texture.unpackAlignment === 2), Number(clone.unpackAlignment === 8));
+          clone.unpackAlignment = 1;
+          values.push(
+            Number(texture.unpackAlignment === 2),
+            Number(clone.unpackAlignment === 1),
+            texture.version - original,
+            clone.version - copiedVersion,
+            texture.source.version - sharedVersion,
+            clone.source.version - copySourceVersion,
+          );
           return new ObservedEffect(values);
         }
         const result = measure(() => target[field]);

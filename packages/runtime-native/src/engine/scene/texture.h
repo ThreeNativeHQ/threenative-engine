@@ -199,6 +199,7 @@ public:
     uint16_t minFilter = static_cast<uint16_t>(TextureFilter::LinearMipmapLinear);
     uint16_t format = kTextureRGBAFormat;
     uint16_t type = kTextureUnsignedByteType;
+    double unpackAlignment = 4;  // Texture metadata only. The owned WebGPU upload uses its own row layout.
     bool flipY = true; // TextureLoader images; DataTexture and GLTFLoader override false.
     bool generateMipmaps = true; // three's Texture default; DataTexture overrides false.
     double anisotropy = 1;       // three's Texture.DEFAULT_ANISOTROPY; used when every filter is linear
@@ -412,6 +413,7 @@ private:
 class DataTexture final : public Texture {
 public:
     DataTexture() {
+        unpackAlignment = 1;
         flipY = false;
         generateMipmaps = false;
         // DataTexture's own defaults (three/src/textures/DataTexture.js).

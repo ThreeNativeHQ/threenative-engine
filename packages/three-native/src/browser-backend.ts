@@ -25,6 +25,7 @@ import {
   HalfArray,
   defineAttributeSync,
   denormalize,
+  geometryWrites,
 } from "./browser-attribute-sync.js";
 import { REF, type TypedArray, isPlainObject, setValues } from "./browser-marshal.js";
 import {
@@ -902,13 +903,15 @@ export function defineBrowserClasses(
   // wrapper enumerates it (one `__attributeNames` read, then a `getAttribute` each) rather than track
   // links that an engine-side attribute replacement would leave stale. A game's edit reaches the
   // engine before the call, and a kept array follows the transform after it.
-  const geometryAttributes = (geometry: object): object[] => {
+  const geometryAttributes = (geometry: object, method: string): object[] => {
     const listed = runtime.get(refOf(geometry), "__attributeNames");
     if (typeof listed !== "string" || listed === "") return [];
     const found: object[] = [];
     for (const name of listed.split("\n")) {
       const attribute = fromEngine(runtime.invoke(refOf(geometry), "getAttribute", [name]));
-      if (typeof attribute === "object" && attribute !== null) found.push(attribute);
+      if (typeof attribute !== "object" || attribute === null) continue;
+      if (storageAttribute(attribute) && !geometryWrites.get(method)?.includes(name)) continue;
+      found.push(attribute);
     }
     return found;
   };
@@ -922,7 +925,7 @@ export function defineBrowserClasses(
     );
   };
   const uploadGeometry = (geometry: object, method: string): void => {
-    const attributes = geometryAttributes(geometry);
+    const attributes = geometryAttributes(geometry, method);
     if (method === "toNonIndexed" || method === "computeTangents") {
       // A retained view can change again after the pending write was flushed.
       const source = geometry as {
@@ -931,20 +934,20 @@ export function defineBrowserClasses(
       };
       const index = source.index;
       if (!index) return;
-      attributes.push(index);
+      if (!storageAttribute(index)) attributes.push(index);
       if (method === "toNonIndexed") {
         const morph = source.morphAttributes;
-        attributes.push(...(morph.position ?? []), ...(morph.normal ?? []));
+        for (const attribute of [...(morph.position ?? []), ...(morph.normal ?? [])])
+          if (!storageAttribute(attribute)) attributes.push(attribute);
       }
     }
     for (const attribute of attributes) {
       const entry = arrays.get(attribute);
-      if (entry !== undefined && !storageAttribute(attribute))
-        attributeWrite?.call(runtime, refOf(attribute), entry.array);
+      if (entry !== undefined) attributeWrite?.call(runtime, refOf(attribute), entry.array);
     }
   };
-  const refreshGeometry = (geometry: object): void => {
-    for (const attribute of geometryAttributes(geometry)) {
+  const refreshGeometry = (geometry: object, method: string): void => {
+    for (const attribute of geometryAttributes(geometry, method)) {
       const entry = arrays.get(attribute);
       if (entry !== undefined) syncFull(attribute, entry);
     }
@@ -972,24 +975,6 @@ export function defineBrowserClasses(
     "applyNormalMatrix",
     "transformDirection",
   ]);
-  // Geometry methods that write attribute bytes, so a kept shadow must be refreshed after them.
-  const geometryWrites = new Set([
-    "applyMatrix4",
-    "applyQuaternion",
-    "lookAt",
-    "copy",
-    "translate",
-    "rotateX",
-    "rotateY",
-    "rotateZ",
-    "scale",
-    "center",
-    "computeTangents",
-    "computeVertexNormals",
-    "normalizeNormals",
-    "setFromPoints",
-  ]);
-
   const entries = new Map((catalog?.entries ?? []).map((entry) => [entry.name, entry]));
   // The engine raycasts a Mesh, a Line, a Sprite (each a Mesh in C++) and a LOD, and every kind of
   // them; any other node answers no hits. Without a catalog the chain is unknown, so every node asks.
@@ -1120,7 +1105,7 @@ export function defineBrowserClasses(
       // that clears and re-adds its range each write sent every pending array, whole, twice.
       const bookkeeping =
         attributeClass && (method === "clearUpdateRanges" || method === "addUpdateRange");
-      const geometryWrite = geometryClass && geometryWrites.has(method);
+      const geometryWrite = geometryClass && (method === "copy" || geometryWrites.has(method));
       // A mesh-level write into an attribute a game can hold a shadow of (see `instanceItem`).
       const instanceWrite =
         name !== "InstancedMesh"
@@ -1395,7 +1380,7 @@ export function defineBrowserClasses(
             const entry = arrays.get(this);
             if (entry !== undefined) syncFull(this, entry);
           } else if (geometryWrite && !(method === "computeTangents" && result === false)) {
-            refreshGeometry(this);
+            refreshGeometry(this, method);
           }
           if (intersections && args[2] !== undefined) {
             if (!Array.isArray(args[2]) || !Array.isArray(result))

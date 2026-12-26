@@ -3070,6 +3070,7 @@ readonly center: Vector2;
 readonly matrix: Matrix3;
 readonly updateRanges: Array<{ start: number; count: number }>;
 pmremVersion: number;
+unpackAlignment: number;
   /** callback listener: EventListener */
   addEventListener(type: string, listener: EventListener): void;
 

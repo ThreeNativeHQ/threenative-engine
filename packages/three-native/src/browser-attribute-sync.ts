@@ -8,6 +8,28 @@
 import type { IBrowserRuntime, IEngineRef } from "./browser-abi-types.js";
 import type { TypedArray } from "./browser-marshal.js";
 
+// Storage shadows are CPU inputs only for the slots the operation itself changes.
+// Refreshing an unrelated slot would discard retained edits. Sending it could undo GPU work.
+const transformedSlots = ["position", "normal", "tangent"];
+export const geometryWrites: ReadonlyMap<string, readonly string[]> = new Map<
+  string,
+  readonly string[]
+>([
+  ["applyMatrix4", transformedSlots],
+  ["applyQuaternion", transformedSlots],
+  ["lookAt", transformedSlots],
+  ["translate", transformedSlots],
+  ["rotateX", transformedSlots],
+  ["rotateY", transformedSlots],
+  ["rotateZ", transformedSlots],
+  ["scale", transformedSlots],
+  ["center", transformedSlots],
+  ["computeTangents", ["tangent"]],
+  ["computeVertexNormals", ["normal"]],
+  ["normalizeNormals", ["normal"]],
+  ["setFromPoints", ["position"]],
+]);
+
 // The public view can have a narrower representation than the engine's float32 store.
 export const HalfArray = Reflect.get(globalThis, "Float16Array") as
   | (new (

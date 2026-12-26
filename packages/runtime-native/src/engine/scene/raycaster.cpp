@@ -392,6 +392,7 @@ Raycaster& Raycaster::setFromXRController(const Object3D& controller) {
     return *this;
 }
 std::vector<Intersection>& Raycaster::intersectObject(Object3D& object, bool recursive, std::vector<Intersection>& target) const {
+    TN_TRACE_OPERATION();
     if (!(recursive && !meshBruteForceForTesting && subtreeIntersect(object, *this, target)))
         intersect(object, *this, target, recursive);
     sort(target); return target;
@@ -401,6 +402,7 @@ std::vector<Intersection> Raycaster::intersectObject(Object3D& object, bool recu
 }
 std::vector<Intersection>& Raycaster::intersectObjects(const std::vector<Object3D*>& objects, bool recursive,
                                                       std::vector<Intersection>& target) const {
+    TN_TRACE_OPERATION();
     for (auto* object : objects) intersect(*object, *this, target, recursive);
     sort(target); return target;
 }

@@ -347,6 +347,12 @@ The strengthened world query, lookup and clone observers converted 132 unsupport
 
 V8 attribute array shutdown aborted 10 times in 50 runs. The core backtrace showed releaseArrayView called during isolate disposal from the static runtime destructor. Disposing the test runtime before static teardown passed 200/200 repetitions. Ten V8 groups including runtime churn and GC release, seven ABI groups, Wasm smoke, 284 focused tests and type checking passed. Native fixtures retained 96 passes and 111 blocked.
 
+### Texture alignment, ray hits and direct storage edits
+
+C++ preserves unpackAlignment through texture writes and clones without advancing upload versions. Seven failing reads and seven new writes matched. The shared geometry slot list now lets Wasm consume raw edits before transforming retained storage, without sending unrelated slots. Both new storage cases matched. Computing normals and tangents from unpublished input arrays remains open.
+
+The ray observer now compares hit order, wrapper identity, point, distance, face and optional components. All 70 previously unsupported cases matched. Eight upstream refusals and optional target overloads remain open. No extra execution credit was inferred from the flat intersection bridge. Paired passes reached 12,630/20,635 with 600 gaps, 1,866 unsupported, 4,893 class-blocked and 715 upstream refusals per target. No previous passes were lost. Ordered matches reached 6,222 across 135 IDs with 6,949 IDs unsampled. Core direct is 1,313/2,727. Eight ABI groups, ten V8 groups, Wasm smoke, 287 focused tests and type checking passed. Native fixtures retained 96 passes and 111 blocked. Baseline comparison remains red. Both acceptance checks remain open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

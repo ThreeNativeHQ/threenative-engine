@@ -859,7 +859,7 @@ void registerDirectionalLight(ClassBinding& b) {
                                                           &OrthographicCamera::near, &OrthographicCamera::far});
 }
 
-// A number field of a light class: getter and setter over one member.
+// A plain number field with no version or upload side effects.
 template <typename L> void numberField(ClassBinding& b, const char* name, double L::* member) {
     b.getters[name] = [member](void* self) { return Value::of(as<L>(self)->*member); };
     b.setters[name] = [member](void* self, const Value& v) { as<L>(self)->*member = number(v); };
@@ -1037,6 +1037,7 @@ void registerTextureFields(ClassBinding& b, std::string cls) {
         if (!(anisotropy >= 1) || !std::isfinite(anisotropy)) throw Unsupported{"anisotropy must be a finite number of at least 1"};
         as<Texture>(self)->anisotropy = anisotropy;
     };
+    numberField(b, "unpackAlignment", &Texture::unpackAlignment);
     b.getters["flipY"] = [](void* self) { return Value::of(as<Texture>(self)->flipY); };
     b.setters["flipY"] = [](void* self, const Value& v) {
         if (as<Texture>(self)->flipY == flag(v)) return;
@@ -1643,6 +1644,7 @@ void registerTextureBindings(Registry& classes) {
         } else {
             texture->setImage(a[0].numbers, a[0].text, width, height, kTextureRGBAFormat, kTextureUnsignedByteType);
         }
+        texture->unpackAlignment = 4;  // CanvasTexture uses Texture defaults over DataTexture pixels.
         texture->flipY = true;
         texture->generateMipmaps = true;
         texture->magFilter = static_cast<uint16_t>(TextureFilter::Linear);

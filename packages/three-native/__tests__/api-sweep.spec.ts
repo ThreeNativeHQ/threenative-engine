@@ -9,6 +9,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   CurvePath,
+  Data3DTexture,
   DataArrayTexture,
   DataTexture,
   DepthTexture,
@@ -29,6 +30,7 @@ import {
   PlaneGeometry,
   PointLight,
   Quaternion,
+  Raycaster,
   Shape,
   Skeleton,
   SphereGeometry,
@@ -725,6 +727,25 @@ it("observes valid storage receivers independently of the unchanged empty receiv
       runCases(transforms, reference, () => ({ ...reference, BufferGeometry: Detached })).outcomes,
     ),
   ).toEqual(["mismatch", "mismatch"]);
+  const edited = cases.filter(({ id }) => id.includes(" [edited Storage"));
+  expect(edited).toHaveLength(2);
+  class Stale extends BufferGeometry {
+    override translate(x: number, y: number, z: number) {
+      const attr = this.getAttribute("position");
+      if (!attr) throw Error("missing position");
+      attr.array[0] = 1;
+      return super.translate(x, y, z);
+    }
+  }
+  expect(Object.values(runCases(edited, reference, () => reference).outcomes)).toEqual([
+    "pass",
+    "pass",
+  ]);
+  expect(
+    Object.values(
+      runCases(edited, reference, () => ({ ...reference, BufferGeometry: Stale })).outcomes,
+    ),
+  ).toEqual(["mismatch", "mismatch"]);
   class RefuseEmpty extends StorageBufferAttribute {
     constructor(...args: ConstructorParameters<typeof StorageBufferAttribute>) {
       if (args[1] === undefined) throw Error("missing itemSize");
@@ -1112,6 +1133,56 @@ it("checks disposal dispatch even when the return is undefined", () => {
       "mismatch",
     );
   expect(runCases(dispose, upstream, () => upstream).outcomes[id]).toBe("pass");
+});
+
+it("checks texture unpack alignment defaults, writes, versions and clone isolation", () => {
+  const upstream = {
+    Texture,
+    DataTexture,
+    Data3DTexture,
+    DataArrayTexture,
+    DepthTexture,
+    StorageTexture,
+    Storage3DTexture,
+  };
+  const selected = buildCases(upstream, new Map()).cases.filter(({ id }) =>
+    id.endsWith(".unpackAlignment (read)"),
+  );
+  expect(selected).toHaveLength(7);
+  expect(Object.values(runCases(selected, upstream, () => upstream).outcomes)).toEqual(
+    selected.map(() => "pass"),
+  );
+  class WrongDefault extends DataTexture {
+    override unpackAlignment = 4;
+  }
+  class Dropped extends DepthTexture {
+    override clone() {
+      const copy = super.clone();
+      copy.unpackAlignment = 4;
+      return copy;
+    }
+  }
+  class Dirty extends Texture {
+    constructor() {
+      super();
+      let alignment = this.unpackAlignment;
+      Object.defineProperty(this, "unpackAlignment", {
+        get: () => alignment,
+        set: (value: number) => {
+          alignment = value;
+          this.needsUpdate = true;
+        },
+      });
+    }
+  }
+  const wrong = runCases(selected, upstream, () => ({
+    ...upstream,
+    DataTexture: WrongDefault,
+    DepthTexture: Dropped,
+    Texture: Dirty,
+  }));
+  for (const name of ["DataTexture", "DepthTexture", "Texture"])
+    expect(wrong.outcomes[`${name}.unpackAlignment (read)`]).toBe("mismatch");
 });
 
 it("detects a shared depth source and a reset array wrap mode", () => {
@@ -1591,6 +1662,59 @@ it("checks world output identity and lanes, depth-first names and independent gr
     expect(outcome(Wrong)).toBe("mismatch");
     if (suffix.startsWith("clone(")) expect(outcome(Alias)).toBe("mismatch");
   }
+});
+
+it("rejects missing, reordered, rewrapped or geometrically wrong ray hits and ignored recursion", () => {
+  const upstream = { Raycaster, Object3D, Vector2, Vector3, Mesh, BoxGeometry, MeshBasicMaterial };
+  const methods = ["intersectObject", "intersectObjects"].map((name) => ({
+    name,
+    overloads: [
+      {
+        parameters: [
+          { name: "object", type: name.endsWith("s") ? "Object3D[]" : "Object3D", optional: false },
+          { name: "recursive", type: "boolean", optional: true },
+        ],
+      },
+    ],
+  }));
+  const { cases } = buildCases(
+    upstream,
+    new Map([["Raycaster", { name: "Raycaster", kind: "class", constructor: [], methods }]]),
+  );
+  const check = (
+    id: string,
+    corrupt: (hits: import("three").Intersection[]) => void,
+    forceRecursive = false,
+  ) => {
+    class Wrong {
+      private ray = new Raycaster();
+      set = this.ray.set.bind(this.ray);
+      intersectObject(object: Object3D, recursive = true) {
+        const hits = this.ray.intersectObject(object, recursive || forceRecursive);
+        corrupt(hits);
+        return hits;
+      }
+      intersectObjects(objects: Object3D[], recursive = true) {
+        const hits = this.ray.intersectObjects(objects, recursive || forceRecursive);
+        corrupt(hits);
+        return hits;
+      }
+    }
+    const selected = cases.filter((one) => one.id === id);
+    expect(runCases(selected, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(
+      runCases(selected, upstream, () => ({ ...upstream, Raycaster: Wrong })).outcomes[id],
+    ).toBe("mismatch");
+  };
+  check("Raycaster.intersectObject(Object3D)", (hits) => hits.splice(0));
+  check("Raycaster.intersectObjects([Object3D], true)", (hits) => hits.reverse());
+  check("Raycaster.intersectObject(Object3D, true)", (hits) => {
+    for (const hit of hits) hit.object = hit.object.clone();
+  });
+  check("Raycaster.intersectObjects([Object3D])", (hits) => {
+    for (const hit of hits) hit.point.z += 1;
+  });
+  check("Raycaster.intersectObject(Object3D, false)", () => undefined, true);
 });
 
 it("requires exact lookup identity below an invisible parent and invalidation after removal", () => {

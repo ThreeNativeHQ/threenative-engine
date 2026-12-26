@@ -18,7 +18,7 @@ import { definePropertyBinding } from "../../../../three-native/src/property-bin
 import { defineGridHelper } from "../../../../three-native/src/grid-helper.ts";
 import { AnimationUtils, defineCreateInterpolant } from "../../../../three-native/src/animation-utils.ts";
 import { defineBox2 } from "../../../../three-native/src/box2.ts";
-import { ATTRIBUTE_CLASSES, denormalize } from "../../../../three-native/src/browser-attribute-sync.ts";
+import { ATTRIBUTE_CLASSES, denormalize, geometryWrites } from "../../../../three-native/src/browser-attribute-sync.ts";
 import { defineFloat16BufferAttribute, defineTypedBufferAttribute, defineUploadCallbacks, defineBulkWrites } from "../../../../three-native/src/buffer-attributes.ts";
 import { defineEdgesGeometry } from "../../../../three-native/src/edges-geometry.ts";
 import { defineLayeredTargets } from "../../../../three-native/src/render-target.ts";
@@ -710,22 +710,6 @@ const geometryChanges = globalThis.tn.geometryChanges;
 // A geometry transform writes its attributes in C++, bypassing the public attribute methods.
 // Only geometries given a retained storage array need to reconcile the two views.
 const storageGeometries = new WeakSet();
-const transformedAttributes = ["position", "normal", "tangent"];
-const geometryWrites = {
-  applyMatrix4: transformedAttributes,
-  applyQuaternion: transformedAttributes,
-  lookAt: transformedAttributes,
-  translate: transformedAttributes,
-  rotateX: transformedAttributes,
-  rotateY: transformedAttributes,
-  rotateZ: transformedAttributes,
-  scale: transformedAttributes,
-  center: transformedAttributes,
-  computeTangents: ["tangent"],
-  computeVertexNormals: ["normal"],
-  normalizeNormals: ["normal"],
-  setFromPoints: ["position"],
-};
 for (const { prototype } of new Set([BufferGeometry, ...geometries])) {
   if (!Object.hasOwn(prototype, "getAttribute")) continue;
   const lookup = prototype.getAttribute;
@@ -744,7 +728,7 @@ for (const { prototype } of new Set([BufferGeometry, ...geometries])) {
     },
   });
   const get = prototype.getAttribute;
-  for (const name of ["setAttribute", "copyAttributesFrom", ...Object.keys(geometryWrites)]) {
+  for (const name of ["setAttribute", "copyAttributesFrom", ...geometryWrites.keys()]) {
     const method = Object.getOwnPropertyDescriptor(prototype, name);
     if (typeof method?.value !== "function") continue;
     Object.defineProperty(prototype, name, {
@@ -758,7 +742,7 @@ for (const { prototype } of new Set([BufferGeometry, ...geometries])) {
         }
         if (!storageGeometries.has(this)) return method.value.apply(this, args);
         // Resolve the current slots so replacing or deleting an attribute detaches its old array.
-        const retained = geometryWrites[name].map((slot) => get.call(this, slot))
+        const retained = geometryWrites.get(name).map((slot) => get.call(this, slot))
           .filter((attribute) => attributeSources.get(attribute)?.storage);
         for (const attribute of retained) syncAttributeSource(attribute);
         const result = method.value.apply(this, args);

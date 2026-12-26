@@ -2853,6 +2853,41 @@ void compressed_texture_levels() {
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
+void texture_unpack_alignment(tn_context_t* ctx, Diag& d) {
+    const auto read = [&](tn_handle_t handle, const char* key) {
+        tn_value_t result{};
+        CHECK(tn_get(handle, key, &result, &d.value) == TN_OK && result.kind == TN_VALUE_NUMBER);
+        return result.number;
+    };
+    for (const char* cls : {"Texture", "DataTexture", "Data3DTexture", "DataArrayTexture",
+                            "DepthTexture", "StorageTexture", "Storage3DTexture", "CanvasTexture"}) {
+        tn_handle_t texture{};
+        const tn_value_t pixels[] = {{}, num(1), num(1)};
+        const bool canvas = std::string_view(cls) == "CanvasTexture";
+        CHECK(tn_construct(ctx, cls, canvas ? pixels : nullptr, canvas ? 3 : 0, &texture, &d.value) == TN_OK);
+        CHECK(read(texture, "unpackAlignment") == (std::string_view(cls).starts_with("Data") ? 1 : 4));
+        const double version = read(texture, "version");
+        tn_value_t source{}, clone{};
+        CHECK(tn_get(texture, "source", &source, &d.value) == TN_OK);
+        const double before = read(source.handle, "version");
+        for (double alignment : {1., 2., 4., 8.}) {
+            const auto value = num(alignment);
+            CHECK(tn_set(texture, "unpackAlignment", &value, &d.value) == TN_OK);
+            CHECK(read(texture, "unpackAlignment") == alignment);
+            CHECK(read(texture, "version") == version && read(source.handle, "version") == before);
+        }
+        CHECK(tn_invoke(texture, "clone", nullptr, 0, &clone, &d.value) == TN_OK && clone.kind == TN_VALUE_HANDLE);
+        CHECK(!same(texture, clone.handle) && read(clone.handle, "unpackAlignment") == 8);
+        const double copyVersion = read(clone.handle, "version");
+        const auto two = num(2), one = num(1);
+        CHECK(tn_set(texture, "unpackAlignment", &two, &d.value) == TN_OK);
+        CHECK(read(clone.handle, "unpackAlignment") == 8);
+        CHECK(tn_set(clone.handle, "unpackAlignment", &one, &d.value) == TN_OK);
+        CHECK(read(texture, "unpackAlignment") == 2 && read(clone.handle, "unpackAlignment") == 1);
+        CHECK(read(texture, "version") == version && read(clone.handle, "version") == copyVersion);
+    }
+}
+
 void texture_update_ranges() {
     const tn_version_info_t own = tn_engine_version();
     tn_context_t* ctx = nullptr;
@@ -2900,6 +2935,7 @@ void data_texture_bytes() {
     tn_context_t* ctx = nullptr;
     Diag d;
     CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    texture_unpack_alignment(ctx, d);
     const auto texels = [&](const tn_value_t& data, double type) {
         const tn_value_t args[5] = {data, num(1), num(1), num(1023), num(type)};
         tn_handle_t texture{};

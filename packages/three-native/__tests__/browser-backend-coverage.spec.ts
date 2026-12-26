@@ -1141,6 +1141,38 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
     expect(writes).toEqual([]);
   });
 
+  it("uses raw storage edits only in the CPU transform's slots without queuing GPU uploads", () => {
+    const { classes, writes, flush } = facade();
+    const Geometry = classes.BufferGeometry as unknown as new () => IGeometry;
+    const Attribute = attributeClass(classes);
+    for (const flag of ["isStorageBufferAttribute", "isStorageInstancedBufferAttribute"]) {
+      const geometry = new Geometry();
+      const position = new Float32Array([1, 2, 3, 1]);
+      const unrelated = new Float32Array([7, 8, 9, 1]);
+      geometry.setAttribute(
+        "position",
+        Object.assign(new Attribute(position, 4), { [flag]: true }),
+      );
+      geometry.setAttribute(
+        "kernelOutput",
+        Object.assign(new Attribute(unrelated, 4), { [flag]: true }),
+      );
+      flush();
+      writes.length = 0;
+      position[0] = 9;
+      unrelated[0] = 41;
+      flush();
+      expect(writes).toEqual([]);
+      geometry.translate(5, 0, 0);
+      expect(Array.from(position)).toEqual([14, 2, 3, 1]);
+      expect(unrelated[0]).toBe(41);
+      expect(writes.map(({ values }) => values)).toEqual([[9, 2, 3, 1]]);
+      writes.length = 0;
+      flush();
+      expect(writes).toEqual([]);
+    }
+  });
+
   it("follows a geometry translate in a retained position array, both edits included", () => {
     const { classes } = facade();
     const Geometry = classes.BufferGeometry as unknown as new () => IGeometry;

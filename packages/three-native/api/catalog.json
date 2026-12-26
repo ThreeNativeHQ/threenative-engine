@@ -24154,6 +24154,15 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "unpackAlignment",
+          "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
