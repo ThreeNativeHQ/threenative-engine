@@ -378,6 +378,16 @@ if(TN_NODE_EXECUTABLE)
                     $<TARGET_FILE:tn-native-engine-player-v8>)
             # It measures CPU and answer times, so nothing else runs beside it.
             set_tests_properties(native_engine_player_ui_latency PROPERTIES LABELS "native-engine" TIMEOUT 300 RUN_SERIAL TRUE)
+            # The page follows the window's size.
+            add_test(NAME native_engine_player_ui_resize
+                COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-resize.mjs
+                    $<TARGET_FILE:tn-native-engine-player-v8>)
+            set_tests_properties(native_engine_player_ui_resize PROPERTIES LABELS "native-engine" TIMEOUT 300)
+            # A select list opens in the page, and the game outlives its page.
+            add_test(NAME native_engine_player_ui_select
+                COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-select.mjs
+                    $<TARGET_FILE:tn-native-engine-player-v8>)
+            set_tests_properties(native_engine_player_ui_select PROPERTIES LABELS "native-engine" TIMEOUT 300)
             add_test(NAME native_engine_player_real_input_ui
                 COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-real-input.mjs
                     $<TARGET_FILE:tn-native-engine-player-v8> --ui)
