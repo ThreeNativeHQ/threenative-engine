@@ -2136,6 +2136,13 @@ requestAnimationFrame(next);
             }
             std::thread::sleep(Duration::from_micros(500));
         }
+        // GDK paints nothing now, and a new size still reaches the page and comes back.
+        overlay.shared.send(super::Command::Resize { width: 320, height: 180 });
+        let resized = Instant::now();
+        while overlay.shared.frames.acquire().map(|view| (view.width, view.height)) != Some((320, 180)) {
+            assert!(resized.elapsed() < Duration::from_secs(5), "no picture of the new size");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         overlay.detach();
         std::fs::remove_dir_all(directory).unwrap();
         assert!(waits.len() >= 300, "the page showed {} frames in 20 s", waits.len());
