@@ -23,7 +23,24 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { Raycaster, RectAreaLight } from "three/webgpu";
+import {
+  ArcCurve,
+  CatmullRomCurve3,
+  CubicBezierCurve,
+  CubicBezierCurve3,
+  Curve,
+  CurvePath,
+  EllipseCurve,
+  LineCurve,
+  LineCurve3,
+  Path,
+  QuadraticBezierCurve,
+  QuadraticBezierCurve3,
+  Raycaster,
+  RectAreaLight,
+  Shape,
+  SplineCurve,
+} from "three/webgpu";
 
 import type { TnAbiModule } from "../../src/browser-backend.js";
 import { bindWebEngine } from "../../src/browser-entry.js";
@@ -372,6 +389,104 @@ function raySample(
   );
 }
 
+// CurveT implements Curve for both dimensions. The engine's 2D Path also implements
+// CurvePath. Bind each inherited operation to the exact typed call and traced overload.
+const geometryABI = "engine/abi/bindings_geometry.cpp";
+const arcRevisionSite = traceLine(
+  geometryABI,
+  /b\.getters\["__arcRevision"\]\s*=[^;\n]*as<C>\(self\)->arcRevision\(\)/gu,
+);
+const curveEntries = new Map<
+  string,
+  (ns: Ns, owner: string, site: string, body: string) => boolean
+>();
+for (const [kind, receivers] of [
+  ["C", [ArcCurve, CubicBezierCurve, EllipseCurve, LineCurve, QuadraticBezierCurve, SplineCurve]],
+  ["CurveType", [CatmullRomCurve3, CubicBezierCurve3, LineCurve3, QuadraticBezierCurve3]],
+  ["P", [CurvePath, Path, Shape]],
+] as const) {
+  for (const method of [
+    "getPoint",
+    "getPointAt",
+    "getTangent",
+    "getTangentAt",
+    "getPoints",
+    "getSpacedPoints",
+    "getLengths",
+  ]) {
+    if (method === "getPoint" && kind !== "P") continue;
+    const pathMethod =
+      kind === "P" && ["getPoint", "getPoints", "getSpacedPoints"].includes(method);
+    const base = pathMethod ? CurvePath : Curve;
+    const original = Object.getOwnPropertyDescriptor(base.prototype, method)?.value;
+    const type = kind === "P" && !pathMethod && method !== "getLengths" ? "C" : kind;
+    const indirect = method === "getLengths" || (pathMethod && method === "getSpacedPoints");
+    const variable = type === "P" ? "path" : "curve";
+    const assign = indirect ? String.raw`const auto\* ${variable} = ` : "";
+    const call = indirect ? String.raw`;[^{}]*?\b${variable}` : "";
+    const binding = traceLine(
+      geometryABI,
+      new RegExp(
+        String.raw`b\.methods\["${method}"\]\s*=\s*\[\]\(void\* self,[^{]*\{(?:\s*try\s*\{)?[^{}]*?${assign}as<${type}>\(self\)${call}->${method}\(`,
+        "gu",
+      ),
+    );
+    const extra =
+      !pathMethod || method === "getPoint"
+        ? ""
+        : method === "getPoints"
+          ? ", bool& appendedFirst"
+          : String.raw`, std::vector<bool>\* missing`;
+    const cpp = pathMethod ? "Path" : "CurveT<V>";
+    const entry = traceLine(
+      "engine/scene/curves.cpp",
+      new RegExp(
+        String.raw`(?<=\b${cpp}::${method}\(double \w+${extra}\) const \{\s*)TN_TRACE_OPERATION\(\);`,
+        "gu",
+      ),
+    );
+    for (const ctor of receivers) {
+      const declaring = () => {
+        let p: object | null = ctor.prototype;
+        while (p && !Object.hasOwn(p, method)) p = Object.getPrototypeOf(p);
+        return p;
+      };
+      if (declaring() !== base.prototype) continue; // e.g. LineCurve overrides getTangent.
+      curveEntries.set(
+        `${ctor.name}.${method}`,
+        (ns, owner, site, body) =>
+          ns[ctor.name] === ctor &&
+          ctor.prototype.constructor === ctor &&
+          ns[owner] === base &&
+          owner === base.name &&
+          base.prototype.constructor === base &&
+          declaring() === base.prototype &&
+          typeof original === "function" &&
+          Object.getOwnPropertyDescriptor(base.prototype, method)?.value === original &&
+          binding !== undefined &&
+          binding === site &&
+          entry !== undefined &&
+          body === `${entry} ${pathMethod ? "Path" : "CurveT"}::${method}`,
+      );
+    }
+  }
+}
+
+function curveDispatch(r: Dispatch, id: string, method: string, site: string, body: string) {
+  const calls = r.crossings[id];
+  const sites = r.sites[id];
+  if (sites?.[0] !== site || r.bodies[id]?.filter((b) => b === body).length !== 1) return false;
+  // The length cache also reads its revision. Check both arrays in their reported order.
+  return method === "getLengths"
+    ? arcRevisionSite !== undefined &&
+        sites.length === 2 &&
+        sites[1] === arcRevisionSite &&
+        calls?.length === 2 &&
+        calls[0] === "__arcRevision" &&
+        calls[1] === method
+    : sites.length === 1 && calls?.length === 1 && calls[0] === method;
+}
+
 export function pairedImplementations(
   upstream: Ns,
   wasm: Dispatch,
@@ -387,6 +502,7 @@ export function pairedImplementations(
     const { owner, method, setter } = op;
     const site = mode === "ordered" ? wasm.dispatches[id]?.site : wasm.sites[id]?.[0];
     const body = wasm.bodies[id]?.[0];
+    const curve = curveEntries.get(`${op.receiver}.${method}`);
     const power = powerWrites.has(id);
     const dispatch = mode === "ordered" ? wasm.dispatches[id]?.method : method;
     if (!dispatch) continue;
@@ -404,7 +520,9 @@ export function pairedImplementations(
             ? /^engine\/scene\/nodes\.cpp:[1-9]\d* BundleGroup::needsUpdate$/u
             : /^engine\/scene\/material\.cpp:[1-9]\d* \w+::\w+$/u
         ).test(body ?? "")) ||
-      (!power && !body.endsWith(` ${owner}::${method}`))
+      (curve
+        ? mode !== "ordered" || !curve(upstream, owner, site, body)
+        : !power && !body.endsWith(` ${owner}::${method}`))
     )
       continue;
     if (
@@ -430,6 +548,7 @@ export function pairedImplementations(
               r.crossings[id]?.[0] === method &&
               r.sites[id]?.length === 1 &&
               r.sites[id]?.[0] === site) &&
+          (!curve || curveDispatch(r, id, method, site, body)) &&
           (!power || r.bodies[id]?.length === 1) &&
           r.bodies[id]?.[0] === body,
       )
@@ -514,6 +633,7 @@ export function methodEvidence(
       continue;
     }
     const { owner, method, setter } = op;
+    const curve = curveEntries.get(`${op.receiver}.${method}`);
     const route = resolve(setter ? "accessors" : "methods", `${owner}.${method}`);
     if (
       !route ||
@@ -523,10 +643,15 @@ export function methodEvidence(
         (resolve("classes", op.receiver) !== "three classes Raycaster" ||
           route !== `three methods Raycaster.${method}`)) ||
       (setter && resolve("classes", owner) !== `${route.split(" ")[0]} classes ${owner}`) ||
-      (powerWrites.has(signature)
-        ? route !== "three accessors RectAreaLight.power" ||
-          !areaPowerTrace(sample.site, sample.body)
-        : !sample.body.endsWith(` ${owner}::${method}`))
+      (curve
+        ? route !== `three methods ${owner}.${method}` ||
+          resolve("classes", op.receiver) !== `three classes ${op.receiver}` ||
+          resolve("classes", owner) !== `three classes ${owner}` ||
+          !curve(upstream, owner, sample.site, sample.body)
+        : powerWrites.has(signature)
+          ? route !== "three accessors RectAreaLight.power" ||
+            !areaPowerTrace(sample.site, sample.body)
+          : !sample.body.endsWith(` ${owner}::${method}`))
     ) {
       unproven.push(signature);
       continue;

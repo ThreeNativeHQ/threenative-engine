@@ -96,7 +96,13 @@ import {
   StorageTexture,
   Uint16BufferAttribute,
   Uint32BufferAttribute,
+  ArcCurve as WebArcCurve,
+  CatmullRomCurve3 as WebCatmullRomCurve3,
+  Curve as WebCurve,
+  CurvePath as WebCurvePath,
+  LineCurve as WebLineCurve,
   Raycaster as WebRaycaster,
+  Shape as WebShape,
 } from "three/webgpu";
 import { describe, expect, it, vi } from "vitest";
 
@@ -5663,6 +5669,105 @@ it("detects a substituted array type and a getter that repairs a stale held view
     expect(runCases(selected, upstream, () => ({ Attribute: candidate })).outcomes[id]).toBe(
       "mismatch",
     );
+});
+
+it("proves only the exact Curve and CurvePath bindings on each concrete receiver", () => {
+  const upstream = {
+    ArcCurve: WebArcCurve,
+    CatmullRomCurve3: WebCatmullRomCurve3,
+    Curve: WebCurve,
+    CurvePath: WebCurvePath,
+    Shape: WebShape,
+    LineCurve: WebLineCurve,
+  };
+  const source = (file: string) =>
+    readFileSync(new URL(`../../runtime-native/src/${file}`, import.meta.url), "utf8").split("\n");
+  const abi = "engine/abi/bindings_geometry.cpp";
+  const scene = "engine/scene/curves.cpp";
+  const bindings = source(abi);
+  const entries = source(scene);
+  const revision = `${abi}:${bindings.findIndex((line) => line.includes('b.getters["__arcRevision"]')) + 1}`;
+  for (const [receiver, method, binding, declaration] of [
+    ["ArcCurve", "getTangent", "registerCurve2", "CurveT<V>::getTangent(double t)"],
+    ["CatmullRomCurve3", "getPointAt", "registerCurve3", "CurveT<V>::getPointAt(double u)"],
+    ["LineCurve", "getLengths", "registerCurve2", "CurveT<V>::getLengths(double divisions)"],
+    ["Shape", "getLengths", "bindCurvePath", "CurveT<V>::getLengths(double divisions)"],
+    ["CurvePath", "getPoint", "bindCurvePath", "Path::getPoint(double t)"],
+    [
+      "Shape",
+      "getPoints",
+      "bindCurvePath",
+      "Path::getPoints(double divisions, bool& appendedFirst)",
+    ],
+    [
+      "Shape",
+      "getSpacedPoints",
+      "bindCurvePath",
+      "Path::getSpacedPoints(double divisions, std::vector<bool>* missing)",
+    ],
+  ] as const) {
+    const owner = declaration.startsWith("Path") ? "CurvePath" : "Curve";
+    const id = `${receiver}.${method}(1)`;
+    const start = bindings.findIndex((line) =>
+      line.startsWith(`void ${binding}(ClassBinding& b) {`),
+    );
+    expect(start).toBeGreaterThanOrEqual(0);
+    const sites = bindings.flatMap((line, i) =>
+      line.includes(`b.methods["${method}"]`) ? [i] : [],
+    );
+    const slot = sites.find((i) => i > start);
+    const site = `${abi}:${Number(slot) + 1}`;
+    const other = `${abi}:${Number(sites.find((i) => i !== slot)) + 1}`;
+    const line = entries.findIndex((line) => line.includes(declaration));
+    expect(line).toBeGreaterThanOrEqual(0);
+    const body = `${scene}:${line + 2} ${owner === "Curve" ? "CurveT" : "Path"}::${method}`;
+    const trace = (...steps: string[]) =>
+      runCases(
+        [{ id, run: (_, measure) => measure(() => 1, { type: receiver }, "type") }],
+        upstream,
+        () => upstream,
+        () => steps.join("\n"),
+      );
+    const suffix =
+      method === "getLengths"
+        ? ["@call __arcRevision", `@site ${revision}`, "__arcRevision", method]
+        : [method];
+    const steps = [`@call ${method}`, `@site ${site}`, `@self ${body}`];
+    const replace = (index: number, step: string) =>
+      steps.map((line, i) => (i === index ? step : line));
+    const good = trace(...steps, ...suffix);
+    const pair = (a: typeof good, b: typeof good) =>
+      pairedImplementations(upstream, a, b, "ordered");
+    const sample = { [id]: { site, body } };
+    expect(pair(good, good)).toEqual(sample);
+    expect(pairedImplementations(upstream, good, good)).toEqual({});
+    const route = `three methods ${owner}.${method}`;
+    const ids = [...new Set([`three classes ${receiver}`, `three classes ${owner}`, route])];
+    expect(methodEvidence(ids, upstream, [id], sample).sampled).toEqual({ [route]: [id] });
+    for (const bad of [
+      trace(...replace(1, `@site ${other}`), ...suffix),
+      trace(...replace(2, `@self ${body.replace("cpp:", "cpp:9")}`), ...suffix),
+      trace(...replace(2, `@body ${body}`), ...suffix),
+      trace(...steps, `@body ${body}`, ...suffix),
+      trace(...replace(0, "@call getLength"), ...suffix),
+      trace(...steps, ...suffix, method),
+      trace(...steps, ...(method === "getLengths" ? [method] : ["__arcRevision", method])),
+    ]) {
+      expect(pair(good, bad)).toEqual({});
+      expect(pair(bad, bad)).toEqual({});
+    }
+    const alias = { ...upstream, [receiver]: class extends WebArcCurve {} };
+    expect(pairedImplementations(alias, good, good, "ordered")).toEqual({});
+    for (const wrong of [
+      [...ids, route.replace("three ", "three/webgpu ")],
+      ids.map((x) => x.replace("three ", "three/webgpu ")),
+    ])
+      expect(methodEvidence(wrong, upstream, [id], sample).unproven).toEqual([id]);
+    expect(methodEvidence(ids, upstream, [id], { [id]: { site: other, body } }).unproven).toEqual([
+      id,
+    ]);
+    expect(methodEvidence(ids, alias, [id], sample).unproven).toEqual([id]);
+  }
 });
 
 it("pins flat Raycaster dispatches to their public method, overload and exact same-receiver entry", () => {

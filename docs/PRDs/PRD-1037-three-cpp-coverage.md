@@ -531,6 +531,12 @@ RED then GREEN for active and recycled IDs after rejected reservations, attribut
 
 Open work includes public combined batch buffers, pending and disposed errors, custom sorting, additional volume GPU copies and rendering options retained with unsupported diagnostics. The two acceptance criteria remain open.
 
+### Inherited curve execution evidence
+
+The previous matcher rejected the shared CurveT and Path symbols. RED on the ArcCurve tangent control, then 129 sweep tests passed. Debian typecheck and 928 package tests passed, three skipped. Resolve the exact pinned receiver, inherited descriptor, ABI call, C++ overload and first body on both targets. Reject ambiguous receivers, wrong dimensions, nested-first and repeated calls, missing revision reads and missing or duplicate inventory IDs.
+
+On the same binaries and 22,001 shapes as dd6cdf3997, both reports retained identical outcomes, probes, dispatches, bodies, sites, crossings and receiver checks. Ordered paired observations grew by 381 to 7,940 over 184 sampled routes (+9), leaving 6,900 routes without samples and 14,061 signatures without ordered evidence. Paired parity is unchanged at 16,825. The stale baseline still exits 1. No route is certified by a sample alone.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.
