@@ -121,7 +121,8 @@ assert(gap.gap > 200 && gap.messages > 1, `no messages of the page came during t
 assert.equal(gap.inside, 0, `the game's script ran in the middle of a render: ${JSON.stringify(gap)}`);
 assert(loaded.includes("SEEN page change"), "the second load did not come");
 const corner = readFileSync(raw);  // the white background, beside the page's marker and the meshes
-let dark = 0, shown = 0;
+let dark = 0;
+let shown = 0;
 for (let at = 0; at + 256 <= corner.length; at += 256, shown++) if (corner[at + 136] < 128) dark++;
 assert(shown > 100, `only ${shown} captures of the screen`);
 assert.equal(dark, 0, `${dark} of ${shown} captures show the page over an empty world`);
