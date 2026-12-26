@@ -31,7 +31,7 @@ Handle GeometryCache::sync(BufferStore& store, uint32_t usage, bool compiling) {
     // was destroyed or disposed since the last sweep, a tracked entry cannot be expired, so skip the atomic weak_ptr
     // load too. Anything else falls through to the full path below, which is the same comparison.
     QuickSlot& quick = quick_[quickIndex(&store)];
-    if (quick.store == &store) {
+    if (quick.storeId == store.id()) {
         Entry& e = *quick.entry;
         if ((!e.tracked || sweptAt_ == BufferStore::released()) &&
             (e.usage & usage) == usage &&
@@ -46,15 +46,20 @@ Handle GeometryCache::sync(BufferStore& store, uint32_t usage, bool compiling) {
     }
     auto [it, isNew] = entries_.try_emplace(&store);
     Entry& e = it->second;
-    quick = {&store, &e};  // `e` lives in its map node: the slot stays valid until this store is forgotten or swept
     e.bytes = store.byteLength();
     e.scalar = store.scalar();
     // A released store's copy at this address belongs to the dead store, never to this one.
-    if (!isNew && e.tracked && e.owner.expired()) {
+    if (!isNew && (e.storeId != store.id() || (e.tracked && e.owner.expired()))) {
+        clearQuick(e);
         gpu_.destroy(e.buffer);
         e = Entry{};
         isNew = true;
     }
+    if (entries_.size() > quick_.size() && quick_.size() < kMaxQuickSlots) {
+        quick_.assign(quick_.size() * 2, {});
+    }
+    quick_[quickIndex(&store)] = {store.id(), &e};
+    e.storeId = store.id();
     // A store bound as storage and as vertex or indirect data is one buffer carrying every usage it is
     // bound with: wgpu validates a binding against the buffer's usage, and the first caller's usage used
     // to be the only one kept, so the second binding was refused (PRD-857). One bit test when nothing new.
@@ -73,8 +78,8 @@ Handle GeometryCache::sync(BufferStore& store, uint32_t usage, bool compiling) {
                                      static_cast<const BufferStore&>(store).data(), store.byteLength());
         // A null buffer would only fail later, in a render bundle, as a device error that names no geometry.
         if (!gpu_.buffer(e.buffer)) {
+            clearQuick(e);
             entries_.erase(&store);
-            quick = {};
             throw std::runtime_error("TN_NATIVE_GEOMETRY_BUFFER_REFUSED: the device refused a buffer of " +
                                      std::to_string(byteLength) + " bytes for a geometry attribute of " +
                                      std::to_string(store.count()) + " items");
@@ -145,14 +150,17 @@ GeometryCache::Resolved GeometryCache::resolved(const BufferStore& store) const 
     return {it->second.buffer, it->second.bytes, it->second.scalar};
 }
 
+void GeometryCache::clearQuick(const Entry& entry) {
+    QuickSlot& quick = quick_[entry.storeId & (quick_.size() - 1)];
+    if (quick.storeId == entry.storeId) quick = {};
+}
+
 void GeometryCache::forget(const BufferStore& store) {
     const auto it = entries_.find(&store);
     if (it == entries_.end()) return;
+    clearQuick(it->second);
     gpu_.destroy(it->second.buffer);
     entries_.erase(it);
-    // The erased node is gone with it: never leave a slot pointing at the freed address.
-    QuickSlot& quick = quick_[quickIndex(&store)];
-    if (quick.store == &store) quick = {};
 }
 
 void GeometryCache::sweep() {
@@ -175,7 +183,7 @@ void GeometryCache::sweep() {
         }
     }
     // A swept entry's node is gone: every slot it filled points at a freed address.
-    if (erased) quick_.fill({});
+    if (erased) std::fill(quick_.begin(), quick_.end(), QuickSlot{});
 }
 
 }  // namespace tn::engine

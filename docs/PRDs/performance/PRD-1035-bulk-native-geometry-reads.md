@@ -256,6 +256,36 @@ Reproducer: `bash benchmark/geometry-cpu/run-streaming-cull.sh /tmp/streaming-cu
    Reproduce: `bash benchmark/geometry-cpu/run-light-walk.sh /tmp/light-walk-results 3`.
    [Raw paired observations](../../../benchmark/geometry-cpu/results-light-walk-2026-12-26.json).
 
+4. Repeated GPU geometry-handle lookup: the old 256-slot cache hashes allocator addresses,
+   even when thousands of stores recur in several passes. Index by never-reused store id and grow
+   the direct table from 256 to at most 16,384 slots with resident entry count. Invalidation, usage
+   widening, upload version and sweep semantics remain unchanged. Store identity also prevents a
+   new untracked store at a reused address from receiving the dead store's GPU handle. Real Dawn
+   Null backend: that regression fails on baseline and passes on candidate, with collision,
+   resize/release, growth to 1,025 entries, removal and existing allocation telemetry controls green.
+   Three passes per frame, 64 repetitions per observation, 32 observations per process, three A/A
+   processes and five alternating pairs; 1,120 matching handle checksums, no steady uploads.
+   CPU lookup only: measured by actual cache sync, excluding creation, not campaign FPS.
+
+   | Stores / visitation | Before (ms) | After (ms) | Pairs beyond A/A noise |
+   | --- | ---: | ---: | ---: |
+   | 64 / sequential (small control) | 0.001259 | 0.001313 | 1/5 |
+   | 256 / sequential | 0.008132 | 0.006474 | 5/5 |
+   | 1,024 / sequential | 0.059483 | 0.031405 | 4/5 |
+   | 4,096 / sequential (noisy) | 0.229516 | 0.197006 | 2/5 |
+   | 1,024 / shuffled (noisy) | 0.058428 | 0.037214 | 3/5 |
+   | 4,096 / shuffled | 0.349914 | 0.247400 | 5/5 |
+   | 8,192 / shuffled | 1.126416 | 0.836896 | 5/5 |
+
+   Four cohorts clear the paired bar; two are inconclusive and the small control differs by
+   about 0.054 microseconds. The larger 4,096-slot fixed-table screen regressed at 8,192 stores,
+   motivating bounded adaptive growth. Memory is 4 KiB initially and at most 256 KiB per
+   shared geometry cache on this 64-bit build, excluding map entries. GPU data/quality unchanged.
+   Reproduce: `bash benchmark/geometry-cpu/run-geometry-cache.sh /tmp/geometry-cache-results 3 /path/to/pinned-dawn`.
+   [Raw paired observations](../../../benchmark/geometry-cpu/results-geometry-cache-2026-12-26.json).
+   Compact draw sorting was screened separately. The candidate had small-cohort regression or
+   inconsistent gains beyond noise, so the original draw ordering implementation remains unchanged.
+
 Remaining work: current hardware first-use trace; per-store content duplicate and use chronology;
 actual settlement A/B; draw-plan miss counters and targeted reuse; image
 staging only if the real trace warrants it. Keep other open PR owners' changes separate.

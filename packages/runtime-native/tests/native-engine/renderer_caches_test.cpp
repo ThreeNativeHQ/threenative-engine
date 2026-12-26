@@ -145,6 +145,66 @@ void geometryAllocationTelemetry(GpuResources& gpu) {
     waste::setDebugEnabled(old);
 }
 
+// A new store can reuse an untracked store's address before sweep. Neither the map nor
+// a direct slot may mistake its bytes for the new identity. Forgetting a reused address must
+// clear the old slot even when its identity hashes elsewhere.
+void geometryQuickIdentity(GpuResources& gpu) {
+    GeometryCache cache(gpu);
+    alignas(BufferStore) std::byte storage[sizeof(BufferStore)];
+    auto* first = std::construct_at(reinterpret_cast<BufferStore*>(storage), Scalar::U32, 4);
+    const Handle old = cache.sync(*first, WGPUBufferUsage_Vertex);
+    std::destroy_at(first);
+    auto* second = std::construct_at(reinterpret_cast<BufferStore*>(storage), Scalar::U32, 4);
+    const Handle fresh = cache.syncIfMissing(*second, WGPUBufferUsage_Vertex);
+    CHECK(old.index != fresh.index || old.generation != fresh.generation);
+    CHECK(cache.sync(*second, WGPUBufferUsage_Vertex).generation == fresh.generation);
+    cache.forget(*second);
+    std::destroy_at(second);
+    auto* third = std::construct_at(reinterpret_cast<BufferStore*>(storage), Scalar::U32, 4);
+    cache.sync(*third, WGPUBufferUsage_Vertex);
+    std::destroy_at(third);
+    auto* fourth = std::construct_at(reinterpret_cast<BufferStore*>(storage), Scalar::U32, 4);
+    cache.forget(*fourth);
+    CHECK(cache.entries() == 0);
+    const auto last = cache.sync(*fourth, WGPUBufferUsage_Vertex);
+    CHECK(gpu.buffer(last) != nullptr);
+    cache.forget(*fourth);
+    std::destroy_at(fourth);
+
+    auto a = std::make_shared<BufferStore>(Scalar::U32, 4);
+    const auto aHandle = cache.sync(*a, WGPUBufferUsage_Vertex);
+    // Direct-map collision with both 256 and 4,096 slots. No intervening store is synced.
+    for (int i = 0; i < 4095; ++i) { BufferStore unused(Scalar::U32, 0); }
+    auto b = std::make_shared<BufferStore>(Scalar::U32, 4);
+    const auto bHandle = cache.sync(*b, WGPUBufferUsage_Vertex);
+    CHECK(aHandle.index != bHandle.index || aHandle.generation != bHandle.generation);
+    cache.forget(*a);
+    CHECK(cache.sync(*b, WGPUBufferUsage_Vertex).generation == bHandle.generation);
+    b->releaseGpuCopy();
+    cache.sweep();
+    const auto recreated = cache.sync(*b, WGPUBufferUsage_Vertex);
+    CHECK(recreated.index != bHandle.index || recreated.generation != bHandle.generation);
+    cache.forget(*b);
+
+    std::vector<std::shared_ptr<BufferStore>> stores;
+    std::vector<Handle> handles;
+    for (int i = 0; i < 1025; ++i) {
+        stores.push_back(std::make_shared<BufferStore>(Scalar::U32, 4));
+        handles.push_back(cache.sync(*stores.back(), WGPUBufferUsage_Vertex));
+    }
+    for (int pass = 0; pass < 2; ++pass) {
+        for (std::size_t i = 0; i < stores.size(); ++i) {
+            const auto actual = cache.sync(*stores[i], WGPUBufferUsage_Vertex);
+            CHECK(actual.index == handles[i].index && actual.generation == handles[i].generation);
+        }
+    }
+    stores[512].reset();
+    cache.sweep();
+    CHECK(cache.entries() == 1024);
+    for (auto& store : stores) if (store) cache.forget(*store);
+    CHECK(cache.entries() == 0);
+}
+
 void geometry() {
     Device d;
     CHECK(d.ok);
@@ -230,6 +290,7 @@ void geometry() {
     cache.sweep();
     CHECK(cache.entries() == held - 1);
     geometryAllocationTelemetry(gpu);
+    geometryQuickIdentity(gpu);
 }
 
 // Dawn's Null backend validates the real renderer/cache path without a GPU or browser.
