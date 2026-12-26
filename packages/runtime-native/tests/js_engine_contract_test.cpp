@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
+#include <iterator>
+#include <string>
 #include <thread>
 
 #if defined(MYSTRAL_JS_V8)
@@ -87,6 +89,148 @@ bool checkGlobalPropertyAssignmentSemantics(mystral::js::Engine& engine) {
             delete globalThis.__tnGlobalSetterCalls;
         })())JS", "global-property-assignment-contract.js");
     engine.clearFrameHandles();
+    return passed;
+}
+
+// Every engine gives the same answer for each kind of value, buffer and property. JavaScriptCore ships on
+// iOS, where no other test of this repository runs it.
+bool checkValuesBuffersAndProperties(mystral::js::Engine& engine) {
+    using mystral::js::JSPropertyInfo;
+    using mystral::js::JSPropertyKind;
+    using mystral::js::JSValueHandle;
+    bool passed = true;
+    const auto expect = [&passed](bool condition, const char* what) {
+        if (condition) return;
+        std::cerr << "js-engine-contract: " << what << std::endl;
+        passed = false;
+    };
+    const auto run = [&engine](const char* code) { return engine.evalScriptWithResult(code, "values-contract.js"); };
+    const auto truth = [&](const char* code) { return engine.toBoolean(run(code)); };
+
+    const JSValueHandle undefined = engine.newUndefined(), null = engine.newNull(), yes = engine.newBoolean(true),
+        number = engine.newNumber(1.5), text = engine.newString("h\xC3\xA9llo"), object = engine.newObject(),
+        array = engine.newArray(3), function = run("(function named() {})");
+    const JSValueHandle all[] = {undefined, null, yes, number, text, object, array, function};
+    using Query = bool (mystral::js::Engine::*)(JSValueHandle);
+    const Query queries[] = {&mystral::js::Engine::isUndefined, &mystral::js::Engine::isNull,
+        &mystral::js::Engine::isBoolean, &mystral::js::Engine::isNumber, &mystral::js::Engine::isString,
+        nullptr, &mystral::js::Engine::isArray, &mystral::js::Engine::isFunction};
+    for (size_t query = 0; query < std::size(queries); ++query) {
+        if (!queries[query]) continue;
+        for (size_t value = 0; value < std::size(all); ++value) {
+            expect((engine.*queries[query])(all[value]) == (query == value), "a value reports the wrong type");
+        }
+    }
+    for (size_t value = 0; value < std::size(all); ++value) {
+        expect(engine.isObject(all[value]) == (value >= 5), "isObject is wrong");
+    }
+    expect(engine.toBoolean(yes) && !engine.toBoolean(null) && !engine.toBoolean(engine.newString("")),
+        "toBoolean is wrong");
+    expect(engine.toNumber(number) == 1.5, "toNumber is wrong");
+    expect(engine.toString(text) == "h\xC3\xA9llo", "a string does not survive the round trip");
+
+    expect(engine.isSameValue(object, object) && !engine.isSameValue(object, array), "isSameValue confuses objects");
+    expect(engine.isSameValue(run("NaN"), run("0 / 0")), "NaN is not the same value as NaN");
+    expect(!engine.isSameValue(engine.newNumber(0.0), engine.newNumber(-0.0)), "0 is the same value as -0");
+    expect(engine.isBindingDestination(object), "a host object is no binding destination");
+    expect(!engine.isBindingDestination(array) && !engine.isBindingDestination(number),
+        "an array or a number is a binding destination");
+
+    // Buffers: the bytes, the length, and the start of a view that does not begin at its buffer.
+    const uint8_t bytes[] = {10, 20, 30, 40};
+    const float floats[] = {1.5f, 2.5f, 3.5f};
+    const uint32_t words[] = {100, 200, 4000000000u};
+    // Static: an engine may finalize an external buffer after this function returned.
+    alignas(16) static uint8_t external[4] = {1, 2, 3, 4};
+    alignas(16) static float view[2] = {4.5f, 5.5f};
+    const auto publish = [&](const char* name, JSValueHandle value) {
+        expect(value.ptr && engine.setGlobalProperty(name, value), "a buffer was not created");
+    };
+    publish("__tnBuffer", engine.newArrayBuffer(bytes, sizeof(bytes)));
+    publish("__tnEmpty", engine.newArrayBuffer(nullptr, 0));
+    publish("__tnExternal", engine.newArrayBufferExternal(external, sizeof(external)));
+    publish("__tnFloats", engine.createFloat32Array(floats, 3));
+    publish("__tnView", engine.createFloat32ArrayView(view, 2));
+    publish("__tnWords", engine.createUint32Array(words, 3));
+    publish("__tnBytes", engine.createUint8Array(bytes, 4));
+    expect(truth("__tnBuffer instanceof ArrayBuffer && new Uint8Array(__tnBuffer).join() === '10,20,30,40'"),
+        "newArrayBuffer has the wrong bytes");
+    expect(truth("__tnEmpty instanceof ArrayBuffer && __tnEmpty.byteLength === 0"), "an empty buffer has a length");
+    expect(truth("__tnFloats instanceof Float32Array && __tnFloats.join() === '1.5,2.5,3.5'"),
+        "createFloat32Array has the wrong values");
+    expect(truth("__tnWords instanceof Uint32Array && __tnWords.join() === '100,200,4000000000'"),
+        "createUint32Array has the wrong values");
+    expect(truth("__tnBytes instanceof Uint8Array && __tnBytes.join() === '10,20,30,40'"),
+        "createUint8Array has the wrong values");
+    expect(truth("new Uint8Array(__tnExternal)[1] = 99, __tnView[1] = 7.5, true"), "a shared buffer refused a write");
+    expect(external[1] == 99 && view[1] == 7.5f, "a write from JavaScript did not reach the shared memory");
+
+    size_t size = 0;
+    const auto* data = static_cast<const uint8_t*>(engine.getArrayBufferData(run("__tnBuffer"), &size));
+    expect(data && size == 4 && data[3] == 40, "getArrayBufferData is wrong for an ArrayBuffer");
+    data = static_cast<const uint8_t*>(engine.getArrayBufferData(run("__tnBytes.subarray(1, 3)"), &size));
+    expect(data && size == 2 && data[0] == 20, "getArrayBufferData ignores where a typed array starts");
+    size = 7;
+    expect(!engine.getArrayBufferData(number, &size) && size == 0, "a number has buffer data");
+
+    // Properties.
+    expect(engine.setPropertyIndex(array, 1, number) && engine.toNumber(engine.getPropertyIndex(array, 1)) == 1.5,
+        "an array element does not survive the round trip");
+    expect(engine.setProperty(object, "own", number) && engine.hasProperty(object, "own") &&
+        engine.toNumber(engine.getProperty(object, "own")) == 1.5, "a property does not survive the round trip");
+    expect(engine.deleteProperty(object, "own") && !engine.hasProperty(object, "own") &&
+        engine.isUndefined(engine.getProperty(object, "own")), "a deleted property is still there");
+    expect(engine.isObject(engine.getGlobalProperty("__tnWords")) &&
+        engine.isUndefined(engine.getGlobalProperty("__tnAbsent")), "getGlobalProperty is wrong");
+    const auto described = run(R"JS((() => {
+        const base = { inherited: 1 };
+        const child = Object.create(base, { fixed: { value: 2 }, computed: { get() { throw new Error("ran a getter"); } } });
+        return child;
+    })())JS");
+    JSPropertyInfo info;
+    expect(engine.getPropertyInfo(described, "fixed", info) && info.kind == JSPropertyKind::Data && info.own &&
+        !info.writable && !info.enumerable && !info.configurable && engine.toNumber(info.value) == 2,
+        "getPropertyInfo is wrong for a read-only property");
+    engine.releasePropertyInfo(info);
+    expect(engine.getPropertyInfo(described, "inherited", info) && info.kind == JSPropertyKind::Data && !info.own &&
+        info.writable && info.enumerable && info.configurable && engine.toNumber(info.value) == 1,
+        "getPropertyInfo is wrong for an inherited property");
+    engine.releasePropertyInfo(info);
+    expect(engine.getPropertyInfo(described, "computed", info) && info.kind == JSPropertyKind::Accessor && info.own,
+        "getPropertyInfo is wrong for a getter");
+    engine.releasePropertyInfo(info);
+    expect(engine.getPropertyInfo(described, "absent", info) && info.kind == JSPropertyKind::Missing,
+        "getPropertyInfo finds an absent property");
+    engine.releasePropertyInfo(info);
+    expect(engine.setPrototypeOf(object, described) && engine.toNumber(engine.getProperty(object, "inherited")) == 1,
+        "setPrototypeOf had no effect");
+
+    // Errors: each one reaches the host once, with its message.
+    const auto threw = [&](const char* message) {
+        const bool had = engine.hasException();
+        const std::string error = had ? engine.getException() : "";
+        return had && error.find(message) != std::string::npos && !engine.hasException();
+    };
+    expect(!engine.evalScript("throw new Error('refused')", "values-contract.js"), "a failed script reports success");
+    if (engine.hasException()) engine.getException();
+    run("throw new Error('from script')");
+    expect(threw("from script"), "an error of a script is lost");
+    engine.getProperty(described, "computed");
+    expect(threw("ran a getter"), "an error of a getter is lost");
+    engine.call(run("(function () { throw new Error('from call'); })"), engine.getGlobal(), {});
+    expect(threw("from call"), "an error of a called function is lost");
+    engine.throwException("from host");
+    expect(threw("from host"), "an error of the host is lost");
+    const JSValueHandle sum = engine.call(run("(function (a, b) { return this.base + a + b; })"),
+        run("({ base: 1 })"), {engine.newNumber(2), engine.newNumber(3)});
+    expect(engine.toNumber(sum) == 6, "a call lost its receiver or an argument");
+
+    truth("delete globalThis.__tnBuffer, delete globalThis.__tnEmpty, delete globalThis.__tnExternal, "
+          "delete globalThis.__tnFloats, delete globalThis.__tnView, delete globalThis.__tnWords, "
+          "delete globalThis.__tnBytes");
+    for (const auto& handle : all) engine.freeHandle(handle);
+    engine.clearFrameHandles();
+    engine.gc();
     return passed;
 }
 
@@ -422,6 +566,11 @@ int main() {
         if (!checkGlobalPropertyAssignmentSemantics(*engine)) {
             std::cerr << "js-engine-contract: " << engineCase.name
                       << " global property semantics failed" << std::endl;
+            return EXIT_FAILURE;
+        }
+        if (!checkValuesBuffersAndProperties(*engine)) {
+            std::cerr << "js-engine-contract: " << engineCase.name
+                      << " values, buffers or properties differ from the contract" << std::endl;
             return EXIT_FAILURE;
         }
         if (!checkPrivateDataDiesWithObject(*engine)) {
