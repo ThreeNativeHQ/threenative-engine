@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <unordered_map>
 #include <utility>
@@ -83,6 +84,8 @@ public:
         uint64_t sweeps = 0;
     };
     const Stats& stats() const { return stats_; }
+    /** Called before each new buffer goes up (Renderer::setBetweenUploads). */
+    std::function<void()> betweenUploads;
     /** GPU copies held; the renderer-updates test bounds it. */
     size_t entries() const { return entries_.size(); }
 
