@@ -5,6 +5,7 @@
 
 #include "engine/foundation/math/Matrix.h"
 #include "engine/foundation/math/ieee754.h"
+#include "engine/foundation/operation_trace.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -438,23 +439,27 @@ Path& Path::setFromPoints(const std::vector<Vector2>& points) {
 }
 
 Path& Path::moveTo(double x, double y) {
+    TN_TRACE_OPERATION();
     currentPoint.set(x, y);
     return *this;
 }
 
 Path& Path::lineTo(double x, double y) {
+    TN_TRACE_OPERATION();
     curves.push_back(std::make_shared<LineCurve>(currentPoint, Vector2(x, y)));
     currentPoint.set(x, y);
     return *this;
 }
 
 Path& Path::quadraticCurveTo(double aCPx, double aCPy, double aX, double aY) {
+    TN_TRACE_OPERATION();
     curves.push_back(std::make_shared<QuadraticBezierCurve>(currentPoint, Vector2(aCPx, aCPy), Vector2(aX, aY)));
     currentPoint.set(aX, aY);
     return *this;
 }
 
 Path& Path::bezierCurveTo(double aCP1x, double aCP1y, double aCP2x, double aCP2y, double aX, double aY) {
+    TN_TRACE_OPERATION();
     curves.push_back(std::make_shared<CubicBezierCurve>(currentPoint, Vector2(aCP1x, aCP1y), Vector2(aCP2x, aCP2y),
                                                         Vector2(aX, aY)));
     currentPoint.set(aX, aY);
@@ -470,21 +475,25 @@ Path& Path::splineThru(const std::vector<Vector2>& pts) {
 }
 
 Path& Path::arc(double aX, double aY, double aRadius, double aStartAngle, double aEndAngle, bool aClockwise) {
+    TN_TRACE_OPERATION();
     return absarc(aX + currentPoint.x, aY + currentPoint.y, aRadius, aStartAngle, aEndAngle, aClockwise);
 }
 
 Path& Path::absarc(double aX, double aY, double aRadius, double aStartAngle, double aEndAngle, bool aClockwise) {
+    TN_TRACE_OPERATION();
     return absellipse(aX, aY, aRadius, aRadius, aStartAngle, aEndAngle, aClockwise, 0);
 }
 
 Path& Path::ellipse(double aX, double aY, double xRadius, double yRadius, double aStartAngle, double aEndAngle,
                     bool aClockwise, double aRotation) {
+    TN_TRACE_OPERATION();
     return absellipse(aX + currentPoint.x, aY + currentPoint.y, xRadius, yRadius, aStartAngle, aEndAngle, aClockwise,
                       aRotation);
 }
 
 Path& Path::absellipse(double aX, double aY, double xRadius, double yRadius, double aStartAngle, double aEndAngle,
                        bool aClockwise, double aRotation) {
+    TN_TRACE_OPERATION();
     auto curve = std::make_shared<EllipseCurve>(aX, aY, xRadius, yRadius, aStartAngle, aEndAngle, aClockwise, aRotation);
     if (!curves.empty()) {
         const Vector2 firstPoint = curve->getPoint(0);

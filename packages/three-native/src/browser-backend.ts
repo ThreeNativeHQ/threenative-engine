@@ -990,11 +990,10 @@ export function defineBrowserClasses(
       graphNode || binding.methods.includes("dispose") || name === "AnimationClip";
     const hierarchyClass = readWord !== undefined && binding.getters.includes("__hierarchy");
     const own: IOwnField[] = [];
-    // Keep the public empty volume distinct from the raw ABI's GPU-only null allocation.
-    const constructorArgument =
-      name === "Data3DTexture"
-        ? (value: unknown) => (value === undefined ? undefined : toEngine(value))
-        : toEngine;
+    // Keep omitted numeric slots and the public empty volume distinct from explicit null.
+    const preserveUndefined = (value: unknown) =>
+      value === undefined ? undefined : toEngine(value);
+    const constructorArgument = name === "Data3DTexture" ? preserveUndefined : toEngine;
     const engineClass = class {
       constructor(...args: unknown[]) {
         if (!binding.constructor) throw new TypeError(`TN_BROWSER_NOT_CONSTRUCTIBLE: ${name}`);
@@ -1097,6 +1096,8 @@ export function defineBrowserClasses(
       const drives =
         /^Animation(Mixer|Action|ObjectGroup)$/u.test(name) && !keeps && !/^is[A-Z]/u.test(method);
       const itemLanes = attributeClass ? { setXY: 2, setXYZ: 3, setXYZW: 4 }[method] : undefined;
+      const pathArc =
+        (name === "Path" || name === "Shape") && /^(abs)?(arc|ellipse)$/u.test(method);
       const transforms = hierarchyClass && transformOnly.test(method);
       // A call that can reach no attribute's bytes leaves the arrays a game read pending. Reading `array` is
       // enough to make one pending, so a game that asks its terrain for a height and then moves an object or
@@ -1232,7 +1233,9 @@ export function defineBrowserClasses(
             const raw = runtime.invoke(
               refOf(this),
               flatHits ?? method,
-              toEngineArgs(intersections ? args.slice(0, 2) : args),
+              pathArc
+                ? args.map(preserveUndefined)
+                : toEngineArgs(intersections ? args.slice(0, 2) : args),
             );
             result =
               flatHits !== undefined && Array.isArray(raw) ? raw.map(hitRecord) : fromEngine(raw);

@@ -1368,23 +1368,35 @@ void registerPath(ClassBinding& b) {
         as<P>(self)->setFromPoints(points);
         return chain();
     };
-    b.methods["arc"] = [](void* self, const Args& a, Store&) {
-        as<P>(self)->arc(number(a.at(0)), number(a.at(1)), number(a.at(2)), number(a.at(3)), number(a.at(4)), boolean(a, 5, false));
+    const auto supplied = [](const Args& a, size_t i) {
+        return i < a.size() && a.at(i).kind != Value::Kind::Undefined;
+    };
+    const auto scalar = [supplied](const Args& a, size_t i, double fallback) {
+        return supplied(a, i) ? number(a.at(i)) : fallback;
+    };
+    // Relative centers are added to currentPoint before EllipseCurve supplies defaults.
+    constexpr double missing = std::numeric_limits<double>::quiet_NaN();
+    constexpr double turn = 6.283185307179586;
+    b.methods["arc"] = [scalar, supplied](void* self, const Args& a, Store&) {
+        as<P>(self)->arc(scalar(a, 0, missing), scalar(a, 1, missing), scalar(a, 2, 1),
+                         scalar(a, 3, 0), scalar(a, 4, turn), supplied(a, 5) && flag(a.at(5)));
         return chain();
     };
-    b.methods["absarc"] = [](void* self, const Args& a, Store&) {
-        as<P>(self)->absarc(number(a.at(0)), number(a.at(1)), number(a.at(2)), number(a.at(3)), number(a.at(4)),
-                            boolean(a, 5, false));
+    b.methods["absarc"] = [scalar, supplied](void* self, const Args& a, Store&) {
+        as<P>(self)->absarc(scalar(a, 0, 0), scalar(a, 1, 0), scalar(a, 2, 1),
+                            scalar(a, 3, 0), scalar(a, 4, turn), supplied(a, 5) && flag(a.at(5)));
         return chain();
     };
-    b.methods["ellipse"] = [](void* self, const Args& a, Store&) {
-        as<P>(self)->ellipse(number(a.at(0)), number(a.at(1)), number(a.at(2)), number(a.at(3)), number(a.at(4)),
-                             number(a.at(5)), boolean(a, 6, false), optional(a, 7, 0));
+    b.methods["ellipse"] = [scalar, supplied](void* self, const Args& a, Store&) {
+        as<P>(self)->ellipse(scalar(a, 0, missing), scalar(a, 1, missing), scalar(a, 2, 1),
+                             scalar(a, 3, 1), scalar(a, 4, 0), scalar(a, 5, turn),
+                             supplied(a, 6) && flag(a.at(6)), scalar(a, 7, 0));
         return chain();
     };
-    b.methods["absellipse"] = [](void* self, const Args& a, Store&) {
-        as<P>(self)->absellipse(number(a.at(0)), number(a.at(1)), number(a.at(2)), number(a.at(3)), number(a.at(4)),
-                                number(a.at(5)), boolean(a, 6, false), optional(a, 7, 0));
+    b.methods["absellipse"] = [scalar, supplied](void* self, const Args& a, Store&) {
+        as<P>(self)->absellipse(scalar(a, 0, 0), scalar(a, 1, 0), scalar(a, 2, 1),
+                                scalar(a, 3, 1), scalar(a, 4, 0), scalar(a, 5, turn),
+                                supplied(a, 6) && flag(a.at(6)), scalar(a, 7, 0));
         return chain();
     };
     b.methods["closePath"] = [](void* self, const Args&, Store&) {

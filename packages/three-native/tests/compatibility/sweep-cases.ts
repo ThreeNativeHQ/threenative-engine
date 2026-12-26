@@ -1021,6 +1021,53 @@ function vectorMutation(name: string, method: string) {
   );
 }
 
+function pathDrawingEffect(target: Obj, missingCenter: boolean, invoke: () => unknown) {
+  const path = target as unknown as import("three").Path;
+  path.moveTo(-3, 5);
+  path.lineTo(4, -2);
+  const held = path.currentPoint;
+  const first = path.curves[0];
+  path.getCurveLengths(); // A new segment must extend the cached cumulative lengths.
+  const result = invoke();
+  const values = [Number(result === path), held.x, held.y, Number(held === path.currentPoint)];
+  const curves = path.curves as Pick<import("three").EllipseCurve, "type" | "getPoint">[];
+  values.push(curves.length, Number(curves[0] === first));
+  const kinds = ["LineCurve", "QuadraticBezierCurve", "CubicBezierCurve", "EllipseCurve"];
+  for (const curve of curves) {
+    values.push(kinds.indexOf(curve.type));
+    if (curve.type === "EllipseCurve") {
+      const e = curve as import("three").EllipseCurve;
+      values.push(
+        e.aX,
+        e.aY,
+        e.xRadius,
+        e.yRadius,
+        e.aStartAngle,
+        e.aEndAngle,
+        Number(e.aClockwise === true),
+        Number(e.aClockwise === false),
+        e.aRotation,
+      );
+    }
+    for (const t of [0, 0.375, 1]) {
+      const point = curve.getPoint(t);
+      values.push(point.x, point.y);
+    }
+  }
+  const points = path.getPoints(4);
+  const lengths = path.getCurveLengths();
+  values.push(
+    points.length,
+    ...points.flatMap((point) => [point.x, point.y]),
+    lengths.length,
+    ...lengths,
+  );
+  // Compare the exact NaN positions as well as every finite value for missing relative centers.
+  return new ObservedEffect(
+    missingCenter ? values.flatMap((n) => (Number.isNaN(n) ? [1, 0] : [0, n])) : values,
+  );
+}
+
 function methodCase(
   className: string,
   method: string,
@@ -1065,6 +1112,18 @@ function methodCase(
           object3D || sample.isBufferGeometry || (sample.isMaterial && method === "dispose")
             ? target
             : undefined,
+        );
+      if (
+        (className === "Path" || className === "Shape") &&
+        /^(moveTo|lineTo|quadraticCurveTo|bezierCurveTo|arc|absarc|ellipse|absellipse)$/u.test(
+          method,
+        )
+      )
+        return pathDrawingEffect(
+          target,
+          (method === "arc" || method === "ellipse") &&
+            (args[0] === undefined || args[1] === undefined),
+          () => measure(() => (fn as Fn).apply(target, args), target, "type"),
         );
       if (sample.isBufferGeometry && method === "setIndirect") {
         // Seed both fields so a missed clear or an omitted offset kept from an earlier call fails.
@@ -1538,7 +1597,44 @@ function methodCases(
       untyped.push(`${className}.${method}`);
       continue;
     }
-    for (const parameters of overloads)
+    let signatures = overloads;
+    if ((className === "Path" || className === "Shape") && /^(abs)?(arc|ellipse)$/u.test(method)) {
+      // r188 Path.d.ts allows shorter calls than the catalog. Relative centers are added
+      // to currentPoint before EllipseCurve applies defaults, so missing coordinates are NaN.
+      const absolute = method.startsWith("abs");
+      signatures = overloads.map((parameters) =>
+        parameters.map((parameter) => ({ ...parameter, optional: true })),
+      );
+      // Starting exactly at (4,-2) must not insert a zero-length join.
+      const center = absolute ? [3, -2] : [-1, 0];
+      const radii = method.endsWith("arc") ? [1] : [1, 2];
+      const args = [...center, ...radii, 0, 2.2, true];
+      const joined = methodCase(
+        className,
+        method,
+        {
+          label: args.join(", "),
+          make: () => [...args],
+        },
+        sample,
+      );
+      cases.set(joined.id, joined);
+      const full = method.endsWith("arc") ? args : [...args, 0.25];
+      for (const index of full.keys()) {
+        const skipped = full.map((value, i) => (index === i ? undefined : value));
+        const test = methodCase(
+          className,
+          method,
+          {
+            label: skipped.map(String).join(", "),
+            make: () => [...skipped],
+          },
+          sample,
+        );
+        cases.set(test.id, test);
+      }
+    }
+    for (const parameters of signatures)
       for (const list of typedLists(`${className}.${method}`, parameters, ungenerated)) {
         if (
           method === "computeLineDistances" &&

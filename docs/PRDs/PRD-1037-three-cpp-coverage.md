@@ -199,6 +199,12 @@ Both targets passed 117 hierarchy copies and 138 scalar indirect cases. All 23 a
 
 Typecheck, 212 focused tests, 14 native tests, scene and geometry_shapes passed. The registry matched and fixtures retained 96 passes and 111 blocked. Paired passes rose by 345 to 8,938 of 19,321. No prior pass regressed. The check remains red with 781 Wasm and 889 native gaps. Ordered C++ traces match 4,382 cases across 55 sampled method IDs. Another 7,029 inventory IDs have no sample. Neither acceptance condition is complete.
 
+### Path and Shape drawing
+
+The new observations cover currentPoint identity, ordered segments, joins, winding, cached lengths and samples. Missing relative coordinates compare the positions of NaNs as well as finite values. On both targets 244 shortened calls threw before the C++ defaults. Review found another 56 explicit undefined arguments that threw. The browser now preserves those slots for the four arc and ellipse methods. All 636 drawing cases pass with ordered C++ traces.
+
+Typecheck, 213 focused tests, scene and geometry_shapes passed. Registry matched and native fixtures retained 96 passes and 111 blocked. Paired passes rose to 9,574 of 19,629 with no prior pass lost. There are 5,018 ordered C++ matches across 63 sampled method IDs and 7,021 inventory IDs without samples. Both acceptance checks stay open. The full check fails with 781 Wasm and 889 native gaps.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

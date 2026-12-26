@@ -11,7 +11,9 @@ import {
   LineCurve,
   MeshBasicMaterial,
   Object3D,
+  Path,
   Quaternion,
+  Shape,
   Texture,
   Vector3,
 } from "three";
@@ -1107,6 +1109,79 @@ it("detects wrapping or truncating writes to a clamped byte attribute", () => {
   for (const value of [-1, 3.5, 258, Number.POSITIVE_INFINITY])
     expect(outcomes[`Uint8ClampedBufferAttribute.setComponent(1, 0, ${value})`]).toBe("mismatch");
   expect(outcomes["Uint8ClampedBufferAttribute.setComponent(1, 0, NaN)"]).toBe("pass");
+});
+
+it("checks path joins, relative centers, omitted defaults, current point and winding", () => {
+  class Absolute extends Path {
+    override ellipse(...args: Parameters<Path["ellipse"]>) {
+      return this.absellipse(...args);
+    }
+  }
+  class Replaced extends Path {
+    override absellipse(...args: Parameters<Path["absellipse"]>) {
+      super.absellipse(...args);
+      Object.defineProperty(this, "currentPoint", { value: this.currentPoint.clone() });
+      return this;
+    }
+  }
+  class MissingJoin extends Path {
+    override absellipse(...args: Parameters<Path["absellipse"]>) {
+      super.absellipse(...args);
+      this.curves.splice(1, 1);
+      return this;
+    }
+  }
+  class WrongWinding extends Path {
+    override absarc(...args: Parameters<Path["absarc"]>) {
+      args[5] = false;
+      return super.absarc(...args);
+    }
+  }
+  class ExtraJoin extends Path {
+    override absarc(...args: Parameters<Path["absarc"]>) {
+      this.lineTo(this.currentPoint.x, this.currentPoint.y);
+      return super.absarc(...args);
+    }
+  }
+  class MissingDefault extends Path {
+    override absarc(...args: Parameters<Path["absarc"]>) {
+      args[2] ??= 0;
+      return super.absarc(...args);
+    }
+  }
+  const upstream = { Path, Shape };
+  const methods = ["arc", "absarc", "ellipse", "absellipse"].map((name) => {
+    const count = name.endsWith("arc") ? 5 : 6;
+    const parameters = Array.from({ length: count + 1 }, (_, i) => ({
+      name: `arg${i}`,
+      type: i === count ? "boolean" : "number",
+      optional: i === count,
+    }));
+    return { name, overloads: [{ parameters }] };
+  });
+  const { cases } = buildCases(
+    upstream,
+    new Map([["Path", { name: "Path", kind: "class", constructor: [], methods }]]),
+  );
+  for (const [suffix, Candidate] of [
+    ["ellipse(1, 1)", Absolute],
+    ["ellipse()", Absolute],
+    ["absellipse()", Replaced],
+    ["absellipse()", MissingJoin],
+    ["absarc(3, -2, 1, 0, 2.2, true)", WrongWinding],
+    ["absarc(3, -2, 1, 0, 2.2, true)", ExtraJoin],
+    ["absarc()", MissingDefault],
+    ["absarc(3, -2, undefined, 0, 2.2, true)", MissingDefault],
+  ] as const) {
+    const group = cases.filter(
+      (one) => one.id === `Path.${suffix}` || one.id === `Shape.${suffix}`,
+    );
+    expect(group).toHaveLength(2);
+    const correct = runCases(group, upstream, () => upstream);
+    expect(Object.values(correct.outcomes)).toEqual(["pass", "pass"]);
+    const wrong = runCases(group, upstream, () => ({ ...upstream, Path: Candidate }));
+    expect(wrong.outcomes[`Path.${suffix}`]).toBe("mismatch");
+  }
 });
 
 it("rejects stale arc lengths and empty paths that return a numeric length", () => {
