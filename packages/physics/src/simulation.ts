@@ -1208,6 +1208,9 @@ export function createWebPhysicsSimulation(
       // The controller skips sensors. A cast cannot leave an overlap as the controller does, so an
       // overlapped one stays clear, as before this cast; one in the tree after the step is solid.
       if (other === entry || other.collider.isSensor()) continue;
+      const { x, y, z } = other.body.translation();
+      const reach = length + offset + (entry.boundingRadius ?? 0) + (other.boundingRadius ?? 0);
+      if (Math.hypot(x - current.x, y - current.y, z - current.z) > reach) continue;
       if (
         (gapChange(entry, other.collider, current, movement, offset + GROUND_REACH)?.gap ?? 0) < 0
       )
@@ -1215,9 +1218,6 @@ export function createWebPhysicsSimulation(
       const theirs = other.collider.collisionGroups();
       if (((groups >>> 16) & theirs & 0xffff) === 0 || ((theirs >>> 16) & groups & 0xffff) === 0)
         continue;
-      const { x, y, z } = other.body.translation();
-      const reach = length + offset + (entry.boundingRadius ?? 0) + (other.boundingRadius ?? 0);
-      if (Math.hypot(x - current.x, y - current.y, z - current.z) > reach) continue;
       const hit = entry.collider.castCollider(
         movement,
         other.collider,
