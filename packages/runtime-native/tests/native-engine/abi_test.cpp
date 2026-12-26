@@ -314,6 +314,20 @@ void generic() {
         same_space.count = restated.size();
         CHECK(tn_set(texture, "colorSpace", &same_space, &d.value) == TN_OK);
         CHECK(version() == before);
+        auto& sky = *static_cast<tn::engine::Texture*>(tn::abi::objectOf(texture)->ptr.get());
+        const auto original = sky.environmentVersion();
+        for (bool dirty : {true, false, true}) {
+            const auto update = boolean(dirty);
+            CHECK(tn_set(texture, "needsPMREMUpdate", &update, &d.value) == TN_OK);
+        }
+        CHECK(sky.pmremVersion() == 2 && sky.environmentVersion() == original + 2);
+        CHECK(sky.version() == original && version() == before && sky.imageSource->version == 0);
+        CHECK(sky.clone()->pmremVersion() == 0);
+        CHECK(sky.pmremVersion() == 2);
+        sky.setPmremVersion(2);
+        CHECK(sky.environmentVersion() == original + 2);
+        sky.setPmremVersion(1);
+        CHECK(sky.environmentVersion() == original + 3);
         const tn_value_t reflection = num(303);  // EquirectangularReflectionMapping: a real change
         CHECK(tn_set(texture, "mapping", &reflection, &d.value) == TN_OK);
         CHECK(version() == before + 1);

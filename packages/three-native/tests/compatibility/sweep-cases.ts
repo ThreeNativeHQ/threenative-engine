@@ -3307,6 +3307,46 @@ function fieldCases(
   sample: Obj,
 ): ICase[] {
   const cases: ICase[] = [];
+  // Write-only prototype setters are absent from the enumerable field list.
+  if (
+    sample.isTexture ||
+    sample.isBufferAttribute ||
+    sample.isMaterial ||
+    sample.isSource ||
+    sample.isTextureSource
+  ) {
+    for (const field of ["needsUpdate", "needsPMREMUpdate"]) {
+      if (!(field in sample)) continue;
+      for (const flag of [false, true])
+        cases.push({
+          id: `${className}.${field} = ${flag}`,
+          owner: className,
+          run(ns, measure) {
+            const target = receiver(ns, className);
+            const source = sample.isTexture ? (target.source as Obj) : undefined;
+            target[field] = true;
+            const before = Number(target.version);
+            const shared = Number(source?.version);
+            const pmrem = Number(target.pmremVersion);
+            measure(
+              () => {
+                target[field] = flag;
+              },
+              target,
+              "version",
+            );
+            return new ObservedEffect([
+              Number(target[field] === undefined),
+              Number(target.version) - before,
+              ...(source
+                ? [Number(source === target.source), Number(source.version) - shared]
+                : []),
+              ...(sample.isTexture ? [pmrem, Number(target.pmremVersion)] : []),
+            ]);
+          },
+        });
+    }
+  }
   for (const [field, value] of Object.entries(sample)) {
     if (field.startsWith("_") || field === "uuid" || field === "id") continue;
     cases.push({

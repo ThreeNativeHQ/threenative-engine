@@ -243,6 +243,13 @@ public:
 
     /** three.js `texture.needsUpdate`: a GPU record rebuilds when its counter moves. */
     void needsUpdate() { ++version_; ++revision_; ++imageSource->version; }
+    void needsPMREMUpdate(bool dirty);
+    void setPmremVersion(uint32_t value) {
+        if (value != pmremVersion_) ++pmremRevision_;
+        pmremVersion_ = value;
+    }
+    [[nodiscard]] uint32_t pmremVersion() const { return pmremVersion_; }
+    [[nodiscard]] uint32_t environmentVersion() const { return version() + pmremRevision_; }
 
     /**
      * Makes this a compressed texture of `levels` empty levels (finest first) in `format`, sized from
@@ -393,7 +400,7 @@ private:
         mutable uint32_t generation = 0;
     } pending_;
     void retireView(bool resized);
-    uint32_t version_ = 0, revision_ = 0;
+    uint32_t version_ = 0, revision_ = 0, pmremVersion_ = 0, pmremRevision_ = 0;
 };
 
 /**

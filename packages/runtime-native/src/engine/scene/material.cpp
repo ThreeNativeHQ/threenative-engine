@@ -132,9 +132,15 @@ std::shared_ptr<Texture> Texture::clone() const {
         copy = std::make_shared<DataTexture>(*data);
     else
         copy = std::make_shared<Texture>(*this);
+    copy->pmremVersion_ = copy->pmremRevision_ = 0;
     copy->setVersion(0);  // Start a new upload history over the shared source.
     copy->needsUpdate();
     return copy;
+}
+
+void Texture::needsPMREMUpdate(bool dirty) {
+    TN_TRACE_OPERATION();
+    if (dirty) setPmremVersion(pmremVersion_ + 1);
 }
 
 void Texture::initDepth(uint32_t w, uint32_t h, double publicType, bool omitWidth, bool omitHeight) {

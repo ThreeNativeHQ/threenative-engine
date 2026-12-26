@@ -303,6 +303,12 @@ New observations exposed 45 failing copy and clone cases per backend. Material e
 
 All 45 comparisons passed on both targets without losing a prior pass. Paired passes reached 11,610/20,332. Reading version instead of cached id for receiver tracing yielded 5,859 ordered matches across 100 method IDs. The other 6,984 inventory IDs remain unsampled by this method check. Raw core reached 1,305/2,727. Type checking, 238 focused tests, three ABI and nine V8 groups, Wasm smoke and property tracks passed. All 60 property samples matched, plus the nine zero-crossing probes. Native fixtures retained 96 passes and 111 blocked. Each backend still has 715 gaps, 2,370 unsupported and 4,992 class-blocked cases. Both acceptance checks stay open.
 
+### Texture environment updates and setter probes
+
+Added true and false writes for prototype update flags. The first comparison exposed 14 environment update failures per target. The catalog test caught the missing write-only declaration and the extended run exposed seven direct counter writes on available classes. The engine now keeps the public PMREM counter separate from uploads and tracks invalidations even when a game sets the counter backwards. A pending or ready 2D environment checks this revision before reuse.
+
+All 76 runnable flag cases passed. The expanded sweep gained 90 paired passes without losing a previous pass, reaching 11,700/20,500. It also identified 85 additional class-blocked cases. There are 708 gaps, 2,370 unsupported and 5,077 class-blocked cases per backend. Ordered method matches stayed at 5,859 across 100 method IDs. Raw core reached 1,307/2,727. Type checking, 239 focused tests, four ABI groups, eight V8 groups and Wasm smoke passed. Native fixtures retained 96 passes and 111 blocked. Both renderer objects and the native lifetime regression compiled. The GPU re-bake test has not run. Neither acceptance condition is complete.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

@@ -261,6 +261,14 @@ void databaseEnvironmentWarmUp() {
     RenderDatabase frame;
     CHECK(frame.render(renderer, scene, camera, {0, 0, 0, 0}) != 0);  // the first frame is not skipped
     CHECK(renderer.lastFrame().draws > 0);
+    sky->needsPMREMUpdate(false);
+    CHECK(frame.render(renderer, scene, camera, {0, 0, 0, 0}) != 0);
+    sky->needsPMREMUpdate(true);
+    CHECK(frame.render(renderer, scene, camera, {0, 0, 0, 0}) == 0);
+    CHECK(renderer.environmentPending());
+    CHECK(waitFor(renderer, [&] { return warmUp.prepareEnvironments(renderer, scene, camera); }));
+    CHECK(frame.render(renderer, scene, camera, {0, 0, 0, 0}) != 0);
+    CHECK(renderer.lastFrame().draws > 0);
 }
 
 void environmentBakeRoundTrips() {

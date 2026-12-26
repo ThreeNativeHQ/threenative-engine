@@ -40,7 +40,10 @@ function registryMembers(binding: IRegistryClass): string[] {
   return [
     ...binding.methods.filter(published),
     ...binding.getters.filter((name) => !name.includes(".") && published(name)),
-    ...binding.setters.filter((name) => name === "needsUpdate" && !binding.getters.includes(name)),
+    ...binding.setters.filter(
+      (name) =>
+        (name === "needsUpdate" || name === "needsPMREMUpdate") && !binding.getters.includes(name),
+    ),
     ...binding.members.filter((name) => !name.includes(".") && published(name)),
     ...binding.callbacks,
   ];

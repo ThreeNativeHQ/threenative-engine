@@ -1281,6 +1281,7 @@ void Renderer::beginEnvironment(const Texture& equirect) {
     // refused skies three draws and stopped the whole renderer; materialTexture validates what it uploads.
     abandonEnvironment();  // one active preparation globally: envUniforms_ is shared
     EnvironmentGpu& env = environments_[equirect.ident.value()];
+    if (env.view) dropMapGroups();
     for (WGPUTextureView view : env.targetViews)
         if (view) wgpuTextureViewRelease(view);
     for (WGPUTextureView view : env.sourceViews)
@@ -1293,7 +1294,7 @@ void Renderer::beginEnvironment(const Texture& equirect) {
     if (env.blitSampler) wgpuSamplerRelease(env.blitSampler);
     env = EnvironmentGpu{};
     env.source = &equirect;
-    env.version = equirect.version();
+    env.version = equirect.environmentVersion();
     env.ready = false;  // a re-bake never reads as ready until its last packet completes
     const MaterialTexture* source = materialTexture(equirect);
     if (source->view == nullptr) throw std::runtime_error("TN_NATIVE_ENVIRONMENT_UPLOAD_FAILED");
@@ -1469,7 +1470,7 @@ bool Renderer::pumpEnvironment() {
     const Texture* source = prep.source;
     // A version change or a disposal must never publish a stale or partial target: abandon and let
     // the next frame re-prepare from the live source.
-    if (source == nullptr || source->version() != prep.version) {
+    if (source == nullptr || source->environmentVersion() != prep.version) {
         abandonEnvironment();
         return false;
     }
@@ -1573,7 +1574,7 @@ bool Renderer::advanceEnvironments(std::span<const DrawItem> items) {
             for (const Texture* texture : {item.envMap, item.pmremMap}) {
                 if (texture == nullptr) continue;
                 const auto found = environments_.find(texture->ident.value());
-                if (found == environments_.end() || !found->second.ready || found->second.version != texture->version())
+                if (found == environments_.end() || !found->second.ready || found->second.version != texture->environmentVersion())
                     return false;  // this pass samples an environment that is not baked yet
             }
         return true;
@@ -1582,7 +1583,7 @@ bool Renderer::advanceEnvironments(std::span<const DrawItem> items) {
         for (const Texture* texture : {item.envMap, item.pmremMap}) {
             if (texture == nullptr) continue;
             EnvironmentGpu& env = environments_[texture->ident.value()];
-            if (env.ready && env.version == texture->version()) continue;
+            if (env.ready && env.version == texture->environmentVersion()) continue;
             beginEnvironment(*texture);
             return pumpEnvironment();
         }
@@ -1593,7 +1594,7 @@ bool Renderer::advanceEnvironments(std::span<const DrawItem> items) {
 Renderer::EnvironmentGpu& Renderer::environment(const Texture& equirect) {
     // Ready-only accessor: prepareEnvironments must have baked and published this environment.
     if (const auto found = environments_.find(equirect.ident.value());
-        found != environments_.end() && found->second.ready && found->second.version == equirect.version())
+        found != environments_.end() && found->second.ready && found->second.version == equirect.environmentVersion())
         return found->second;
     throw std::runtime_error("TN_NATIVE_ENVIRONMENT_NOT_READY");
 }

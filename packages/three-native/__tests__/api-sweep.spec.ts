@@ -346,6 +346,41 @@ it("detects a world update delegated to a different object", () => {
   expect(runCases(world, upstream, () => ({ Object3D: Wrong })).outcomes[id]).toBe("mismatch");
 });
 
+it("distinguishes PMREM regeneration from uploading a texture or ignoring the setter", () => {
+  const upstream = { Texture };
+  class Upload extends Texture {
+    override set needsPMREMUpdate(value: boolean) {
+      this.needsUpdate = value;
+    }
+  }
+  class Ignored extends Texture {
+    override set needsPMREMUpdate(_value: boolean) {}
+  }
+  class Always extends Texture {
+    override set needsPMREMUpdate(_value: boolean) {
+      Reflect.set(this, "pmremVersion", Number(Reflect.get(this, "pmremVersion")) + 1);
+    }
+  }
+  const cases = buildCases(upstream, new Map()).cases.filter((one) =>
+    one.id.includes(".needsPMREMUpdate = "),
+  );
+  expect(cases).toHaveLength(2);
+  expect(Object.values(runCases(cases, upstream, () => upstream).outcomes)).toEqual([
+    "pass",
+    "pass",
+  ]);
+  for (const [candidate, flag] of [
+    [Upload, true],
+    [Ignored, true],
+    [Always, false],
+  ] as const)
+    expect(
+      runCases(cases, upstream, () => ({ Texture: candidate })).outcomes[
+        `Texture.needsPMREMUpdate = ${flag}`
+      ],
+    ).toBe("mismatch");
+});
+
 it("checks depth construction before GPU use, including omitted extents and exact types", () => {
   const upstream = { DepthTexture };
   const parameters = ["width", "height", "type"].map((name) => ({

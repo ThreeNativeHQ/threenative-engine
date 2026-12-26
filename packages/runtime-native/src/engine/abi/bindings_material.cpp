@@ -956,6 +956,16 @@ void registerTextureFields(ClassBinding& b, std::string cls) {
     b.setters["needsUpdate"] = [](void* self, const Value& v) {
         if (flag(v)) as<Texture>(self)->needsUpdate();
     };
+    b.getters["pmremVersion"] = [](void* self) { return Value::of(double(as<Texture>(self)->pmremVersion())); };
+    b.setters["needsPMREMUpdate"] = [](void* self, const Value& v) {
+        as<Texture>(self)->needsPMREMUpdate(v.kind == Value::Kind::Bool && v.flag);
+    };
+    b.setters["pmremVersion"] = [](void* self, const Value& v) {
+        const double next = number(v);
+        if (!(next >= 0 && next <= 4294967295.0) || next != std::floor(next))
+            throw Unsupported{"pmremVersion must be an integer from 0 to 4294967295"};
+        as<Texture>(self)->setPmremVersion(static_cast<uint32_t>(next));
+    };
     b.getters["generateMipmaps"] = [](void* self) { return Value::of(as<Texture>(self)->generateMipmaps); };
     b.setters["generateMipmaps"] = [](void* self, const Value& v) { as<Texture>(self)->generateMipmaps = flag(v); };
     b.getters["anisotropy"] = [](void* self) { return Value::of(as<Texture>(self)->anisotropy); };

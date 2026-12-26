@@ -3003,6 +3003,7 @@ export declare const TangentSpaceNormalMap: 0;
 export declare class Texture extends EventDispatcher {
 constructor(image?: unknown, mapping?: number, wrapS?: Wrapping, wrapT?: Wrapping, magFilter?: MagnificationTextureFilter, minFilter?: MinificationTextureFilter, format?: number, type?: number, anisotropy?: number, colorSpace?: string);
 set needsUpdate(value: boolean);
+set needsPMREMUpdate(value: boolean);
 colorSpace: string;
 magFilter: MagnificationTextureFilter;
 minFilter: MinificationTextureFilter;
@@ -3023,6 +3024,7 @@ type: number;
 readonly center: Vector2;
 readonly matrix: Matrix3;
 readonly updateRanges: Array<{ start: number; count: number }>;
+pmremVersion: number;
   /** callback listener: EventListener */
   addEventListener(type: string, listener: EventListener): void;
 

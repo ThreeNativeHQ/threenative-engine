@@ -23611,6 +23611,17 @@
           }
         },
         {
+          "name": "needsPMREMUpdate",
+          "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "accessor": true,
+          "writeOnly": true,
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
           "name": "colorSpace",
           "type": "string",
           "mutable": true,
@@ -23785,6 +23796,15 @@
           "name": "updateRanges",
           "type": "Array<{ start: number; count: number }>",
           "mutable": false,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "pmremVersion",
+          "type": "number",
+          "mutable": true,
           "lifetime": "owned",
           "status": {
             "kind": "supported"
