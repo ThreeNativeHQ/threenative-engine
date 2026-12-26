@@ -119,7 +119,8 @@ describe("the browser-JS back end", () => {
         .filter((key) => key !== "constructor");
       // PRD-540: scene-graph classes also carry the JavaScript-side members (browser-surface.spec.ts).
       // LightShadow has dispose() but carries no userData in pinned three.
-      if (name === "LightShadow") expect("userData" in new LightShadow()).toBe(false);
+      if (name === "LightShadow")
+        expect("userData" in Reflect.construct(LightShadow, [])).toBe(false);
       const language: readonly string[] = binding.members.includes("parent")
         ? LANGUAGE_MEMBERS
         : (name !== "LightShadow" && binding.methods.includes("dispose")) ||

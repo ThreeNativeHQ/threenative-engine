@@ -118,6 +118,11 @@ import {
   validateSweep,
 } from "../tests/compatibility/sweep.js";
 
+// The fault classes below break a contract on purpose. The root check reads @types/three and this
+// package reads its generated types, so the base is untyped here.
+// biome-ignore lint/suspicious/noExplicitAny: a deliberately broken subclass has no valid type.
+const loose = (base: unknown) => base as new (...args: any[]) => any;
+
 const labels = (parameters: Parameters<typeof argumentLists>[0]) =>
   argumentLists(parameters)?.map((list) => list.label) ?? null;
 
@@ -1438,7 +1443,7 @@ it("checks depth construction before GPU use, including omitted extents and exac
       super(width || 1, height || 1);
     }
   }
-  class Truncated extends DepthTexture {
+  class Truncated extends loose(DepthTexture) {
     constructor(width: number, height: number, type: number) {
       super(width, height, Math.trunc(type));
     }
@@ -2745,7 +2750,7 @@ it("checks mesh type lookup and stable, independent default geometry and materia
       "mismatch",
     );
   };
-  class WrongType extends InstancedMesh {
+  class WrongType extends loose(InstancedMesh) {
     constructor() {
       super();
       Object.assign(this, { type: "InstancedMesh" });
@@ -2758,7 +2763,7 @@ it("checks mesh type lookup and stable, independent default geometry and materia
   }
   const geometry = new BufferGeometry();
   const material = new MeshBasicMaterial();
-  class Shared extends BatchedMesh {
+  class Shared extends loose(BatchedMesh) {
     constructor() {
       super();
       this.material = material;
@@ -3202,8 +3207,8 @@ it("observes retained morph and group edits on construction, vertex reads and ra
       if (morphs) this.geometry.morphAttributes.position = morphs.slice();
     }
   }
-  class WrongFace extends Raycaster {
-    override intersectObject(
+  class WrongFace extends loose(Raycaster) {
+    intersectObject(
       object: Object3D,
       recursive?: boolean,
       target?: import("three").Intersection[],
@@ -3283,8 +3288,8 @@ it("rejects missing, reordered, rewrapped or geometrically wrong ray hits and ig
     for (const hit of hits) hit.point.z += 1;
   });
   check("Raycaster.intersectObject(Object3D, false)", () => undefined, true);
-  class Replaced extends Raycaster {
-    override intersectObject(
+  class Replaced extends loose(Raycaster) {
+    intersectObject(
       object: Object3D,
       recursive?: boolean,
       target?: import("three").Intersection[],
@@ -3292,8 +3297,8 @@ it("rejects missing, reordered, rewrapped or geometrically wrong ray hits and ig
       return super.intersectObject(object, recursive, target).slice();
     }
   }
-  class Rewrapped extends Raycaster {
-    override intersectObject(
+  class Rewrapped extends loose(Raycaster) {
+    intersectObject(
       object: Object3D,
       recursive?: boolean,
       target?: import("three").Intersection[],
@@ -3302,8 +3307,8 @@ it("rejects missing, reordered, rewrapped or geometrically wrong ray hits and ig
       return super.intersectObject(object, recursive, target);
     }
   }
-  class FirstOnly extends Raycaster {
-    override intersectObjects(
+  class FirstOnly extends loose(Raycaster) {
+    intersectObjects(
       objects: Object3D[],
       recursive?: boolean,
       target?: import("three").Intersection[],
@@ -3311,8 +3316,8 @@ it("rejects missing, reordered, rewrapped or geometrically wrong ray hits and ig
       return super.intersectObjects(objects.slice(0, 1), recursive, target);
     }
   }
-  class Unsorted extends Raycaster {
-    override intersectObjects(
+  class Unsorted extends loose(Raycaster) {
+    intersectObjects(
       objects: Object3D[],
       recursive?: boolean,
       target: import("three").Intersection[] = [],
@@ -3620,10 +3625,10 @@ it("requires Sprite.raycast to update a retained model-view matrix on hits and m
   for (const kind of ["hit", "miss"]) {
     const id = `Sprite.raycast(Raycaster, hits) [modelView ${kind}]`;
     const probe = cases.filter((test) => test.id === id);
-    class Stale extends Sprite {
+    class Stale extends loose(Sprite) {
       raycast(ray: Raycaster, hits: import("three").Intersection[]) {
         const prior = this.modelViewMatrix.clone();
-        (Sprite.prototype as Stale).raycast.call(this, ray, hits);
+        super.raycast(ray, hits);
         this.modelViewMatrix.copy(prior);
       }
     }
@@ -5193,11 +5198,11 @@ it("rejects stale arc lengths and empty paths that return a numeric length", () 
       this.getLengths();
     }
   }
-  class Empty extends CurvePath {
-    override getLength() {
+  class Empty extends loose(CurvePath) {
+    getLength() {
       return 0;
     }
-    override updateArcLengths() {}
+    updateArcLengths() {}
   }
   const upstream = { LineCurve, CurvePath };
   const { cases } = buildCases(upstream, new Map());
@@ -5327,8 +5332,8 @@ it("observes live indirect draw offsets and the independent copy and clone defau
       return this;
     }
   }
-  class CopyOffsets extends BufferGeometry {
-    override setIndirect(input: BufferAttribute | null, offset?: number | number[]) {
+  class CopyOffsets extends loose(BufferGeometry) {
+    setIndirect(input: BufferAttribute | null, offset?: number | number[]) {
       return super.setIndirect(input, Array.isArray(offset) ? offset.slice() : offset);
     }
   }
@@ -5337,8 +5342,8 @@ it("observes live indirect draw offsets and the independent copy and clone defau
       return null;
     }
   }
-  class MissedReset extends BufferGeometry {
-    override setIndirect(input: BufferAttribute | null, offset?: number | number[]) {
+  class MissedReset extends loose(BufferGeometry) {
+    setIndirect(input: BufferAttribute | null, offset?: number | number[]) {
       return input === null ? this : super.setIndirect(input, offset);
     }
   }
@@ -5363,18 +5368,18 @@ it("checks indirect record and offset identity, replacement, reset and return va
       return this;
     }
   }
-  class Copy extends BufferGeometry {
-    override setIndirect(input: BufferAttribute | null, offset?: number | number[]) {
+  class Copy extends loose(BufferGeometry) {
+    setIndirect(input: BufferAttribute | null, offset?: number | number[]) {
       return super.setIndirect(input?.clone() ?? null, offset);
     }
   }
-  class Stale extends BufferGeometry {
-    override setIndirect(input: BufferAttribute | null, offset = this.indirectOffset) {
+  class Stale extends loose(BufferGeometry) {
+    setIndirect(input: BufferAttribute | null, offset = this.indirectOffset) {
       return super.setIndirect(input, offset);
     }
   }
-  class Offsets extends BufferGeometry {
-    override setIndirect(input: BufferAttribute | null, offset?: number | number[]) {
+  class Offsets extends loose(BufferGeometry) {
+    setIndirect(input: BufferAttribute | null, offset?: number | number[]) {
       return super.setIndirect(input, Array.isArray(offset) ? offset.slice() : offset);
     }
   }
@@ -5383,14 +5388,14 @@ it("checks indirect record and offset identity, replacement, reset and return va
       return null;
     }
   }
-  class WrongReturn extends BufferGeometry {
-    override setIndirect(input: BufferAttribute | null, offset?: number | number[]) {
+  class WrongReturn extends loose(BufferGeometry) {
+    setIndirect(input: BufferAttribute | null, offset?: number | number[]) {
       super.setIndirect(input, offset);
       return this.clone();
     }
   }
-  class Corrupt extends BufferGeometry {
-    override setIndirect(input: BufferAttribute | null, offset?: number | number[]) {
+  class Corrupt extends loose(BufferGeometry) {
+    setIndirect(input: BufferAttribute | null, offset?: number | number[]) {
       if (input) input.array[0] = 0;
       return super.setIndirect(input, offset);
     }
@@ -6461,8 +6466,8 @@ it("detects altered event identity, listener membership and empty-list cleanup",
   const outcome = (ctor: unknown) =>
     runCases(cases, upstream, () => ({ Object3D: ctor })).outcomes[id];
   expect(outcome(Object3D)).toBe("pass");
-  class Cloned extends Object3D {
-    override dispatchEvent(event: { type: "added" }) {
+  class Cloned extends loose(Object3D) {
+    dispatchEvent(event: { type: "added" }) {
       super.dispatchEvent({ ...event });
     }
   }
@@ -6471,8 +6476,8 @@ it("detects altered event identity, listener membership and empty-list cleanup",
       return false;
     }
   }
-  class Stale extends Object3D {
-    override dispatchEvent(event: { type: "added"; target?: unknown }) {
+  class Stale extends loose(Object3D) {
+    dispatchEvent(event: { type: "added"; target?: unknown }) {
       super.dispatchEvent(event);
       event.target = this;
     }
