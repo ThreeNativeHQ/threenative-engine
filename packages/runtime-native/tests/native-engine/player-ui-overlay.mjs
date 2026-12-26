@@ -117,5 +117,6 @@ assert.match(logged, /UI_RECEIVED [^\n]*"name":"hud-click"/u, `the press never r
 assert(share(after, BLOCK, [0, 0, 255]) > 0.95, `the page's reaction to the press is not in the presented frame (blue share ${share(after, BLOCK, [0, 0, 255])})`);
 assert(share(after, REMOVED, [0, 0, 0]) > 0.95, "an element that the page removed is still in the presented frame");
 // The page is still but for the press, so the press made its second picture (the runner's log may start after the first).
-assert.match(logged, /TN_UI_PICTURE:\{"uiPicture":2\}/u, `a measured run does not name the picture that the press made: ${why}`);
+// WPE WebKit may show the loading page in two pictures: then it is the third.
+assert.match(logged, /TN_UI_PICTURE:\{"uiPicture":[23]\}/u, `a measured run does not name the picture that the press made: ${why}`);
 console.log("PASS the web HUD is drawn over the V8 player's frame and takes a press");

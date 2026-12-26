@@ -76,7 +76,7 @@ PLAYER_PID=$!
 for i in $(seq 1 150); do grep -q "SEEN page ready" "$LOG" 2>/dev/null && break; sleep 0.2; done
 xdotool mousemove 1500 900
 sleep 4
-WEB=$(pstree -p $PLAYER_PID | grep -o 'WebKitWebProces([0-9]*)' | grep -o '[0-9]*' | head -1)
+WEB=$(pstree -p $PLAYER_PID | grep -oE '(WebKitWebProces|WPEWebProcess)\\([0-9]*\\)' | grep -o '[0-9]*' | head -1)
 ticks() { awk '{ print $14 + $15 }' /proc/$WEB/stat; }
 A=$(ticks); sleep 4; B=$(ticks)
 echo "STILL_TICKS $((B - A))" >> "$LOG"
@@ -120,7 +120,8 @@ const median = times[times.length >> 1];
 const pictures = (reports.at(-1)?.counter ?? 0) - (reports[0]?.counter ?? 0);
 const seen = `a still page used ${cpu}% of a core, a hover took ${median} ms (${times.join(" ")}), ${pictures} new pictures`;
 assert(reports.length > 5, `the overlay reported nothing: ${whole.slice(-1500)}`);
-assert(reports.every((report) => report.capture === "compositor"), `the overlay gave up on the page's own frames: ${seen}`);
+// WPE WebKit says how it hands a picture over: `shared` on the graphics card, else through `memory`.
+assert(reports.every((report) => ["compositor", "shared", "memory"].includes(report.capture)), `the overlay gave up on the page's own frames: ${seen}`);
 assert(cpu < 10, seen);
 assert(median < 100, seen);
 assert(pictures >= 10, `the hovers did not reach the picture: ${seen}`);

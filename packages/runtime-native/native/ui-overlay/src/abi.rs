@@ -181,6 +181,30 @@ pub extern "C" fn tn_ui_overlay_frame(out: *mut TnUiFrame) -> c_int {
     })
 }
 
+/// The newest picture that stays on the graphics card, written into `out`: 1 once for each, else 0.
+///
+/// The reader copies it, and then calls `tn_ui_overlay_shared_done` with the same `buffer`.
+#[no_mangle]
+pub extern "C" fn tn_ui_overlay_shared_frame(out: *mut crate::wpe::SharedFrame) -> c_int {
+    if out.is_null() {
+        return -5;
+    }
+    OVERLAY.with(|slot| match slot.borrow().as_ref().and_then(|overlay| overlay.shared.pictures.take()) {
+        Some(frame) => {
+            unsafe { *out = frame };
+            1
+        }
+        None => 0,
+    })
+}
+
+/// The reader's copy of `buffer` is submitted, and `fence` (taken over here, -1 for none) signals its end.
+/// Any thread may call it, also after the overlay is gone.
+#[no_mangle]
+pub extern "C" fn tn_ui_overlay_shared_done(buffer: u64, fence: c_int) {
+    crate::wpe::done(buffer, fence);
+}
+
 /// How many frames the web view has published. Monotonic; 0 before the first paint.
 #[no_mangle]
 pub extern "C" fn tn_ui_overlay_frames_published() -> u64 {
