@@ -325,8 +325,9 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
     ...(brand.length > 0 && { banner: { js: brand.join("\n") } }),
     loader: { ".css": "empty" },
     plugins: [packageImports, { name: "native-engine", setup(builder) {
+      // By target, not by importer: the game's own `@threenative/core` imports come from the virtual module above.
       builder.onResolve({ filter: /(?:^|\/)assets\.js$/ }, (args) => {
-        if (insideDirectory(args.importer, resolve(core, "src")))
+        if (resolve(args.resolveDir, args.path) === resolve(core, "src/assets.js"))
           return { path: resolve(player, "core-assets.mjs") };
       });
       // The browser WebGPU upload lane; the engine uploads compressed textures itself.
