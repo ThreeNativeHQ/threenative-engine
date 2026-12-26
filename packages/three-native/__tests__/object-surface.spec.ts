@@ -71,6 +71,41 @@ it("skips child enumeration before graph metadata is used or when copying shallo
   expect(target).toHaveProperty("userData.nested.value", 42);
 });
 
+it("stages shadow camera metadata once before changing the native destination", () => {
+  const meta = createGraphMetadata();
+  class Camera {
+    declare userData: Record<string, unknown>;
+    children: Camera[] = [];
+  }
+  Object.defineProperty(Camera.prototype, "userData", meta.userData(true));
+  let calls = 0;
+  class Shadow {
+    camera = new Camera();
+    copy(source: Shadow) {
+      calls++;
+      this.camera = new Camera();
+      this.camera.children = source.camera.children.map(() => new Camera());
+      return this;
+    }
+  }
+  meta.wrapShadowCopies(Shadow.prototype);
+  const source = new Shadow();
+  const target = new Shadow();
+  const before = target.camera;
+  const child = new Camera();
+  source.camera.children.push(child);
+  child.userData.self = child.userData;
+  expect(() => target.copy(source)).toThrow(TypeError);
+  expect(target.camera).toBe(before);
+  expect(calls).toBe(0);
+  let reads = 0;
+  child.userData = { toJSON: () => ({ tag: ++reads }) };
+  expect(target.copy(source)).toBe(target);
+  expect(calls).toBe(1);
+  expect(reads).toBe(1);
+  expect(target.camera.children[0]?.userData).toEqual({ tag: 1 });
+});
+
 describe("defineObjectSurface", () => {
   it("forwards draw range writes and reads engine-side changes through the retained view", () => {
     class Ranged extends BufferGeometry {

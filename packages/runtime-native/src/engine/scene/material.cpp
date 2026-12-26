@@ -204,6 +204,21 @@ void Texture::dispose() {
     retireView(false);
 }
 
+void RenderTarget::releaseGpuState() {
+    gpu.reset();
+    if (texture) texture->retireView(false, false);
+    if (layerTexture) layerTexture->retireView(false, false);
+    // The extra targets are private MRT attachments, not independent public disposals.
+    for (const auto& attachment : more) attachment->releaseGpuState();
+}
+
+void RenderTarget::dispose() {
+    TN_TRACE_OPERATION();
+    releaseGpuState();
+    Event event{"dispose"};
+    dispatchEvent(event);
+}
+
 bool RenderTarget::setSize(uint32_t w, uint32_t h, uint32_t d) {
     TN_TRACE_OPERATION();
     if (!layerTexture) throw std::logic_error("expected a layered render target");

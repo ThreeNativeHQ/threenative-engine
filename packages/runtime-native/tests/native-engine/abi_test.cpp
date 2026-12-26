@@ -1533,6 +1533,97 @@ void shadow_camera_in_scene() {
     tn_context_t* ctx = nullptr;
     Diag d;
     CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    // The standalone LightShadow accepts an omitted camera.
+    {
+        tn_handle_t blank{}, camera{}, shadow{}, node{}, invalid{};
+        tn_value_t result{};
+        CHECK(tn_construct(ctx, "LightShadow", nullptr, 0, &blank, &d.value) == TN_OK);
+        CHECK(tn_get(blank, "camera", &result, &d.value) == TN_OK && result.kind == TN_VALUE_UNDEFINED);
+        CHECK(tn_invoke(blank, "getCamera", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_UNDEFINED);
+        CHECK(tn_construct(ctx, "Object3D", nullptr, 0, &node, &d.value) == TN_OK);
+        const auto wrong = ref(node);
+        CHECK(tn_construct(ctx, "LightShadow", &wrong, 1, &invalid, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(tn_construct(ctx, "PerspectiveCamera", nullptr, 0, &camera, &d.value) == TN_OK);
+        const auto arg = ref(camera);
+        CHECK(tn_construct(ctx, "LightShadow", &arg, 1, &shadow, &d.value) == TN_OK);
+        CHECK(tn_get(shadow, "camera", &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE && same(result.handle, camera));
+        CHECK(tn_set(shadow, "camera", &wrong, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(tn_invoke(shadow, "getCamera", nullptr, 0, &result, &d.value) == TN_OK && same(result.handle, camera));
+        const tn_value_t clear{};
+        CHECK(tn_set(shadow, "camera", &clear, &d.value) == TN_OK);
+        CHECK(tn_invoke(shadow, "getCamera", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+        const auto zero = num(0), one = num(1), size = num(23);
+        CHECK(tn_invoke(shadow, "getViewportCount", nullptr, 0, &result, &d.value) == TN_OK && result.number == 1);
+        CHECK(tn_invoke(shadow, "getViewport", &one, 1, &result, &d.value) == TN_OK && result.kind == TN_VALUE_UNDEFINED);
+        CHECK(tn_invoke(shadow, "getViewport", &zero, 1, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto viewport = result.handle;
+        CHECK(tn_set(viewport, "z", &size, &d.value) == TN_OK);
+        CHECK(tn_invoke(shadow, "getViewport", &zero, 1, &result, &d.value) == TN_OK && same(result.handle, viewport));
+        CHECK(tn_get(shadow, "blurSamples", &result, &d.value) == TN_OK && result.number == 8);
+        CHECK(tn_get(shadow, "mapType", &result, &d.value) == TN_OK && result.number == 1009);
+        tn_handle_t map{}, pass{}, copy{};
+        CHECK(tn_construct(ctx, "RenderTarget", nullptr, 0, &map, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "RenderTarget", nullptr, 0, &pass, &d.value) == TN_OK);
+        const auto mapRef = ref(map), passRef = ref(pass);
+        CHECK(tn_set(shadow, "map", &mapRef, &d.value) == TN_OK);
+        CHECK(tn_set(shadow, "mapPass", &passRef, &d.value) == TN_OK);
+        CHECK(tn_set(shadow, "map", &wrong, &d.value) == TN_ERROR_UNSUPPORTED);
+        Calls first{}, second{};
+        Calls mapTexture{}, passTexture{};
+        CHECK(tn_get(map, "texture", &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto color = result.handle;
+        CHECK(tn_get(pass, "texture", &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto extra = result.handle;
+        CHECK(tn_set_callback(color, "dispose", recordCall, &mapTexture, nullptr, &d.value) == TN_OK);
+        CHECK(tn_set_callback(extra, "dispose", recordCall, &passTexture, nullptr, &d.value) == TN_OK);
+        CHECK(tn_set_callback(map, "dispose", recordCall, &first, nullptr, &d.value) == TN_OK);
+        CHECK(tn_set_callback(pass, "dispose", recordCall, &second, nullptr, &d.value) == TN_OK);
+        first.fail = true;
+        CHECK(tn_invoke(shadow, "dispose", nullptr, 0, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(d.message().find("boom") != std::string::npos && first.invoked == 1 && second.invoked == 0);
+        CHECK(mapTexture.invoked == 0 && passTexture.invoked == 0);
+        first.fail = false;
+        CHECK(tn_invoke(shadow, "dispose", nullptr, 0, &result, &d.value) == TN_OK);
+        CHECK(result.kind == TN_VALUE_UNDEFINED && first.invoked == 2 && second.invoked == 1);
+        CHECK(mapTexture.invoked == 0 && passTexture.invoked == 0);
+        CHECK(tn_invoke(map, "dispose", nullptr, 0, &result, &d.value) == TN_OK);
+        CHECK(result.kind == TN_VALUE_UNDEFINED && first.invoked == 3 && mapTexture.invoked == 0);
+        CHECK(tn_invoke(color, "dispose", nullptr, 0, &result, &d.value) == TN_OK);
+        CHECK(tn_invoke(extra, "dispose", nullptr, 0, &result, &d.value) == TN_OK);
+        CHECK(first.invoked == 3 && second.invoked == 1 && mapTexture.invoked == 1 && passTexture.invoked == 1);
+        CHECK(tn_set_callback(color, "dispose", nullptr, nullptr, nullptr, &d.value) == TN_OK);
+        CHECK(tn_set_callback(extra, "dispose", nullptr, nullptr, nullptr, &d.value) == TN_OK);
+        CHECK(tn_get(shadow, "map", &result, &d.value) == TN_OK && same(result.handle, map));
+        CHECK(tn_invoke(shadow, "clone", nullptr, 0, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(tn_set(shadow, "camera", &arg, &d.value) == TN_OK);
+        for (auto key : {"biasNode", "filterNode", "shadowNode"}) {
+            CHECK(tn_get(shadow, key, &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+            CHECK(tn_set(shadow, key, &size, &d.value) == TN_OK);
+        }
+        CHECK(tn_set(shadow, "blurSamples", &size, &d.value) == TN_OK);
+        CHECK(tn_invoke(shadow, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        copy = result.handle;
+        CHECK(tn_get(copy, "map", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+        CHECK(tn_get(copy, "mapPass", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+        CHECK(tn_get(copy, "camera", &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE && !same(result.handle, camera));
+        for (auto key : {"biasNode", "filterNode"}) {
+            CHECK(tn_get(copy, key, &result, &d.value) == TN_OK && result.number == 23);
+            CHECK(tn_set(copy, key, &clear, &d.value) == TN_OK);
+        }
+        CHECK(tn_get(copy, "shadowNode", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+        CHECK(tn_get(copy, "blurSamples", &result, &d.value) == TN_OK && result.number == 23);
+        const auto source = ref(copy);
+        CHECK(tn_invoke(shadow, "copy", &source, 1, &result, &d.value) == TN_OK && same(result.handle, shadow));
+        CHECK(tn_get(shadow, "biasNode", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+        CHECK(tn_get(shadow, "shadowNode", &result, &d.value) == TN_OK && result.number == 23);
+        CHECK(tn_get(shadow, "mapPass", &result, &d.value) == TN_OK && same(result.handle, pass));
+        CHECK(tn_set_callback(map, "dispose", nullptr, nullptr, nullptr, &d.value) == TN_OK);
+        CHECK(tn_set_callback(pass, "dispose", nullptr, nullptr, nullptr, &d.value) == TN_OK);
+        CHECK(tn_object_release(shadow, &d.value) == TN_OK);
+        CHECK(tn_get(viewport, "z", &result, &d.value) == TN_OK && result.number == 23);
+        CHECK(tn_invoke(blank, "getViewport", &zero, 1, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        CHECK(tn_get(result.handle, "z", &result, &d.value) == TN_OK && result.number == 1);
+    }
     for (const char* type : {"DirectionalLight", "PointLight", "SpotLight"}) {
         tn_handle_t scene{}, light{}, lod{}, caster{};
         CHECK(tn_construct(ctx, "Scene", nullptr, 0, &scene, &d.value) == TN_OK);
@@ -3277,6 +3368,30 @@ void data_texture_bytes() {
     CHECK(tn_set(cube, "image.data", &halfData, &d.value) == TN_OK);
     const auto* cubeData = engineObject<tn::engine::DataTexture>(cube);
     CHECK(cubeData && cubeData->type == 1016 && same(cubeData->data, halves, sizeof(halves)));
+
+    // Disposal releases every MRT pass but reports only the public target event.
+    {
+        const auto mrt = tn::engine::RenderTarget::make(2, 3, 1009, 2);
+        int targetEvents = 0, extraEvents = 0, textureEvents = 0;
+        const auto count = [](const tn::engine::Event&, void* data) { ++*static_cast<int*>(data); };
+        mrt->addEventListener("dispose", count, &targetEvents);
+        CHECK(mrt->more.size() == 1);
+        if (mrt->more.size() == 1) {
+            const auto second = mrt->more.front();
+            second->addEventListener("dispose", count, &extraEvents);
+            for (const auto& image : tn::engine::RenderTarget::texturesOf(*mrt))
+                image->addEventListener("dispose", count, &textureEvents);
+            for (int n = 1; n <= 2; ++n) {
+                mrt->gpu = std::make_shared<int>(1);
+                second->gpu = std::make_shared<int>(2);
+                mrt->dispose();
+                CHECK(!mrt->gpu && !second->gpu);
+                CHECK(targetEvents == n && extraEvents == 0 && textureEvents == 0);
+            }
+            second->texture->dispose();
+            CHECK(textureEvents == 1);
+        }
+    }
 
     // A 2D pass writes the volume by slice. A resize retires its GPU image, preserving public versions.
     {

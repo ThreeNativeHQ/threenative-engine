@@ -65,6 +65,14 @@ const unknown: string[] = [];
 
 /** A bound field whose three type the catalog narrows to what the binding accepts. */
 const FIELD_TYPE_OVERRIDE: Record<string, string> = {
+  "LightShadow.camera": "Camera | null | undefined",
+  "LightShadow.map": "RenderTarget | null",
+  "LightShadow.mapPass": "RenderTarget | null",
+  "LightShadow.mapType": "number",
+  "LightShadow.biasNode": "Node | null",
+  "LightShadow.shadowNode": "Node | null",
+  "LightShadow.filterNode":
+    "((options: { depthTexture: Texture; shadowCoord: Node; shadow: LightShadow; depthLayer: number }) => Node) | null",
   "DepthTexture.compareFunction": "number | null",
   // @types/three's RenderTarget<TTexture> is generic; the engine's target colour is a Texture.
   "RenderTarget.texture": "Texture",
@@ -112,6 +120,18 @@ const dispatcherMethods = (owner: string) => ({
 });
 
 const METHOD_OVERRIDE: Record<string, { parameters: ICatalogParameter[]; returns: string }[]> = {
+  "LightShadow.getCamera": [
+    {
+      parameters: [{ name: "viewportIndex", type: "number", optional: true }],
+      returns: "Camera | null | undefined",
+    },
+  ],
+  "LightShadow.getViewport": [
+    {
+      parameters: [{ name: "viewportIndex", type: "number", optional: false }],
+      returns: "Vector4 | undefined",
+    },
+  ],
   ...dispatcherMethods("AnimationMixer"),
   ...dispatcherMethods("Object3D"),
   ...dispatcherMethods("BufferAttribute"),
@@ -768,7 +788,12 @@ function ensureSupportedClasses(
     }
     entry.status = SUPPORTED;
     const parent = nearestCataloguedParent(name, (candidate) => byName.has(candidate));
-    if (name === "MeshBasicNodeMaterial" || name === "MeshStandardNodeMaterial") {
+    if (name === "LightShadow") {
+      entry.constructor = [{ name: "camera", type: "Camera | null", optional: true }];
+    } else if (parent === "LightShadow") {
+      // Attached shadows expose their own registry surface without standalone-only queries.
+      entry.extends = null;
+    } else if (name === "MeshBasicNodeMaterial" || name === "MeshStandardNodeMaterial") {
       // Publish the bound Material surface; the full upstream NodeMaterial base remains unbound.
       entry.extends = "Material";
     } else if (parent !== null) entry.extends = parent;

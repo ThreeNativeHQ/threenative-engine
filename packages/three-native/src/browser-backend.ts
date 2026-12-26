@@ -730,7 +730,8 @@ export function defineBrowserClasses(
   let epochAtPass: number | undefined;
   let passDue = true;
   let sinceFullPass = 0;
-  const { userData, animations, copyUserData, syncGraphMeta, wrapCopy } = createGraphMetadata();
+  const { userData, animations, copyUserData, syncGraphMeta, wrapCopy, wrapShadowCopies } =
+    createGraphMetadata();
   const shaderNodes = new Map<string, Map<string, unknown>>(); // material key -> slot -> TSL node
 
   const released = new FinalizationRegistry<IEngineRef>((ref) => {
@@ -1004,13 +1005,16 @@ export function defineBrowserClasses(
     const materialClass = name.endsWith("Material");
     const graphNode = binding.members.includes("parent") || binding.getters.includes("parent");
     const hasUserData =
-      graphNode || binding.methods.includes("dispose") || name === "AnimationClip";
+      graphNode ||
+      (name !== "LightShadow" && binding.methods.includes("dispose")) ||
+      name === "AnimationClip";
     const hierarchyClass = readWord !== undefined && binding.getters.includes("__hierarchy");
     const own: IOwnField[] = [];
     // These constructors distinguish defaulted arguments from explicit null.
     const preserveUndefined = (value: unknown) =>
       value === undefined ? undefined : toEngine(value);
     const constructorArgument =
+      name === "LightShadow" ||
       name === "DepthTexture" ||
       name === "RectAreaLight" ||
       name === "Data3DTexture" ||
@@ -1546,7 +1550,9 @@ export function defineBrowserClasses(
     const setters = new Set(binding.setters);
     // A node material's TSL slots (`colorNode`) take an engine graph node, which no ABI value
     // carries: the graph goes in through the TSL runtime, and reading the slot answers the node set.
-    for (const property of binding.setters.filter((key) => /^[a-z][A-Za-z]*Node$/u.test(key))) {
+    for (const property of binding.setters.filter(
+      (key) => name !== "LightShadow" && /^[a-z][A-Za-z]*Node$/u.test(key),
+    )) {
       Object.defineProperty(prototype, property, {
         configurable: true,
         get(this: object) {
@@ -1898,7 +1904,13 @@ export function defineBrowserClasses(
                     if (caching) assignedGeometries.set(this, value);
                     else assignedGeometries.delete(this);
                   }
-                  runtime.set(refOf(this), property, toEngine(value));
+                  runtime.set(
+                    refOf(this),
+                    property,
+                    name === "LightShadow" && property === "camera"
+                      ? preserveUndefined(value)
+                      : toEngine(value),
+                  );
                   if (shape) {
                     let known = shapes.get(this);
                     if (known === undefined) {
@@ -2101,6 +2113,7 @@ export function defineBrowserClasses(
     }
     // three gives Object3D, Material, Texture and BufferGeometry a `userData`; the engine classes
     // with a parent or a `dispose` are those.
+    if (name === "LightShadow") wrapShadowCopies(prototype);
     if (hasUserData) Object.defineProperty(prototype, "userData", userData(graphNode));
     if (graphNode) {
       Object.defineProperty(prototype, "animations", animations);

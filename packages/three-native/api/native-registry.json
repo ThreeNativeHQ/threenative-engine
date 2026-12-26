@@ -5477,6 +5477,63 @@
       "fixedMembers": [],
       "fields": { "mask": [0, 1] }
     },
+    "LightShadow": {
+      "constructor": true,
+      "methods": [
+        "clone",
+        "copy",
+        "dispose",
+        "getCamera",
+        "getFrameExtents",
+        "getFrustum",
+        "getViewport",
+        "getViewportCount"
+      ],
+      "getters": [
+        "autoUpdate",
+        "bias",
+        "biasNode",
+        "blurSamples",
+        "filterNode",
+        "intensity",
+        "mapSize.height",
+        "mapSize.width",
+        "mapSize.x",
+        "mapSize.y",
+        "mapType",
+        "matrix.elements",
+        "needsUpdate",
+        "normalBias",
+        "radius",
+        "shadowNode"
+      ],
+      "setters": [
+        "autoUpdate",
+        "bias",
+        "biasNode",
+        "blurSamples",
+        "camera",
+        "filterNode",
+        "intensity",
+        "map",
+        "mapPass",
+        "mapSize.height",
+        "mapSize.width",
+        "mapSize.x",
+        "mapSize.y",
+        "mapType",
+        "matrix.elements",
+        "needsUpdate",
+        "normalBias",
+        "radius",
+        "shadowNode"
+      ],
+      "members": ["camera", "map", "mapPass", "mapSize", "matrix"],
+      "callbacks": [],
+      "events": [],
+      "fixedMembers": ["mapSize", "matrix"],
+      "fields": {}
+    },
     "Line": {
       "constructor": true,
       "methods": [

@@ -570,9 +570,9 @@ export function createGraphMetadata() {
     if (to.isLOD && from.isLOD) return (from.levels ?? []).map((level) => level.object);
     return recursive ? (from.children ?? []) : [];
   };
-  const syncGraphMeta = (from: Graph, to: Graph, recursive: boolean): void => {
+  const syncGraphMeta = (from: Graph, to: Graph, recursive: boolean, deep = true): void => {
     if (from === to || !graphMetaTouched) return;
-    copyUserData(from, to, true);
+    copyUserData(from, to, deep);
     copyAnimations(from, to);
     const src = copiedChildren(from, to, recursive);
     if (!src.length) return;
@@ -581,7 +581,7 @@ export function createGraphMetadata() {
     if (offset < 0) return;
     for (const [index, child] of src.entries()) {
       const copy = dst[offset + index];
-      if (copy) syncGraphMeta(child, copy, true);
+      if (copy) syncGraphMeta(child, copy, true, deep);
     }
   };
 
@@ -627,7 +627,71 @@ export function createGraphMetadata() {
       },
     });
   };
+  // The engine clones a LightShadow's camera recursively. Mirror just the camera
+  // graph's game metadata using the same rules as a direct Object3D.clone().
+  // Three finishes camera.clone() before assigning any destination shadow properties.
+  // Stage the JSON copies in clone order. An invalid descendant aborts before the ABI call.
+  const snapshotCamera = (source: Graph): Graph => {
+    const snapshot: Graph = {};
+    copyAnimations(source, snapshot);
+    copyUserData(source, snapshot, true);
+    snapshot.children = copiedChildren(source, source, true).map(snapshotCamera);
+    return snapshot;
+  };
+  const wrapShadowCopies = (prototype: object) => {
+    type Shadow = { camera?: Graph | null };
+    // C++ selects the retained node IDs. Each wrapper keeps only the corresponding
+    // JS values alive, including callbacks that capture their own shadow.
+    let next = 0;
+    const nodes = new WeakMap<object, Map<number, unknown>>();
+    const readers: (() => number | null)[] = [];
+    for (const key of ["biasNode", "filterNode", "shadowNode"]) {
+      const slot = Object.getOwnPropertyDescriptor(prototype, key);
+      if (!slot?.get || !slot.set) continue;
+      const { get, set } = slot;
+      readers.push(get);
+      Object.defineProperty(prototype, key, {
+        get(this: object) {
+          const id = get.call(this);
+          return id === null ? null : nodes.get(this)?.get(id);
+        },
+        set(this: object, value: unknown) {
+          const old = get.call(this);
+          const id = value === null ? null : ++next;
+          set.call(this, id);
+          const held = nodes.get(this) ?? new Map<number, unknown>();
+          held.delete(old);
+          if (id !== null) held.set(id, value);
+          nodes.set(this, held);
+        },
+      });
+    }
+    for (const method of ["copy", "clone"]) {
+      const original = Object.getOwnPropertyDescriptor(prototype, method)?.value;
+      if (typeof original !== "function") continue;
+      Object.defineProperty(prototype, method, {
+        value(this: Shadow, ...args: unknown[]) {
+          const source = method === "copy" ? (args[0] as Shadow | undefined) : this;
+          const camera = graphMetaTouched && source?.camera;
+          const before = camera && snapshotCamera(camera);
+          const result = original.apply(this, args) as Shadow;
+          if (source && (nodes.has(source) || nodes.has(result))) {
+            const pool = new Map([...(nodes.get(source) ?? []), ...(nodes.get(result) ?? [])]);
+            const held = new Map<number, unknown>();
+            for (const read of readers) {
+              const id = read.call(result);
+              if (id !== null) held.set(id, pool.get(id));
+            }
+            nodes.set(result, held);
+          }
+          if (before && result.camera) syncGraphMeta(before, result.camera, true, false);
+          return result;
+        },
+      });
+    }
+  };
   return {
+    wrapShadowCopies,
     wrapCopy,
     copyUserData,
     syncGraphMeta,

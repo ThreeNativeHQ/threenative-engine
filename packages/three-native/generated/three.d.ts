@@ -4629,3 +4629,40 @@ enabled: boolean;
 readonly isClippingGroup: true;
 clippingPlanes: Array<Plane>;
 }
+
+/** Catalog supported: three/LightShadow. */
+export declare class LightShadow {
+constructor(camera?: Camera | null);
+autoUpdate: boolean;
+bias: number;
+blurSamples: number;
+intensity: number;
+mapType: number;
+needsUpdate: boolean;
+normalBias: number;
+radius: number;
+camera: Camera | null | undefined;
+map: RenderTarget | null;
+mapPass: RenderTarget | null;
+readonly mapSize: Vector2;
+readonly matrix: Matrix4;
+biasNode: Node | null;
+filterNode: ((options: { depthTexture: Texture; shadowCoord: Node; shadow: LightShadow; depthLayer: number }) => Node) | null;
+shadowNode: Node | null;
+
+  clone(): this;
+
+  copy(source: LightShadow): this;
+
+  dispose(): void;
+
+  getCamera(viewportIndex?: number): Camera | null | undefined;
+
+  getFrameExtents(): Vector2;
+
+  getFrustum(): Frustum;
+
+  getViewport(viewportIndex: number): Vector4 | undefined;
+
+  getViewportCount(): number;
+}

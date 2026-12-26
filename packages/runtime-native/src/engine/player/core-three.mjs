@@ -79,6 +79,7 @@ export const {
   LOD,
   LatheGeometry,
   Layers,
+  LightShadow,
   Line,
   LineBasicMaterial,
   LineLoop,
@@ -547,6 +548,7 @@ export const { AudioContext, AudioListener, Audio, PositionalAudio, AudioLoader 
 
 // Native traversal and child enumeration are host callbacks, not a second JS scene graph.
 const graphMetadata = createGraphMetadata();
+if (LightShadow) graphMetadata.wrapShadowCopies(LightShadow.prototype);
 const userData = graphMetadata.userData(false);
 const graphUserData = graphMetadata.userData(true);
 for (const name of [
@@ -621,8 +623,9 @@ Data3DTexture.prototype.isTexture = true;
 MeshPhysicalMaterial.prototype.isMeshStandardMaterial = true;
 if (globalThis.MeshPhysicalNodeMaterial)
   globalThis.MeshPhysicalNodeMaterial.prototype.isMeshStandardNodeMaterial = true;
-// As on Wasm, AnimationClip and classes with a dispose method also expose per-instance userData.
+// LightShadow disposes its maps but has no userData of its own.
 for (const name of Object.getOwnPropertyNames(globalThis)) {
+  if (name === "LightShadow") continue;
   const prototype = typeof globalThis[name] === "function" ? globalThis[name].prototype : undefined;
   if ((prototype === AnimationClip.prototype || typeof prototype?.dispose === "function") && !Object.hasOwn(prototype, "userData"))
     Object.defineProperty(prototype, "userData", userData);

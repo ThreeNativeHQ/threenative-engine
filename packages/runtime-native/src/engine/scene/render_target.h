@@ -59,19 +59,8 @@ public:
             depthTexture->width = width; depthTexture->height = height; depthTexture->needsUpdate();
         }
     }
-    /**
-     * three's dispose: the GPU state goes, the target can render again and rebuilds it, and `dispose`
-     * is dispatched on the target (then its texture's own `dispose`, as three does), as is every
-     * further attachment's.
-     */
-    void dispose() {
-        gpu.reset();
-        if (layerTexture) layerTexture->retireView(false, false);
-        Event event{"dispose"};
-        dispatchEvent(event);
-        if (texture) texture->dispose();
-        for (const auto& attachment : more) attachment->dispose();
-    }
+    /** r188 RenderTarget.js:508 dispatches only on the target. Its textures remain reusable. */
+    void dispose();
 
     uint32_t width = 1, height = 1;
     std::shared_ptr<Texture> depthTexture;
@@ -89,6 +78,7 @@ public:
     bool halfPrecision = false;
 
 private:
+    void releaseGpuState();
     RenderTarget() = default;
 };
 

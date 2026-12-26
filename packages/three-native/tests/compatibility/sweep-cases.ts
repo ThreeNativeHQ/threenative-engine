@@ -683,6 +683,48 @@ function constructorCases(
     run: (ns: Ns, measure: Measure) => {
       const args = list.make(ns);
       const result = measure(() => neu(ns, className, ...args));
+      if (className === "LightShadow") {
+        const shadow = result as import("three").LightShadow;
+        const peer = neu(ns, className) as unknown as typeof shadow;
+        const size = shadow.mapSize;
+        const matrix = shadow.matrix;
+        const values = [
+          Number(shadow.constructor === ns[className]),
+          Number(shadow !== peer),
+          Number(shadow.camera === args[0]),
+          Number(shadow.getCamera() === args[0]),
+          Number(shadow.camera === null),
+          Number(shadow.camera === undefined),
+          Number(shadow.map === null),
+          Number(shadow.mapPass === null),
+          Number(size !== peer.mapSize),
+          Number(matrix !== peer.matrix),
+          size.x,
+          size.y,
+          ...matrix.elements,
+          shadow.intensity,
+          shadow.bias,
+          shadow.radius,
+          shadow.normalBias,
+          shadow.blurSamples,
+          shadow.mapType,
+          Number(shadow.autoUpdate),
+          Number(shadow.needsUpdate),
+        ];
+        size.set(13, 17);
+        matrix.makeTranslation(3, -2, 7);
+        return new ObservedEffect([
+          ...values,
+          Number(size === shadow.mapSize),
+          Number(matrix === shadow.matrix),
+          shadow.mapSize.x,
+          shadow.mapSize.y,
+          ...shadow.matrix.elements,
+          peer.mapSize.x,
+          peer.mapSize.y,
+          ...peer.matrix.elements,
+        ]);
+      }
       if (className === "RectAreaLight") {
         const light = result as import("three").RectAreaLight & {
           isLight: boolean;
@@ -1692,7 +1734,7 @@ function rayHits(ns: Ns, target: Obj, args: unknown[], label: string, invoke: ()
               ? 4
               : sentinel && object === objectBefore
                 ? 5
-                : NaN,
+                : Number.NaN,
       hit.distance,
       ...vector(point),
       Number(hit.index !== undefined),
@@ -1717,7 +1759,7 @@ function rayHits(ns: Ns, target: Obj, args: unknown[], label: string, invoke: ()
     args[1] !== false &&
     (!hits.some((h) => h.object === near) || !hits.some((h) => h.object === far))
   )
-    values.push(NaN);
+    values.push(Number.NaN);
   return new ObservedEffect(values);
 }
 
@@ -2979,6 +3021,120 @@ function methodCase(
       if (method.startsWith("setRotationFrom")) (target.rotation as Obj).x = 0.7;
       if (method === "clearGroups") (target.addGroup as Fn).call(target, 1, 2, 3);
       const args = list.make(ns);
+      if (className === "LightShadow" && method === "getViewport") {
+        const shadow = target as unknown as import("three").LightShadow;
+        const initial = shadow.getViewport(0);
+        if (!initial) throw Error("Missing first viewport");
+        const result = measure(() => (fn as Fn).apply(target, args), target, "bias");
+        const values = [
+          Number(result === undefined),
+          Number(result === initial),
+          initial.x,
+          initial.y,
+          initial.z,
+          initial.w,
+        ];
+        initial.set(9, 7, 5, 3);
+        const repeated = (fn as Fn).apply(target, args);
+        const held = shadow.getViewport(0);
+        if (!held) throw Error("Lost first viewport");
+        return new ObservedEffect([
+          ...values,
+          Number(repeated === result),
+          Number(repeated === undefined),
+          Number(held === initial),
+          held.x,
+          held.y,
+          held.z,
+          held.w,
+          shadow.getViewportCount(),
+        ]);
+      }
+      if (className === "LightShadow" && method === "dispose") {
+        const RenderTarget = ns.RenderTarget as new (
+          width: number,
+          height: number,
+        ) => import("three").RenderTarget;
+        const first = new RenderTarget(2, 3);
+        const old = new RenderTarget(3, 4);
+        const next = new RenderTarget(5, 6);
+        const events: number[] = [];
+        target.map = first;
+        target.mapPass = old;
+        first.addEventListener("dispose", () => {
+          events.push(1);
+          target.map = null;
+          target.mapPass = next;
+        });
+        old.addEventListener("dispose", () => events.push(2));
+        next.addEventListener("dispose", () => events.push(3));
+        for (const rt of [first, old, next])
+          rt.texture.addEventListener("dispose", () => events.push(4));
+        const dispose = () => (fn as Fn).call(target);
+        const answer = measure(dispose, target, "bias");
+        const count = events.length;
+        const repeated = dispose();
+        const failed = new RenderTarget(2, 2);
+        const follow = new RenderTarget(3, 3);
+        const failure: number[] = [];
+        failed.addEventListener("dispose", () => {
+          failure.push(1);
+          throw new Error("shadow target listener failed");
+        });
+        follow.addEventListener("dispose", () => failure.push(2));
+        failed.texture.addEventListener("dispose", () => failure.push(3));
+        follow.texture.addEventListener("dispose", () => failure.push(4));
+        // A failing map listener must also stop the subsequent mapPass disposal.
+        const retained = [Number(target.map === null), Number(target.mapPass === next)];
+        target.map = failed;
+        target.mapPass = follow;
+        let threw = false;
+        try {
+          dispose();
+        } catch (error) {
+          threw = String(error).includes("shadow target listener failed");
+        }
+        return new ObservedEffect([
+          Number(answer === undefined),
+          Number(repeated === undefined),
+          ...retained,
+          Number(threw),
+          Number(target.map === failed && target.mapPass === follow),
+          failure.length,
+          ...failure,
+          count,
+          events.length,
+          ...events,
+        ]);
+      }
+      if (className === "LightShadow" && /^(getFrustum|getFrameExtents|getCamera)$/u.test(method)) {
+        const query = () => (fn as Fn).apply(target, args);
+        const result = measure(query, target, "bias");
+        if (method === "getCamera") {
+          const camera = neu(ns, "PerspectiveCamera");
+          target.camera = camera;
+          return new ObservedEffect([Number(result === undefined), Number(query() === camera)]);
+        }
+        if (method === "getFrameExtents") {
+          const size = result as import("three").Vector2;
+          const values = [size.x, size.y];
+          size.set(5, 7);
+          const held = query() as typeof size;
+          return new ObservedEffect([...values, Number(size === held), held.x, held.y]);
+        }
+        const frustum = result as import("three").Frustum;
+        const { Matrix4, Vector3 } = ns as typeof import("three");
+        const point = new Vector3(2, 0, 0);
+        const before = frustum.containsPoint(point);
+        frustum.setFromProjectionMatrix(new Matrix4());
+        const held = query() as typeof frustum;
+        return new ObservedEffect([
+          Number(frustum === held),
+          Number(before),
+          Number(held.containsPoint(point)),
+          Number(held.containsPoint(new Vector3())),
+        ]);
+      }
       if (
         className === "Raycaster" &&
         (method === "intersectObject" || method === "intersectObjects")
@@ -4535,6 +4691,46 @@ function fieldCases(
       owner: className,
       run: (ns, measure) => {
         const target = receiver(ns, className);
+        if (className === "LightShadow" && /^(camera|matrix|mapSize)$/u.test(field)) {
+          const held = measure(() => target[field], target, "bias");
+          const peer = receiver(ns, className);
+          if (field === "camera") {
+            const values = [Number(held === undefined)];
+            for (const next of [
+              neu(ns, "PerspectiveCamera"),
+              null,
+              neu(ns, "OrthographicCamera"),
+              undefined,
+            ]) {
+              target.camera = next;
+              values.push(
+                Number(target.camera === next),
+                Number((target.getCamera as Fn).call(target) === next),
+                Number(peer.camera === undefined),
+              );
+            }
+            return new ObservedEffect(values);
+          }
+          const shadow = target as unknown as import("three").LightShadow;
+          const other = peer as unknown as typeof shadow;
+          const values = [Number(held === target[field]), Number(held !== peer[field])];
+          if (field === "matrix") {
+            const matrix = held as typeof shadow.matrix;
+            values.push(...matrix.elements);
+            matrix.makeTranslation(1, -7, 3);
+            values.push(...shadow.matrix.elements);
+            shadow.matrix.makeScale(2, 3, 4);
+            values.push(...matrix.elements, ...other.matrix.elements);
+          } else {
+            const size = held as typeof shadow.mapSize;
+            values.push(size.x, size.y);
+            size.set(13, 17);
+            values.push(shadow.mapSize.x, shadow.mapSize.y);
+            shadow.mapSize.y = 29;
+            values.push(size.x, size.y, other.mapSize.x, other.mapSize.y);
+          }
+          return new ObservedEffect([...values, Number(held === target[field])]);
+        }
         if (className === "ClippingGroup" && field === "clippingPlanes") {
           const { Frustum, Plane } = ns as typeof import("three/webgpu");
           const group = target as unknown as import("three/webgpu").ClippingGroup;
@@ -4573,10 +4769,10 @@ function fieldCases(
             Number(current === next),
             current.length,
             Number(current[1] === first),
-            current[1]?.constant ?? NaN,
+            current[1]?.constant ?? Number.NaN,
             Number(stored instanceof Plane),
             Number(stored?.normal === first.normal),
-            frustum.planes[0]?.normal.x ?? NaN,
+            frustum.planes[0]?.normal.x ?? Number.NaN,
           ]);
         }
         if (
@@ -5111,11 +5307,298 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
   const untyped: string[] = [];
   const ungenerated: string[] = [];
   for (const className of Object.keys(upstream).sort()) {
+    // CPU-only disposal is safe independently of renderer-dependent target methods.
+    if (className === "RenderTarget")
+      cases.push({
+        id: "RenderTarget.dispose() [two attachments]",
+        owner: className,
+        run(ns, measure) {
+          type Target = import("three").RenderTarget;
+          const rt = neu(ns, "RenderTarget", 2, 3, { count: 2 }) as unknown as Target;
+          const first = rt.texture;
+          const second = rt.textures[1];
+          if (!second) throw Error("Missing second attachment");
+          const events: number[] = [];
+          rt.addEventListener("dispose", function (this: unknown, event) {
+            events.push(this === rt && event.target === rt ? 1 : -1);
+          });
+          first.addEventListener("dispose", () => events.push(2));
+          second.addEventListener("dispose", () => events.push(3));
+          const result = measure(() => rt.dispose(), rt as unknown as Obj, "width");
+          const count = events.length;
+          const repeat = rt.dispose();
+          const again = events.length;
+          first.dispose();
+          second.dispose();
+          return new ObservedEffect([
+            Number(result === undefined),
+            Number(repeat === undefined),
+            Number(first !== second),
+            Number(rt.texture === first),
+            Number(rt.textures[0] === first),
+            Number(rt.textures[1] === second),
+            count,
+            again,
+            events.length,
+            ...events,
+          ]);
+        },
+      });
     const sample = upstreamSample(upstream, className);
     if (sample === null) {
       if (typeof upstream[className] === "function" && /^[A-Z]/u.test(className))
         ungenerated.push(`class ${className}`);
       continue;
+    }
+    if (className === "LightShadow") {
+      for (const copy of [false, true])
+        cases.push({
+          id: copy ? "LightShadow.copy(LightShadow) [camera]" : "LightShadow.clone() [camera]",
+          owner: className,
+          run(ns, measure) {
+            const { PerspectiveCamera } = ns as typeof import("three");
+            const RenderTarget = ns.RenderTarget as new (
+              width: number,
+              height: number,
+            ) => import("three").RenderTarget;
+            const camera = new PerspectiveCamera(63, 2, 0.25, 23);
+            camera.position.x = 5;
+            camera.userData.tag = { value: 7 };
+            const child = new PerspectiveCamera();
+            child.userData.tag = 13;
+            camera.add(child);
+            const raw = neu(ns, className, camera);
+            const source = raw as unknown as import("three").LightShadow;
+            source.map = new RenderTarget(3, 4);
+            source.mapPass = new RenderTarget(4, 5);
+            source.mapSize.set(17, 19);
+            source.mapType = 1016;
+            source.intensity = 0.75;
+            source.bias = -0.125;
+            source.normalBias = 0.25;
+            source.radius = 3;
+            source.blurSamples = 11;
+            source.autoUpdate = false;
+            source.needsUpdate = true;
+            source.matrix.makeTranslation(1, 2, 3);
+            const old = new PerspectiveCamera(37);
+            const receiver = copy ? neu(ns, className, old) : raw;
+            const target = receiver as unknown as typeof source;
+            const before = target.mapSize;
+            const retained = new RenderTarget(7, 2);
+            if (copy) target.mapPass = retained;
+            const slots = raw as Record<string, unknown>;
+            const bias = { isNode: true };
+            const filter = () => bias;
+            const bound = { isNode: true };
+            slots.biasNode = bias;
+            slots.filterNode = filter;
+            slots.shadowNode = { isNode: true };
+            if (copy) (receiver as Record<string, unknown>).shadowNode = bound;
+            const answer = measure(
+              () => (copy ? target.copy(source) : source.clone()),
+              receiver,
+              "bias",
+            ) as typeof source;
+            const resultSlots = answer as unknown as Record<string, unknown>;
+            slots.biasNode = null;
+            slots.filterNode = null;
+            const view = answer.camera as import("three").PerspectiveCamera;
+            const values = [
+              Number(answer !== source),
+              Number(answer === target),
+              Number(resultSlots.biasNode === bias),
+              Number(resultSlots.filterNode === filter),
+              Number(resultSlots.shadowNode === (copy ? bound : null)),
+              Number(slots.biasNode === null && slots.filterNode === null),
+              Number(view !== camera && view !== old && answer.getCamera() === view),
+              Number(view instanceof PerspectiveCamera),
+              old.fov,
+              view.children.length,
+              Number(view.children[0] !== child),
+              Number(view.children[0]?.userData.tag === 13),
+              answer.mapType,
+              view.fov,
+              view.far,
+              view.position.x,
+              Number(view.userData.tag !== camera.userData.tag),
+              Number((view.userData.tag as { value?: number } | undefined)?.value),
+              Number(answer.map === null),
+              Number(answer.mapPass === (copy ? retained : null)),
+              Number(answer.mapSize === before),
+              Number(answer.mapSize !== source.mapSize),
+              answer.mapSize.x,
+              answer.mapSize.y,
+              answer.intensity,
+              answer.bias,
+              answer.normalBias,
+              answer.radius,
+              answer.blurSamples,
+              Number(answer.autoUpdate),
+              Number(answer.needsUpdate),
+              ...answer.matrix.elements,
+            ];
+            view.position.x = 31;
+            answer.mapSize.x = 97;
+            return new ObservedEffect([...values, camera.position.x, source.mapSize.x]);
+          },
+        });
+      cases.push({
+        id: "LightShadow.clone() [orthographic camera]",
+        owner: className,
+        run(ns, measure) {
+          const { OrthographicCamera } = ns as typeof import("three");
+          const camera = new OrthographicCamera(-4, 6, 3, -7, 0.5, 37);
+          camera.position.set(1, 2, 3);
+          const raw = neu(ns, className, camera);
+          const shadow = raw as unknown as import("three").LightShadow;
+          shadow.mapSize.set(19, 31);
+          const copy = measure(() => shadow.clone(), raw, "bias") as typeof shadow;
+          const view = copy.camera as import("three").OrthographicCamera;
+          if (!shadow.camera) throw Error("LightShadow lost the source camera");
+          const values = [
+            Number(copy !== shadow),
+            Number(copy.constructor === shadow.constructor),
+            Number(view !== camera),
+            Number(camera === shadow.camera),
+            Number(view !== shadow.camera),
+            Number(view === copy.getCamera()),
+            Number(view instanceof OrthographicCamera),
+            view.left,
+            view.right,
+            view.top,
+            view.bottom,
+            view.near,
+            view.far,
+            view.position.x,
+            view.position.y,
+            view.position.z,
+            ...view.projectionMatrix.elements,
+            Number(copy.mapSize !== shadow.mapSize),
+            copy.mapSize.x,
+            copy.mapSize.y,
+          ];
+          view.position.x = 71;
+          copy.mapSize.x = 67;
+          return new ObservedEffect([
+            ...values,
+            camera.position.x,
+            shadow.camera.position.x,
+            shadow.mapSize.x,
+          ]);
+        },
+      });
+      for (const child of [false, true])
+        cases.push({
+          id: `LightShadow.copy(LightShadow) [circular ${child ? "child" : "camera"} data]`,
+          owner: className,
+          run(ns, measure) {
+            const { PerspectiveCamera } = ns as typeof import("three");
+            const camera = new PerspectiveCamera(63);
+            const nested = new PerspectiveCamera(41);
+            camera.add(nested);
+            const raw = (child ? nested : camera).userData;
+            raw.self = raw;
+            const old = new PerspectiveCamera(37);
+            const source = neu(ns, className, camera) as unknown as import("three").LightShadow;
+            const target = neu(ns, className, old) as unknown as typeof source;
+            source.bias = 0.25;
+            source.mapSize.set(7, 9);
+            target.bias = 0.75;
+            target.mapSize.set(17, 19);
+            const held = target.mapSize;
+            let circular = false;
+            try {
+              // The game metadata may reject the copy before the engine runs.
+              measure(() => target.copy(source));
+            } catch (error) {
+              if (!(error instanceof TypeError) || !/circular|cyclic/iu.test(error.message))
+                throw error;
+              circular = true;
+            }
+            return new ObservedEffect([
+              Number(circular),
+              Number(target.camera === old),
+              Number(target.getCamera() === old),
+              Number(target.mapSize === held),
+              target.mapSize.x,
+              target.mapSize.y,
+              target.bias,
+              Number(source.camera === camera),
+              Number(camera.children[0] === nested),
+              Number(raw.self === raw),
+              source.bias,
+            ]);
+          },
+        });
+      cases.push({
+        id: "new LightShadow(PerspectiveCamera) [state]",
+        run(ns, measure) {
+          const camera = neu(ns, "PerspectiveCamera");
+          const shadow = measure(() => neu(ns, className, camera)) as Obj;
+          const other = neu(ns, className);
+          const values = [
+            Number(shadow.camera === camera),
+            Number("userData" in shadow),
+            Number((shadow.getCamera as Fn).call(shadow, 7) === camera),
+            Number(other.camera === undefined),
+            Number((other.getCamera as Fn).call(other) === undefined),
+            Number(shadow.mapSize !== other.mapSize),
+            Number(shadow.matrix !== other.matrix),
+          ];
+          shadow.camera = null;
+          values.push(Number((shadow.getCamera as Fn).call(shadow) === null));
+          shadow.camera = undefined;
+          values.push(
+            Number(shadow.camera === undefined),
+            Number((shadow.getCamera as Fn).call(shadow) === undefined),
+          );
+          const next = neu(ns, "OrthographicCamera");
+          shadow.camera = next;
+          shadow.blurSamples = 19;
+          shadow.mapType = 1016;
+          const size = shadow.mapSize as import("three").Vector2;
+          size.set(64, 128);
+          return new ObservedEffect([
+            ...values,
+            Number((shadow.getCamera as Fn).call(shadow) === next),
+            Number(shadow.camera === next),
+            Number(shadow.mapSize === size),
+            size.x,
+            size.y,
+            (other.mapSize as import("three").Vector2).x,
+            Number(shadow.blurSamples),
+            Number(other.blurSamples),
+            Number(shadow.mapType),
+            Number(other.mapType),
+          ]);
+        },
+      });
+      cases.push({
+        id: "LightShadow.getViewport(0) [live]",
+        owner: className,
+        run(ns, measure) {
+          const raw = neu(ns, className);
+          const shadow = raw as unknown as import("three").LightShadow;
+          const viewport = measure(() => shadow.getViewport(0), raw, "bias") as NonNullable<
+            ReturnType<typeof shadow.getViewport>
+          >;
+          const values = [viewport.x, viewport.y, viewport.z, viewport.w];
+          viewport.set(2, 3, 5, 7);
+          const held = shadow.getViewport(0);
+          if (!held) throw Error("Missing retained LightShadow viewport");
+          return new ObservedEffect([
+            ...values,
+            Number(held === viewport),
+            held.x,
+            held.y,
+            held.z,
+            held.w,
+            shadow.getViewportCount(),
+            Number(shadow.getViewport(1) === undefined),
+          ]);
+        },
+      });
     }
     if (className === "BundleGroup" || className === "ClippingGroup") {
       cases.push({
@@ -5305,8 +5788,8 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
               values.push(
                 Number(Number.isNaN(light.power)),
                 Number(Number.isNaN(light.intensity)),
-                Number(light.intensity === Infinity),
-                Number(light.intensity === -Infinity),
+                Number(light.intensity === Number.POSITIVE_INFINITY),
+                Number(light.intensity === Number.NEGATIVE_INFINITY),
               );
             }
             return new ObservedEffect(values);

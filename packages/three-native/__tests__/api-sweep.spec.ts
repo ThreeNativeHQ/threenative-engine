@@ -19,6 +19,7 @@ import {
   Frustum,
   InstancedMesh,
   LOD,
+  LightShadow,
   Line,
   Line3,
   LineBasicMaterial,
@@ -38,6 +39,7 @@ import {
   Quaternion,
   Raycaster,
   RectAreaLight,
+  RenderTarget,
   Shape,
   Skeleton,
   SphereGeometry,
@@ -3909,6 +3911,213 @@ it("distinguishes setter dispatch from ordinary sites and nested writes", () => 
   expect(pair(trace("@setsite"))).toEqual({ [id]: { site, body, setter: true } });
   expect(pair(trace("@site"))).toEqual({});
   expect(pair(trace("@setsite", ["@call helper", "@site engine/abi/helper.cpp:1"]))).toEqual({});
+});
+
+it("distinguishes omitted and null shadow cameras, detached fields and invalid viewport indices", () => {
+  const upstream = { LightShadow, PerspectiveCamera, OrthographicCamera };
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "LightShadow",
+        {
+          name: "LightShadow",
+          kind: "class",
+          constructor: [{ name: "camera", type: "Camera | null", optional: true }],
+          methods: [
+            {
+              name: "getViewport",
+              overloads: [{ parameters: [{ name: "index", type: "number", optional: false }] }],
+            },
+          ],
+        },
+      ],
+    ]),
+  );
+  class WrongCamera extends LightShadow {
+    constructor(camera: import("three").Camera) {
+      super(camera?.clone() ?? new PerspectiveCamera());
+    }
+    override copy(source: LightShadow) {
+      super.copy(source);
+      this.camera = source.camera;
+      return this;
+    }
+  }
+  class WrongFields extends LightShadow {
+    constructor(camera: import("three").Camera) {
+      super(camera);
+      const size = this.mapSize;
+      const matrix = this.matrix;
+      Object.defineProperties(this, {
+        mapSize: { get: () => size.clone() },
+        matrix: { get: () => matrix.clone() },
+      });
+    }
+    override getViewport() {
+      return super.getViewport(0)?.clone();
+    }
+  }
+  for (const [Candidate, ids] of [
+    [
+      WrongCamera,
+      [
+        "new LightShadow()",
+        "new LightShadow(null)",
+        "new LightShadow(PerspectiveCamera)",
+        "new LightShadow(OrthographicCamera)",
+        "LightShadow.camera (read)",
+        "LightShadow.clone() [orthographic camera]",
+      ],
+    ],
+    [
+      WrongFields,
+      [
+        "LightShadow.matrix (read)",
+        "LightShadow.mapSize (read)",
+        "LightShadow.getViewport(0)",
+        "LightShadow.getViewport(1)",
+        "LightShadow.getViewport(2)",
+      ],
+    ],
+  ] as const) {
+    const selected = cases.filter((test) => ids.some((id) => id === test.id));
+    expect(selected).toHaveLength(ids.length);
+    const good = runCases(selected, upstream, () => upstream);
+    const wrong = runCases(selected, upstream, () => ({ ...upstream, LightShadow: Candidate }));
+    for (const id of ids) {
+      expect(good.outcomes[id]).toBe("pass");
+      expect(wrong.outcomes[id], id).toBe("mismatch");
+    }
+  }
+  const id = "LightShadow.clone()";
+  const bare = cases.filter((test) => test.id === id);
+  expect(runCases(bare, upstream, () => upstream).outcomes[id]).toBe("upstream-refused");
+});
+
+it("separates target events from texture events and stops a shadow on listener failure", () => {
+  const upstream = { LightShadow, RenderTarget };
+  const { cases } = buildCases(upstream, new Map());
+  class Cascade extends RenderTarget {
+    override dispose() {
+      try {
+        super.dispose();
+      } finally {
+        this.texture.dispose();
+      }
+    }
+  }
+  class Continue extends LightShadow {
+    override dispose() {
+      try {
+        this.map?.dispose();
+      } finally {
+        this.mapPass?.dispose();
+      }
+    }
+  }
+  class WrongError extends LightShadow {
+    override dispose() {
+      try {
+        super.dispose();
+      } catch {
+        throw new Error("unrelated error");
+      }
+    }
+  }
+  for (const id of ["RenderTarget.dispose() [two attachments]", "LightShadow.dispose()"]) {
+    const group = cases.filter((one) => one.id === id);
+    expect(group).toHaveLength(1);
+    expect(runCases(group, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(
+      runCases(group, upstream, () => ({ ...upstream, RenderTarget: Cascade })).outcomes[id],
+    ).toBe("mismatch");
+    if (id === "LightShadow.dispose()")
+      expect(
+        runCases(group, upstream, () => ({ ...upstream, LightShadow: WrongError })).outcomes[id],
+      ).toBe("mismatch");
+    if (id === "LightShadow.dispose()")
+      expect(
+        runCases(group, upstream, () => ({ ...upstream, LightShadow: Continue })).outcomes[id],
+      ).toBe("mismatch");
+  }
+});
+
+it("rejects shared shadow cameras, copied maps and missing disposal callbacks", () => {
+  const upstream = { LightShadow, PerspectiveCamera, RenderTarget };
+  const { cases } = buildCases(upstream, new Map());
+  class Wrong extends LightShadow {
+    override copy(source: LightShadow) {
+      super.copy(source);
+      this.camera = source.camera;
+      this.map = source.map;
+      return this;
+    }
+    override dispose() {}
+  }
+  for (const id of [
+    "LightShadow.copy(LightShadow) [camera]",
+    "LightShadow.clone() [camera]",
+    "LightShadow.dispose()",
+  ]) {
+    const group = cases.filter((one) => one.id === id);
+    expect(runCases(group, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(
+      runCases(group, upstream, () => ({ ...upstream, LightShadow: Wrong })).outcomes[id],
+    ).toBe("mismatch");
+  }
+});
+
+it("rejects shadow mutations before a camera or child metadata failure", () => {
+  const upstream = { LightShadow, PerspectiveCamera };
+  const { cases } = buildCases(upstream, new Map());
+  class MutatesFirst extends LightShadow {
+    override copy(source: LightShadow) {
+      this.camera = source.camera;
+      this.bias = source.bias;
+      return super.copy(source);
+    }
+  }
+  for (const part of ["camera", "child"]) {
+    const id = `LightShadow.copy(LightShadow) [circular ${part} data]`;
+    const selected = cases.filter((one) => one.id === id);
+    expect(runCases(selected, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(
+      runCases(selected, upstream, () => ({ ...upstream, LightShadow: MutatesFirst })).outcomes[id],
+    ).toBe("mismatch");
+  }
+});
+
+it("checks standalone shadow camera changes and the identity of mutable query results", () => {
+  const upstream = { LightShadow, PerspectiveCamera, OrthographicCamera, Matrix4, Vector3 };
+  const { cases } = buildCases(upstream, new Map());
+  class Wrong extends LightShadow {
+    override getCamera() {
+      return this.camera?.clone();
+    }
+    override getFrameExtents() {
+      return super.getFrameExtents().clone();
+    }
+    override getFrustum() {
+      return super.getFrustum().clone();
+    }
+    override getViewport(index: number) {
+      return super.getViewport(index)?.clone();
+    }
+  }
+  for (const id of [
+    "new LightShadow(PerspectiveCamera) [state]",
+    "LightShadow.getCamera()",
+    "LightShadow.getFrameExtents()",
+    "LightShadow.getFrustum()",
+    "LightShadow.getViewport(0) [live]",
+  ]) {
+    const group = cases.filter((one) => one.id === id);
+    expect(runCases(group, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(
+      runCases(group, upstream, () => ({ ...upstream, LightShadow: Wrong })).outcomes[id],
+    ).toBe("mismatch");
+  }
 });
 
 it("checks BundleGroup defaults, strict invalidation and independent recursive copies", () => {

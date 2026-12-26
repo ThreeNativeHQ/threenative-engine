@@ -13,6 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { withTextureSources } from "../src/browser-entry.js";
 
+import { LightShadow } from "three";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -85,10 +86,12 @@ describe("the browser-JS back end", () => {
         .flatMap((side) => Object.getOwnPropertyNames(side))
         .filter((key) => key !== "constructor");
       // PRD-540: scene-graph classes also carry the JavaScript-side members (browser-surface.spec.ts).
-      // Disposable classes (textures, materials, geometries) and AnimationClip carry `userData` as three's do.
+      // LightShadow has dispose() but carries no userData in pinned three.
+      if (name === "LightShadow") expect("userData" in new LightShadow()).toBe(false);
       const language: readonly string[] = binding.members.includes("parent")
         ? LANGUAGE_MEMBERS
-        : binding.methods.includes("dispose") || name === "AnimationClip"
+        : (name !== "LightShadow" && binding.methods.includes("dispose")) ||
+            name === "AnimationClip"
           ? ["userData"]
           : [];
       const expected = new Set([
