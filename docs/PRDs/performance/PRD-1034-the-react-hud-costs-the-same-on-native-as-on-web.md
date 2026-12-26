@@ -24,6 +24,9 @@ A marker of 64 x 64 pixels pays for the full 1920 x 1080 picture three times. Th
 - [x] The renderer uploads only those tiles. Proof: `gpu_resources_test borrowed_texture_writes` (two far parts arrive and nothing around them does) and `render_database_test overlay_over_frame` (4 + 28 bytes for the parts, 64 for a frame with an unknown base) exit 0 on Debian, Iris Xe, 2026-12-25, with 7 neighbor cases.
 - [x] A state of the game wakes the web thread at once, not at its next 8 ms timer. Proof: `a_command_wakes_the_web_thread_once_until_it_is_served` passes, and it fails when `send` only queues.
 
+- [x] A page's frame is read as soon as WebKit commits it. GDK painted the offscreen window on a 60 Hz clock of its own, so each frame waited for it, and a page on a faster monitor could show 60 pictures at most. Proof: `a_page_frame_is_read_as_soon_as_webkit_commits_it`, 3 to 4 ms at the median against 33 ms without the fix, 8 of 8 paired runs (small page, software drawing, 2026-12-25).
+- [x] The player always quits. WebKit can deadlock when the thread of its run loop exits while a message of the page arrives. Proof: `a_page_that_keeps_talking_does_not_hold_the_exit`, 0 of 180 runs hang against 9 of 180 with the old exit.
+
 ### Phase 2: measure native against web
 
 - [ ] `verify-ui-cadence` gets `--target web`, so one screen capture judges both platforms. Written, not run yet.
@@ -48,6 +51,6 @@ A marker of 64 x 64 pixels pays for the full 1920 x 1080 picture three times. Th
 - [ ] AC-5: `player-ui-rate`, `player-ui-latency`, `player-ui-overlay`, `player-ui-bridge` and `late_pipelines` pass.
 - [ ] AC-6: A visual judge that did not write the change returns NEUTRAL or IMPROVEMENT on HUD frames before and after.
 
-## Possible limit (not measured)
+## The 60 Hz limit
 
-A comment in `offscreen.rs` says that the page runs at 60 Hz. A browser follows the monitor. If the comment is right, the two are equal on a 60 Hz monitor, which is what the owner has (`xrandr`, 2026-12-25). On a 144 Hz monitor web can show more HUD pictures. Check this in phase 3: the Omaha tools use a 240 Hz display.
+Measured with a small WebKitGTK program and a simulated 144 Hz monitor (2026-12-25): 60 pictures a second through GDK's clock, 143 when each frame is read at its commit. A display without a real monitor behind it, like the hidden one of the tests, gives WebKit no refresh signal, so there the page's own animation stays at 60 while Chrome runs at 240. That is a limit of the test display. A real monitor above 60 Hz is not measured.
