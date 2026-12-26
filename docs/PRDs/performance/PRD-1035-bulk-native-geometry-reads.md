@@ -34,13 +34,15 @@ engines. This is a load/assembly lever, not evidence of a per-frame rendering bo
 ### Phase 2 — qualify the engine change
 
 - [x] Run all thirteen geometry edge cases on both arms, including expanded controls. proof: standalone build of `geometry_edges_test.cpp`, 13/13 on both; ASan/UBSan 13/13 on the candidate (LeakSanitizer unavailable under sandbox ptrace).
-- [ ] Refresh native coverage using the exact candidate and verify the full native suite. proof: `pnpm --filter @threenative/runtime-native native:coverage`.
-- [ ] Measure the equivalent production game load on a real graphics adapter, with matched assets. proof: existing packed-game playtest and loading report on both arms.
+- [x] Refresh native coverage using the exact candidate and verify the full native suite. proof: `pnpm --filter @threenative/runtime-native native:coverage`. Result on 2026-12-26, joined with #1038 and #1039: exit 0, no failed test, 81.68% in total, source digest `4a4616889ed5`. The Wasm engine suite passes 300 of 300.
+- [x] Measure the equivalent production game load on a real graphics adapter, with matched assets. proof: existing packed-game playtest and loading report on both arms. Result on 2026-12-26, joined with #1038 and #1039, against develop: no gain and no loss.
+  - Start to ready on an idle Intel HD 620, median of the paired differences: rts -16 ms (8 pairs, 2,111 ms before), open-world -56 ms (8 pairs, 4,574 ms), squad-commander -25 ms (7 pairs, 4,232 ms). All inside the noise.
+  - RTX 2080, two rounds: all 12 playtests pass. GPU p95 in the calm round 2.82 to 2.90, 5.33 to 5.47 and 3.45 to 3.49 ms. Two rounds are too few to claim a change.
 
 ## Acceptance criteria
 
 - [x] All retained component benchmarks improve beyond the baseline noise in at least four of five pairs, with matching checksums. proof: `bash benchmark/geometry-cpu/run.sh b994567a /tmp/geometry-results 3`; see receipt below.
-- [ ] Confirm full product correctness and no material regression on the matched real game. proof: full native qualification, browser playtest and matched load report.
+- [ ] Confirm full product correctness and no material regression on the matched real game. proof: full native qualification, browser playtest and matched load report. Open: the three starter kits above are matched, and one large game ran without an error on the candidate only. A matched pair of that game and the native player are not measured.
 
 ## Results
 
