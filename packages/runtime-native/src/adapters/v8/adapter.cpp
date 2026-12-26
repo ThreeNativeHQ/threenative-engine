@@ -787,6 +787,7 @@ void Adapter::keepBy(Wrapper* w, Wrapper* holder) {
     if (w->holder == holder) return;
     v8::HandleScope scope(isolate_);
     v8::Local<v8::Context> ctx = context_v8_.Get(isolate_);
+    v8::Context::Scope contextScope(ctx);  // a safe point of the player runs outside any context
     if (Wrapper* from = w->holder) {
         const auto list = from->object.Get(isolate_)->GetInternalField(kKeepsField).As<v8::Value>().As<v8::Array>();
         const size_t at = unlist(w);

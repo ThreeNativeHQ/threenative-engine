@@ -1507,7 +1507,11 @@ void collectVisits() {
         v8::String::Utf8Value text(rt.isolate, result);
         return std::string(*text ? *text : "");
     };
-    const auto settle = [&] { for (int i = 0; i < 17; ++i) adapter.collect(); };  // to the end of a round
+    const auto settle = [&] {  // to the end of a round, with no context entered, as the player calls it
+        ctx->Exit();
+        for (int i = 0; i < 17; ++i) adapter.collect();
+        ctx->Enter();
+    };
     const auto gc = [&] { for (int i = 0; i < 4; ++i) rt.isolate->LowMemoryNotification(); };
     CHECK(js(R"JS(
         globalThis.scene = new Group();
