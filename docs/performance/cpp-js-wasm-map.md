@@ -243,6 +243,7 @@ PRD-1032 owns these rows.
 | S-12 | Web, shooter: the C++ check that merged objects stand still (`SourceGuard::same`, `bindings_scene.cpp`) takes 5.9% of the busy time, about 0.4 ms a picture on an Iris Xe | OPEN LEAD, not a bridge cost: the check runs in C++. It compares every ancestor of the merged objects in each picture. A change counter on the object could replace the compare |
 | S-13 | Web, all 26 kits of the second profile pass: the engine reads the clock (`emscripten_get_now`) for its own stage times, four times for each offscreen pass. 0.02 to 0.2 ms a picture | CLOSED: cost of the frame report, and `cpuMetersOff` switches it off |
 | S-14 | Web, `rain` kit: 15 pictures a second on an Iris Xe | CLOSED: not the bridge. GPU time 63 ms a picture, frame work in the page 3.2 ms |
+| S-15 | A game that holds its start always gets a second warm-up when it has a cutout material: setting `alphaToCoverage` raises `material.version` in the owned engine, so the engine takes its own change for new content | FIXED: the renderer converts the cutouts before the snapshot. Test: one held warm-up before, none now, and new content still gets one. Reported from a game: about 100 ms on Intel and 150 ms on an RTX 2080 at each start. The gain with the fix is not measured yet |
 
 ## E. Closed, parked or rejected
 

@@ -774,6 +774,8 @@ export async function startGameWorld<TState extends object, TPhysics>(
   const rememberWarmUp = (extraCompute: readonly unknown[] = []) => {
     if (!startupReadiness.hasHolds) return;
     const compute = () => [...extraCompute, ...game.computeDriven.warmupNodes];
+    // The owned engine raises `material.version` on this conversion, so it goes before the snapshot.
+    renderer.convertCutouts?.(threeScene);
     const unchanged = observeWarmUpInputs(threeScene, compute);
     return (report: IWarmUpReport | undefined): void => {
       if (

@@ -1,6 +1,13 @@
 import "../../../test-support/project-init.js";
-import { DirectionalLight, Object3D, Texture } from "three";
-import { describe, expect, it } from "vitest";
+import {
+  BoxGeometry,
+  DirectionalLight,
+  Mesh,
+  MeshStandardMaterial,
+  Object3D,
+  Texture,
+} from "three";
+import { describe, expect, it, vi } from "vitest";
 import { defineGame } from "../src/game.js";
 import { VirtualShadowNode } from "../src/render/virtual-shadow.js";
 import type { ICtx, IStartupTimeline } from "../src/scene.js";
@@ -176,6 +183,105 @@ describe("startup timeline", () => {
       expect(capturedCtx?.startup.progress).toBe(1);
       expect(capturedCtx?.startup.phase).toBe("ready");
     } finally {
+      await game.stop();
+      Object.defineProperty(globalThis, "requestAnimationFrame", {
+        configurable: true,
+        value: requestFrame,
+      });
+    }
+  });
+
+  // The owned engine raises `material.version` when `alphaToCoverage` is set, and the renderer sets
+  // it on every cutout inside the first warm-up. That is the engine's own change, not new content.
+  it.each([
+    ["reuses the first warm-up when only the engine touched the cutouts", false, 0],
+    ["warms again when held work added a material", true, 1],
+  ])("%s", async (_name, streams, heldWarmUps) => {
+    const canvas = new EventTarget() as EventTarget & Partial<HTMLCanvasElement>;
+    Object.defineProperties(canvas, {
+      clientHeight: { configurable: true, value: 90 },
+      clientWidth: { configurable: true, value: 160 },
+      parentElement: { configurable: true, value: null },
+    });
+    let ctx!: ICtx;
+    let land: () => void = () => undefined;
+    const cutout = new MeshStandardMaterial({ alphaTest: 0.5 });
+    let coverage = false;
+    Object.defineProperty(cutout, "alphaToCoverage", {
+      get: () => coverage,
+      set: (value: boolean) => {
+        coverage = value;
+        cutout.needsUpdate = true;
+      },
+    });
+    class Held extends Scene {
+      static override readonly initialState = {};
+      override enter(context: ICtx): undefined {
+        ctx = context;
+        ctx.canvasLayer.opaque = true;
+        ctx.scene.add(new Mesh(new BoxGeometry(), cutout));
+        ctx.startup.hold(
+          "tier",
+          new Promise<void>((resolve) => {
+            land = resolve;
+          }),
+        );
+        return undefined;
+      }
+    }
+    let frame!: (time: number) => void;
+    const lines: string[] = [];
+    const info = vi.spyOn(console, "info").mockImplementation((...line) => {
+      lines.push(line.join(" "));
+    });
+    const log = vi.spyOn(console, "log").mockImplementation((...line) => {
+      lines.push(line.join(" "));
+    });
+    const requestFrame = globalThis.requestAnimationFrame;
+    Object.defineProperty(globalThis, "requestAnimationFrame", {
+      configurable: true,
+      value: (callback: (time: number) => void) => {
+        frame = callback;
+        return 1;
+      },
+    });
+    const game = defineGame({
+      renderer: {
+        canvas: canvas as never,
+        preferWebGPU: false,
+        webgl2Factory: () =>
+          ({
+            compileAsync: async () => undefined,
+            domElement: canvas,
+            render: () => undefined,
+            samples: 4,
+            setSize: () => undefined,
+          }) as never,
+      },
+      scenes: { held: Held },
+      start: "held",
+    });
+    try {
+      await game.start();
+      for (let index = 1; index <= 60 && ctx.startup.phase !== "ready"; index += 1) {
+        if (index === 13) {
+          if (streams) ctx.scene.add(new Mesh(new BoxGeometry(), new MeshStandardMaterial()));
+          land();
+        }
+        frame(index * 16.7);
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      }
+      expect(ctx.startup.phase).toBe("ready");
+      expect(coverage).toBe(true);
+      expect(lines.filter((line) => line.startsWith('TN_STARTUP_WARMUP:{"compiled'))).toHaveLength(
+        1,
+      );
+      expect(lines.filter((line) => line.includes("TN_STARTUP_WARMUP_HELD"))).toHaveLength(
+        heldWarmUps,
+      );
+    } finally {
+      info.mockRestore();
+      log.mockRestore();
       await game.stop();
       Object.defineProperty(globalThis, "requestAnimationFrame", {
         configurable: true,
