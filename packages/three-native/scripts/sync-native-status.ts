@@ -72,6 +72,7 @@ const FIELD_TYPE_OVERRIDE: Record<string, string> = {
   "CurvePath.curves": "object[]",
   // @types/three names these by union aliases the catalog does not publish; they are three's numbers.
   "Texture.format": "number",
+  "Texture.internalFormat": "string | null",
   "Texture.type": "number",
   "BufferGeometry.groups": "string",
   // three's `indirect` is an IndirectStorageBufferAttribute, which three/webgpu publishes and this catalog

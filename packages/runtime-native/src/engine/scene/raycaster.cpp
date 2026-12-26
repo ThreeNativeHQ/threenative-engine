@@ -1,5 +1,6 @@
 #include "engine/scene/raycaster.h"
 #include "engine/foundation/operation_trace.h"
+#include "engine/foundation/math/ieee754.h"
 #include "engine/scene/nodes.h"
 #include "engine/scene/material.h"
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 
@@ -558,6 +560,55 @@ bool Mesh::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
     }
     return true;
 }
+// three r188 Sprite.raycast: construct the billboard in camera space, then intersect in world space.
+bool Sprite::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
+    TN_TRACE_OPERATION();
+    const Camera* camera = caster.camera;
+    if (!camera) throw std::invalid_argument("Sprite.raycast needs Raycaster.camera");
+    if (!material) throw std::invalid_argument("Sprite.raycast needs a material");
+    Matrix4 modelView;
+    modelView.multiplyMatrices(camera->matrixWorldInverse, matrixWorld);
+    Vector3 origin, worldScale;
+    origin.setFromMatrixPosition(modelView);
+    worldScale.setFromMatrixScale(matrixWorld);
+    if (!material->sizeAttenuation && dynamic_cast<const PerspectiveCamera*>(camera))
+        worldScale.multiplyScalar(-origin.z);
+
+    const double angle = material->rotation;
+    double sine = 0, cosine = 1;
+    if (angle != 0) ieee754::sincos(angle, sine, cosine);
+    const auto vertex = [&](double x, double y) {
+        const double dx = (x - center.x + 0.5) * worldScale.x;
+        const double dy = (y - center.y + 0.5) * worldScale.y;
+        Vector3 point = origin;
+        point.x += angle == 0 ? dx : cosine * dx - sine * dy;
+        point.y += angle == 0 ? dy : sine * dx + cosine * dy;
+        point.applyMatrix4(camera->matrixWorld);
+        return point;
+    };
+    const Vector3 a = vertex(-0.5, -0.5), c = vertex(0.5, 0.5);
+    Vector3 b = vertex(0.5, -0.5);
+    Vector2 uvB(1, 0);
+    Intersection hit;
+    if (!caster.ray.intersectTriangle(a, b, c, false, hit.point)) {
+        b = vertex(-0.5, 0.5);
+        uvB.set(0, 1);
+        if (!caster.ray.intersectTriangle(a, c, b, false, hit.point)) return true;
+    }
+    hit.distance = caster.ray.origin.distanceTo(hit.point);
+    if (hit.distance < caster.near || hit.distance > caster.far) return true;
+    // Interpolate in A,B,C order even on the second triangle, as in Sprite.js.
+    Vector3 weights;
+    if (Triangle::getBarycoord(hit.point, a, b, c, weights)) {
+        Vector2 uv;
+        uv.addScaledVector({0, 0}, weights.x).addScaledVector(uvB, weights.y).addScaledVector({1, 1}, weights.z);
+        hit.uv = uv;
+    }
+    hit.object = this;
+    hits.push_back(hit);
+    return true;
+}
+
 // three r188 Line.raycast and its checkIntersection: the bounding sphere grown by the threshold, then
 // every segment (LineSegments steps by two) within the threshold scaled to the line's local space.
 bool Line::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {

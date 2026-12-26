@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <stdexcept>
@@ -199,6 +200,10 @@ public:
     uint16_t minFilter = static_cast<uint16_t>(TextureFilter::LinearMipmapLinear);
     uint16_t format = kTextureRGBAFormat;
     uint16_t type = kTextureUnsignedByteType;
+    // r188 public options. Retained for CPU reads and cloning, not consumed by the owned renderer.
+    double channel = 0;
+    std::optional<std::string> internalFormat;
+    bool matrixAutoUpdate = true, normalized = false;
     double unpackAlignment = 4;  // Texture metadata only. The owned WebGPU upload uses its own row layout.
     bool flipY = true; // TextureLoader images; DataTexture and GLTFLoader override false.
     bool generateMipmaps = true; // three's Texture default; DataTexture overrides false.

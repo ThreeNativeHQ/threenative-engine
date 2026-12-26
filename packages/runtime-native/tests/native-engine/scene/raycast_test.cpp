@@ -676,7 +676,63 @@ int bvh() {
     measure(true); measure(false);
     return differ ? 1 : 0;
 }
+void spriteRaycast() {
+    Sprite sprite;
+    sprite.updateMatrixWorld(true);
+    Raycaster caster({0.125, 0.25, 7}, {0, 0, -1});
+    bool refused = false;
+    try { (void)caster.intersectObject(sprite); }
+    catch (const std::invalid_argument&) { refused = true; }
+    check(refused, "sprite needs a camera");
+    PerspectiveCamera camera;
+    camera.position.set(0, 0, 7);
+    camera.updateMatrixWorld(true);
+    caster.camera = &camera;
+    const auto uv = [&](double u, double v, const char* label) {
+        const auto result = caster.intersectObject(sprite);
+        check(result.size() == 1 && result[0].object == &sprite && result[0].uv &&
+              std::abs(result[0].distance - 7) < 1e-12 &&
+              std::abs(result[0].uv->x - u) < 1e-12 && std::abs(result[0].uv->y - v) < 1e-12, label);
+    };
+    uv(0.625, 0.75, "sprite upper triangle");
+    caster.far = 6;
+    check(caster.intersectObject(sprite).empty(), "sprite beyond far");
+    caster.near = caster.far = 7;
+    caster.set({0, 0, 7}, {0, 0, -1});
+    uv(0.5, 0.5, "sprite diagonal once at inclusive limits");
+    caster.near = 8;
+    caster.far = 10;
+    check(caster.intersectObject(sprite).empty(), "sprite before near");
+    caster.near = 0;
+    sprite.scale.set(2, 1, 1);
+    sprite.center.set(0.25, 0.25);
+    sprite.material->rotation = 1.5707963267948966;
+    sprite.updateMatrixWorld(true);
+    caster.set({-0.5, 0.5, 7}, {0, 0, -1});
+    uv(0.5, 0.75, "sprite nonuniform scale, center and rotation");
+    sprite.scale.set(1, 1, 1);
+    sprite.center.set(0.5, 0.5);
+    sprite.material->rotation = 0;
+    sprite.material->sizeAttenuation = false;
+    sprite.updateMatrixWorld(true);
+    caster.set({1.75, -1.75, 7}, {0, 0, -1});
+    uv(0.75, 0.25, "sprite perspective fixed size");
+    OrthographicCamera ortho;
+    ortho.position.set(0, 0, 7);
+    ortho.updateMatrixWorld(true);
+    caster.camera = &ortho;
+    check(caster.intersectObject(sprite).empty(), "orthographic sprite does not grow with depth");
+    camera.position.set(7, 0, 0);
+    camera.rotation.set(0, 1.5707963267948966, 0);
+    camera.updateMatrixWorld(true);
+    caster.camera = &camera;
+    sprite.material->sizeAttenuation = true;
+    caster.set({7, -0.25, -0.25}, {-1, 0, 0});
+    uv(0.75, 0.25, "sprite faces rotated camera");
+}
+
 int raycaster() {
+    spriteRaycast();
     const auto table=read(TN_RAYCASTER_REFERENCE); auto scene=build(field(table,"scene")); scene->updateMatrixWorld(true);
     int count=0, observations=0;
     for(const auto& test:field(table,"rays").items()) {

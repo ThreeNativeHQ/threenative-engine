@@ -1144,6 +1144,70 @@ it("checks disposal dispatch even when the return is undefined", () => {
   expect(runCases(dispose, upstream, () => upstream).outcomes[id]).toBe("pass");
 });
 
+it("observes texture metadata, live UV vectors and source identity across clones", () => {
+  const upstream = {
+    Texture,
+    DataTexture,
+    Data3DTexture,
+    DataArrayTexture,
+    DepthTexture,
+    StorageTexture,
+    Storage3DTexture,
+  };
+  const selected = buildCases(upstream, new Map()).cases.filter(({ id }) =>
+    /\.(channel|internalFormat|matrixAutoUpdate|normalized|mipmapsAutoUpdate|source|offset|repeat|center) \(read\)$/u.test(
+      id,
+    ),
+  );
+  expect(selected).toHaveLength(63);
+  expect(Object.values(runCases(selected, upstream, () => upstream).outcomes)).toEqual(
+    selected.map(() => "pass"),
+  );
+  class Broken extends Texture {
+    override clone() {
+      const copy = super.clone();
+      copy.channel = 0;
+      copy.internalFormat = null;
+      copy.matrixAutoUpdate = true;
+      copy.normalized = false;
+      copy.mipmapsAutoUpdate = true;
+      Object.assign(copy, {
+        source: new Texture().source,
+        offset: this.offset,
+        repeat: this.repeat,
+        center: this.center,
+      });
+      return copy;
+    }
+  }
+  const texture = selected.filter(({ id }) => id.startsWith("Texture."));
+  expect(texture).toHaveLength(9);
+  expect(
+    Object.values(runCases(texture, upstream, () => ({ ...upstream, Texture: Broken })).outcomes),
+  ).toEqual(texture.map(() => "mismatch"));
+  class Dirty extends Texture {
+    constructor() {
+      super();
+      let channel = this.channel;
+      Object.defineProperty(this, "channel", {
+        get: () => channel,
+        set: (value: number) => {
+          channel = value;
+          this.needsUpdate = true;
+        },
+      });
+    }
+  }
+  const id = "Texture.channel (read)";
+  expect(
+    runCases(
+      texture.filter((c) => c.id === id),
+      upstream,
+      () => ({ ...upstream, Texture: Dirty }),
+    ).outcomes[id],
+  ).toBe("mismatch");
+});
+
 it("checks texture unpack alignment defaults, writes, versions and clone isolation", () => {
   const upstream = {
     Texture,
@@ -1682,6 +1746,7 @@ it("rejects missing, reordered, rewrapped or geometrically wrong ray hits and ig
         parameters: [
           { name: "object", type: name.endsWith("s") ? "Object3D[]" : "Object3D", optional: false },
           { name: "recursive", type: "boolean", optional: true },
+          { name: "target", type: "Intersection[]", optional: true },
         ],
       },
     ],
@@ -1724,6 +1789,57 @@ it("rejects missing, reordered, rewrapped or geometrically wrong ray hits and ig
     for (const hit of hits) hit.point.z += 1;
   });
   check("Raycaster.intersectObject(Object3D, false)", () => undefined, true);
+  class Replaced extends Raycaster {
+    override intersectObject(
+      object: Object3D,
+      recursive?: boolean,
+      target?: import("three").Intersection[],
+    ) {
+      return super.intersectObject(object, recursive, target).slice();
+    }
+  }
+  class Rewrapped extends Raycaster {
+    override intersectObject(
+      object: Object3D,
+      recursive?: boolean,
+      target?: import("three").Intersection[],
+    ) {
+      if (target?.[0]) target[0] = { ...target[0] };
+      return super.intersectObject(object, recursive, target);
+    }
+  }
+  class FirstOnly extends Raycaster {
+    override intersectObjects(
+      objects: Object3D[],
+      recursive?: boolean,
+      target?: import("three").Intersection[],
+    ) {
+      return super.intersectObjects(objects.slice(0, 1), recursive, target);
+    }
+  }
+  class Unsorted extends Raycaster {
+    override intersectObjects(
+      objects: Object3D[],
+      recursive?: boolean,
+      target: import("three").Intersection[] = [],
+    ) {
+      target.push(...super.intersectObjects(objects, recursive));
+      return target;
+    }
+  }
+  for (const [id, Candidate] of [
+    ["Raycaster.intersectObject(Object3D, true, [])", Replaced],
+    ["Raycaster.intersectObject(Object3D, true, seeded target)", Rewrapped],
+    ["Raycaster.intersectObjects([Object3D], true, seeded target)", Unsorted],
+    ["Raycaster.intersectObjects([Object3D, Mesh], true, seeded target)", FirstOnly],
+    ["Raycaster.intersectObjects([Object3D, Mesh], false, seeded target)", FirstOnly],
+  ] as const) {
+    const selected = cases.filter((one) => one.id === id);
+    expect(runCases(selected, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(
+      runCases(selected, upstream, () => ({ ...upstream, Raycaster: Candidate })).outcomes[id],
+    ).toBe("mismatch");
+  }
 });
 
 it("requires exact lookup identity below an invisible parent and invalidation after removal", () => {

@@ -2583,6 +2583,12 @@ Value intersections(Store& store, const std::vector<Intersection>& hits) {
         fields.emplace_back("distance", Value::of(h.distance));
         fields.emplace_back("point", vector(h.point, "Vector3"));
         fields.emplace_back("object", foundObject(store, h.object));
+        if (h.object && h.object->type() == "Sprite") {
+            fields.emplace_back("uv", h.uv ? vector(*h.uv, "Vector2") : Value{});
+            fields.emplace_back("face", Value{});
+            values.push_back(Value::record(std::move(fields)));
+            continue;
+        }
         fields.emplace_back("faceIndex", Value::of(double(h.faceIndex)));
         fields.emplace_back("face", Value::record({{"a", Value::of(double(h.face.a))}, {"b", Value::of(double(h.face.b))},
             {"c", Value::of(double(h.face.c))}, {"normal", vector(h.face.normal, "Vector3")},
@@ -2622,6 +2628,12 @@ Value flatIntersections(Store& store, const std::vector<Intersection>& hits) {
         fields.emplace_back("distance", Value::of(h.distance));
         fields.emplace_back("point", v3(h.point));
         fields.emplace_back("object", foundObject(store, h.object));
+        if (h.object && h.object->type() == "Sprite") {
+            fields.emplace_back("uv", h.uv ? v2(*h.uv) : Value{});
+            fields.emplace_back("face", Value{});
+            values.push_back(Value::record(std::move(fields)));
+            continue;
+        }
         fields.emplace_back("faceIndex", Value::of(double(h.faceIndex)));
         fields.emplace_back("face", Value::record({{"a", Value::of(double(h.face.a))}, {"b", Value::of(double(h.face.b))},
             {"c", Value::of(double(h.face.c))}, {"normal", v3(h.face.normal)},

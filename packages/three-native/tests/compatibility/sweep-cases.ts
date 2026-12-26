@@ -112,7 +112,12 @@ const RECIPES: Record<string, (ns: Ns) => Obj> = {
 const shortView = variant("Float32Array[3]", () =>
   new Float32Array([55, 1.5, -2, 260, 66]).subarray(1, 4),
 );
+// Between the near and far hits. Sorting must preserve the caller's entry and its point.
+const seededHits = variant("seeded target", (ns) => [
+  { distance: 6, point: neu(ns, "Vector3", 0.125, 0.25, 1), object: neu(ns, "Object3D") },
+]);
 const SHAPES: Record<string, readonly IVariant[]> = {
+  "Intersection[]": [seededHits, variant("[]", () => [])],
   number: [variant("1", () => 1), variant("0", () => 0), variant("2.5", () => 2.5)],
   /** A count, index or extent: three floors nothing, so a fraction there is a caller bug, not a shape. */
   integer: [variant("1", () => 1), variant("0", () => 0), variant("2", () => 2)],
@@ -1549,10 +1554,44 @@ function batchBounds(method: string, populated: boolean): ICase {
 
 // A nearer grandchild is visited after its parent. Correct hits must be distance-sorted
 // and point back to the original objects, including a renderable root when it is hit.
-function rayHits(ns: Ns, target: Obj, args: unknown[], invoke: () => unknown) {
+function rayHits(ns: Ns, target: Obj, args: unknown[], label: string, invoke: () => unknown) {
   const { Vector3, Vector2, Mesh, BoxGeometry, MeshBasicMaterial } = ns as typeof import("three");
   const ray = target as unknown as import("three").Raycaster;
   const root = (Array.isArray(args[0]) ? args[0][0] : args[0]) as import("three").Object3D;
+  const supplied = args[2] as import("three").Intersection[] | undefined;
+  const sentinel = supplied?.[0];
+  const pointBefore = sentinel?.point;
+  const objectBefore = sentinel?.object;
+  const second = Array.isArray(args[0])
+    ? (args[0][1] as import("three").Object3D | undefined)
+    : undefined;
+  if (second) {
+    second.position.z = 4;
+    second.updateMatrixWorld(true);
+  }
+  // Existing bare calls retain their original inputs. The new target overload also exercises
+  // valid sprite camera and single-bone skinning setups.
+  if (supplied && (label.startsWith("Sprite,") || label.startsWith("[Sprite],"))) {
+    const { PerspectiveCamera } = ns as typeof import("three");
+    ray.camera = new PerspectiveCamera();
+    ray.camera.position.z = 7;
+    ray.camera.updateMatrixWorld(true);
+  }
+  if (supplied && (label.startsWith("SkinnedMesh,") || label.startsWith("[SkinnedMesh],"))) {
+    const { Bone, Skeleton, BufferAttribute } = ns as typeof import("three");
+    const mesh = root as import("three").SkinnedMesh;
+    const position = mesh.geometry.getAttribute("position");
+    if (!position) throw Error("missing skin positions");
+    const count = position.count;
+    const weights = new Float32Array(count * 4);
+    for (let i = 0; i < count; ++i) weights[i * 4] = 1;
+    mesh.geometry.setAttribute("skinWeight", new BufferAttribute(weights, 4));
+    mesh.geometry.setAttribute("skinIndex", new BufferAttribute(new Uint16Array(count * 4), 4));
+    const bone = new Bone();
+    mesh.add(bone);
+    const Skin = Skeleton as new (bones: import("three").Bone[]) => import("three").Skeleton;
+    mesh.bind(new Skin([bone]));
+  }
   const far = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
   const near = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
   far.position.z = -2;
@@ -1569,11 +1608,38 @@ function rayHits(ns: Ns, target: Obj, args: unknown[], invoke: () => unknown) {
     distanceToRay?: number;
   })[];
   const values = [root.position.y, hits.length];
+  if (supplied) values.push(Number(result === supplied), supplied.length);
+  if (sentinel)
+    values.push(
+      hits.indexOf(sentinel),
+      Number(sentinel.point === pointBefore),
+      Number(sentinel.object === objectBefore),
+    );
+  if (second)
+    values.push(
+      Number(hits.some((hit) => hit.object === second)),
+      Number(
+        Array.isArray(args[0]) &&
+          args[0].length === 2 &&
+          args[0][0] === root &&
+          args[0][1] === second,
+      ),
+    );
   const vector = (v: import("three").Vector3) => [Number(v instanceof Vector3), v.x, v.y, v.z];
   for (const hit of hits) {
     const { object, point, face, barycoord, normal, uv } = hit;
     values.push(
-      object === root ? 1 : object === far ? 2 : object === near ? 3 : NaN,
+      object === root
+        ? 1
+        : object === far
+          ? 2
+          : object === near
+            ? 3
+            : second && object === second
+              ? 4
+              : sentinel && object === objectBefore
+                ? 5
+                : NaN,
       hit.distance,
       ...vector(point),
       Number(hit.index !== undefined),
@@ -2706,7 +2772,7 @@ function methodCase(
         className === "Raycaster" &&
         (method === "intersectObject" || method === "intersectObjects")
       )
-        return rayHits(ns, target, args, () =>
+        return rayHits(ns, target, args, list.label, () =>
           measure(() => (fn as Fn).apply(target, args), target, "near"),
         );
       if (method === "addEventListener" || method === "removeEventListener")
@@ -3503,6 +3569,28 @@ function methodCases(
       });
       continue;
     }
+    if (className === "Raycaster" && method === "intersectObjects") {
+      for (const recursive of [true, false]) {
+        const test = methodCase(
+          className,
+          method,
+          {
+            label: `[Object3D, Mesh], ${recursive}, seeded target`,
+            make(ns) {
+              const three = ns as typeof import("three");
+              const { Object3D, Mesh, BoxGeometry, MeshBasicMaterial } = three;
+              return [
+                [new Object3D(), new Mesh(new BoxGeometry(), new MeshBasicMaterial())],
+                recursive,
+                seededHits.make(ns),
+              ];
+            },
+          },
+          sample,
+        );
+        cases.set(test.id, test);
+      }
+    }
     if (sample.isObject3D && method === "getObjectById") {
       for (const label of ["self.id", "child.id", "hiddenLeaf.id", "detached.id", "parent.id"]) {
         const test = methodCase(className, method, { label, make: () => [] }, sample);
@@ -4219,6 +4307,112 @@ function fieldCases(
           );
           geometry.setDrawRange(4, 7);
           values.push(range.start, range.count, Number(range === geometry.drawRange));
+          return new ObservedEffect(values);
+        }
+        if (sample.isTexture && field === "source") {
+          const texture = target as unknown as import("three").Texture;
+          const held = measure(() => texture.source, target) as typeof texture.source & {
+            isTextureSource: boolean;
+          };
+          const peer = receiver(ns, className) as unknown as import("three").Texture;
+          const version = texture.version;
+          const initial = held.version;
+          const values = [
+            Number(held === texture.source),
+            Number(held !== peer.source),
+            Number(held.isTextureSource === true),
+            Number(held.dataReady === true),
+            initial,
+          ];
+          held.dataReady = false;
+          held.needsUpdate = true;
+          values.push(
+            Number(!texture.source.dataReady),
+            Number(peer.source.dataReady),
+            texture.source.version - initial,
+            texture.version - version,
+          );
+          texture.needsUpdate = true;
+          values.push(
+            Number(held === texture.source),
+            held.version - initial,
+            texture.version - version,
+          );
+          const clone = texture.clone();
+          values.push(
+            Number(held === clone.source),
+            Number(clone.source.dataReady),
+            clone.source.version,
+            held.version,
+          );
+          held.dataReady = true;
+          values.push(Number(texture.source.dataReady), Number(clone.source.dataReady));
+          return new ObservedEffect(values);
+        }
+        if (sample.isTexture && (field === "offset" || field === "repeat" || field === "center")) {
+          const texture = target as unknown as import("three").Texture;
+          const held = measure(() => texture[field], target) as import("three").Vector2;
+          const version = texture.version;
+          const values = [
+            Number(held === texture[field]),
+            Number(held.isVector2 === true),
+            held.x,
+            held.y,
+          ];
+          if (field === "center") texture.repeat.set(2, 3);
+          const set = held.set(0.25, -0.5);
+          texture.updateMatrix();
+          values.push(
+            Number(set === held),
+            texture[field].x,
+            texture[field].y,
+            ...texture.matrix.elements,
+            texture.version - version,
+          );
+          const clone = texture.clone();
+          values.push(Number(held !== clone[field]), clone[field].x, clone[field].y);
+          clone[field].x = 0.75;
+          texture[field].y = 0.125;
+          values.push(
+            held.x,
+            held.y,
+            clone[field].x,
+            clone[field].y,
+            Number(held === texture[field]),
+          );
+          return new ObservedEffect(values);
+        }
+        if (
+          sample.isTexture &&
+          /^(channel|internalFormat|matrixAutoUpdate|normalized|mipmapsAutoUpdate)$/u.test(field)
+        ) {
+          const initial = measure(() => target[field], target);
+          const source = target.source as Obj;
+          const changed = field === "channel" ? 2 : field === "internalFormat" ? "RGBA8" : !value;
+          const version = Number(target.version);
+          const sourceVersion = Number(source.version);
+          const values = [Number(initial === value)];
+          for (const next of [changed, value, changed]) {
+            target[field] = next;
+            values.push(
+              Number(target[field] === next),
+              Number(target.version) - version,
+              Number(source.version) - sourceVersion,
+            );
+          }
+          const clone = (target.clone as Fn).call(target) as Obj;
+          const clonedVersion = Number(clone.version);
+          values.push(Number(clone !== target), Number(clone[field] === changed));
+          target[field] = value;
+          values.push(Number(target[field] === value), Number(clone[field] === changed));
+          clone[field] = value;
+          target[field] = changed;
+          values.push(
+            Number(target[field] === changed),
+            Number(clone[field] === value),
+            Number(target.version) - version,
+            Number(clone.version) - clonedVersion,
+          );
           return new ObservedEffect(values);
         }
         if (sample.isTexture && field === "unpackAlignment") {

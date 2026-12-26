@@ -119,6 +119,10 @@ std::shared_ptr<Texture> Texture::clone() const {
         copy->minFilter = minFilter;
         copy->format = format;
         copy->type = type;
+        copy->channel = channel;
+        copy->internalFormat = internalFormat;
+        copy->matrixAutoUpdate = matrixAutoUpdate;
+        copy->normalized = normalized;
         copy->unpackAlignment = unpackAlignment;
         copy->flipY = flipY;
         copy->generateMipmaps = generateMipmaps;

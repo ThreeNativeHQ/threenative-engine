@@ -3071,6 +3071,11 @@ readonly matrix: Matrix3;
 readonly updateRanges: Array<{ start: number; count: number }>;
 pmremVersion: number;
 unpackAlignment: number;
+channel: number;
+internalFormat: string | null;
+matrixAutoUpdate: boolean;
+mipmapsAutoUpdate: boolean;
+normalized: boolean;
   /** callback listener: EventListener */
   addEventListener(type: string, listener: EventListener): void;
 

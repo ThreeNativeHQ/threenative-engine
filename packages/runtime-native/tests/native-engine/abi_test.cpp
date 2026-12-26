@@ -2853,6 +2853,53 @@ void compressed_texture_levels() {
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
+void texture_metadata(tn_context_t* ctx, Diag& d) {
+    for (const char* cls : {"Texture", "DataTexture", "Data3DTexture", "DataArrayTexture",
+                            "DepthTexture", "StorageTexture", "Storage3DTexture",
+                            "CanvasTexture", "CubeTexture", "CompressedTexture"}) {
+        tn_handle_t texture{};
+        const bool canvas = std::string_view(cls) == "CanvasTexture";
+        const bool compressed = std::string_view(cls) == "CompressedTexture";
+        const tn_value_t args[] = {canvas ? tn_value_t{} : num(2), num(8), num(8), num(36492)};
+        CHECK(tn_construct(ctx, cls, canvas || compressed ? args : nullptr, canvas ? 3 : compressed ? 4 : 0,
+                           &texture, &d.value) == TN_OK);
+        const bool mipmaps = std::string_view(cls) != "Storage3DTexture";
+        const auto check = [&](tn_handle_t handle, bool edited) {
+            tn_value_t result{};
+            CHECK(tn_get(handle, "channel", &result, &d.value) == TN_OK);
+            CHECK(result.kind == TN_VALUE_NUMBER && result.number == (edited ? 2 : 0));
+            CHECK(tn_get(handle, "internalFormat", &result, &d.value) == TN_OK);
+            CHECK(edited ? result.kind == TN_VALUE_STRING && text(result) == "RGBA8" : result.kind == TN_VALUE_NULL);
+            CHECK(tn_get(handle, "matrixAutoUpdate", &result, &d.value) == TN_OK);
+            CHECK(result.kind == TN_VALUE_BOOL && bool(result.boolean) == !edited);
+            CHECK(tn_get(handle, "normalized", &result, &d.value) == TN_OK);
+            CHECK(result.kind == TN_VALUE_BOOL && bool(result.boolean) == edited);
+            CHECK(tn_get(handle, "mipmapsAutoUpdate", &result, &d.value) == TN_OK);
+            CHECK(result.kind == TN_VALUE_BOOL && bool(result.boolean) == (mipmaps != edited));
+        };
+        const auto set = [&](bool edited) {
+            const auto channel = num(edited ? 2 : 0), format = edited ? stringValue("RGBA8") : tn_value_t{};
+            const auto matrix = boolean(!edited), normalized = boolean(edited), mip = boolean(mipmaps != edited);
+            CHECK(tn_set(texture, "channel", &channel, &d.value) == TN_OK);
+            CHECK(tn_set(texture, "internalFormat", &format, &d.value) == TN_OK);
+            CHECK(tn_set(texture, "matrixAutoUpdate", &matrix, &d.value) == TN_OK);
+            CHECK(tn_set(texture, "normalized", &normalized, &d.value) == TN_OK);
+            CHECK(tn_set(texture, "mipmapsAutoUpdate", &mip, &d.value) == TN_OK);
+        };
+        check(texture, false);
+        set(true);
+        check(texture, true);
+        tn_value_t result{}, clone{}, source{};
+        CHECK(tn_get(texture, "source", &source, &d.value) == TN_OK);
+        CHECK(tn_get(source.handle, "version", &result, &d.value) == TN_OK && result.number == (canvas || compressed ? 1 : 0));
+        CHECK(tn_invoke(texture, "clone", nullptr, 0, &clone, &d.value) == TN_OK && clone.kind == TN_VALUE_HANDLE);
+        set(false);
+        check(texture, false);
+        check(clone.handle, true);
+        CHECK(tn_get(texture, "version", &result, &d.value) == TN_OK && result.number == (canvas || compressed ? 1 : 0));
+    }
+}
+
 void texture_unpack_alignment(tn_context_t* ctx, Diag& d) {
     const auto read = [&](tn_handle_t handle, const char* key) {
         tn_value_t result{};
@@ -2935,6 +2982,7 @@ void data_texture_bytes() {
     tn_context_t* ctx = nullptr;
     Diag d;
     CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    texture_metadata(ctx, d);
     texture_unpack_alignment(ctx, d);
     const auto texels = [&](const tn_value_t& data, double type) {
         const tn_value_t args[5] = {data, num(1), num(1), num(1023), num(type)};

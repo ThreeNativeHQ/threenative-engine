@@ -131,12 +131,11 @@ void strokeString(ClassBinding& b, const char* name, std::string Material::Strok
     };
 }
 
-// Bound material slots are own properties in both adapters, so prototype warnings cannot
-// intercept them. Preserve PRD-961's once-per-field diagnostics without storing JS state.
-template <auto Field> void warnMaterialOption(const Material& material, const char* name) {
+// Bound slots bypass prototype warnings. Preserve PRD-961's once-per-field diagnostic.
+template <auto Field> void warnIgnoredOption(std::string_view type, const char* name) {
     static std::atomic_flag warned{};
     if (warned.test_and_set(std::memory_order_relaxed)) return;
-    const auto message = "TN_NATIVE_FIELD_UNSUPPORTED: " + std::string(material.typeName()) + "." + name +
+    const auto message = "TN_NATIVE_FIELD_UNSUPPORTED: " + std::string(type) + "." + name +
         " is not rendered by the owned engine; the value is kept and has no effect. Set engine: \"threejs\" to render it.";
 #ifdef __EMSCRIPTEN__
     emscripten_console_warn(message.c_str());
@@ -151,7 +150,7 @@ template <bool Material::*Field> void materialOption(ClassBinding& b, const char
         auto& material = *as<Material>(self);
         if (v.kind == Value::Kind::Undefined || v.kind == Value::Kind::Null) return;
         material.*Field = flag(v);
-        if (material.*Field) warnMaterialOption<Field>(material, name);
+        if (material.*Field) warnIgnoredOption<Field>(material.typeName(), name);
     };
 }
 
@@ -202,7 +201,7 @@ void registerMaterialBase(ClassBinding& b) {
         else {
             if (v.kind != Value::Kind::String) throw Unsupported{"precision must be a string or null"};
             material.precision = v.text;
-            warnMaterialOption<&Material::precision>(material, "precision");
+            warnIgnoredOption<&Material::precision>(material.typeName(), "precision");
         }
     };
     materialBool(b, "transparent", &Material::transparent);
@@ -969,7 +968,48 @@ void textureVector2(ClassBinding& b, const char* field, Vector2 Owner::*member) 
     });
 }
 
+template <bool Texture::*Field>
+void textureOption(ClassBinding& b, const std::string& cls, const char* name, bool initial) {
+    b.getters[name] = [](void* self) { return Value::of(as<Texture>(self)->*Field); };
+    b.setters[name] = [cls, name, initial](void* self, const Value& v) {
+        if (v.kind == Value::Kind::Undefined) return;
+        const bool next = flag(v);
+        as<Texture>(self)->*Field = next;
+        if (next != initial) warnIgnoredOption<Field>(cls, name);
+    };
+}
+
+void registerTextureOptions(ClassBinding& b, const std::string& cls) {
+    // Storage mipmap options were already bound, with a separate default on Storage3DTexture.
+    const bool storage = cls == "StorageTexture" || cls == "Storage3DTexture";
+    textureOption<&Texture::matrixAutoUpdate>(b, cls, "matrixAutoUpdate", true);
+    textureOption<&Texture::normalized>(b, cls, "normalized", false);
+    if (!storage) textureOption<&Texture::mipmapsAutoUpdate>(b, cls, "mipmapsAutoUpdate", true);
+    b.getters["channel"] = [](void* self) { return Value::of(as<Texture>(self)->channel); };
+    b.setters["channel"] = [cls](void* self, const Value& v) {
+        if (v.kind == Value::Kind::Undefined) return;
+        const double channel = number(v);
+        as<Texture>(self)->channel = channel;
+        if (channel != 0) warnIgnoredOption<&Texture::channel>(cls, "channel");
+    };
+    b.getters["internalFormat"] = [](void* self) {
+        const auto& format = as<Texture>(self)->internalFormat;
+        return format ? string(*format) : Value{};
+    };
+    b.setters["internalFormat"] = [cls](void* self, const Value& v) {
+        auto& format = as<Texture>(self)->internalFormat;
+        if (v.kind == Value::Kind::Undefined) return;
+        if (v.kind == Value::Kind::Null) format.reset();
+        else {
+            if (v.kind != Value::Kind::String) throw Unsupported{"internalFormat must be a string or null"};
+            format = v.text;
+            warnIgnoredOption<&Texture::internalFormat>(cls, "internalFormat");
+        }
+    };
+}
+
 void registerTextureFields(ClassBinding& b, std::string cls) {
+    registerTextureOptions(b, cls);
     b.methods["clone"] = [cls](void* self, const Args&, Store& store) {
         return store.share(cls, as<Texture>(self)->clone());
     };
