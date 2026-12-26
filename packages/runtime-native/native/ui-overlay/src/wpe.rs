@@ -43,12 +43,13 @@ fn screen_facts() -> (Vec<u64>, u32) {
         .clone()
 }
 
-/// Why the page is not WPE's, or `None` when it is to be. `TN_UI_WPE=1` and `0` decide. Unset, the page is WPE's where
-/// the graphics device imports its pictures: through memory it has no advantage over the WebKitGTK page.
-fn refusal(flag: Option<&str>, layouts: &[u64]) -> Option<&'static str> {
+/// Why the page is not WPE's, or `None` when it is to be. It is where the graphics device imports its pictures: through
+/// memory it has no advantage over the WebKitGTK page, and with the NVIDIA driver nothing can read them there. A PC
+/// without a graphics device draws them in memory, and `TN_UI_WPE=1` asks for that.
+fn refusal(flag: Option<&str>, layouts: &[u64], card: bool) -> Option<&'static str> {
     match flag {
-        Some("1") => None,
         Some("0") => Some("TN_UI_WPE=0"),
+        Some("1") if !card => None,
         _ if layouts.is_empty() => Some("the graphics device imports no pictures"),
         _ => None,
     }
@@ -319,11 +320,6 @@ thread_local! {
     static PAGE: RefCell<Option<Page>> = const { RefCell::new(None) };
 }
 
-fn memory_pictures() -> WholePictures {
-    println!("TN_UI_WPE:{{\"pictures\":\"memory\"}}");
-    WholePictures::default()
-}
-
 impl Page {
     fn with<T>(run: impl FnOnce(&mut Page) -> T) -> Option<T> {
         PAGE.with(|page| {
@@ -418,7 +414,10 @@ impl Page {
         if !is_newest(&mut self.read, picture) {
             return;
         }
-        let pictures = self.in_memory.get_or_insert_with(memory_pictures);
+        let pictures = self.in_memory.get_or_insert_with(|| {
+            println!("TN_UI_WPE:{{\"pictures\":\"memory\"}}");
+            WholePictures::default()
+        });
         let api = &self.api;
         // SAFETY: the buffer is live, and its bytes stay its own.
         unsafe {
@@ -437,7 +436,10 @@ impl Page {
             let bytes = (api.wpe_buffer_import_to_pixels)(buffer, &mut error);
             if bytes.is_null() {
                 let reason = CStr::from_ptr((*error).message).to_string_lossy();
-                eprintln!("TN_UI_WPE_REFUSED: a picture cannot be read: {reason}");
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| {
+                    eprintln!("TN_UI_WPE_REFUSED: the page's pictures cannot be read, so the game has no HUD: {reason}. TN_UI_WPE=0 starts it with the WebKitGTK page.")
+                });
                 return g::g_error_free(error);
             }
             let mut length = 0;
@@ -1095,6 +1097,7 @@ pub fn refused() -> Option<&'static str> {
     refusal(
         std::env::var("TN_UI_WPE").ok().as_deref(),
         &screen_facts().0,
+        std::path::Path::new("/dev/dri").exists(),
     )
 }
 
@@ -1127,8 +1130,6 @@ pub fn web_thread(
     // At most 120 pictures a second: on a 240 Hz screen 240 of them took 0.7 ms of each frame of a large game, 120 none.
     let (mut layouts, refresh) = screen_facts();
     let refresh = refresh.clamp(60_000, 120_000);
-    // A game that names no layouts takes pictures through memory only, so none may go out on the card.
-    let in_memory = layouts.is_empty().then(memory_pictures);
     // Every device reads a linear picture, and so does the memory path.
     if !layouts.contains(&0) {
         layouts.push(0);
@@ -1356,7 +1357,7 @@ pub fn web_thread(
                 buttons: 0,
                 counter: 0,
                 read: 0,
-                in_memory,
+                in_memory: None,
                 revival: Default::default(),
                 main_loop: main_loop.clone(),
             });
@@ -1473,10 +1474,12 @@ mod tests {
 
     #[test]
     fn the_page_is_wpes_where_the_device_takes_its_pictures() {
-        assert_eq!(super::refusal(None, &[9, 0]), None);
-        assert!(super::refusal(None, &[]).is_some());
-        assert_eq!(super::refusal(Some("1"), &[]), None);
-        assert!(super::refusal(Some("0"), &[9, 0]).is_some());
+        assert_eq!(super::refusal(None, &[9, 0], true), None);
+        assert!(super::refusal(None, &[], true).is_some());
+        assert_eq!(super::refusal(Some("1"), &[9, 0], true), None);
+        assert!(super::refusal(Some("1"), &[], true).is_some());
+        assert_eq!(super::refusal(Some("1"), &[], false), None);
+        assert!(super::refusal(Some("0"), &[9, 0], false).is_some());
     }
 
     #[test]

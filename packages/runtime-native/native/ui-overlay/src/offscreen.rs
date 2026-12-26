@@ -574,6 +574,13 @@ fn web_thread(
             Err(why) => (why, " WPE WebKit 2.54 or later repairs it. Arch: pacman -S wpewebkit. Debian 14 or later: apt install libwpewebkit-2.0-1 bubblewrap xdg-dbus-proxy. Debian 13, Ubuntu 24.04 and Fedora have no such version."),
         },
     };
+    // The player set this for a WPE page (v8_main.cpp). Here it only costs a film 20 % of a core more. A value from
+    // outside stays. Other threads run by now, but a removal moves entries in place, unlike a new one.
+    const FILM: &str = "WEBKIT_GST_DISABLE_GL_SINK";
+    let outside = std::fs::read("/proc/self/environ").unwrap_or_default();
+    if !outside.split(|byte| *byte == 0).any(|entry| entry.starts_with(FILM.as_bytes())) {
+        std::env::remove_var(FILM);
+    }
     if why != "TN_UI_WPE=0" {
         eprintln!("TN_UI_PAGE_SLOW: the HUD runs on the slower WebKitGTK page: {why}.{repair}");
     }
