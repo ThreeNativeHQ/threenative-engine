@@ -515,6 +515,14 @@ Both focused builds and Wasm smoke passed, plus ABI, V8, 17 material cases, 60 a
 
 Storage and clone parity do not prove rendering. Geometry, context and custom shadow graph hooks still lack lowering. Texture-backed lighting, specular and environment paths, clipping, wireframe and constant blend rendering remain incomplete. Color views still need broader owner-cycle and custom-descriptor review. Keep both acceptance boxes open.
 
+### Animation clip mode identity and the native glTF decoder
+
+The old bindings threw on numeric modes outside 2500 and 2501. Three r188 keeps the supplied number for action reuse, cloning and serialization, with normal accumulation for every non-additive number. The shared mixer and both bindings now preserve the number. Independent review confirmed the upstream fallback. The V8 regression checks clone and JSON numeric equality, a normal pose at half time and distinct cached actions. The sweep observes ten extra calls including fractional and negative inputs. Its numeric observations still need stricter type checks. The optional root and mode overload of clipAction remains open.
+
+Both targets went from 16,767 to 16,774 passes on the same 21,978 inputs (76.32%). Seven throws resolved, no prior passing or ordered input lost. Strict baseline comparison still fails with 301 gaps, 923 unsupported, 3,127 class-blocked and 910 upstream refusals. There are still 173 sampled routes. Native ABI, V8 and Wasm smoke passed. Native fixtures had 96 passes and 111 blocked. All eight focused animation checks passed including 120 mixer samples, 60 property samples and 26 events. Debian passed type checking and 925 tests with 3 skipped.
+
+The player syntax check with TN_PLAYER_NATIVE_GLTF enabled found three stale texture member uses in image decoding that the disabled configuration missed. Updating the call to use texture source accessors passed both enabled and disabled syntax checks. A full player run remains open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

@@ -3628,12 +3628,8 @@ void registerAnimationClip(ClassBinding& b) {
                 tracks.push_back(*static_cast<KeyframeTrack*>(found->ptr.get()));
             }
         }
-        BlendMode mode = BlendMode::Normal;
-        if (a.size() > 3 && a.at(3).kind != Value::Kind::Undefined) {
-            const double m = number(a.at(3));  // NormalAnimationBlendMode 2500, AdditiveAnimationBlendMode 2501
-            if (m != 2500 && m != 2501) throw Unsupported{"blendMode must be a three AnimationBlendMode"};
-            mode = m == 2501 ? BlendMode::Additive : BlendMode::Normal;
-        }
+        const BlendMode mode = a.size() > 3 && a.at(3).kind != Value::Kind::Undefined
+                                   ? BlendMode(number(a.at(3))) : BlendMode::Normal;
         return std::static_pointer_cast<void>(std::make_shared<AnimationClip>(name, duration, std::move(tracks), mode));
     };
     b.getters["name"] = [](void* self) { return Value{Value::Kind::String, 0, as<AnimationClip>(self)->name}; };
@@ -3660,12 +3656,9 @@ void registerAnimationClip(ClassBinding& b) {
         const auto& tracks = as<AnimationClip>(self)->tracks;
         return Value{Value::Kind::Bool, 0, {}, std::all_of(tracks.begin(), tracks.end(), validTrack)};
     };
-    // three's NormalAnimationBlendMode 2500 and AdditiveAnimationBlendMode 2501.
-    b.getters["blendMode"] = [](void* self) { return Value::of(as<AnimationClip>(self)->blendMode == BlendMode::Additive ? 2501.0 : 2500.0); };
+    b.getters["blendMode"] = [](void* self) { return Value::of(as<AnimationClip>(self)->blendMode.value); };
     b.setters["blendMode"] = [](void* self, const Value& v) {
-        const double m = number(v);
-        if (m != 2500 && m != 2501) throw Unsupported{"blendMode must be a three AnimationBlendMode"};
-        as<AnimationClip>(self)->blendMode = m == 2501 ? BlendMode::Additive : BlendMode::Normal;
+        as<AnimationClip>(self)->blendMode = BlendMode(number(v));
     };
     b.members["tracks"] = [](void* self, const Args&, Store& store) {
         std::vector<Value> tracks;
@@ -3703,7 +3696,7 @@ void registerAnimationClip(ClassBinding& b) {
         }
         return Value::record({{"name", Value{Value::Kind::String, 0, clip->name}}, {"duration", Value::of(clip->duration)},
                               {"tracks", Value::array(std::move(tracks))},
-                              {"blendMode", Value::of(clip->blendMode == BlendMode::Additive ? 2501.0 : 2500.0)}});
+                              {"blendMode", Value::of(clip->blendMode.value)}});
     };
 }
 

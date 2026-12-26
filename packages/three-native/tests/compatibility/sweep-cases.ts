@@ -8799,6 +8799,41 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
         (typeof upstream.Bone === "function" && typeof upstream.Skeleton === "function"))
     )
       cases.push(retainedMaterialCase(className));
+    if (className === "AnimationClip") {
+      for (const mode of [2500, 2501, 0, 2.5, -1]) {
+        for (const construct of [false, true])
+          cases.push({
+            id: construct
+              ? `new AnimationClip('mode', 1, [], ${mode})`
+              : `AnimationClip.blendMode = ${mode}`,
+            owner: className,
+            run(ns, measure) {
+              const clip = construct
+                ? (measure(() => neu(ns, className, "mode", 1, [], mode)) as Obj)
+                : neu(ns, className, "mode", 1, []);
+              if (!construct)
+                measure(
+                  () => {
+                    clip.blendMode = mode;
+                  },
+                  clip,
+                  "name",
+                );
+              const clone = (clip.clone as Fn).call(clip) as Obj;
+              const saved = (clip.toJSON as Fn).call(clip) as Obj;
+              const before = clip.blendMode;
+              clip.blendMode = mode === 2500 ? 2501 : 2500;
+              return new ObservedEffect([
+                Number(before),
+                Number(clone !== clip),
+                Number(clone.blendMode),
+                Number(saved.blendMode),
+                Number(clip.blendMode),
+              ]);
+            },
+          });
+      }
+    }
     if (className === "BatchedMesh") cases.push(...batchQueries());
     if (className === "Skeleton") cases.push(skeletonCase("boneMatrices", true));
     if (className === "PerspectiveCamera" || className === "OrthographicCamera")

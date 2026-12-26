@@ -1336,13 +1336,13 @@ void V8Game::decodeImage(const v8::FunctionCallbackInfo<v8::Value>& info) {
 #if TN_PLAYER_NATIVE_GLTF
     auto texture = std::make_shared<Texture>();
     if (gltf::imageFormat(bytes.data(), bytes.size()) == gltf::ImageFormat::Unknown ||
-        !gltf::decodeImage(bytes.data(), bytes.size(), texture->width, texture->height, texture->data)) {
+        !gltf::decodeImage(bytes.data(), bytes.size(), texture->width(), texture->height(), texture->data())) {
         isolate->ThrowException(v8::Exception::Error(v8str(isolate,
             "TN_NATIVE_IMAGE_DECODE: the bytes are not a PNG, JPEG or WebP this decoder reads, or the image is damaged or larger than 8192")));
         return;
     }
     texture->needsUpdate();
-    const uint32_t width = texture->width, height = texture->height;
+    const uint32_t width = texture->width(), height = texture->height();
     auto record = v8::Object::New(isolate);
     record->Set(ctx, v8str(isolate, "texture"), game.adapter_->wrap(
         tn::abi::shareObject(game.context_, "Texture", std::move(texture)))).Check();

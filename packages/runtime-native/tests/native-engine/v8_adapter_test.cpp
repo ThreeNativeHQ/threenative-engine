@@ -2049,6 +2049,18 @@ void skeletal() {
         check(held.blendMode === 2500, 'blendMode reads three NormalAnimationBlendMode');
         held.blendMode = 2501;
         check(held.blendMode === 2501 && held.toJSON().blendMode === 2501, 'blendMode writes');
+        held.blendMode = 2.5;
+        check(held.clone().blendMode === 2.5 && held.toJSON().blendMode === 2.5, 'numeric blend mode retained');
+        const target = new Group();
+        const fallbackMixer = new AnimationMixer(target);
+        const fallback = new AnimationClip('fallback', 1, [new NumberKeyframeTrack('.position[x]', [0,1], [2,6])], -3);
+        target.position.x = 9;
+        const fallbackAction = fallbackMixer.clipAction(fallback).play();
+        fallbackMixer.update(0.5);
+        check(target.position.x === 4, 'unknown mode uses normal accumulation');
+        check(fallbackMixer.clipAction(fallback) === fallbackAction, 'same blend mode reuses action');
+        fallback.blendMode = 2500;
+        check(fallbackMixer.clipAction(fallback) !== fallbackAction, 'distinct blend mode creates a new action');
         return 'ok';
       })()
     )JS";
