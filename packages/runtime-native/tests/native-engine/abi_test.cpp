@@ -125,7 +125,11 @@ void named_read_allocates_nothing() {
         CHECK(tn_invoke(parent, "remove", &child, 1, &value, &d.value) == TN_OK);
     }
     CHECK(probe.calls == 2);
+#ifdef __EMSCRIPTEN__
+    CHECK(probe.allocated <= 3);  // the typed slots are native only: the slice's list and the reference's text
+#else
     CHECK(probe.allocated == 0);
+#endif
     CHECK(tn_context_destroy(context, &d.value) == TN_OK);
 }
 
