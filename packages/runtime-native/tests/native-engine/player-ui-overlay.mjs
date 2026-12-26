@@ -61,6 +61,7 @@ await writeFile(resolve(work, "ui/index.html"), `<!doctype html><html><body styl
 <div id="glow" style="position:fixed;${percent(GLOW)};isolation:isolate;background:#223344"></div>
 <style>#hover{background:#00ffff}@media (hover:hover){#hover:hover{background:#ff0000}}</style>
 <div id="hover" style="position:fixed;${percent(HOVER)}"></div>
+<button id="plain" style="visibility:hidden">unstyled</button>
 <button id="button" style="position:fixed;${percent(BUTTON)};border:0;background:#ff00ff"></button>
 <script>
   const send = (frame) => window.webkit.messageHandlers.tnHost.postMessage(JSON.stringify(frame));
@@ -71,10 +72,12 @@ await writeFile(resolve(work, "ui/index.html"), `<!doctype html><html><body styl
   });
   document.getElementById("button").addEventListener("dblclick", () => send({ type: "tn:intent", name: "hud-double" }));
   const media = ["(hover: hover)", "(any-hover: hover)", "(pointer: fine)", "(any-pointer: fine)", "(any-pointer: coarse)"];
+  const facts = [matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light", getComputedStyle(document.getElementById("plain")).fontSize, navigator.language];
   const touch = "ontouchstart" in window || "ontouchstart" in document.documentElement;
   setTimeout(() => {
     send({ type: "tn:hit-regions", regions: ${JSON.stringify([BUTTON, HOVER])} });
     send({ type: "tn:intent", name: "media " + media.map((query) => Number(matchMedia(query).matches)).join("") + (touch ? " touch" : "") });
+    send({ type: "tn:intent", name: "desktop " + facts.join(" ") });
   }, 200);
 </script></body></html>`);
 
@@ -92,9 +95,13 @@ await writeFile(scenario, JSON.stringify({
   ],
 }));
 const artifacts = resolve(work, "artifacts");
+// A desktop of the test's own: dark, with a 15 point font (20 pixels), in Portuguese.
+mkdirSync(resolve(work, "config/gtk-3.0"), { recursive: true });
+writeFileSync(resolve(work, "config/gtk-3.0/settings.ini"), "[Settings]\ngtk-application-prefer-dark-theme=1\ngtk-font-name=Sans 15\n");
+const desktop = { XDG_CONFIG_HOME: resolve(work, "config"), LC_ALL: "pt_BR.UTF-8", LANGUAGE: "", GTK_THEME: "" };
 const run = spawnSync(process.execPath, [resolve(repo, "packages/playtest/dist/runner/cli.js"), scenario,
   "--target", "desktop", "--executable", resolve(executable), "--host-arg", outfile, "--artifacts", artifacts],
-{ encoding: "utf8", maxBuffer: 1 << 28, env: { ...process.env, SDL_AUDIO_DRIVER: "dummy", TN_PLAYER_METRICS: "1" } });
+{ encoding: "utf8", maxBuffer: 1 << 28, env: { ...process.env, ...desktop, SDL_AUDIO_DRIVER: "dummy", TN_PLAYER_METRICS: "1" } });
 writeFileSync(resolve(work, "runner.stdout.json"), run.stdout);
 writeFileSync(resolve(work, "runner.stderr.log"), run.stderr);
 let report = {};
@@ -140,6 +147,10 @@ assert(share(before, { x: 0.7, y: 0.1, width: 0.2, height: 0.2 }, [0, 0, 0]) > 0
 assert(share(before, REMOVED, [255, 255, 255]) > 0.95, "the element to remove is not in the presented frame");
 assert(share(before, GLOW, [255, 136, 0]) > 0.95, `a composited ::before is behind its parent (share ${share(before, GLOW, [255, 136, 0])})`);
 assert.match(logged, /UI_RECEIVED [^\n]*"name":"media 11110"/u, `the page does not know the player's mouse: ${/media [^"]+/u.exec(logged)?.[0]} ${why}`);
+const facts = /"name":"desktop ([^"]+)"/u.exec(logged)?.[1] ?? "";
+assert.match(facts, /^dark 20px /u, `the page does not follow the desktop's dark mode and font: ${facts} ${why}`);
+// WebKitGTK reads the language from the C library, which needs that locale installed.
+if (logged.includes('TN_UI_PAGE:{"engine":"wpe"}')) assert.match(facts, / pt-BR$/u, `the page has another language than the desktop: ${facts}`);
 assert(share(before, HOVER, [0, 255, 255]) > 0.95, "the element to hover is not in the presented frame");
 assert(share(hovered, HOVER, [255, 0, 0]) > 0.95, `a hover: class does nothing under the mouse (red share ${share(hovered, HOVER, [255, 0, 0])})`);
 assert(share(after, HOVER, [0, 255, 255]) > 0.95, "a hover: class stays after the mouse left");

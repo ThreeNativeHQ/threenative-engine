@@ -342,6 +342,15 @@ if(TN_NODE_EXECUTABLE)
             COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-overlay.mjs
                 $<TARGET_FILE:tn-native-engine-player-v8>)
         set_tests_properties(native_engine_player_ui_overlay PROPERTIES LABELS "native-engine" TIMEOUT 300)
+        # Where WPE WebKit is installed, the default is its page, with its pictures on the graphics card.
+        pkg_check_modules(TN_WPE_WEBKIT QUIET "wpe-webkit-2.0>=2.54")
+        if(TN_WPE_WEBKIT_FOUND)
+            add_test(NAME native_engine_player_ui_overlay_shared
+                COMMAND ${CMAKE_COMMAND} -E env TN_UI_PAGE_ENGINE=wpe TN_UI_PICTURES=shared
+                    ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-overlay.mjs
+                    $<TARGET_FILE:tn-native-engine-player-v8>)
+            set_tests_properties(native_engine_player_ui_overlay_shared PROPERTIES LABELS "native-engine" TIMEOUT 300)
+        endif()
         add_test(NAME native_engine_player_ui_video
             COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-video.mjs
                 $<TARGET_FILE:tn-native-engine-player-v8>)

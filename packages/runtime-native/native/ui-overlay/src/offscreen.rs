@@ -443,6 +443,12 @@ impl Shared {
         self.keyboard_captured.store(captured, Ordering::Release);
     }
 
+    /// The page's process is gone. The keys and presses are the game's again until the next page asks for them.
+    pub(crate) fn page_is_gone(&self) {
+        self.set_keyboard_captured(false);
+        self.push_inbound(r#"{"type":"tn:hit-regions","regions":[]}"#.to_string());
+    }
+
     /// Whether the page holds the keyboard. Called on the game thread.
     pub fn keyboard_captured(&self) -> bool {
         self.keyboard_captured.load(Ordering::Acquire)
@@ -455,6 +461,32 @@ impl Shared {
             return None;
         }
         Some(queue.remove(0))
+    }
+}
+
+/// The page that a player with a HUD shows, and the empty one that takes a dead HUD off the screen.
+pub(crate) const PAGE: &str = "threenative://localhost/index.html";
+const NO_PAGE: &str = "about:blank";
+
+/// What to load after the page's process died. A page that dies at once each time must not hold a core for ever.
+#[derive(Default)]
+pub(crate) struct Revival {
+    died: Vec<Instant>,
+}
+
+impl Revival {
+    /// The page again, up to 3 times a minute. Then the empty page, once.
+    pub(crate) fn next(&mut self, now: Instant) -> Option<&'static str> {
+        self.died.retain(|at| now.duration_since(*at) < Duration::from_secs(60));
+        self.died.push(now);
+        match self.died.len() {
+            1..=3 => Some(PAGE),
+            4 => {
+                eprintln!("TN_UI_PAGE_GONE: the HUD's page died 4 times in a minute, so the game goes on without it");
+                Some(NO_PAGE)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -526,6 +558,8 @@ fn cancel_startup(shared: &Shared, thread: std::thread::JoinHandle<()>) {
     }
 }
 
+const NO_GL_VIDEO: &str = "WEBKIT_GST_DISABLE_GL_SINK";
+
 /// The web thread: GDK init, one web view, one main loop, and nothing else ever touches it.
 /// Answers whether GTK started here.
 fn web_thread(
@@ -537,8 +571,21 @@ fn web_thread(
 ) -> bool {
     let why = match crate::wpe::refused() {
         Some(why) => why,
-        None if crate::wpe::web_thread(ui_root.clone(), width, height, Arc::clone(&shared), &ready).is_some() => return true,
-        None => "WPE WebKit 2.54 or later does not start here",
+        None => {
+            // WebKit's GL video sink shows a solid green film on an NVIDIA card. The page's process inherits this. The
+            // WebKitGTK page has no such fault, so it does not get the variable.
+            let ours = std::env::var_os(NO_GL_VIDEO).is_none();
+            if ours {
+                std::env::set_var(NO_GL_VIDEO, "1");
+            }
+            if crate::wpe::web_thread(ui_root.clone(), width, height, Arc::clone(&shared), &ready).is_some() {
+                return true;
+            }
+            if ours {
+                std::env::remove_var(NO_GL_VIDEO);
+            }
+            "WPE WebKit 2.54 or later does not start here"
+        }
     };
     println!("TN_UI_PAGE:{{\"engine\":\"webkitgtk\",\"why\":\"{why}\"}}");
     if gtk::init().is_err() {
@@ -699,7 +746,15 @@ fn web_thread(
         gtk::glib::ControlFlow::Continue
     });
 
-    view.load_uri("threenative://localhost/index.html");
+    let (gone, revival) = (Arc::clone(&shared), RefCell::new(Revival::default()));
+    view.connect_web_process_terminated(move |view, reason| {
+        eprintln!("TN_UI_PAGE_DIED: {reason:?}");
+        gone.page_is_gone();
+        if let Some(uri) = revival.borrow_mut().next(Instant::now()) {
+            view.load_uri(uri);
+        }
+    });
+    view.load_uri(PAGE);
 
     let main_loop = gtk::glib::MainLoop::new(None, false);
     {

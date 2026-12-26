@@ -307,6 +307,7 @@ struct Page {
     read: u64,
     /// Set for good by the first picture that the graphics card cannot share.
     in_memory: Option<WholePictures>,
+    revival: offscreen::Revival,
     main_loop: glib::MainLoop,
 }
 
@@ -464,6 +465,14 @@ impl Page {
                 .pop_front();
             let Some((buffer, fence)) = next else { return };
             if fence == NOT_COPIED {
+                if self.in_memory.is_none() {
+                    // SAFETY: `rendered` took a reference, so the buffer is live.
+                    let layout =
+                        unsafe { (self.api.wpe_buffer_dma_buf_get_modifier)(buffer as Ptr) };
+                    eprintln!(
+                        "TN_UI_WPE_REFUSED: the game's graphics device cannot read the page's picture (layout {layout:#x}). Another graphics card draws the page, or the driver has no import. The pictures go through memory."
+                    );
+                }
                 self.read(buffer as Ptr);
             }
             self.release(buffer, fence);
@@ -919,6 +928,19 @@ pub(crate) unsafe extern "C" fn terminated(_view: Ptr, reason: Ptr, _: Ptr) {
             .get(reason as usize)
             .unwrap_or(&"?")
     );
+    let next = Page::with(|page| {
+        page.shared.page_is_gone();
+        page.buttons = 0;
+        Some((
+            page.api.webkit_web_view_load_uri,
+            page.view,
+            page.revival.next(Instant::now())?,
+        ))
+    });
+    // Outside the borrow: it calls back into the page.
+    if let Some((load, view, uri)) = next.flatten() {
+        load(view, CString::new(uri).unwrap_or_default().as_ptr());
+    }
 }
 
 unsafe extern "C" fn serve(request: Ptr, _: Ptr) {
@@ -993,10 +1015,9 @@ fn is_newest(newest: &mut u64, picture: u64) -> bool {
 
 /// WPEAvailableInputDevices.
 const MOUSE_AND_KEYBOARD: c_uint = 1 | 2;
-const TOUCHSCREEN: c_uint = 4;
 
-/// WPE offers touch events whatever the devices are, and a page then shows its touch controls on a PC: the usual
-/// question is `"ontouchstart" in window`. WebKit has no setting for it.
+/// The player gives the page mouse events only, on a touchscreen too. WPE offers touch events whatever the devices are,
+/// and a page then shows its touch controls: the usual question is `"ontouchstart" in window`. WebKit has no setting.
 const NO_TOUCH: &CStr = c"for (const owner of [window, Document.prototype, Element.prototype, HTMLElement.prototype])
   for (const name of ['ontouchstart', 'ontouchmove', 'ontouchend', 'ontouchcancel']) delete owner[name];";
 
@@ -1172,17 +1193,7 @@ pub fn web_thread(
 
         // A headless display names no device, and the page then has no mouse: `@media (hover:hover)` is false, where
         // Tailwind puts each `hover:` class.
-        let touch = gtk::gdk::Display::default()
-            .and_then(|display| display.default_seat())
-            .is_some_and(|seat| {
-                gtk::gdk::ffi::gdk_seat_get_capabilities(seat.to_glib_none().0)
-                    & gtk::gdk::ffi::GDK_SEAT_CAPABILITY_TOUCH
-                    != 0
-            });
-        (api.wpe_display_set_available_input_devices)(
-            display,
-            MOUSE_AND_KEYBOARD | if touch { TOUCHSCREEN } else { 0 },
-        );
+        (api.wpe_display_set_available_input_devices)(display, MOUSE_AND_KEYBOARD);
 
         // What the WebKitGTK page reads from GTK itself: the desktop's font, its hinting (it decides the width of
         // small text, and WPE's own default is another one), whether motion is reduced and whether it is dark.
@@ -1272,12 +1283,10 @@ pub fn web_thread(
             manager,
             (api.webkit_user_script_new)(select.as_ptr(), 1, 0, null_mut(), null_mut()),
         );
-        if !touch {
-            (api.webkit_user_content_manager_add_script)(
-                manager,
-                (api.webkit_user_script_new)(NO_TOUCH.as_ptr(), 0, 0, null_mut(), null_mut()),
-            );
-        }
+        (api.webkit_user_content_manager_add_script)(
+            manager,
+            (api.webkit_user_script_new)(NO_TOUCH.as_ptr(), 0, 0, null_mut(), null_mut()),
+        );
         let order = CString::new(offscreen::LAYER_ORDER_STYLE).expect("the style has no zero byte");
         (api.webkit_user_content_manager_add_style_sheet)(
             manager,
@@ -1345,6 +1354,7 @@ pub fn web_thread(
                 counter: 0,
                 read: 0,
                 in_memory: None,
+                revival: Default::default(),
                 main_loop: main_loop.clone(),
             });
         });
@@ -1362,8 +1372,19 @@ pub fn web_thread(
         visible(wpe, 1);
         map(wpe);
         resize(toplevel(wpe), width as c_int, height as c_int);
-        load(view, c"threenative://localhost/index.html".as_ptr());
+        load(
+            view,
+            CString::new(offscreen::PAGE).unwrap_or_default().as_ptr(),
+        );
     }
+    // WebKitGTK cannot take over from here: both libraries have types of the same names, and a process holds one set.
+    glib::source::timeout_add_local_once(Duration::from_secs(10), || {
+        if Page::with(|page| page.counter) == Some(0) {
+            eprintln!(
+                "TN_UI_WPE_NO_PICTURE: the page drew nothing in 10 s, so the game has no HUD. TN_UI_WPE=0 starts it with the WebKitGTK page."
+            );
+        }
+    });
     println!("TN_UI_PAGE:{{\"engine\":\"wpe\"}}");
     glib::source::timeout_add_local(Duration::from_secs(1), || {
         Page::with(|page| page.report());
@@ -1452,6 +1473,25 @@ mod tests {
         assert!(super::refusal(None, &[]).is_some());
         assert_eq!(super::refusal(Some("1"), &[]), None);
         assert!(super::refusal(Some("0"), &[9, 0]).is_some());
+    }
+
+    #[test]
+    fn a_page_that_died_comes_back_until_it_dies_too_often() {
+        let (start, mut revival) = (
+            std::time::Instant::now(),
+            super::offscreen::Revival::default(),
+        );
+        let mut at = |second| revival.next(start + std::time::Duration::from_secs(second));
+        let page = Some(super::offscreen::PAGE);
+        assert_eq!(
+            [at(0), at(1), at(2), at(3), at(4)],
+            [page, page, page, Some("about:blank"), None]
+        );
+        assert_eq!(
+            at(100),
+            page,
+            "an hour of play may lose its page more than 3 times"
+        );
     }
 
     #[test]
