@@ -747,14 +747,17 @@ export function observeWarmUpInputs(
       ]);
     }
     const drawn = new Set<Object3D>();
+    let lights = 0;
     scene.traverseVisible((object) => {
       drawn.add(object);
-      if ((object as Object3D & { isLight?: boolean }).isLight)
-        objects.set(object, [object.castShadow]);
+      if (!(object as Object3D & { isLight?: boolean }).isLight) return;
+      objects.set(object, [object.castShadow]);
+      lights += 1;
     });
     return {
       objects,
       drawn,
+      lights,
       nodes: new Set(compute()),
       environment: scene.environment,
       fog: scene.fog,
@@ -766,6 +769,7 @@ export function observeWarmUpInputs(
     return (
       current.environment === before.environment &&
       current.fog === before.fog &&
+      current.lights === before.lights &&
       [...current.objects].every(([object, state]) => {
         const known = before.objects.get(object);
         return (
