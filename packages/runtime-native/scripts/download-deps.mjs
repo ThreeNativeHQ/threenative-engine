@@ -732,16 +732,13 @@ function retryDelayMs(response, attempt) {
 // retryable 429 into the one status this function refuses to retry, failing first-try and reading
 // as a deleted upstream file. The cache restore in the workflow is what removes the fetch; this
 // retry only has to survive the cold-cache run.
-export async function downloadFile(url, destPath, options = {}) {
+async function fetchWithRetry(url, options = {}) {
   const { fetchImpl = fetch, sleep = defaultSleep, retries = 4 } = options;
-
-  console.log(`Downloading: ${url}`);
-
   const init = { redirect: 'follow' };
 
-  let response;
   for (let attempt = 0; ; attempt += 1) {
     let failure;
+    let response;
     try {
       response = await fetchImpl(url, init);
     } catch (error) {
@@ -753,11 +750,8 @@ export async function downloadFile(url, destPath, options = {}) {
     }
 
     if (!failure) {
-      if (response.ok) break;
       // A 404 is the answer, not a transient failure: retrying it only delays a real error.
-      if (!TRANSIENT_STATUSES.has(response.status) || attempt >= retries) {
-        throw new Error(`Failed to download: ${response.status} ${response.statusText}`);
-      }
+      if (response.ok || !TRANSIENT_STATUSES.has(response.status) || attempt >= retries) return response;
     }
 
     const delay = retryDelayMs(failure ? undefined : response, attempt);
@@ -771,6 +765,14 @@ export async function downloadFile(url, destPath, options = {}) {
     // open until GC across every retry.
     if (!failure) await response.body?.cancel?.().catch(() => {});
     await sleep(delay);
+  }
+}
+
+export async function downloadFile(url, destPath, options = {}) {
+  console.log(`Downloading: ${url}`);
+  const response = await fetchWithRetry(url, options);
+  if (!response.ok) {
+    throw new Error(`Failed to download: ${response.status} ${response.statusText}`);
   }
 
   const dir = dirname(destPath);
@@ -1210,7 +1212,7 @@ function normalizeSwcLayout(destDir) {
   }
 }
 
-async function downloadLockedArchive(payloads, _lockHash, id, url, archivePath, fetchImpl) {
+export async function downloadLockedArchive(payloads, _lockHash, id, url, archivePath, options = {}) {
   // PRD-059 Phase 1 transaction: quarantine, verify redirect + SHA-256, then hand
   // back verified bytes. The caller extracts; nothing is written to third_party/
   // before this returns. A mismatch throws and no extractor ever runs.
@@ -1221,7 +1223,7 @@ async function downloadLockedArchive(payloads, _lockHash, id, url, archivePath, 
     );
   }
   mkdirSync(dirname(archivePath), { recursive: true });
-  const response = await (fetchImpl ?? fetch)(url, { redirect: 'follow' });
+  const response = await fetchWithRetry(url, options);
   if (!response.ok) {
     throw new Error(`TN_NATIVE_DEP_FETCH_FAILED: ${url}: HTTP ${response.status}.`);
   }
