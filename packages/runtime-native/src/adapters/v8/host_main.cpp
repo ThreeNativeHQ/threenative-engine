@@ -388,9 +388,9 @@ int main(int argc, char** argv) {
         if (!game.step(0, error) || tn_boundary_sample(1) != 7.0 * o.objects || tn_boundary_sample(2) != o.objects ||
             tn_boundary_sample(3) != 3.0 * sizeof(float) * o.objects)
             return std::fprintf(stderr, "TN_HOST_SCRIPT: mixed trace mismatch %s\n", error.c_str()), 1;
-        boundary << "  \"calls\": " << tn_boundary_sample(1) << ", \"callbacks\": " << tn_boundary_sample(2)
-                 << ", \"argumentBytes\": " << tn_boundary_sample(3) << ", \"temporaryBuffers\": " << tn_boundary_sample(4)
-                 << ", \"fallbackLists\": " << tn_boundary_sample(5) << ",\n";
+        boundary << "  \"calls\": " << uint64_t(tn_boundary_sample(1)) << ", \"callbacks\": " << uint64_t(tn_boundary_sample(2))
+                 << ", \"argumentBytes\": " << uint64_t(tn_boundary_sample(3)) << ", \"temporaryBuffers\": " << uint64_t(tn_boundary_sample(4))
+                 << ", \"fallbackLists\": " << uint64_t(tn_boundary_sample(5)) << ",\n";
         std::vector<double> conversion;
         for (uint32_t i = 0; i < o.warmup + o.frames; ++i) {
             tn_boundary_sample(-3);
