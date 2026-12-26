@@ -1,6 +1,6 @@
 # PRD-1034: The React HUD costs the same on native as on web
 
-**Status:** PARTIAL. Phase 1 is written and its unit tests pass. Native against web is not measured yet.
+**Status:** PARTIAL. Phases 1, 3 and 4 are on develop. Phase 5, the page that stays on the graphics card, works on Linux behind `TN_UI_WPE=1` and is off by default. The measurement against web (AC-1 to AC-4) is open.
 **Owner goal (2026-12-25):** "react UI on native must have same performance as on web. no lag at all, including when drawing huds and etc."
 **Test ground:** A large outdoor game (owner, 2026-12-25), a HUD whose markers follow the camera in each frame.
 **Follows:** #1018 (menus answer at once) and #1030 (the page is drawn on the graphics card, 16 to 18 pictures a second became 48 to 51).
@@ -55,12 +55,29 @@ Owner, 2026-12-26: "we should hold FPS still". The bar: with the HUD on, the gam
 - [x] The cost is measured. The HUD's page is paused, resumed and moved to the other half of the processor in turns of 4 s, on the beach of a large outdoor game (1920x1080, RTX 2080, player `221e8e308a`, one run each): 76 frames a second with the HUD, 111 with its threads on the other half and 140 paused, then 54, 89 and 113 in a busier run. The game's thread does the same work with 38% fewer instructions a cycle.
 - [x] Closed levers, each measured on that beach or on a page with one moving marker: WebKit without Skia's compositor (76 to 80 frames, 5%), its damage switches (100% of the picture is repainted with each of them), and reading the picture in strips of 64 rows without its empty tiles (the HUD's thread used 31% more processor time in the game, not 40% less).
 - [x] The way around the processor works on this card. WPE WebKit hands each picture over as a DMA-BUF with a fence, and Dawn imports it. 1,645 pictures in three runs: 62 a second, none torn, none empty, 0.85 to 1.36 ms of processor time a picture against about 7.5 ms today.
-- [ ] The player shows a WPE page (`native/ui-overlay/src/wpe.rs`, `GpuResources::copySharedPicture`). A system without WPE keeps the WebKitGTK page. Until the bar holds it needs `TN_UI_WPE=1`.
-- [ ] The bar holds on the beach, twice. First run, 2026-12-26 02:54: void. The graphics card ran out of memory while the game loaded, and the picture was black. On an Intel HD 620 the page uses the memory it uses today (197 MB) and at most 3 picture buffers in 1,600 pictures, with no device error. The cause is the page: another lane measured 6,952 MB in a WPEWebProcess of this branch on the RTX 2080 (03:16).
-- [ ] The page process leaks no graphics memory on NVIDIA: a test that fails before the fix, and the memory of the page process measured beside a real game (both are conditions of the coordinator for the merge).
-- [ ] A page in WPE takes keys, keyboard layouts, select lists, sound and video like the WebKitGTK page, and the 11 page tests pass on it. So far `ordinary_controls_use_native_focus_and_editing` and `a_page_that_keeps_talking_does_not_hold_the_exit` pass on both pages, 3 of 3 runs each, software renderer.
-- [ ] WPE reaches the player of a game. Decided 2026-12-26: as a system package, like WebKitGTK today (`wpewebkit` on Arch, `libwpewebkit-2.0-1` on Debian and Ubuntu), and not in the game's download (148 MB, 42 MB packed, and its processes are looked up in a fixed system folder). Without it, or with a version before 2.54, the game keeps the WebKitGTK page. Debian 13 has 2.48, so it stays on that page.
-- [ ] A visual judge that did not write the change returns NEUTRAL or IMPROVEMENT.
+- [x] The player shows a WPE page (`native/ui-overlay/src/wpe.rs`, `GpuResources::copySharedPicture`) with `TN_UI_WPE=1`. It is **off by default**, and then the device asks for the same features as before. A system without WPE WebKit 2.54, or without WebKit's sandbox (`bwrap`), keeps the WebKitGTK page. Proof: `a_system_without_the_sandbox_keeps_the_webkitgtk_page`. Without the check WebKit ends the whole process (exit 134).
+- [ ] The bar holds on the beach, twice. Not in the strict reading. Frames a second, RTX 2080, 1920x1080, one run each, load 18 to 33 (other jobs on the PC):
+
+  | Run | Page | HUD on, one half of the processor | HUD on, the player's own placement | HUD paused |
+  | --- | --- | --- | --- | --- |
+  | pair3 | WebKitGTK | 37 | 74 | 101 |
+  | pair3 | WPE | 71 | 98 | 87 |
+  | pair4 | WebKitGTK | 30 | 74 | 80 |
+  | pair4 | WPE | 86 | 105 | 107 |
+  | pair5, final player | WebKitGTK | 44 | 79 | 100 |
+  | pair5, final player | WPE | 67 | 82 | 79 |
+
+  With the placement that a player gets on this processor (game on one half, page on the other), WPE keeps 98% or more of the frames in all three pairs, and WebKitGTK 73% to 93%. With all threads on one half, as on a processor with one cache, WPE keeps 80% to 85%, and WebKitGTK 37% to 44%. The runs are short and the PC was busy, so a quiet repeat is open.
+- [x] The page process leaks no memory. A picture that the graphics card cannot share was refused and WebKit never got it back, so it made a new 8 MB buffer for each picture. Such a picture now goes through memory. Proof: `a_page_whose_pictures_cannot_be_shared_is_shown_and_does_not_grow`, red before (908 refusals, no picture), green after (210 pictures, no growth). That this also filled the card at 02:54 and 03:16 is likely and not proven.
+- [x] The graphics memory of the page process in the real game, NVIDIA RTX 2080: WPE at most 584, 563 and 578 MiB, WebKitGTK 589, 574 and 572 MiB in the same three turns. No device error in either.
+- [x] CSS animations draw at the page's clock. WPE drew 190 to 200 pictures a second and the game showed the newest one only. Proof: `a_css_animation_draws_no_more_than_the_page_clock`.
+- [x] Text looks the same. The first visual judge returned REGRESSION: small text was up to 14 pixels narrower, because WPE has its own hinting default. Proof of the repair: `text_is_as_wide_in_both_pages`, red with 190, 225 and 378 pixels against 200, 227 and 385, green with equal widths.
+- [x] A picture that the game refuses late does not replace a newer one. Proof: `a_picture_that_is_refused_late_does_not_replace_a_newer_one` (the order rule only).
+- [x] The page tests pass on the final player (`9e3fab7fa1`) with `TN_UI_WPE=1`. Proof, 2026-12-26: overlay, input, keyboard, bridge, video, target change, latency and upload in software with no graphics device, and rate on the RTX 2080 (67, 62, 67 and 60 pictures a second). The same player passes them with the WebKitGTK page: latency and rate on the card, the others in software.
+- [ ] WPE reaches the player of a game. Decided 2026-12-26: as a system package, like WebKitGTK today (`wpewebkit` on Arch, `libwpewebkit-2.0-1` on Debian and Ubuntu), and not in the game's download (148 MB, 42 MB packed, and its processes are looked up in a fixed system folder). Debian 13 has 2.48, so it stays on the WebKitGTK page.
+- [ ] Open before it can be the default: an automated test of the card path (import, fences, resize, a refused import), because the tests above use pictures in memory. A check of the select list and of a page process that dies. More than 60 pictures a second on a faster monitor. Picture layouts of other cards than NVIDIA. The mouse and key delay at 60 Hz, about 15 ms longer than on web.
+- [ ] CI images have no WPE WebKit, so `test:ui-native` prints `TN_UI_WPE_NOT_CHECKED` there and skips its five WPE tests.
+- [x] A visual judge that did not write the change returns NEUTRAL or IMPROVEMENT. Proof: a second fresh judge returned NEUTRAL for the boat and the beach on the final player, with ten strings of equal width. Not judged: menus, motion, and exact transparency.
 
 ## Acceptance criteria
 
