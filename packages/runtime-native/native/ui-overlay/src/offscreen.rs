@@ -32,7 +32,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -370,6 +370,8 @@ pub struct Shared {
 thread_local! {
     /// The web thread's driver, for a wake from another thread.
     static DRIVER: RefCell<std::rc::Weak<RefCell<Driver>>> = const { RefCell::new(std::rc::Weak::new()) };
+    /// The page committed a frame that the driver has not read yet.
+    static FRAME_WAITS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl Shared {
@@ -448,18 +450,18 @@ impl Shared {
 /// The attached overlay: the web thread, and what the game talks to.
 pub struct Overlay {
     pub shared: Arc<Shared>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    /// Says that the web thread has closed the page.
+    closed: Option<Receiver<()>>,
 }
 
 impl Overlay {
     pub fn detach(&mut self) {
         self.shared.send(Command::Stop);
         self.shared.frames.release();
-        if let Some(thread) = self.thread.take() {
-            // Bounded: the web thread sees `Stop` on its next service tick. Joining rather than
-            // detaching because a wrecked web view outliving its window is worse than a bounded
-            // wait at shutdown.
-            let _ = thread.join();
+        if let Some(closed) = self.closed.take() {
+            // The web thread sees `Stop` at once. Waited for, because a wrecked web view outliving
+            // its window is worse than a short wait at shutdown.
+            let _ = closed.recv();
         }
     }
 }
@@ -475,14 +477,26 @@ pub fn spawn(ui_root: PathBuf, width: u32, height: u32) -> Result<Overlay, ()> {
     let shared = Arc::new(Shared::default());
     let (ready_tx, ready_rx) = channel::<bool>();
     let thread_shared = Arc::clone(&shared);
+    let (closing, closed) = channel();
     let thread = std::thread::Builder::new()
         .name("tn-ui-web".to_string())
-        .spawn(move || web_thread(ui_root, width, height, thread_shared, ready_tx))
+        .spawn(move || {
+            if !web_thread(ui_root, width, height, thread_shared, ready_tx) {
+                return;
+            }
+            let _ = closing.send(());
+            // WebKit can deadlock when the thread of its run loop exits: a message that arrives then
+            // takes the same two locks in the other order, and the game never quit. GTK runs on one
+            // thread for the life of a process, so this one sleeps until the process ends.
+            loop {
+                std::thread::park();
+            }
+        })
         .map_err(|_| ())?;
     match ready_rx.recv_timeout(READY_TIMEOUT) {
         Ok(true) => Ok(Overlay {
             shared,
-            thread: Some(thread),
+            closed: Some(closed),
         }),
         Ok(false) | Err(_) => {
             cancel_startup(&shared, thread);
@@ -502,17 +516,18 @@ fn cancel_startup(shared: &Shared, thread: std::thread::JoinHandle<()>) {
 }
 
 /// The web thread: GDK init, one web view, one main loop, and nothing else ever touches it.
+/// Answers whether GTK started here.
 fn web_thread(
     ui_root: PathBuf,
     width: u32,
     height: u32,
     shared: Arc<Shared>,
     ready: Sender<bool>,
-) {
+) -> bool {
     if gtk::init().is_err() {
         shared.failed.store(true, Ordering::Release);
         let _ = ready.send(false);
-        return;
+        return false;
     }
     // A replay pins `prefers-reduced-motion` for the page. WebKitGTK answers it from GTK's
     // `gtk-enable-animations`, which otherwise follows the desktop: 0 is no preference, 1 is reduce.
@@ -523,7 +538,7 @@ fn web_thread(
         settings.set_gtk_enable_animations(pin != "1");
     }
     if shared.failed.load(Ordering::Acquire) {
-        return;
+        return true;
     }
 
     let context = webkit2gtk::WebContext::new();
@@ -651,30 +666,9 @@ fn web_thread(
 
     DRIVER.with(|slot| *slot.borrow_mut() = Rc::downgrade(&driver));
 
-    // The compositor capture reads the view when WebKit commits a frame. A frame committed while the
-    // driver is mid-service cannot be read, and its pixels do not come again: ask for a whole one.
-    let damaged = Rc::clone(&driver);
-    let lost = Rc::new(std::cell::Cell::new(false));
-    window.connect_damage_event(move |_, _| {
-        match damaged.try_borrow_mut() {
-            Ok(mut driver) => {
-                if lost.take() {
-                    driver.previous = None;
-                }
-                driver.damaged();
-            }
-            Err(_) => {
-                lost.set(true);
-                let (damaged, lost) = (Rc::clone(&damaged), Rc::clone(&lost));
-                gtk::glib::idle_add_local_once(move || {
-                    if lost.take() {
-                        damaged.borrow_mut().previous = None;
-                    }
-                });
-            }
-        }
-        false
-    });
+    if compositor {
+        read_frames_as_committed(&window);
+    }
 
     let loaded = Rc::clone(&driver);
     let loaded_handler = view.connect_load_changed(move |_, event| {
@@ -708,6 +702,32 @@ fn web_thread(
     // No service or load callback can query this window after destruction. Detaching the view
     // first leaves any outstanding snapshot callback with a live view of its own.
     unsafe { window.destroy() };
+    true
+}
+
+/// Reads each frame of the page as soon as WebKit commits it.
+///
+/// GDK paints an offscreen window on a 60 Hz clock of its own, out of step with the page's: a frame
+/// waited 10 ms on average and up to 17 ms for it, and a faster page lost frames. The driver draws the
+/// view itself, so GDK is told to paint nothing, and its notice of the change starts the read.
+fn read_frames_as_committed(window: &gtk::OffscreenWindow) {
+    use gtk::glib::translate::ToGlibPtr;
+    unsafe extern "C" fn committed(_: *mut gtk::gdk::ffi::GdkWindow, _: *mut gtk::cairo::ffi::cairo_region_t) {
+        if FRAME_WAITS.replace(true) {
+            return;
+        }
+        gtk::glib::source::idle_add_local_full(gtk::glib::Priority::HIGH_IDLE, || {
+            FRAME_WAITS.set(false);
+            if let Some(driver) = DRIVER.with(|driver| driver.borrow().upgrade()) {
+                driver.borrow_mut().committed();
+            }
+            gtk::glib::ControlFlow::Break
+        });
+    }
+    let window = window.window().expect("a shown window has a GDK window");
+    // SAFETY: a live window of this thread, and a handler that only queues work for the same thread.
+    unsafe { gtk::gdk::ffi::gdk_window_set_invalidate_handler(window.to_glib_none().0, Some(committed)) };
+    window.freeze_updates();
 }
 
 /// Whether GStreamer, which WebKitGTK plays media with and has already linked, has `element`.
@@ -1339,7 +1359,7 @@ impl Driver {
         }
         let waiting = this.in_flight.then_some(this.in_flight_since);
         this.report(waiting);
-        // The page commits its own frames to `damaged`: polling it would only repaint what it shows.
+        // The page commits its own frames to `committed`: polling it would only repaint what it shows.
         let wanted = !this.compositor || this.previous.is_none();
         if this.loaded && wanted && !this.in_flight && this.cadence.due(Instant::now()) && this.pace_open() {
             this.request(driver);
@@ -1481,7 +1501,7 @@ impl Driver {
         trace_snapshot("request", self.requests, "");
     }
 
-    /// Ask the page for a frame that covers the whole surface. `damaged` takes it from there and
+    /// Ask the page for a frame that covers the whole surface. `committed` takes it from there and
     /// `service` gives up on it after `COMPOSITOR_TIMEOUT`.
     fn request_compositor(&mut self) {
         self.begin_request();
@@ -1523,13 +1543,18 @@ impl Driver {
     }
 
     /// The page committed a frame: merge what it repainted into the picture, and publish a change.
-    fn damaged(&mut self) {
-        trace_snapshot("damage", self.requests, &format!(",\"waiting\":{}", self.in_flight));
-        if !self.compositor || !self.loaded {
+    fn committed(&mut self) {
+        trace_snapshot("commit", self.requests, &format!(",\"waiting\":{}", self.in_flight));
+        if !self.compositor {
             return;
         }
         let read_started = Instant::now();
-        let Some(read) = self.read_view() else {
+        // Also before the page has loaded: WebKit sends no next frame until this one is drawn.
+        let read = self.read_view();
+        if !self.loaded {
+            return;
+        }
+        let Some(read) = read else {
             // With a picture to keep from, only a read that failed gets here, and what that frame
             // repainted does not come again: `service` asks for a whole one.
             self.partial_frames += 1;
@@ -1562,6 +1587,9 @@ impl Driver {
             ));
             self.compositor = false;
             self.force_draw = true;
+            if let Some(window) = self.window.window() {
+                window.thaw_updates();
+            }
         }
     }
 
@@ -1655,8 +1683,7 @@ impl Driver {
     fn read_view(&mut self) -> Option<Picture> {
         use gtk::cairo::{Context, Format, ImageSurface, Operator};
         let (width, height) = (self.view.allocated_width(), self.view.allocated_height());
-        // A frame of the size before a resize completes nothing.
-        if width <= 0 || height <= 0 || (width as u32, height as u32) != self.size {
+        if width <= 0 || height <= 0 {
             return None;
         }
         if self.surface.as_ref().map(|s| (s.width(), s.height())) != Some((width, height)) {
@@ -1673,6 +1700,10 @@ impl Driver {
         }
         surface.flush();
         self.last_draw = drawing.elapsed();
+        // A frame of the size before a resize completes nothing.
+        if (width as u32, height as u32) != self.size {
+            return None;
+        }
         let copying = Instant::now();
         let stride = surface.stride();
         let length = stride as usize * height as usize;
@@ -2026,6 +2057,92 @@ send('loaded');
         assert!(!overlay.shared.keyboard_captured());
         overlay.detach();
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// WebKit deadlocks when its thread exits while the page's messages arrive: the game never quit.
+    #[test]
+    #[ignore = "requires an X11 display with WebKitGTK; run through test:ui-native"]
+    fn a_page_that_keeps_talking_does_not_hold_the_exit() {
+        use std::time::{Duration, Instant};
+        std::env::set_var("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1");
+        let directory = std::env::temp_dir().join(format!("tn-ui-exit-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("index.html"), r#"<!doctype html>
+<div id="box" style="position:fixed;left:0;top:0;width:64px;height:64px"></div>
+<script>
+let frame = 0;
+const talk = () => window.webkit.messageHandlers.tnHost.postMessage('talk');
+const next = () => {
+  box.style.background = `rgb(${frame++ % 250},0,0)`;
+  talk();
+  requestAnimationFrame(next);
+};
+requestAnimationFrame(next);
+setInterval(talk, 0);
+</script>"#).unwrap();
+        let mut overlay = super::spawn(directory.clone(), 160, 90).expect("WebKit must start");
+        let start = Instant::now();
+        while overlay.shared.take_inbound().is_none() {
+            assert!(start.elapsed() < Duration::from_secs(10), "the page must talk");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let (done, exited) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            overlay.detach();
+            let _ = done.send(());
+        });
+        exited.recv_timeout(Duration::from_secs(5)).expect("the web thread must exit");
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// GDK's own 60 Hz clock stood between the page's frame and its read: 33 ms at the median, now 3.
+    #[test]
+    #[ignore = "requires an X11 display with WebKitGTK; run through test:ui-native"]
+    fn a_page_frame_is_read_as_soon_as_webkit_commits_it() {
+        use std::time::{Duration, Instant};
+        std::env::set_var("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1");
+        let directory = std::env::temp_dir().join(format!("tn-ui-commit-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        // Each frame says its number, and shows it as a shade of red.
+        std::fs::write(directory.join("index.html"), r#"<!doctype html>
+<div id="box" style="position:fixed;left:0;top:0;width:64px;height:64px"></div>
+<script>
+let frame = 0;
+const next = () => {
+  frame = (frame + 1) % 30;
+  box.style.background = `rgb(${8 + frame * 8},0,0)`;
+  window.webkit.messageHandlers.tnHost.postMessage(String(frame));
+  requestAnimationFrame(next);
+};
+requestAnimationFrame(next);
+</script>"#).unwrap();
+        let mut overlay = super::spawn(directory.clone(), 160, 90).expect("WebKit must start");
+        let (mut said, mut waits, mut counter) = ([None; 30], Vec::new(), 0);
+        let start = Instant::now();
+        while waits.len() < 300 && start.elapsed() < Duration::from_secs(20) {
+            while let Some(message) = overlay.shared.take_inbound() {
+                if let Ok(frame) = message.parse::<usize>() {
+                    said[frame] = Some(Instant::now());
+                }
+            }
+            if let Some(view) = overlay.shared.frames.acquire().filter(|view| view.counter != counter) {
+                counter = view.counter;
+                // SAFETY: the held frame lives until the next acquire, and it is BGRA.
+                let red = unsafe { *view.pixels.add(32 * view.stride as usize + 32 * 4 + 2) } as usize;
+                if let Some(at) = said.get_mut((red.max(8) - 8 + 4) / 8).and_then(Option::take) {
+                    waits.push(at.elapsed());
+                }
+            }
+            std::thread::sleep(Duration::from_micros(500));
+        }
+        overlay.detach();
+        std::fs::remove_dir_all(directory).unwrap();
+        assert!(waits.len() >= 300, "the page showed {} frames in 20 s", waits.len());
+        waits.sort();
+        let median = waits[waits.len() / 2];
+        println!("a frame of the page is read {median:?} after its script, p95 {:?}", waits[waits.len() * 95 / 100]);
+        assert!(median < Duration::from_millis(12), "a frame of the page waited {median:?}");
     }
     use super::*;
 
