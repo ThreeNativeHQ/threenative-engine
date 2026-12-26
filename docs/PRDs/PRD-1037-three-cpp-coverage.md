@@ -185,6 +185,14 @@ Both targets passed all eight exercised clone cases with ordered C++ traces. Acr
 
 Typecheck and 303 related tests passed. Native scene, geometry_shapes, data_texture_bytes, both V8 texture tests and the fresh registry check passed. Native fixtures retained 96 passes and 111 blocked. The isolated V8 build lacked Dawn headers for the renderer. Three texture-copy checks passed standalone, and the renderer translation unit compiled with cached Dawn headers and separately under Emscripten. GPU rendering remains unverified.
 
+### Texture disposal
+
+Seven receivers returned null and changed upload counters during disposal. All seven now agree on both targets with C++ dispatch, including listeners during and after repeated disposal. The public texture and shared source versions stay unchanged. A standalone texture retires its GPU allocation for every watching renderer. Render target attachments remain under target control.
+
+Review reproduced two regressions in the first fix. A shader could bind the same texture twice across a disposal. A retained draw could mistake a retired view for a current one, including after a public version reset. The stable shader identity and independent renderer revision passed those negative controls and both V8 texture tests. All 52 TSL graphs matched. The six updated player texture assertions passed in the V8 sweep host. The full player and GPU rendering remain unverified.
+
+Typecheck and 807 package tests passed on Debian with three optional skips. Both renderer translation units compiled, native scene and geometry_shapes passed, the registry matched and native fixtures retained 96 passes and 111 blocked. Of 19,320 paired cases, 8,593 passed, including 960 of the original 1,728 Wasm gaps. No prior passing case regressed. The full check still fails with 781 Wasm and 913 native gaps. Ordered C++ traces now match 4,244 cases across 54 sampled method IDs. Neither acceptance condition is complete.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

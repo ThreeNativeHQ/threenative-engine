@@ -787,7 +787,7 @@ g::Node tslCall(const std::string& name, const TslArg* receiver, const std::vect
         const auto* texture = static_cast<const engine::Texture*>(args[0].object.get());
         auto node = std::make_shared<g::NodeData>();
         node->kind = g::Kind::StorageTexture; node->type = Type::vec(4);
-        node->object = args[0].object; node->name = "nodeMap" + std::to_string(texture->ident.value());
+        node->object = args[0].object; node->name = "nodeMap" + std::to_string(texture->ident.binding());
         node->lanes = texture->storageFormat();
         for (size_t i = 1; i < args.size(); ++i) node->args.push_back(arg(i));
         return node;
@@ -826,7 +826,7 @@ g::Node tslCall(const std::string& name, const TslArg* receiver, const std::vect
             // triplanar or bump read samples one map several times, and a binding per node passed the 48-texture
             // stage limit (Strata's forest, 83). The imageless placeholder keeps its own, as `.value` swaps it.
             if (source->sampleable())
-                return g::objectTexture(args[0].object, "nodeMapT" + std::to_string(source->ident.value()), uvInput());
+                return g::objectTexture(args[0].object, "nodeMapT" + std::to_string(source->ident.binding()), uvInput());
             if (source->name.empty())
                 return g::objectTexture(args[0].object, "nodeMap" + std::to_string(++serial), uvInput());
             return g::texture(source->name, uvInput());
@@ -849,7 +849,7 @@ g::Node tslCall(const std::string& name, const TslArg* receiver, const std::vect
         if (!source->sampleable()) throw std::runtime_error("texture3D needs a Data3DTexture with texels");
         const auto half = [] { return g::float_(0.5); };
         // One binding per volume, as for texture() above: a baked noise read 44 times a pixel took 212 bindings.
-        auto node = g::objectTexture(args[0].object, "nodeMapT" + std::to_string(source->ident.value()),
+        auto node = g::objectTexture(args[0].object, "nodeMapT" + std::to_string(source->ident.binding()),
                                      args.size() > 1 ? arg(1) : g::vec3({half(), half(), half()}));
         if (args.size() == 3) {
             auto level = std::make_shared<g::NodeData>(*node);
@@ -867,7 +867,7 @@ g::Node tslCall(const std::string& name, const TslArg* receiver, const std::vect
             !static_cast<const engine::Texture*>(args[0].object.get())->cube)
             throw std::runtime_error("cubeTexture needs an engine CubeTexture");
         const auto* source = static_cast<const engine::Texture*>(args[0].object.get());
-        auto node = g::objectTexture(args[0].object, "nodeMapT" + std::to_string(source->ident.value()),
+        auto node = g::objectTexture(args[0].object, "nodeMapT" + std::to_string(source->ident.binding()),
                                      args.size() > 1 ? arg(1) : g::uv());
         if (args.size() == 3) {
             auto level = std::make_shared<g::NodeData>(*node);

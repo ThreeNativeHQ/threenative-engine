@@ -67,6 +67,8 @@ class TextureId {
     TextureId& operator=(const TextureId&) { return *this; }
     ~TextureId() { retire(value_); }
     [[nodiscard]] uint64_t value() const { return value_; }
+    /** Shader nodes share one binding for the texture, even across GPU reallocations. */
+    [[nodiscard]] uint64_t binding() const { return binding_; }
     /** Drop the allocations for a pooled image, including those held by an offscreen renderer. */
     void renew() { retire(std::exchange(value_, next())); }
     /**
@@ -92,6 +94,7 @@ class TextureId {
     }
     static void retire(uint64_t value);
     uint64_t value_;
+    const uint64_t binding_ = value_;
 };
 
 /** The ids retired since the last take(), delivered to one renderer. */
@@ -227,7 +230,7 @@ public:
     std::shared_ptr<const ExternalImage>& external = imageSource->external;
 
     /** three.js `texture.needsUpdate`: a GPU record rebuilds when its counter moves. */
-    void needsUpdate() { ++version_; ++imageSource->version; }
+    void needsUpdate() { ++version_; ++revision_; ++imageSource->version; }
 
     /**
      * Makes this a compressed texture of `levels` empty levels (finest first) in `format`, sized from
@@ -330,18 +333,16 @@ public:
         return level;
     }
 
-    /**
-     * three's `Texture.dispose()`: the renderer lets the GPU copy go and the texture uploads again on
-     * its next use, so the version moves; then `dispose` is dispatched, as three does.
-     */
-    void dispose() {
-        needsUpdate();
-        Event event{"dispose"};
-        dispatchEvent(event);
-    }
-    [[nodiscard]] uint32_t version() const { return version_ + imageSource->streamedMipVersion; }
+    /** Retire the GPU copy without marking the shared image or the texture dirty. */
+    void dispose();
+    [[nodiscard]] uint32_t uploadVersion() const { return version_ + imageSource->streamedMipVersion; }
+    // Retained draws compare the renderer revision. Disposal invalidates a view without a public upload.
+    [[nodiscard]] uint32_t version() const { return revision_ + imageSource->streamedMipVersion; }
     /** three's `texture.version = n`: a plain counter a game may set; the renderer compares it. */
-    void setVersion(uint32_t version) { version_ = version - imageSource->streamedMipVersion; }
+    void setVersion(uint32_t version) {
+        if (uploadVersion() != version) ++revision_;
+        version_ = version - imageSource->streamedMipVersion;
+    }
 
     [[nodiscard]] std::string storageFormat() const {
         if (format == kTextureRGBAFormat) {
@@ -368,7 +369,7 @@ public:
     [[nodiscard]] bool sampleable() const { return ((depthTexture || storageTexture) && width > 0 && height > 0) || hasImage() || !renderTarget.expired(); }
 
 private:
-    uint32_t version_ = 0;
+    uint32_t version_ = 0, revision_ = 0;
 };
 
 /**

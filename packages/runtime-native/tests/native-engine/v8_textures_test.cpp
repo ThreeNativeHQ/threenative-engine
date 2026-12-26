@@ -3,7 +3,9 @@
 #include "adapters/v8/adapter.h"
 #include "check.h"
 #include "engine/abi/abi_internal.h"
+#include "engine/abi/tsl_call.h"
 #include "engine/scene/texture.h"
+#include "engine/scene/render_target.h"
 
 #include <libplatform/libplatform.h>
 
@@ -117,12 +119,62 @@ void halfFloat() {
     CHECK(half(*t, 0) == 0x4000 && t->data.size() == 16);
 }
 
+void texture_disposal() {
+    using namespace tn::engine;
+    uint64_t serial = 0;
+    const auto binding = [&](const std::shared_ptr<Texture>& value) {
+        return tn::abi::tslCall("texture", nullptr, {tn::abi::TslArg::objectOf("Texture", value)}, serial)->name;
+    };
+    const auto image = std::make_shared<DataTexture>();
+    image->width = image->height = 1;
+    image->data = {1, 2, 3, 4};
+    const auto name = binding(image);
+    image->needsUpdate();
+    const auto cached = image->version();
+    image->dispose();
+    CHECK(image->version() != cached);  // retained draws must miss the previous GPU view
+    CHECK(image->uploadVersion() == 1);
+    image->setVersion(0);
+    CHECK(image->uploadVersion() == 0);
+    CHECK(image->version() != cached);  // a public reset must not resurrect the retired view
+    CHECK(binding(image) == name);
+    CHECK(binding(image->clone()) != name);
+
+    auto first = TextureId::watch();
+    auto second = TextureId::watch();
+    uint64_t last = 0;
+    {
+        Texture texture;
+        texture.needsUpdate();
+        const auto source = texture.imageSource;
+        for (int i = 0; i < 2; ++i) {
+            const uint64_t old = texture.ident.value();
+            texture.dispose();
+            last = texture.ident.value();
+            CHECK(last != old);
+            CHECK(first->take() == std::vector<uint64_t>{old});
+            CHECK(second->take() == std::vector<uint64_t>{old});
+            CHECK(texture.imageSource == source && texture.uploadVersion() == 1 && source->version == 1);
+        }
+    }
+    CHECK(first->take() == std::vector<uint64_t>{last});
+    CHECK(second->take() == std::vector<uint64_t>{last});
+
+    // An attached texture dispatches dispose, but only its target frees the GPU storage.
+    const auto target = RenderTarget::make(3, 2, kTextureUnsignedByteType);
+    const auto attachment = target->texture->ident.value();
+    target->texture->dispose();
+    CHECK(target->texture->ident.value() == attachment);
+    CHECK(first->take().empty() && second->take().empty());
+}
+
 void countDispose(const tn::engine::Event&, void* context) { ++*static_cast<int*>(context); }
 
 // three's EventDispatcher on a texture: clone (the `clone` binding's `Texture(*texture)` and the glTF
 // transform copy) is a fresh dispatcher, so its dispose reaches neither the original's listener nor the
 // original's language bridge entry.
 void cloneStartsWithoutListeners() {
+    texture_disposal();
     Texture original;
     int fired = 0;
     original.addEventListener("dispose", &countDispose, &fired);

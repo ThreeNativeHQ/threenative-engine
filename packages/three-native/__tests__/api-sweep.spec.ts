@@ -322,6 +322,39 @@ it("detects a world update delegated to a different object", () => {
   expect(runCases(world, upstream, () => ({ Object3D: Wrong })).outcomes[id]).toBe("mismatch");
 });
 
+it("requires texture disposal to preserve upload state during dispatch and afterwards", () => {
+  class Silent extends Texture {
+    override dispose() {}
+  }
+  class Dirty extends Texture {
+    override dispose() {
+      this.needsUpdate = true;
+      super.dispose();
+    }
+  }
+  class DirtySource extends Texture {
+    override dispose() {
+      this.source.needsUpdate = true;
+      super.dispose();
+    }
+  }
+  class Replaced extends Texture {
+    override dispose() {
+      Object.defineProperty(this, "source", { value: new Texture().source });
+      super.dispose();
+    }
+  }
+  const upstream = { Texture };
+  const { cases } = buildCases(upstream, new Map());
+  const id = "Texture.dispose()";
+  const dispose = cases.filter((c) => c.id === id);
+  for (const candidate of [Silent, Dirty, DirtySource, Replaced])
+    expect(runCases(dispose, upstream, () => ({ Texture: candidate })).outcomes[id]).toBe(
+      "mismatch",
+    );
+  expect(runCases(dispose, upstream, () => upstream).outcomes[id]).toBe("pass");
+});
+
 it("checks disposal dispatch even when the return is undefined", () => {
   class Silent extends MeshBasicMaterial {
     override dispose() {}

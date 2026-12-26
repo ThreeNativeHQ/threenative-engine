@@ -1223,27 +1223,43 @@ function methodCase(
           ...Array.from(texture.matrix.elements),
         ]);
       }
-      if (sample.isMaterial && method === "dispose") {
-        const material = target as unknown as import("three").Material;
+      if ((sample.isMaterial || sample.isTexture) && method === "dispose") {
+        const resource = target as unknown as import("three").Material | import("three").Texture;
+        const texture = sample.isTexture ? (target as unknown as import("three").Texture) : null;
+        const source = texture?.source;
+        const sourceVersion = source?.version ?? 0;
+        resource.name = "still usable";
+        const before = resource.version;
         const events: { target: unknown }[] = [];
         const observations: number[] = [];
+        const observeTexture = () => {
+          if (texture && source)
+            observations.push(
+              Number(texture.source === source),
+              source.version - sourceVersion,
+              texture.version - before,
+            );
+        };
         function listener(this: unknown, event: { type: string; target: unknown }) {
+          observeTexture();
           events.push(event);
           observations.push(
-            Number(this === material),
-            Number(event.target === material),
+            Number(this === resource),
+            Number(event.target === resource),
             Number(event.type === "dispose"),
           );
         }
-        material.name = "still usable";
-        const before = material.version;
-        material.addEventListener("dispose", listener);
-        material.addEventListener("dispose", listener);
-        const answer = invoke();
+        resource.addEventListener("dispose", listener);
+        resource.addEventListener("dispose", listener);
+        const answer = texture
+          ? measure(() => (fn as Fn).apply(target, args), target, "version")
+          : invoke();
+        observeTexture();
         const firstCount = events.length;
-        const retained = material.hasEventListener("dispose", listener);
-        const repeat = material.dispose();
-        material.removeEventListener("dispose", listener);
+        const retained = resource.hasEventListener("dispose", listener);
+        const repeat = resource.dispose();
+        observeTexture();
+        resource.removeEventListener("dispose", listener);
         if (answer !== undefined) return answer;
         return new ObservedEffect([
           firstCount,
@@ -1253,9 +1269,9 @@ function methodCase(
           events.length,
           ...observations,
           ...events.map((event) => Number(event.target === null)),
-          material.version - before,
-          Number(material.name === "still usable"),
-          Number(material.hasEventListener("dispose", listener)),
+          resource.version - before,
+          Number(resource.name === "still usable"),
+          Number(resource.hasEventListener("dispose", listener)),
         ]);
       }
       if (object3D && method === "updateWorldMatrix") {

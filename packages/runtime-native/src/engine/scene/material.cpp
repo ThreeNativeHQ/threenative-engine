@@ -113,6 +113,17 @@ std::shared_ptr<Texture> Texture::clone() const {
     return copy;
 }
 
+void Texture::dispose() {
+    TN_TRACE_OPERATION();
+    // RenderTarget owns its attachments. Standalone textures can be uploaded again on next use.
+    if (renderTarget.expired()) {
+        ident.renew();
+        ++revision_;
+    }
+    Event event{"dispose"};
+    dispatchEvent(event);
+}
+
 void Texture::updateMatrix() {
     TN_TRACE_OPERATION();
     matrix.setUvTransform(offset.x, offset.y, repeat.x, repeat.y, rotation, center.x, center.y);

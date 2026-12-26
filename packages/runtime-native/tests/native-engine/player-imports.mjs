@@ -397,8 +397,16 @@ const lit = new THREE.MeshStandardMaterial({ normalMap: grid, normalScale: new T
 check(lit.normalMap === grid && lit.normalScale.y === 0.25 && lit.normalScale === lit.normalScale, "normalMap and normalScale");
 const before = grid.version; grid.needsUpdate = true;
 check(grid.version === before + 1 && !Object.hasOwn(grid, "needsUpdate"), "needsUpdate reaches the engine");
-grid.dispose();
-check(grid.version === before + 2, "Texture.dispose frees the GPU copy and the texture uploads again");
+const gridSource = grid.source;
+const gridSourceVersion = gridSource.version;
+let gridDisposals = 0;
+grid.addEventListener("dispose", event => { if (event.target === grid) ++gridDisposals; });
+check(grid.dispose() === undefined && gridDisposals === 1, "Texture.dispose dispatches once");
+check(grid.version === before + 1 && grid.source === gridSource && gridSource.version === gridSourceVersion,
+  "Texture.dispose leaves texture and source versions intact");
+grid.needsUpdate = true;
+check(grid.version === before + 2 && gridSource.version === gridSourceVersion + 1,
+  "a disposed texture accepts another upload");
 // three's material array: one material per geometry group, kept as an array until a single one replaces it.
 const flat = new THREE.MeshBasicMaterial({ color: 0x00ff00 });
 const slotted = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), [lit, flat]);

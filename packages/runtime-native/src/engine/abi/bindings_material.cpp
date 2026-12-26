@@ -926,7 +926,7 @@ void registerTextureFields(ClassBinding& b, std::string cls) {
         if (v.kind != Value::Kind::String) throw Unsupported{"name must be a string"};
         as<Texture>(self)->name = v.text;
     };
-    b.getters["version"] = [](void* self) { return Value::of(double(as<Texture>(self)->version())); };
+    b.getters["version"] = [](void* self) { return Value::of(double(as<Texture>(self)->uploadVersion())); };
     b.setters["version"] = [](void* self, const Value& v) {
         const double version = number(v);
         if (!(version >= 0 && version <= 4294967295.0) || version != std::floor(version))
@@ -934,7 +934,7 @@ void registerTextureFields(ClassBinding& b, std::string cls) {
         as<Texture>(self)->setVersion(static_cast<uint32_t>(version));
     };
     // three's Texture.dispose(): the renderer frees the GPU copy; the texture stays usable and uploads again.
-    b.methods["dispose"] = [](void* self, const Args&, Store&) { as<Texture>(self)->dispose(); return Value{}; };
+    b.methods["dispose"] = [](void* self, const Args&, Store&) { as<Texture>(self)->dispose(); return Value::undefined(); };
     // three's Texture extends EventDispatcher and dispatches `dispose`.
     registerEventBindings(b, [](void* self) -> EventDispatcher* { return static_cast<EventDispatcher*>(as<Texture>(self)); },
                           {"dispose"});
