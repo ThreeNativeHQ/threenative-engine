@@ -343,7 +343,11 @@ class ObservedEffect {
   constructor(readonly values: readonly number[]) {}
 }
 
-function observedEffect(method: string, target: Obj): ObservedEffect | undefined {
+function observedEffect(
+  method: string,
+  target: Obj,
+  object3D: boolean,
+): ObservedEffect | undefined {
   if (method === "addGroup" || method === "clearGroups") {
     const groups = target.groups as { start: number; count: number; materialIndex: number }[];
     return new ObservedEffect([
@@ -355,18 +359,31 @@ function observedEffect(method: string, target: Obj): ObservedEffect | undefined
     const range = target.drawRange as { start: number; count: number };
     return new ObservedEffect([range.start, range.count]);
   }
-  if (method === "lookAt") {
+  if (method === "lookAt" || method.startsWith("setRotationFrom")) {
     const { x, y, z, w } = target.quaternion as Record<"x" | "y" | "z" | "w", number>;
     return new ObservedEffect([x, y, z, w]);
   }
-  if (method === "updateMatrixWorld") {
-    const matrix = target.matrixWorld as { elements: ArrayLike<number> };
+  if (method === "applyMatrix4" && object3D) {
+    const { x, y, z } = target.position as Record<"x" | "y" | "z", number>;
+    const scale = target.scale as Record<"x" | "y" | "z", number>;
+    const q = target.quaternion as Record<"x" | "y" | "z" | "w", number>;
+    return new ObservedEffect([x, y, z, q.x, q.y, q.z, q.w, scale.x, scale.y, scale.z]);
+  }
+  if (method === "updateMatrixWorld" || (method === "updateMatrix" && object3D)) {
+    const matrix = target[method === "updateMatrix" ? "matrix" : "matrixWorld"] as {
+      elements: ArrayLike<number>;
+    };
     return new ObservedEffect(Array.from(matrix.elements));
   }
   return undefined;
 }
 
-function methodCase(className: string, method: string, list: IArgumentList): ICase {
+function methodCase(
+  className: string,
+  method: string,
+  list: IArgumentList,
+  object3D: boolean,
+): ICase {
   return {
     id: `${className}.${method}(${list.label})`,
     owner: className,
@@ -375,11 +392,19 @@ function methodCase(className: string, method: string, list: IArgumentList): ICa
       const fn = target[method];
       if (typeof fn !== "function")
         throw new Error(`TN_SWEEP_MISSING: ${className}.${method} is not a function`);
-      if (method === "updateMatrixWorld") (target.position as Obj).x = 3;
+      if (method === "updateMatrixWorld" || (method === "updateMatrix" && object3D))
+        (target.position as Obj).x = 3;
+      if (method.startsWith("setRotationFrom")) (target.rotation as Obj).x = 0.7;
       if (method === "clearGroups") (target.addGroup as Fn).call(target, 1, 2, 3);
       const args = list.make(ns);
+      if (method === "applyMatrix4" && object3D)
+        (args[0] as { makeTranslation(x: number, y: number, z: number): unknown }).makeTranslation(
+          1,
+          2,
+          3,
+        );
       const answer = measure(() => (fn as Fn).apply(target, args));
-      return answer === undefined ? observedEffect(method, target) : answer;
+      return answer === undefined ? observedEffect(method, target, object3D) : answer;
     },
   };
 }
@@ -404,7 +429,7 @@ function methodCases(
     }
     for (const parameters of overloads)
       for (const list of argumentLists(parameters) ?? []) {
-        const one = methodCase(className, method, list);
+        const one = methodCase(className, method, list, sample.isObject3D === true);
         if (!cases.has(one.id)) cases.set(one.id, one);
       }
   }

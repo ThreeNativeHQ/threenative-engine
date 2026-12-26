@@ -2086,7 +2086,7 @@ void registerObject3D(ClassBinding& b) {
     };
     b.methods["updateMatrix"] = [](void* self, const Args&, Store&) {
         as<Object3D>(self)->updateMatrix();
-        return chain();
+        return Value::undefined();
     };
     b.methods["updateMatrixWorld"] = [](void* self, const Args& a, Store&) {
         as<Object3D>(self)->updateMatrixWorld(boolean(a, 0, false));
@@ -2108,7 +2108,7 @@ void registerObject3D(ClassBinding& b) {
     };
     b.methods["applyMatrix4"] = [](void* self, const Args& a, Store& store) {
         as<Object3D>(self)->applyMatrix4(store.ref<Matrix4>(a.at(0), "Matrix4"));
-        return chain();
+        return Value::undefined();
     };
     b.methods["applyQuaternion"] = [](void* self, const Args& a, Store& store) {
         as<Object3D>(self)->applyQuaternion(store.ref<Quaternion>(a.at(0), "Quaternion"));
@@ -2117,19 +2117,19 @@ void registerObject3D(ClassBinding& b) {
     b.methods["setRotationFromAxisAngle"] = [](void* self, const Args& a, Store& store) {
         as<Object3D>(self)->setRotationFromAxisAngle(store.ref<Vector3>(a.at(0), "Vector3"),
                                                     number(a.at(1)));
-        return chain();
+        return Value::undefined();
     };
     b.methods["setRotationFromEuler"] = [](void* self, const Args& a, Store& store) {
         as<Object3D>(self)->setRotationFromEuler(store.ref<Euler>(a.at(0), "Euler"));
-        return chain();
+        return Value::undefined();
     };
     b.methods["setRotationFromMatrix"] = [](void* self, const Args& a, Store& store) {
         as<Object3D>(self)->setRotationFromMatrix(store.ref<Matrix4>(a.at(0), "Matrix4"));
-        return chain();
+        return Value::undefined();
     };
     b.methods["setRotationFromQuaternion"] = [](void* self, const Args& a, Store& store) {
         as<Object3D>(self)->setRotationFromQuaternion(store.ref<Quaternion>(a.at(0), "Quaternion"));
-        return chain();
+        return Value::undefined();
     };
     b.methods["rotateOnAxis"] = [](void* self, const Args& a, Store& store) {
         as<Object3D>(self)->rotateOnAxis(store.ref<Vector3>(a.at(0), "Vector3"), number(a.at(1)));

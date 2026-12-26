@@ -55,6 +55,8 @@ Run `node --import tsx packages/three-native/tests/compatibility/sweep.ts <abi-m
 
 Both targets ran 16,385 identical IDs. Wasm had 3,549 passes and 1,199 gaps. Native had 3,537 passes and 1,185 gaps. 3,537 passed on both. The paired check failed. The existing TSL corpus still matched all 52 graphs. Independent review found that helper traffic can mask JS computation. ABI names diagnose routing only. 619 Wasm passes and 584 native passes recorded no crossing. All routes still need implementation evidence.
 
+The shared Object3D rotation setters, applyMatrix4 and updateMatrix now return undefined. With non-default inputs and observed quaternion, transform and matrix values, 184 native and 161 Wasm mismatches became passes. Another 23 Wasm updateMatrix cases gained state checks. All 184 pass on both targets. No other verdict changed across the same 16,385 IDs. There are 3,721 paired passes, 1,001 native gaps and 1,038 Wasm gaps. Native scene and geometry_shapes passed. Fixture results and registry IDs stayed unchanged. The paired check still fails.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.
