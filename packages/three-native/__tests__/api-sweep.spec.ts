@@ -6,6 +6,7 @@ import {
   MeshBasicMaterial,
   Object3D,
   Quaternion,
+  Texture,
 } from "three";
 import { describe, expect, it } from "vitest";
 
@@ -307,6 +308,39 @@ it("checks disposal dispatch even when the return is undefined", () => {
       "mismatch",
     );
   expect(runCases(dispose, upstream, () => upstream).outcomes[id]).toBe("pass");
+});
+
+it("distinguishes a live texture transform from a no-op or a replaced matrix", () => {
+  class Silent extends Texture {
+    override updateMatrix() {}
+  }
+  class Replaced extends Texture {
+    override updateMatrix() {
+      Object.defineProperty(this, "matrix", { value: this.matrix.clone() });
+      super.updateMatrix();
+    }
+  }
+  class Lazy extends Texture {
+    override updateMatrix() {
+      const original = this.matrix;
+      Object.defineProperty(this, "matrix", {
+        get: () => {
+          Object.defineProperty(this, "matrix", { value: original });
+          super.updateMatrix();
+          return original;
+        },
+      });
+    }
+  }
+  const upstream = { Texture };
+  const { cases } = buildCases(upstream, new Map());
+  const id = "Texture.updateMatrix()";
+  const transforms = cases.filter((c) => c.id === id);
+  for (const candidate of [Silent, Replaced, Lazy])
+    expect(runCases(transforms, upstream, () => ({ Texture: candidate })).outcomes[id]).toBe(
+      "mismatch",
+    );
+  expect(runCases(transforms, upstream, () => upstream).outcomes[id]).toBe("pass");
 });
 
 it("requires matching passes on both targets before closing a gap", () => {

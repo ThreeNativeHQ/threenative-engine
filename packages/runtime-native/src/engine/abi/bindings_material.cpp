@@ -984,6 +984,13 @@ void registerTextureFields(ClassBinding& b, std::string cls) {
     fixedMember(b, "source", [](void* self, const Args&, Store& store) {
         return store.share("Source", as<Texture>(self)->imageSource);
     });
+    fixedMember(b, "matrix", [](void* self, const Args&, Store& store) {
+        return memberAlias(store, self, as<Texture>(self)->matrix, "Matrix3");
+    });
+    b.methods["updateMatrix"] = [](void* self, const Args&, Store&) {
+        as<Texture>(self)->updateMatrix();
+        return Value::undefined();
+    };
     textureVector2<Texture>(b, "repeat", &Texture::repeat);
     textureVector2<Texture>(b, "offset", &Texture::offset);
     textureVector2<Texture>(b, "center", &Texture::center);

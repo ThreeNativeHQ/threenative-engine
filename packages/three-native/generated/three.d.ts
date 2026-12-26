@@ -3013,6 +3013,7 @@ readonly source: Source;
 format: number;
 type: number;
 readonly center: Vector2;
+readonly matrix: Matrix3;
   /** callback listener: EventListener */
   addEventListener(type: string, listener: EventListener): void;
 
@@ -3025,6 +3026,8 @@ readonly center: Vector2;
   hasEventListener(type: string, listener: EventListener): boolean;
   /** callback listener: EventListener */
   removeEventListener(type: string, listener: EventListener): void;
+
+  updateMatrix(): void;
 }
 
 /** Catalog supported: three/ToneMapping. */

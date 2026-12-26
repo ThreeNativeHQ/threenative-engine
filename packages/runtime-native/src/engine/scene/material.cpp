@@ -68,4 +68,9 @@ std::string_view Material::typeName() const {
     return "Material";
 }
 
+void Texture::updateMatrix() {
+    TN_TRACE_OPERATION();
+    matrix.setUvTransform(offset.x, offset.y, repeat.x, repeat.y, rotation, center.x, center.y);
+}
+
 }  // namespace tn::engine

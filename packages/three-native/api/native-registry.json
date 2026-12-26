@@ -1496,7 +1496,8 @@
         "dispatchEvent",
         "dispose",
         "hasEventListener",
-        "removeEventListener"
+        "removeEventListener",
+        "updateMatrix"
       ],
       "getters": [
         "anisotropy",
@@ -1547,10 +1548,10 @@
         "wrapS",
         "wrapT"
       ],
-      "members": ["center", "offset", "repeat", "source"],
+      "members": ["center", "matrix", "offset", "repeat", "source"],
       "callbacks": [],
       "events": ["dispose"],
-      "fixedMembers": ["center", "offset", "repeat", "source"],
+      "fixedMembers": ["center", "matrix", "offset", "repeat", "source"],
       "fields": {}
     },
     "CapsuleGeometry": {
@@ -1886,7 +1887,8 @@
         "dispatchEvent",
         "dispose",
         "hasEventListener",
-        "removeEventListener"
+        "removeEventListener",
+        "updateMatrix"
       ],
       "getters": [
         "anisotropy",
@@ -1952,10 +1954,10 @@
         "wrapS",
         "wrapT"
       ],
-      "members": ["center", "offset", "repeat", "source"],
+      "members": ["center", "matrix", "offset", "repeat", "source"],
       "callbacks": [],
       "events": ["dispose"],
-      "fixedMembers": ["center", "offset", "repeat", "source"],
+      "fixedMembers": ["center", "matrix", "offset", "repeat", "source"],
       "fields": {}
     },
     "ConeGeometry": {
@@ -2091,7 +2093,8 @@
         "dispatchEvent",
         "dispose",
         "hasEventListener",
-        "removeEventListener"
+        "removeEventListener",
+        "updateMatrix"
       ],
       "getters": [
         "anisotropy",
@@ -2141,10 +2144,10 @@
         "wrapS",
         "wrapT"
       ],
-      "members": ["center", "offset", "repeat", "source"],
+      "members": ["center", "matrix", "offset", "repeat", "source"],
       "callbacks": [],
       "events": ["dispose"],
-      "fixedMembers": ["center", "offset", "repeat", "source"],
+      "fixedMembers": ["center", "matrix", "offset", "repeat", "source"],
       "fields": {}
     },
     "CubicBezierCurve": {
@@ -2437,7 +2440,8 @@
         "dispatchEvent",
         "dispose",
         "hasEventListener",
-        "removeEventListener"
+        "removeEventListener",
+        "updateMatrix"
       ],
       "getters": [
         "anisotropy",
@@ -2490,10 +2494,10 @@
         "wrapS",
         "wrapT"
       ],
-      "members": ["center", "offset", "repeat", "source"],
+      "members": ["center", "matrix", "offset", "repeat", "source"],
       "callbacks": [],
       "events": ["dispose"],
-      "fixedMembers": ["center", "offset", "repeat", "source"],
+      "fixedMembers": ["center", "matrix", "offset", "repeat", "source"],
       "fields": {}
     },
     "DataArrayTexture": {
@@ -2505,7 +2509,8 @@
         "dispatchEvent",
         "dispose",
         "hasEventListener",
-        "removeEventListener"
+        "removeEventListener",
+        "updateMatrix"
       ],
       "getters": [
         "anisotropy",
@@ -2556,10 +2561,10 @@
         "wrapS",
         "wrapT"
       ],
-      "members": ["center", "offset", "repeat", "source"],
+      "members": ["center", "matrix", "offset", "repeat", "source"],
       "callbacks": [],
       "events": ["dispose"],
-      "fixedMembers": ["center", "offset", "repeat", "source"],
+      "fixedMembers": ["center", "matrix", "offset", "repeat", "source"],
       "fields": {}
     },
     "DataTexture": {
@@ -2571,7 +2576,8 @@
         "dispatchEvent",
         "dispose",
         "hasEventListener",
-        "removeEventListener"
+        "removeEventListener",
+        "updateMatrix"
       ],
       "getters": [
         "anisotropy",
@@ -2622,10 +2628,10 @@
         "wrapS",
         "wrapT"
       ],
-      "members": ["center", "offset", "repeat", "source"],
+      "members": ["center", "matrix", "offset", "repeat", "source"],
       "callbacks": [],
       "events": ["dispose"],
-      "fixedMembers": ["center", "offset", "repeat", "source"],
+      "fixedMembers": ["center", "matrix", "offset", "repeat", "source"],
       "fields": {}
     },
     "DepthTexture": {
@@ -2637,7 +2643,8 @@
         "dispatchEvent",
         "dispose",
         "hasEventListener",
-        "removeEventListener"
+        "removeEventListener",
+        "updateMatrix"
       ],
       "getters": [
         "anisotropy",
@@ -2687,10 +2694,10 @@
         "wrapS",
         "wrapT"
       ],
-      "members": ["center", "offset", "repeat", "source"],
+      "members": ["center", "matrix", "offset", "repeat", "source"],
       "callbacks": [],
       "events": ["dispose"],
-      "fixedMembers": ["center", "offset", "repeat", "source"],
+      "fixedMembers": ["center", "matrix", "offset", "repeat", "source"],
       "fields": {}
     },
     "DirectionalLight": {
@@ -12109,7 +12116,8 @@
         "dispose",
         "hasEventListener",
         "removeEventListener",
-        "setSize"
+        "setSize",
+        "updateMatrix"
       ],
       "getters": [
         "anisotropy",
@@ -12165,10 +12173,10 @@
         "wrapS",
         "wrapT"
       ],
-      "members": ["center", "offset", "repeat", "source"],
+      "members": ["center", "matrix", "offset", "repeat", "source"],
       "callbacks": [],
       "events": ["dispose"],
-      "fixedMembers": ["center", "offset", "repeat", "source"],
+      "fixedMembers": ["center", "matrix", "offset", "repeat", "source"],
       "fields": {}
     },
     "StorageTexture": {
@@ -12181,7 +12189,8 @@
         "dispose",
         "hasEventListener",
         "removeEventListener",
-        "setSize"
+        "setSize",
+        "updateMatrix"
       ],
       "getters": [
         "anisotropy",
@@ -12234,10 +12243,10 @@
         "wrapS",
         "wrapT"
       ],
-      "members": ["center", "offset", "repeat", "source"],
+      "members": ["center", "matrix", "offset", "repeat", "source"],
       "callbacks": [],
       "events": ["dispose"],
-      "fixedMembers": ["center", "offset", "repeat", "source"],
+      "fixedMembers": ["center", "matrix", "offset", "repeat", "source"],
       "fields": {}
     },
     "TetrahedronGeometry": {
@@ -12374,7 +12383,8 @@
         "dispatchEvent",
         "dispose",
         "hasEventListener",
-        "removeEventListener"
+        "removeEventListener",
+        "updateMatrix"
       ],
       "getters": [
         "__tnGltfImageIndex",
@@ -12427,10 +12437,10 @@
         "wrapS",
         "wrapT"
       ],
-      "members": ["center", "offset", "repeat", "source"],
+      "members": ["center", "matrix", "offset", "repeat", "source"],
       "callbacks": [],
       "events": ["dispose"],
-      "fixedMembers": ["center", "offset", "repeat", "source"],
+      "fixedMembers": ["center", "matrix", "offset", "repeat", "source"],
       "fields": {}
     },
     "TorusGeometry": {

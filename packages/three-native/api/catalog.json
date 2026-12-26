@@ -23697,6 +23697,15 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "matrix",
+          "type": "Matrix3",
+          "mutable": false,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -23813,6 +23822,19 @@
                   "callback": "EventListener"
                 }
               ],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "updateMatrix",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
               "returns": "void"
             }
           ],

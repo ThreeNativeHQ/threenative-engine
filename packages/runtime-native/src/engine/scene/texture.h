@@ -21,6 +21,7 @@
 
 #include "engine/scene/event.h"
 #include "engine/foundation/math/Vector.h"
+#include "engine/foundation/math/Matrix.h"
 
 namespace tn::engine {
 
@@ -199,6 +200,8 @@ public:
     Vector2 offset{0, 0};
     double rotation = 0;
     Vector2 center{0, 0};
+    Matrix3 matrix;
+    void updateMatrix();
 
     // RGBA bytes, width-major: 4 bytes/texel for UnsignedByteType, 8 for HalfFloatType (binary16
     // bits), 16 for FloatType. Empty until a loader or DataTexture fills it.

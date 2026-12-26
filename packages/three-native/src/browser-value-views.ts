@@ -519,7 +519,33 @@ export function defineValueViews(host: IValueViewHost): IValueViews {
           let mirror = mirrors.get(this);
           if (mirror === undefined) {
             const values = new Array<number>(count);
+            // Retained UV elements can change in C++ without another elements getter.
+            const live = name === "Matrix3";
+            if (live) refresh(address, values);
+            const current = (key: string | symbol) => {
+              if (
+                typeof key === "string" &&
+                key.length === 1 &&
+                key >= "0" &&
+                key <= "8" &&
+                Object.hasOwn(values, key)
+              ) {
+                Reflect.set(values, key, lane(addressOf(this) + offset + Number(key) * 8));
+              }
+            };
             const view = new Proxy(values, {
+              ...(live
+                ? {
+                    get(target: number[], key: string | symbol, receiver: unknown) {
+                      current(key);
+                      return Reflect.get(target, key, receiver);
+                    },
+                    getOwnPropertyDescriptor(target: number[], key: string | symbol) {
+                      current(key);
+                      return Reflect.getOwnPropertyDescriptor(target, key);
+                    },
+                  }
+                : {}),
               set: (target, key, value): boolean => {
                 const index = typeof key === "string" ? Number(key) : Number.NaN;
                 if (Number.isInteger(index) && index >= 0 && index < count)
@@ -531,7 +557,7 @@ export function defineValueViews(host: IValueViewHost): IValueViews {
             mirror = { values, view };
             mirrors.set(this, mirror);
           }
-          refresh(address, mirror.values);
+          if (name !== "Matrix3") refresh(address, mirror.values);
           return mirror.view;
         },
         set(this: object, value: ArrayLike<number>): void {

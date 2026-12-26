@@ -200,7 +200,7 @@ function shapes(type: string): readonly IVariant[] | null {
 // ---------------------------------------------------------------------------------------------
 // Cases.
 
-type Measure = (call: () => unknown, receiver?: Obj) => unknown;
+type Measure = (call: () => unknown, receiver?: Obj, identityField?: string) => unknown;
 type Trace = (start: boolean) => string;
 const direct: Measure = (call) => call();
 
@@ -821,6 +821,30 @@ function methodCase(
         const answer = invoke();
         return answer === undefined ? cameraEffect(target, held) : answer;
       }
+      if (sample.isTexture && method === "updateMatrix") {
+        const texture = target as unknown as import("three").Texture;
+        const held = texture.matrix;
+        const elements = held.elements;
+        texture.offset.x = 0.25;
+        texture.offset.y = -0.4;
+        texture.repeat.x = 2;
+        texture.repeat.y = 3;
+        texture.center.x = 0.2;
+        texture.center.y = 0.7;
+        texture.rotation = 0.65;
+        const version = texture.version;
+        const result = measure(() => (fn as Fn).apply(target, args), target, "version");
+        if (result !== undefined) return result;
+        const immediate = Array.from(elements);
+        return new ObservedEffect([
+          ...immediate,
+          Number(held === texture.matrix),
+          Number(elements === held.elements),
+          texture.version - version,
+          ...Array.from(elements),
+          ...Array.from(texture.matrix.elements),
+        ]);
+      }
       if (sample.isMaterial && method === "dispose") {
         const material = target as unknown as import("three").Material;
         const events: { target: unknown }[] = [];
@@ -999,7 +1023,16 @@ function fieldCases(
       owner: className,
       run: (ns, measure) => {
         const target = receiver(ns, className);
-        return measure(() => target[field]);
+        const result = measure(() => target[field]);
+        if (sample.isTexture && field === "matrix" && result) {
+          const matrix = result as import("three").Matrix3;
+          return new ObservedEffect([
+            Number(matrix === target[field]),
+            Number(matrix.isMatrix3),
+            ...Array.from(matrix.elements),
+          ]);
+        }
+        return result;
       },
     });
     // An enum field takes its constants, not any number: only a plain-typed field is written.
@@ -1183,14 +1216,14 @@ export function runCases(cases: readonly ICase[], upstream: Ns, engine: () => Ns
     }
     // Include only the operation. Constructors, argument setup and result reads can cross independently.
     let measured = false;
-    const measure: Measure = (call, receiver) => {
+    const measure: Measure = (call, receiver, identityField = "id") => {
       if (measured) throw Error("Repeated differential measurement");
       measured = true;
       if (!trace) return call();
       trace(true);
       try {
         if (receiver) {
-          void receiver.id;
+          void receiver[identityField];
           trace(true);
         }
         return call();

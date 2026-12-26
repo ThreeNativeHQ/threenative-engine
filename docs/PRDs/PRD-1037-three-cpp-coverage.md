@@ -111,6 +111,12 @@ All 13 exercised material classes returned null instead of undefined. The shared
 
 Replaying the same strengthened observer against both saved pre-fix binaries and both rebuilds moved exactly 13 mismatches to passes on each target. All 13 have matching receiver and C++ implementation traces. Across 18,405 cases, 4,347 now pass on both targets and 1,146 have paired method entry evidence. The baseline check remains red with 843 Wasm gaps and 859 native gaps. Typecheck, 75 focused tests, C++ material, scene and geometry_shapes, registry snapshot and inventory comparison passed. Native fixtures remain at 96 passes and 111 blocked.
 
+### Explicit texture UV matrix updates
+
+Seven texture classes lacked a readable matrix and explicit updateMatrix. The shared C++ method uses Matrix3.setUvTransform and updates the same owned matrix. Negative controls catch no-op and replacement implementations. Independent review caught that a second getter could refresh a stale array before observation. Snapshotting retained elements immediately exposed seven Wasm mismatches. The nonshared Matrix3 view now reads engine memory by index. Retained reads, numeric descriptors and array iteration failed before their fixes. Automatic renderer updates and matrix overrides remain open.
+
+All 14 cases moved to pass on both targets with identical observers and no other verdict changes. There are 4,361 paired passes across 18,405 cases, 1,153 paired method traces and 914 of 1,728 initial Wasm gaps now passing on both targets. The baseline check remains red with 829 Wasm gaps and 845 native gaps. The fresh registry and inventory comparison passed at 1,286/2,727 direct core bindings. Typecheck, 112 focused tests and C++ material, scene and geometry_shapes passed. Native fixtures remain at 96 passes and 111 blocked.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.
