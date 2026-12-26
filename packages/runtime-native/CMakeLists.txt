@@ -2396,6 +2396,12 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
 
     add_executable(threenative-audio-graph-test EXCLUDE_FROM_ALL tests/audio_graph_test.cpp)
     target_link_libraries(threenative-audio-graph-test PRIVATE mystral-runtime)
+    # The test holds a sound device of its own.
+    if(SDL3_STATIC_TARGET)
+        target_link_libraries(threenative-audio-graph-test PRIVATE ${SDL3_STATIC_TARGET})
+    elseif(SDL3_INCLUDE_DIR)
+        target_include_directories(threenative-audio-graph-test PRIVATE ${SDL3_INCLUDE_DIR})
+    endif()
 
     # PRD-979: the Android streamed-fetch hand-over (backpressure, cancel). Plain C++, so it runs here.
     add_executable(threenative-http-stream-queue-test EXCLUDE_FROM_ALL tests/http_stream_queue_test.cpp)
