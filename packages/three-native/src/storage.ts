@@ -89,7 +89,7 @@ export function defineStorage(
   },
   BufferAttribute: new (
     array: ArrayBufferView,
-    itemSize: number,
+    itemSize?: number,
   ) => { count: number; itemSize: number; needsUpdate: boolean },
   InstancedBufferAttribute: typeof BufferAttribute,
 ) {
@@ -103,8 +103,14 @@ export function defineStorage(
         const array = ArrayBuffer.isView(count)
           ? (count as StorageArray)
           : (new typeClass(count * itemSize) as StorageArray);
-        const [stored, stride] = padded(array, itemSize);
-        super(stored, stride);
+        // Three retains the array even if its item width was omitted.
+        if (itemSize === undefined) super(array);
+        else super(...padded(array, itemSize));
+      }
+      clone(): this {
+        // The engine clones the backing BufferAttribute. Restore its storage subclass on the wrapper.
+        const copy = Reflect.get(Base.prototype, "clone").call(this);
+        return Object.setPrototypeOf(copy, Object.getPrototypeOf(this));
       }
     };
     Object.defineProperty(Attribute.prototype, flag, { value: true });
@@ -116,7 +122,9 @@ export function defineStorage(
     "isStorageInstancedBufferAttribute",
   );
   class IndirectStorageBufferAttribute extends StorageBufferAttribute {
-    readonly isIndirectStorageBufferAttribute = true;
+    get isIndirectStorageBufferAttribute() {
+      return true;
+    }
     constructor(count: number | StorageArray, itemSize: number) {
       super(count, itemSize, Uint32Array);
     }

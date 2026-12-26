@@ -449,7 +449,17 @@ function generatedGeometry(
 function storageAttributeCases(name: string): ICase[] {
   const indirect = name === "IndirectStorageBufferAttribute";
   const ArrayType = indirect ? Uint32Array : Float32Array;
+  const view = () => new ArrayType([13, 2, 3, 5, 7, 17]).subarray(1, 5);
+  const labelView = `${ArrayType.name}[4] offset 1`;
   const lists: IArgumentList[] = [
+    { label: "", make: () => [] },
+    { label: "undefined", make: () => [undefined] },
+    { label: "2", make: () => [2] },
+    { label: "2, undefined", make: () => [2, undefined] },
+    { label: labelView, make: () => [view()] },
+    { label: `${labelView}, undefined`, make: () => [view(), undefined] },
+    { label: "2, 2", make: () => [2, 2] },
+    { label: `${labelView}, 2`, make: () => [view(), 2] },
     { label: "2, 4", make: () => [2, 4] },
     {
       label: `${ArrayType.name}[8], 4`,
@@ -459,8 +469,12 @@ function storageAttributeCases(name: string): ICase[] {
   if (!indirect) lists.push({ label: "2, 4, Int32Array", make: () => [2, 4, Int32Array] });
   const cases: ICase[] = lists.map(({ label, make }) => ({
     id: `new ${name}(${label})`,
+    // A refused bare constructor is already a class gap under this ID. A successful
+    // probe alone cannot clear it: compare the actual fields of a fresh receiver too.
+    ...(label === "" ? { owner: name } : {}),
     run(ns, measure) {
       const args = make(ns);
+      const omitted = args[1] === undefined;
       const raw = measure(() => neu(ns, name, ...args)) as Obj;
       const attr = raw as unknown as import("three").BufferAttribute;
       const peer = neu(ns, name, ...make(ns)) as unknown as import("three").BufferAttribute;
@@ -474,8 +488,9 @@ function storageAttributeCases(name: string): ICase[] {
         Number(raw.isStorageInstancedBufferAttribute === true),
         Number(raw.isInstancedBufferAttribute === true),
         ...(name === "StorageInstancedBufferAttribute" ? [raw.meshPerAttribute as number] : []),
-        attr.count,
-        attr.itemSize,
+        ...(omitted
+          ? [Number(Number.isNaN(attr.count)), Number(attr.itemSize === undefined)]
+          : [attr.count, attr.itemSize]),
         attr.version,
         attr.usage,
         attr.gpuType,
@@ -487,12 +502,26 @@ function storageAttributeCases(name: string): ICase[] {
         Number(array instanceof Float32Array),
         Number(array instanceof Uint32Array),
         Number(array instanceof Int32Array),
+        array.byteOffset,
         array.length,
         ...array,
       ];
       if (ArrayBuffer.isView(args[0])) {
         const original = args[0] as Float32Array | Uint32Array;
         original[0] = 41;
+        if (omitted) {
+          values.push(Number(attr.getX(0) === undefined));
+          const result = attr.setY(0, 43);
+          values.push(Number(result === attr), ...original, ...array);
+          attr.needsUpdate = true;
+          values.push(
+            attr.version,
+            Number(attr.getY(0) === undefined),
+            Number(array === attr.array),
+            ...attr.array,
+          );
+          return new ObservedEffect(values);
+        }
         values.push(attr.getX(0));
         attr.setY(0, 43);
         values.push(Number(original[1]), Number(array[1]));
@@ -502,6 +531,85 @@ function storageAttributeCases(name: string): ICase[] {
       return new ObservedEffect(values);
     },
   }));
+  for (const method of ["setX", "setY", "setZ", "setW", "setXY", "setXYZ", "setXYZW"] as const)
+    for (const normalized of indirect ? [false] : [false, true]) {
+      const args = [1, 0.25, 0.5, 0.75, 1].slice(0, method.length - 2);
+      if (!normalized) for (let i = 1; i < args.length; i++) args[i] = 8 * i;
+      cases.push({
+        id: `${name}.${method}(${args.join(", ")}) [populated normalized=${normalized}]`,
+        owner: name,
+        run(ns, measure) {
+          const held = new ArrayType([2, 3, 5, 7, 11, 13, 17, 19]);
+          const raw = neu(ns, name, held, 4);
+          const attr = raw as unknown as import("three").BufferAttribute;
+          attr.normalized = normalized;
+          const result = measure(() => Reflect.apply(attr[method], attr, args), raw, "version");
+          return new ObservedEffect([
+            Number(result === attr),
+            Number(attr.array === held),
+            ...held,
+            attr.getX(1),
+            attr.getY(1),
+            attr.getZ(1),
+            attr.getW(1),
+            attr.version,
+          ]);
+        },
+      });
+    }
+  cases.push({
+    id: `${name}.clone() [populated storage]`,
+    owner: name,
+    run(ns, measure) {
+      type Attribute = import("three").BufferAttribute;
+      const held = view();
+      const raw = neu(ns, name, held, 2);
+      const source = raw as unknown as Attribute;
+      held[0] = 23;
+      const copy = measure(() => source.clone(), raw, "version") as Attribute;
+      const array = copy.array;
+      const values = [
+        Number(copy !== source),
+        Number(copy.constructor === source.constructor),
+        Number(copy instanceof (ns[name] as Ctor)),
+        Number(Reflect.get(copy, "isIndirectStorageBufferAttribute") === true),
+        Number(Reflect.get(copy, "isStorageBufferAttribute") === true),
+        Number(Reflect.get(copy, "isStorageInstancedBufferAttribute") === true),
+        Number(held.buffer !== array.buffer),
+        Number(copy.array === array),
+        copy.count,
+        copy.itemSize,
+        ...array,
+      ];
+      copy.setY(0, 31);
+      held[3] = 47;
+      return new ObservedEffect([...values, ...array, ...held, copy.getY(0), source.getY(1)]);
+    },
+  });
+  for (const missingSource of [true, false])
+    cases.push({
+      id: `${name}.copyAt(0, ${name}, 0) [omitted ${missingSource ? "source" : "destination"} width]`,
+      owner: name,
+      run(ns, measure) {
+        const a = view();
+        const b = view();
+        b[0] = 37;
+        type Attribute = import("three").BufferAttribute;
+        const source = neu(ns, name, a, missingSource ? undefined : 2) as unknown as Attribute;
+        const dest = neu(ns, name, b, missingSource ? 2 : undefined) as unknown as typeof source;
+        const result = measure(() => dest.copyAt(0, source, 0), dest as unknown as Obj, "version");
+        const encode = (v: number) => [Number(Number.isNaN(v)), Number.isNaN(v) ? 0 : v];
+        return new ObservedEffect([
+          Number(result === dest),
+          Number(dest.array === b),
+          Number(source.array === a),
+          ...Array.from(b).flatMap(encode),
+          ...a,
+          dest.version,
+          source.version,
+        ]);
+      },
+    });
   if (!indirect)
     cases.push({
       id: `BufferGeometry.translate(5, 0, 0) [retained ${name}]`,
@@ -1504,7 +1612,8 @@ function bufferCopyEffect(
     Number(output.name === "limited"),
     input.count,
     output.count,
-    output.itemSize,
+    Number(output.itemSize === undefined),
+    output.itemSize === undefined ? 0 : output.itemSize,
     Number(output.normalized),
     held.length,
     ...held,
@@ -3035,9 +3144,17 @@ function disposalEffect(
     const held = attribute.array;
     attribute.setX(0, 4);
     reuse = () => {
-      log.push(Number(attribute.array === held), attribute.getX(0));
+      const read = () => {
+        const value = attribute.getX(0);
+        log.push(
+          Number(attribute.array === held),
+          Number(value === undefined),
+          value === undefined ? 0 : value,
+        );
+      };
+      read();
       attribute.setX(0, 9);
-      log.push(attribute.getX(0), Number(attribute.array === held));
+      read();
     };
   } else if (sample.isObject3D) {
     const position = target.position as import("three").Vector3;

@@ -441,6 +441,12 @@ Twelve new comparisons failed on each target before the C++ geometry operations 
 - GREEN against r188 gave 14,773/21,111 paired passes (+290), 6,919 ordered matches (+137) and no prior losses. Still 149 sampled route IDs and 6,935 unsampled. Across both engines 418 gaps including probes, 1,228 unsupported, 3,941 class-blocked and 815 upstream refusals remain. Strict comparison stays red on fixed entries and stale field data, with no unrun cases or new gaps.
 - Typecheck, 382 focused tests, registry check, selected ABI and V8 cases and browser smoke passed. Native fixtures 96 passed, 111 blocked. The projection shader still lacks rectangular attenuation and warns at construction. No lighting credit. ProjectorLight still has eight unsupported observations including directional copies and six retained fields, plus 35 upstream refusals.
 
+### Storage attribute dimensions and clone identity
+
+The ABI regression reproduced a default stride of one when itemSize was omitted. C++ now retains missing width and public count separately from a safe internal stride and drawable count. Storage clones preserve their class, independent arrays and unpublished CPU edits. The Wasm clone reads these edits without uploading them to the original. Instanced attributes retain meshPerAttribute through copy. Renderer stepping and invalid or partial copy ranges remain open.
+
+With identical observers, the previous pair passed 14,779 of 21,179 and the rebuilt pair passed 15,131 (71.44%). All 35 populated setter checks passed. The 14 normalized writes also matched ordered C++ dispatches. Empty no-op samples do not prove ordinary writes. There are 7,133 ordered matches and 156 sampled route IDs. No prior pass or ordered match was lost. The 384 focused tests, package typecheck, ABI, V8 and Wasm smoke checks passed. Native fixtures remain at 96 passes and 111 blocked. The strict sweep remains red with 414 gaps including probes, 1,288 unsupported, 3,535 blocked and 872 refused upstream. The baseline and field table stay unchanged. Both acceptance conditions remain open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

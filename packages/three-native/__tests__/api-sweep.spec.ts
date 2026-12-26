@@ -1047,7 +1047,9 @@ it("observes valid storage receivers independently of the unchanged empty receiv
     IndirectStorageBufferAttribute,
   };
   const { cases } = buildCases(upstream, new Map());
-  const valid = cases.filter(({ id }) => id.startsWith("new ") || id.includes(" [new "));
+  const valid = cases.filter(
+    ({ id }) => (id.startsWith("new ") && id.includes(", 4")) || id.includes(" [new "),
+  );
   expect(valid).toHaveLength(20);
   expect(Object.values(runCases(valid, upstream, () => upstream).outcomes)).toEqual(
     valid.map(() => "pass"),
@@ -1152,6 +1154,58 @@ it("observes valid storage receivers independently of the unchanged empty receiv
         () => ({ ...upstream, StorageBufferAttribute: ctor }),
       ).outcomes[id],
     ).toBe("mismatch");
+});
+
+it("distinguishes an omitted storage width from a default stride and an empty count", () => {
+  const upstream = {
+    StorageBufferAttribute,
+    StorageInstancedBufferAttribute,
+    IndirectStorageBufferAttribute,
+  };
+  const { cases } = buildCases(upstream, new Map());
+  const selected = cases.filter(({ id }) => id.startsWith("new ") && !id.includes(", 4"));
+  expect(selected).toHaveLength(24);
+  expect(Object.values(runCases(selected, upstream, () => upstream).outcomes)).toEqual(
+    selected.map(() => "pass"),
+  );
+  class DefaultWidth extends StorageBufferAttribute {
+    constructor(...args: ConstructorParameters<typeof StorageBufferAttribute>) {
+      super(...args);
+      this.itemSize = 1;
+    }
+  }
+  class ZeroCount extends StorageBufferAttribute {
+    constructor(...args: ConstructorParameters<typeof StorageBufferAttribute>) {
+      super(...args);
+      Object.defineProperty(this, "count", { value: 0 });
+    }
+  }
+  class WriteThrough extends StorageBufferAttribute {
+    override setY(index: number, value: number): this {
+      this.array[index + 1] = value;
+      return this;
+    }
+  }
+  class WrongFlag extends StorageBufferAttribute {
+    constructor(...args: ConstructorParameters<typeof StorageBufferAttribute>) {
+      super(...args);
+      Object.defineProperty(this, "isStorageBufferAttribute", { value: false });
+    }
+  }
+  for (const [label, ctor] of [
+    ["", DefaultWidth],
+    ["2, undefined", ZeroCount],
+    ["Float32Array[4] offset 1", WriteThrough],
+    ["Float32Array[4] offset 1, undefined", WrongFlag],
+  ] as const) {
+    const id = `new StorageBufferAttribute(${label})`;
+    const report = runCases(
+      selected.filter((c) => c.id === id),
+      upstream,
+      () => ({ ...upstream, StorageBufferAttribute: ctor }),
+    );
+    expect(report.outcomes[id]).toBe("mismatch");
+  }
 });
 
 it("checks depth construction before GPU use, including omitted extents and exact types", () => {

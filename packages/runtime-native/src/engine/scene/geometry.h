@@ -55,6 +55,11 @@ public:
 
     std::shared_ptr<BufferStore> store;
     int itemSize = 1;
+    // A missing JS width still needs a positive native stride. Assigning the width later
+    // enables component access but leaves the original NaN count until count is written.
+    double meshPerAttribute = 1;  // retained state; the renderer still steps once per instance
+    bool omittedItemSize = false;
+    bool nanCount = false;
     bool normalized = false;
     uint32_t usage = 35044;  // StaticDrawUsage
     uint32_t gpuType = 1015;  // FloatType
@@ -72,6 +77,7 @@ public:
 
     /** Items in the array, or fewer when a game wrote `count` (three keeps `count` apart from the array too). */
     [[nodiscard]] uint64_t count() const {
+        if (omittedItemSize || nanCount) return 0;
         const uint64_t held = store->count() / static_cast<uint64_t>(itemSize);
         return countLimit < held ? countLimit : held;
     }

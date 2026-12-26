@@ -1120,6 +1120,8 @@ export function defineBrowserClasses(
     const spotLight = name === "SpotLight" || name === "IESSpotLight" || name === "ProjectorLight";
     const constructorArgument =
       spotLight ||
+      name === "BufferAttribute" ||
+      name === "InstancedBufferAttribute" ||
       name === "LightShadow" ||
       name === "DepthTexture" ||
       name === "RectAreaLight" ||
@@ -1342,7 +1344,11 @@ export function defineBrowserClasses(
           ) {
             const source = args[1] as object;
             const entry = arrays.get(source);
-            if (entry !== undefined) {
+            if (
+              entry !== undefined &&
+              !Number.isNaN(itemSizeOf(source)) &&
+              !Number.isNaN(itemSizeOf(this))
+            ) {
               const item = itemSizeOf(source) * Number(args[2]);
               attributeWrite?.call(
                 runtime,
@@ -1444,6 +1450,28 @@ export function defineBrowserClasses(
           if (method === "__tnInstancedLodAttach")
             for (const level of args[0] as object[]) engineCounted.add(level);
           const origin = method === "clone" ? this : args[0];
+          // Storage arrays can have unpublished edits. Copy them to the clone only, leaving
+          // any compute results on the source intact.
+          if (
+            attributeClass &&
+            method === "clone" &&
+            storageAttribute(this) &&
+            attributeArray &&
+            attributeWrite &&
+            typeof result === "object" &&
+            result !== null
+          ) {
+            const held = arrays.get(this)?.array;
+            if (held) {
+              const ref = refOf(result);
+              const cloned = attributeArray.call(runtime, ref);
+              if (held.some((value, index) => !Object.is(value, cloned[index]))) {
+                cloned.set(held as never);
+                attributeWrite.call(runtime, ref, cloned);
+              }
+              arrays.set(result, { array: cloned });
+            }
+          }
           const halfCopy =
             attributeClass &&
             (method === "clone" || method === "copy") &&
@@ -1488,7 +1516,8 @@ export function defineBrowserClasses(
           if (rangeMethod) {
             const entry = arrays.get(this);
             if (entry !== undefined) {
-              const [offset, count] = rangeOf(method, args, itemSizeOf(this));
+              const width = itemSizeOf(this);
+              const [offset, count] = rangeOf(method, args, width);
               // A fractional component on a valid item names no typed-array element.
               // C++ ignored that write, so there is no range to read back.
               const absent =
@@ -1497,7 +1526,8 @@ export function defineBrowserClasses(
                 Number(args[0]) >= 0 &&
                 Number.isFinite(offset) &&
                 !Number.isInteger(offset);
-              if (!absent && !(bulk && count === 0)) syncRange(this, entry, offset, count);
+              if (bulk ? count !== 0 : !absent && !Number.isNaN(width))
+                syncRange(this, entry, offset, count);
             }
           } else if (transformMethod) {
             const entry = arrays.get(this);
@@ -1840,7 +1870,11 @@ export function defineBrowserClasses(
         get:
           (shape
             ? function (this: object) {
-                if (property === "itemSize") return itemSizeOf(this);
+                if (property === "itemSize") {
+                  // Keep NaN for index arithmetic but expose the omitted width as undefined.
+                  const width = itemSizeOf(this);
+                  return Number.isNaN(width) ? undefined : width;
+                }
                 if (instanceCount && engineCounted.has(this))
                   return runtime.get(refOf(this), property);
                 let known = shapes.get(this);

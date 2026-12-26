@@ -3972,7 +3972,7 @@ readonly origin: Vector3;
 /** Catalog supported: three/InstancedBufferAttribute. */
 export declare class InstancedBufferAttribute extends BufferAttribute {
 constructor(array: TypedArray, itemSize: number, normalized?: boolean, meshPerAttribute?: number);
-readonly meshPerAttribute: number;
+meshPerAttribute: number;
 }
 
 /** Catalog supported: three/SpotLight. */

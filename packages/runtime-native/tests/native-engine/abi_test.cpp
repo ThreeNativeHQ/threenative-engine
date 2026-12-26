@@ -3343,6 +3343,54 @@ void attribute_fields_copy() {
         return result.number;
     };
     const tn_value_t five = num(5), two = num(2), yes = boolean(true), nine = num(9);
+    for (const auto* name : {"BufferAttribute", "InstancedBufferAttribute"}) {
+        tn_handle_t omitted{}, valid{}, rejected{};
+        const tn_value_t nullWidth[] = {args[0], {}};
+        CHECK(tn_construct(ctx, name, nullWidth, 2, &rejected, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(tn_construct(ctx, name, args, 1, &omitted, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, name, args, 2, &valid, &d.value) == TN_OK);
+        const auto checkOmitted = [&](tn_handle_t h) {
+            CHECK(tn_get(h, "itemSize", &result, &d.value) == TN_OK && result.kind == TN_VALUE_UNDEFINED);
+            CHECK(tn_get(h, "count", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NUMBER && std::isnan(result.number));
+            const auto shape = numbersOf(h, "__shape", d);
+            CHECK(shape.size() == 4 && std::isnan(shape[0]) && std::isnan(shape[1]));
+            const auto* attr = engineObject<tn::engine::BufferAttribute>(h);
+            CHECK(attr && attr->count() == 0 && attr->itemSize > 0);
+        };
+        checkOmitted(omitted);
+        const auto original = numbersOf(omitted, "array", d);
+        const tn_value_t write[] = {num(0), num(1), num(17), num(18), num(19)};
+        for (const auto* getter : {"getX", "getY", "getZ", "getW", "getComponent"}) {
+            const auto argc = std::strcmp(getter, "getComponent") == 0 ? 2u : 1u;
+            CHECK(tn_invoke(omitted, getter, write, argc, &result, &d.value) == TN_OK && result.kind == TN_VALUE_UNDEFINED);
+        }
+        for (const auto& [method, argc] : std::initializer_list<std::pair<const char*, uint32_t>>{
+                 {"setX", 2}, {"setComponent", 3}, {"setXY", 3}, {"setXYZ", 4}, {"setXYZW", 5}}) {
+            CHECK(tn_invoke(omitted, method, write, argc, &result, &d.value) == TN_OK && same(result.handle, omitted));
+        }
+        const tn_value_t into[] = {num(0), ref(valid), num(1)}, fromMissing[] = {num(0), ref(omitted), num(1)};
+        CHECK(tn_invoke(omitted, "copyAt", into, 3, &result, &d.value) == TN_OK);
+        CHECK(numbersOf(omitted, "array", d) == original);
+        CHECK(tn_invoke(valid, "copyAt", fromMissing, 3, &result, &d.value) == TN_OK);
+        const auto copied = numbersOf(valid, "array", d);
+        CHECK(copied.size() == 12 && std::isnan(copied[0]) && std::isnan(copied[2]) && copied[3] == 3);
+        const auto sourceRef = ref(omitted);
+        CHECK(tn_invoke(valid, "copy", &sourceRef, 1, &result, &d.value) == TN_OK);
+        checkOmitted(valid);
+        CHECK(tn_invoke(omitted, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto clone = result.handle;
+        CHECK(clone.type == omitted.type && !same(clone, omitted));
+        checkOmitted(clone);
+        CHECK(tn_set(omitted, "itemSize", &two, &d.value) == TN_OK);
+        CHECK(read(omitted, "itemSize") == 2 && std::isnan(read(omitted, "count")));
+        CHECK(tn_invoke(omitted, "setXYZ", write, 4, &result, &d.value) == TN_OK);
+        CHECK(tn_invoke(omitted, "getX", write, 1, &result, &d.value) == TN_OK && result.number == 1);
+        CHECK(numbersOf(valid, "array", d) == original && numbersOf(clone, "array", d) == original);
+        CHECK(tn_set(omitted, "count", &nine, &d.value) != TN_OK && std::isnan(read(omitted, "count")));
+        CHECK(tn_set(omitted, "count", &five, &d.value) == TN_OK && read(omitted, "count") == 5);
+        CHECK(tn_invoke(valid, "copy", &sourceRef, 1, &result, &d.value) == TN_OK);
+        CHECK(read(valid, "itemSize") == 2 && read(valid, "count") == 5);
+    }
     CHECK(tn_set(attribute, "version", &five, &d.value) == TN_OK && read(attribute, "version") == 5);
     CHECK(tn_set(attribute, "needsUpdate", &yes, &d.value) == TN_OK && read(attribute, "version") == 6);
     CHECK(tn_set(attribute, "normalized", &yes, &d.value) == TN_OK);

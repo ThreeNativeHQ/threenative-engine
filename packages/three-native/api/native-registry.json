@@ -4891,7 +4891,16 @@
         "usage",
         "version"
       ],
-      "setters": ["count", "itemSize", "name", "needsUpdate", "normalized", "usage", "version"],
+      "setters": [
+        "count",
+        "itemSize",
+        "meshPerAttribute",
+        "name",
+        "needsUpdate",
+        "normalized",
+        "usage",
+        "version"
+      ],
       "members": [],
       "callbacks": [],
       "events": ["dispose"],

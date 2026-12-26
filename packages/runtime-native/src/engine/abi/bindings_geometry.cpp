@@ -80,6 +80,11 @@ int jsComponent(const Value& v) {
 
 /** One component, or undefined (null) past the end of the array. */
 Value component(const BufferAttribute& attribute, uint64_t index, int c) {
+    if (attribute.omittedItemSize) {
+        const auto scalar = attribute.store->scalar();
+        return attribute.normalized && scalar != Scalar::F32 && scalar != Scalar::F64
+            ? Value::of(std::numeric_limits<double>::quiet_NaN()) : Value::undefined();
+    }
     uint64_t at = 0;
     return attribute.element(index, c, at) ? Value::of(attribute.getComponent(index, c)) : Value{};
 }
@@ -187,9 +192,15 @@ Value shareAttribute(Store& store, const std::shared_ptr<BufferAttribute>& attri
     return store.share(float32 ? "Float32BufferAttribute" : "BufferAttribute", attribute);
 }
 
-// count, itemSize, normalized (0 or 1) and gpuType: the web surface reads the shape with one call.
+double publicCount(const BufferAttribute& attribute) {
+    if (attribute.nanCount) return std::numeric_limits<double>::quiet_NaN();
+    return attribute.omittedItemSize ? double(attribute.countLimit) : double(attribute.count());
+}
+
+// The packed numeric shape uses NaN for a missing itemSize. Explicit widths are positive integers.
 Value shapeOf(const BufferAttribute& attribute) {
-    return numbers({double(attribute.count()), double(attribute.itemSize), attribute.normalized ? 1.0 : 0.0,
+    const double width = attribute.omittedItemSize ? std::numeric_limits<double>::quiet_NaN() : double(attribute.itemSize);
+    return numbers({publicCount(attribute), width, attribute.normalized ? 1.0 : 0.0,
                     double(attribute.gpuType)});
 }
 
@@ -364,8 +375,8 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
         static const std::vector<double> none;
         const bool list = !a.empty() && a.at(0).kind == Value::Kind::Numbers;
         const std::string_view bytes = list ? a.at(0).bytes : std::string_view();
-        // BufferAttribute( array, itemSize, normalized = false ); itemSize is a positive integer.
-        const double itemSize = optional(a, 1, 1);
+        const bool omitted = list && (a.size() == 1 || a[1].kind == Value::Kind::Undefined);
+        const double itemSize = omitted ? 1 : optional(a, 1, 1);
         if (!(itemSize >= 1 && itemSize <= 65536) || itemSize != std::floor(itemSize)) throw Unsupported{"itemSize must be a positive integer"};
         const bool normalized = a.size() > 2 && flag(a.at(2));
         // The typed array it was given decides the storage, as three keeps the array it is handed.
@@ -403,6 +414,9 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
             if (list && bytes.empty() && !a.at(0).numbers.empty()) attribute->set(a.at(0).numbers);
         }
         attribute->perInstance = std::string_view(cls) == "InstancedBufferAttribute";
+        attribute->omittedItemSize = attribute->nanCount = omitted;
+        if (attribute->perInstance && a.size() > 3 && a[3].kind != Value::Kind::Undefined)
+            attribute->meshPerAttribute = number(a[3]);
         return std::static_pointer_cast<void>(attribute);
     };
     b.getters["array"] = [](void* self) { return numbers(as<BufferAttribute>(self)->toNumbers()); };
@@ -411,8 +425,11 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
     b.getters["array.length"] = [](void* self) {
         return Value::of(double(as<BufferAttribute>(self)->store->count()));
     };
-    b.getters["count"] = [](void* self) { return Value::of(double(as<BufferAttribute>(self)->count())); };
-    b.getters["itemSize"] = [](void* self) { return Value::of(double(as<BufferAttribute>(self)->itemSize)); };
+    b.getters["count"] = [](void* self) { return Value::of(publicCount(*as<BufferAttribute>(self))); };
+    b.getters["itemSize"] = [](void* self) {
+        const auto& attribute = *as<BufferAttribute>(self);
+        return attribute.omittedItemSize ? Value::undefined() : Value::of(double(attribute.itemSize));
+    };
     b.getters["normalized"] = [](void* self) { return Value::of(as<BufferAttribute>(self)->normalized); };
     // Plain fields in three. The array is the engine's, so `count` can only shrink what is drawn, and
     // `itemSize` regroups the elements (and resets `count`, which follows the array).
@@ -420,7 +437,9 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
         auto& attribute = *as<BufferAttribute>(self);
         const double items = number(v);
         if (!(items >= 0) || items != std::floor(items) ||
-            items > static_cast<double>(attribute.store->count() / static_cast<uint64_t>(attribute.itemSize)))
+            items > 9007199254740991.0 ||
+            (!attribute.omittedItemSize &&
+             items > static_cast<double>(attribute.store->count() / static_cast<uint64_t>(attribute.itemSize))))
             throw Unsupported{"count must be an integer from 0 to the items the array holds"};
         attribute.setCount(static_cast<uint64_t>(items));
     };
@@ -1895,10 +1914,11 @@ void registerGeometryBindings(Registry& classes) {
         return Value::of(double(as<BufferAttribute>(self)->indexClassBits));
     };
     // three's InstancedBufferAttribute: a BufferAttribute read once per instance (InstancedMesh's
-    // instanceMatrix and instanceColor). meshPerAttribute stays 1, the only value InstancedMesh uses.
+    // instanceMatrix and instanceColor). InstancedMesh uses a divisor of one.
     ClassBinding& instanced = classes["InstancedBufferAttribute"];
     registerBufferAttribute(instanced, "InstancedBufferAttribute");
-    instanced.getters["meshPerAttribute"] = [](void*) { return Value::of(1.0); };
+    instanced.getters["meshPerAttribute"] = [](void* self) { return Value::of(as<BufferAttribute>(self)->meshPerAttribute); };
+    instanced.setters["meshPerAttribute"] = [](void* self, const Value& v) { as<BufferAttribute>(self)->meshPerAttribute = number(v); };
     // PRD-879: one frame of core's world instance records (world-cell-records.ts) in one call, written to
     // the engine's own buffers: `__tnRecords(attributes, ops, payload)` answers each BOX op's seven numbers.
     instanced.methods["__tnRecords"] = [](void*, const Args& a, Store& store) {

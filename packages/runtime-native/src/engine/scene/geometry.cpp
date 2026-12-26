@@ -322,7 +322,7 @@ std::vector<float> BufferAttribute::toFloats() const {
 // index * itemSize + component without wrapping: a caller-supplied index can be anything, and a
 // product that wrapped would land back inside the array.
 bool BufferAttribute::element(uint64_t index, int component, uint64_t& out) const {
-    if (component < 0 || itemSize <= 0) return false;
+    if (omittedItemSize || component < 0 || itemSize <= 0) return false;
     const uint64_t max = std::numeric_limits<uint64_t>::max();
     if (index > max / static_cast<uint64_t>(itemSize)) return false;
     const uint64_t scaled = index * static_cast<uint64_t>(itemSize);
@@ -367,6 +367,7 @@ BufferAttribute& BufferAttribute::setW(uint64_t index, double w) {
 
 BufferAttribute& BufferAttribute::setXY(uint64_t index, double x, double y) {
     TN_TRACE_OPERATION();
+    if (omittedItemSize) return *this;
     index *= static_cast<uint64_t>(itemSize);
     setRaw(index + 0, normalize(x));
     setRaw(index + 1, normalize(y));
@@ -375,6 +376,7 @@ BufferAttribute& BufferAttribute::setXY(uint64_t index, double x, double y) {
 
 BufferAttribute& BufferAttribute::setXYZ(uint64_t index, double x, double y, double z) {
     TN_TRACE_OPERATION();
+    if (omittedItemSize) return *this;
     if (float* at = floatXYZ(index)) {
         const float xyz[3] = {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)};
         std::memcpy(at, xyz, sizeof(xyz));
@@ -399,6 +401,7 @@ BufferAttribute& BufferAttribute::setXYZ(uint64_t index, double x, double y, dou
 
 BufferAttribute& BufferAttribute::setXYZW(uint64_t index, double x, double y, double z, double w) {
     TN_TRACE_OPERATION();
+    if (omittedItemSize) return *this;
     index *= static_cast<uint64_t>(itemSize);
     setRaw(index + 0, normalize(x));
     setRaw(index + 1, normalize(y));
@@ -461,9 +464,13 @@ bool BufferAttribute::copyArray(std::span<const double> values) {
 BufferAttribute& BufferAttribute::copyAt(uint64_t index1, const BufferAttribute& attribute,
                                          uint64_t index2) {
     TN_TRACE_OPERATION();
-    index1 *= static_cast<uint64_t>(itemSize);
-    index2 *= static_cast<uint64_t>(attribute.itemSize);
-    for (int i = 0; i < itemSize; ++i) setRaw(index1 + static_cast<uint64_t>(i), attribute.raw(index2 + i));
+    if (omittedItemSize) return *this;
+    for (int i = 0; i < itemSize; ++i) {
+        uint64_t dst, src;
+        if (!element(index1, i, dst)) break;
+        // Reading an absent JS element stores NaN in floats and zero in integer arrays.
+        setRaw(dst, attribute.element(index2, i, src) ? attribute.raw(src) : std::numeric_limits<double>::quiet_NaN());
+    }
     return *this;
 }
 
@@ -934,14 +941,24 @@ std::shared_ptr<BufferAttribute> BufferAttribute::clone() const {
     copy->gpuType = gpuType;
     copy->perInstance = perInstance;
     copy->countLimit = countLimit;
+    copy->omittedItemSize = omittedItemSize;
+    copy->nanCount = nanCount;
+    copy->meshPerAttribute = meshPerAttribute;
     copy->indexClassBits = indexClassBits;
     return copy;
 }
 
-void BufferAttribute::setCount(uint64_t items) { countLimit = items; }
+void BufferAttribute::setCount(uint64_t items) {
+    nanCount = false;
+    countLimit = items;
+}
 
 void BufferAttribute::setItemSize(int size) {
     itemSize = size;
+    if (omittedItemSize) {
+        omittedItemSize = false;
+        return;
+    }
     // The array is what the engine holds, so a count written before the regrouping no longer describes it.
     countLimit = std::numeric_limits<uint64_t>::max();
 }
@@ -961,6 +978,9 @@ BufferAttribute& BufferAttribute::copy(const BufferAttribute& source) {
     gpuType = source.gpuType;
     name = source.name;
     countLimit = source.countLimit;
+    omittedItemSize = source.omittedItemSize;
+    nanCount = source.nanCount;
+    if (perInstance) meshPerAttribute = source.meshPerAttribute;
     return *this;
 }
 
