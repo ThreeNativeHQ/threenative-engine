@@ -66,7 +66,8 @@ it.each(["picture", "tick"])("loads on when the game's own work spends the budge
   await import("../src/engine/player/core-host.mjs");
   wall = 50;
   // 13 ms of work in each turn, after the turn opened and before a waiting load can resume.
-  const work = () => { wall += 13; };
+  // It also asks for a new load each time, which must not push the older one back.
+  const work = () => { void globalThis.fetch("tnpk:animals/wolf.animal"); wall += 13; };
   const again = () => { work(); globalThis.requestAnimationFrame(again); };
   if (clock === "picture") globalThis.requestAnimationFrame(again);
   else globalThis.setInterval(work, 1);
