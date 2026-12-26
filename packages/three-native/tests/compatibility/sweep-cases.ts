@@ -3618,6 +3618,47 @@ function methodCases(
       });
       continue;
     }
+    if (className === "Sprite" && method === "raycast") {
+      for (const hit of [true, false]) {
+        const id = `Sprite.raycast(Raycaster, hits) [modelView ${hit ? "hit" : "miss"}]`;
+        cases.set(id, {
+          id,
+          owner: className,
+          run(ns, measure) {
+            const { Raycaster, PerspectiveCamera, Vector3 } = ns as typeof import("three");
+            const camera = new PerspectiveCamera();
+            camera.position.set(1, 2, 7);
+            camera.updateMatrixWorld(true);
+            const sprite = receiver(ns, className) as unknown as import("three").Sprite & {
+              raycast(ray: import("three").Raycaster, hits: import("three").Intersection[]): void;
+            };
+            sprite.position.set(hit ? 1 : 10, 2, -3);
+            sprite.scale.set(2, 3, 1);
+            sprite.updateMatrixWorld(true);
+            const held = sprite.modelViewMatrix;
+            const initial = Array.from(held.elements);
+            held.makeTranslation(31, -2, 11);
+            const ray = new Raycaster(new Vector3(1, 2, 7), new Vector3(0, 0, -1));
+            ray.camera = camera;
+            const hits: import("three").Intersection[] = [];
+            const result = measure(() => sprite.raycast(ray, hits), sprite as unknown as Obj);
+            return new ObservedEffect([
+              ...initial,
+              ...held.elements,
+              Number(held === sprite.modelViewMatrix),
+              Number(held !== sprite.matrixWorld),
+              Number(result === undefined),
+              hits.length,
+              Number(hits[0]?.object === sprite),
+              hits[0]?.distance ?? -1,
+              ...sprite.matrixWorld.elements,
+              ...camera.matrixWorldInverse.elements,
+            ]);
+          },
+        });
+      }
+      continue;
+    }
     if (SKIP_METHOD.test(method) && !(className === "Skeleton" && method === "init")) {
       ungenerated.push(`method ${className}.${method}`);
       continue;

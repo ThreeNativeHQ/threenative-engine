@@ -2879,6 +2879,7 @@ morphTargetInfluences: number[];
 geometry: BufferGeometry;
 material: SpriteMaterial;
 readonly center: Vector2;
+readonly modelViewMatrix: Matrix4;
 
   updateMorphTargets(): void;
 }

@@ -370,6 +370,11 @@ Twelve new comparisons failed on each target before the C++ geometry operations 
 - The same 20,787 cases on the old and rebuilt targets gained 224 paired passes (33 constructors and 191 previously blocked cases). Of the other unblocked cases, 29 were refused upstream and 23 lack an observer. No lost passes, ordered observations or new gaps. Each target now has 12,997 passes, 566 gaps including class probes, 1,861 unsupported, 4,687 blocked and 744 refused. The full check stays red. Ordered matches rose to 6,368 with 135 sampled IDs and 6,949 unsampled.
 - TypeScript, 289 focused tests, registry check (1,324/2,727 direct), ten V8 groups, nine ABI groups and Wasm backend smoke passed. Fixtures retained 96 passes and 111 blocks. The preceding texture and sprite checkpoint also passed 857 package tests with three skips on CachyOS. Independent review confirmed the 35 paired corrections and flagged the separate Sprite.modelViewMatrix side effect on hits and misses. Both acceptance conditions stay open.
 
+### Retained Sprite model-view matrix
+
+- Review found the public matrix was missing even when hit records matched. Two new public Sprite.raycast cases threw on both targets before the fix. The C++ implementation now updates the same exposed matrix before testing triangles. Both hit and miss probes pass with mutations, object identity, world matrix and camera inverse checked. Other Object3D and renderer paths remain unverified.
+- Native raycaster, registry comparison, ten V8 groups, eight ABI groups, Wasm smoke, TypeScript and 290 focused tests passed. Native fixtures retain 96 passes and 111 blocks. Both targets pass 12,999/20,789 cases, with 566 gaps, 1,861 unsupported, 4,687 blocked and 744 refused. No lost passes or ordered samples. The full check remains red. Independent review verified the previous 224 gains and identified missing explicit undefined argument coverage for RectAreaLight.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

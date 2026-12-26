@@ -694,7 +694,16 @@ void spriteRaycast() {
               std::abs(result[0].distance - 7) < 1e-12 &&
               std::abs(result[0].uv->x - u) < 1e-12 && std::abs(result[0].uv->y - v) < 1e-12, label);
     };
+    const auto& held = sprite.modelViewMatrix.elements;
+    check(held == Matrix4{}.elements, "sprite model-view initially identity after missing camera");
     uv(0.625, 0.75, "sprite upper triangle");
+    check(held[12] == 0 && held[14] == -7, "sprite hit updates model-view");
+    sprite.position.x = 4;
+    sprite.updateMatrixWorld(true);
+    check(caster.intersectObject(sprite).empty() && held[12] == 4 && held[14] == -7,
+          "sprite miss updates retained model-view");
+    sprite.position.x = 0;
+    sprite.updateMatrixWorld(true);
     caster.far = 6;
     check(caster.intersectObject(sprite).empty(), "sprite beyond far");
     caster.near = caster.far = 7;

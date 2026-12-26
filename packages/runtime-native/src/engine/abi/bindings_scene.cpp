@@ -4027,6 +4027,8 @@ void registerSceneBindings(Registry& classes) {
         as<Sprite>(self)->count = static_cast<uint32_t>(n);
         as<Sprite>(self)->missingCount = false;
     };
+    nestedMatrix<Sprite>(sprite, "modelViewMatrix", &Sprite::modelViewMatrix);
+    fixedMember(sprite, "modelViewMatrix", memberAliasMethod(&Sprite::modelViewMatrix, "Matrix4"));
     fixedMember(sprite, "center", memberAliasMethod(&Sprite::center, "Vector2"));
     for (int i = 0; i < 2; ++i) {
         const std::string path = i == 0 ? "center.x" : "center.y";

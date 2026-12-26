@@ -2051,6 +2051,26 @@ it("detects stale LOD selection after edits and removal callbacks before level e
   }
 });
 
+it("requires Sprite.raycast to update a retained model-view matrix on hits and misses", () => {
+  const upstream = { Raycaster, Sprite, SpriteMaterial, PerspectiveCamera, Vector3 };
+  const { cases } = buildCases(upstream, new Map());
+  for (const kind of ["hit", "miss"]) {
+    const id = `Sprite.raycast(Raycaster, hits) [modelView ${kind}]`;
+    const probe = cases.filter((test) => test.id === id);
+    class Stale extends Sprite {
+      raycast(ray: Raycaster, hits: import("three").Intersection[]) {
+        const prior = this.modelViewMatrix.clone();
+        (Sprite.prototype as Stale).raycast.call(this, ray, hits);
+        this.modelViewMatrix.copy(prior);
+      }
+    }
+    expect(runCases(probe, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(runCases(probe, upstream, () => ({ ...upstream, Sprite: Stale })).outcomes[id]).toBe(
+      "mismatch",
+    );
+  }
+});
+
 it("requires reparenting, return identity and preserved world transforms", () => {
   class NoOp extends Object3D {
     override add() {

@@ -565,11 +565,10 @@ bool Sprite::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
     TN_TRACE_OPERATION();
     const Camera* camera = caster.camera;
     if (!camera) throw std::invalid_argument("Sprite.raycast needs Raycaster.camera");
+    modelViewMatrix.multiplyMatrices(camera->matrixWorldInverse, matrixWorld);
     if (!material) throw std::invalid_argument("Sprite.raycast needs a material");
-    Matrix4 modelView;
-    modelView.multiplyMatrices(camera->matrixWorldInverse, matrixWorld);
     Vector3 origin, worldScale;
-    origin.setFromMatrixPosition(modelView);
+    origin.setFromMatrixPosition(modelViewMatrix);
     worldScale.setFromMatrixScale(matrixWorld);
     if (!material->sizeAttenuation && dynamic_cast<const PerspectiveCamera*>(camera))
         worldScale.multiplyScalar(-origin.z);

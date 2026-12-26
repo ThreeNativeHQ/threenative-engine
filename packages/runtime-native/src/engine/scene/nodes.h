@@ -193,6 +193,7 @@ public:
     explicit Sprite(std::shared_ptr<Material> material = {});
     [[nodiscard]] std::string_view type() const override { return "Sprite"; }
     bool raycast(const Raycaster& caster, std::vector<Intersection>& hits) override;
+    Matrix4 modelViewMatrix;
     Vector2 center{0.5, 0.5};
     uint32_t count = 1;
 };
