@@ -190,7 +190,7 @@ identity. This is CPU binding work in isolation, not measured frame time.
 
 Reproducer: `bash benchmark/geometry-cpu/run-uniform.sh /tmp/uniform-results 3`.
 
-### Omaha Beach spike follow-up (#1036)
+### Large outdoor game follow-up (#1036)
 
 The [research report](https://github.com/ThreeNativeHQ/threenative-engine/pull/1036) identifies
 startup allocation/write-buffer work, hierarchy rebuilds on settlement entry, and recurring
