@@ -534,6 +534,16 @@ A counter from `Area3D` removed the walk between contacts, with tests. The walk 
 - **X008** (`packages/runtime-native/src/runtime-scripts/fetch-polyfill.js`): 1 MB of text 97 to 14 ms, a data URL 224 to 14 ms on the V8 player. In Node, garbage collection for 24 MB 948 to 16 ms. Review: APPROVE, 21 tests pass.
 - **X028** (`packages/core/src/renderer.ts`): the gate asked the native host to wait for the GPU on each frame. It now runs in browsers only. Review: APPROVE on the third version. There is no phone timing yet, and the owner's phone needs the owner's permission. **End state: closed.** This change stays out of both waves. A second attempt in the host (`66a0991b42`, `656108f05f`) is reverted, because its wait was not correct in four cases. A correct version needs a recorder that can hand over submitted work while another encoder is open.
 
+### Desktop HUD and present path (PRD-1034, on develop)
+
+- **Script guard:** it counted the wait for the vblank as a long script turn and presented one frame more. A vsync game under a HUD had 56 to 57 pictures a second, now 60.
+- **Page picture:** it was taken before the world draw. Taken right before the present, mouse to screen at 60 Hz fell from 70 to about 49 ms. Web needs about 30.
+- **Page process:** the offscreen page waited for a 60 Hz clock of its own. The median wait fell from 33 to 3 ms (`native/ui-overlay/src/offscreen.rs`).
+- **Quit:** 9 of 180 stress runs hung, now 0 of 180.
+- **Rule:** a present that is prepared late must go out before `Renderer::setSize` releases its targets, or one picture is black.
+- **Closed lever:** hold the present until just before the vblank. Two tests, no gain.
+- **Open:** parity with web in a large game. [PRD-1034](../PRDs/performance/PRD-1034-the-react-hud-costs-the-same-on-native-as-on-web.md) holds the numbers.
+
 ### P1: CPU profiles of real kits
 
 - **Done, existing records (Astra):** one current profile covers a kit path, the Strata forest walk of 2026-12-15 on browser WebGPU. The five largest engine JS functions together take 2.2% of busy time. The largest, `CellPlacements.addPlacements` (`packages/core/src/world-cell-placements.ts`), takes 0.83% on 25 samples. PRD-882 owns that path.
