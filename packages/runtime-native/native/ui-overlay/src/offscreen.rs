@@ -62,7 +62,7 @@ fn gpu_compositing() -> bool {
 /// WebKitGTK 2.54 paints a composited `::before` or `::after` at `z-index:-1`, that has only a border
 /// image, behind its parent's own background: a button's animated glow was gone until a hover. An
 /// outline nobody sees keeps the order. A page's own outline still wins over this user style.
-const LAYER_ORDER_STYLE: &str = "*::before,*::after{outline:1px solid transparent}";
+pub const LAYER_ORDER_STYLE: &str = "*::before,*::after{outline:1px solid transparent}";
 
 /// The private script-message channel the page reports keyboard focus on.
 ///
@@ -278,6 +278,11 @@ impl Mailbox {
         self.counter.load(Ordering::Acquire)
     }
 
+    /// Pictures published, pictures the game took, and how old the last one was then, in microseconds.
+    pub fn counts(&self) -> (u64, u64, u64) {
+        (self.published(), self.taken.load(Ordering::Relaxed), self.age_us.load(Ordering::Relaxed))
+    }
+
     /// Time since the game last took a frame, and how long its frames take.
     fn game_pacing(&self) -> (Duration, Duration) {
         let last = self.last_acquire_us.load(Ordering::Relaxed);
@@ -356,6 +361,8 @@ pub enum Command {
 #[derive(Default)]
 pub struct Shared {
     pub frames: Mailbox,
+    /// The pictures of a WPE page, which stay on the graphics card.
+    pub pictures: crate::wpe::SharedFrames,
     commands: Mutex<VecDeque<Command>>,
     inbound: Mutex<Vec<String>>,
     /// Set when the web thread could not start at all, so attach can report it rather than hang.
@@ -386,8 +393,9 @@ impl Shared {
         gtk::glib::source::idle_add_full(gtk::glib::Priority::DEFAULT, move || {
             shared.woken.store(false, Ordering::Release);
             let driver = DRIVER.with(|driver| driver.borrow().upgrade());
-            if let Some(driver) = driver {
-                Driver::service(&driver);
+            match driver {
+                Some(driver) => Driver::service(&driver),
+                None => crate::wpe::service(),
             }
             gtk::glib::ControlFlow::Break
         });
@@ -412,7 +420,7 @@ impl Shared {
         }
     }
 
-    fn take_command(&self) -> Option<Command> {
+    pub(crate) fn take_command(&self) -> Option<Command> {
         self.commands
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -524,6 +532,9 @@ fn web_thread(
     shared: Arc<Shared>,
     ready: Sender<bool>,
 ) -> bool {
+    if crate::wpe::wanted() && crate::wpe::web_thread(ui_root.clone(), width, height, Arc::clone(&shared), &ready).is_some() {
+        return true;
+    }
     if gtk::init().is_err() {
         shared.failed.store(true, Ordering::Release);
         let _ = ready.send(false);
@@ -634,10 +645,7 @@ fn web_thread(
     // the page is told: `play()` rejects, as a browser's does for a film it cannot decode.
     let media = gstreamer_has(c"autoaudiosink");
     if !media {
-        eprintln!(
-            "TN_UI_MEDIA_UNAVAILABLE: the page's video and audio do not play: GStreamer has no autoaudiosink. \
-             Install gst-plugins-good and gst-plugins-base (Debian: gstreamer1.0-plugins-good, -base)."
-        );
+        eprintln!("{MEDIA_UNAVAILABLE}");
         content_manager.add_script(&webkit2gtk::UserScript::new(
             "HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException('no media backend', 'NotSupportedError'));",
             webkit2gtk::UserContentInjectedFrames::AllFrames,
@@ -730,8 +738,11 @@ fn read_frames_as_committed(window: &gtk::OffscreenWindow) {
     window.freeze_updates();
 }
 
+pub(crate) const MEDIA_UNAVAILABLE: &str = "TN_UI_MEDIA_UNAVAILABLE: the page's video and audio do not play: GStreamer has no autoaudiosink. \
+     Install gst-plugins-good and gst-plugins-base (Debian: gstreamer1.0-plugins-good, -base).";
+
 /// Whether GStreamer, which WebKitGTK plays media with and has already linked, has `element`.
-fn gstreamer_has(element: &std::ffi::CStr) -> bool {
+pub(crate) fn gstreamer_has(element: &std::ffi::CStr) -> bool {
     use std::ffi::{c_char, c_int, c_void};
     extern "C" {
         fn dlopen(file: *const c_char, mode: c_int) -> *mut c_void;
@@ -788,8 +799,15 @@ fn enter_window_unseen(view: &WebView, window: &gtk::OffscreenWindow) {
 }
 
 /// Answer one `threenative://` request out of the staged UI directory.
-fn serve(root: &Path, request: &webkit2gtk::URISchemeRequest) {
-    let path = request.path().map(|value| value.to_string()).unwrap_or_default();
+/// A file of the staged UI, as the page asked for it.
+pub(crate) struct StagedFile {
+    pub body: Vec<u8>,
+    pub content_type: &'static str,
+    /// Set when `body` is a part of the file.
+    pub content_range: Option<String>,
+}
+
+pub(crate) fn staged_file(root: &Path, path: &str, range: Option<&str>) -> Option<StagedFile> {
     let relative = path.trim_start_matches('/');
     let relative = if relative.is_empty() {
         "index.html"
@@ -804,30 +822,40 @@ fn serve(root: &Path, request: &webkit2gtk::URISchemeRequest) {
         .ok()
         .zip(root.canonicalize().ok())
         .is_some_and(|(file, root)| file.starts_with(root));
-    match (inside, std::fs::read(&target)) {
-        (true, Ok(body)) => {
-            // WebKit's media source asks for byte ranges, and takes a whole file answered to one
-            // for an error: a page's `<audio src>` then never plays.
-            let total = body.len() as u64;
-            let range = request
-                .http_headers()
-                .and_then(|headers| headers.one("Range"))
-                .and_then(|value| byte_range(&value, total));
-            let mut body = body;
-            if let Some((first, last)) = range {
-                body.truncate(last as usize + 1);
-                body.drain(..first as usize);
-            }
-            let body = gtk::glib::Bytes::from_owned(body);
+    if !inside {
+        return None;
+    }
+    let mut body = std::fs::read(&target).ok()?;
+    // WebKit's media source asks for byte ranges, and takes a whole file answered to one
+    // for an error: a page's `<audio src>` then never plays.
+    let total = body.len() as u64;
+    let range = range.and_then(|value| byte_range(value, total));
+    if let Some((first, last)) = range {
+        body.truncate(last as usize + 1);
+        body.drain(..first as usize);
+    }
+    Some(StagedFile {
+        body,
+        content_type: content_type(relative),
+        content_range: range.map(|(first, last)| format!("bytes {first}-{last}/{total}")),
+    })
+}
+
+fn serve(root: &Path, request: &webkit2gtk::URISchemeRequest) {
+    let path = request.path().map(|value| value.to_string()).unwrap_or_default();
+    let range = request.http_headers().and_then(|headers| headers.one("Range"));
+    match staged_file(root, &path, range.as_deref()) {
+        Some(file) => {
+            let body = gtk::glib::Bytes::from_owned(file.body);
             let length = body.len() as i64;
             let stream = gtk::gio::MemoryInputStream::from_bytes(&body);
             let response = webkit2gtk::URISchemeResponse::new(&stream, length);
-            response.set_content_type(content_type(relative));
+            response.set_content_type(file.content_type);
             let headers = soup::MessageHeaders::new(soup::MessageHeadersType::Response);
             headers.append("Accept-Ranges", "bytes");
-            match range {
-                Some((first, last)) => {
-                    headers.append("Content-Range", &format!("bytes {first}-{last}/{total}"));
+            match &file.content_range {
+                Some(range) => {
+                    headers.append("Content-Range", range);
                     response.set_status(206, Some("Partial Content"));
                 }
                 None => response.set_status(200, Some("OK")),
@@ -835,10 +863,10 @@ fn serve(root: &Path, request: &webkit2gtk::URISchemeRequest) {
             response.set_http_headers(headers);
             request.finish_with_response(&response);
         }
-        _ => {
+        None => {
             let mut error = gtk::glib::Error::new(
                 gtk::gio::IOErrorEnum::NotFound,
-                &format!("threenative://{relative} is not in the staged UI"),
+                &format!("threenative://{path} is not in the staged UI"),
             );
             request.finish_error(&mut error);
         }
@@ -882,7 +910,7 @@ fn byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
 /// It reports whether the page holds the keyboard through the private `tnKeyFocus` channel, which
 /// is what lets the host forward keys to a focused control, or to a menu that set `data-tn-keyboard`
 /// on its root element, and leave every other key to the game.
-const NATIVE_SELECT_SCRIPT: &str = r#"
+pub(crate) const NATIVE_SELECT_SCRIPT: &str = r#"
 (function () {
   var host = window.tnHost
     || (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.tnHost);
@@ -1154,7 +1182,7 @@ fn write_snapshot_line(line: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-fn emit_snapshot_line(line: &str) {
+pub fn emit_snapshot_line(line: &str) {
     if let Err(error) = write_snapshot_line(line) {
         use std::io::Write;
         let _ = writeln!(std::io::stderr().lock(), "UI snapshot diagnostic write failed: {error}");
@@ -1777,6 +1805,40 @@ impl BufferPool {
     }
 }
 
+/// Pictures that a page hands over whole, in memory.
+/// ponytail: a change uploads the whole picture. Compare by tile as `copy_composited` does if such a system is common.
+#[derive(Default)]
+pub struct WholePictures {
+    newest: Option<Arc<Vec<u8>>>,
+    pool: BufferPool,
+}
+
+impl WholePictures {
+    /// Publish `data`, `height` rows of BGRA, unless it is the picture before.
+    pub fn publish(&mut self, frames: &Mailbox, data: &[u8], width: u32, height: u32) {
+        if width == 0 || height == 0 || data.len() < width as usize * 4 * height as usize {
+            return;
+        }
+        let stride = data.len() / height as usize;
+        let data = &data[..stride * height as usize];
+        let whole = Tiles::new(width as usize, height as usize, true);
+        let (mut pixels, _) = self.pool.take(width as usize, height as usize, stride);
+        let unchanged = copy_and_compare(
+            data,
+            stride,
+            self.newest.as_deref().map(Vec::as_slice),
+            Arc::get_mut(&mut pixels).expect("the pool hands out buffers nobody reads"),
+        );
+        if unchanged {
+            return self.pool.keep(pixels, whole);
+        }
+        if let Some(older) = self.newest.replace(Arc::clone(&pixels)) {
+            self.pool.keep(older, whole.clone());
+        }
+        frames.publish(pixels, width, height, stride as u32, whole);
+    }
+}
+
 /// Copy `data` into `buffer` one row at a time, deciding equality against `previous` as it goes.
 ///
 /// `row` is the stride in bytes. Returns true only when every copied byte matches a `previous` of
@@ -1901,7 +1963,7 @@ fn pace_open(
 }
 
 /// A JSON string literal holding `frame`, so a quote or a newline in the payload cannot end it.
-fn serde_frame(frame: &str) -> String {
+pub(crate) fn serde_frame(frame: &str) -> String {
     let mut out = String::with_capacity(frame.len() + 2);
     out.push('"');
     for character in frame.chars() {
@@ -2009,14 +2071,14 @@ send('loaded');
         let mut overlay = started.expect("WebKit must start");
         wait(&overlay.shared, "loaded");
         for (kind, buttons) in [("pointerdown", 1), ("pointerup", 0)] {
-            overlay.shared.push_command(Command::Pointer {
+            overlay.shared.send(Command::Pointer {
                 kind: kind.into(), nx: 0.1, ny: 0.08, buttons, pointer_id: 1,
             });
         }
         wait(&overlay.shared, "focused");
         let key = |keycode, modifiers, group| {
             for down in [true, false] {
-                overlay.shared.push_command(Command::Key {
+                overlay.shared.send(Command::Key {
                     keycode, modifiers, group, time: 0, down,
                 });
             }
@@ -2038,19 +2100,19 @@ send('loaded');
         key(53, 0, 0); // Cancelled X.
         wait(&overlay.shared, "cancelled");
         for (kind, buttons) in [("pointerdown", 1), ("pointerup", 0)] {
-            overlay.shared.push_command(Command::Pointer {
+            overlay.shared.send(Command::Pointer {
                 kind: kind.into(), nx: 0.4, ny: 0.08, buttons, pointer_id: 1,
             });
         }
         wait(&overlay.shared, "done=A");
         assert!(!overlay.shared.keyboard_captured());
         for (kind, buttons) in [("pointerdown", 1), ("pointerup", 0)] {
-            overlay.shared.push_command(Command::Pointer {
+            overlay.shared.send(Command::Pointer {
                 kind: kind.into(), nx: 0.1, ny: 0.08, buttons, pointer_id: 1,
             });
         }
         wait(&overlay.shared, "focused");
-        overlay.shared.push_command(Command::Pointer {
+        overlay.shared.send(Command::Pointer {
             kind: "pointercancel".into(), nx: 0.8, ny: 0.8, buttons: 0, pointer_id: 1,
         });
         wait(&overlay.shared, "blurred");
@@ -2093,6 +2155,167 @@ setInterval(talk, 0);
             let _ = done.send(());
         });
         exited.recv_timeout(Duration::from_secs(5)).expect("the web thread must exit");
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// A picture that the graphics card cannot share was refused, and WebKit does not get a refused buffer back: it
+    /// made a new one for each picture, until the card was full. Such a picture goes through memory now.
+    #[test]
+    #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]
+    fn a_page_whose_pictures_cannot_be_shared_is_shown_and_does_not_grow() {
+        use std::time::{Duration, Instant};
+        std::env::set_var("TN_UI_WPE", "1");
+        std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+        let files = || {
+            let mut open = 0;
+            for process in std::fs::read_dir("/proc").unwrap().flatten() {
+                let path = process.path();
+                if std::fs::read_to_string(path.join("comm")).is_ok_and(|name| name.starts_with("WPEWebProcess")) {
+                    open = open.max(std::fs::read_dir(path.join("fd")).map_or(0, |files| files.count()));
+                }
+            }
+            open
+        };
+        let directory = std::env::temp_dir().join(format!("tn-ui-memory-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("index.html"), r#"<!doctype html>
+<div id="box" style="position:fixed;left:0;top:0;width:64px;height:64px"></div>
+<script>
+let frame = 0;
+const next = () => {
+  box.style.background = `rgb(${100 + frame++ % 100},20,40)`;
+  requestAnimationFrame(next);
+};
+requestAnimationFrame(next);
+</script>"#).unwrap();
+        let mut overlay = super::spawn(directory.clone(), 640, 360).expect("WPE WebKit must start");
+        let start = Instant::now();
+        let mut wait_for = |count: u64| {
+            while overlay.shared.frames.published() < count {
+                assert!(start.elapsed() < Duration::from_secs(15), "picture {count} must come");
+                overlay.shared.frames.acquire();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        wait_for(30);
+        let before = files();
+        assert!(before > 0, "the page's process must be found");
+        wait_for(210);
+        let after = files();
+        assert!(after < before + 20, "the page's process went from {before} to {after} open files");
+        let view = overlay.shared.frames.acquire().unwrap();
+        // SAFETY: the held frame lives until the next acquire, and it is BGRA.
+        let pixel = unsafe { std::slice::from_raw_parts(view.pixels.add(32 * view.stride as usize + 32 * 4), 4) };
+        assert!((pixel[0], pixel[1], pixel[3]) == (40, 20, 255) && pixel[2] >= 100, "the box is {pixel:?}");
+        overlay.detach();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Nothing paced a CSS animation in WPE: it drew three times the pictures the game could show.
+    #[test]
+    #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]
+    fn a_css_animation_draws_no_more_than_the_page_clock() {
+        use std::time::Duration;
+        std::env::set_var("TN_UI_WPE", "1");
+        std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+        let directory = std::env::temp_dir().join(format!("tn-ui-pace-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("index.html"), r#"<!doctype html>
+<style>@keyframes go { to { transform: translateX(200px) } }</style>
+<div style="width:64px;height:64px;background:red;animation:go 1s linear infinite alternate"></div>"#).unwrap();
+        let mut overlay = super::spawn(directory.clone(), 320, 180).expect("WPE WebKit must start");
+        std::thread::sleep(Duration::from_secs(2));
+        let before = overlay.shared.frames.published();
+        std::thread::sleep(Duration::from_secs(3));
+        let drawn = overlay.shared.frames.published() - before;
+        assert!((120..=210).contains(&drawn), "{drawn} pictures in 3 s, not 180");
+        overlay.detach();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// WebKit ends the whole process when its sandbox does not start, so such a system keeps the WebKitGTK page.
+    #[test]
+    #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]
+    fn a_system_without_the_sandbox_keeps_the_webkitgtk_page() {
+        use std::time::{Duration, Instant};
+        if std::env::var_os("TN_TEST_NO_SANDBOX").is_none() {
+            // The same system, but its bwrap is an empty file.
+            let output = std::process::Command::new("/usr/bin/bwrap")
+                .args(["--dev-bind", "/", "/", "--ro-bind", "/dev/null", "/usr/bin/bwrap", "--die-with-parent", "--"])
+                .arg(std::env::current_exe().unwrap())
+                .args(["--ignored", "--nocapture", "a_system_without_the_sandbox_keeps_the_webkitgtk_page"])
+                .env("TN_TEST_NO_SANDBOX", "1")
+                .env("TN_UI_WPE", "1")
+                .env("LIBGL_ALWAYS_SOFTWARE", "1")
+                .output()
+                .unwrap();
+            let log = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{}: {log}", output.status);
+            assert!(log.contains("TN_UI_WPE_REFUSED: WebKit's sandbox"), "{log}");
+            return;
+        }
+        let directory = std::env::temp_dir().join(format!("tn-ui-sandbox-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(
+            directory.join("index.html"),
+            "<!doctype html><script>setTimeout(() => window.webkit.messageHandlers.tnHost.postMessage('here'), 300)</script>",
+        )
+        .unwrap();
+        let mut overlay = super::spawn(directory.clone(), 640, 360).expect("the page must start");
+        let start = Instant::now();
+        while overlay.shared.take_inbound().is_none() {
+            assert!(start.elapsed() < Duration::from_secs(10), "the page must answer");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        overlay.detach();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// WPE has its own font and hinting, so small text was narrower than in the WebKitGTK page.
+    #[test]
+    #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]
+    fn text_is_as_wide_in_both_pages() {
+        use std::time::{Duration, Instant};
+        if std::env::var_os("TN_TEST_WIDTHS").is_none() {
+            // One process for each page: the two WebKits have the same type names.
+            let widths = |wpe: &str| {
+                let output = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--ignored", "--nocapture", "text_is_as_wide_in_both_pages"])
+                    .env("TN_TEST_WIDTHS", "1")
+                    .env("TN_UI_WPE", wpe)
+                    .output()
+                    .unwrap();
+                let text = String::from_utf8_lossy(&output.stdout).into_owned();
+                text.lines().find_map(|line| line.split_once("WIDTHS ").map(|(_, widths)| widths.to_string())).expect("widths")
+            };
+            assert_eq!(widths("1"), widths("0"));
+            return;
+        }
+        std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+        let directory = std::env::temp_dir().join(format!("tn-ui-widths-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("index.html"), r#"<!doctype html><body><script>
+const width = (font) => {
+  const text = document.createElement("span");
+  text.style.cssText = `position:absolute;white-space:nowrap;font:${font}`;
+  text.textContent = "Soldat Helmut Kieserling 2 grenades";
+  document.body.append(text);
+  return text.getBoundingClientRect().width;
+};
+setTimeout(() => window.webkit.messageHandlers.tnHost.postMessage(
+  "WIDTHS " + ["11px system-ui", "13px system-ui", "700 18px monospace"].map(width).join(" ")), 300);
+</script>"#).unwrap();
+        let mut overlay = super::spawn(directory.clone(), 640, 360).expect("the page must start");
+        let start = Instant::now();
+        let widths = loop {
+            if let Some(widths) = overlay.shared.take_inbound() {
+                break widths;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "the page must answer");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        println!("{widths}");
+        overlay.detach();
         std::fs::remove_dir_all(directory).unwrap();
     }
 

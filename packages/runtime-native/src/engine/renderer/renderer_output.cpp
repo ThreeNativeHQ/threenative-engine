@@ -995,4 +995,17 @@ void Renderer::setOverlay(const uint8_t* pixels, uint32_t width, uint32_t height
     ++overlayUploads_;
 }
 
+void Renderer::setSharedOverlay(const GpuResources::SharedPicture& picture, GpuResources::SharedDone done) {
+    if (!overlayView_ || picture.width != overlayWidth_ || picture.height != overlayHeight_ || !overlayBgra_) {
+        setOverlay(nullptr, 0, 0, 0);
+        overlay_ = gpu_.createTexture(picture.width, picture.height, WGPUTextureFormat_BGRA8Unorm,
+                                      WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst);
+        overlayView_ = view2d(gpu_.texture(overlay_), WGPUTextureFormat_BGRA8Unorm);
+        overlayWidth_ = picture.width;
+        overlayHeight_ = picture.height;
+        overlayBgra_ = true;
+    }
+    if (gpu_.copySharedPicture(overlay_, picture, std::move(done)) == GpuStatus::Ok) ++overlayUploads_;
+}
+
 }  // namespace tn::engine

@@ -77,6 +77,8 @@ struct TnUiFrameLayout {
 };
 int tn_ui_overlay_frame(TnUiFrameLayout* out);
 uint64_t tn_ui_overlay_frames_published();
+int tn_ui_overlay_shared_frame(mystral::platform::UiSharedFrame* out);
+void tn_ui_overlay_shared_done(uint64_t buffer, int fence);
 }
 #endif
 #include "mystral/platform/window.h"
@@ -896,6 +898,27 @@ bool uiOverlayFrame(UiOverlayFrame& frame) {
 #endif
 }
 
+bool uiOverlaySharedFrame(UiSharedFrame& frame) {
+#if defined(__linux__) && !defined(__ANDROID__)
+#if TN_ENABLE_CSS_UI
+    if (g_cssBackend) return false;
+#endif
+    return uiOverlayAttached() && tn_ui_overlay_shared_frame(&frame) == 1;
+#else
+    (void)frame;
+    return false;
+#endif
+}
+
+void uiOverlaySharedDone(uint64_t buffer, int fence) {
+#if defined(__linux__) && !defined(__ANDROID__)
+    tn_ui_overlay_shared_done(buffer, fence);
+#else
+    (void)buffer;
+    (void)fence;
+#endif
+}
+
 uint64_t uiOverlayFramesPublished() {
 #if TN_ENABLE_CSS_UI
     if (g_cssBackend) return g_cssFramesPublished;
@@ -1068,6 +1091,8 @@ bool uiOverlayFrame(UiOverlayFrame& frame) {
     return false;
 #endif
 }
+bool uiOverlaySharedFrame(UiSharedFrame&) { return false; }
+void uiOverlaySharedDone(uint64_t, int) {}
 uint64_t uiOverlayFramesPublished() {
 #if TN_ENABLE_CSS_UI
     if (g_cssBackend) return g_cssFramesPublished;
