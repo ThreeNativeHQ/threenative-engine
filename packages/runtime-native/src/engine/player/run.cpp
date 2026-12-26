@@ -1071,6 +1071,8 @@ public:
         : interrupt_(std::move(interrupt)) {
         breakIn() = [this, serve = std::move(serve)] {
             asked_ = false;
+            // Asked while the frame waited for its vblank: the UI was served there, and one more present takes a refresh.
+            if (now() - servedAt_ <= kLongTurn.count()) return;
             serve(now() - servedAt_);
             served();
         };
@@ -1291,6 +1293,7 @@ void Session::serveUi() {
                 wgpuQueueSubmit(queue, 1, &commands);
                 wgpuCommandBufferRelease(commands);
                 presenter->present();
+                presenter->begin(frame);  // as in renderFrame
             } else {
                 wgpuBindGroupRelease(plan.group);
                 if (plan.overGroup) wgpuBindGroupRelease(plan.overGroup);
@@ -1554,6 +1557,7 @@ int Session::initialize() {
         // The JS above ran while it was still going.
         // With the render thread on, the render thread's job ends first: it posts the present.
         waitRenderThread(true);
+        if (uiGuard) uiGuard->served();  // the page's picture went to the window there
         const auto renderBegin = metrics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         const double renderCpuBegin = metrics ? threadCpuMs() : -1;
         const double renderInstructionsBegin = metrics ? threadInstructions() : -1;
@@ -1620,6 +1624,9 @@ int Session::initialize() {
                                     wgpuCommandBufferRelease(commands);
                                     const bool presented = presenter->present();
                                     if (observation->liveClock()) observation->recordPresentation(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(), presentationEpoch, presented);
+                                    // The next image now: a FIFO acquire waits for a vblank, and a picture taken before that
+                                    // wait is a refresh old when it is drawn (PRD-1034). The next begin() returns this image.
+                                    presenter->begin(frame);
                                 } else {
                                     wgpuBindGroupRelease(plan.group);
                                     if (plan.overGroup) wgpuBindGroupRelease(plan.overGroup);
@@ -1652,6 +1659,7 @@ int Session::initialize() {
                             wgpuCommandBufferRelease(commands);
                             const bool presented = presenter->present();
                             if (observation->liveClock()) observation->recordPresentation(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(), presentationEpoch, presented);
+                            presenter->begin(frame);  // the same early acquire
                         } else {
                             wgpuBindGroupRelease(plan.group);
                             if (plan.overGroup) wgpuBindGroupRelease(plan.overGroup);
