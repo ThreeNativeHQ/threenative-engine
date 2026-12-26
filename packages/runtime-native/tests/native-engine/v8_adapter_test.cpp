@@ -1568,6 +1568,21 @@ void raycasterLOD() {
         assert(lod.getObjectForDistance(8) === b && lod.getObjectForDistance(7.99)===a);
         r.set(new Vector3(0.2,-0.3,9),new Vector3(0,0,-1));
         assert(r.intersectObject(lod,false)[0].object===b);
+        lod.transition = true;
+        camera.position.z = 9; camera.updateMatrixWorld(true);
+        lod.update(camera);
+        assert(lod.getTransitionProgress() === 0.5 && a.visible && b.visible);
+        const dest = new LOD();
+        let appended = 0;
+        dest.addEventListener('childadded', () => {
+            assert(dest.autoUpdate && !dest.transition);
+            if (++appended === 1) {
+                for (let i = 0; i < 32; ++i) lod.addLevel(new Object3D(), 20 + i);
+            }
+        });
+        dest.copy(lod);
+        assert(appended === 2 && dest.levels.length === 2 && dest.levels[1].distance === 10);
+        assert(dest.transition && !dest.autoUpdate && dest.getTransitionProgress() === 0);
         assert(lod.removeLevel(10) && !lod.removeLevel(10));
         // Malformed arrays fail at the shared binding boundary, rather than returning no hits.
         let rejected=false; try { r.intersectObjects([new Vector3()]); } catch { rejected=true; }

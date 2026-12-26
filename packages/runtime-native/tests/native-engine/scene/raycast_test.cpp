@@ -779,6 +779,31 @@ int raycaster() {
     std::printf("raycaster: %d rays, %d hits, %d differ\n",count,observations,differ); return differ ? 1 : 0;
 }
 int lod() {
+    {
+        Object3D nearLevel, farLevel;
+        LOD node;
+        PerspectiveCamera camera;
+        camera.zoom = 2;
+        node.addLevel(nearLevel, 0).addLevel(farLevel, 10, 0.2);
+        node.transition = true;
+        const auto update = [&](double z) {
+            camera.position.set(0, 0, z);
+            camera.updateMatrixWorld(true);
+            node.update(camera);
+        };
+        update(16);
+        check(!farLevel.visible() && node.getTransitionProgress() == 0, "transition start");
+        update(18);
+        check(nearLevel.visible() && farLevel.visible(), "both levels visible");
+        check(node.getObjectForDistance(9) == &nearLevel, "incoming level not yet selected");
+        check(node.getTransitionProgress() == 0.5, "zoomed transition");
+        update(20);
+        check(!nearLevel.visible() && farLevel.visible() && node.getTransitionProgress() == 0, "transition end");
+        update(18);
+        node.removeLevel(10);
+        update(0);
+        check(node.getTransitionProgress() == 0.5, "one level skips update");
+    }
     const auto table=read(TN_LOD_REFERENCE); int count=0;
     for(const auto& scene:field(table,"scenes").items()) {
         LOD lod; lod.position.set(0,0,-2); std::vector<std::shared_ptr<Mesh>> keep;

@@ -13,6 +13,7 @@ import {
   MeshBasicMaterial,
   Object3D,
   Path,
+  PerspectiveCamera,
   Quaternion,
   Shape,
   Texture,
@@ -634,6 +635,27 @@ it("requires exact lookup identity below an invisible parent and invalidation af
       "mismatch",
     );
   }
+});
+
+it("rejects constant transition progress and a visible level selected before its threshold", () => {
+  const upstream = { LOD, Object3D, PerspectiveCamera };
+  const id = "LOD.getTransitionProgress()";
+  const cases = buildCases(upstream, new Map()).cases.filter((c) => c.id === id);
+  const outcome = (ctor: typeof LOD) =>
+    runCases(cases, upstream, () => ({ ...upstream, LOD: ctor })).outcomes[id];
+  class Zero extends LOD {
+    override getTransitionProgress() {
+      return 0;
+    }
+  }
+  class Early extends LOD {
+    override getObjectForDistance(distance: number) {
+      return this.levels[1]?.object ?? super.getObjectForDistance(distance);
+    }
+  }
+  expect(outcome(LOD)).toBe("pass");
+  expect(outcome(Zero)).toBe("mismatch");
+  expect(outcome(Early)).toBe("mismatch");
 });
 
 it("checks LOD ties, duplicate objects, omitted distance and retained level records", () => {

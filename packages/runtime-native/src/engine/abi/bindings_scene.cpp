@@ -2720,6 +2720,11 @@ void registerRaycaster(ClassBinding& b) {
 void registerLOD(ClassBinding& b) {
     registerObject3D(b);
     b.ctor = [](const Args&, Store&) { return std::make_shared<LOD>(); };
+    b.getters["transition"] = [](void* self) { return Value::of(as<LOD>(self)->transition); };
+    b.setters["transition"] = [](void* self, const Value& v) { as<LOD>(self)->transition = flag(v); };
+    b.methods["getTransitionProgress"] = [](void* self, const Args&, Store&) {
+        return Value::of(as<LOD>(self)->getTransitionProgress());
+    };
     b.getters["autoUpdate"] = [](void* self) { return Value::of(as<LOD>(self)->autoUpdate); };
     b.setters["autoUpdate"] = [](void* self, const Value& v) { as<LOD>(self)->autoUpdate = flag(v); };
     b.members["levels"] = [](void* self, const Args&, Store& store) {

@@ -1041,6 +1041,7 @@ export declare class LOD extends Object3D {
 constructor();
 autoUpdate: boolean;
 readonly levels: Array<{ object: Object3D; distance: number; hysteresis: number; }>;
+transition: boolean;
 
   addLevel(object: Object3D, distance?: number, hysteresis?: number): this;
 
@@ -1051,6 +1052,8 @@ readonly levels: Array<{ object: Object3D; distance: number; hysteresis: number;
   removeLevel(distance: number): boolean;
 
   update(camera: Camera): void;
+
+  getTransitionProgress(): number;
 }
 
 /** Catalog supported: three/LatheGeometry. */

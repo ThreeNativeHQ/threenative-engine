@@ -1117,6 +1117,92 @@ function lookupEffect(ns: Ns, target: Obj, label: string, args: unknown[], invok
   ]);
 }
 
+function transitionEffect(
+  ns: Ns,
+  target: Obj,
+  method: string,
+  args: unknown[],
+  invoke: () => unknown,
+) {
+  const { Object3D, PerspectiveCamera } = ns as typeof import("three");
+  type Levels = import("three").LOD;
+  const lod = target as unknown as Levels;
+  const source = method === "copy" ? (args[0] as Levels) : lod;
+  const camera =
+    method === "update" ? (args[0] as import("three").PerspectiveCamera) : new PerspectiveCamera();
+  const near = new Object3D();
+  const mid = new Object3D();
+  const far = new Object3D();
+  source.addLevel(near, 0);
+  source.addLevel(mid, 10, 0.2);
+  source.addLevel(far, 20, 0.1);
+  source.autoUpdate = false;
+  source.transition = true;
+  camera.zoom = 2;
+  const place = (z: number) => {
+    camera.position.z = z;
+    camera.updateMatrixWorld(true);
+  };
+  place(18);
+  if (method !== "update") source.update(camera);
+  const flags: number[] = [];
+  if (method === "copy") {
+    lod.addEventListener("childadded", () => {
+      flags.push(Number(lod.autoUpdate === true), Number(lod.transition === false));
+    });
+  }
+  const result = invoke();
+  const values = [Number(source.transition === true), flags.length, ...flags];
+  if (method === "clone" || method === "copy") {
+    const copy = result as Levels;
+    values.push(
+      Number(copy === lod),
+      Number(copy !== source),
+      Number(copy.transition === true),
+      Number(copy.autoUpdate === false),
+      copy.getCurrentLevel(),
+      copy.getTransitionProgress(),
+      copy.levels.length,
+      copy.children.length,
+    );
+    for (const [i, level] of copy.levels.entries()) {
+      values.push(
+        Number(level.object !== source.levels[i]?.object),
+        Number(level.object.parent === copy),
+        Number(level.object.visible),
+        level.distance,
+        level.hysteresis,
+      );
+    }
+  } else {
+    values.push(method === "update" ? Number(result === undefined) : Number(result));
+  }
+  const observe = () =>
+    values.push(
+      source.getCurrentLevel(),
+      source.getTransitionProgress(),
+      Number(near.visible),
+      Number(mid.visible),
+      Number(far.visible),
+      Number(source.getObjectForDistance(9) === near),
+    );
+  observe();
+  for (const z of [16, 20, 38, 42, 18]) {
+    place(z);
+    source.update(camera);
+    observe();
+  }
+  const level = source.levels[1];
+  if (!level) throw Error("missing middle level");
+  level.hysteresis = 2;
+  source.update(camera);
+  observe();
+  source.transition = false;
+  source.update(camera);
+  observe();
+  return new ObservedEffect(values);
+}
+
 function levelEffect(
   ns: Ns,
   target: Obj,
@@ -1597,6 +1683,14 @@ function methodCase(
         return lookupEffect(ns, target, list.label, args, () =>
           measure(() => (fn as Fn).apply(target, args), target, "uuid"),
         );
+      if (
+        className === "LOD" &&
+        (method === "update" ||
+          method === "getTransitionProgress" ||
+          method === "clone" ||
+          (method === "copy" && (args[0] as Obj)?.isLOD === true))
+      )
+        return transitionEffect(ns, target, method, args, invoke);
       if (className === "LOD" && method === "addLevel")
         return levelEffect(ns, target, args, invoke, "");
       if (object3D && /^(add|remove|clear|removeFromParent|attach)$/u.test(method))

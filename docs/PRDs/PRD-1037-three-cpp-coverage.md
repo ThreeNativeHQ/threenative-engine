@@ -249,6 +249,12 @@ Replaced the JS tangent calculation with shared C++ and kept the missing-input d
 
 The paired sweep has 10,535 passes across 20,175 cases. All previous passes remain. Ordered C++ matches reached 5,657 across 71 sampled method IDs, with 7,013 IDs still unsampled. Raw core is 1,297/2,727. TypeScript, 189 focused tests, eight V8 and three ABI cases passed. Native fixtures had 96 passes and 111 blocked. Each target still has 767 gaps. The baseline and both acceptance checks remain open.
 
+### LOD transition state
+
+C++ now tracks the transition band and both visible levels, accounts for camera zoom and keeps the current selection until the threshold. The copy loop fixes its initial length and rereads each level after callbacks. A V8 listener appended 32 levels while copying two. The destination received only the original two and the flags changed after delivery. The matched 20,176-case run repaired nine cases per target. Ten LOD transition cases pass, including the new field assignment. The native LOD reference matched 72/72. Three ABI checks, nine V8 checks, Wasm browser smoke, TypeScript and 227 focused tests passed. GPU blending and visual output are unverified.
+
+Paired passes reached 10,545 with all previous cases retained. Ordered C++ matches reached 5,660 across 73 sampled method IDs, leaving 7,011 unsampled. Raw core reached 1,299/2,727. Each target retains 765 gaps. Both acceptance conditions remain open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

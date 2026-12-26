@@ -681,14 +681,22 @@ bool copyObject(Object3D& target, const Object3D& source, bool recursive, std::s
     // three's LOD.copy ignores `recursive` and re-clones every level object into `levels` (which adds them as children).
     if (auto* dstLod = dynamic_cast<LOD*>(&target)) {
         if (const auto* srcLod = dynamic_cast<const LOD*>(&source)) {
-            dstLod->autoUpdate = srcLod->autoUpdate;
-            for (const auto& level : srcLod->levels) {
+            // Child listeners may edit the source, including when a node copies itself.
+            const size_t count = srcLod->levels.size();
+            for (size_t i = 0; i < count; ++i) {
+                if (i >= srcLod->levels.size()) {
+                    error = "LOD level removed during copy";
+                    return false;
+                }
+                const auto level = srcLod->levels[i];
                 auto child = cloneObject(*level.object, true, error);
                 if (!child) return false;
                 Event copied{"__tnCopyChild", nullptr, child.get()};
                 target.dispatchEvent(copied);
                 dstLod->addLevel(*child, level.distance, level.hysteresis);
             }
+            dstLod->autoUpdate = srcLod->autoUpdate;
+            dstLod->transition = srcLod->transition;
             return true;
         }
     }

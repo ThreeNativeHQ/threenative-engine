@@ -698,12 +698,17 @@ Object3D* LOD::getObjectForDistance(double distance) const {
     size_t i = 1;
     for (; i < levels.size(); ++i) {
         double levelDistance = levels[i].distance;
-        if (levels[i].object->visible()) levelDistance -= levelDistance * levels[i].hysteresis;
+        if (!transition && levels[i].object->visible()) levelDistance -= levelDistance * levels[i].hysteresis;
         if (distance < levelDistance) break;
     }
     return levels[i - 1].object;
 }
+double LOD::getTransitionProgress() const {
+    TN_TRACE_OPERATION();
+    return transitionProgress_;
+}
 void LOD::update(const Camera& camera) {
+    TN_TRACE_OPERATION();
     if (levels.size() <= 1) return;
     Vector3 v1, v2;
     v1.setFromMatrixPosition(camera.matrixWorld); v2.setFromMatrixPosition(matrixWorld);
@@ -715,12 +720,23 @@ void LOD::update(const Camera& camera) {
     size_t i = 1;
     for (; i < levels.size(); ++i) {
         double levelDistance = levels[i].distance;
-        if (levels[i].object->visible()) levelDistance -= levelDistance * levels[i].hysteresis;
+        if (!transition && levels[i].object->visible()) levelDistance -= levelDistance * levels[i].hysteresis;
         if (distance >= levelDistance) {
             levels[i - 1].object->setVisible(false); levels[i].object->setVisible(true);
         } else break;
     }
     currentLevel_ = int(i) - 1;
+    transitionProgress_ = 0;
+    // Three r188 keeps the nearer level current while the incoming level is also visible.
+    if (transition && i < levels.size() && levels[i].hysteresis > 0) {
+        const auto& next = levels[i];
+        const double start = next.distance * (1 - std::min(next.hysteresis, 1.0));
+        if (distance > start) {
+            transitionProgress_ = (distance - start) / (next.distance - start);
+            next.object->setVisible(true);
+            ++i;
+        }
+    }
     for (; i < levels.size(); ++i) levels[i].object->setVisible(false);
 }
 bool LOD::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
