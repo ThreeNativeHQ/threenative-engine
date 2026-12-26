@@ -62,6 +62,27 @@ type Ctor = new (...args: unknown[]) => Record<string, unknown>;
 afterEach(() => vi.unstubAllGlobals());
 
 describe("browser texture sources", () => {
+  it("preserves the undefined data marker for a sized volume across the ABI", () => {
+    const { bound, constructed } = recording();
+    new (bound.Data3DTexture as Ctor)(null, 3, 2, 4);
+    expect(constructed.at(-1)).toEqual(["Data3DTexture", [undefined, 3, 2, 4]]);
+  });
+
+  it("forwards empty volume and layer updates without attempting canvas readback", () => {
+    const { bound, writes } = recording();
+    for (const name of ["Data3DTexture", "DataArrayTexture"]) {
+      const texture = new (bound[name] as Ctor)();
+      texture.needsUpdate = true;
+      expect(writes.splice(0).map(([, key, value]) => [key, value])).toEqual([
+        ["needsUpdate", true],
+      ]);
+      texture.image = {};
+      expect(() => {
+        texture.needsUpdate = true;
+      }).toThrow("TN_BROWSER_TEXTURE_SOURCE");
+    }
+  });
+
   it("clones through the engine while retaining the shared JS image for later uploads", () => {
     const { bound, writes, invocations } = recording();
     const DataTexture = bound.DataTexture as Ctor;

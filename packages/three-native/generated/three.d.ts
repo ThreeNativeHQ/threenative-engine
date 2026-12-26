@@ -4001,6 +4001,7 @@ export declare function modelWorldMatrix(): void;
 /** Catalog supported: three/DataArrayTexture. */
 export declare class DataArrayTexture extends Texture {
 constructor();
+wrapR: Wrapping;
 }
 
 /** Catalog supported: three/MeshPhysicalNodeMaterial. */

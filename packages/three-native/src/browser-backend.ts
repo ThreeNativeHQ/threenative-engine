@@ -1040,6 +1040,11 @@ export function defineBrowserClasses(
       graphNode || binding.methods.includes("dispose") || name === "AnimationClip";
     const hierarchyClass = readWord !== undefined && binding.getters.includes("__hierarchy");
     const own: IOwnField[] = [];
+    // Keep the public empty volume distinct from the raw ABI's GPU-only null allocation.
+    const constructorArgument =
+      name === "Data3DTexture"
+        ? (value: unknown) => (value === undefined ? undefined : toEngine(value))
+        : toEngine;
     const engineClass = class {
       constructor(...args: unknown[]) {
         if (!binding.constructor) throw new TypeError(`TN_BROWSER_NOT_CONSTRUCTIBLE: ${name}`);
@@ -1051,7 +1056,7 @@ export function defineBrowserClasses(
             ? (args.at(-1) as object)
             : undefined;
         const engineArgs = parameters === undefined ? args : args.slice(0, -1);
-        adopt(this, runtime.construct(name, engineArgs.map(toEngine)));
+        adopt(this, runtime.construct(name, engineArgs.map(constructorArgument)));
         if (
           debug !== undefined &&
           !debugActivated &&

@@ -68,6 +68,51 @@ std::string_view Material::typeName() const {
     return "Material";
 }
 
+std::shared_ptr<Texture> Texture::clone() const {
+    TN_TRACE_OPERATION();
+    if (depthTexture) {
+        // DepthTexture.copy in r188 replaces the shared source after Texture.copy marks it dirty.
+        // Start with fresh storage so every reference member binds to this clone's source.
+        auto copy = std::make_shared<Texture>();
+        copy->depthTexture = true;
+        copy->width = width;
+        copy->height = height;
+        copy->depth = depth;
+        copy->name = name;
+        copy->source = source;
+        copy->mapping = mapping;
+        copy->wrapS = wrapS;
+        copy->wrapT = wrapT;
+        copy->wrapR = wrapR;
+        copy->magFilter = magFilter;
+        copy->minFilter = minFilter;
+        copy->format = format;
+        copy->type = type;
+        copy->flipY = flipY;
+        copy->generateMipmaps = generateMipmaps;
+        copy->mipmapsAutoUpdate = mipmapsAutoUpdate;
+        copy->anisotropy = anisotropy;
+        copy->colorSpace = colorSpace;
+        copy->repeat = repeat;
+        copy->offset = offset;
+        copy->rotation = rotation;
+        copy->center = center;
+        copy->matrix = matrix;
+        copy->renderTarget = renderTarget;
+        copy->setVersion(1);
+        ++imageSource->version;
+        return copy;
+    }
+    std::shared_ptr<Texture> copy;
+    if (const auto* data = dynamic_cast<const DataTexture*>(this))
+        copy = std::make_shared<DataTexture>(*data);
+    else
+        copy = std::make_shared<Texture>(*this);
+    copy->setVersion(0);  // Start a new upload history over the shared source.
+    copy->needsUpdate();
+    return copy;
+}
+
 void Texture::updateMatrix() {
     TN_TRACE_OPERATION();
     matrix.setUvTransform(offset.x, offset.y, repeat.x, repeat.y, rotation, center.x, center.y);

@@ -112,19 +112,6 @@ export function defineTextureSources(
       return result;
     };
   }
-  // three's `texture.source`: `dataReady = false` tells renderer.initTexture that copyTextureToTexture writes the texels.
-  const dataSources = new WeakMap<object, { dataReady: boolean }>();
-  for (const Native of [BaseTexture, BaseData, BaseCanvas, BaseVolume, BaseLayers]) {
-    if (Native === undefined) continue;
-    Object.defineProperty(Native.prototype, "source", {
-      configurable: true,
-      get(this: object) {
-        const source = dataSources.get(this) ?? { dataReady: true };
-        dataSources.set(this, source);
-        return source;
-      },
-    });
-  }
   /** `image` is the JS source; `needsUpdate` re-sends its pixels, as three re-reads `texture.image`. */
   const followSource = (target: object, name: string): void => {
     const needsUpdate = Object.getOwnPropertyDescriptor(target, "needsUpdate")?.set;
@@ -143,6 +130,9 @@ export function defineTextureSources(
         configurable: true,
         set(this: object, value: unknown) {
           const image = value ? sources.get(this) : undefined;
+          const empty =
+            (name === "Data3DTexture" || name === "DataArrayTexture") &&
+            (image as { data?: unknown } | undefined)?.data === null;
           if (
             isBitmap(image) &&
             bitmaps.get(this) !== image &&
@@ -150,7 +140,7 @@ export function defineTextureSources(
           ) {
             runtime.textureImage(engineRef(this) as IEngineRef, image);
             holds(this, image);
-          } else if (image !== undefined && bitmaps.get(this) !== image) {
+          } else if (!empty && image !== undefined && bitmaps.get(this) !== image) {
             const data = pixelsOf(image).data;
             const pixels =
               runtime.typedArrays === true &&

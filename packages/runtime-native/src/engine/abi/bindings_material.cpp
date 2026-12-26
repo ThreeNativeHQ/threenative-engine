@@ -907,15 +907,7 @@ void textureVector2(ClassBinding& b, const char* field, Vector2 Owner::*member) 
 
 void registerTextureFields(ClassBinding& b, std::string cls) {
     b.methods["clone"] = [cls](void* self, const Args&, Store& store) {
-        const auto* texture = as<Texture>(self);
-        std::shared_ptr<Texture> clone;
-        if (const auto* data = dynamic_cast<const DataTexture*>(texture))
-            clone = std::make_shared<DataTexture>(*data);
-        else
-            clone = std::make_shared<Texture>(*texture);
-        clone->setVersion(0);  // Texture.clone starts a new upload history over the shared source.
-        clone->needsUpdate();
-        return store.share(cls, std::move(clone));
+        return store.share(cls, as<Texture>(self)->clone());
     };
     b.getters["image.width"] = [](void* self) { return Value::of(double(as<Texture>(self)->width)); };
     b.getters["image.height"] = [](void* self) { return Value::of(double(as<Texture>(self)->height)); };
@@ -1051,12 +1043,12 @@ void registerTextureClass(ClassBinding& b, bool data, const char* cls) {
                 throw Unsupported{"DataTexture data must arrive with its contents, not deferred"};
             texture->sourceLanes = format == kTextureRedFormat ? 1 : format == kTextureRGFormat ? 2 : 4;
             if (!a[0].bytes.empty() && texture->setImageBytes(a[0].bytes, a[0].text, width, height, kTextureRGBAFormat, type,
-                                                              true, texture->sourceLanes))
+                                                              false, texture->sourceLanes))
                 return std::static_pointer_cast<void>(texture);
             std::vector<double> values = a[0].bytes.empty() ? a[0].numbers : typedArrayNumbers(a[0].text, a[0].bytes);
             if (type == kTextureHalfFloatType) checkHalfFloatBits(values);
             if (texture->sourceLanes != 4) values = widenChannels(values, texture->sourceLanes, type);
-            texture->setImage(values, a[0].text, width, height, kTextureRGBAFormat, type);
+            texture->setImage(values, a[0].text, width, height, kTextureRGBAFormat, type, false);
         }
         return std::static_pointer_cast<void>(texture);
     };
@@ -1543,25 +1535,30 @@ void registerTextureBindings(Registry& classes) {
         auto texture = std::make_shared<DataTexture>();
         texture->volume = true;
         const auto size = [&](std::size_t i) { return a.size() > i ? static_cast<uint32_t>(number(a[i])) : 1u; };
-        // three's RenderTarget3D makes `new Data3DTexture(null, width, height, depth)`: a sized volume with no texels,
-        // which the engine holds as texels written on the GPU (`dataReady` false) until `image.data` brings some.
+        if (a.empty()) {
+            texture->width = texture->height = 1;
+            return std::static_pointer_cast<void>(texture);
+        }
+        // A raw null reserves GPU-only storage. Both public facades pass undefined for
+        // missing pixels, preserving three's source.dataReady until the caller changes it.
         if (a.size() > 1 && (a[0].kind == Value::Kind::Null || a[0].kind == Value::Kind::Undefined)) {
             texture->width = size(1); texture->height = size(2); texture->depth = size(3);
             if (texture->width == 0 || texture->height == 0 || texture->depth == 0)
                 throw Unsupported{"Data3DTexture width, height and depth must be at least 1"};
-            texture->dataReady = false;
+            texture->dataReady = a[0].kind == Value::Kind::Undefined;
             return std::static_pointer_cast<void>(texture);
         }
-        if (a.empty() || a[0].kind != Value::Kind::Numbers) return std::static_pointer_cast<void>(texture);
+        if (a[0].kind != Value::Kind::Numbers) return std::static_pointer_cast<void>(texture);
         const uint32_t width = size(1), height = size(2), depth = size(3);
         if (width == 0 || height == 0 || depth == 0 || a[0].numbers.size() != std::size_t(width) * height * depth * 4)
             throw Unsupported{"Data3DTexture data must be width * height * depth * 4 RGBA values"};
         if (a[0].text == "Uint16Array") throw Unsupported{"Data3DTexture data must be bytes or floats"};
         const uint16_t type = a[0].text == "Float32Array" ? kTextureFloatType : kTextureUnsignedByteType;
-        texture->setImage(a[0].numbers, a[0].text, width, height, kTextureRGBAFormat, type);
+        texture->setImage(a[0].numbers, a[0].text, width, height, kTextureRGBAFormat, type, false);
         texture->depth = depth;
         return std::static_pointer_cast<void>(texture);
     };
+    volume.getters["image.depth"] = [](void* self) { return Value::of(double(as<Texture>(self)->depth)); };
     textureNumber<Texture>(volume, "wrapR", &Texture::wrapR);
     volume.setters["type"] = [](void* self, const Value& v) {
         const auto type = number(v);
@@ -1636,6 +1633,14 @@ void registerTextureBindings(Registry& classes) {
     // DataTexture's does: a splat array is megabytes, and a double per byte would be eight times that.
     ClassBinding& layers = classes["DataArrayTexture"];
     registerTextureClass(layers, true, "DataArrayTexture");
+    // Array layers have a wrapR property in three, but no third sampler coordinate.
+    layers.getters["wrapR"] = [](void* self) { return Value::of(double(as<Texture>(self)->wrapR)); };
+    layers.setters["wrapR"] = [](void* self, const Value& v) {
+        const double mode = number(v);
+        if (!(mode >= 0 && mode <= 65535 && mode == std::floor(mode)))
+            throw Unsupported{"wrapR must be an unsigned 16-bit integer"};
+        as<Texture>(self)->wrapR = static_cast<uint16_t>(mode);
+    };
     layers.ctorTakesBytes = true;
     layers.settersTakeBytes = {"image.data"};
     layers.ctor = [](const Args& a, Store&) -> std::shared_ptr<void> {
@@ -1649,9 +1654,9 @@ void registerTextureBindings(Registry& classes) {
             throw Unsupported{"DataArrayTexture data must be width * height * depth * 4 RGBA values"};
         if (a[0].text == "Uint16Array") throw Unsupported{"DataArrayTexture data must be bytes or floats"};
         const uint16_t type = a[0].text == "Float32Array" ? kTextureFloatType : kTextureUnsignedByteType;
-        if (a[0].bytes.empty() || !texture->setImageBytes(a[0].bytes, a[0].text, width, height, kTextureRGBAFormat, type))
+        if (a[0].bytes.empty() || !texture->setImageBytes(a[0].bytes, a[0].text, width, height, kTextureRGBAFormat, type, false))
             texture->setImage(a[0].bytes.empty() ? a[0].numbers : typedArrayNumbers(a[0].text, a[0].bytes), a[0].text,
-                              width, height, kTextureRGBAFormat, type);
+                              width, height, kTextureRGBAFormat, type, false);
         texture->depth = depth;
         return std::static_pointer_cast<void>(texture);
     };

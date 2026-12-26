@@ -425,7 +425,7 @@ void Renderer::uploadMaterialTexture(WGPUTexture destination, const Texture& tex
     }
     if (key.kind == MaterialTexture::kVolume) {
         if (texture.flipY) throw std::runtime_error("TN_NATIVE_TEXTURE_UNSUPPORTED: flipY on a Data3DTexture");
-        if (!texture.dataReady) return;  // a RenderTarget3D's texels are written on the GPU
+        if (!texture.dataReady || texture.data.empty()) return;  // a null volume can receive GPU copies
         const uint64_t expected = uint64_t(texture.width) * texture.height * texture.depth * texture.bytesPerTexel();
         if (texture.data.size() != expected) throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: RGBA volume byte count");
         gpu_.sync();  // ordered after any submit still on the GPU thread

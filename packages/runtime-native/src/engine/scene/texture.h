@@ -202,6 +202,7 @@ public:
     Vector2 center{0, 0};
     Matrix3 matrix;
     void updateMatrix();
+    std::shared_ptr<Texture> clone() const;
 
     // RGBA bytes, width-major: 4 bytes/texel for UnsignedByteType, 8 for HalfFloatType (binary16
     // bits), 16 for FloatType. Empty until a loader or DataTexture fills it.
@@ -362,7 +363,7 @@ public:
         return imageSource->mipmapFormat != 0 && !imageSource->mipmaps.empty() && !imageSource->mipmaps.back().data.empty();
     }
     [[nodiscard]] bool isSRGB() const { return colorSpace == TextureColorSpace::SRGB; }
-    [[nodiscard]] bool hasImage() const { return width > 0 && height > 0 && depth > 0 && (!data.empty() || compressed() || external || !dataReady); }
+    [[nodiscard]] bool hasImage() const { return width > 0 && height > 0 && depth > 0 && (volume || !data.empty() || compressed() || external || !dataReady); }
     /** A material can sample it: an uploaded image, or a render target's last render. */
     [[nodiscard]] bool sampleable() const { return ((depthTexture || storageTexture) && width > 0 && height > 0) || hasImage() || !renderTarget.expired(); }
 

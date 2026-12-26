@@ -2454,6 +2454,7 @@
         "format",
         "generateMipmaps",
         "image.data",
+        "image.depth",
         "image.height",
         "image.width",
         "magFilter",
@@ -2536,6 +2537,7 @@
         "rotation",
         "type",
         "version",
+        "wrapR",
         "wrapS",
         "wrapT"
       ],
@@ -2560,6 +2562,7 @@
         "rotation",
         "type",
         "version",
+        "wrapR",
         "wrapS",
         "wrapT"
       ],

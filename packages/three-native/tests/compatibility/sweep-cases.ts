@@ -903,17 +903,19 @@ function methodCase(
       method,
     );
   return {
-    id: `${className}.${method}(${rotated ? "rotated " : ""}${list.label})${seedView ? " [existing view]" : ""}${populated ? " [populated]" : ""}`,
+    id: `${className}.${method}(${rotated ? "rotated " : ""}${list.label})${seedView ? " [existing view]" : ""}${populated ? (className === "Data3DTexture" ? " [sized null]" : " [populated]") : ""}`,
     owner: className,
     run: (ns, measure) => {
       const target =
-        populated && className === "SplineCurve"
-          ? neu(ns, className, [
-              neu(ns, "Vector2"),
-              neu(ns, "Vector2", 2, 3),
-              neu(ns, "Vector2", 4, 1),
-            ])
-          : receiver(ns, className);
+        populated && className === "Data3DTexture"
+          ? neu(ns, className, null, 3, 2, 4)
+          : populated && className === "SplineCurve"
+            ? neu(ns, className, [
+                neu(ns, "Vector2"),
+                neu(ns, "Vector2", 2, 3),
+                neu(ns, "Vector2", 4, 1),
+              ])
+            : receiver(ns, className);
       const fn = target[method];
       if (typeof fn !== "function")
         throw new Error(`TN_SWEEP_MISSING: ${className}.${method} is not a function`);
@@ -1074,33 +1076,48 @@ function methodCase(
           2,
           3,
         );
-      if (
-        method === "clone" &&
-        (className === "StorageTexture" || className === "Storage3DTexture")
-      ) {
+      if (sample.isTexture && method === "clone") {
         target.name = "storage source";
         target.needsUpdate = true;
         target.needsUpdate = true;
         (target.offset as Obj).x = 0.25;
-        const copy = invoke() as Obj;
+        const source = target.source as Obj;
+        if (className === "DepthTexture") source.dataReady = false;
+        if (className === "DataArrayTexture") target.wrapR = 1002; // MirroredRepeatWrapping
+        const before = source.version as number;
+        const copy = measure(() => (fn as Fn).apply(target, args), target, "version") as Obj;
         const offset = copy.offset as { x: number };
         const x = offset.x;
         offset.x = 0.75;
         return new ObservedEffect([
           Number(copy !== target),
           Number(Object.getPrototypeOf(copy) === Object.getPrototypeOf(target)),
+          ...(className === "Data3DTexture"
+            ? [
+                (copy.image as Obj).width as number,
+                (copy.image as Obj).height as number,
+                (copy.image as Obj).depth as number,
+              ]
+            : []),
           Number(copy.isStorageTexture === true),
           Number(copy.name === target.name),
           target.version as number,
           copy.version as number,
           Number(copy.source != null && copy.source === target.source),
+          Number(source === target.source),
+          (source.version as number) - before,
+          (copy.source as Obj).version as number,
+          Number(source.dataReady === false),
+          Number((copy.source as Obj).dataReady === true),
           Number(copy.offset !== target.offset),
           x,
           offset.x,
           (target.offset as Obj).x as number,
           copy.magFilter as number,
           copy.minFilter as number,
-          className === "Storage3DTexture"
+          className === "Storage3DTexture" ||
+          className === "Data3DTexture" ||
+          className === "DataArrayTexture"
             ? (copy.wrapR as number)
             : Number(copy.wrapR === undefined),
         ]);
@@ -1319,6 +1336,18 @@ function methodCases(
         );
         cases.set(test.id, test);
       }
+    }
+    if (className === "Data3DTexture" && method === "clone") {
+      const sized = methodCase(
+        className,
+        method,
+        { label: "", make: () => [] },
+        sample,
+        false,
+        false,
+        true,
+      );
+      cases.set(sized.id, sized);
     }
     // No typed overload: a method upstream declares with no parameters is still called bare.
     const overloads =

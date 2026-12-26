@@ -175,6 +175,16 @@ The expanded sweep passed 8,578 of 19,319 cases on both targets. Wasm has 790 ga
 
 Typecheck, 202 related tests, 11 native geometry checks, scene, geometry_shapes, the scanner regression and fresh registry verification passed. Native fixtures retained 96 passes and 111 blocked. Independent review led to the smaller upload and DataView fixes.
 
+### Texture clone identity and upload history
+
+The first clone probes exposed five Wasm failures and four native failures. Shared C++ now clones texture state, retains shared sources where upstream does and gives depth textures fresh storage. The browser uses the engine source and avoids canvas readback for empty arrays and volumes. Construction with pixels no longer adds an upload. The array texture keeps its wrapR value.
+
+Independent review caught the difference between a sized null volume and an omitted image. A second control caught missing native image depth on both volume shapes. The explicit null GPU allocation in the raw V8 adapter still reports dataReady false. Both public facades preserve upstream source state. Empty volumes can receive copies without uploading missing pixels. The raw material_slots regression failed during repair and passed unchanged afterward.
+
+Both targets passed all eight exercised clone cases with ordered C++ traces. Across 19,320 cases, 8,586 passed on both, up eight with no prior passing ID lost. Wasm has 788 gaps and native 920. There are 4,237 ordered matches across 53 sampled method IDs. Direct core bindings reached 1,291 of 2,727. The global check still fails including unsupported-field table drift. No baseline refresh.
+
+Typecheck and 303 related tests passed. Native scene, geometry_shapes, data_texture_bytes, both V8 texture tests and the fresh registry check passed. Native fixtures retained 96 passes and 111 blocked. The isolated V8 build lacked Dawn headers for the renderer. Three texture-copy checks passed standalone, and the renderer translation unit compiled with cached Dawn headers and separately under Emscripten. GPU rendering remains unverified.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

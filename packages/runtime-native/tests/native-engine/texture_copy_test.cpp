@@ -1,4 +1,5 @@
 #include "check.h"
+#include "engine/scene/texture.h"
 #include "engine/renderer/texture_copy.h"
 
 // A Data3DTexture in a texture copy (texture_copy.h). three's renderer.copyTextureToTexture takes any texture, and
@@ -11,6 +12,11 @@ using tn::engine::copyRebuildsMipmaps;
 using tn::engine::kVolumeTextureUsage;
 
 void volumeUsage() {
+    tn::engine::DataTexture volume;
+    volume.volume = true;
+    volume.width = volume.height = volume.depth = 1;
+    CHECK(volume.dataReady && volume.data.empty());
+    CHECK(volume.hasImage());  // a null source can still receive a GPU copy
     CHECK((kVolumeTextureUsage & WGPUTextureUsage_TextureBinding) != 0);  // a material samples it
     CHECK((kVolumeTextureUsage & WGPUTextureUsage_CopyDst) != 0);         // wgpuQueueWriteTexture fills it
     CHECK((kVolumeTextureUsage & WGPUTextureUsage_CopySrc) != 0);         // copyTextureToTexture reads it back

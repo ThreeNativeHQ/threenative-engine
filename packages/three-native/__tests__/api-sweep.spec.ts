@@ -3,6 +3,8 @@
 import {
   BufferGeometry,
   CurvePath,
+  DataArrayTexture,
+  DepthTexture,
   Float32BufferAttribute,
   LineCurve,
   MeshBasicMaterial,
@@ -346,6 +348,74 @@ it("checks disposal dispatch even when the return is undefined", () => {
       "mismatch",
     );
   expect(runCases(dispose, upstream, () => upstream).outcomes[id]).toBe("pass");
+});
+
+it("detects a shared depth source and a reset array wrap mode", () => {
+  class SharedDepth extends DepthTexture {
+    override clone() {
+      const copy = super.clone();
+      Object.defineProperty(copy, "source", { value: this.source });
+      return copy;
+    }
+  }
+  class ResetWrap extends DataArrayTexture {
+    override clone() {
+      const copy = super.clone();
+      copy.wrapR = 1001;
+      return copy;
+    }
+  }
+  const upstream = { DepthTexture, DataArrayTexture };
+  const { cases } = buildCases(upstream, new Map());
+  const ids = ["DepthTexture.clone()", "DataArrayTexture.clone()"];
+  const clones = cases.filter((c) => ids.includes(c.id));
+  const wrong = runCases(clones, upstream, () => ({
+    DepthTexture: SharedDepth,
+    DataArrayTexture: ResetWrap,
+  }));
+  const correct = runCases(clones, upstream, () => upstream);
+  for (const id of ids) {
+    expect(wrong.outcomes[id]).toBe("mismatch");
+    expect(correct.outcomes[id]).toBe("pass");
+  }
+});
+
+it("checks texture clone identity, source sharing, upload history and offset ownership", () => {
+  class Aliased extends Texture {
+    override clone() {
+      return this;
+    }
+  }
+  class Detached extends Texture {
+    override clone() {
+      const copy = super.clone();
+      Object.defineProperty(copy, "source", { value: new Texture().source });
+      return copy;
+    }
+  }
+  class SharedOffset extends Texture {
+    override clone() {
+      const copy = super.clone();
+      Object.defineProperty(copy, "offset", { value: this.offset });
+      return copy;
+    }
+  }
+  class InheritedVersion extends Texture {
+    override clone() {
+      const copy = super.clone();
+      Object.defineProperty(copy, "version", { value: this.version });
+      return copy;
+    }
+  }
+  const upstream = { Texture };
+  const { cases } = buildCases(upstream, new Map());
+  const id = "Texture.clone()";
+  const clones = cases.filter((c) => c.id === id);
+  for (const candidate of [Aliased, Detached, SharedOffset, InheritedVersion])
+    expect(runCases(clones, upstream, () => ({ Texture: candidate })).outcomes[id]).toBe(
+      "mismatch",
+    );
+  expect(runCases(clones, upstream, () => upstream).outcomes[id]).toBe("pass");
 });
 
 it("distinguishes a live texture transform from a no-op or a replaced matrix", () => {

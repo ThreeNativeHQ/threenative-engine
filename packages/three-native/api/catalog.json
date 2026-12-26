@@ -32703,7 +32703,17 @@
       },
       "extends": "Texture",
       "constructor": [],
-      "fields": [],
+      "fields": [
+        {
+          "name": "wrapR",
+          "type": "Wrapping",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        }
+      ],
       "methods": []
     },
     {
