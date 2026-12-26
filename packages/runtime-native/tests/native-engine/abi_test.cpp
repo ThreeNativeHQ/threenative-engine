@@ -34,7 +34,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <cstdlib>
 #include <chrono>
 #include <cmath>
@@ -239,6 +241,56 @@ tn_value_t boolean(bool b) {
 std::string text(const tn_value_t& v) { return std::string(v.text, v.count); }
 bool same(tn_handle_t a, tn_handle_t b) { return a.type == b.type && a.index == b.index && a.generation == b.generation; }
 
+void custom_shadow_materials() {
+    const tn_version_info_t own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    tn_value_t out{}, missing{}, empty{};
+    missing.kind = TN_VALUE_UNDEFINED;
+    empty.kind = TN_VALUE_NULL;
+    const char* depth = "customDepthMaterial";
+    const char* distance = "customDistanceMaterial";
+    for (const char* cls : {"Object3D", "Mesh"}) {
+        tn_handle_t src{}, dst{}, standard{}, sprite{};
+        CHECK(tn_construct(ctx, cls, nullptr, 0, &src, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, cls, nullptr, 0, &dst, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "MeshStandardMaterial", nullptr, 0, &standard, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "SpriteNodeMaterial", nullptr, 0, &sprite, &d.value) == TN_OK);
+        const auto first = ref(standard), second = ref(sprite), source = ref(src);
+        for (const char* key : {depth, distance})
+            CHECK(tn_get(src, key, &out, &d.value) == TN_OK && out.kind == TN_VALUE_UNDEFINED);
+        CHECK(tn_set(src, depth, &first, &d.value) == TN_OK);
+        CHECK(tn_set(src, distance, &second, &d.value) == TN_OK);
+        CHECK(tn_set(src, depth, &source, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(tn_get(src, depth, &out, &d.value) == TN_OK && same(out.handle, standard));
+        CHECK(tn_get(src, distance, &out, &d.value) == TN_OK && same(out.handle, sprite));
+        CHECK(tn_set(dst, depth, &second, &d.value) == TN_OK);
+        CHECK(tn_set(dst, distance, &empty, &d.value) == TN_OK);
+        CHECK(tn_invoke(dst, "copy", &source, 1, &out, &d.value) == TN_OK && same(out.handle, dst));
+        CHECK(tn_get(dst, depth, &out, &d.value) == TN_OK && same(out.handle, sprite));
+        CHECK(tn_get(dst, distance, &out, &d.value) == TN_OK && out.kind == TN_VALUE_NULL);
+        CHECK(tn_invoke(src, "clone", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+        const auto clone = out.handle;
+        for (const char* key : {depth, distance})
+            CHECK(tn_get(clone, key, &out, &d.value) == TN_OK && out.kind == TN_VALUE_UNDEFINED);
+
+        // After the original handles go away each member must restore the concrete material class.
+        CHECK(tn_object_release(standard, &d.value) == TN_OK);
+        CHECK(tn_object_release(sprite, &d.value) == TN_OK);
+        for (const auto& [key, type] : {std::pair{depth, standard.type}, std::pair{distance, sprite.type}}) {
+            CHECK(tn_get(src, key, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE && out.handle.type == type);
+            const auto retained = out.handle;
+            CHECK(tn_set(src, key, &empty, &d.value) == TN_OK);
+            CHECK(tn_get(src, key, &out, &d.value) == TN_OK && out.kind == TN_VALUE_NULL);
+            CHECK(tn_set(src, key, &missing, &d.value) == TN_OK);
+            CHECK(tn_get(src, key, &out, &d.value) == TN_OK && out.kind == TN_VALUE_UNDEFINED);
+            CHECK(tn_get(retained, "opacity", &out, &d.value) == TN_OK && out.kind == TN_VALUE_NUMBER && out.number == 1);
+        }
+    }
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
 // The generic calls drive the same registry the differential fixtures prove.
 void generic() {
     const tn_version_info_t own = tn_engine_version();
@@ -314,9 +366,178 @@ void generic() {
         same_space.count = restated.size();
         CHECK(tn_set(texture, "colorSpace", &same_space, &d.value) == TN_OK);
         CHECK(version() == before);
+        auto& sky = *static_cast<tn::engine::Texture*>(tn::abi::objectOf(texture)->ptr.get());
+        const auto original = sky.environmentVersion();
+        for (bool dirty : {true, false, true}) {
+            const auto update = boolean(dirty);
+            CHECK(tn_set(texture, "needsPMREMUpdate", &update, &d.value) == TN_OK);
+        }
+        CHECK(sky.pmremVersion() == 2 && sky.environmentVersion() == original + 2);
+        CHECK(sky.version() == original && version() == before && sky.imageSource->version == 0);
+        CHECK(sky.clone()->pmremVersion() == 0);
+        CHECK(sky.pmremVersion() == 2);
+        sky.setPmremVersion(2);
+        CHECK(sky.environmentVersion() == original + 2);
+        sky.setPmremVersion(1);
+        CHECK(sky.environmentVersion() == original + 3);
         const tn_value_t reflection = num(303);  // EquirectangularReflectionMapping: a real change
         CHECK(tn_set(texture, "mapping", &reflection, &d.value) == TN_OK);
         CHECK(version() == before + 1);
+    }
+
+    {
+        tn_handle_t bundle{}, parent{};
+        CHECK(tn_construct(ctx, "BundleGroup", nullptr, 0, &bundle, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "Group", nullptr, 0, &parent, &d.value) == TN_OK);
+        const auto child = ref(bundle);
+        CHECK(tn_invoke(parent, "add", &child, 1, &result, &d.value) == TN_OK);
+        CHECK(tn_get(bundle, "parent", &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE && same(result.handle, parent));
+        CHECK(tn_get(bundle, "static", &result, &d.value) == TN_OK && result.boolean);
+        CHECK(tn_get(bundle, "version", &result, &d.value) == TN_OK && result.number == 0);
+        const auto off = boolean(false);
+        CHECK(tn_set(bundle, "static", &off, &d.value) == TN_OK);
+        for (const auto& flag : {boolean(true), boolean(false), num(1), boolean(true)})
+            CHECK(tn_set(bundle, "needsUpdate", &flag, &d.value) == TN_OK);
+        CHECK(tn_get(bundle, "version", &result, &d.value) == TN_OK && result.number == 2);
+        CHECK(tn_invoke(bundle, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto clone = result.handle;
+        CHECK(clone.type == bundle.type && !same(clone, bundle));
+        CHECK(tn_get(clone, "static", &result, &d.value) == TN_OK && !result.boolean);
+        CHECK(tn_get(clone, "version", &result, &d.value) == TN_OK && result.number == 0);
+        CHECK(tn_get(parent, "version", &result, &d.value) == TN_ERROR_UNSUPPORTED);
+    }
+
+    {
+        tn_handle_t clipping{}, plane{}, child{}, target{};
+        CHECK(tn_construct(ctx, "ClippingGroup", nullptr, 0, &clipping, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "ClippingGroup", nullptr, 0, &target, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "Group", nullptr, 0, &child, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "Plane", nullptr, 0, &plane, &d.value) == TN_OK);
+        CHECK(tn_get(clipping, "type", &result, &d.value) == TN_OK && text(result) == "Group");
+        CHECK(tn_get(clipping, "isClippingGroup", &result, &d.value) == TN_OK && result.boolean);
+        const auto source = ref(clipping), node = ref(child);
+        CHECK(tn_invoke(clipping, "add", &node, 1, &result, &d.value) == TN_OK);
+        CHECK(tn_get(child, "parent", &result, &d.value) == TN_OK && same(result.handle, clipping));
+        const tn_value_t planes[] = {ref(plane), ref(child)};
+        tn_value_t list{};
+        list.kind = TN_VALUE_ARRAY;
+        list.count = 1;
+        list.values = planes;
+        CHECK(tn_set(clipping, "clippingPlanes", &list, &d.value) == TN_OK);
+        list.count = 2;
+        CHECK(tn_set(clipping, "clippingPlanes", &list, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(tn_get(clipping, "clippingPlanes", &result, &d.value) == TN_OK && result.count == 1);
+        CHECK(result.kind == TN_VALUE_ARRAY && result.count == 1 && result.values && same(result.values[0].handle, plane));
+        const auto value = num(-13);
+        CHECK(tn_set(plane, "constant", &value, &d.value) == TN_OK);
+        CHECK(tn_object_release(plane, &d.value) == TN_OK);
+        CHECK(tn_get(clipping, "clippingPlanes", &result, &d.value) == TN_OK && result.count == 1);
+        CHECK(result.kind == TN_VALUE_ARRAY && result.values && result.count == 1);
+        const auto retained = result.kind == TN_VALUE_ARRAY && result.values && result.count == 1 ? result.values[0].handle : tn_handle_t{};
+        CHECK(tn_get(retained, "constant", &result, &d.value) == TN_OK && result.number == -13);
+        for (const char* field : {"enabled", "clipIntersection", "clipShadows"}) {
+            const bool initial = std::string_view(field) == "enabled";
+            const auto changed = boolean(!initial);
+            CHECK(tn_get(clipping, field, &result, &d.value) == TN_OK && bool(result.boolean) == initial);
+            CHECK(tn_set(clipping, field, &changed, &d.value) == TN_OK);
+            CHECK(tn_get(clipping, field, &result, &d.value) == TN_OK && bool(result.boolean) != initial);
+        }
+        CHECK(tn_invoke(clipping, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto copy = result.handle;
+        CHECK(copy.type == clipping.type && !same(copy, clipping));
+        CHECK(tn_get(copy, "clippingPlanes", &result, &d.value) == TN_OK && result.count == 0);
+        CHECK(tn_get(copy, "enabled", &result, &d.value) == TN_OK && result.boolean);
+        CHECK(tn_get(copy, "children", &result, &d.value) == TN_OK && result.count == 1 && !same(child, result.values[0].handle));
+        CHECK(tn_invoke(target, "copy", &source, 1, &result, &d.value) == TN_OK && same(target, result.handle));
+        CHECK(tn_get(target, "clipShadows", &result, &d.value) == TN_OK && !result.boolean);
+        CHECK(tn_get(target, "clippingPlanes", &result, &d.value) == TN_OK && result.count == 0);
+
+        // planes[0] overlaps the Frustum itself. Exercise both finalization orders,
+        // dropping every sibling too so only the group's alias can pin the allocation.
+        for (const bool releaseParentFirst : {false, true}) {
+            tn_handle_t frustum{};
+            CHECK(tn_construct(ctx, "Frustum", nullptr, 0, &frustum, &d.value) == TN_OK);
+            CHECK(tn_get(frustum, "planes", &result, &d.value) == TN_OK && result.count == 6);
+            tn_handle_t siblings[6]{};
+            CHECK(result.kind == TN_VALUE_ARRAY && result.values && result.count == 6);
+            if (result.kind != TN_VALUE_ARRAY || !result.values || result.count != 6) continue;
+            for (int i = 0; i < 6; ++i) siblings[i] = result.values[i].handle;
+            const auto first = siblings[0];
+            const auto item = ref(first);
+            list.values = &item;
+            list.count = 1;
+            CHECK(tn_set(clipping, "clippingPlanes", &list, &d.value) == TN_OK);
+            const auto readPlane = [&]() {
+                tn_value_t out{};
+                CHECK(tn_get(clipping, "clippingPlanes", &out, &d.value) == TN_OK && out.count == 1);
+                if (out.count != 1 || out.values == nullptr) return tn_handle_t{};
+                CHECK(out.values[0].kind == TN_VALUE_HANDLE && out.values[0].handle.type == first.type);
+                return out.values[0].handle;
+            };
+            CHECK(same(readPlane(), first));
+            CHECK(tn_set(first, "constant", &value, &d.value) == TN_OK);
+            CHECK(tn_get(frustum, "planes.0.constant", &result, &d.value) == TN_OK && result.number == -13);
+            for (int i = 1; i < 6; ++i) CHECK(tn_object_release(siblings[i], &d.value) == TN_OK);
+            if (releaseParentFirst) {
+                CHECK(tn_object_release(frustum, &d.value) == TN_OK);
+                CHECK(same(readPlane(), first));
+                CHECK(tn_object_release(first, &d.value) == TN_OK);
+            } else {
+                CHECK(tn_object_release(first, &d.value) == TN_OK);
+                const auto replacement = readPlane();
+                CHECK(!same(replacement, first) && same(readPlane(), replacement));
+                CHECK(tn_object_release(replacement, &d.value) == TN_OK);
+                CHECK(tn_object_release(frustum, &d.value) == TN_OK);
+            }
+            const auto restored = readPlane();
+            CHECK(!same(restored, first) && same(restored, readPlane()));
+            CHECK(tn_get(restored, "constant", &result, &d.value) == TN_OK && result.number == -13);
+            CHECK(tn_get(restored, "normal", &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+            const auto normal = result.handle;
+            CHECK(tn_set(normal, "x", &value, &d.value) == TN_OK);
+            CHECK(tn_get(readPlane(), "normal", &result, &d.value) == TN_OK && same(result.handle, normal));
+            list.count = 0;
+            CHECK(tn_set(clipping, "clippingPlanes", &list, &d.value) == TN_OK);
+            CHECK(tn_object_release(restored, &d.value) == TN_OK);
+            CHECK(tn_get(normal, "x", &result, &d.value) == TN_OK && result.number == -13);
+            CHECK(tn_object_release(normal, &d.value) == TN_OK);
+        }
+    }
+
+    {
+        tn_handle_t light{}, target{};
+        const tn_value_t args[] = {num(0xff0000), num(2), num(3), num(5)};
+        CHECK(tn_construct(ctx, "RectAreaLight", args, 4, &light, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "RectAreaLight", nullptr, 0, &target, &d.value) == TN_OK);
+        const auto read = [&](tn_handle_t handle, const char* field) {
+            tn_value_t value{};
+            CHECK(tn_get(handle, field, &value, &d.value) == TN_OK && value.kind == TN_VALUE_NUMBER);
+            return value.number;
+        };
+        const double pi = std::acos(-1.0);
+        CHECK(read(target, "width") == 10 && read(target, "height") == 10 && read(target, "intensity") == 1);
+        tn_value_t missing{};
+        missing.kind = TN_VALUE_UNDEFINED;
+        const tn_value_t partial[] = {missing, missing, missing, num(5)};
+        tn_handle_t defaults{};
+        CHECK(tn_construct(ctx, "RectAreaLight", partial, 4, &defaults, &d.value) == TN_OK);
+        CHECK(read(defaults, "color.r") == 1 && read(defaults, "color.g") == 1 && read(defaults, "color.b") == 1);
+        CHECK(read(defaults, "width") == 10 && read(defaults, "height") == 5 && read(defaults, "intensity") == 1);
+        CHECK(read(defaults, "power") == 50 * pi);
+        CHECK(read(light, "power") == 30 * pi);
+        const auto power = num(60 * pi);
+        CHECK(tn_set(light, "power", &power, &d.value) == TN_OK && read(light, "intensity") == 4);
+        const auto source = ref(light);
+        CHECK(tn_invoke(target, "copy", &source, 1, &result, &d.value) == TN_OK);
+        CHECK(read(target, "width") == 3 && read(target, "height") == 5 && read(target, "power") == 60 * pi);
+        CHECK(tn_invoke(target, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto clone = result.handle;
+        CHECK(clone.type == light.type && !same(clone, target) && read(clone, "power") == 60 * pi);
+        const auto zero = num(0);
+        CHECK(tn_set(clone, "width", &zero, &d.value) == TN_OK);
+        CHECK(tn_set(clone, "power", &power, &d.value) == TN_OK);
+        CHECK(std::isinf(read(clone, "intensity")) && std::isnan(read(clone, "power")));
+        CHECK(read(target, "width") == 3 && read(light, "width") == 3);
     }
 
     // Particle culling passes the camera's live projection conventions into Frustum.
@@ -449,9 +670,16 @@ void scene() {
 
     const tn_value_t force = num(1);
     CHECK(tn_invoke(parent, "updateMatrixWorld", &force, 1, &result, &d.value) == TN_OK);
+    CHECK(result.kind == TN_VALUE_UNDEFINED);
     CHECK(tn_get(child, "matrixWorld.elements", &result, &d.value) == TN_OK);
     CHECK(result.kind == TN_VALUE_NUMBERS && result.count == 16);
     CHECK(result.numbers[12] == 1 && result.numbers[13] == 4 && result.numbers[14] == 3);
+
+    const tn_value_t target[3] = {num(2), num(2), num(3)};
+    CHECK(tn_invoke(parent, "lookAt", target, 3, &result, &d.value) == TN_OK);
+    CHECK(result.kind == TN_VALUE_UNDEFINED);
+    CHECK(tn_get(parent, "quaternion.y", &result, &d.value) == TN_OK);
+    CHECK(result.kind == TN_VALUE_NUMBER && std::abs(result.number - std::sqrt(0.5)) < 1e-6);
 
     tn_handle_t deferredRoot{}, deferredChild{};
     CHECK(tn_construct(ctx, "Bone", nullptr, 0, &deferredRoot, &d.value) == TN_OK);
@@ -568,11 +796,215 @@ void material() {
     CHECK(tn_get(basic, "transparent", &result, &d.value) == TN_OK && result.boolean == 0);
     CHECK(tn_get(basic, "opacity", &result, &d.value) == TN_OK && result.number == 1);
 
+    // Material keeps assigned planes alive, but each copied slot owns a fresh plane.
+    for (const char* cls : {"MeshBasicMaterial", "MeshStandardNodeMaterial"}) {
+        tn_handle_t src{}, dst{}, plane{};
+        CHECK(tn_construct(ctx, cls, nullptr, 0, &src, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, cls, nullptr, 0, &dst, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "Plane", nullptr, 0, &plane, &d.value) == TN_OK);
+        tn_value_t out{}, list{}, clear{};
+        clear.kind = TN_VALUE_NULL;
+        list.kind = TN_VALUE_ARRAY;
+        const auto from = ref(src), constant = num(-8);
+        const tn_value_t items[] = {ref(plane), ref(plane), ref(dst)};
+        list.values = items;
+        CHECK(tn_get(src, "clippingPlanes", &out, &d.value) == TN_OK && out.kind == TN_VALUE_NULL);
+        CHECK(tn_set(src, "clippingPlanes", &list, &d.value) == TN_OK);
+        CHECK(tn_invoke(dst, "copy", &from, 1, &out, &d.value) == TN_OK);
+        CHECK(tn_get(dst, "clippingPlanes", &out, &d.value) == TN_OK && out.kind == TN_VALUE_ARRAY && !out.count);
+        list.count = 2;
+        CHECK(tn_set(src, "clippingPlanes", &list, &d.value) == TN_OK);
+        list.count = 3;
+        CHECK(tn_set(src, "clippingPlanes", &list, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(tn_set(plane, "constant", &constant, &d.value) == TN_OK);
+        CHECK(tn_get(src, "clippingPlanes", &out, &d.value) == TN_OK && out.kind == TN_VALUE_ARRAY &&
+              out.count == 2 && out.values && same(out.values[0].handle, plane) && same(out.values[1].handle, plane));
+        CHECK(tn_object_release(plane, &d.value) == TN_OK);
+        CHECK(tn_invoke(src, "clone", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+        const auto clone = out.handle;
+        CHECK(tn_invoke(dst, "copy", &from, 1, &out, &d.value) == TN_OK);
+        CHECK(tn_invoke(src, "copy", &from, 1, &out, &d.value) == TN_OK);
+        tn_handle_t prior{};
+        for (const auto target : {src, dst, clone}) {
+            CHECK(tn_get(target, "clippingPlanes", &out, &d.value) == TN_OK &&
+                  out.kind == TN_VALUE_ARRAY && out.count == 2 && out.values);
+            if (out.kind != TN_VALUE_ARRAY || out.count != 2 || !out.values) continue;
+            const auto first = out.values[0].handle, last = out.values[1].handle;
+            CHECK(!same(first, last) && !same(first, prior));
+            CHECK(tn_get(first, "constant", &out, &d.value) == TN_OK && out.number == -8);
+            const auto next = num(13);
+            CHECK(tn_set(first, "constant", &next, &d.value) == TN_OK);
+            CHECK(tn_get(last, "constant", &out, &d.value) == TN_OK && out.number == -8);
+            prior = first;
+        }
+        CHECK(tn_set(src, "clippingPlanes", &clear, &d.value) == TN_OK);
+        CHECK(tn_invoke(dst, "copy", &from, 1, &out, &d.value) == TN_OK);
+        CHECK(tn_get(dst, "clippingPlanes", &out, &d.value) == TN_OK && out.kind == TN_VALUE_NULL);
+    }
+
+    // The shared material registration also builds sprites, points and raw node materials.
+    for (const char* name : {"MeshBasicMaterial", "MeshBasicNodeMaterial", "MeshLambertMaterial",
+                             "MeshLambertNodeMaterial", "MeshPhongNodeMaterial",
+                             "MeshPhongMaterial", "MeshStandardMaterial", "MeshStandardNodeMaterial",
+                             "MeshPhysicalMaterial", "MeshPhysicalNodeMaterial", "LineBasicMaterial",
+                             "NodeMaterial", "PointsMaterial", "SpriteMaterial", "SpriteNodeMaterial"}) {
+        tn_handle_t surface{};
+        CHECK(tn_construct(ctx, name, nullptr, 0, &surface, &d.value) == TN_OK);
+        const bool mesh = std::string_view(name).starts_with("Mesh");
+        const bool line = std::string_view(name) == "LineBasicMaterial";
+        for (const char* key : {"wireframeLinewidth", "wireframeLinecap", "wireframeLinejoin", "linecap", "linejoin"}) {
+            const bool present = key[0] == 'w' ? mesh : line;
+            const auto status = tn_get(surface, key, &result, &d.value);
+            CHECK(status == (present ? TN_OK : TN_ERROR_UNSUPPORTED));
+            if (present) CHECK((std::string_view(key) == "wireframeLinewidth")
+                                   ? result.kind == TN_VALUE_NUMBER && result.number == 1
+                                   : result.kind == TN_VALUE_STRING && text(result) == "round");
+        }
+        CHECK(tn_object_release(surface, &d.value) == TN_OK);
+    }
+
+    for (const char* name : {"MeshLambertMaterial", "MeshPhongMaterial", "MeshLambertNodeMaterial", "MeshPhongNodeMaterial"}) {
+        tn_handle_t src{}, texture{};
+        CHECK(tn_construct(ctx, name, nullptr, 0, &src, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "Texture", nullptr, 0, &texture, &d.value) == TN_OK);
+        const auto map = ref(texture), on = boolean(true), value = num(0.75);
+        const char* slots[] = {"lightMap", "aoMap", "emissiveMap", "bumpMap", "displacementMap", "specularMap", "alphaMap", "envMap"};
+        for (const auto* slot : slots) {
+            CHECK(tn_get(src, slot, &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+            CHECK(tn_set(src, slot, &map, &d.value) == TN_OK);
+        }
+        CHECK(tn_set(src, "wireframe", &on, &d.value) == TN_OK);
+        CHECK(tn_set(src, "displacementBias", &value, &d.value) == TN_OK);
+        CHECK(tn_get(src, "envMapRotation", &result, &d.value) == TN_OK && result.handle.type == tn_type_id("Euler"));
+        const auto rotation = result.handle;
+        CHECK(tn_invoke(src, "clone", nullptr, 0, &result, &d.value) == TN_OK);
+        const auto clone = result.handle;
+        for (const auto* slot : slots)
+            CHECK(tn_get(clone, slot, &result, &d.value) == TN_OK && same(result.handle, texture));
+        CHECK(tn_get(clone, "wireframe", &result, &d.value) == TN_OK && result.boolean);
+        CHECK(tn_get(clone, "displacementBias", &result, &d.value) == TN_OK && result.number == 0.75);
+        CHECK(tn_get(clone, "envMapRotation", &result, &d.value) == TN_OK && !same(result.handle, rotation));
+    }
+
+    // CPU material settings must survive actual engine copies, independent of JS wrappers.
+    for (const char* name : {"MeshBasicMaterial", "MeshPhysicalNodeMaterial", "NodeMaterial"}) {
+        tn_handle_t source{}, target{};
+        CHECK(tn_construct(ctx, name, nullptr, 0, &source, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, name, nullptr, 0, &target, &d.value) == TN_OK);
+        const auto on = boolean(true), off = boolean(false);
+        const tn_value_t high{TN_VALUE_STRING, 0, 0, {}, 0, "highp", 5, {}}, clear{};
+        const auto checkFields = [&](tn_handle_t handle, bool changed) {
+            for (const char* field : {"clipIntersection", "clipShadows", "dithering"}) {
+                CHECK(tn_get(handle, field, &result, &d.value) == TN_OK);
+                CHECK(result.kind == TN_VALUE_BOOL && bool(result.boolean) == changed);
+            }
+            CHECK(tn_get(handle, "depthFunc", &result, &d.value) == TN_OK);
+            CHECK(result.kind == TN_VALUE_NUMBER && result.number == (changed ? 7 : 3));
+            CHECK(tn_get(handle, "allowOverride", &result, &d.value) == TN_OK);
+            CHECK(result.kind == TN_VALUE_BOOL && bool(result.boolean) == !changed);
+            CHECK(tn_get(handle, "precision", &result, &d.value) == TN_OK);
+            CHECK(changed ? result.kind == TN_VALUE_STRING && text(result) == "highp" : result.kind == TN_VALUE_NULL);
+            CHECK(tn_get(handle, "version", &result, &d.value) == TN_OK && result.number == 0);
+        };
+        checkFields(source, false);
+        for (const char* field : {"clipIntersection", "clipShadows", "dithering"})
+            CHECK(tn_set(source, field, &on, &d.value) == TN_OK);
+        for (int mode = 0; mode <= 7; ++mode) {
+            const auto depth = num(mode);
+            CHECK(tn_set(source, "depthFunc", &depth, &d.value) == TN_OK);
+            CHECK(tn_get(source, "depthFunc", &result, &d.value) == TN_OK && result.number == mode);
+        }
+        CHECK(tn_set(source, "allowOverride", &off, &d.value) == TN_OK);
+        CHECK(tn_set(source, "precision", &high, &d.value) == TN_OK);
+        checkFields(source, true);
+        CHECK(tn_invoke(source, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto clone = result.handle;
+        const auto from = ref(source);
+        CHECK(tn_invoke(target, "copy", &from, 1, &result, &d.value) == TN_OK && same(result.handle, target));
+        for (const char* field : {"clipIntersection", "clipShadows", "dithering"})
+            CHECK(tn_set(source, field, &off, &d.value) == TN_OK);
+        const auto lessEqual = num(3);
+        CHECK(tn_set(source, "depthFunc", &lessEqual, &d.value) == TN_OK);
+        CHECK(tn_set(source, "allowOverride", &on, &d.value) == TN_OK);
+        CHECK(tn_set(source, "precision", &clear, &d.value) == TN_OK);
+        checkFields(source, false);
+        checkFields(target, true);
+        checkFields(clone, true);
+    }
+
+    // Each stencil slot has its own value, including masks and the three operations.
+    for (const char* name : {"MeshBasicMaterial", "MeshStandardNodeMaterial", "NodeMaterial"}) {
+        struct Slot { const char* field; double initial, edited; };
+        const Slot slots[] = {
+            {"stencilWriteMask", 255, 0x1234}, {"stencilFunc", 519, 514}, {"stencilRef", 0, -7},
+            {"stencilFuncMask", 255, 0x5a}, {"stencilFail", 7680, 7681},
+            {"stencilZFail", 7680, 34055}, {"stencilZPass", 7680, 5386},
+        };
+        tn_handle_t source{}, target{};
+        CHECK(tn_construct(ctx, name, nullptr, 0, &source, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, name, nullptr, 0, &target, &d.value) == TN_OK);
+        const auto checkStencil = [&](tn_handle_t object, bool changed) {
+            for (const auto& slot : slots) {
+                CHECK(tn_get(object, slot.field, &result, &d.value) == TN_OK);
+                CHECK(result.kind == TN_VALUE_NUMBER && result.number == (changed ? slot.edited : slot.initial));
+            }
+            CHECK(tn_get(object, "stencilWrite", &result, &d.value) == TN_OK);
+            CHECK(result.kind == TN_VALUE_BOOL && bool(result.boolean) == changed);
+            CHECK(tn_get(object, "version", &result, &d.value) == TN_OK && result.number == 0);
+        };
+        const auto writeStencil = [&](bool changed) {
+            for (const auto& slot : slots) {
+                const auto value = num(changed ? slot.edited : slot.initial);
+                CHECK(tn_set(source, slot.field, &value, &d.value) == TN_OK);
+            }
+            const auto enabled = boolean(changed);
+            CHECK(tn_set(source, "stencilWrite", &enabled, &d.value) == TN_OK);
+        };
+        checkStencil(source, false);
+        writeStencil(true);
+        checkStencil(source, true);
+        checkStencil(target, false);
+        CHECK(tn_invoke(source, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto clone = result.handle;
+        const auto from = ref(source);
+        CHECK(tn_invoke(target, "copy", &from, 1, &result, &d.value) == TN_OK && same(result.handle, target));
+        writeStencil(false);
+        checkStencil(source, false);
+        checkStencil(target, true);
+        checkStencil(clone, true);
+        for (const auto object : {source, target, clone}) CHECK(tn_object_release(object, &d.value) == TN_OK);
+    }
+
     // A parameters object is out of scope; the no-argument constructor is the only one.
     const tn_value_t one = num(1);
     tn_handle_t refused{};
     CHECK(tn_construct(ctx, "MeshBasicMaterial", &one, 1, &refused, &d.value) == TN_ERROR_UNSUPPORTED);
     CHECK(d.message().find("TN_NATIVE_UNSUPPORTED") != std::string::npos);
+
+    // Constant blend alpha is an unclamped value. It does not tick the public material version.
+    for (const char* name : {"MeshBasicMaterial", "MeshPhysicalNodeMaterial", "NodeMaterial"}) {
+        tn_handle_t source{}, target{};
+        CHECK(tn_construct(ctx, name, nullptr, 0, &source, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, name, nullptr, 0, &target, &d.value) == TN_OK);
+        const auto alpha = [&](tn_handle_t handle, double expected) {
+            CHECK(tn_get(handle, "blendAlpha", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NUMBER && result.number == expected);
+            CHECK(tn_get(handle, "version", &result, &d.value) == TN_OK && result.number == 0);
+        };
+        alpha(source, 0);
+        const auto negative = num(-0.25), large = num(1.75), reset = num(0), from = ref(source);
+        CHECK(tn_set(source, "blendAlpha", &negative, &d.value) == TN_OK);
+        alpha(source, -0.25);
+        CHECK(tn_invoke(source, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto clone = result.handle;
+        CHECK(tn_invoke(target, "copy", &from, 1, &result, &d.value) == TN_OK && same(result.handle, target));
+        CHECK(tn_set(source, "blendAlpha", &large, &d.value) == TN_OK);
+        alpha(source, 1.75);
+        alpha(target, -0.25);
+        CHECK(tn_set(target, "blendAlpha", &reset, &d.value) == TN_OK);
+        alpha(target, 0);
+        alpha(clone, -0.25);
+        for (const auto handle : {source, target, clone}) CHECK(tn_object_release(handle, &d.value) == TN_OK);
+    }
 
     // `material.color = ref` copies through the Store; the member reads back as one alias Ref.
     tn_handle_t paint{};
@@ -587,6 +1019,85 @@ void material() {
     CHECK(tn_get(basic, "color", &first, &d.value) == TN_OK);
     CHECK(tn_get(basic, "color", &second, &d.value) == TN_OK);
     CHECK(first.kind == TN_VALUE_HANDLE && same(first.handle, second.handle));
+    {
+        tn_handle_t lit{};
+        CHECK(tn_construct(ctx, "MeshPhongMaterial", nullptr, 0, &lit, &d.value) == TN_OK);
+        std::weak_ptr<void> owner = tn::abi::objectOf(lit)->ptr;
+        tn_value_t held{};
+        CHECK(tn_set(lit, "subsurfaceColor", &first, &d.value) == TN_OK);
+        CHECK(tn_get(lit, "subsurfaceColor", &held, &d.value) == TN_OK);
+        CHECK(tn_set(lit, "blendColor", &held, &d.value) == TN_OK);
+        CHECK(tn_object_release(lit, &d.value) == TN_OK && owner.expired());
+        CHECK(tn_get(held.handle, "r", &result, &d.value) == TN_OK);
+        CHECK(tn_object_release(held.handle, &d.value) == TN_OK);
+    }
+    // Cross-assigned member colors outlive their handles without keeping either material alive.
+    {
+        tn_handle_t a{}, b{};
+        CHECK(tn_construct(ctx, "MeshStandardMaterial", nullptr, 0, &a, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "MeshStandardMaterial", nullptr, 0, &b, &d.value) == TN_OK);
+        std::weak_ptr<void> weakA = tn::abi::objectOf(a)->ptr, weakB = tn::abi::objectOf(b)->ptr;
+        tn_value_t ca{}, cb{}, got{};
+        CHECK(tn_get(a, "color", &ca, &d.value) == TN_OK);
+        CHECK(tn_get(b, "emissive", &cb, &d.value) == TN_OK);
+        CHECK(tn_set(a, "blendColor", &cb, &d.value) == TN_OK);
+        CHECK(tn_set(b, "blendColor", &ca, &d.value) == TN_OK);
+        CHECK(tn_get(a, "blendColor", &got, &d.value) == TN_OK && same(got.handle, cb.handle));
+        CHECK(tn_get(b, "blendColor", &got, &d.value) == TN_OK && same(got.handle, ca.handle));
+        CHECK(tn_set(ca.handle, "r", &rgb[0], &d.value) == TN_OK);
+        CHECK(tn_object_release(a, &d.value) == TN_OK && weakA.expired());
+        CHECK(tn_get(ca.handle, "r", &got, &d.value) == TN_OK && got.number == 0.2);
+        CHECK(tn_object_release(b, &d.value) == TN_OK && weakB.expired());
+        CHECK(tn_object_release(ca.handle, &d.value) == TN_OK);
+        CHECK(tn_object_release(cb.handle, &d.value) == TN_OK);
+    }
+    // Assignment retains a Color. setValues and copy write channels into the current one.
+    for (const char* name : {"MeshBasicMaterial", "MeshLambertMaterial", "MeshPhongMaterial",
+                             "MeshStandardMaterial", "MeshPhysicalMaterial", "MeshPhysicalNodeMaterial", "NodeMaterial"}) {
+        tn_handle_t source{}, target{}, assigned{};
+        CHECK(tn_construct(ctx, name, nullptr, 0, &source, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, name, nullptr, 0, &target, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "Color", rgb, 3, &assigned, &d.value) == TN_OK);
+        const auto blend = [&](tn_handle_t owner) {
+            tn_value_t out{};
+            CHECK(tn_get(owner, "blendColor", &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE &&
+                  out.handle.type == paint.type);
+            return out.handle;
+        };
+        const auto previous = blend(target), original = blend(source);
+        CHECK(!same(previous, original) && same(previous, blend(target)));
+        for (const char* key : {"r", "g", "b"})
+            CHECK(tn_get(previous, key, &result, &d.value) == TN_OK && result.number == 0);
+        const auto value = ref(assigned);
+        CHECK(tn_set(target, "blendColor", &value, &d.value) == TN_OK && same(blend(target), assigned));
+        const tn_value_t entries[] = {{TN_VALUE_STRING, 0, 0, {}, 0, "blendColor", 10, {}}, paintRef};
+        tn_value_t values{};
+        values.kind = TN_VALUE_RECORD;
+        values.count = 1;
+        values.values = entries;
+        CHECK(tn_invoke(source, "setValues", &values, 1, &result, &d.value) == TN_OK);
+        CHECK(same(blend(source), original));
+        const auto change = num(2.5);
+        CHECK(tn_set(original, "g", &change, &d.value) == TN_OK);
+        CHECK(tn_get(paint, "g", &result, &d.value) == TN_OK && result.number == 0.4);
+        const auto from = ref(source);
+        CHECK(tn_invoke(target, "copy", &from, 1, &result, &d.value) == TN_OK && same(result.handle, target));
+        CHECK(same(blend(target), assigned));
+        CHECK(tn_invoke(target, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto clone = result.handle, other = blend(clone);
+        CHECK(!same(other, assigned) && !same(other, original));
+        CHECK(tn_set(assigned, "g", &rgb[1], &d.value) == TN_OK);
+        for (const auto owner : {source, target, clone}) {
+            CHECK(tn_get(owner, "version", &result, &d.value) == TN_OK && result.number == 0);
+            CHECK(tn_object_release(owner, &d.value) == TN_OK);
+        }
+        CHECK(tn_get(previous, "g", &result, &d.value) == TN_OK && result.number == 0);
+        for (const auto held : {original, other})
+            CHECK(tn_get(held, "g", &result, &d.value) == TN_OK && result.number == 2.5);
+        for (const auto held : {original, other, assigned, previous})
+            CHECK(tn_object_release(held, &d.value) == TN_OK);
+    }
+
     const tn_value_t nine = num(0.9);
     CHECK(tn_set(first.handle, "r", &nine, &d.value) == TN_OK);
     CHECK(tn_get(basic, "color.r", &result, &d.value) == TN_OK && result.number == 0.9);
@@ -642,6 +1153,78 @@ void light() {
     const tn_value_t x = num(4);
     CHECK(tn_set(directional, "position.x", &x, &d.value) == TN_OK);
     CHECK(tn_get(directional, "position.x", &result, &d.value) == TN_OK && result.number == 4);
+
+    // r188 disposes the light before reading shadow.map and reads mapPass after map's listener.
+    for (const auto* name : {"DirectionalLight", "PointLight", "SpotLight", "IESSpotLight"}) {
+        tn_handle_t lamp{}, map{}, pass{}, stale{};
+        CHECK(tn_construct(ctx, name, nullptr, 0, &lamp, &d.value) == TN_OK);
+        CHECK(tn_get(lamp, "shadow", &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto shadow = result.handle;
+        CHECK(tn_construct(ctx, "RenderTarget", nullptr, 0, &map, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "RenderTarget", nullptr, 0, &pass, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "RenderTarget", nullptr, 0, &stale, &d.value) == TN_OK);
+        const auto old = ref(stale);
+        for (const auto* slot : {"map", "mapPass"}) {
+            CHECK(tn_get(shadow, slot, &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+            CHECK(tn_set(shadow, slot, &old, &d.value) == TN_OK);
+            CHECK(tn_set(shadow, slot, &invalidTarget, &d.value) == TN_ERROR_UNSUPPORTED);
+            CHECK(tn_get(shadow, slot, &result, &d.value) == TN_OK && same(result.handle, stale));
+        }
+        std::string order;
+        struct Step {
+            std::string& order;
+            char key;
+            tn_handle_t shadow;
+            const char* slot;
+            tn_value_t next;
+            bool fail = false;
+        };
+        Step base{order, 'L', shadow, "map", ref(map)}, first{order, 'M', shadow, "mapPass", ref(pass)};
+        Step second{order, 'P', shadow, nullptr, {}}, wrong{order, 'X', shadow, nullptr, {}};
+        auto onDispose = [](void* data, const tn_value_t*, uint32_t, char* error, uint32_t capacity) -> tn_status_t {
+            auto& step = *static_cast<Step*>(data);
+            step.order += step.key;
+            if (step.fail) {
+                std::snprintf(error, capacity, "stop-%c", step.key);
+                return TN_ERROR_INVALID_STATE;
+            }
+            return step.slot ? tn_set(step.shadow, step.slot, &step.next, nullptr) : TN_OK;
+        };
+        CHECK(tn_set_callback(lamp, "dispose", onDispose, &base, nullptr, &d.value) == TN_OK);
+        CHECK(tn_set_callback(map, "dispose", onDispose, &first, nullptr, &d.value) == TN_OK);
+        CHECK(tn_set_callback(pass, "dispose", onDispose, &second, nullptr, &d.value) == TN_OK);
+        CHECK(tn_set_callback(stale, "dispose", onDispose, &wrong, nullptr, &d.value) == TN_OK);
+        base.fail = true;
+        CHECK(tn_invoke(lamp, "dispose", nullptr, 0, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(order == "L" && d.message().find("stop-L") != std::string::npos);
+        base.fail = false;
+        first.fail = true;
+        order.clear();
+        CHECK(tn_invoke(lamp, "dispose", nullptr, 0, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(order == "LM" && d.message().find("stop-M") != std::string::npos);
+        first.fail = false;
+        CHECK(tn_set(shadow, "map", &old, &d.value) == TN_OK);
+        order.clear();
+        CHECK(tn_invoke(lamp, "dispose", nullptr, 0, &result, &d.value) == TN_OK);
+        CHECK(order == "LMP" && result.kind == TN_VALUE_UNDEFINED);
+        CHECK(tn_get(shadow, "map", &result, &d.value) == TN_OK && same(result.handle, map));
+        CHECK(tn_get(shadow, "mapPass", &result, &d.value) == TN_OK && same(result.handle, pass));
+        second.fail = true;
+        order.clear();
+        CHECK(tn_invoke(shadow, "dispose", nullptr, 0, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(order == "MP" && d.message().find("stop-P") != std::string::npos);
+        second.fail = false;
+        tn_value_t clear{};
+        clear.kind = TN_VALUE_NULL;
+        CHECK(tn_set(shadow, "map", &clear, &d.value) == TN_OK);
+        order.clear();
+        CHECK(tn_invoke(shadow, "dispose", nullptr, 0, &result, &d.value) == TN_OK);
+        CHECK(order == "P" && result.kind == TN_VALUE_UNDEFINED);
+        for (const auto handle : {lamp, map, pass, stale})
+            CHECK(tn_set_callback(handle, "dispose", nullptr, nullptr, nullptr, &d.value) == TN_OK);
+        for (const auto handle : {lamp, shadow, map, pass, stale})
+            CHECK(tn_object_release(handle, &d.value) == TN_OK);
+    }
 
     CHECK(tn_object_release(ambient, &d.value) == TN_OK);
     CHECK(tn_object_release(hemisphere, &d.value) == TN_OK);
@@ -1020,6 +1603,25 @@ void walk_parents() {
     CHECK(tn_invoke(scene, "add", children, 2, &result, &d.value) == TN_OK);
     const tn_value_t child = ref(mesh);
     CHECK(tn_invoke(group, "add", &child, 1, &result, &d.value) == TN_OK);
+    {
+        tn_value_t list{};
+        list.kind = TN_VALUE_ARRAY;
+        const auto publish = [&](const tn_value_t* values, size_t count) {
+            list.values = values;
+            list.count = count;
+            return tn_invoke(scene, "__tnSetChildren", &list, 1, &result, &d.value);
+        };
+        const tn_value_t swapped[]{ref(other), ref(group)}, duplicate[]{ref(group), ref(group)};
+        CHECK(publish(swapped, 2) == TN_OK);
+        CHECK(publish(duplicate, 2) != TN_OK);
+        CHECK(publish(&child, 1) != TN_OK);
+        CHECK(tn_get(scene, "children", &result, &d.value) == TN_OK && result.count == 2 &&
+              same(result.values[0].handle, other) && same(result.values[1].handle, group));
+        CHECK(publish(nullptr, 0) == TN_OK);
+        CHECK(tn_get(scene, "children", &result, &d.value) == TN_OK && result.count == 0);
+        CHECK(tn_get(group, "parent", &result, &d.value) == TN_OK && same(result.handle, scene));
+        CHECK(publish(children, 2) == TN_OK);
+    }
     const tn_value_t args[2] = {boolean(false), boolean(true)};
     CHECK(tn_invoke(scene, "__walk", args, 2, &result, &d.value) == TN_OK);
     CHECK(result.kind == TN_VALUE_ARRAY && result.count == 8);
@@ -1203,6 +1805,211 @@ void hierarchy_revision() {
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
+void projector_light() {
+    const auto own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    tn_handle_t projector{}, spot{}, map{}, scene{};
+    tn_value_t out{}, missing{}, clear{};
+    missing.kind = TN_VALUE_UNDEFINED;
+    const tn_value_t args[] = {missing, num(2), num(17), num(0.5), num(0.25), missing};
+    CHECK(tn_construct(ctx, "ProjectorLight", args, 6, &projector, &d.value) == TN_OK);
+    if (!projector.type) {
+        CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+        return;
+    }
+    CHECK(tn_construct(ctx, "SpotLight", nullptr, 0, &spot, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "DataTexture", nullptr, 0, &map, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Scene", nullptr, 0, &scene, &d.value) == TN_OK);
+    const auto member = [&](tn_handle_t h, const char* name) {
+        CHECK(tn_get(h, name, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+        return out.handle;
+    };
+    const auto read = [&](tn_handle_t h, const char* name) {
+        CHECK(tn_get(h, name, &out, &d.value) == TN_OK && out.kind == TN_VALUE_NUMBER);
+        return out.number;
+    };
+    CHECK(projector.type == tn_type_id("ProjectorLight") && projector.type != spot.type);
+    CHECK(tn_get(projector, "type", &out, &d.value) == TN_OK && text(out) == "SpotLight");
+    CHECK(read(projector, "distance") == 17 && read(projector, "angle") == 0.5);
+    CHECK(read(projector, "penumbra") == 0.25 && read(projector, "decay") == 2);
+    CHECK(read(projector, "power") == 2 * std::acos(-1.0));
+    CHECK(tn_get(spot, "aspect", &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(tn_get(projector, "aspect", &out, &d.value) == TN_OK && out.kind == TN_VALUE_NULL);
+    const auto aspect = num(1.75), image = ref(map), plain = ref(spot), source = ref(projector);
+    CHECK(tn_set(projector, "aspect", &aspect, &d.value) == TN_OK);
+    CHECK(tn_set(projector, "map", &image, &d.value) == TN_OK);
+    CHECK(tn_invoke(projector, "clone", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+    const auto clone = out.handle;
+    CHECK(clone.type == projector.type && !same(projector, clone) && read(clone, "aspect") == 1.75);
+    CHECK(!same(member(projector, "target"), member(clone, "target")));
+    CHECK(!same(member(projector, "shadow"), member(clone, "shadow")));
+    CHECK(same(member(clone, "map"), map));
+    CHECK(tn_invoke(projector, "copy", &plain, 1, &out, &d.value) == TN_OK && same(out.handle, projector));
+    CHECK(tn_get(projector, "aspect", &out, &d.value) == TN_OK && out.kind == TN_VALUE_UNDEFINED);
+    CHECK(tn_invoke(projector, "clone", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+    const auto omitted = out.handle;
+    CHECK(tn_get(omitted, "aspect", &out, &d.value) == TN_OK && out.kind == TN_VALUE_UNDEFINED);
+    const tn_value_t shallow[] = {ref(clone), boolean(false)};
+    CHECK(tn_invoke(projector, "copy", shallow, 2, &out, &d.value) == TN_OK && same(out.handle, projector));
+    CHECK(read(projector, "aspect") == 1.75 && same(member(projector, "map"), map));
+    CHECK(tn_set(clone, "aspect", &clear, &d.value) == TN_OK);
+    CHECK(tn_get(clone, "aspect", &out, &d.value) == TN_OK && out.kind == TN_VALUE_NULL);
+    CHECK(tn_invoke(scene, "add", &source, 1, &out, &d.value) == TN_OK);
+    CHECK(tn_object_release(projector, &d.value) == TN_OK);
+    CHECK(tn_get(scene, "children", &out, &d.value) == TN_OK && out.kind == TN_VALUE_ARRAY && out.count == 1);
+    if (out.kind == TN_VALUE_ARRAY && out.count == 1) {
+        const auto child = out.values[0].handle;
+        CHECK(child.type == tn_type_id("ProjectorLight") && read(child, "aspect") == 1.75);
+        CHECK(same(member(child, "map"), map));
+    }
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
+// Public SpotLight type and renderer dispatch, concrete IES handles and shared maps.
+void ies_spot_light() {
+    const auto own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    tn_handle_t ies{}, spot{}, map{}, profile{}, scene{};
+    tn_value_t out{}, missing{}, clear{};
+    missing.kind = TN_VALUE_UNDEFINED;
+    const tn_value_t args[] = {missing, num(2), missing, num(0.5), num(0.25), missing};
+    CHECK(tn_construct(ctx, "IESSpotLight", args, 6, &ies, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "SpotLight", nullptr, 0, &spot, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Texture", nullptr, 0, &map, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "DataTexture", nullptr, 0, &profile, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Scene", nullptr, 0, &scene, &d.value) == TN_OK);
+    const auto read = [&](tn_handle_t h, const char* name) {
+        CHECK(tn_get(h, name, &out, &d.value) == TN_OK && out.kind == TN_VALUE_NUMBER);
+        return out.number;
+    };
+    const auto member = [&](tn_handle_t h, const char* name) {
+        CHECK(tn_get(h, name, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+        return out.handle;
+    };
+    CHECK(ies.type != spot.type && ies.type == tn_type_id("IESSpotLight"));
+    CHECK(tn_get(ies, "type", &out, &d.value) == TN_OK && text(out) == "SpotLight");
+    CHECK(read(ies, "distance") == 0 && read(ies, "angle") == 0.5 && read(ies, "penumbra") == 0.25);
+    CHECK(read(ies, "decay") == 2 && read(ies, "power") == 2 * std::acos(-1.0));
+    CHECK(tn_get(spot, "iesMap", &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(tn_get(spot, "map", &out, &d.value) == TN_OK && out.kind == TN_VALUE_NULL);
+    for (const auto key : {"map", "iesMap"})
+        CHECK(tn_get(ies, key, &out, &d.value) == TN_OK && out.kind == TN_VALUE_NULL);
+    const auto image = ref(map), data = ref(profile), source = ref(ies);
+    CHECK(tn_set(ies, "map", &image, &d.value) == TN_OK);
+    CHECK(tn_set(ies, "iesMap", &data, &d.value) == TN_OK);
+    CHECK(tn_set(ies, "iesMap", &source, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(same(member(ies, "map"), map) && same(member(ies, "iesMap"), profile));
+    CHECK(tn_invoke(ies, "clone", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+    const auto clone = out.handle;
+    CHECK(clone.type == ies.type && !same(clone, ies));
+    CHECK(!same(member(ies, "target"), member(clone, "target")));
+    CHECK(!same(member(ies, "shadow"), member(clone, "shadow")));
+    CHECK(same(member(clone, "map"), map) && same(member(clone, "iesMap"), profile));
+    CHECK(tn_set(ies, "map", &clear, &d.value) == TN_OK);
+    CHECK(tn_set(ies, "iesMap", &missing, &d.value) == TN_OK);
+    CHECK(tn_get(ies, "iesMap", &out, &d.value) == TN_OK && out.kind == TN_VALUE_UNDEFINED);
+    CHECK(same(member(clone, "map"), map) && same(member(clone, "iesMap"), profile));
+    const auto from = ref(clone), plain = ref(spot);
+    CHECK(tn_invoke(spot, "copy", &from, 1, &out, &d.value) == TN_OK && same(out.handle, spot));
+    CHECK(same(member(spot, "map"), map));
+    CHECK(tn_invoke(ies, "copy", &plain, 1, &out, &d.value) == TN_OK && same(out.handle, ies));
+    CHECK(tn_get(ies, "iesMap", &out, &d.value) == TN_OK && out.kind == TN_VALUE_UNDEFINED);
+    CHECK(tn_invoke(ies, "copy", &from, 1, &out, &d.value) == TN_OK && same(out.handle, ies));
+    CHECK(same(member(ies, "iesMap"), profile));
+    const auto oldShadow = member(ies, "shadow"), oldCamera = member(oldShadow, "camera");
+    const auto oldSize = member(oldShadow, "mapSize"), oldTarget = member(ies, "target");
+    const auto retained = ref(oldTarget);
+    CHECK(tn_invoke(scene, "add", &retained, 1, &out, &d.value) == TN_OK);
+    tn_handle_t aim{}, childA{}, childB{};
+    CHECK(tn_construct(ctx, "Group", nullptr, 0, &aim, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Object3D", nullptr, 0, &childA, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Group", nullptr, 0, &childB, &d.value) == TN_OK);
+    const auto aimRef = ref(aim), a = ref(childA), b = ref(childB);
+    CHECK(tn_set(clone, "target", &aimRef, &d.value) == TN_OK);
+    CHECK(tn_invoke(aim, "add", &a, 1, &out, &d.value) == TN_OK);
+    const auto sourceShadow = member(clone, "shadow"), camera = member(sourceShadow, "camera");
+    CHECK(tn_invoke(camera, "add", &b, 1, &out, &d.value) == TN_OK);
+    const auto bias = num(0.125), width = num(256);
+    CHECK(tn_set(sourceShadow, "bias", &bias, &d.value) == TN_OK);
+    CHECK(tn_set(member(sourceShadow, "mapSize"), "x", &width, &d.value) == TN_OK);
+    const tn_value_t shallow[] = {from, boolean(false)};
+    CHECK(tn_invoke(ies, "copy", shallow, 2, &out, &d.value) == TN_OK && same(out.handle, ies));
+    const auto shadow = member(ies, "shadow"), newCamera = member(shadow, "camera"), target = member(ies, "target");
+    CHECK(!same(oldShadow, shadow) && !same(sourceShadow, shadow) && same(member(ies, "shadow"), shadow));
+    CHECK(!same(oldCamera, newCamera) && !same(camera, newCamera) && same(member(oldShadow, "camera"), oldCamera));
+    CHECK(read(oldShadow, "bias") == 0 && read(shadow, "bias") == 0.125 && read(ies, "shadow.bias") == 0.125);
+    CHECK(read(oldSize, "x") == 512 && read(member(shadow, "mapSize"), "x") == 256);
+    CHECK(target.type == aim.type && !same(oldTarget, target) && !same(target, aim));
+    CHECK(same(member(oldTarget, "parent"), scene));
+    CHECK(tn_invoke(scene, "remove", &retained, 1, &out, &d.value) == TN_OK);
+    const auto copiedChild = [&](tn_handle_t owner, tn_handle_t original) {
+        CHECK(tn_get(owner, "children", &out, &d.value) == TN_OK && out.kind == TN_VALUE_ARRAY && out.count == 1);
+        if (out.kind == TN_VALUE_ARRAY && out.count == 1) {
+            const auto copy = out.values[0].handle;
+            CHECK(copy.type == original.type && !same(copy, original) && same(member(copy, "parent"), owner));
+        }
+    };
+    copiedChild(target, childA);
+    copiedChild(newCamera, childB);
+    // Copy shares the drawn resources in off-tree target and shadow-camera subgraphs.
+    // Both wrapper collectors query these handles before the original graph can die.
+    {
+        const auto mesh = [&] {
+            tn_handle_t geometry{}, material{}, result{};
+            CHECK(tn_construct(ctx, "BufferGeometry", nullptr, 0, &geometry, &d.value) == TN_OK);
+            CHECK(tn_construct(ctx, "MeshBasicMaterial", nullptr, 0, &material, &d.value) == TN_OK);
+            const tn_value_t parts[] = {ref(geometry), ref(material)};
+            CHECK(tn_construct(ctx, "Mesh", parts, 2, &result, &d.value) == TN_OK);
+            return result;
+        };
+        const auto targetMesh = mesh(), cameraMesh = mesh();
+        const auto targetRef = ref(targetMesh), cameraRef = ref(cameraMesh);
+        CHECK(tn_invoke(target, "add", &targetRef, 1, &out, &d.value) == TN_OK);
+        CHECK(tn_invoke(newCamera, "add", &cameraRef, 1, &out, &d.value) == TN_OK);
+        const auto verifyDrawn = [&](tn_handle_t owner) {
+            tn_handle_t drawn[4]{};
+            CHECK(tn_object_drawn_under(owner, nullptr, 0) == 4);
+            CHECK(tn_object_drawn_under(owner, drawn, 4) == 4);
+            for (const auto node : {targetMesh, cameraMesh}) {
+                for (const auto key : {"geometry", "material"}) {
+                    const auto expected = member(node, key);
+                    int matches = 0;
+                    for (const auto h : drawn) if (same(h, expected)) ++matches;
+                    CHECK(matches == 1);
+                }
+            }
+        };
+        verifyDrawn(ies);
+        CHECK(tn_invoke(ies, "clone", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+        verifyDrawn(out.handle);
+        // The target can be part of the normal graph too. Visit each mesh once.
+        const auto attached = ref(target);
+        CHECK(tn_invoke(ies, "add", &attached, 1, &out, &d.value) == TN_OK);
+        verifyDrawn(ies);
+        CHECK(tn_invoke(ies, "remove", &attached, 1, &out, &d.value) == TN_OK);
+    }
+    CHECK(tn_set(spot, "target", &plain, &d.value) == TN_OK);
+    CHECK(tn_object_drawn_under(spot, nullptr, 0) == 0);
+    CHECK(tn_invoke(spot, "clone", nullptr, 0, &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(tn_set(spot, "target", &aimRef, &d.value) == TN_OK);
+    CHECK(tn_invoke(spot, "clone", nullptr, 0, &out, &d.value) == TN_OK);
+    CHECK(tn_invoke(scene, "add", &source, 1, &out, &d.value) == TN_OK);
+    CHECK(tn_object_release(ies, &d.value) == TN_OK);
+    CHECK(tn_object_release(profile, &d.value) == TN_OK);
+    CHECK(tn_get(scene, "children", &out, &d.value) == TN_OK && out.kind == TN_VALUE_ARRAY && out.count == 1);
+    if (out.count == 1 && out.kind == TN_VALUE_ARRAY) {
+        const auto child = out.values[0].handle;
+        CHECK(child.type == tn_type_id("IESSpotLight"));
+        const auto held = member(child, "iesMap");
+        CHECK(held.type == tn_type_id("DataTexture") && same(held, member(clone, "iesMap")));
+    }
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
 // A SpotLight's target is a shared-owned Object3D like a DirectionalLight's, so a scene that holds it as a
 // child hands it to a walk and a clear. A C++-owned target made both throw "not shared-owned" (lamp-room).
 void spot_target_in_scene() {
@@ -1237,6 +2044,97 @@ void shadow_camera_in_scene() {
     tn_context_t* ctx = nullptr;
     Diag d;
     CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    // The standalone LightShadow accepts an omitted camera.
+    {
+        tn_handle_t blank{}, camera{}, shadow{}, node{}, invalid{};
+        tn_value_t result{};
+        CHECK(tn_construct(ctx, "LightShadow", nullptr, 0, &blank, &d.value) == TN_OK);
+        CHECK(tn_get(blank, "camera", &result, &d.value) == TN_OK && result.kind == TN_VALUE_UNDEFINED);
+        CHECK(tn_invoke(blank, "getCamera", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_UNDEFINED);
+        CHECK(tn_construct(ctx, "Object3D", nullptr, 0, &node, &d.value) == TN_OK);
+        const auto wrong = ref(node);
+        CHECK(tn_construct(ctx, "LightShadow", &wrong, 1, &invalid, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(tn_construct(ctx, "PerspectiveCamera", nullptr, 0, &camera, &d.value) == TN_OK);
+        const auto arg = ref(camera);
+        CHECK(tn_construct(ctx, "LightShadow", &arg, 1, &shadow, &d.value) == TN_OK);
+        CHECK(tn_get(shadow, "camera", &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE && same(result.handle, camera));
+        CHECK(tn_set(shadow, "camera", &wrong, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(tn_invoke(shadow, "getCamera", nullptr, 0, &result, &d.value) == TN_OK && same(result.handle, camera));
+        const tn_value_t clear{};
+        CHECK(tn_set(shadow, "camera", &clear, &d.value) == TN_OK);
+        CHECK(tn_invoke(shadow, "getCamera", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+        const auto zero = num(0), one = num(1), size = num(23);
+        CHECK(tn_invoke(shadow, "getViewportCount", nullptr, 0, &result, &d.value) == TN_OK && result.number == 1);
+        CHECK(tn_invoke(shadow, "getViewport", &one, 1, &result, &d.value) == TN_OK && result.kind == TN_VALUE_UNDEFINED);
+        CHECK(tn_invoke(shadow, "getViewport", &zero, 1, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto viewport = result.handle;
+        CHECK(tn_set(viewport, "z", &size, &d.value) == TN_OK);
+        CHECK(tn_invoke(shadow, "getViewport", &zero, 1, &result, &d.value) == TN_OK && same(result.handle, viewport));
+        CHECK(tn_get(shadow, "blurSamples", &result, &d.value) == TN_OK && result.number == 8);
+        CHECK(tn_get(shadow, "mapType", &result, &d.value) == TN_OK && result.number == 1009);
+        tn_handle_t map{}, pass{}, copy{};
+        CHECK(tn_construct(ctx, "RenderTarget", nullptr, 0, &map, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "RenderTarget", nullptr, 0, &pass, &d.value) == TN_OK);
+        const auto mapRef = ref(map), passRef = ref(pass);
+        CHECK(tn_set(shadow, "map", &mapRef, &d.value) == TN_OK);
+        CHECK(tn_set(shadow, "mapPass", &passRef, &d.value) == TN_OK);
+        CHECK(tn_set(shadow, "map", &wrong, &d.value) == TN_ERROR_UNSUPPORTED);
+        Calls first{}, second{};
+        Calls mapTexture{}, passTexture{};
+        CHECK(tn_get(map, "texture", &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto color = result.handle;
+        CHECK(tn_get(pass, "texture", &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto extra = result.handle;
+        CHECK(tn_set_callback(color, "dispose", recordCall, &mapTexture, nullptr, &d.value) == TN_OK);
+        CHECK(tn_set_callback(extra, "dispose", recordCall, &passTexture, nullptr, &d.value) == TN_OK);
+        CHECK(tn_set_callback(map, "dispose", recordCall, &first, nullptr, &d.value) == TN_OK);
+        CHECK(tn_set_callback(pass, "dispose", recordCall, &second, nullptr, &d.value) == TN_OK);
+        first.fail = true;
+        CHECK(tn_invoke(shadow, "dispose", nullptr, 0, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(d.message().find("boom") != std::string::npos && first.invoked == 1 && second.invoked == 0);
+        CHECK(mapTexture.invoked == 0 && passTexture.invoked == 0);
+        first.fail = false;
+        CHECK(tn_invoke(shadow, "dispose", nullptr, 0, &result, &d.value) == TN_OK);
+        CHECK(result.kind == TN_VALUE_UNDEFINED && first.invoked == 2 && second.invoked == 1);
+        CHECK(mapTexture.invoked == 0 && passTexture.invoked == 0);
+        CHECK(tn_invoke(map, "dispose", nullptr, 0, &result, &d.value) == TN_OK);
+        CHECK(result.kind == TN_VALUE_UNDEFINED && first.invoked == 3 && mapTexture.invoked == 0);
+        CHECK(tn_invoke(color, "dispose", nullptr, 0, &result, &d.value) == TN_OK);
+        CHECK(tn_invoke(extra, "dispose", nullptr, 0, &result, &d.value) == TN_OK);
+        CHECK(first.invoked == 3 && second.invoked == 1 && mapTexture.invoked == 1 && passTexture.invoked == 1);
+        CHECK(tn_set_callback(color, "dispose", nullptr, nullptr, nullptr, &d.value) == TN_OK);
+        CHECK(tn_set_callback(extra, "dispose", nullptr, nullptr, nullptr, &d.value) == TN_OK);
+        CHECK(tn_get(shadow, "map", &result, &d.value) == TN_OK && same(result.handle, map));
+        CHECK(tn_invoke(shadow, "clone", nullptr, 0, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(tn_set(shadow, "camera", &arg, &d.value) == TN_OK);
+        for (auto key : {"biasNode", "filterNode", "shadowNode"}) {
+            CHECK(tn_get(shadow, key, &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+            CHECK(tn_set(shadow, key, &size, &d.value) == TN_OK);
+        }
+        CHECK(tn_set(shadow, "blurSamples", &size, &d.value) == TN_OK);
+        CHECK(tn_invoke(shadow, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        copy = result.handle;
+        CHECK(tn_get(copy, "map", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+        CHECK(tn_get(copy, "mapPass", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+        CHECK(tn_get(copy, "camera", &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE && !same(result.handle, camera));
+        for (auto key : {"biasNode", "filterNode"}) {
+            CHECK(tn_get(copy, key, &result, &d.value) == TN_OK && result.number == 23);
+            CHECK(tn_set(copy, key, &clear, &d.value) == TN_OK);
+        }
+        CHECK(tn_get(copy, "shadowNode", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+        CHECK(tn_get(copy, "blurSamples", &result, &d.value) == TN_OK && result.number == 23);
+        const auto source = ref(copy);
+        CHECK(tn_invoke(shadow, "copy", &source, 1, &result, &d.value) == TN_OK && same(result.handle, shadow));
+        CHECK(tn_get(shadow, "biasNode", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+        CHECK(tn_get(shadow, "shadowNode", &result, &d.value) == TN_OK && result.number == 23);
+        CHECK(tn_get(shadow, "mapPass", &result, &d.value) == TN_OK && same(result.handle, pass));
+        CHECK(tn_set_callback(map, "dispose", nullptr, nullptr, nullptr, &d.value) == TN_OK);
+        CHECK(tn_set_callback(pass, "dispose", nullptr, nullptr, nullptr, &d.value) == TN_OK);
+        CHECK(tn_object_release(shadow, &d.value) == TN_OK);
+        CHECK(tn_get(viewport, "z", &result, &d.value) == TN_OK && result.number == 23);
+        CHECK(tn_invoke(blank, "getViewport", &zero, 1, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        CHECK(tn_get(result.handle, "z", &result, &d.value) == TN_OK && result.number == 1);
+    }
     for (const char* type : {"DirectionalLight", "PointLight", "SpotLight"}) {
         tn_handle_t scene{}, light{}, lod{}, caster{};
         CHECK(tn_construct(ctx, "Scene", nullptr, 0, &scene, &d.value) == TN_OK);
@@ -1312,6 +2210,7 @@ void property_bind() {
 
 // PRD-540: TSL by name through the C ABI, the table the V8 back end shares. Midway's first call is
 // a class field `uniform(0)`; its graph then reaches a node material and compiles.
+tn_value_t stringValue(const char* literal);
 tn_value_t bytes(const char* type, const void* data, uint64_t count);
 
 void tsl_call() {
@@ -1362,6 +2261,310 @@ void tsl_call() {
         return a;
     };
     const auto stringArg = [](const char* s) { tn_tsl_arg_t a{}; a.kind = TN_TSL_ARG_STRING; a.text = s; return a; };
+
+    // Both node materials use the existing lit programs. A lone emissive node
+    // cannot be compiled by the basic colorNode-only validation path.
+    for (const char* name : {"MeshLambertNodeMaterial", "MeshPhongNodeMaterial"}) {
+        const bool phong = std::string_view(name) == "MeshPhongNodeMaterial";
+        const auto classic = phong ? "MeshPhongMaterial" : "MeshLambertMaterial";
+        tn_handle_t lit{}, plain{}, target{}, geometry{}, mesh{};
+        const auto status = tn_construct(ctx, name, nullptr, 0, &lit, &d.value);
+        CHECK(status == TN_OK);
+        if (status != TN_OK) continue;
+        CHECK(lit.type == tn_type_id(name) && lit.type != tn_type_id(classic));
+        CHECK(tn_construct(ctx, classic, nullptr, 0, &plain, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, name, nullptr, 0, &target, &d.value) == TN_OK);
+        const auto* material = static_cast<const tn::engine::Material*>(tn::abi::objectOf(lit)->ptr.get());
+        CHECK(material->nodeMaterial && !material->rawNodeMaterial);
+        CHECK(material->type == (phong ? tn::engine::MaterialType::Phong : tn::engine::MaterialType::Lambert));
+        tn_value_t out{};
+        CHECK(tn_get(lit, "type", &out, &d.value) == TN_OK && text(out) == name);
+        CHECK(tn_get(lit, "lights", &out, &d.value) == TN_OK && out.kind == TN_VALUE_BOOL && out.boolean);
+        CHECK(tn_get(lit, "shininess", &out, &d.value) == (phong ? TN_OK : TN_ERROR_UNSUPPORTED));
+        if (phong) CHECK(out.kind == TN_VALUE_NUMBER && out.number == 30);
+        CHECK(tn_construct(ctx, "BufferGeometry", nullptr, 0, &geometry, &d.value) == TN_OK);
+        const tn_value_t args[] = {ref(geometry), ref(lit)};
+        CHECK(tn_construct(ctx, "Mesh", args, 2, &mesh, &d.value) == TN_OK);
+        CHECK(tn_get(mesh, "material", &out, &d.value) == TN_OK && same(out.handle, lit));
+        const tn_tsl_arg_t rgb[] = {number(0.125), number(0.25), number(0.5)};
+        uint64_t emission = 0;
+        CHECK(tn_tsl_call(ctx, "vec3", nullptr, rgb, 3, &emission, &d.value) == TN_OK && emission);
+        // A shadow-only override or light selection cannot establish a color-pass graph.
+        tn_handle_t lamp{};
+        CHECK(tn_construct(ctx, "DirectionalLight", nullptr, 0, &lamp, &d.value) == TN_OK);
+        const auto light = handleArg(lamp);
+        uint64_t lights = 0, mask = 0;
+        CHECK(tn_tsl_call(ctx, "lights", nullptr, &light, 1, &lights, &d.value) == TN_OK && lights);
+        CHECK(tn_tsl_call(ctx, "lessThan", &clock, &two, 1, &mask, &d.value) == TN_OK && mask);
+        const auto isolated = [&](const char* slot, uint64_t id) {
+            CHECK(tn_tsl_set(ctx, lit, slot, id, &d.value) == TN_OK);
+            CHECK(tn::abi::shaderNode(lit, slot) != nullptr);
+            CHECK(tn_tsl_compile(lit, nullptr, &d.value) == TN_ERROR_INVALID_STATE);
+            CHECK(d.message() == "TN_TSL_GRAPH_MISSING");
+            CHECK(tn_tsl_set(ctx, lit, slot, 0, &d.value) == TN_OK);
+        };
+        isolated("castShadowPositionNode", emission);
+        isolated("maskShadowNode", mask);
+        isolated("lightsNode", lights);
+        CHECK(tn_tsl_release(ctx, mask, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "emissiveNode", emission, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, plain, "emissiveNode", emission, &d.value) != TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "roughnessNode", emission, &d.value) != TN_OK);
+        CHECK(tn_tsl_compile(lit, nullptr, &d.value) == TN_OK);
+        // Inspect the ABI output itself: Basic has no ambient term and only Phong
+        // lowers a Blinn-Phong exponent and specular color.
+        const auto path = (std::filesystem::temp_directory_path() / ("tn-graph-" + material->uuid + ".wgsl")).string();
+        const auto compile = [&]() {
+            CHECK(tn_tsl_compile(lit, path.c_str(), &d.value) == TN_OK);
+            std::ifstream file(path);
+            const std::string source{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+            file.close();
+            CHECK(std::remove(path.c_str()) == 0);
+            return source;
+        };
+        const auto wgsl = compile();
+        CHECK(wgsl.find("f_ambient:") != std::string::npos);
+        CHECK((wgsl.find("f_shininess:") != std::string::npos) == phong);
+        CHECK((wgsl.find("f_specular:") != std::string::npos) == phong);
+        CHECK(wgsl.find("f_emissive:") == std::string::npos);
+        const tn_tsl_arg_t rgba[] = {number(0.625), number(0.75), number(0.875), number(0.375)};
+        uint64_t output = 0;
+        CHECK(tn_tsl_call(ctx, "vec4", nullptr, rgba, 4, &output, &d.value) == TN_OK && output);
+        CHECK(tn_tsl_set(ctx, lit, "backdropNode", output, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "backdropAlphaNode", clock, &d.value) == TN_OK);
+        const auto mixed = compile();
+        CHECK(mixed.find("0.625f") != std::string::npos && mixed.find("mix(") != std::string::npos);
+        CHECK(tn_tsl_set(ctx, lit, "backdropNode", 0, &d.value) == TN_OK);
+        CHECK(compile() == wgsl);
+        CHECK(tn_tsl_set(ctx, lit, "backdropAlphaNode", 0, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "outputNode", output, &d.value) == TN_OK);
+        CHECK(compile().find("0.375f") != std::string::npos);
+        CHECK(tn_tsl_set(ctx, lit, "outputNode", 0, &d.value) == TN_OK);
+        CHECK(tn_tsl_release(ctx, output, &d.value) == TN_OK);
+        CHECK(compile() == wgsl);
+        CHECK(tn_tsl_set(ctx, lit, "emissiveNode", 0, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "receivedShadowPositionNode", emission, &d.value) == TN_OK);
+        {
+            namespace s = tn::engine::shader;
+            s::VertexVariant variant;
+            variant.nodes = material->nodes;
+            const auto program = phong ? s::buildPhong(variant, {"D"}) : s::buildLambert(variant, {"D"});
+            CHECK(program.diagnostics.empty());
+            const auto stage = s::buildStage(program.fragment, 1);
+            CHECK(stage.wgsl.ok() && stage.wgsl.code.find("0.125f") != std::string::npos);
+        }
+        CHECK(tn_tsl_compile(lit, nullptr, &d.value) == TN_ERROR_INVALID_STATE);
+        CHECK(tn_tsl_set(ctx, lit, "receivedShadowPositionNode", 0, &d.value) == TN_OK);
+        {
+            tn::engine::shader::MaterialNodes empty;
+            std::vector<std::string> names;
+            CHECK(empty.key().size() == 20 * std::string_view("5:null;").size());
+            CHECK(empty.canonicalKey(names) == empty.key());
+            const auto fromNode = ref(lit);
+            const auto noLights = boolean(false);
+            CHECK(tn_set(lit, "lights", &noLights, &d.value) == TN_OK);
+            CHECK(tn_tsl_set(ctx, lit, "contextNode", emission, &d.value) == TN_OK);
+            CHECK(tn_invoke(plain, "copy", &fromNode, 1, &out, &d.value) == TN_OK);
+            const auto& classicMaterial = *static_cast<const tn::engine::Material*>(tn::abi::objectOf(plain)->ptr.get());
+            CHECK(classicMaterial.lights && classicMaterial.unsupportedGraphs.empty());
+            CHECK(tn_tsl_set(ctx, lit, "contextNode", 0, &d.value) == TN_OK);
+            const auto yesLights = boolean(true);
+            CHECK(tn_set(lit, "lights", &yesLights, &d.value) == TN_OK);
+        }
+        // The graph is real material state even for passes the renderer cannot yet execute.
+        for (const auto* slot : {"geometryNode", "contextNode", "castShadowNode", "receivedShadowNode"}) {
+            CHECK(tn_tsl_set(ctx, lit, slot, emission, &d.value) == TN_OK);
+            CHECK(tn_tsl_compile(lit, nullptr, &d.value) == TN_ERROR_INVALID_STATE);
+            CHECK(tn_invoke(lit, "clone", nullptr, 0, &out, &d.value) == TN_OK);
+            const auto copied = out.handle;
+            CHECK(tn_tsl_set(ctx, lit, slot, 0, &d.value) == TN_OK);
+            CHECK(tn::abi::shaderNode(copied, slot) == tn::abi::tslNode(ctx, emission));
+            CHECK(tn_object_release(copied, &d.value) == TN_OK);
+        }
+        CHECK(tn_tsl_set(ctx, lit, "emissiveNode", emission, &d.value) == TN_OK);
+        // Validate each lit slot in isolation. No emissive contribution can stand in for a missing slot.
+        CHECK(tn_tsl_set(ctx, lit, "emissiveNode", 0, &d.value) == TN_OK);
+        const auto bareKey = material->nodes.key();
+        CHECK(tn_tsl_set(ctx, plain, "envNode", emission, &d.value) != TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "envNode", emission, &d.value) == TN_OK);
+        CHECK(tn::abi::shaderNode(lit, "envNode") == tn::abi::tslNode(ctx, emission));
+        const auto multiplyEnv = compile();
+        CHECK(multiplyEnv.find("u.f_tnLitReflectivity") != std::string::npos);
+        CHECK(multiplyEnv.find("0.125f") != std::string::npos);
+        const auto factor = num(0.375), mixOp = num(1), addOp = num(2), mulOp = num(0);
+        const auto versionBeforeEnv = material->version();
+        CHECK(tn_set(lit, "reflectivity", &factor, &d.value) == TN_OK);
+        CHECK(material->version() != versionBeforeEnv && material->reflectivity == 0.375);
+        CHECK(compile() == multiplyEnv);  // uniform changes reuse the same shader
+        CHECK(tn_set(lit, "combine", &mixOp, &d.value) == TN_OK);
+        const auto mixEnv = compile();
+        CHECK(mixEnv != multiplyEnv && mixEnv.find("u.f_tnLitReflectivity") != std::string::npos);
+        CHECK(tn_set(lit, "combine", &addOp, &d.value) == TN_OK);
+        const auto addEnv = compile();
+        CHECK(addEnv != mixEnv && addEnv != multiplyEnv && addEnv.find("u.f_tnLitReflectivity") != std::string::npos);
+        CHECK(tn_set(lit, "combine", &mulOp, &d.value) == TN_OK);
+        CHECK(compile() == multiplyEnv);
+        const auto lightOff = boolean(false), lightOn = boolean(true);
+        CHECK(tn_set(lit, "lights", &lightOff, &d.value) == TN_OK);
+        CHECK(tn_tsl_compile(lit, nullptr, &d.value) == TN_ERROR_INVALID_STATE);
+        CHECK(tn_set(lit, "lights", &lightOn, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "envNode", 0, &d.value) == TN_OK);
+        CHECK(material->nodes.key() == bareKey);
+        for (const auto* slot : {"normalNode", "aoNode", "lightMapNode"}) {
+            const bool scalar = std::string_view(slot) == "aoNode";
+            const auto id = scalar ? clock : emission;
+            CHECK(tn_tsl_set(ctx, plain, slot, id, &d.value) != TN_OK);
+            CHECK(tn_tsl_set(ctx, lit, slot, id, &d.value) == TN_OK);
+            CHECK(tn::abi::shaderNode(lit, slot) == tn::abi::tslNode(ctx, id));
+            CHECK(material->nodes.key() != bareKey);
+            const auto source = compile();
+            CHECK(source.find(scalar ? "u.f_" + tn::abi::tslNode(ctx, clock)->name : "0.125f") != std::string::npos);
+            CHECK(source.find("u.f_emissive") != std::string::npos);
+            CHECK(tn_tsl_set(ctx, lit, slot, 0, &d.value) == TN_OK);
+            CHECK(material->nodes.key() == bareKey);
+        }
+        CHECK(tn_tsl_set(ctx, lit, "normalNode", emission, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "aoNode", clock, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "lightMapNode", emission, &d.value) == TN_OK);
+        {
+            namespace s = tn::engine::shader;
+            s::VertexVariant variant;
+            variant.normalMap = true;
+            variant.nodes = material->nodes;
+            const auto program = phong ? s::buildPhong(variant) : s::buildLambert(variant);
+            CHECK(program.diagnostics.empty());
+            const auto stage = s::buildStage(program.fragment, 1);
+            CHECK(stage.wgsl.ok() && stage.wgsl.code.find("normalMap") == std::string::npos);
+            // PhongLightingModel.indirect: ((hemisphere + ambient + lightMap) * AO) * BRDF.
+            const auto& f = program.fragment;
+            const auto& indirect = f.expr(program.indirectDiffuse);
+            CHECK(indirect.op == s::Op::Mul);
+            const auto& attenuated = f.expr(indirect.args[0]);
+            CHECK(attenuated.op == s::Op::Mul && f.expr(attenuated.args[1]).type == s::Type::f32());
+            const auto& irradiance = f.expr(attenuated.args[0]);
+            CHECK(irradiance.op == s::Op::Add && f.expr(irradiance.args[0]).op == s::Op::Add);
+        }
+        CHECK(tn_tsl_set(ctx, lit, "normalNode", 0, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "aoNode", 0, &d.value) == TN_OK);
+        const auto disable = boolean(false), enable = boolean(true);
+        CHECK(tn_set(lit, "lights", &disable, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "lightsNode", lights, &d.value) == TN_OK);
+        CHECK(tn_tsl_compile(lit, nullptr, &d.value) == TN_ERROR_INVALID_STATE);
+        CHECK(tn_set(lit, "lights", &enable, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "lightsNode", 0, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "lightMapNode", 0, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "emissiveNode", emission, &d.value) == TN_OK);
+        CHECK(compile() == wgsl);
+        // Each Phong slot must drive the BRDF by itself and displace only its own uniform.
+        for (const auto* slot : {"shininessNode", "specularNode"}) {
+            CHECK(tn_tsl_set(ctx, plain, slot, emission, &d.value) != TN_OK);
+            if (!phong) CHECK(tn_tsl_set(ctx, lit, slot, emission, &d.value) != TN_OK);
+        }
+        if (phong) {
+            CHECK(tn_tsl_set(ctx, lit, "emissiveNode", 0, &d.value) == TN_OK);
+            const auto initial = material->nodes.key();
+            CHECK(tn_tsl_set(ctx, lit, "shininessNode", clock, &d.value) == TN_OK);
+            const auto gloss = compile();
+            CHECK(gloss.find("f_shininess:") == std::string::npos);
+            CHECK(gloss.find("u.f_" + tn::abi::tslNode(ctx, clock)->name) != std::string::npos);
+            CHECK(gloss.find("u.f_specular") != std::string::npos);
+            CHECK(gloss.find("max(") != std::string::npos && (gloss.find("1e-04f") != std::string::npos || gloss.find("0.0001f") != std::string::npos));
+            CHECK(material->nodes.key() != initial);
+            CHECK(tn_tsl_set(ctx, lit, "shininessNode", 0, &d.value) == TN_OK);
+            CHECK(tn_tsl_set(ctx, lit, "specularNode", emission, &d.value) == TN_OK);
+            const auto tint = compile();
+            CHECK(tint.find("f_specular:") == std::string::npos);
+            CHECK(tint.find("0.125f") != std::string::npos && tint.find("u.f_shininess") != std::string::npos);
+            CHECK(material->nodes.key() != initial);
+            const auto bad = num(2);
+            CHECK(tn_set(lit, "specularNode", &bad, &d.value) != TN_OK);
+            CHECK(tn::abi::shaderNode(lit, "specularNode") == tn::abi::tslNode(ctx, emission));
+            CHECK(tn_tsl_set(ctx, lit, "shininessNode", clock, &d.value) == TN_OK);
+            const auto both = compile();
+            CHECK(both.find("f_shininess:") == std::string::npos && both.find("f_specular:") == std::string::npos);
+            const auto src = ref(lit);
+            CHECK(tn_invoke(target, "copy", &src, 1, &out, &d.value) == TN_OK);
+            CHECK(tn_invoke(lit, "clone", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+            const auto duplicate = out.handle;
+            tn_handle_t lambert{};
+            CHECK(tn_construct(ctx, "MeshLambertNodeMaterial", nullptr, 0, &lambert, &d.value) == TN_OK);
+            const auto other = ref(lambert);
+            CHECK(tn_invoke(target, "copy", &other, 1, &out, &d.value) == TN_OK);
+            CHECK(tn_tsl_set(ctx, lit, "shininessNode", 0, &d.value) == TN_OK);
+            CHECK(tn_tsl_set(ctx, lit, "specularNode", 0, &d.value) == TN_OK);
+            CHECK(material->nodes.key() == initial);
+            CHECK(tn_tsl_compile(lit, nullptr, &d.value) == TN_ERROR_INVALID_STATE);
+            for (const auto kept : {target, duplicate}) {
+                CHECK(tn::abi::shaderNode(kept, "shininessNode") == tn::abi::tslNode(ctx, clock));
+                CHECK(tn::abi::shaderNode(kept, "specularNode") == tn::abi::tslNode(ctx, emission));
+            }
+            CHECK(tn_object_release(lambert, &d.value) == TN_OK);
+            CHECK(tn_object_release(duplicate, &d.value) == TN_OK);
+            CHECK(tn_tsl_set(ctx, lit, "emissiveNode", emission, &d.value) == TN_OK);
+            CHECK(compile() == wgsl);
+        }
+        const auto graph = tn::abi::shaderNode(lit, "emissiveNode");
+        CHECK(graph != nullptr);
+        const auto off = boolean(false), from = ref(lit), base = ref(plain);
+        CHECK(tn_set(lit, "lights", &off, &d.value) == TN_OK);
+        // r188 NodeMaterial.setupLighting keeps diffuse + emissive when scene lighting is off.
+        const auto unlit = compile();
+        CHECK(unlit.find("f_ambient:") == std::string::npos);
+        CHECK(unlit.find("light0Color") == std::string::npos);
+        CHECK(unlit.find("f_shininess:") == std::string::npos);
+        CHECK(unlit.find("f_specular:") == std::string::npos);
+        CHECK(unlit.find("f_emissive:") == std::string::npos);
+        CHECK(unlit.find("0.125") != std::string::npos);
+        CHECK(unlit.find("f_diffuse).xyz") != std::string::npos);
+        // A nonempty explicit list still lights this material. An empty one leaves it unlit.
+        uint64_t empty = 0;
+        CHECK(tn_tsl_call(ctx, "lights", nullptr, nullptr, 0, &empty, &d.value) == TN_OK && empty);
+        CHECK(tn_tsl_set(ctx, lit, "lightsNode", empty, &d.value) == TN_OK);
+        CHECK(compile() == unlit);
+        CHECK(tn_tsl_set(ctx, lit, "lightsNode", lights, &d.value) == TN_OK);
+        CHECK(compile() == wgsl);
+        CHECK(tn_tsl_set(ctx, lit, "lightsNode", 0, &d.value) == TN_OK);
+        CHECK(tn_tsl_release(ctx, empty, &d.value) == TN_OK);
+        CHECK(tn_tsl_release(ctx, lights, &d.value) == TN_OK);
+        CHECK(tn_object_release(lamp, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "colorNode", color, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "emissiveNode", 0, &d.value) == TN_OK);
+        const auto uniformEmission = compile();
+        CHECK(uniformEmission.find("u.f_emissive") != std::string::npos);
+        CHECK(uniformEmission.find("f_ambient:") == std::string::npos);
+        CHECK(tn_tsl_set(ctx, lit, "emissiveNode", emission, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "colorNode", 0, &d.value) == TN_OK);
+        CHECK(tn_invoke(lit, "copy", &base, 1, &out, &d.value) == TN_OK && same(out.handle, lit));
+        CHECK(tn::abi::shaderNode(lit, "emissiveNode") == graph);
+        CHECK(tn_tsl_set(ctx, lit, "colorNode", color, &d.value) == TN_OK);
+        CHECK(tn_invoke(target, "copy", &from, 1, &out, &d.value) == TN_OK && same(out.handle, target));
+        CHECK(tn_invoke(lit, "clone", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+        const auto clone = out.handle;
+        CHECK(!same(clone, lit) && clone.type == lit.type);
+        CHECK(tn_tsl_set(ctx, lit, "emissiveNode", 0, &d.value) == TN_OK);
+        CHECK(tn_tsl_release(ctx, emission, &d.value) == TN_OK);
+        for (const auto copy : {target, clone}) {
+            CHECK(tn_get(copy, "type", &out, &d.value) == TN_OK && text(out) == name);
+            CHECK(tn_get(copy, "lights", &out, &d.value) == TN_OK && !out.boolean);
+            CHECK(tn::abi::shaderNode(copy, "emissiveNode") == graph);
+            CHECK(tn::abi::shaderNode(copy, "colorNode") == tn::abi::shaderNode(lit, "colorNode"));
+            CHECK(tn_tsl_compile(copy, nullptr, &d.value) == TN_OK);
+        }
+    }
+
+    // SpotLight subclasses have their own ABI class even with the shared scene type.
+    for (const auto* name : {"IESSpotLight", "ProjectorLight"}) {
+        tn_handle_t lamp{};
+        CHECK(tn_construct(ctx, name, nullptr, 0, &lamp, &d.value) == TN_OK);
+        const auto light = handleArg(lamp), wrong = handleArg(material);
+        for (const char* op : {"lightShadowMatrix", "lights"}) {
+            uint64_t id = 0;
+            CHECK(tn_tsl_call(ctx, op, nullptr, &light, 1, &id, &d.value) == TN_OK && id != 0);
+            if (id) CHECK(tn_tsl_release(ctx, id, &d.value) == TN_OK);
+            CHECK(tn_tsl_call(ctx, op, nullptr, &wrong, 1, &id, &d.value) != TN_OK && id == 0);
+            tn_diagnostic_release(&d.value);
+        }
+    }
 
     // Snow reads instanceIndex in a fragment's opacity; the index must arrive from the vertex stage.
     for (const char* name : {"instanceIndex", "vertexIndex"}) {
@@ -2208,6 +3411,37 @@ void geometry_shapes() {
     tn_handle_t box{};
     CHECK(tn_construct(ctx, "BoxGeometry", nullptr, 0, &box, &d.value) == TN_OK);
     tn_value_t result{};
+    auto keys = [&](tn_handle_t geometry, const char* expected) {
+        CHECK(tn_get(geometry, "__attributeNames", &result, &d.value) == TN_OK);
+        CHECK(result.kind == TN_VALUE_STRING && text(result) == expected);
+    };
+    keys(box, "position\nnormal\nuv");
+    for (auto kind : {"LatheGeometry", "ExtrudeGeometry"}) {
+        tn_handle_t geometry{};
+        CHECK(tn_construct(ctx, kind, nullptr, 0, &geometry, &d.value) == TN_OK);
+        keys(geometry, "position\nuv\nnormal");
+        const auto name = stringValue("position");
+        CHECK(tn_invoke(geometry, "getAttribute", &name, 1, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const tn_value_t pair[] = {name, ref(result.handle)};
+        CHECK(tn_invoke(geometry, "setAttribute", pair, 2, &result, &d.value) == TN_OK);
+        keys(geometry, "position\nuv\nnormal");
+        CHECK(tn_invoke(geometry, "deleteAttribute", &name, 1, &result, &d.value) == TN_OK);
+        CHECK(tn_invoke(geometry, "setAttribute", pair, 2, &result, &d.value) == TN_OK);
+        keys(geometry, "uv\nnormal\nposition");
+        CHECK(tn_invoke(geometry, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        keys(result.handle, "uv\nnormal\nposition");
+    }
+    const tn_value_t group[] = {num(1), num(2), num(3)};
+    CHECK(tn_invoke(box, "clearGroups", nullptr, 0, &result, &d.value) == TN_OK);
+    CHECK(result.kind == TN_VALUE_UNDEFINED);
+    CHECK(tn_invoke(box, "addGroup", group, 3, &result, &d.value) == TN_OK);
+    CHECK(result.kind == TN_VALUE_UNDEFINED);
+    CHECK(tn_get(box, "groups", &result, &d.value) == TN_OK);
+    CHECK(result.kind == TN_VALUE_STRING && text(result) == R"([{"count":2,"materialIndex":3,"start":1}])");
+    CHECK(tn_invoke(box, "setDrawRange", group, 2, &result, &d.value) == TN_OK);
+    CHECK(result.kind == TN_VALUE_UNDEFINED);
+    CHECK(tn_get(box, "drawRange.start", &result, &d.value) == TN_OK && result.number == 1);
+    CHECK(tn_get(box, "drawRange.count", &result, &d.value) == TN_OK && result.number == 2);
     CHECK(tn_get(box, "__attributes", &result, &d.value) == TN_OK);
     CHECK(result.kind == TN_VALUE_RECORD && result.count == 3);  // position, normal, uv
     if (result.kind != TN_VALUE_RECORD) return;
@@ -2618,7 +3852,124 @@ void attribute_fields_copy() {
         CHECK(tn_get(object, name, &result, &d.value) == TN_OK);
         return result.number;
     };
+    {
+        tn_handle_t geometry{}, source{};
+        CHECK(tn_construct(ctx, "BufferGeometry", nullptr, 0, &geometry, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "BufferGeometry", nullptr, 0, &source, &d.value) == TN_OK);
+        const double groups[]{1, 3, 2, 4, std::numeric_limits<double>::infinity(), 0};
+        const auto complete = numberList(groups, 6), truncated = numberList(groups, 5);
+        CHECK(tn_set(geometry, "__tnGroups", &complete, &d.value) == TN_OK);
+        const double revision = read(geometry, "revision");
+        CHECK(tn_set(geometry, "__tnGroups", &truncated, &d.value) != TN_OK);
+        CHECK(read(geometry, "revision") == revision);
+        CHECK(numbersOf(geometry, "__tnGroups", d) == std::vector<double>(groups, groups + 6));
+        const double offsets[]{20, 0, 20};
+        const tn_value_t indirect[]{ref(attribute), numberList(offsets, 3)};
+        CHECK(tn_invoke(geometry, "setIndirect", indirect, 2, &result, &d.value) == TN_OK && same(geometry, result.handle));
+        CHECK(tn_invoke(geometry, "getIndirect", nullptr, 0, &result, &d.value) == TN_OK && same(attribute, result.handle));
+        CHECK(numbersOf(geometry, "indirectOffset", d) == (std::vector<double>{20, 0, 20}));
+        const auto from = ref(source);
+        CHECK(tn_invoke(geometry, "copy", &from, 1, &result, &d.value) == TN_OK);
+        CHECK(tn_get(geometry, "indirect", &result, &d.value) == TN_OK && same(attribute, result.handle));
+        CHECK(numbersOf(geometry, "indirectOffset", d) == (std::vector<double>{20, 0, 20}));
+        CHECK(tn_invoke(geometry, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto clone = result.handle;
+        CHECK(tn_get(clone, "indirect", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+        CHECK(read(clone, "indirectOffset") == 0 && result.kind == TN_VALUE_NUMBER);
+        const auto empty = numberList(nullptr, 0);
+        CHECK(tn_set(geometry, "indirectOffset", &empty, &d.value) == TN_OK);
+        CHECK(tn_get(geometry, "indirectOffset", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NUMBERS && !result.count);
+        CHECK(tn_invoke(geometry, "setIndirect", indirect, 1, &result, &d.value) == TN_OK);
+        CHECK(read(geometry, "indirectOffset") == 0 && result.kind == TN_VALUE_NUMBER);
+        const auto scalar = num(20);
+        CHECK(tn_set(geometry, "indirectOffset", &scalar, &d.value) == TN_OK);
+        CHECK(read(geometry, "indirectOffset") == 20);
+    }
+    {
+        tn_value_t missing{};
+        missing.kind = TN_VALUE_UNDEFINED;
+        const tn_value_t custom[] = {args[0], num(2), missing, num(3)};
+        tn_handle_t instanced{}, other{}, plain{};
+        CHECK(tn_construct(ctx, "InstancedBufferAttribute", args, 2, &instanced, &d.value) == TN_OK);
+        CHECK(read(instanced, "meshPerAttribute") == 1);
+        CHECK(tn_construct(ctx, "BufferAttribute", custom, 3, &plain, &d.value) == TN_OK);
+        CHECK(tn_get(plain, "normalized", &result, &d.value) == TN_OK && result.kind == TN_VALUE_BOOL && !result.boolean);
+        CHECK(tn_construct(ctx, "InstancedBufferAttribute", custom, 4, &other, &d.value) == TN_OK);
+        CHECK(tn_get(other, "normalized", &result, &d.value) == TN_OK && result.kind == TN_VALUE_BOOL && !result.boolean);
+        CHECK(read(other, "meshPerAttribute") == 3);
+        const auto copy = [&](tn_handle_t to, tn_handle_t from) {
+            const auto source = ref(from);
+            CHECK(tn_invoke(to, "copy", &source, 1, &result, &d.value) == TN_OK && same(result.handle, to));
+        };
+        const auto clone = [&](tn_handle_t source) {
+            CHECK(tn_invoke(source, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+            return result.handle;
+        };
+        const auto absent = [&](tn_handle_t h) {
+            CHECK(tn_get(h, "meshPerAttribute", &result, &d.value) == TN_OK && result.kind == TN_VALUE_UNDEFINED);
+        };
+        copy(instanced, other);
+        CHECK(read(instanced, "meshPerAttribute") == 3 && read(clone(instanced), "meshPerAttribute") == 3);
+        copy(instanced, plain);
+        absent(instanced);
+        absent(clone(instanced));
+        copy(other, instanced);
+        absent(other);
+        const auto zero = num(0);
+        CHECK(tn_set(other, "meshPerAttribute", &zero, &d.value) == TN_OK);
+        CHECK(tn_get(other, "meshPerAttribute", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NUMBER && result.number == 0);
+        CHECK(tn_set(other, "meshPerAttribute", &missing, &d.value) == TN_OK);
+        absent(other);
+    }
     const tn_value_t five = num(5), two = num(2), yes = boolean(true), nine = num(9);
+    for (const auto* name : {"BufferAttribute", "InstancedBufferAttribute"}) {
+        tn_handle_t omitted{}, valid{}, rejected{};
+        const tn_value_t nullWidth[] = {args[0], {}};
+        CHECK(tn_construct(ctx, name, nullWidth, 2, &rejected, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(tn_construct(ctx, name, args, 1, &omitted, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, name, args, 2, &valid, &d.value) == TN_OK);
+        const auto checkOmitted = [&](tn_handle_t h) {
+            CHECK(tn_get(h, "itemSize", &result, &d.value) == TN_OK && result.kind == TN_VALUE_UNDEFINED);
+            CHECK(tn_get(h, "count", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NUMBER && std::isnan(result.number));
+            const auto shape = numbersOf(h, "__shape", d);
+            CHECK(shape.size() == 4 && std::isnan(shape[0]) && std::isnan(shape[1]));
+            const auto* attr = engineObject<tn::engine::BufferAttribute>(h);
+            CHECK(attr && attr->count() == 0 && attr->itemSize > 0);
+        };
+        checkOmitted(omitted);
+        const auto original = numbersOf(omitted, "array", d);
+        const tn_value_t write[] = {num(0), num(1), num(17), num(18), num(19)};
+        for (const auto* getter : {"getX", "getY", "getZ", "getW", "getComponent"}) {
+            const auto argc = std::strcmp(getter, "getComponent") == 0 ? 2u : 1u;
+            CHECK(tn_invoke(omitted, getter, write, argc, &result, &d.value) == TN_OK && result.kind == TN_VALUE_UNDEFINED);
+        }
+        for (const auto& [method, argc] : std::initializer_list<std::pair<const char*, uint32_t>>{
+                 {"setX", 2}, {"setComponent", 3}, {"setXY", 3}, {"setXYZ", 4}, {"setXYZW", 5}}) {
+            CHECK(tn_invoke(omitted, method, write, argc, &result, &d.value) == TN_OK && same(result.handle, omitted));
+        }
+        const tn_value_t into[] = {num(0), ref(valid), num(1)}, fromMissing[] = {num(0), ref(omitted), num(1)};
+        CHECK(tn_invoke(omitted, "copyAt", into, 3, &result, &d.value) == TN_OK);
+        CHECK(numbersOf(omitted, "array", d) == original);
+        CHECK(tn_invoke(valid, "copyAt", fromMissing, 3, &result, &d.value) == TN_OK);
+        const auto copied = numbersOf(valid, "array", d);
+        CHECK(copied.size() == 12 && std::isnan(copied[0]) && std::isnan(copied[2]) && copied[3] == 3);
+        const auto sourceRef = ref(omitted);
+        CHECK(tn_invoke(valid, "copy", &sourceRef, 1, &result, &d.value) == TN_OK);
+        checkOmitted(valid);
+        CHECK(tn_invoke(omitted, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto clone = result.handle;
+        CHECK(clone.type == omitted.type && !same(clone, omitted));
+        checkOmitted(clone);
+        CHECK(tn_set(omitted, "itemSize", &two, &d.value) == TN_OK);
+        CHECK(read(omitted, "itemSize") == 2 && std::isnan(read(omitted, "count")));
+        CHECK(tn_invoke(omitted, "setXYZ", write, 4, &result, &d.value) == TN_OK);
+        CHECK(tn_invoke(omitted, "getX", write, 1, &result, &d.value) == TN_OK && result.number == 1);
+        CHECK(numbersOf(valid, "array", d) == original && numbersOf(clone, "array", d) == original);
+        CHECK(tn_set(omitted, "count", &nine, &d.value) != TN_OK && std::isnan(read(omitted, "count")));
+        CHECK(tn_set(omitted, "count", &five, &d.value) == TN_OK && read(omitted, "count") == 5);
+        CHECK(tn_invoke(valid, "copy", &sourceRef, 1, &result, &d.value) == TN_OK);
+        CHECK(read(valid, "itemSize") == 2 && read(valid, "count") == 5);
+    }
     CHECK(tn_set(attribute, "version", &five, &d.value) == TN_OK && read(attribute, "version") == 5);
     CHECK(tn_set(attribute, "needsUpdate", &yes, &d.value) == TN_OK && read(attribute, "version") == 6);
     CHECK(tn_set(attribute, "normalized", &yes, &d.value) == TN_OK);
@@ -2663,8 +4014,19 @@ void attribute_fields_copy() {
     const tn_value_t badArgs[2] = {numberList(vertices, 12), numberList(outOfRange, 3)};
     tn_handle_t refused{};
     CHECK(tn_construct(ctx, "PolyhedronGeometry", badArgs, 2, &refused, &d.value) != TN_OK);  // an index naming no vertex
+    tn_value_t emptyProfile{};
+    emptyProfile.kind = TN_VALUE_ARRAY;
+    tn_handle_t lathe{};
+    CHECK(tn_construct(ctx, "LatheGeometry", &emptyProfile, 1, &lathe, &d.value) == TN_OK);
+    CHECK(tn_invoke(lathe, "getAttribute", &positionName, 1, &result, &d.value) == TN_OK);
+    CHECK(read(result.handle, "count") == 0);
+    CHECK(tn_invoke(lathe, "getIndex", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+    CHECK(read(result.handle, "count") == 0);
     const tn_value_t wireSource = ref(tetrahedron);
     CHECK(tn_construct(ctx, "WireframeGeometry", &wireSource, 1, &wireframe, &d.value) == TN_OK);
+    CHECK(tn_get(wireframe, "parameters", &result, &d.value) == TN_OK);
+    CHECK(result.kind == TN_VALUE_RECORD && result.count == 1 && text(result.values[0]) == "geometry" &&
+          result.values[1].kind == TN_VALUE_HANDLE && same(result.values[1].handle, tetrahedron));
     CHECK(tn_invoke(wireframe, "getAttribute", &positionName, 1, &result, &d.value) == TN_OK);
     CHECK(read(result.handle, "count") == 12);  // a tetrahedron's six edges, two vertices each
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
@@ -2673,6 +4035,104 @@ void attribute_fields_copy() {
 // fromArray(array, offset) reads the lanes that start at offset, as three's does: a mat4 built from four vec4 columns
 // fills column k from offset 4k of the camera matrix, and every column read the first four lanes before this check.
 // A window that leaves the array is refused, where a read past the end used to take whatever followed it.
+void spherical_harmonics() {
+    const auto own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    tn_handle_t sh{}, normal{}, target{};
+    tn_value_t out{};
+    CHECK(tn_construct(ctx, "SphericalHarmonics3", nullptr, 0, &sh, &d.value) == TN_OK);
+    CHECK(tn_get(sh, "isSphericalHarmonics3", &out, &d.value) == TN_OK && out.kind == TN_VALUE_BOOL && out.boolean);
+    CHECK(tn_get(sh, "coefficients", &out, &d.value) == TN_OK && out.kind == TN_VALUE_ARRAY && out.count == 9);
+    if (out.kind != TN_VALUE_ARRAY || out.count != 9 || !out.values) {
+        CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+        return;
+    }
+    tn_value_t vectors[9]{};
+    for (int i = 0; i < 9; ++i) {
+        vectors[i] = out.values[i];
+        CHECK(vectors[i].kind == TN_VALUE_HANDLE && vectors[i].handle.type == tn_type_id("Vector3"));
+        if (i) CHECK(!same(vectors[0].handle, vectors[i].handle));
+    }
+    const auto first = vectors[0].handle;
+    CHECK(tn_get(first, "x", &out, &d.value) == TN_OK && out.number == 0);
+    double values[28];
+    for (int i = 0; i < 28; ++i) values[i] = i;
+    const tn_value_t input[]{numberList(values, 28), num(1)};
+    CHECK(tn_invoke(sh, "fromArray", input, 2, &out, &d.value) == TN_OK && same(out.handle, sh));
+    CHECK(tn_get(first, "x", &out, &d.value) == TN_OK && out.number == 1);
+    CHECK(tn_invoke(sh, "toArray", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_NUMBERS && out.count == 27);
+    if (out.numbers && out.count == 27)
+        for (int i = 0; i < 27; ++i) CHECK(out.numbers[i] == i + 1);
+    const tn_value_t axis[]{num(0), num(0), num(1)};
+    CHECK(tn_construct(ctx, "Vector3", axis, 3, &normal, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Vector3", nullptr, 0, &target, &d.value) == TN_OK);
+    const tn_value_t sample[]{ref(normal), ref(target)};
+    CHECK(tn_invoke(sh, "__getBasisAt", sample, 1, &out, &d.value) == TN_OK && out.kind == TN_VALUE_NUMBERS && out.count == 9);
+    if (out.numbers && out.count == 9)
+        CHECK(out.numbers[0] == 0.282095 && out.numbers[2] == 0.488603 && out.numbers[6] == 0.630784);
+    CHECK(tn_invoke(sh, "getAt", sample, 2, &out, &d.value) == TN_OK && same(out.handle, target));
+    CHECK(tn_get(target, "x", &out, &d.value) == TN_OK &&
+          std::abs(out.number - (0.282095 + 7 * 0.488603 + 19 * 0.630784)) < 1e-10);
+    CHECK(tn_invoke(sh, "getIrradianceAt", sample, 2, &out, &d.value) == TN_OK && same(out.handle, target));
+    CHECK(tn_get(target, "z", &out, &d.value) == TN_OK &&
+          std::abs(out.number - (3 * 0.886227 + 9 * 1.023328 + 21 * (0.743125 - 0.247708))) < 1e-10);
+    CHECK(tn_invoke(sh, "clone", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+    const auto clone = out.handle;
+    const tn_value_t other[]{ref(clone), num(0.5)};
+    CHECK(!same(sh, clone) && clone.type == sh.type);
+    CHECK(tn_invoke(sh, "equals", other, 1, &out, &d.value) == TN_OK && out.boolean);
+    CHECK(tn_invoke(sh, "zero", nullptr, 0, &out, &d.value) == TN_OK && same(out.handle, sh));
+    CHECK(tn_invoke(sh, "equals", other, 1, &out, &d.value) == TN_OK && !out.boolean);
+    CHECK(tn_invoke(sh, "add", other, 1, &out, &d.value) == TN_OK && same(out.handle, sh));
+    CHECK(tn_invoke(sh, "addScaledSH", other, 2, &out, &d.value) == TN_OK && same(out.handle, sh));
+    CHECK(tn_invoke(sh, "scale", other + 1, 1, &out, &d.value) == TN_OK && same(out.handle, sh));
+    CHECK(tn_invoke(sh, "lerp", other, 2, &out, &d.value) == TN_OK && same(out.handle, sh));
+    CHECK(tn_get(first, "x", &out, &d.value) == TN_OK && out.number == 0.875);
+    CHECK(tn_invoke(sh, "copy", other, 1, &out, &d.value) == TN_OK && same(out.handle, sh));
+    const auto seven = num(7);
+    CHECK(tn_set(first, "x", &seven, &d.value) == TN_OK);
+    tn_value_t list{};
+    list.kind = TN_VALUE_ARRAY;
+    list.values = vectors;
+    // Empty arrays cross both adapters as numeric lists. A short set writes
+    // the available prefix before reporting a missing coefficient.
+    const auto empty = numberList(nullptr, 0);
+    CHECK(tn_invoke(clone, "set", &empty, 1, &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(d.message().find("TN_TYPE_ERROR:") != std::string::npos);
+    CHECK(tn_invoke(clone, "toArray", nullptr, 0, &out, &d.value) == TN_OK && out.count == 27 && out.numbers && out.numbers[0] == 1);
+    const auto shortInput = numberList(values, 4);
+    CHECK(tn_invoke(clone, "fromArray", &shortInput, 1, &out, &d.value) == TN_OK);
+    list.count = 8;
+    CHECK(tn_invoke(clone, "set", &list, 1, &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(d.message().find("TN_TYPE_ERROR:") != std::string::npos);
+    CHECK(tn_invoke(clone, "toArray", nullptr, 0, &out, &d.value) == TN_OK && out.count == 27 && out.numbers &&
+          out.numbers[0] == 7 && out.numbers[23] == 24 && std::isnan(out.numbers[24]));
+    CHECK(tn_get(clone, "__missingLanes", &out, &d.value) == TN_OK && out.number == (7u << 24));
+    list.count = 9;
+    CHECK(tn_invoke(clone, "set", &list, 1, &out, &d.value) == TN_OK && same(out.handle, clone));
+    CHECK(tn_invoke(sh, "equals", other, 1, &out, &d.value) == TN_OK && out.boolean);
+    CHECK(tn_get(sh, "coefficients", &out, &d.value) == TN_OK && out.count == 9 && out.values && same(first, out.values[0].handle));
+    CHECK(tn_get(clone, "__missingLanes", &out, &d.value) == TN_OK && out.number == 0);
+    CHECK(tn_invoke(sh, "fromArray", &shortInput, 1, &out, &d.value) == TN_OK);
+    const unsigned missing = (1u << 27) - 16;
+    const tn_value_t borrowed[]{list, num(missing)};
+    CHECK(tn_invoke(clone, "set", borrowed, 2, &out, &d.value) == TN_OK);
+    CHECK(tn_get(clone, "__missingLanes", &out, &d.value) == TN_OK && out.number == missing);
+    CHECK(tn_invoke(sh, "equals", other, 1, &out, &d.value) == TN_OK && out.boolean);
+    // Copy in order. The second source now names the updated first coefficient.
+    std::swap(vectors[0], vectors[1]);
+    CHECK(tn_invoke(sh, "set", &list, 1, &out, &d.value) == TN_OK);
+    CHECK(tn_get(sh, "__missingLanes", &out, &d.value) == TN_OK && out.number == (missing | 6u));
+    CHECK(tn_get(first, "x", &out, &d.value) == TN_OK && out.number == 3);
+    CHECK(tn_invoke(sh, "fromArray", input, 2, &out, &d.value) == TN_OK);
+    CHECK(tn_set(first, "x", &seven, &d.value) == TN_OK);
+    CHECK(tn_object_release(sh, &d.value) == TN_OK);
+    CHECK(tn_get(first, "x", &out, &d.value) == TN_OK && out.number == 7);
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
 void array_offset() {
     const tn_version_info_t own = tn_engine_version();
     tn_context_t* ctx = nullptr;
@@ -2732,7 +4192,7 @@ void compressed_texture_levels() {
     tn_handle_t texture{};
     CHECK(tn_construct(ctx, "CompressedTexture", args, 4, &texture, &d.value) == TN_OK);
     auto* engine = engineObject<tn::engine::Texture>(texture);
-    CHECK(engine && engine->mipmaps.size() == 2 && !engine->compressed() && !engine->flipY);
+    CHECK(engine && engine->mipmaps().size() == 2 && !engine->compressed() && !engine->flipY);
     tn_value_t format{};
     CHECK(tn_get(texture, "format", &format, &d.value) == TN_OK && format.number == 36492);  // three's block format
     uint8_t fine[64] = {1}, coarse[16] = {2};
@@ -2744,8 +4204,217 @@ void compressed_texture_levels() {
     CHECK(engine->compressed() && engine->residentLevel() == 1);
     const uint32_t version = engine->version();
     CHECK(tn_set(texture, "mipmaps.0.data", &fineValue, &d.value) == TN_OK);
-    CHECK(engine->residentLevel() == 0 && engine->version() != version && engine->mipmaps[0].data[0] == 1);
+    CHECK(engine->residentLevel() == 0 && engine->version() != version && engine->mipmaps()[0].data[0] == 1);
     CHECK(engine->imageSource->writtenLevels == 3u);
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
+void texture_metadata(tn_context_t* ctx, Diag& d) {
+    for (const char* cls : {"Texture", "DataTexture", "Data3DTexture", "DataArrayTexture",
+                            "DepthTexture", "StorageTexture", "Storage3DTexture",
+                            "CanvasTexture", "CubeTexture", "CompressedTexture"}) {
+        tn_handle_t texture{};
+        const bool canvas = std::string_view(cls) == "CanvasTexture";
+        const bool compressed = std::string_view(cls) == "CompressedTexture";
+        const tn_value_t args[] = {canvas ? tn_value_t{} : num(2), num(8), num(8), num(36492)};
+        CHECK(tn_construct(ctx, cls, canvas || compressed ? args : nullptr, canvas ? 3 : compressed ? 4 : 0,
+                           &texture, &d.value) == TN_OK);
+        const bool mipmaps = std::string_view(cls) != "Storage3DTexture";
+        const auto check = [&](tn_handle_t handle, bool edited) {
+            tn_value_t result{};
+            for (const char* key : {"isArrayTexture", "isPMREMTexture", "premultiplyAlpha"}) {
+                CHECK(tn_get(handle, key, &result, &d.value) == TN_OK);
+                CHECK(result.kind == TN_VALUE_BOOL && bool(result.boolean) == edited);
+            }
+            CHECK(tn_get(handle, "channel", &result, &d.value) == TN_OK);
+            CHECK(result.kind == TN_VALUE_NUMBER && result.number == (edited ? 2 : 0));
+            CHECK(tn_get(handle, "internalFormat", &result, &d.value) == TN_OK);
+            CHECK(edited ? result.kind == TN_VALUE_STRING && text(result) == "RGBA8" : result.kind == TN_VALUE_NULL);
+            CHECK(tn_get(handle, "matrixAutoUpdate", &result, &d.value) == TN_OK);
+            CHECK(result.kind == TN_VALUE_BOOL && bool(result.boolean) == !edited);
+            CHECK(tn_get(handle, "normalized", &result, &d.value) == TN_OK);
+            CHECK(result.kind == TN_VALUE_BOOL && bool(result.boolean) == edited);
+            CHECK(tn_get(handle, "mipmapsAutoUpdate", &result, &d.value) == TN_OK);
+            CHECK(result.kind == TN_VALUE_BOOL && bool(result.boolean) == (mipmaps != edited));
+        };
+        const auto set = [&](bool edited) {
+            const auto channel = num(edited ? 2 : 0), format = edited ? stringValue("RGBA8") : tn_value_t{};
+            const auto matrix = boolean(!edited), normalized = boolean(edited), mip = boolean(mipmaps != edited);
+            CHECK(tn_set(texture, "isArrayTexture", &normalized, &d.value) == TN_OK);
+            CHECK(tn_set(texture, "premultiplyAlpha", &normalized, &d.value) == TN_OK);
+            CHECK(tn_set(texture, "isPMREMTexture", &normalized, &d.value) == TN_OK);
+            CHECK(tn_set(texture, "channel", &channel, &d.value) == TN_OK);
+            CHECK(tn_set(texture, "internalFormat", &format, &d.value) == TN_OK);
+            CHECK(tn_set(texture, "matrixAutoUpdate", &matrix, &d.value) == TN_OK);
+            CHECK(tn_set(texture, "normalized", &normalized, &d.value) == TN_OK);
+            CHECK(tn_set(texture, "mipmapsAutoUpdate", &mip, &d.value) == TN_OK);
+        };
+        check(texture, false);
+        set(true);
+        check(texture, true);
+        tn_value_t result{}, clone{}, source{};
+        CHECK(tn_get(texture, "source", &source, &d.value) == TN_OK);
+        CHECK(tn_get(source.handle, "version", &result, &d.value) == TN_OK && result.number == (canvas || compressed ? 1 : 0));
+        CHECK(tn_invoke(texture, "clone", nullptr, 0, &clone, &d.value) == TN_OK && clone.kind == TN_VALUE_HANDLE);
+        set(false);
+        check(texture, false);
+        check(clone.handle, true);
+        CHECK(tn_get(texture, "version", &result, &d.value) == TN_OK && result.number == (canvas || compressed ? 1 : 0));
+    }
+}
+
+// r188 shares only the new image source. Held source, transform and pending-update identities matter.
+void texture_copy_sources(tn_context_t* ctx, Diag& d) {
+    const auto member = [&](tn_handle_t owner, const char* key) {
+        tn_value_t value{};
+        CHECK(tn_get(owner, key, &value, &d.value) == TN_OK && value.kind == TN_VALUE_HANDLE);
+        return value.handle;
+    };
+    const auto read = [&](tn_handle_t owner, const char* key) {
+        tn_value_t value{};
+        CHECK(tn_get(owner, key, &value, &d.value) == TN_OK && value.kind == TN_VALUE_NUMBER);
+        return value.number;
+    };
+    for (const char* cls : {"Texture", "DataTexture", "DataArrayTexture"}) {
+        const bool plain = std::string_view(cls) == "Texture", layered = std::string_view(cls) == "DataArrayTexture";
+        const auto make = [&](int width) {
+            const tn_value_t dimensions[]{stringValue("width"), num(width), stringValue("height"), num(3)};
+            tn_value_t image{};
+            image.kind = TN_VALUE_RECORD;
+            image.count = 2;
+            image.values = dimensions;
+            const uint8_t pixels[48]{9, 7};
+            const int depth = layered ? width : 1;
+            const tn_value_t args[]{bytes("Uint8Array", pixels, 12 * width * depth), num(width), num(3), num(depth)};
+            tn_handle_t handle{};
+            CHECK(tn_construct(ctx, cls, plain ? &image : args, plain ? 1 : layered ? 4 : 3, &handle, &d.value) == TN_OK);
+            return handle;
+        };
+        const auto dst = make(1), src = make(2);
+        if (!dst.type || !src.type) continue;
+        const auto id = engineObject<tn::engine::Texture>(dst)->ident.value();
+        const auto premultiply = boolean(true);
+        CHECK(tn_set(src, "premultiplyAlpha", &premultiply, &d.value) == TN_OK);
+        const auto prior = member(dst, "source"), next = member(src, "source");
+        const auto offset = member(dst, "offset"), matrix = member(dst, "matrix");
+        const auto x = num(0.25), pmrem = num(4), version = num(7);
+        CHECK(tn_set(member(src, "offset"), "x", &x, &d.value) == TN_OK);
+        tn_value_t result{};
+        CHECK(tn_invoke(src, "updateMatrix", nullptr, 0, &result, &d.value) == TN_OK);
+        CHECK(tn_set(dst, "pmremVersion", &pmrem, &d.value) == TN_OK);
+        CHECK(tn_set(dst, "version", &version, &d.value) == TN_OK);
+        if (layered) {
+            const auto first = num(0), second = num(1), wrap = num(1002);
+            CHECK(tn_invoke(dst, "addLayerUpdate", &first, 1, &result, &d.value) == TN_OK);
+            CHECK(tn_invoke(src, "addLayerUpdate", &second, 1, &result, &d.value) == TN_OK);
+            CHECK(tn_set(src, "wrapR", &wrap, &d.value) == TN_OK);
+        }
+        const tn_value_t range[]{num(1), num(2)};
+        CHECK(tn_invoke(dst, "addUpdateRange", range, 2, &result, &d.value) == TN_OK);
+        CHECK(tn_invoke(dst, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto held = result.handle;
+        const double priorVersion = read(prior, "version"), nextVersion = read(next, "version");
+        const double inputVersion = read(src, "version");
+        Calls disposed;
+        CHECK(tn_set_callback(dst, "dispose", recordCall, &disposed, releaseCall, &d.value) == TN_OK);
+        for (int step = 1; step <= 2; ++step) {
+            const auto from = ref(step == 1 ? src : dst); // self-copy still publishes one update
+            CHECK(tn_invoke(dst, "copy", &from, 1, &result, &d.value) == TN_OK && same(result.handle, dst));
+            CHECK(tn_get(dst, "premultiplyAlpha", &result, &d.value) == TN_OK && result.kind == TN_VALUE_BOOL && result.boolean);
+            CHECK(tn_get(held, "premultiplyAlpha", &result, &d.value) == TN_OK && result.kind == TN_VALUE_BOOL && !result.boolean);
+            CHECK(!same(prior, next) && same(member(dst, "source"), next) && same(member(held, "source"), prior));
+            CHECK(read(prior, "version") == priorVersion && read(next, "version") == nextVersion + step);
+            CHECK(read(src, "version") == inputVersion && read(dst, "version") == 7 + step && read(dst, "pmremVersion") == 4);
+            CHECK(read(held, "image.width") == 1 && read(dst, "image.width") == 2 && read(dst, "image.height") == 3);
+            CHECK(same(member(dst, "offset"), offset) && same(member(dst, "matrix"), matrix));
+            CHECK(read(offset, "x") == 0.25 && read(member(held, "offset"), "x") == 0);
+            const auto elements = numbersOf(matrix, "elements", d);
+            CHECK(elements.size() == 9 && elements[6] == 0.25);
+            CHECK(engineObject<tn::engine::Texture>(dst)->ident.value() == id);
+            CHECK(tn_get(dst, "updateRanges", &result, &d.value) == TN_OK && text(result) == R"([{"count":2,"start":1}])");
+            if (layered) {
+                CHECK(read(dst, "image.depth") == 2 && read(held, "image.depth") == 1 && read(dst, "wrapR") == 1002);
+                CHECK(numbersOf(dst, "layerUpdates", d) == std::vector<double>{0});
+                CHECK(numbersOf(src, "layerUpdates", d) == std::vector<double>{1});
+            }
+        }
+        CHECK(disposed.invoked == 0 && disposed.released == 0);
+        CHECK(tn_invoke(dst, "dispose", nullptr, 0, &result, &d.value) == TN_OK && disposed.invoked == 1);
+        CHECK(tn_set_callback(dst, "dispose", nullptr, nullptr, nullptr, &d.value) == TN_OK && disposed.released == 1);
+    }
+}
+
+void texture_unpack_alignment(tn_context_t* ctx, Diag& d) {
+    const auto read = [&](tn_handle_t handle, const char* key) {
+        tn_value_t result{};
+        CHECK(tn_get(handle, key, &result, &d.value) == TN_OK && result.kind == TN_VALUE_NUMBER);
+        return result.number;
+    };
+    for (const char* cls : {"Texture", "DataTexture", "Data3DTexture", "DataArrayTexture",
+                            "DepthTexture", "StorageTexture", "Storage3DTexture", "CanvasTexture"}) {
+        tn_handle_t texture{};
+        const tn_value_t pixels[] = {{}, num(1), num(1)};
+        const bool canvas = std::string_view(cls) == "CanvasTexture";
+        CHECK(tn_construct(ctx, cls, canvas ? pixels : nullptr, canvas ? 3 : 0, &texture, &d.value) == TN_OK);
+        CHECK(read(texture, "unpackAlignment") == (std::string_view(cls).starts_with("Data") ? 1 : 4));
+        const double version = read(texture, "version");
+        tn_value_t source{}, clone{};
+        CHECK(tn_get(texture, "source", &source, &d.value) == TN_OK);
+        const double before = read(source.handle, "version");
+        for (double alignment : {1., 2., 4., 8.}) {
+            const auto value = num(alignment);
+            CHECK(tn_set(texture, "unpackAlignment", &value, &d.value) == TN_OK);
+            CHECK(read(texture, "unpackAlignment") == alignment);
+            CHECK(read(texture, "version") == version && read(source.handle, "version") == before);
+        }
+        CHECK(tn_invoke(texture, "clone", nullptr, 0, &clone, &d.value) == TN_OK && clone.kind == TN_VALUE_HANDLE);
+        CHECK(!same(texture, clone.handle) && read(clone.handle, "unpackAlignment") == 8);
+        const double copyVersion = read(clone.handle, "version");
+        const auto two = num(2), one = num(1);
+        CHECK(tn_set(texture, "unpackAlignment", &two, &d.value) == TN_OK);
+        CHECK(read(clone.handle, "unpackAlignment") == 8);
+        CHECK(tn_set(clone.handle, "unpackAlignment", &one, &d.value) == TN_OK);
+        CHECK(read(texture, "unpackAlignment") == 2 && read(clone.handle, "unpackAlignment") == 1);
+        CHECK(read(texture, "version") == version && read(clone.handle, "version") == copyVersion);
+    }
+}
+
+void texture_update_ranges() {
+    const tn_version_info_t own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    for (const char* cls : {"Texture", "DataTexture"}) {
+        tn_handle_t texture{};
+        CHECK(tn_construct(ctx, cls, nullptr, 0, &texture, &d.value) == TN_OK);
+        tn_value_t result{}, clone{}, source{}, shared{};
+        CHECK(tn_get(texture, "updateRanges", &result, &d.value) == TN_OK && text(result) == "[]");
+        const tn_value_t first[] = {num(5), num(2)}, second[] = {num(3), num(7)};
+        CHECK(tn_invoke(texture, "addUpdateRange", first, 2, &result, &d.value) == TN_OK);
+        CHECK(result.kind == TN_VALUE_UNDEFINED);
+        CHECK(tn_invoke(texture, "addUpdateRange", second, 2, &result, &d.value) == TN_OK);
+        CHECK(result.kind == TN_VALUE_UNDEFINED);
+        for (double invalid : {-1.0, 1.5, std::numeric_limits<double>::infinity(),
+                               std::numeric_limits<double>::quiet_NaN(), 9007199254740992.0}) {
+            const tn_value_t badStart[] = {num(invalid), num(2)}, badCount[] = {num(1), num(invalid)};
+            CHECK(tn_invoke(texture, "addUpdateRange", badStart, 2, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+            CHECK(tn_invoke(texture, "addUpdateRange", badCount, 2, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+        }
+        CHECK(tn_get(texture, "__tnRangeGeneration", &result, &d.value) == TN_OK && result.number == 0);
+        CHECK(tn_get(texture, "version", &result, &d.value) == TN_OK && result.number == 0);
+        CHECK(tn_get(texture, "source", &source, &d.value) == TN_OK);
+        CHECK(tn_get(source.handle, "version", &result, &d.value) == TN_OK && result.number == 0);
+        CHECK(tn_invoke(texture, "clone", nullptr, 0, &clone, &d.value) == TN_OK);
+        CHECK(tn_get(clone.handle, "source", &shared, &d.value) == TN_OK && same(source.handle, shared.handle));
+        CHECK(tn_get(clone.handle, "updateRanges", &result, &d.value) == TN_OK && text(result) == "[]");
+        CHECK(tn_get(texture, "updateRanges", &result, &d.value) == TN_OK);
+        CHECK(text(result) == R"([{"count":2,"start":5},{"count":7,"start":3}])");
+        CHECK(tn_invoke(texture, "clearUpdateRanges", nullptr, 0, &result, &d.value) == TN_OK);
+        CHECK(result.kind == TN_VALUE_UNDEFINED);
+        CHECK(tn_get(texture, "updateRanges", &result, &d.value) == TN_OK && text(result) == "[]");
+        CHECK(tn_get(texture, "version", &result, &d.value) == TN_OK && result.number == 0);
+        CHECK(tn_get(source.handle, "version", &result, &d.value) == TN_OK && result.number == 1);
+    }
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
@@ -2757,11 +4426,82 @@ void data_texture_bytes() {
     tn_context_t* ctx = nullptr;
     Diag d;
     CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    {
+        tn::engine::Texture image;
+        image.width() = 1;
+        image.height() = 2;
+        const std::vector<uint8_t> original{255, 127, 1, 128, 21, 23, 99, 0};
+        image.data() = original;
+        const auto shared = image.clone();
+        image.premultiplyAlpha = true;
+        std::vector<uint8_t> staging;
+        const auto* pixels = image.uploadRows(0, 2, staging);
+        CHECK(pixels == staging.data());
+        CHECK((staging == std::vector<uint8_t>{0, 0, 0, 0, 128, 64, 1, 128}));
+        image.uploadRows(1, 1, staging);
+        CHECK((staging == std::vector<uint8_t>{128, 64, 1, 128}));
+        image.flipY = false;
+        image.uploadRows(0, 1, staging);
+        CHECK((staging == std::vector<uint8_t>{128, 64, 1, 128}));
+        CHECK(shared->data() == original && !shared->premultiplyAlpha);
+        tn::engine::DataTexture raw;
+        raw.imageSource = image.imageSource;
+        raw.premultiplyAlpha = true;
+        CHECK(raw.uploadRows(0, 2, staging) == raw.data().data() && raw.data() == original);
+    }
+    texture_metadata(ctx, d);
+    texture_copy_sources(ctx, d);
+    // A copy of a sized, empty image can receive its pixels later through either alias.
+    for (const char* cls : {"DataTexture", "DataArrayTexture"}) {
+        const bool layered = std::string_view(cls) == "DataArrayTexture";
+        const unsigned depth = layered ? 3 : 1;
+        tn_value_t args[]{tn_value_t{}, num(2), num(2), num(depth)};
+        args[0].kind = layered ? TN_VALUE_UNDEFINED : TN_VALUE_NULL;
+        tn_handle_t src{}, dst{};
+        CHECK(tn_construct(ctx, cls, args, layered ? 4 : 3, &src, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, cls, nullptr, 0, &dst, &d.value) == TN_OK);
+        if (!src.type || !dst.type) continue;
+        const auto from = ref(src);
+        tn_value_t result{};
+        CHECK(tn_invoke(dst, "copy", &from, 1, &result, &d.value) == TN_OK && same(result.handle, dst));
+        const auto* shared = engineObject<tn::engine::Texture>(src);
+        CHECK(shared->width() == 2 && shared->height() == 2 && shared->depth() == depth);
+        CHECK(shared->data().empty() && shared->dataReady());
+        uint8_t data[48]{7};
+        const auto pixels = bytes("Uint8Array", data, 16 * depth);
+        CHECK(tn_set(dst, "image.data", &pixels, &d.value) == TN_OK);
+        CHECK(shared->data().size() == 16 * depth && shared->data().front() == 7);
+        CHECK(shared->depth() == depth && shared->imageSource->version == 1);
+        for (double bad : {-1.0, 1.5, 4294967296.0}) {
+            args[layered ? 3 : 1] = num(bad);
+            tn_handle_t refused{};
+            CHECK(tn_construct(ctx, cls, args, layered ? 4 : 3, &refused, &d.value) != TN_OK);
+        }
+        args[1] = args[2] = args[3] = num(4294967295.0);
+        tn_handle_t refused{};
+        CHECK(tn_construct(ctx, cls, args, layered ? 4 : 3, &refused, &d.value) != TN_OK);
+    }
+    for (int depth : {1, 3}) {
+        const tn_value_t dimensions[]{stringValue("width"), num(2), stringValue("height"), num(1),
+                                      stringValue("depth"), num(depth)};
+        tn_value_t image{};
+        image.kind = TN_VALUE_RECORD;
+        image.count = 3;
+        image.values = dimensions;
+        tn_handle_t texture{};
+        CHECK(tn_construct(ctx, "Texture", &image, 1, &texture, &d.value) == TN_OK);
+        tn_value_t field{};
+        CHECK(tn_get(texture, "isArrayTexture", &field, &d.value) == TN_OK);
+        CHECK(field.kind == TN_VALUE_BOOL && bool(field.boolean) == (depth > 1));
+        const auto* data = engineObject<tn::engine::Texture>(texture);
+        CHECK(data && data->width() == 2 && data->height() == 1 && data->depth() == unsigned(depth) && !data->array);
+    }
+    texture_unpack_alignment(ctx, d);
     const auto texels = [&](const tn_value_t& data, double type) {
         const tn_value_t args[5] = {data, num(1), num(1), num(1023), num(type)};
         tn_handle_t texture{};
         if (tn_construct(ctx, "DataTexture", args, 5, &texture, &d.value) != TN_OK) return std::vector<uint8_t>{};
-        return engineObject<tn::engine::DataTexture>(texture)->data;
+        return engineObject<tn::engine::DataTexture>(texture)->data();
     };
     const auto same = [](const std::vector<uint8_t>& data, const void* expected, size_t size) {
         return data.size() == size && std::memcmp(data.data(), expected, size) == 0;
@@ -2786,12 +4526,12 @@ void data_texture_bytes() {
         if (redTexture.index != 0 || redTexture.generation != 0) {
             const auto* widened = engineObject<tn::engine::DataTexture>(redTexture);
             const uint16_t expected[8] = {0x3800, 0, 0, 0x3c00, 0x3c00, 0, 0, 0x3c00};
-            CHECK(widened->format == 1023 && same(widened->data, expected, sizeof(expected)));
+            CHECK(widened->format == 1023 && same(widened->data(), expected, sizeof(expected)));
             const uint16_t next[2] = {0x3c00, 0x3800};
             const tn_value_t redImage = bytes("Uint16Array", next, 2);
             CHECK(tn_set(redTexture, "image.data", &redImage, &d.value) == TN_OK);
             const uint16_t updated[8] = {0x3c00, 0, 0, 0x3c00, 0x3800, 0, 0, 0x3c00};
-            CHECK(same(widened->data, updated, sizeof(updated)));
+            CHECK(same(widened->data(), updated, sizeof(updated)));
         }
         // One and two channels keep their bits as well: no 64-bit number for each of the millions of values of a field.
         const tn_value_t pairArgs[5] = {bytes("Float32Array", floats, 4), num(2), num(1), num(1030), num(1015)};
@@ -2799,17 +4539,17 @@ void data_texture_bytes() {
         CHECK(tn_construct(ctx, "DataTexture", pairArgs, 5, &pair, &d.value) == TN_OK);
         const auto* two = engineObject<tn::engine::DataTexture>(pair);
         const uint32_t filled[8] = {floats[0], floats[1], 0, 0x3f800000u, floats[2], floats[3], 0, 0x3f800000u};
-        CHECK(two->format == 1023 && same(two->data, filled, sizeof(filled)));
+        CHECK(two->format == 1023 && same(two->data(), filled, sizeof(filled)));
         const uint32_t turned[4] = {floats[2], floats[0], floats[3], floats[1]};
         const tn_value_t pairImage = bytes("Float32Array", turned, 4);
         CHECK(tn_set(pair, "image.data", &pairImage, &d.value) == TN_OK);
         const uint32_t refilled[8] = {turned[0], turned[1], 0, 0x3f800000u, turned[2], turned[3], 0, 0x3f800000u};
-        CHECK(same(two->data, refilled, sizeof(refilled)));
+        CHECK(same(two->data(), refilled, sizeof(refilled)));
         const uint8_t foam[4] = {9, 200, 255, 0};
         const tn_value_t foamArgs[5] = {bytes("Uint8Array", foam, 4), num(2), num(1), num(1030), num(1009)};
         CHECK(tn_construct(ctx, "DataTexture", foamArgs, 5, &pair, &d.value) == TN_OK);
         const uint8_t wideFoam[8] = {9, 200, 0, 255, 255, 0, 0, 255};
-        CHECK(same(engineObject<tn::engine::DataTexture>(pair)->data, wideFoam, sizeof(wideFoam)));
+        CHECK(same(engineObject<tn::engine::DataTexture>(pair)->data(), wideFoam, sizeof(wideFoam)));
     }
 
     // `image.data = array` keeps the bytes the same way, and the new texels wait for needsUpdate.
@@ -2821,7 +4561,7 @@ void data_texture_bytes() {
     const uint32_t version = data->version();
     const tn_value_t image = bytes("Float32Array", floats, 4);
     CHECK(tn_set(texture, "image.data", &image, &d.value) == TN_OK);
-    CHECK(same(data->data, floats, sizeof(floats)));
+    CHECK(same(data->data(), floats, sizeof(floats)));
     CHECK(data->version() == version);
     const tn_value_t short_ = bytes("Float32Array", floats, 3);
     CHECK(tn_set(texture, "image.data", &short_, &d.value) != TN_OK);
@@ -2835,7 +4575,98 @@ void data_texture_bytes() {
     const auto halfData = bytes("Uint16Array", halves, 4);
     CHECK(tn_set(cube, "image.data", &halfData, &d.value) == TN_OK);
     const auto* cubeData = engineObject<tn::engine::DataTexture>(cube);
-    CHECK(cubeData && cubeData->type == 1016 && same(cubeData->data, halves, sizeof(halves)));
+    CHECK(cubeData && cubeData->type == 1016 && same(cubeData->data(), halves, sizeof(halves)));
+
+    // Disposal releases every MRT pass but reports only the public target event.
+    {
+        const auto mrt = tn::engine::RenderTarget::make(2, 3, 1009, 2);
+        int targetEvents = 0, extraEvents = 0, textureEvents = 0;
+        const auto count = [](const tn::engine::Event&, void* data) { ++*static_cast<int*>(data); };
+        mrt->addEventListener("dispose", count, &targetEvents);
+        CHECK(mrt->more.size() == 1);
+        if (mrt->more.size() == 1) {
+            const auto second = mrt->more.front();
+            second->addEventListener("dispose", count, &extraEvents);
+            for (const auto& image : tn::engine::RenderTarget::texturesOf(*mrt))
+                image->addEventListener("dispose", count, &textureEvents);
+            for (int n = 1; n <= 2; ++n) {
+                mrt->gpu = std::make_shared<int>(1);
+                second->gpu = std::make_shared<int>(2);
+                mrt->dispose();
+                CHECK(!mrt->gpu && !second->gpu);
+                CHECK(targetEvents == n && extraEvents == 0 && textureEvents == 0);
+            }
+            second->texture->dispose();
+            CHECK(textureEvents == 1);
+        }
+    }
+
+    // A 2D pass writes the volume by slice. A resize retires its GPU image, preserving public versions.
+    {
+        tn_handle_t destination{}, pass{};
+        const tn_value_t volumeArgs[] = {{}, num(2), num(3), num(4)};
+        CHECK(tn_construct(ctx, "Data3DTexture", volumeArgs, 4, &destination, &d.value) == TN_OK);
+        const tn_value_t key{TN_VALUE_STRING, 0, 0, {}, 0, "__tnLayerTexture", 16, {}};
+        const tn_value_t countKey{TN_VALUE_STRING, 0, 0, {}, 0, "count", 5, {}};
+        const tn_value_t passArgs[] = {num(2), num(3), key, ref(destination), countKey, num(2)};
+        CHECK(tn_construct(ctx, "RenderTarget", passArgs, 6, &pass, &d.value) == TN_OK);
+        auto* layer = pass.type ? engineObject<tn::engine::RenderTarget>(pass) : nullptr;
+        const auto* output = destination.type ? engineObject<tn::engine::DataTexture>(destination) : nullptr;
+        CHECK(layer && output && layer->layerTexture.get() == output);
+        if (layer && output) {
+            tn_handle_t other{}, clone{};
+            CHECK(tn_construct(ctx, "Data3DTexture", volumeArgs, 4, &other, &d.value) == TN_OK);
+            const tn_value_t otherArgs[] = {num(2), num(3), key, ref(other)};
+            CHECK(tn_construct(ctx, "RenderTarget", otherArgs, 4, &clone, &d.value) == TN_OK);
+            tn_value_t observed{};
+            CHECK(tn_get(pass, "__tnLayerTextures", &observed, &d.value) == TN_OK &&
+                  observed.kind == TN_VALUE_ARRAY && observed.count == 2 && ::same(observed.values[0].handle, destination));
+            CHECK(::same(tn::abi::soleHolder(destination, {}), pass));
+            if (observed.kind == TN_VALUE_ARRAY && observed.count == 2) {
+                const auto extra = observed.values[1].handle;
+                CHECK(extra.type == destination.type && !::same(extra, destination));
+                CHECK(::same(tn::abi::soleHolder(extra, {}), pass));
+                CHECK(!tn::abi::holdsAlone(clone, extra));
+            }
+            const auto disabled = boolean(false), four = num(4), src = ref(pass);
+            CHECK(tn_get(pass, "__tnLayer_depthBuffer", &observed, &d.value) == TN_OK && observed.boolean);
+            CHECK(tn_set(pass, "__tnLayer_depthBuffer", &disabled, &d.value) == TN_OK);
+            CHECK(tn_set(pass, "__tnLayer_samples", &four, &d.value) == TN_OK);
+            CHECK(tn_invoke(clone, "__tnCopyLayer", &src, 1, &observed, &d.value) == TN_OK);
+            CHECK(tn_get(clone, "__tnLayer_depthBuffer", &observed, &d.value) == TN_OK && !observed.boolean);
+            CHECK(tn_get(clone, "__tnLayer_samples", &observed, &d.value) == TN_OK && observed.number == 4);
+            CHECK(tn_get(clone, "__tnLayerTextures", &observed, &d.value) == TN_OK &&
+                  observed.kind == TN_VALUE_ARRAY && observed.count == 2 && ::same(observed.values[0].handle, other));
+            CHECK(::same(tn::abi::soleHolder(other, {}), clone));
+            if (observed.kind == TN_VALUE_ARRAY && observed.count == 2) {
+                const auto extra = observed.values[1].handle;
+                CHECK(extra.type == other.type && !::same(extra, other));
+                CHECK(::same(tn::abi::soleHolder(extra, {}), clone));
+                CHECK(!tn::abi::holdsAlone(pass, extra));
+            }
+            const auto* copied = engineObject<tn::engine::DataTexture>(other);
+            CHECK(copied && copied->imageSource != output->imageSource && copied->ident.value() != output->ident.value());
+            CHECK(copied && copied->imageSource->version == 0 && copied->uploadVersion() == 1);
+            CHECK(output->imageSource->version == 1 && output->uploadVersion() == 0);
+            CHECK(tn_invoke(pass, "__tnCopyLayer", &src, 1, &observed, &d.value) == TN_ERROR_UNSUPPORTED);
+            const auto initial = output->ident.value();
+            const auto version = output->uploadVersion(), shared = output->imageSource->version;
+            layer->gpu = std::make_shared<int>(42);
+            tn_value_t result{};
+            const tn_value_t invalid[] = {num(5), num(3), num(-1)};
+            CHECK(tn_invoke(pass, "setSize", invalid, 3, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+            CHECK(layer->gpu && output->width() == 2 && output->ident.value() == initial);
+            const tn_value_t resize[] = {num(5), num(3), num(2)};
+            CHECK(tn_invoke(pass, "setSize", resize, 3, &result, &d.value) == TN_OK && result.boolean);
+            const auto next = output->ident.value();
+            CHECK(!layer->gpu && next != initial && layer->width == 5 && output->width() == 5 && output->depth() == 2);
+            CHECK(layer->more.size() == 1 && layer->more[0]->layerTexture &&
+                  layer->more[0]->layerTexture->volume && layer->more[0]->layerTexture->width() == 5 &&
+                  layer->more[0]->layerTexture->depth() == 2);
+            CHECK(tn_invoke(pass, "setSize", resize, 3, &result, &d.value) == TN_OK && !result.boolean);
+            CHECK(output->ident.value() == next && output->uploadVersion() == version && output->imageSource->version == shared);
+        }
+    }
 
     // DataArrayTexture(data, width, height, depth): the typed array's bytes, `depth` layers, an array flag.
     const uint8_t layerBytes[2 * 2 * 3 * 4] = {1, 2, 3, 4};
@@ -2843,8 +4674,70 @@ void data_texture_bytes() {
     tn_handle_t layers{};
     CHECK(tn_construct(ctx, "DataArrayTexture", layerArgs, 4, &layers, &d.value) == TN_OK);
     const auto* layerData = engineObject<tn::engine::DataTexture>(layers);
-    CHECK(layerData && layerData->array && !layerData->volume && layerData->depth == 3 && layerData->hasImage());
-    CHECK(layerData && same(layerData->data, layerBytes, sizeof(layerBytes)));
+    CHECK(layerData && layerData->array && !layerData->volume && layerData->depth() == 3 && layerData->hasImage());
+    CHECK(layerData && same(layerData->data(), layerBytes, sizeof(layerBytes)));
+    {
+        tn_value_t field{};
+        CHECK(tn_get(layers, "isArrayTexture", &field, &d.value) == TN_OK && field.kind == TN_VALUE_BOOL && !field.boolean);
+        CHECK(tn_get(layers, "isDataArrayTexture", &field, &d.value) == TN_OK && field.kind == TN_VALUE_BOOL && field.boolean);
+        CHECK(tn_get(layers, "layerUpdates", &field, &d.value) == TN_OK && field.kind == TN_VALUE_NUMBERS && !field.count);
+        CHECK(tn_get(layers, "version", &field, &d.value) == TN_OK);
+        const double initial = field.number;
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        for (const double index : {2., 2., -1., 1.5, -0., 0., nan, nan}) {
+            const auto arg = num(index);
+            CHECK(tn_invoke(layers, "addLayerUpdate", &arg, 1, &field, &d.value) == TN_OK && field.kind == TN_VALUE_UNDEFINED);
+        }
+        const auto pending = numbersOf(layers, "layerUpdates", d);
+        CHECK(pending.size() == 5 && pending[0] == 2 && pending[1] == -1 && pending[2] == 1.5 &&
+              pending[3] == 0 && !std::signbit(pending[3]) && std::isnan(pending[4]));
+        CHECK(tn_get(layers, "version", &field, &d.value) == TN_OK && field.number == initial);
+        CHECK(tn_invoke(layers, "clone", nullptr, 0, &field, &d.value) == TN_OK && field.kind == TN_VALUE_HANDLE);
+        const auto cloned = field.handle;
+        CHECK(tn_get(cloned, "layerUpdates", &field, &d.value) == TN_OK && field.kind == TN_VALUE_NUMBERS && !field.count);
+        CHECK(numbersOf(layers, "layerUpdates", d).size() == 5);
+        const double replacement[]{4, 1, 4};
+        const auto values = numberList(replacement, 3);
+        CHECK(tn_set(layers, "layerUpdates", &values, &d.value) == TN_OK);
+        CHECK(numbersOf(layers, "layerUpdates", d) == (std::vector<double>{4, 1}));
+        for (int i = 0; i < 2; ++i) {
+            CHECK(tn_invoke(layers, "clearLayerUpdates", nullptr, 0, &field, &d.value) == TN_OK && field.kind == TN_VALUE_UNDEFINED);
+            CHECK(tn_get(layers, "layerUpdates", &field, &d.value) == TN_OK && field.kind == TN_VALUE_NUMBERS && !field.count);
+        }
+        CHECK(tn_get(layers, "version", &field, &d.value) == TN_OK && field.number == initial);
+    }
+    const auto mirrored = num(1002);
+    CHECK(tn_set(layers, "wrapR", &mirrored, &d.value) == TN_OK);
+    if (layerData) {
+        const auto copy = layerData->clone();
+        CHECK(copy->array && copy->wrapR == 1002 && copy->imageSource == layerData->imageSource);
+        CHECK(copy->ident.value() != layerData->ident.value());
+    }
+
+    tn::engine::Texture depth;
+    depth.depthTexture = true;
+    depth.width() = 13;
+    depth.height() = 7;
+    depth.type = 1015;
+    depth.format = 1026;
+    depth.dataReady() = false;
+    depth.offset.x = 0.25;
+    depth.matrix.elements[6] = 0.125;
+    depth.needsUpdate();
+    depth.needsUpdate();
+    const auto depthCopy = depth.clone();
+    CHECK(depthCopy->depthTexture && depthCopy->width() == 13 && depthCopy->height() == 7);
+    CHECK(depthCopy->format == 1026 && depthCopy->type == 1015);
+    CHECK(depthCopy->depthType() == 1015);
+    CHECK(depthCopy->offset.x == 0.25 && depthCopy->matrix.elements[6] == 0.125);
+    CHECK(depthCopy->imageSource != depth.imageSource && depthCopy->dataReady());
+    CHECK(depthCopy->version() == 1 && depthCopy->imageSource->version == 0);
+    CHECK(depth.version() == 2 && depth.imageSource->version == 3 && !depth.dataReady());
+    depthCopy->width() = 29;
+    CHECK(depthCopy->imageSource->width == 29 && depth.width() == 13);
+    CHECK(&depthCopy->data() == &depthCopy->imageSource->data);
+    CHECK(&depthCopy->mipmaps() == &depthCopy->imageSource->mipmaps);
+    CHECK(&depthCopy->external() == &depthCopy->imageSource->external);
     const tn_value_t shortLayers[4] = {bytes("Uint8Array", layerBytes, 2 * 2 * 2 * 4), num(2), num(2), num(3)};
     tn_handle_t refusedLayers{};
     CHECK(tn_construct(ctx, "DataArrayTexture", shortLayers, 4, &refusedLayers, &d.value) != TN_OK);
@@ -2885,8 +4778,9 @@ void material_events() {
     for (const auto& attachment : target->more) attachment->addEventListener("dispose", count, &otherEvents);
     const auto textures = tn::engine::RenderTarget::texturesOf(*target);
     CHECK(textures.size() == 2);
-    std::vector<uint32_t> versions;
+    std::vector<uint32_t> versions, uploads;
     for (const auto& texture : textures) {
+        uploads.push_back(texture->uploadVersion());
         texture->addEventListener("dispose", count, &otherEvents);
         versions.push_back(texture->version());
     }
@@ -2897,6 +4791,7 @@ void material_events() {
     CHECK(!target->gpu);
     for (const auto& attachment : target->more) CHECK(!attachment->gpu);
     for (size_t i = 0; i < textures.size(); ++i) CHECK(textures[i]->version() != versions[i]);
+    for (size_t i = 0; i < textures.size(); ++i) CHECK(textures[i]->uploadVersion() == uploads[i]);
     textures[0]->dispose();
     CHECK(targetEvents == 1 && otherEvents == 1);
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
@@ -2929,6 +4824,15 @@ void attribute_view_writes() {
     lease = tnw_attribute_view(&attribute, out);
     CHECK(out[3] != seen);
     tnw_attribute_view_release(lease);
+
+    const uint8_t pixels[] = {1, 2, 3};
+    for (const bool clamped : {false, true}) {
+        const tn_value_t args[2] = {bytes(clamped ? "Uint8ClampedArray" : "Uint8Array", pixels, 3), num(3)};
+        CHECK(tn_construct(ctx, "BufferAttribute", args, 2, &attribute, &d.value) == TN_OK);
+        lease = tnw_attribute_view(&attribute, out);
+        CHECK(lease != 0 && out[1] == 3 && out[2] == (clamped ? 8u : 3u));
+        tnw_attribute_view_release(lease);
+    }
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
@@ -3042,6 +4946,27 @@ void geometry_index_null() {
     tn_value_t out{};
     CHECK(tn_invoke(geometry, "setIndex", &list, 1, &out, &d.value) == TN_OK);
     CHECK(tn_invoke(geometry, "getIndex", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+    // Dropping the wrapper must not lose the constructor chosen by setIndex.
+    auto checkRewrapped = [&](int bits) {
+        CHECK(tn_object_release(out.handle, &d.value) == TN_OK);
+        CHECK(tn_get(geometry, "index", &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+        CHECK(tn_get(out.handle, "__indexClassBits", &out, &d.value) == TN_OK &&
+              out.kind == TN_VALUE_NUMBER && out.number == bits);
+    };
+    checkRewrapped(16);
+    const double wide[] = {0, 1, 65535};
+    list.numbers = wide;
+    CHECK(tn_invoke(geometry, "setIndex", &list, 1, &out, &d.value) == TN_OK);
+    CHECK(tn_invoke(geometry, "getIndex", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+    checkRewrapped(32);
+    const uint16_t raw[] = {0, 1, 2};
+    const tn_value_t args[] = {bytes("Uint16Array", raw, 3), num(1)};
+    tn_handle_t base{};
+    CHECK(tn_construct(ctx, "BufferAttribute", args, 2, &base, &d.value) == TN_OK);
+    const auto supplied = ref(base);
+    CHECK(tn_invoke(geometry, "setIndex", &supplied, 1, &out, &d.value) == TN_OK);
+    out = supplied;
+    checkRewrapped(0);
     const tn_value_t none{};  // TN_VALUE_NULL
     CHECK(none.kind == TN_VALUE_NULL);
     CHECK(tn_invoke(geometry, "setIndex", &none, 1, &out, &d.value) == TN_OK);
@@ -3348,6 +5273,31 @@ void projected_cull_held_restore() {
     cull.restoreAfterDraw();
     CHECK(mesh->visible());
     ProjectedCull::holdRestores(false);
+    {
+        // A tiny shape with a far origin can have an instance next to the camera.
+        // Its packed positions describe the shape before the instance transform.
+        Scene projected;
+        auto batch = std::make_shared<BatchedMesh>(1, 2, 0, nullptr);
+        const auto instance = batch->addInstance(batch->addGeometry(*mesh->geometry));
+        batch->position.z = -1000;
+        Matrix4 offset;
+        batch->setMatrixAt(instance, offset.makeTranslation(0, 0, 999));
+        projected.add(*batch);
+        projected.updateMatrixWorld();
+        ProjectedCull batches;
+        const auto pending = batches.apply(projected, camera, true, 720, 2, true);
+        CHECK(pending.withoutBounds == 1 && pending.culled == 0 && batch->visible());
+        batches.restore();
+        batch->computeBoundingSphere();
+        const auto nearBatch = batches.apply(projected, camera, true, 720, 2, true);
+        CHECK(nearBatch.withoutBounds == 0 && nearBatch.culled == 0 && batch->visible());
+        batches.restore();
+        batch->setMatrixAt(instance, offset.identity());
+        batch->computeBoundingSphere();
+        CHECK(batches.apply(projected, camera, true, 720, 2, true).culled == 1 && !batch->visible());
+        batches.restore();
+        CHECK(batch->visible());
+    }
     // The ABI's core-facing restore must honor the same host hold.
     tn_context_t* ctx = nullptr;
     Diag d;
@@ -3854,6 +5804,49 @@ void gpu_bind_escape() {
     auto* nativeSkeleton = static_cast<tn::engine::Skeleton*>(tn::abi::objectOf(skeleton)->ptr.get());
     nativeSkeleton->gpuSkinValidity = valid; *valid = true;
     CHECK(tn_get(skeleton, "boneMatrices", &result, &d.value) == TN_OK && !*valid);
+    tn_handle_t current{}, previous{};
+    CHECK(tn_construct(ctx, "DataTexture", nullptr, 0, &current, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "DataTexture", nullptr, 0, &previous, &d.value) == TN_OK);
+    const auto first = ref(current), second = ref(previous);
+    CHECK(tn_set(skeleton, "boneTexture", &first, &d.value) == TN_OK);
+    CHECK(tn_set(skeleton, "previousBoneTexture", &second, &d.value) == TN_OK);
+    const auto* a = static_cast<const tn::engine::DataTexture*>(tn::abi::objectOf(current)->ptr.get());
+    const auto* b = static_cast<const tn::engine::DataTexture*>(tn::abi::objectOf(previous)->ptr.get());
+    const auto av = a->uploadVersion(), bv = b->uploadVersion();
+    CHECK(tn_invoke(skeleton, "update", nullptr, 0, &result, &d.value) == TN_OK);
+    CHECK(a->uploadVersion() == av + 1 && b->uploadVersion() == bv);
+    const auto aid = a->ident.value(), bid = b->ident.value();
+    CHECK(tn_invoke(skeleton, "dispose", nullptr, 0, &result, &d.value) == TN_OK);
+    CHECK(result.kind == TN_VALUE_UNDEFINED && a->ident.value() != aid && b->ident.value() != bid);
+    CHECK(tn_get(skeleton, "boneTexture", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+    CHECK(tn_get(skeleton, "previousBoneTexture", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+    const auto retired = a->ident.value();
+    CHECK(tn_invoke(skeleton, "dispose", nullptr, 0, &result, &d.value) == TN_OK);
+    CHECK(a->ident.value() == retired && a->uploadVersion() == av + 1 && b->uploadVersion() == bv);
+
+    // A throwing listener interrupts the sequence before its own slot is cleared. Retry
+    // from each failure and verify the next ABI call does not inherit the old error.
+    CHECK(tn_set(skeleton, "boneTexture", &first, &d.value) == TN_OK);
+    CHECK(tn_set(skeleton, "previousBoneTexture", &second, &d.value) == TN_OK);
+    Calls currentEvents{}, previousEvents{};
+    CHECK(tn_set_callback(current, "dispose", recordCall, &currentEvents, nullptr, &d.value) == TN_OK);
+    CHECK(tn_set_callback(previous, "dispose", recordCall, &previousEvents, nullptr, &d.value) == TN_OK);
+    currentEvents.fail = true;
+    const auto untouched = b->ident.value();
+    CHECK(tn_invoke(skeleton, "dispose", nullptr, 0, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(d.message().find("boom") != std::string::npos);
+    CHECK(currentEvents.invoked == 1 && previousEvents.invoked == 0 && b->ident.value() == untouched);
+    CHECK(nativeSkeleton->boneTexture.get() == a && nativeSkeleton->previousBoneTexture.get() == b);
+    currentEvents.fail = false;
+    previousEvents.fail = true;
+    CHECK(tn_invoke(skeleton, "dispose", nullptr, 0, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(d.message().find("boom") != std::string::npos);
+    CHECK(currentEvents.invoked == 2 && previousEvents.invoked == 1);
+    CHECK(!nativeSkeleton->boneTexture && nativeSkeleton->previousBoneTexture.get() == b);
+    previousEvents.fail = false;
+    CHECK(tn_invoke(skeleton, "dispose", nullptr, 0, &result, &d.value) == TN_OK);
+    CHECK(currentEvents.invoked == 2 && previousEvents.invoked == 2);
+    CHECK(!nativeSkeleton->boneTexture && !nativeSkeleton->previousBoneTexture);
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
@@ -4417,6 +6410,8 @@ void starter_post_bindings() {
     const tn_value_t depthArgs[]{num(64.0), num(32.0)};
     CHECK(tn_construct(context, "DepthTexture", depthArgs, 2, &depth, &diagnostic) == TN_OK);
     if (depth.type) {
+        const auto compare = num(518);
+        CHECK(tn_set(depth, "compareFunction", &compare, &diagnostic) == TN_OK);
         const auto* object = tn::abi::objectOf(depth);
         const auto sampled = call("texture", {TslArg::objectOf("DepthTexture", object->ptr), TslArg::of(g::uv())});
         tn::engine::shader::Program p(tn::engine::shader::Stage::Fragment);
@@ -4426,6 +6421,9 @@ void starter_post_bindings() {
         const auto stage = tn::engine::shader::buildStage(p);
         CHECK(stage.wgsl.ok());
         CHECK(stage.wgsl.code.find("texture_depth_2d") != std::string::npos);
+        CHECK(stage.wgsl.code.find("textureLoad") != std::string::npos);
+        CHECK(stage.wgsl.code.find("sampler_comparison") == std::string::npos);
+        CHECK(stage.wgsl.code.find("textureSampleCompare") == std::string::npos);
         tn_handle_t target{};
         CHECK(tn_construct(context, "RenderTarget", depthArgs, 2, &target, &diagnostic) == TN_OK);
         const auto attachment = ref(depth);
@@ -4494,7 +6492,7 @@ void starter_post_bindings() {
             const auto made = std::static_pointer_cast<tn::engine::RenderTarget>(tn::abi::objectOf(array)->ptr);
             CHECK(made->layers == 16 && made->more.size() == 1 && made->more[0]->layers == 16);
             for (const auto& texture : tn::engine::RenderTarget::texturesOf(*made))
-                CHECK(texture->array && texture->depth == 16 && texture->generateMipmaps && texture->minFilter == 1008);
+                CHECK(texture->array && texture->isArrayTexture && texture->depth() == 16 && texture->generateMipmaps && texture->minFilter == 1008);
         }
     }
     CHECK(tn_context_destroy(context, &diagnostic) == TN_OK);
@@ -4532,6 +6530,14 @@ void starter_post_bindings() {
     if (!chosen) return;
     CHECK(chosen->kind == g::Kind::Struct && chosen->name == "lights" && chosen->args.size() == 2);
     CHECK(chosen->args[0]->object == cabin && chosen->args[1]->object == sun);
+    const auto ies = std::make_shared<tn::engine::IESSpotLight>();
+    const auto profile = TslArg::objectOf("IESSpotLight", ies);
+    const auto projected = call("lightShadowMatrix", {profile});
+    CHECK(projected && projected->object == ies &&
+          projected->name == "authoredLightShadowMatrix" + std::to_string(ies->id()));
+    const auto mixed = call("lights", {TslArg::objectOf("PointLight", cabin), profile});
+    CHECK(mixed && mixed->kind == g::Kind::Struct && mixed->name == "lights" && mixed->args.size() == 2 &&
+          mixed->args[0]->object == cabin && mixed->args[1]->object == ies);
     bool refusedLights = false;
     try { tn::abi::tslCall("lights", nullptr, {TslArg::of(g::float_(1))}, serial); } catch (const std::exception&) { refusedLights = true; }
     CHECK(refusedLights);
@@ -4675,7 +6681,7 @@ void starter_post_bindings() {
     const auto volume = std::make_shared<tn::engine::DataTexture>();
     volume->volume = true;
     volume->setImage(std::vector<double>(32, 0.5), "Float32Array", 2, 2, 1023, 1015);
-    volume->depth = 2;
+    volume->depth() = 2;
     const auto lut = call("texture3D", {TslArg::objectOf("Data3DTexture", volume)});
     if (!lut) return;
     const auto graded = call("lut3D", {TslArg::of(scene), TslArg::of(lut), TslArg::of(2.0), TslArg::of(intensity)});
@@ -4706,7 +6712,7 @@ void starter_post_bindings() {
         const auto layers = std::make_shared<tn::engine::DataTexture>();
         layers->array = true;
         layers->setImage(std::vector<double>(48, 128), "Uint8Array", 2, 2, 1023, 1009);
-        layers->depth = 3;
+        layers->depth() = 3;
         const auto sampled = call("texture", {TslArg::objectOf("DataArrayTexture", layers)});
         const auto sampledReceiver = sampled ? TslArg::of(sampled) : TslArg::other();
         const auto layered = sampled ? tn::abi::tslCall("depth", &sampledReceiver, {TslArg::of(g::int_(2))}, serial) : nullptr;
@@ -4821,7 +6827,7 @@ void tsl_texture_store() {
     uint64_t serial = 0;
     const auto texture = std::make_shared<tn::engine::Texture>();
     texture->storageTexture = true;
-    texture->width = 16; texture->height = 8;
+    texture->width() = 16; texture->height() = 8;
     const auto object = TslArg::objectOf("StorageTexture", texture);
     const auto target = tn::abi::tslCall("storageTexture", nullptr, {object}, serial);
     CHECK(target && target->object == texture && target->lanes == "rgba8unorm");
@@ -4873,7 +6879,7 @@ void tsl_storage_texture_read() {
     uint64_t serial = 0;
     const auto texture = std::make_shared<tn::engine::Texture>();
     texture->storageTexture = true;
-    texture->width = 16; texture->height = 8;
+    texture->width() = 16; texture->height() = 8;
     const auto target = tn::abi::tslCall("storageTexture", nullptr, {TslArg::objectOf("StorageTexture", texture)}, serial);
     const TslArg self = TslArg::of(target);
     const auto readOnly = tn::abi::tslCall("toReadOnly", &self, {}, serial);
@@ -4890,7 +6896,7 @@ void tsl_storage_texture_read() {
     // The texel feeds a store into a second storage texture, so the lowered kernel reads the first.
     const auto out = std::make_shared<tn::engine::Texture>();
     out->storageTexture = true;
-    out->width = 16; out->height = 8;
+    out->width() = 16; out->height() = 8;
     tn::abi::TslScopes scopes;
     g::Node made, body;
     CHECK(scopes.call("scope:open", nullptr, {}, made));
@@ -4920,13 +6926,35 @@ void tsl_storage_texture_read() {
 // three's Storage3DTexture (prd476): a compute kernel stores into it at a uvec3 texel, and a material samples it
 // with texture3D. The store declares a 3D storage texture and the sample a 3D float texture of the same map.
 void tsl_storage_texture_3d() {
+    tn::engine::Texture resized;
+    resized.initStorage(8, 4, 0, true);
+    CHECK(!resized.sampleable());
+    resized.needsUpdate();
+    const auto original = resized.ident.value();
+    const auto shaderBinding = resized.ident.binding();
+    const auto revision = resized.version();
+    resized.setSize(8, 4, 2);
+    CHECK(resized.sampleable() && resized.ident.value() != original);
+    CHECK(resized.ident.binding() == shaderBinding && resized.version() == revision + 1);
+    CHECK(resized.uploadVersion() == 1 && resized.imageSource->version == 1);
+    const auto allocation = resized.ident.value();
+    resized.setSize(8, 4, 2);
+    CHECK(resized.ident.value() == allocation && resized.version() == revision + 1);
+    const auto alias = resized.clone();
+    const auto aliasRevision = alias->version();
+    const auto sourceVersion = resized.imageSource->version;
+    resized.setSize(4, 4, 0);
+    CHECK(!alias->sampleable() && alias->depth() == 0);
+    CHECK(alias->version() != aliasRevision);
+    CHECK(alias->uploadVersion() == 1 && alias->imageSource->version == sourceVersion);
+
     namespace g = tn::engine::shader::graph;
     using namespace tn::engine::shader;
     using tn::abi::TslArg;
     uint64_t serial = 0;
     const auto texture = std::make_shared<tn::engine::Texture>();
     texture->storageTexture = true; texture->volume = true;
-    texture->width = 8; texture->height = 4; texture->depth = 2;
+    texture->width() = 8; texture->height() = 4; texture->depth() = 2;
     const auto object = TslArg::objectOf("Storage3DTexture", texture);
     const auto coord = tn::abi::tslCall("uvec3", nullptr, {TslArg::of(1.0), TslArg::of(2.0), TslArg::of(1.0)}, serial);
     CHECK(coord->type == Type::vec(3, Type::Scalar::U32));
@@ -4947,7 +6975,7 @@ void tsl_storage_texture_3d() {
     CHECK(sampled && sampled->textureObject() == texture);
     bool refused = false;
     const auto flat = std::make_shared<tn::engine::Texture>();
-    flat->storageTexture = true; flat->width = 8; flat->height = 4;
+    flat->storageTexture = true; flat->width() = 8; flat->height() = 4;
     try { tn::abi::tslCall("texture3D", nullptr, {TslArg::objectOf("StorageTexture", flat)}, serial); }
     catch (const std::runtime_error& e) { refused = std::string(e.what()).find("texture3D needs") != std::string::npos; }
     CHECK(refused);
@@ -4962,7 +6990,7 @@ void tsl_cube_texture() {
     uint64_t serial = 0;
     const auto cube = std::make_shared<tn::engine::Texture>();
     cube->array = cube->cube = true;
-    cube->width = cube->height = 8; cube->depth = 6; cube->dataReady = false;
+    cube->width() = cube->height() = 8; cube->depth() = 6; cube->dataReady() = false;
     const auto node = TslArg::of(tn::abi::tslCall("cubeTexture", nullptr, {TslArg::objectOf("CubeTexture", cube)}, serial));
     const auto sampled = tn::abi::tslCall("sample", &node, {TslArg::of(g::vec3({g::float_(1), g::float_(0), g::float_(0)}))}, serial);
     CHECK(sampled && sampled->textureObject() == cube);
@@ -4990,7 +7018,7 @@ void tsl_cube_texture() {
     } catch (const std::runtime_error& e) { refused = std::string(e.what()).find("TN_TSL cubeTexture") != std::string::npos; }
     CHECK(refused);
     const auto flat = std::make_shared<tn::engine::Texture>();
-    flat->width = flat->height = 8; flat->dataReady = false;
+    flat->width() = flat->height() = 8; flat->dataReady() = false;
     refused = false;
     try { tn::abi::tslCall("cubeTexture", nullptr, {TslArg::objectOf("Texture", flat)}, serial); }
     catch (const std::runtime_error& e) { refused = std::string(e.what()).find("cubeTexture needs") != std::string::npos; }
@@ -5005,7 +7033,7 @@ void tsl_texture_level_argument() {
     using tn::abi::TslArg;
     uint64_t serial = 0;
     const auto map = std::make_shared<tn::engine::Texture>();
-    map->width = map->height = 8; map->dataReady = false;
+    map->width() = map->height() = 8; map->dataReady() = false;
     const auto at = TslArg::of(g::vec2({g::float_(0.25f), g::float_(0.5f)}));
     const auto wgsl = [&](const char* name, const std::vector<TslArg>& args) -> std::string {
         try {
@@ -5142,6 +7170,128 @@ void instanced_matrix_read() {
     std::printf("bounding sphere of %u instances: %.3f ms\n", many,
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count() / 20);
     CHECK(std::abs(field.boundingSphere->center.x - (many - 1) / 2.0) < 1);
+}
+
+void object_dispose() {
+    const auto own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    tn_handle_t scene{}, geometry{}, material{}, mesh{}, instanced{}, color{}, batch{};
+    CHECK(tn_construct(ctx, "Scene", nullptr, 0, &scene, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "BoxGeometry", nullptr, 0, &geometry, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "MeshBasicMaterial", nullptr, 0, &material, &d.value) == TN_OK);
+    const tn_value_t parts[] = {ref(geometry), ref(material), num(1)};
+    CHECK(tn_construct(ctx, "Mesh", parts, 2, &mesh, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "InstancedMesh", parts, 3, &instanced, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Color", nullptr, 0, &color, &d.value) == TN_OK);
+    const tn_value_t sizes[] = {num(1), num(3), num(3), ref(material)};
+    CHECK(tn_construct(ctx, "BatchedMesh", sizes, 4, &batch, &d.value) == TN_OK);
+    tn_value_t out{};
+    {
+        tn_handle_t unsized{};
+        CHECK(tn_construct(ctx, "BatchedMesh", nullptr, 0, &unsized, &d.value) == TN_OK);
+        CHECK(tn_get(unsized, "maxInstanceCount", &out, &d.value) == TN_OK && out.kind == TN_VALUE_UNDEFINED);
+        for (int i = 0; i < 3; ++i) {
+            const auto shape = num(2 - i), id = num(i);
+            CHECK(tn_invoke(unsized, "addInstance", &shape, 1, &out, &d.value) == TN_OK && out.number == i);
+            CHECK(tn_invoke(unsized, "getGeometryIdAt", &id, 1, &out, &d.value) == TN_OK && out.number == 2 - i);
+        }
+        CHECK(tn_invoke(unsized, "optimize", nullptr, 0, &out, &d.value) == TN_OK && same(out.handle, unsized));
+        CHECK(tn_get(unsized, "instanceCount", &out, &d.value) == TN_OK && out.number == 3);
+        CHECK(tn_object_release(unsized, &d.value) == TN_OK);
+    }
+    const auto member = [&](tn_handle_t h, const char* name) {
+        CHECK(tn_get(h, name, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+        return out.handle;
+    };
+    const auto dispose = [&](tn_handle_t h) {
+        CHECK(tn_invoke(h, "dispose", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_UNDEFINED);
+    };
+    std::string order;
+    struct Probe {
+        std::string& order;
+        char tag;
+        bool fail = false;
+        bool clearColor = false;
+        tn_handle_t owner{};
+    };
+    const auto listen = [&](tn_handle_t h, Probe& probe) {
+        const auto record = [](void* data, const tn_value_t* args, uint32_t count, char* error, uint32_t size) -> tn_status_t {
+            auto& p = *static_cast<Probe*>(data);
+            CHECK(count == 1 && args[0].kind == TN_VALUE_RECORD && args[0].count == 1 &&
+                  args[0].values[0].kind == TN_VALUE_STRING && text(args[0].values[0]) == "type" &&
+                  args[0].values[1].kind == TN_VALUE_STRING && text(args[0].values[1]) == "dispose");
+            p.order += p.tag;
+            if (p.fail) {
+                std::snprintf(error, size, "dispose interrupted");
+                return TN_ERROR_INVALID_STATE;
+            }
+            if (p.clearColor) {
+                tn_value_t empty{};
+                return tn_set(p.owner, "instanceColor", &empty, nullptr);
+            }
+            return TN_OK;
+        };
+        CHECK(tn_set_callback(h, "dispose", record, &probe, nullptr, &d.value) == TN_OK);
+    };
+    Probe object{order, 'o'}, shared{order, 's'}, matrix{order, 'm'}, colors{order, 'c'}, combined{order, 'g'};
+    listen(mesh, object);
+    listen(geometry, shared);
+    listen(material, shared);
+    const auto child = ref(mesh);
+    CHECK(tn_invoke(scene, "add", &child, 1, &out, &d.value) == TN_OK);
+    dispose(mesh);
+    dispose(mesh);
+    CHECK(order == "oo" && same(member(mesh, "parent"), scene) && same(member(mesh, "geometry"), geometry));
+    CHECK(tn_set_callback(mesh, "dispose", nullptr, nullptr, nullptr, &d.value) == TN_OK);
+    dispose(mesh);
+    CHECK(order == "oo");
+
+    listen(instanced, object);
+    const auto matrices = member(instanced, "instanceMatrix");
+    listen(matrices, matrix);
+    engineObject<tn::engine::BufferAttribute>(matrices)->releaseGpuCopy = [&] { order += 'r'; };
+    order.clear();
+    dispose(instanced);
+    CHECK(order == "orm");
+    const tn_value_t paint[] = {num(0), ref(color)};
+    CHECK(tn_invoke(instanced, "setColorAt", paint, 2, &out, &d.value) == TN_OK);
+    const auto tint = member(instanced, "instanceColor");
+    listen(tint, colors);
+    order.clear();
+    object.fail = true;
+    CHECK(tn_invoke(instanced, "dispose", nullptr, 0, &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(order == "o" && d.message().find("dispose interrupted") != std::string::npos);
+    object.fail = false;
+    order.clear();
+    matrix.fail = true;
+    CHECK(tn_invoke(instanced, "dispose", nullptr, 0, &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(order == "orm");
+    matrix.fail = false;
+    order.clear();
+    dispose(instanced);
+    CHECK(order == "ormc" && same(member(instanced, "instanceColor"), tint));
+    order.clear();
+    matrix.owner = instanced;
+    matrix.clearColor = true;
+    dispose(instanced);
+    CHECK(order == "orm" && tn_get(instanced, "instanceColor", &out, &d.value) == TN_OK && out.kind == TN_VALUE_NULL);
+
+    listen(batch, object);
+    listen(member(batch, "geometry"), combined);
+    order.clear();
+    object.fail = true;
+    CHECK(tn_invoke(batch, "dispose", nullptr, 0, &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(order == "o");
+    object.fail = false;
+    order.clear();
+    dispose(batch);
+    CHECK(order == "og");
+    order.clear();
+    CHECK(tn_invoke(batch, "dispose", nullptr, 0, &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(order == "og");
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
 void instanced_mesh_clone() {
@@ -6973,13 +9123,14 @@ void dotted_bindings_roundtrip() {
 }
 
 TN_TEST_MAIN({"handle_records", handleRecords}, {"named_read_allocates_nothing", named_read_allocates_nothing}, {"scriptw", scriptw}, {"tsl_texture_level_argument", tsl_texture_level_argument}, {"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_field_keeps_one_lane}, {"post_copy_unwrap_and_smaa_direct_input", post_copy_unwrap_and_smaa_direct_input}, {"sphere_bounds_build_keeps_gpu_skin_eligible", sphere_bounds_build_keeps_gpu_skin_eligible}, {"binding_fn", binding_fn}, {"tsl_ssr_parameters", tsl_ssr_parameters}, {"tsl_texture_store", tsl_texture_store}, {"tsl_mat4_element", tsl_mat4_element}, {"body_result_lowers_once", body_result_lowers_once}, {"body_result_in_a_branch", body_result_in_a_branch}, {"join_converts_integer_parts", join_converts_integer_parts}, {"join_truncates_overflow", join_truncates_overflow}, {"struct_function_return", struct_function_return}, {"authored_output", authored_output}, {"fragment_node_vec3_is_opaque", fragment_node_vec3_is_opaque}, {"rtt_quad_depth_has_a_vertex_output", rtt_quad_depth_has_a_vertex_output}, {"post_output_depth_has_a_vertex_output", post_output_depth_has_a_vertex_output}, {"skinned_bounds_before_the_first_frame", skinned_bounds_before_the_first_frame}, {"tsl_mat2_scalar_order", tsl_mat2_scalar_order}, {"tsl_bump_map", tsl_bump_map}, {"tsl_normal_map", tsl_normal_map}, {"tsl_flat_varying", tsl_flat_varying}, {"vertex_position_world", vertex_position_world}, {"starter_post_bindings", starter_post_bindings}, {"gpu_bind_escape", gpu_bind_escape}, {"version", version}, {"handles", handles}, {"generic", generic}, {"argument_position", argument_position}, {"scene", scene}, {"frustum_intersects_object", frustum_intersects_object}, {"frustum_intersects_boxes", frustum_intersects_boxes}, {"material_witness", material_witness}, {"rig_lane_follows_morph_set", rig_lane_follows_morph_set}, {"world_records", world_records}, {"world_stale_entries", world_stale_entries}, {"tsl_storage_texture_read", tsl_storage_texture_read}, {"tsl_storage_texture_3d", tsl_storage_texture_3d}, {"tsl_cube_texture", tsl_cube_texture}, {"tsl_mixed_operands", tsl_mixed_operands}, {"compressed_texture_levels", compressed_texture_levels},
-             {"unsupported_member", unsupported_member}, {"material", material}, {"light", light}, {"spot_target_in_scene", spot_target_in_scene}, {"hierarchy_revision", hierarchy_revision}, {"matrix_evaluations", matrix_evaluations}, {"source_guard", source_guard}, {"shadow_camera_in_scene", shadow_camera_in_scene}, {"lifetime", lifetime},
-             {"callbacks", callbacks}, {"color_set", color_set}, {"children", children}, {"tsl_call", tsl_call}, {"tsl_uniform_value", tsl_uniform_value}, {"tsl_set_uniforms", tsl_set_uniforms}, {"tsl_reads", tsl_reads}, {"tsl_matrix_columns", tsl_matrix_columns}, {"tsl_statements", tsl_statements}, {"tsl_assign_expression_target", tsl_assign_expression_target}, {"tsl_loop_nested", tsl_loop_nested}, {"tsl_effect_parameter", tsl_effect_parameter}, {"mixer_time_field", mixer_time_field}, {"visible_field", visible_field}, {"layers_field", layers_field}, {"walk_parents", walk_parents}, {"property_bind", property_bind}, {"euler_order_field", euler_order_field}, {"object_addresses", object_addresses}, {"geometry_shapes", geometry_shapes}, {"typed_bytes", typed_bytes}, {"attribute_fields_copy", attribute_fields_copy}, {"array_offset", array_offset}, {"data_texture_bytes", data_texture_bytes}, {"material_events", material_events}, {"attribute_view_writes", attribute_view_writes},
+             {"unsupported_member", unsupported_member}, {"material", material}, {"light", light}, {"ies_spot_light", ies_spot_light}, {"projector_light", projector_light}, {"spot_target_in_scene", spot_target_in_scene}, {"hierarchy_revision", hierarchy_revision}, {"matrix_evaluations", matrix_evaluations}, {"source_guard", source_guard}, {"shadow_camera_in_scene", shadow_camera_in_scene}, {"lifetime", lifetime},
+             {"callbacks", callbacks}, {"color_set", color_set}, {"children", children}, {"tsl_call", tsl_call}, {"tsl_uniform_value", tsl_uniform_value}, {"tsl_set_uniforms", tsl_set_uniforms}, {"tsl_reads", tsl_reads}, {"tsl_matrix_columns", tsl_matrix_columns}, {"tsl_statements", tsl_statements}, {"tsl_assign_expression_target", tsl_assign_expression_target}, {"tsl_loop_nested", tsl_loop_nested}, {"tsl_effect_parameter", tsl_effect_parameter}, {"mixer_time_field", mixer_time_field}, {"visible_field", visible_field}, {"layers_field", layers_field}, {"walk_parents", walk_parents}, {"property_bind", property_bind}, {"euler_order_field", euler_order_field}, {"object_addresses", object_addresses}, {"geometry_shapes", geometry_shapes}, {"typed_bytes", typed_bytes}, {"attribute_fields_copy", attribute_fields_copy}, {"array_offset", array_offset}, {"spherical_harmonics", spherical_harmonics}, {"texture_update_ranges", texture_update_ranges}, {"data_texture_bytes", data_texture_bytes}, {"material_events", material_events}, {"attribute_view_writes", attribute_view_writes},
              {"attribute_defer", attribute_defer}, {"material_uuid", material_uuid}, {"material_alpha_hash", material_alpha_hash}, {"matrix_walk_count", matrix_walk_count}, {"hidden_rig_waits", hidden_rig_waits}, {"sphere_bounds", sphere_bounds}, {"instanced_matrix_read", instanced_matrix_read}, {"static_watch", static_watch}, {"geometry_index_null", geometry_index_null}, {"world_space_conversions", world_space_conversions},
              {"projected_cull_list", projected_cull_list}, {"projected_cull_ranged_bound", projected_cull_ranged_bound}, {"projected_cull_bands", projected_cull_bands}, {"tsl_varying_from_variable", tsl_varying_from_variable},
              {"projected_cull_band_animation", projected_cull_band_animation},
              {"projected_cull_multiple_views", projected_cull_multiple_views},
              {"bounds_in_view", bounds_in_view}, {"projected_cull_held_restore", projected_cull_held_restore},
-             {"instanced_mesh_clone", instanced_mesh_clone}, {"object3d_clone_cameras_points_sprite_lod", object3d_clone_cameras_points_sprite_lod}, {"instanced_lod_partial_partition", instanced_lod_partial_partition},
+             {"custom_shadow_materials", custom_shadow_materials},
+             {"object_dispose", object_dispose}, {"instanced_mesh_clone", instanced_mesh_clone}, {"object3d_clone_cameras_points_sprite_lod", object3d_clone_cameras_points_sprite_lod}, {"instanced_lod_partial_partition", instanced_lod_partial_partition},
              {"ground_snap_apply", ground_snap_apply}, {"ground_snap_apply_all", ground_snap_apply_all},
              {"billboard_face", billboard_face}, {"ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes", ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes}, {"ground_snap_animated_bones_single_pass", ground_snap_animated_bones_single_pass}, {"instanced_lod_store_version_and_lease", instanced_lod_store_version_and_lease}, {"raycaster_flat_intersections_match_standard_without_handles", raycaster_flat_intersections_match_standard_without_handles}, {"dotted_bindings_roundtrip", dotted_bindings_roundtrip})

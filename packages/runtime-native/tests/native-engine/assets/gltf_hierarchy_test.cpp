@@ -516,10 +516,10 @@ int main() {
     const Texture* base = imageMesh && imageMesh->material && imageMesh->material->maps.count("map") ? imageMesh->material->maps.at("map").get() : nullptr;
     const Texture* emissive = imageMesh && imageMesh->material && imageMesh->material->maps.count("emissiveMap") ? imageMesh->material->maps.at("emissiveMap").get() : nullptr;
     const std::vector<uint8_t> pngPixels = {255,0,0,255, 0,255,0,128, 0,0,255,255, 10,20,30,40};
-    if (!images.error.empty() || !base || !emissive || !base->hasImage() || base->width != 2 || base->height != 2 ||
-        base->data != pngPixels || base->wrapS != 1001 || base->wrapT != 1002 || base->magFilter != 1003 ||
-        base->minFilter != 1008 || !emissive->hasImage() || emissive->width != 3 || emissive->height != 1 ||
-        emissive->data.size() != 12 || emissive->wrapS != 1000 || emissive->wrapT != 1000 ||
+    if (!images.error.empty() || !base || !emissive || !base->hasImage() || base->width() != 2 || base->height() != 2 ||
+        base->data() != pngPixels || base->wrapS != 1001 || base->wrapT != 1002 || base->magFilter != 1003 ||
+        base->minFilter != 1008 || !emissive->hasImage() || emissive->width() != 3 || emissive->height() != 1 ||
+        emissive->data().size() != 12 || emissive->wrapS != 1000 || emissive->wrapT != 1000 ||
         emissive->magFilter != 1006 || emissive->minFilter != 1008) {
         std::printf("image textures: PNG/JPEG not decoded or sampler not applied: %s\n", images.error.c_str()); ++differ;
     }
@@ -538,8 +538,8 @@ int main() {
         auto* mesh = hosted.scene ? dynamic_cast<Mesh*>(hosted.scene->children.empty() ? nullptr : hosted.scene->children[0]) : nullptr;
         const Texture* map = mesh && mesh->material ? mesh->material->maps.at("map").get() : nullptr;
         const Texture* glow = mesh && mesh->material ? mesh->material->maps.at("emissiveMap").get() : nullptr;
-        if (!hosted.error.empty() || !map || !glow || !map->external || map->external->id != 7 || !map->data.empty() ||
-            !map->hasImage() || map->width != 2 || map->height != 2 || glow->external || glow->data.size() != 12 || !released.empty()) {
+        if (!hosted.error.empty() || !map || !glow || !map->external() || map->external()->id != 7 || !map->data().empty() ||
+            !map->hasImage() || map->width() != 2 || map->height() != 2 || glow->external() || glow->data().size() != 12 || !released.empty()) {
             std::printf("image textures: a host image was not taken by index (%s)\n", hosted.error.c_str()); ++differ;
         }
     }
@@ -570,7 +570,7 @@ int main() {
         auto read = gltf::load(bytes, options);
         auto* mesh = read.scene ? dynamic_cast<Mesh*>(read.scene->children.empty() ? nullptr : read.scene->children[0]) : nullptr;
         const Texture* map = mesh && mesh->material && mesh->material->maps.count("map") ? mesh->material->maps.at("map").get() : nullptr;
-        if (!read.error.empty() || !map || !map->hasImage() || map->width != 2 || map->height != 2 || map->data != pngPixels ||
+        if (!read.error.empty() || !map || !map->hasImage() || map->width() != 2 || map->height() != 2 || map->data() != pngPixels ||
             asked != "pictures/pixel one.png") {
             std::printf("image textures: an image named by uri was not read through the host (%s, asked '%s')\n", read.error.c_str(), asked.c_str()); ++differ;
         }
@@ -641,8 +641,8 @@ int main() {
         const auto pairMap = [&](const char* slot) -> const Texture* {
             return pairMesh && pairMesh->material && pairMesh->material->maps.count(slot) ? pairMesh->material->maps.at(slot).get() : nullptr;
         };
-        if (!both.error.empty() || !pairMap("map") || !pairMap("emissiveMap") || pairMap("map")->data != pngPixels ||
-            pairMap("emissiveMap")->data != pngPixels || pooled != expectedPooled) {
+        if (!both.error.empty() || !pairMap("map") || !pairMap("emissiveMap") || pairMap("map")->data() != pngPixels ||
+            pairMap("emissiveMap")->data() != pngPixels || pooled != expectedPooled) {
             std::printf("image textures: a model's two images did not decode on the job pool (%llu items, %s)\n",
                         static_cast<unsigned long long>(pooled), both.error.c_str()); ++differ;
         }

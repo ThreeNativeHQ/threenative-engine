@@ -676,7 +676,183 @@ int bvh() {
     measure(true); measure(false);
     return differ ? 1 : 0;
 }
+void spriteRaycast() {
+    Sprite sprite;
+    sprite.updateMatrixWorld(true);
+    Raycaster caster({0.125, 0.25, 7}, {0, 0, -1});
+    bool refused = false;
+    try { (void)caster.intersectObject(sprite); }
+    catch (const std::invalid_argument&) { refused = true; }
+    check(refused, "sprite needs a camera");
+    PerspectiveCamera camera;
+    camera.position.set(0, 0, 7);
+    camera.updateMatrixWorld(true);
+    caster.camera = &camera;
+    const auto uv = [&](double u, double v, const char* label) {
+        const auto result = caster.intersectObject(sprite);
+        check(result.size() == 1 && result[0].object == &sprite && result[0].uv &&
+              std::abs(result[0].distance - 7) < 1e-12 &&
+              std::abs(result[0].uv->x - u) < 1e-12 && std::abs(result[0].uv->y - v) < 1e-12, label);
+    };
+    const auto& held = sprite.modelViewMatrix.elements;
+    check(held == Matrix4{}.elements, "sprite model-view initially identity after missing camera");
+    uv(0.625, 0.75, "sprite upper triangle");
+    check(held[12] == 0 && held[14] == -7, "sprite hit updates model-view");
+    sprite.position.x = 4;
+    sprite.updateMatrixWorld(true);
+    check(caster.intersectObject(sprite).empty() && held[12] == 4 && held[14] == -7,
+          "sprite miss updates retained model-view");
+    sprite.position.x = 0;
+    sprite.updateMatrixWorld(true);
+    caster.far = 6;
+    check(caster.intersectObject(sprite).empty(), "sprite beyond far");
+    caster.near = caster.far = 7;
+    caster.set({0, 0, 7}, {0, 0, -1});
+    uv(0.5, 0.5, "sprite diagonal once at inclusive limits");
+    caster.near = 8;
+    caster.far = 10;
+    check(caster.intersectObject(sprite).empty(), "sprite before near");
+    caster.near = 0;
+    sprite.scale.set(2, 1, 1);
+    sprite.center.set(0.25, 0.25);
+    sprite.material->rotation = 1.5707963267948966;
+    sprite.updateMatrixWorld(true);
+    caster.set({-0.5, 0.5, 7}, {0, 0, -1});
+    uv(0.5, 0.75, "sprite nonuniform scale, center and rotation");
+    sprite.scale.set(1, 1, 1);
+    sprite.center.set(0.5, 0.5);
+    sprite.material->rotation = 0;
+    sprite.material->sizeAttenuation = false;
+    sprite.updateMatrixWorld(true);
+    caster.set({1.75, -1.75, 7}, {0, 0, -1});
+    uv(0.75, 0.25, "sprite perspective fixed size");
+    OrthographicCamera ortho;
+    ortho.position.set(0, 0, 7);
+    ortho.updateMatrixWorld(true);
+    caster.camera = &ortho;
+    check(caster.intersectObject(sprite).empty(), "orthographic sprite does not grow with depth");
+    camera.position.set(7, 0, 0);
+    camera.rotation.set(0, 1.5707963267948966, 0);
+    camera.updateMatrixWorld(true);
+    caster.camera = &camera;
+    sprite.material->sizeAttenuation = true;
+    caster.set({7, -0.25, -0.25}, {-1, 0, 0});
+    uv(0.75, 0.25, "sprite faces rotated camera");
+}
+
+// Mesh.js r188 walks groups in declaration order for material arrays, ignoring
+// them altogether for a scalar material. Identical triangles expose tie order.
+void groupedRaycast() {
+    for (bool indexed : {false, true}) {
+        auto g = std::make_shared<BufferGeometry>();
+        g->setAttribute("position", BufferAttribute::fromFloats({-1,-1,0, 1,-1,0, 0,1,0}, 3));
+        g->setIndexFromArray({0,1,2,0,1,2});
+        if (!indexed) g = g->toNonIndexed();
+        auto back = std::make_shared<Material>(MaterialType::Basic);
+        auto front = std::make_shared<Material>(MaterialType::Basic);
+        back->side = Side::Back;
+        front->side = Side::Front;
+        Mesh mesh(g, nullptr);
+        mesh.materialArray = true;
+        mesh.materials = {back, front};
+        Raycaster above({0,0,1}, {0,0,-1}), below({0,0,-1}, {0,0,1});
+        check(above.intersectObject(mesh, false).empty(), "no groups means no array hits");
+        check(bool(g->boundingSphere), "empty group array still initializes raycast bounds");
+        g->addGroup(3, std::numeric_limits<double>::infinity(), 1);
+        g->addGroup(0, 3, 0);
+        auto hits = above.intersectObject(mesh, false);
+        check(hits.size() == 1 && hits[0].object == &mesh && hits[0].faceIndex == 1 &&
+              hits[0].face.materialIndex == 1 && hits[0].face.a == (indexed ? 0u : 3u), "group front side and index");
+        hits = below.intersectObject(mesh, false);
+        check(hits.size() == 1 && hits[0].faceIndex == 0 && hits[0].face.materialIndex == 0, "group back side");
+        back->side = Side::Double;
+        hits = above.intersectObject(mesh, false);
+        check(hits.size() == 2 && hits[0].faceIndex == 1 && hits[1].faceIndex == 0, "group tie order");
+        g->addGroup(0, 6, 0);
+        g->setDrawRange(3, 1);
+        hits = above.intersectObject(mesh, false);
+        check(hits.size() == 2 && hits[0].faceIndex == 1 && hits[1].faceIndex == 1 &&
+              hits[0].face.materialIndex == 1 && hits[1].face.materialIndex == 0, "group overlap and clipped start");
+        g->setDrawRange(0, 3);
+        hits = above.intersectObject(mesh, false);
+        check(hits.size() == 2 && hits[0].faceIndex == 0 && hits[1].faceIndex == 0, "group clipped end");
+        g->clearGroups();
+        g->addGroup(0, 3, 1);
+        g->addGroup(3, 3, 9);
+        InstancedMesh instances(g, nullptr, 1);
+        instances.materialArray = true;
+        instances.materials = mesh.materials;
+        hits = above.intersectObject(instances, false);
+        check(hits.size() == 1 && hits[0].object == &instances && hits[0].instanceId == 0 &&
+              hits[0].face.materialIndex == 1, "instance uses groups and ignores clipped missing slot");
+        g->setDrawRange(0, 6);
+        bool refused = false;
+        try { (void)above.intersectObject(mesh, false); }
+        catch (const std::invalid_argument&) { refused = true; }
+        check(refused, "an active group must resolve a material");
+        Mesh scalar(g, front);
+        hits = above.intersectObject(scalar, false);
+        check(hits.size() == 2 && hits[0].faceIndex == 0 && hits[1].faceIndex == 1 &&
+              hits[1].face.materialIndex == 0 && g->raycastBVH, "scalar material keeps BVH and ignores groups");
+    }
+}
+
+// r188 BatchedMesh.raycast picks live instances, never the combined geometry on its own.
+void packedRaycast() {
+    // A dangling index in a packed span must not borrow two vertices from its neighbour.
+    BufferGeometry left, right;
+    left.setAttribute("position", BufferAttribute::fromFloats({-1,-1,0, 1,1,0}, 3));
+    left.setIndexFromArray({0,1,1,0});
+    right.setAttribute("position", BufferAttribute::fromFloats({1,-1,0, 0,1,0, 2,1,0}, 3));
+    right.setIndexFromArray({0,1,2});
+    BatchedMesh partial(1, 5, 7, std::make_shared<Material>(MaterialType::Basic));
+    partial.addInstance(partial.addGeometry(left));
+    partial.addGeometry(right);
+    Raycaster ray({0,0,1}, {0,0,-1});
+    for (bool brute : {false, true}) {
+        ray.meshBruteForceForTesting = brute;
+        check(ray.intersectObject(partial).empty(), "reject cross-slot triangles");
+    }
+
+    for (bool indexed : {false, true}) {
+        BufferGeometry face;
+        face.setAttribute("position", BufferAttribute::fromFloats({-1,-1,0, 1,-1,0, 0,1,0}, 3));
+        if (indexed) face.setIndexFromArray({0,1,2});
+        BatchedMesh batch(4, 6, 6, std::make_shared<Material>(MaterialType::Basic));
+        const auto spare = batch.addGeometry(face);
+        const auto slot = batch.addGeometry(face);
+        const auto removed = batch.addInstance(slot);
+        const auto hidden = batch.addInstance(slot);
+        const auto far = batch.addInstance(slot);
+        const auto near = batch.addInstance(slot);
+        batch.deleteInstance(removed);
+        batch.setVisibleAt(hidden, false);
+        Matrix4 transform;
+        batch.setMatrixAt(far, transform.makeTranslation(4, 0, 0));
+        batch.setMatrixAt(near, transform.makeTranslation(4, 0, 2));
+        batch.position.set(3, 0, 0);
+        batch.updateMatrixWorld(true);
+        Raycaster bare({3,0,5}, {0,0,-1}), pick({7,0,5}, {0,0,-1});
+        check(bare.intersectObject(batch).empty(), "inactive, hidden and unused batch geometry miss");
+        auto hits = pick.intersectObject(batch);
+        check(hits.size() == 2 && hits[0].object == &batch && hits[1].object == &batch &&
+              !hits[0].instanceId && !hits[1].instanceId && hits[0].batchId == near && hits[1].batchId == far &&
+              hits[0].distance == 3 && hits[1].distance == 5 && hits[0].faceIndex == 1 && hits[0].face.a == 3,
+              "packed draw spans, world transforms, sorted batch ids and absolute face indices");
+        batch.deleteGeometry(spare).optimize();
+        pick.far = 4;
+        hits = pick.intersectObject(batch, false);
+        check(hits.size() == 1 && hits[0].batchId == near && hits[0].faceIndex == 0 && hits[0].face.a == 0,
+              "compaction changes packed offsets, preserves batch id and honors far clipping");
+        batch.setVisibleAt(near, false);
+        check(pick.intersectObject(batch).empty(), "raycast follows batch visibility changes");
+    }
+}
+
 int raycaster() {
+    packedRaycast();
+    groupedRaycast();
+    spriteRaycast();
     const auto table=read(TN_RAYCASTER_REFERENCE); auto scene=build(field(table,"scene")); scene->updateMatrixWorld(true);
     int count=0, observations=0;
     for(const auto& test:field(table,"rays").items()) {
@@ -712,6 +888,23 @@ int raycaster() {
         check(layers.isEnabled(layer)==field(test,"enabled").boolean(),"layer enabled");
     }
     check(count>=30 && observations>0,"ray table not vacuous");
+    {
+        auto geometry = std::make_shared<BufferGeometry>();
+        geometry->setAttribute("position", BufferAttribute::fromFloats({0,0,0, 3,4,0, 3,4,12, 3,9,12}, 3));
+        auto material = std::make_shared<Material>(MaterialType::Basic);
+        LineLoop loop(geometry, material);
+        LineSegments pairs(geometry, material);
+        check(&loop.computeLineDistances() == &loop, "line distance chaining");
+        const auto strip = geometry->getAttribute("lineDistance");
+        check(strip && strip->toNumbers() == std::vector<double>{0,5,17,22}, "loop has no extra closing vertex");
+        pairs.computeLineDistances();
+        const auto segments = geometry->getAttribute("lineDistance");
+        check(segments && segments != strip && segments->toNumbers() == std::vector<double>{0,5,5,10},
+              "pair distances omit the gap and replace the attribute");
+        geometry->setIndex(BufferAttribute::fromIndices({0,1}));
+        loop.computeLineDistances();
+        check(geometry->getAttribute("lineDistance") == segments, "indexed line keeps its distance attribute");
+    }
     // PRD-961 Phase 3: Line.threshold, Points.threshold and LineLoop closing segment.
     {
         auto lineGeo = std::make_shared<BufferGeometry>();
@@ -762,6 +955,31 @@ int raycaster() {
     std::printf("raycaster: %d rays, %d hits, %d differ\n",count,observations,differ); return differ ? 1 : 0;
 }
 int lod() {
+    {
+        Object3D nearLevel, farLevel;
+        LOD node;
+        PerspectiveCamera camera;
+        camera.zoom = 2;
+        node.addLevel(nearLevel, 0).addLevel(farLevel, 10, 0.2);
+        node.transition = true;
+        const auto update = [&](double z) {
+            camera.position.set(0, 0, z);
+            camera.updateMatrixWorld(true);
+            node.update(camera);
+        };
+        update(16);
+        check(!farLevel.visible() && node.getTransitionProgress() == 0, "transition start");
+        update(18);
+        check(nearLevel.visible() && farLevel.visible(), "both levels visible");
+        check(node.getObjectForDistance(9) == &nearLevel, "incoming level not yet selected");
+        check(node.getTransitionProgress() == 0.5, "zoomed transition");
+        update(20);
+        check(!nearLevel.visible() && farLevel.visible() && node.getTransitionProgress() == 0, "transition end");
+        update(18);
+        node.removeLevel(10);
+        update(0);
+        check(node.getTransitionProgress() == 0.5, "one level skips update");
+    }
     const auto table=read(TN_LOD_REFERENCE); int count=0;
     for(const auto& scene:field(table,"scenes").items()) {
         LOD lod; lod.position.set(0,0,-2); std::vector<std::shared_ptr<Mesh>> keep;
@@ -796,6 +1014,7 @@ int lod() {
 }
 int main(int argc,char** argv) {
     try {
+        if (argc>1 && std::string(argv[1])=="packed_batch") { packedRaycast(); return differ ? 1 : 0; }
         if (argc>1 && std::string(argv[1])=="lod") return lod();
         if (argc>1 && std::string(argv[1])=="nextafter_bounds") return nextAfterBounds();
         if (argc>1 && std::string(argv[1])=="subtree_bvh_invalidation") return subtreeBvhInvalidation();

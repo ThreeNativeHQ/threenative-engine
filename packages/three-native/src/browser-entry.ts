@@ -14,6 +14,7 @@ import { AnimationUtils, defineCreateInterpolant } from "./animation-utils.js";
 import { type IAudioEngine, defineAudioClasses } from "./audio.js";
 import { BlendMode } from "./blend-mode.js";
 import { defineBox2 } from "./box2.js";
+import { HalfArray } from "./browser-attribute-sync.js";
 import {
   type IBrowserRuntime,
   type IRegistryDump,
@@ -21,6 +22,7 @@ import {
   type TnAbiModule,
   createWasmRuntime,
   defineBrowserClasses,
+  engineRef,
 } from "./browser-backend.js";
 import { LOADERS } from "./browser-loaders.js";
 import { ColorManagement } from "./browser-math.js";
@@ -48,6 +50,7 @@ import {
   defineClassStatics,
   defineObjectDispose,
   defineObjectSurface,
+  defineStorageImages,
   defineTypeFlags,
 } from "./object-surface.js";
 import { type PassDraw, definePass } from "./pass-node.js";
@@ -192,6 +195,7 @@ export async function bindWebEngine(
         }
       : counters;
   defineTypeFlags(classes);
+  defineStorageImages(classes);
   defineObjectDispose(classes);
   // attributes/groups, shape.holes and the abstract Material, as on the V8 player (object-surface.ts).
   const entries = engineCatalog.entries;
@@ -202,22 +206,39 @@ export async function bindWebEngine(
           entry.kind === "class" && entry.extends === base && classes[entry.name] !== undefined,
       )
       .map((entry) => classes[entry.name] as new (...args: never[]) => object);
+  const attribute = classes.BufferAttribute as Parameters<typeof defineTypedBufferAttribute>[0];
+  const index16 = defineTypedBufferAttribute(attribute, Uint16Array);
+  const index32 = defineTypedBufferAttribute(attribute, Uint32Array);
   if (classes.BufferGeometry !== undefined)
     defineObjectSurface({
       bufferGeometry: classes.BufferGeometry,
+      sprite: classes.Sprite,
+      meshes: Object.values(classes).filter((cls) =>
+        Object.hasOwn(cls.prototype, "morphTargetDictionary"),
+      ),
+      curves: Object.values(classes).filter((cls) => Object.hasOwn(cls.prototype, "getLengths")),
+      indexClasses: { 16: index16, 32: index32 },
       // Every geometry class that binds its own setAttribute, not only BufferGeometry's children.
       geometries: Object.values(classes).filter(
         (cls) => cls !== classes.BufferGeometry && Object.hasOwn(cls.prototype, "setAttribute"),
       ) as (new (
         ...args: never[]
       ) => object)[],
+      ...(classes.ClippingGroup === undefined ? {} : { clippingGroup: classes.ClippingGroup }),
+      ...(classes.LOD === undefined ? {} : { lod: classes.LOD }),
       ...(classes.Shape === undefined ? {} : { shape: classes.Shape }),
       ...(classes.Raycaster === undefined ? {} : { raycaster: classes.Raycaster }),
       ...(classes.BufferAttribute === undefined
         ? {}
         : { bufferAttribute: classes.BufferAttribute as never }),
+      cameras: extending("Camera"),
+      ...(classes.Skeleton === undefined ? {} : { skeleton: classes.Skeleton }),
       materials: extending("Material"),
     });
+  for (const Type of [classes.MeshLambertNodeMaterial, classes.MeshPhongNodeMaterial]) {
+    if (Type && classes.NodeMaterial)
+      Object.setPrototypeOf(Type.prototype, classes.NodeMaterial.prototype);
+  }
   // TSL through the engine's shared name table (tn_tsl_call), when the module carries it.
   const tsl = runtime.tsl ? defineTsl(runtime.tsl, classes as never) : undefined;
   const bound: Record<string, unknown> = {
@@ -250,11 +271,17 @@ export async function bindWebEngine(
   // three's GridHelper over the engine LineSegments (grid-helper.ts), shared with the V8 player.
   bound.GridHelper = defineGridHelper(classes as never);
   // three's CubeRenderTarget, RenderTarget3D and CubeCamera (render-target.ts), shared with the V8 player.
-  Object.assign(bound, defineLayeredTargets(classes as never));
+  Object.assign(
+    bound,
+    defineLayeredTargets(classes as never, (texture, pass) => {
+      // Ask soleHolders about this nested constructor option at the next safe point.
+      const ref = engineRef(texture);
+      if (ref) ref.taker = new WeakRef(pass);
+    }),
+  );
   // three's EdgesGeometry, Box2, typed BufferAttributes and AnimationUtils: JS ports shared with V8.
   bound.EdgesGeometry = defineEdgesGeometry(classes as never);
   bound.Box2 = defineBox2(classes as never);
-  const attribute = classes.BufferAttribute as Parameters<typeof defineTypedBufferAttribute>[0];
   defineUploadCallbacks([
     classes.BufferAttribute,
     classes.Float32BufferAttribute,
@@ -264,10 +291,11 @@ export async function bindWebEngine(
   bound.Uint8BufferAttribute = defineTypedBufferAttribute(attribute, Uint8Array);
   bound.Uint8ClampedBufferAttribute = defineTypedBufferAttribute(attribute, Uint8ClampedArray);
   bound.Int16BufferAttribute = defineTypedBufferAttribute(attribute, Int16Array);
-  bound.Uint16BufferAttribute = defineTypedBufferAttribute(attribute, Uint16Array);
+  bound.Uint16BufferAttribute = index16;
   bound.Int32BufferAttribute = defineTypedBufferAttribute(attribute, Int32Array);
-  bound.Uint32BufferAttribute = defineTypedBufferAttribute(attribute, Uint32Array);
-  bound.Float16BufferAttribute = defineFloat16BufferAttribute(attribute);
+  bound.Uint32BufferAttribute = index32;
+  // Keep the public half-precision view where available. The ABI receives its numeric values.
+  bound.Float16BufferAttribute = defineFloat16BufferAttribute(attribute, HalfArray);
   bound.AnimationUtils = AnimationUtils;
   // three's track.createInterpolant over the engine tracks, shared with V8 (PRD-854).
   defineCreateInterpolant(classes);

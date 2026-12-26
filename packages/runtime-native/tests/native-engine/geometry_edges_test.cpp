@@ -30,6 +30,33 @@ void jsNumbers() {
 
 // Typed-array writes wrap as ToUintN/ToIntN do; Float32 rounds as Math.fround.
 void typedWrites() {
+    BufferAttribute bulk(Scalar::U8, 4, 2, true);
+    const double values[] = {-1, 2.5, 260};
+    CHECK(bulk.set(values, 1));
+    CHECK(bulk.raw(1) == 255 && bulk.raw(2) == 2 && bulk.raw(3) == 4);
+    CHECK(!bulk.set(values, 2) && !bulk.set(values, UINT64_MAX));
+    CHECK(bulk.set({}, 4) && !bulk.set({}, 5));
+    CHECK(bulk.raw(2) == 2 && bulk.raw(3) == 4);
+    CHECK(bulk.copyArray(values));
+    CHECK(bulk.raw(0) == 255 && bulk.raw(1) == 2 && bulk.raw(2) == 4 && bulk.raw(3) == 4);
+
+    BufferAttribute clamped(Scalar::U8, 6, 3);
+    clamped.store->setClamped(true);
+    const double bytes[] = {-1, 258, 2.5, 3.5, 2.6, 254.5};
+    CHECK(clamped.copyArray(bytes));
+    CHECK(clamped.raw(0) == 0 && clamped.raw(1) == 255 && clamped.raw(2) == 2);
+    CHECK(clamped.raw(3) == 4 && clamped.raw(4) == 3 && clamped.raw(5) == 254);
+    clamped.setXYZ(1, -INFINITY, INFINITY, std::nan(""));
+    CHECK(clamped.raw(3) == 0 && clamped.raw(4) == 255 && clamped.raw(5) == 0);
+    auto clone = clamped.clone();
+    clone->setXYZ(0, 3.5, 2.5, 258);
+    CHECK(clone->raw(0) == 4 && clone->raw(1) == 2 && clone->raw(2) == 255);
+    CHECK(clamped.raw(0) == 0);
+    clone->copy(bulk).setRaw(0, -1);
+    CHECK(clone->raw(0) == 255);
+    clone->copy(clamped).setComponent(0, 0, 258);
+    CHECK(clone->raw(0) == 255);
+
     auto u16 = std::make_shared<BufferAttribute>(Scalar::U16, 4, 1);
     u16->setRaw(0, -1);
     u16->setRaw(1, 65536);
@@ -59,7 +86,16 @@ void normalized() {
     BufferGeometry geometry;
     geometry.setAttribute("position", position);
     geometry.setIndexFromArray({0, 0});
+    geometry.morphPositions = {position, position->clone()};
+    geometry.morphNormals = {BufferAttribute::fromFloats({1, -2, 3}, 3)};
+    geometry.morphTargetsRelative = true;
     const auto flat = geometry.toNonIndexed();
+    CHECK(flat->morphTargetsRelative && flat->morphPositions.size() == 2 && flat->morphNormals.size() == 1);
+    if (flat->morphPositions.size() != 2 || flat->morphNormals.size() != 1) return;
+    for (const auto& target : flat->morphPositions) {
+        CHECK(target->store != position->store && target->normalized && target->raw(3) == 32768);
+    }
+    CHECK(flat->morphNormals.front()->toNumbers() == std::vector<double>({1, -2, 3, 1, -2, 3}));
     const auto copied = flat->getAttribute("position");
     CHECK(copied->normalized && copied->raw(0) == 32768 && copied->raw(3) == 32768);
 }
@@ -71,6 +107,9 @@ void floatsMatchComponents() {
         const std::vector<double> samples = {0.0, -0.0, -1, 0.5, 65535, 4294967295.0, std::nan(""), INFINITY, -INFINITY};
         auto attribute = BufferAttribute::fromDoubles(scalar, samples, 3, true);
         attribute->setCount(1);
+        const auto clone = attribute->clone();
+        CHECK(clone->count() == 1 && clone->store != attribute->store);
+        CHECK(clone->store->count() == samples.size());
         const auto before = attribute->store->writes();
         const auto numbers = attribute->toNumbers();
         CHECK(numbers.size() == samples.size());
@@ -123,6 +162,11 @@ void floatsMatchComponents() {
 void outOfRange() {
     auto a = std::make_shared<BufferAttribute>(Scalar::F32, 6, 3);
     CHECK(std::isnan(a->getX(1000000000)));
+    BufferGeometry geometry;
+    geometry.setAttribute("position", BufferAttribute::fromFloats({1, 2, 3, 4}, 3));
+    geometry.setIndexFromArray({1, 9});
+    const auto expanded = geometry.toNonIndexed()->getAttribute("position");
+    CHECK(expanded->raw(0) == 4 && std::isnan(expanded->raw(1)) && std::isnan(expanded->raw(3)));
     a->setX(1000000000, 1);
     uint64_t at = 0;
     CHECK(!a->element(UINT64_MAX / 3 + 1, 0, at));
@@ -162,6 +206,21 @@ void plainBounds() {
                     CHECK(same(c.center.x, d.center.x) && same(c.center.y, d.center.y) && same(c.center.z, d.center.z));
                     CHECK(same(c.radius, d.radius));
                 }
+
+    // A base vertex can stay inside the old sphere while its relative target moves outside.
+    BufferGeometry moving;
+    auto position = BufferAttribute::fromFloats({0, 0, 0}, 3);
+    moving.setAttribute("position", position);
+    moving.morphTargetsRelative = true;
+    moving.morphPositions.push_back(BufferAttribute::fromFloats({10, 0, 0}, 3));
+    moving.computeBoundingSphere();
+    CHECK(moving.boundingSphere->center.x == 5 && moving.boundingSphere->radius == 5);
+    const auto version = position->version();
+    position->setXYZ(0, 5, 0, 0);
+    position->addUpdateRange(0, 3);
+    position->setNeedsUpdate();
+    if (!moving.growBoundingSphere(version)) moving.computeBoundingSphere();
+    CHECK(moving.boundingSphere->center.x + moving.boundingSphere->radius >= 15);
 }
 
 // Compare the SIMD path to the exact ordered scalar float scan, including signed zero,

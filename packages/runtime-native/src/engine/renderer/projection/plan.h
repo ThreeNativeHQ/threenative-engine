@@ -209,10 +209,11 @@ inline bool sameUniforms(const Material& a, const Material& b) {
            a.polygonOffsetUnits == b.polygonOffsetUnits &&
            a.blending == b.blending && a.blendFactors() == b.blendFactors() &&
            a.side == b.side && a.visible == b.visible &&
-           a.toneMapped == b.toneMapped && a.fog == b.fog &&
+           a.toneMapped == b.toneMapped && a.fog == b.fog && a.lights == b.lights &&
            ((a.opacity == b.opacity) & (a.alphaTest == b.alphaTest) & (a.alphaHash == b.alphaHash) & (a.alphaToCoverage == b.alphaToCoverage) & (a.depthPrepass == b.depthPrepass) & eq(a.emissive, b.emissive) &
             (a.emissiveIntensity == b.emissiveIntensity) & (a.roughness == b.roughness) &
             (a.metalness == b.metalness) & eq(a.specular, b.specular) & (a.shininess == b.shininess) &
+            (a.combine == b.combine) & (a.reflectivity == b.reflectivity) &
             (a.ior == b.ior) & (a.specularIntensity == b.specularIntensity) & eq(a.specularColor, b.specularColor) &
             (a.clearcoat == b.clearcoat) & (a.clearcoatRoughness == b.clearcoatRoughness) &
             (a.clearcoatNormalScale.x == b.clearcoatNormalScale.x) & (a.clearcoatNormalScale.y == b.clearcoatNormalScale.y) &
@@ -289,6 +290,8 @@ inline std::size_t uniformHash(const Material& m) {
                      m.specular.g,
                      m.specular.b,
                      m.shininess,
+                     m.combine,
+                     m.reflectivity,
                      m.ior,
                      m.specularIntensity,
                      m.specularColor.r,
@@ -305,6 +308,7 @@ inline std::size_t uniformHash(const Material& m) {
                      m.anisotropyRotation,
                      m.dispersion,
                      m.envMapIntensity,
+                     double(m.lights),
                      double(m.fog),
                      double(m.vertexColors),
                      double(m.flatShading),

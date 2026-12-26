@@ -81,7 +81,9 @@ std::string run(Runtime& rt, Adapter& adapter, const char* source,
 }
 
 Runtime& runtime() {
-    static Runtime rt;
+    // Dispose the isolate before static destructors run. Its final backing-store
+    // callbacks still enqueue leases in the adapter's process-wide release queue.
+    thread_local Runtime rt;
     return rt;
 }
 
@@ -753,6 +755,7 @@ void mrtNode() {
         CHECK(ran);
         return result;
     };
+    CHECK(evaluate("new MeshStandardNodeMaterial().mrtNode === null")->IsTrue());
     const auto material = evaluate(R"JS(
         const m = new MeshStandardNodeMaterial();
         m.mrtNode = { isMRTNode: true, outputs: { diagnostic: tsl.vec4(1, 0, 0, 1), coverage: tsl.float(0.5) } };
@@ -784,6 +787,49 @@ void mrtNode() {
     CHECK(withSlots.size() == 2 && withSlots[0].first == "normal" && withSlots[1].first == "diagnostic");
     evaluate("mrtMaterial.mrtNode = null; 0");
     CHECK(tn::abi::mrtOutputs(handle).empty());
+    CHECK(evaluate("mrtMaterial.mrtNode === null")->IsTrue());
+    CHECK(evaluate(R"JS((() => {
+        const empty = { isMRTNode: true, outputs: {} };
+        mrtMaterial.mrtNode = empty;
+        const copy = new MeshStandardNodeMaterial().copy(mrtMaterial);
+        const clone = mrtMaterial.clone();
+        if (mrtMaterial.mrtNode !== empty || copy.mrtNode !== empty || clone.mrtNode !== empty) return false;
+        mrtMaterial.mrtNode = null;
+        copy.copy(mrtMaterial);
+        return copy.mrtNode === null && clone.mrtNode === empty;
+    })())JS")->IsTrue());
+    // A classic source has no node slots. Preserve both the MRT wrapper (including
+    // its pass marker) and the engine graph, then clear both on an empty node copy.
+    for (const char* name : {"MeshLambertNodeMaterial", "MeshPhongNodeMaterial"}) {
+        ctx->Global()->Set(ctx, v8::String::NewFromUtf8Literal(rt.isolate, "Lit"), evaluate(name)).Check();
+        const auto lit = evaluate(R"JS((() => {
+            const dst = new Lit();
+            globalThis.litColor = tsl.vec3(1, 0, 0);
+            dst.colorNode = litColor;
+            const output = Object.freeze({ isMRTSlot: true, name: 'output' });
+            globalThis.litMrt = { isMRTNode: true, outputs: { output, diagnostic: tsl.vec4(0, 1, 0, 1) } };
+            globalThis.litCopy = dst;
+            dst.mrtNode = litMrt;
+            return dst;
+        })())JS");
+        tn_handle_t dst{};
+        CHECK(adapter.unwrap(lit, dst));
+        const auto before = tn::abi::mrtOutputs(dst);
+        CHECK(before.size() == 1 && before.front().first == "diagnostic");
+        CHECK(evaluate(R"JS((() => {
+            const classic = new MeshBasicMaterial({ opacity: 0.75 });
+            return litCopy.copy(classic) === litCopy && litCopy.opacity === 0.75 &&
+                litColor !== null && litCopy.colorNode === litColor && litCopy.mrtNode === litMrt;
+        })())JS")->IsTrue());
+        CHECK(tn::abi::mrtOutputs(dst) == before);
+        CHECK(evaluate(R"JS((() => {
+            const clone = litCopy.clone();
+            litCopy.copy(new Lit());
+            return clone !== litCopy && clone.mrtNode === litMrt && clone.colorNode === litColor &&
+                litCopy.mrtNode === null && litCopy.colorNode === null;
+        })())JS")->IsTrue());
+        CHECK(tn::abi::mrtOutputs(dst).empty());
+    }
 }
 
 void tslApi() {
@@ -1824,6 +1870,21 @@ void raycasterLOD() {
         assert(lod.getObjectForDistance(8) === b && lod.getObjectForDistance(7.99)===a);
         r.set(new Vector3(0.2,-0.3,9),new Vector3(0,0,-1));
         assert(r.intersectObject(lod,false)[0].object===b);
+        lod.transition = true;
+        camera.position.z = 9; camera.updateMatrixWorld(true);
+        lod.update(camera);
+        assert(lod.getTransitionProgress() === 0.5 && a.visible && b.visible);
+        const dest = new LOD();
+        let appended = 0;
+        dest.addEventListener('childadded', () => {
+            assert(dest.autoUpdate && !dest.transition);
+            if (++appended === 1) {
+                for (let i = 0; i < 32; ++i) lod.addLevel(new Object3D(), 20 + i);
+            }
+        });
+        dest.copy(lod);
+        assert(appended === 2 && dest.levels.length === 2 && dest.levels[1].distance === 10);
+        assert(dest.transition && !dest.autoUpdate && dest.getTransitionProgress() === 0);
         assert(lod.removeLevel(10) && !lod.removeLevel(10));
         // Malformed arrays fail at the shared binding boundary, rather than returning no hits.
         let rejected=false; try { r.intersectObjects([new Vector3()]); } catch { rejected=true; }
@@ -1930,11 +1991,29 @@ void skeletal() {
         check(custom===mixer, 'dispatchEvent');
         // three's graph events on Object3D (PRD-553): core tracks LOD and clustered meshes with them.
         const graph = []; const parentNode = new Object3D(); const childNode = new Object3D();
+        let addedCount = 0;
+        const onAdded = () => ++addedCount;
+        childNode.addEventListener('added', onAdded);
+        childNode.removeEventListener('added', onAdded);
+        parentNode.add(childNode); parentNode.remove(childNode);
+        check(addedCount === 0, 'native listener removed');
+        childNode.addEventListener('added', onAdded);
         const tag = (o) => o===parentNode ? 'parent' : o===childNode ? 'child' : '?';
         for (const node of [parentNode, childNode]) for (const type of ['added', 'removed', 'childadded', 'childremoved'])
             node.addEventListener(type, (e) => graph.push(e.type + ':' + tag(e.target) + (e.child ? '>' + tag(e.child) : '')));
         parentNode.add(childNode); parentNode.remove(childNode);
+        check(addedCount === 1, 'native listener re-armed once');
         check(graph.join(' ')==='added:child childadded:parent>child removed:child childremoved:parent>child', 'graph events ' + graph.join(' '));
+        // Each fresh clone may grow the wrapper table during event conversion.
+        const sourceNode = new Object3D(), copiedNode = new Object3D(), delivered = [];
+        for (let i = 0; i < 256; ++i) sourceNode.add(new Object3D());
+        copiedNode.addEventListener('childadded', function (e) {
+            check(e.target === copiedNode && this === copiedNode, 'copy event target');
+            delivered.push(e.child);
+        });
+        copiedNode.copy(sourceNode);
+        const copies = copiedNode.children;
+        check(delivered.length === 256 && delivered.every((child, i) => child === copies[i]), 'copy event children');
         // A "finished" listener that uncaches its action runs after the update's loops, so the
         // other active action still advances and the loop never reads past the shrunk list.
         const mixer2 = new AnimationMixer(root);
@@ -1970,6 +2049,18 @@ void skeletal() {
         check(held.blendMode === 2500, 'blendMode reads three NormalAnimationBlendMode');
         held.blendMode = 2501;
         check(held.blendMode === 2501 && held.toJSON().blendMode === 2501, 'blendMode writes');
+        held.blendMode = 2.5;
+        check(held.clone().blendMode === 2.5 && held.toJSON().blendMode === 2.5, 'numeric blend mode retained');
+        const target = new Group();
+        const fallbackMixer = new AnimationMixer(target);
+        const fallback = new AnimationClip('fallback', 1, [new NumberKeyframeTrack('.position[x]', [0,1], [2,6])], -3);
+        target.position.x = 9;
+        const fallbackAction = fallbackMixer.clipAction(fallback).play();
+        fallbackMixer.update(0.5);
+        check(target.position.x === 4, 'unknown mode uses normal accumulation');
+        check(fallbackMixer.clipAction(fallback) === fallbackAction, 'same blend mode reuses action');
+        fallback.blendMode = 2500;
+        check(fallbackMixer.clipAction(fallback) !== fallbackAction, 'distinct blend mode creates a new action');
         return 'ok';
       })()
     )JS";
@@ -1996,6 +2087,17 @@ void attributeArrays() {
         const index = new BoxGeometry().getIndex();
         const wide = new BufferAttribute(new Uint32Array([7, 8]), 1);
         wide.array[1] = 9;
+        for (const View of [Uint8Array, Uint8ClampedArray]) {
+            const bytes = new BufferAttribute(new View([1, 2, 3, 4]), 1);
+            const held = bytes.array;
+            held[0] = -1;
+            held[1] = 256;
+            bytes.setX(2, 3.5);
+            const expected = View === Uint8ClampedArray ? '0,255,4,4' : '255,0,3,4';
+            if (!(held instanceof View) || held !== bytes.array || held.join() !== expected ||
+                !(bytes.clone().array instanceof View) || bytes.getX(0) !== held[0])
+                throw new Error(View.name + ' lost storage semantics: ' + held);
+        }
         // instanceMatrix is assignable, as in three: a stand-in sharing the source's buffer sees its later writes.
         const source = new InstancedMesh(new BoxGeometry(), new MeshBasicMaterial(), 2);
         const standIn = new InstancedMesh(source.geometry, source.material, 2);
@@ -2101,6 +2203,14 @@ void materialSlots() {
     value.kind = TN_VALUE_BOOL; value.boolean = 1;
     CHECK(tn_set(handle, "needsUpdate", &value, &diagnostic) == TN_OK);
     CHECK(stats.writes == 7 && material.version() == before + 8);
+    tn_value_t visible{};
+    CHECK(tn_get(handle, "version", &visible, &diagnostic) == TN_OK && visible.number == 1);
+    for (double threshold : {0.25, 0.5, 0.0}) {
+        value = {}; value.kind = TN_VALUE_NUMBER; value.number = threshold;
+        CHECK(tn_set(handle, "alphaTest", &value, &diagnostic) == TN_OK);
+    }
+    CHECK(tn_get(handle, "version", &visible, &diagnostic) == TN_OK && visible.number == 3);
+    CHECK(material.version() == before + 11);
     stats = saved;
 
 }
@@ -2552,6 +2662,65 @@ void jsMathMembers() {
     adapter.setJsMath(true);
     const std::string got = run(rt, adapter, R"JS(
         const material = new MeshStandardMaterial();
+        const tint = new Color(0.25, 0.5, 0.75);
+        const dst = new MeshStandardMaterial({ blendColor: tint });
+        const old = dst.blendColor;
+        if (old === tint || old.g !== 0.5) throw new Error("blendColor parameters");
+        dst.blendColor = tint;
+        material.blendColor = tint;
+        tint.r = 0.875;
+        if (dst.blendColor !== tint || dst.clone().blendColor.r !== 0.875) throw new Error("blendColor assignment");
+        dst.setValues({ blendColor: 0xff0000 });
+        if (tint.g !== 0 || material.blendColor !== tint || old.g !== 0.5) throw new Error("blendColor setValues");
+        const src = new MeshStandardMaterial({ blendColor: 0x00ff00 });
+        dst.copy(src);
+        if (dst.blendColor !== tint || tint.g !== 1 || tint.r !== 0) throw new Error("blendColor copy");
+        material.blendColor = src.blendColor;
+        src.blendColor.b = 0.625;
+        if (material.blendColor !== src.blendColor || material.clone().blendColor.b !== 0.625)
+            throw new Error("blendColor view assignment");
+        {
+            const dst = new MeshStandardMaterial();
+            const original = dst.blendColor;
+            const fault = {};
+            const expectFailure = (input, expected) => {
+                const before = Object.getOwnPropertyDescriptors(input);
+                let error;
+                try { dst.blendColor = input; } catch (caught) { error = caught; }
+                if (expected === TypeError ? !(error instanceof TypeError) : error !== expected)
+                    throw new Error("blendColor lost the original exception");
+                if (dst.blendColor !== original) throw new Error("blendColor changed on failure");
+                for (const lane of ["r", "g", "b"]) {
+                    const now = Object.getOwnPropertyDescriptor(input, lane);
+                    for (const key of ["get", "set", "value", "writable", "configurable", "enumerable"])
+                        if (now[key] !== before[lane][key]) throw new Error("partial Color promotion: " + lane);
+                }
+            };
+            const locked = new Color(1, 0, 0);
+            Object.defineProperty(locked, "g", { configurable: false });
+            expectFailure(locked, TypeError);
+            const throwing = new Color(1, 0, 0);
+            const reads = [];
+            Object.defineProperty(throwing, "r", { get() { reads.push("r"); return 1; } });
+            Object.defineProperty(throwing, "g", { get() { reads.push("g"); throw fault; } });
+            Object.defineProperty(throwing, "b", { get() { reads.push("b"); return 0; } });
+            expectFailure(throwing, fault);
+            if (reads.join() !== "r,g") throw new Error("Color reads continued after a throw");
+            const conversion = new Color(1, 0, 0);
+            conversion.g = { valueOf() { throw fault; } };
+            expectFailure(conversion, fault);
+            const tagged = new Color();
+            Object.defineProperty(tagged, "$tn", { get() { throw fault; } });
+            expectFailure(tagged, fault);
+            const next = new Color(0.25, 0.5, 0.75);
+            Object.defineProperty(next, "g", { enumerable: false });
+            Object.defineProperty(next, "b", { writable: false });
+            dst.blendColor = next;
+            next.r = 0.875;
+            if (dst.blendColor !== next || dst.clone().blendColor.r !== 0.875 ||
+                Object.keys(next).includes("g") || Reflect.set(next, "b", 1) || next.b !== 0.75)
+                throw new Error("Color promotion did not preserve channel attributes");
+        }
         material.color.r = 0.25; material.color.set(0.25, 0.5, 0.75);
         const copy = material.clone();
         const color = `${copy.color.r} ${copy.color.g} ${copy.color.b} ${copy.color.isColor} ${material.color === material.color}`;

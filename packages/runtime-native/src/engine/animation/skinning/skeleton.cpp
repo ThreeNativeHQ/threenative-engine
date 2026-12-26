@@ -2,10 +2,12 @@
 // for method, over the ported Object3D and Matrix4. Skeleton never throws; a null bone slot is
 // three's `undefined`, skipped by pose and replaced by the identity in update.
 
+#include "engine/foundation/operation_trace.h"
 #include "engine/animation/skinning/skeleton.h"
 #include "engine/scene/camera.h"
 #include "engine/scene/lights.h"
 #include "engine/scene/raycaster.h"
+#include "engine/scene/texture.h"
 
 #include <algorithm>
 #include <atomic>
@@ -125,7 +127,9 @@ void Skeleton::refreshBoneLiveness() const {
 }
 
 void Skeleton::init() {
+    TN_TRACE_OPERATION();
     revokeGpuSkinning();
+    paletteDue_ = false;
     markPoseChanged();
     ++boneMatricesVersion_;
     lastBoneEvaluations_.clear();
@@ -141,6 +145,7 @@ void Skeleton::init() {
 }
 
 void Skeleton::calculateInverses() {
+    TN_TRACE_OPERATION();
     revokeGpuSkinning();
     markPoseChanged();
     ++inverseRevision_;
@@ -153,6 +158,7 @@ void Skeleton::calculateInverses() {
 }
 
 void Skeleton::pose() {
+    TN_TRACE_OPERATION();
     revokeGpuSkinning();
     // Recover the bind-time world matrices.
     for (std::size_t i = 0; i < bones.size(); ++i) {
@@ -175,7 +181,25 @@ void Skeleton::pose() {
 }
 
 void Skeleton::update() {
+    TN_TRACE_OPERATION();
     updateAfterWorldWalk(0);
+    if (boneTexture) boneTexture->needsUpdate();
+}
+
+void Skeleton::dispose(bool (*listenerFailed)()) {
+    TN_TRACE_OPERATION();
+    // r188 disposes each texture before clearing its slot. Pin the object across callbacks,
+    // which may replace either slot. The palette and bones remain usable.
+    if (auto current = boneTexture) {
+        current->dispose();
+        if (listenerFailed && listenerFailed()) return;
+        boneTexture.reset();
+    }
+    if (auto previous = previousBoneTexture) {
+        previous->dispose();
+        if (listenerFailed && listenerFailed()) return;
+        previousBoneTexture.reset();
+    }
 }
 
 void Skeleton::deferWorldPalette(uint64_t firstEvaluation) {
@@ -527,7 +551,7 @@ namespace {
 
 // three's LightShadow.copy: the receiver-side settings and the shadow camera's own frustum, which is
 // what a mirrored light needs to cast the shadow the game's light casts.
-void copyShadow(LightShadow& to, const LightShadow& from) {
+void copyShadowSettings(LightShadow& to, const LightShadow& from) {
     to.intensity = from.intensity;
     to.bias = from.bias;
     to.normalBias = from.normalBias;
@@ -535,6 +559,10 @@ void copyShadow(LightShadow& to, const LightShadow& from) {
     to.mapSize = from.mapSize;
     to.focus = from.focus;
     to.aspect = from.aspect;
+}
+
+void copyShadow(LightShadow& to, const LightShadow& from) {
+    copyShadowSettings(to, from);
     if (from.camera->type() == "OrthographicCamera")
         static_cast<OrthographicCamera&>(*to.camera).copy(static_cast<const OrthographicCamera&>(*from.camera));
     else if (from.camera->type() == "PerspectiveCamera")
@@ -543,9 +571,11 @@ void copyShadow(LightShadow& to, const LightShadow& from) {
 
 // Construct an empty instance of `source`'s concrete Object3D subclass; null for unsupported kinds.
 std::shared_ptr<Object3D> makeEmptyClone(const Object3D& source, std::string& error) {
-    const auto kind = source.type();
+    const auto kind = bindingType(source);
     if (kind == "Object3D") return std::make_shared<Object3D>();
     if (kind == "Group") return std::make_shared<Group>();
+    if (kind == "ClippingGroup") return std::make_shared<ClippingGroup>();
+    if (kind == "BundleGroup") return std::make_shared<BundleGroup>();
     if (kind == "Bone") return std::make_shared<Bone>();
     if (kind == "Scene") return std::make_shared<Scene>();
     if (kind == "Mesh") return std::make_shared<Mesh>();
@@ -566,9 +596,13 @@ std::shared_ptr<Object3D> makeEmptyClone(const Object3D& source, std::string& er
     if (kind == "OrthographicCamera") return std::make_shared<OrthographicCamera>();
     if (kind == "Camera") return std::make_shared<Camera>();
     if (kind == "AmbientLight") return std::make_shared<AmbientLight>();
+    if (kind == "LightProbe") return std::make_shared<LightProbe>();
     if (kind == "HemisphereLight") return std::make_shared<HemisphereLight>();
     if (kind == "DirectionalLight") return std::make_shared<DirectionalLight>();
     if (kind == "PointLight") return std::make_shared<PointLight>();
+    if (kind == "RectAreaLight") return std::make_shared<RectAreaLight>();
+    if (kind == "IESSpotLight") return std::make_shared<IESSpotLight>();
+    if (kind == "ProjectorLight") return std::make_shared<ProjectorLight>();
     if (kind == "SpotLight") return std::make_shared<SpotLight>();
     error = "TN_NATIVE_CLONE_UNSUPPORTED: " + std::string(kind);
     return nullptr;
@@ -596,14 +630,6 @@ bool copyObject(Object3D& target, const Object3D& source, bool recursive, std::s
         target.copy(source);
     }
 
-    if (auto* dstMesh = dynamic_cast<Mesh*>(&target)) {
-        if (const auto* srcMesh = dynamic_cast<const Mesh*>(&source)) {
-            dstMesh->geometry = srcMesh->geometry;
-            dstMesh->material = srcMesh->material;
-            dstMesh->materials = srcMesh->materials;
-            dstMesh->morphTargetInfluences = srcMesh->morphTargetInfluences;
-        }
-    }
     if (auto* dstInst = dynamic_cast<InstancedMesh*>(&target)) {
         if (const auto* srcInst = dynamic_cast<const InstancedMesh*>(&source)) {
             dstInst->count = srcInst->count;
@@ -637,12 +663,59 @@ bool copyObject(Object3D& target, const Object3D& source, bool recursive, std::s
     if (auto* dstSprite = dynamic_cast<Sprite*>(&target)) {
         if (const auto* srcSprite = dynamic_cast<const Sprite*>(&source)) dstSprite->center = srcSprite->center;
     }
+    // three's LOD.copy ignores `recursive` and re-clones every level object into `levels` (which adds them as children).
+    if (auto* dstLod = dynamic_cast<LOD*>(&target)) {
+        if (const auto* srcLod = dynamic_cast<const LOD*>(&source)) {
+            // Child listeners may edit the source, including when a node copies itself.
+            const size_t count = srcLod->levels.size();
+            for (size_t i = 0; i < count; ++i) {
+                if (i >= srcLod->levels.size()) {
+                    error = "LOD level removed during copy";
+                    return false;
+                }
+                const auto level = srcLod->levels[i];
+                auto child = cloneObject(*level.object, true, error);
+                if (!child) return false;
+                Event copied{"__tnCopyChild", nullptr, child.get()};
+                target.dispatchEvent(copied);
+                dstLod->addLevel(*child, level.distance, level.hysteresis);
+            }
+            dstLod->autoUpdate = srcLod->autoUpdate;
+            dstLod->transition = srcLod->transition;
+            return true;
+        }
+    }
+
+    if (recursive) {
+        const auto children = source.children;
+        for (const auto* child : children) {
+            auto next = cloneObject(*child, true, error);
+            if (!next) return false;
+            // Publish wrapper metadata before add() invokes game listeners.
+            Event copied{"__tnCopyChild", nullptr, next.get()};
+            target.dispatchEvent(copied);
+            target.add(*next);
+        }
+    }
     if (auto* dstLight = dynamic_cast<Light*>(&target)) {
         if (const auto* srcLight = dynamic_cast<const Light*>(&source)) {
             dstLight->color.copy(srcLight->color);
             dstLight->intensity = srcLight->intensity;
         }
-        if (auto* dstHemi = dynamic_cast<HemisphereLight*>(dstLight)) {
+        if (auto* dstProbe = dynamic_cast<LightProbe*>(dstLight)) {
+            const auto* srcProbe = dynamic_cast<const LightProbe*>(&source);
+            if (!srcProbe || !srcProbe->sh || !dstProbe->sh) {
+                error = "LightProbe.copy requires spherical harmonics";
+                return false;
+            }
+            // The destination's retained sh and coefficient vectors survive copy.
+            dstProbe->sh->copy(*srcProbe->sh);
+        } else if (auto* dstArea = dynamic_cast<RectAreaLight*>(dstLight)) {
+            if (const auto* srcArea = dynamic_cast<const RectAreaLight*>(&source)) {
+                dstArea->width = srcArea->width;
+                dstArea->height = srcArea->height;
+            }
+        } else if (auto* dstHemi = dynamic_cast<HemisphereLight*>(dstLight)) {
             if (const auto* srcHemi = dynamic_cast<const HemisphereLight*>(&source))
                 dstHemi->groundColor.copy(srcHemi->groundColor);
         } else if (auto* dstDir = dynamic_cast<DirectionalLight*>(dstLight)) {
@@ -660,37 +733,92 @@ bool copyObject(Object3D& target, const Object3D& source, bool recursive, std::s
             }
         } else if (auto* dstSpot = dynamic_cast<SpotLight*>(dstLight)) {
             if (const auto* srcSpot = dynamic_cast<const SpotLight*>(&source)) {
+                // SpotLight.copy clones both subgraphs even for copy(source, false).
+                // A target or shadow camera can lead back to a light outside the scene tree.
+                static thread_local std::vector<const SpotLight*> copying;
+                if (std::find(copying.begin(), copying.end(), srcSpot) != copying.end()) {
+                    error = "TN_NATIVE_CLONE_UNSUPPORTED: cyclic SpotLight target or shadow camera";
+                    return false;
+                }
+                copying.push_back(srcSpot);
+                struct Pop {
+                    std::vector<const SpotLight*>& path;
+                    ~Pop() { path.pop_back(); }
+                } pop{copying};
                 dstSpot->distance = srcSpot->distance;
                 dstSpot->angle = srcSpot->angle;
                 dstSpot->penumbra = srcSpot->penumbra;
                 dstSpot->decay = srcSpot->decay;
+                const auto aim = srcSpot->target;
+                const auto shadow = srcSpot->shadow;
+                if (!aim || !shadow || !shadow->camera) {
+                    error = "SpotLight.copy requires a target and shadow camera";
+                    return false;
+                }
+                auto targetClone = cloneObject(*aim, true, error);
+                if (!targetClone) return false;
+                // Publish each clone's game metadata before assignment, as for ordinary children.
+                Event copiedTarget{"__tnCopyChild", nullptr, targetClone.get()};
+                target.dispatchEvent(copiedTarget);
+                dstSpot->target = std::move(targetClone);
+                dstSpot->map = srcSpot->map;
+                auto camera = std::dynamic_pointer_cast<PerspectiveCamera>(cloneObject(*shadow->camera, true, error));
+                if (!camera) {
+                    if (error.empty()) error = "SpotLight.copy needs a perspective shadow camera";
+                    return false;
+                }
+                Event copiedCamera{"__tnCopyChild", nullptr, camera.get()};
+                target.dispatchEvent(copiedCamera);
+                auto next = std::make_shared<LightShadow>(std::move(camera));
+                copyShadowSettings(*next, *shadow);
+                next->autoUpdate = shadow->autoUpdate;
+                next->needsUpdate = shadow->needsUpdate;
+                next->sourceRadiusFilter = shadow->sourceRadiusFilter;
+                dstSpot->shadow = std::move(next);
+                if (auto* ies = dynamic_cast<IESSpotLight*>(dstSpot)) {
+                    if (const auto* from = dynamic_cast<const IESSpotLight*>(srcSpot)) ies->iesMap = from->iesMap;
+                    else ies->iesMap = SpotLight::MapSlot{nullptr, {}, true};
+                }
+                if (auto* projector = dynamic_cast<ProjectorLight*>(dstSpot)) {
+                    if (const auto* from = dynamic_cast<const ProjectorLight*>(srcSpot)) projector->aspect = from->aspect;
+                    else projector->aspect = ProjectorLight::Aspect{std::nullopt, true};
+                }
                 dstSpot->sourceRadius = srcSpot->sourceRadius;
-                dstSpot->target = std::make_shared<Object3D>();
-                if (srcSpot->target) dstSpot->target->copy(*srcSpot->target);
-                copyShadow(dstSpot->shadow, srcSpot->shadow);
             }
         }
     }
 
-    // three's LOD.copy ignores `recursive` and re-clones every level object into `levels` (which adds them as children).
-    if (auto* dstLod = dynamic_cast<LOD*>(&target)) {
-        if (const auto* srcLod = dynamic_cast<const LOD*>(&source)) {
-            dstLod->autoUpdate = srcLod->autoUpdate;
-            for (const auto& level : srcLod->levels) {
-                auto child = cloneObject(*level.object, true, error);
-                if (!child) return false;
-                dstLod->addLevel(*child, level.distance, level.hysteresis);
-            }
-            return true;
+    if (auto* mesh = dynamic_cast<Mesh*>(&target)) {
+        const auto* from = dynamic_cast<const Mesh*>(&source);
+        const auto* sprite = dynamic_cast<const Sprite*>(from);
+        const auto* instances = dynamic_cast<const InstancedMesh*>(from);
+        mesh->missingMaterial = !from || from->missingMaterial;
+        mesh->material = from ? from->material : nullptr;
+        mesh->materialArray = from && from->materialArray;
+        if (from) mesh->materials = from->materials;
+        else mesh->materials.clear();
+        mesh->missingCount = !from || from->missingCount || dynamic_cast<const Line*>(from) ||
+                             dynamic_cast<const Points*>(from);
+        if (!mesh->missingCount) {
+            const double count = sprite ? sprite->count : instances ? instances->count : from->count;
+            if (auto* dst = dynamic_cast<Sprite*>(mesh)) {
+                if (!(count >= 0 && count <= UINT32_MAX && std::floor(count) == count)) {
+                    error = "Sprite count must be a whole number of instances";
+                    return false;
+                }
+                dst->count = static_cast<uint32_t>(count);
+            } else mesh->count = count;
         }
-    }
-
-    if (recursive) {
-        const auto children = source.children;
-        for (const auto* child : children) {
-            auto next = cloneObject(*child, true, error);
-            if (!next) return false;
-            target.add(*next);
+        if (!dynamic_cast<Sprite*>(mesh)) {
+            mesh->missingGeometry = !from || from->missingGeometry;
+            // BatchedMesh::copyBatch already cloned the combined geometry along with its slot offsets.
+            if (!dynamic_cast<BatchedMesh*>(mesh) || !dynamic_cast<const BatchedMesh*>(from))
+                mesh->geometry = from ? from->geometry : nullptr;
+            mesh->hasInfluences = from && from->hasInfluences;
+            if (from) mesh->morphTargetInfluences = from->morphTargetInfluences;
+            else mesh->morphTargetInfluences.clear();
+            mesh->morphTargetDictionary = from ? from->morphTargetDictionary : std::nullopt;
+            ++mesh->dictionaryRevision;
         }
     }
     return true;
@@ -712,6 +840,8 @@ std::shared_ptr<Object3D> cloneSkeleton(const Object3D& source, std::string& err
         const auto kind = from.type();
         if (kind == "Object3D") to = std::make_shared<Object3D>();
         else if (kind == "Group") to = std::make_shared<Group>();
+        else if (kind == "ClippingGroup") to = std::make_shared<ClippingGroup>();
+        else if (kind == "BundleGroup") to = std::make_shared<BundleGroup>();
         else if (kind == "Bone") to = std::make_shared<Bone>();
         else if (kind == "Mesh" || kind == "SkinnedMesh") {
             const auto& mesh = static_cast<const Mesh&>(from);

@@ -18,7 +18,15 @@ namespace tn::engine::animation {
 
 // three's constants, by meaning: LoopOnce/LoopRepeat/LoopPingPong and the two blend modes.
 enum class Loop { Once, Repeat, PingPong };
-enum class BlendMode { Normal, Additive };
+// r188 preserves the supplied number for action identity and serialization.
+// Only Additive changes accumulation. Every other value uses the normal path.
+struct BlendMode {
+    enum Known { Normal = 2500, Additive = 2501 };
+    constexpr BlendMode(Known mode = Normal) : value(mode) {}
+    explicit constexpr BlendMode(double mode) : value(mode) {}
+    bool operator==(const BlendMode&) const = default;
+    double value;
+};
 /** A track's ValueTypeName. String tracks are not carried yet. */
 enum class TrackType { Number, Vector, Quaternion, Color, Bool };
 

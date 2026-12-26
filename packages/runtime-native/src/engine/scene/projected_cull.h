@@ -101,6 +101,7 @@ private:
         uint32_t end;            // index past this node's subtree
         bool cameraAttached;
         bool instanced;          // an InstancedMesh: its own bound comes first
+        bool batched;            // a BatchedMesh requires an instance-aware bound
         // The mesh's geometry and its position attribute at that geometry's revision, so a frame does not
         // look "position" up in the attribute map (most of the cull's time in Midway flight).
         const BufferGeometry* geometry = nullptr;

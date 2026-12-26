@@ -41,11 +41,11 @@ inline engine::Material* materialOf(binding::Object& object) {
 template <typename Texel>
 std::shared_ptr<engine::DataTexture> dataTexture(uint32_t width, uint32_t height, Texel texel) {
     auto map = std::make_shared<engine::DataTexture>();
-    map->width = width; map->height = height; map->data.resize(std::size_t(width) * height * 4);
+    map->width() = width; map->height() = height; map->data().resize(std::size_t(width) * height * 4);
     for (uint32_t y = 0; y < height; ++y) for (uint32_t x = 0; x < width; ++x) {
         const auto rgb = texel(x, y);
         const auto at = (std::size_t(y) * width + x) * 4;
-        map->data[at] = rgb[0]; map->data[at + 1] = rgb[1]; map->data[at + 2] = rgb[2]; map->data[at + 3] = 255;
+        map->data()[at] = rgb[0]; map->data()[at + 1] = rgb[1]; map->data()[at + 2] = rgb[2]; map->data()[at + 3] = 255;
     }
     map->magFilter = static_cast<uint16_t>(engine::TextureFilter::Linear);
     map->minFilter = static_cast<uint16_t>(engine::TextureFilter::Linear);
@@ -56,13 +56,13 @@ std::shared_ptr<engine::DataTexture> dataTexture(uint32_t width, uint32_t height
 /** The equirectangular sky of the JS programs' equirectSky(): asymmetric bands. */
 inline std::shared_ptr<engine::DataTexture> equirectSky() {
     auto sky = std::make_shared<engine::DataTexture>();
-    sky->width = 128; sky->height = 64; sky->data.resize(128 * 64 * 4);
+    sky->width() = 128; sky->height() = 64; sky->data().resize(128 * 64 * 4);
     for (uint32_t y = 0; y < 64; ++y) for (uint32_t x = 0; x < 128; ++x) {
         const auto at = (y * 128 + x) * 4;
-        sky->data[at] = 20 + (x * 160) % 220;
-        sky->data[at + 1] = 30 + y * 180 / 64;
-        sky->data[at + 2] = 220 - x * 150 / 128;
-        sky->data[at + 3] = 255;
+        sky->data()[at] = 20 + (x * 160) % 220;
+        sky->data()[at + 1] = 30 + y * 180 / 64;
+        sky->data()[at + 2] = 220 - x * 150 / 128;
+        sky->data()[at + 3] = 255;
     }
     sky->mapping = 303; sky->colorSpace = engine::TextureColorSpace::SRGB;
     sky->magFilter = static_cast<uint16_t>(engine::TextureFilter::Linear);
@@ -74,11 +74,11 @@ inline std::shared_ptr<engine::DataTexture> equirectSky() {
 /** The JS programs' checker(): 8 x 8, nearest-filtered, texels 255 and 64 alternating in r, g, b. */
 inline std::shared_ptr<engine::DataTexture> checker() {
     auto map = std::make_shared<engine::DataTexture>();
-    map->width = 8; map->height = 8; map->data.resize(8 * 8 * 4);
+    map->width() = 8; map->height() = 8; map->data().resize(8 * 8 * 4);
     for (uint32_t i = 0; i < 64; ++i) {
         const uint8_t value = ((i % 8) + i / 8) % 2 ? 255 : 64;
-        map->data[i * 4] = map->data[i * 4 + 1] = map->data[i * 4 + 2] = value;
-        map->data[i * 4 + 3] = 255;
+        map->data()[i * 4] = map->data()[i * 4 + 1] = map->data()[i * 4 + 2] = value;
+        map->data()[i * 4 + 3] = 255;
     }
     map->magFilter = map->minFilter = static_cast<uint16_t>(engine::TextureFilter::Nearest);
     map->needsUpdate();
@@ -737,12 +737,12 @@ inline std::string applyTslProgram(const std::string& program, binding::Object& 
         uint64_t serial = 0;
         auto volume = std::make_shared<engine::DataTexture>();
         volume->volume = true;
-        volume->width = volume->height = volume->depth = 4;
-        volume->data.resize(4 * 4 * 4 * 4);
+        volume->width() = volume->height() = volume->depth() = 4;
+        volume->data().resize(4 * 4 * 4 * 4);
         for (uint32_t z = 0; z < 4; ++z) for (uint32_t y = 0; y < 4; ++y) for (uint32_t x = 0; x < 4; ++x) {
             const auto at = ((z * 4 + y) * 4 + x) * 4;
-            volume->data[at] = uint8_t(x * 80); volume->data[at + 1] = uint8_t(y * 80);
-            volume->data[at + 2] = uint8_t(z * 80); volume->data[at + 3] = 255;
+            volume->data()[at] = uint8_t(x * 80); volume->data()[at + 1] = uint8_t(y * 80);
+            volume->data()[at + 2] = uint8_t(z * 80); volume->data()[at + 3] = 255;
         }
         volume->magFilter = volume->minFilter = static_cast<uint16_t>(engine::TextureFilter::Linear);
         volume->wrapR = static_cast<uint16_t>(engine::TextureWrap::Repeat);

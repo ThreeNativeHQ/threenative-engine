@@ -63,11 +63,11 @@ using namespace tn::engine;
 // The browser copies a decoded ImageBitmap to the GPU itself. The read back into this heap (canvas, getImageData, a copy,
 // writeTexture) took 20 to 32 ms of the main thread for one 2048 x 2048 picture; this copy takes 2.
 EM_JS_DEPS(tn_web_images, "$WebGPU");
-EM_JS(int, tn_web_copy_image, (WGPUQueue queue, WGPUTexture texture, uint32_t id, int flipY), {
+EM_JS(int, tn_web_copy_image, (WGPUQueue queue, WGPUTexture texture, uint32_t id, int flipY, int premultiplyAlpha), {
     const source = Module["tnImages"]?.get(id);
     if (!source || !source.width) return 0;  // a closed bitmap has no size
     WebGPU.getJsObject(queue).copyExternalImageToTexture({source, flipY : !!flipY},
-        {texture : WebGPU.getJsObject(texture), premultipliedAlpha : false}, [ source.width, source.height ]);
+        {texture : WebGPU.getJsObject(texture), premultipliedAlpha : !!premultiplyAlpha}, [ source.width, source.height ]);
     return 1;
 });
 
@@ -251,8 +251,8 @@ void onDevice(WGPURequestDeviceStatus status, WGPUDevice result, WGPUStringView 
     setenv("TN_GPU_PASSES", EM_ASM_INT({ return globalThis.TN_GPU_PASSES === true; }) ? "1" : "0", 1);
     renderer = std::make_unique<Renderer>(instance, device, queue, events, RenderFeatures::web());
     renderer->setGpuTimer(timestampTracking);
-    renderer->setExternalImageCopy([](uint32_t image, WGPUTexture texture, bool flipY) {
-        return tn_web_copy_image(queue, texture, image, flipY) != 0;
+    renderer->setExternalImageCopy([](uint32_t image, WGPUTexture texture, bool flipY, bool premultiplyAlpha) {
+        return tn_web_copy_image(queue, texture, image, flipY, premultiplyAlpha) != 0;
     });
     if (presentationHeld) renderer->deferUncompiledDraws(true);
     renderer->setPresentationRevealed(!presentationHeld);
@@ -859,9 +859,9 @@ extern "C" int tnw_web_init_texture(const tn_handle_t* textureHandle, int texels
     auto* texture = textureOf(textureHandle);
     if (texture == nullptr) return refuse("TN_WASM_INIT_TEXTURE: not a texture");
     try {
-        texture->dataReady = texelsOnGpu == 0;
+        texture->dataReady() = texelsOnGpu == 0;
         renderer->initTexture(*texture);
-        if (texelsOnGpu != 0) std::vector<uint8_t>().swap(texture->data);
+        if (texelsOnGpu != 0) std::vector<uint8_t>().swap(texture->data());
         return 0;
     } catch (const std::exception& error) {
         return refuse(error.what());
@@ -876,10 +876,10 @@ extern "C" int tnw_web_texture_image(const tn_handle_t* textureHandle, uint32_t 
     auto* texture = textureOf(textureHandle);
     if (texture == nullptr || texture->volume || texture->array || texture->cube || w == 0 || h == 0)
         return refuse("TN_WASM_TEXTURE_IMAGE: an ImageBitmap with a size goes into a 2D texture only");
-    std::vector<uint8_t>().swap(texture->data);
-    texture->width = w;
-    texture->height = h;
-    texture->external = hostImage(id, w, h);
+    std::vector<uint8_t>().swap(texture->data());
+    texture->width() = w;
+    texture->height() = h;
+    texture->external() = hostImage(id, w, h);
     return 0;
 }
 
@@ -1053,7 +1053,7 @@ uint32_t nextStorageRead = 0;
 
 std::shared_ptr<BufferAttribute> attributeOf(const tn_handle_t* handle) {
     auto* object = handle == nullptr ? nullptr : tn::abi::objectOf(*handle);
-    if (object == nullptr || object->cls != "BufferAttribute") return nullptr;
+    if (!object || (object->cls != "BufferAttribute" && object->cls != "InstancedBufferAttribute")) return nullptr;
     return std::static_pointer_cast<BufferAttribute>(object->ptr);
 }
 }  // namespace

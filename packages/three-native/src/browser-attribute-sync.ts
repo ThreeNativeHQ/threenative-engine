@@ -8,9 +8,47 @@
 import type { IBrowserRuntime, IEngineRef } from "./browser-abi-types.js";
 import type { TypedArray } from "./browser-marshal.js";
 
+// Keep only the slots a CPU geometry operation reads or writes in sync.
+// Refreshing an unrelated slot would discard retained edits. Sending it could undo GPU work.
+const transformedSlots = ["position", "normal", "tangent"];
+export const geometryWrites: ReadonlyMap<string, readonly string[]> = new Map<
+  string,
+  readonly string[]
+>([
+  ["applyMatrix4", transformedSlots],
+  ["applyQuaternion", transformedSlots],
+  ["lookAt", transformedSlots],
+  ["translate", transformedSlots],
+  ["rotateX", transformedSlots],
+  ["rotateY", transformedSlots],
+  ["rotateZ", transformedSlots],
+  ["scale", transformedSlots],
+  ["center", transformedSlots],
+  ["computeTangents", ["position", "normal", "uv", "tangent"]],
+  ["computeVertexNormals", ["position", "normal"]],
+  ["normalizeNormals", ["normal"]],
+  ["setFromPoints", ["position"]],
+]);
+
+// The public view can have a narrower representation than the engine's float32 store.
+export const HalfArray = Reflect.get(globalThis, "Float16Array") as
+  | (new (
+      array: ArrayLike<number> | number,
+    ) => ArrayLike<number> & { [index: number]: number })
+  | undefined;
+
 /** three's MathUtils.denormalize: a normalized integer lane to [-1, 1] or [0, 1]. */
-export function denormalize(value: number, array: TypedArray | Uint8ClampedArray): number {
-  if (array instanceof Float32Array || array instanceof Float64Array) return value;
+export function denormalize(
+  value: number | undefined,
+  array: TypedArray | Uint8ClampedArray,
+): number | undefined {
+  if (
+    array instanceof Float32Array ||
+    array instanceof Float64Array ||
+    (HalfArray !== undefined && array instanceof HalfArray)
+  )
+    return value;
+  if (value === undefined) return Number.NaN;
   if (array instanceof Uint32Array) return value / 4294967295;
   if (array instanceof Uint16Array) return value / 65535;
   if (array instanceof Uint8Array || array instanceof Uint8ClampedArray) return value / 255;
@@ -279,6 +317,10 @@ export function defineAttributeSync(host: IAttributeSyncHost): IAttributeSync {
     args: readonly unknown[],
     itemSize: number,
   ): readonly [number, number] => {
+    if (method === "copyArray" || method === "set") {
+      const offset = method === "set" ? Math.trunc(Number(args[1])) || 0 : 0;
+      return [offset, (args[0] as ArrayLike<number>).length];
+    }
     const at = Number(args[0]) * itemSize;
     if (method === "copyAt") return [at, itemSize];
     const component = lanes[method];

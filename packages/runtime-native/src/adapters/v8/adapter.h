@@ -165,6 +165,7 @@ private:
     std::vector<Wrapper*> order_;  // the same wrappers, dense: the last one takes the place of one that goes
     v8::Global<v8::Context> context_v8_;  // where callbacks run; set by install
     std::unordered_map<std::string, v8::Global<v8::Private>> callbackKeys_;  // by callback name
+    v8::Global<v8::Value>* listenerFailure_ = nullptr;  // innermost method, including nested calls
     v8::Global<v8::Private> listenersKey_;  // a wrapper's EventDispatcher listeners: {type: [fn, ...]}
 };
 

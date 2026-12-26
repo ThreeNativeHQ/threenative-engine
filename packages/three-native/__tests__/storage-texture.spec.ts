@@ -21,7 +21,7 @@ function facade() {
     typeId: () => 137,
     construct: vi.fn(() => ({ key: `StorageTexture:0:${++serial}:1`, type: 137 })),
     invoke: vi.fn(() => null),
-    get: vi.fn(() => 0),
+    get: vi.fn((_self, key) => (key === "isStorageTexture" ? true : 0)),
     set: vi.fn(),
     release: vi.fn(),
     setCallback: vi.fn(),

@@ -139,6 +139,11 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
     const message = view().getUint32(diag, true);
     const text = message === 0 ? "" : abi.UTF8ToString(message);
     abi._tn_diagnostic_release(diag);
+    if (
+      text.startsWith("TN_NATIVE_UNSUPPORTED TN_TYPE_ERROR:") ||
+      text.startsWith("TN_ABI_ARGUMENT TN_TYPE_ERROR:")
+    )
+      throw new TypeError(text);
     throw new Error(`TN_ABI_${status}: ${what}${text ? `: ${text}` : ""}`);
   };
   // A handle is three words in memory: type and context as two halves of the first, then index and
@@ -340,6 +345,9 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
 
   // Callbacks: one invoke and one release trampoline in the function table; the context is a
   // handler id, and the engine's release (once per pair) forgets it.
+  // A listener may re-enter invoke. Restore its caller's original thrown value on return.
+  let listenerFailure: { thrown: unknown } | undefined;
+  let invoking = false;
   const handlers = new Map<number, (args: readonly EngineValue[]) => void>();
   let nextHandler = 1;
   let invokeTrampoline = 0;
@@ -358,8 +366,13 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
         handler(decoded);
         return 0;
       } catch (thrown) {
+        if (invoking) listenerFailure ??= { thrown };
         abi.stringToUTF8(
-          thrown instanceof Error ? thrown.message : String(thrown),
+          invoking
+            ? "the listener threw"
+            : thrown instanceof Error
+              ? thrown.message
+              : String(thrown),
           error,
           capacity ?? 0,
         );
@@ -380,7 +393,8 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
       const call = abi._tnw_attribute_view;
       if (call === undefined)
         throw new TypeError("TN_WASM_MODULE: this module exports no attribute views");
-      const out = alloc(24);
+      // Four uint64 words: address, count, view tag and write count.
+      const out = alloc(32);
       const lease = call(handleOf(self), out);
       if (lease === 0) throw new TypeError("TN_NATIVE_UNSUPPORTED array: not an attribute");
       try {
@@ -388,7 +402,7 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
         const [address, count, scalar] = [0, 8, 16].map((at) =>
           Number(v.getBigUint64(out + at, true)),
         );
-        const Typed = SCALARS[scalar ?? -1];
+        const Typed = scalar === 8 ? Uint8ClampedArray : SCALARS[scalar ?? -1];
         if (Typed === undefined)
           throw new TypeError(`TN_NATIVE_UNSUPPORTED array: scalar ${String(scalar)}`);
         reach((address ?? 0) + (count ?? 0) * Typed.BYTES_PER_ELEMENT);
@@ -441,6 +455,10 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
         return keyOf(out);
       }),
     invoke: (self, method, args) => {
+      const previous = listenerFailure;
+      const outer = invoking;
+      invoking = true;
+      listenerFailure = undefined;
       const mark = allocations.length;
       const top = arenaTop;
       try {
@@ -456,9 +474,18 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
           out,
           diag,
         );
-        if (status !== 0) check(status, diag, `${method}()`);
+        if (status !== 0) {
+          const failure = listenerFailure as { thrown: unknown } | undefined;
+          if (failure) {
+            abi._tn_diagnostic_release(diag);
+            throw failure.thrown;
+          }
+          check(status, diag, `${method}()`);
+        }
         return readValue(out, self);
       } finally {
+        invoking = outer;
+        listenerFailure = previous;
         rewind(mark, top);
       }
     },

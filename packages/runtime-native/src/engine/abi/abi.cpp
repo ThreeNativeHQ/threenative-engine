@@ -35,11 +35,13 @@
 #include "engine/animation/tick_batch.h"
 #include "engine/foundation/waste_counters.h"
 #include "engine/scene/geometry.h"
+#include "engine/scene/lights.h"
 #include "engine/scene/object3d.h"
 #include "engine/scene/nodes.h"
 #include "engine/scene/raycaster.h"
 #include "engine/abi/tsl_call.h"
 #include "engine/scene/material.h"
+#include "engine/scene/render_target.h"
 #include "engine/abi/bindings.h"
 #include "engine/foundation/handles.h"
 
@@ -123,11 +125,14 @@ bool holdsObjects(const tn::binding::Object& object) {
     return object.holdsObjects != 0;
 }
 
-enum HolderKind : int8_t { kOther, kNode, kMesh, kMixer };
+enum HolderKind : int8_t { kOther, kNode, kMesh, kMixer, kTexture, kTarget };
 HolderKind holderKind(const tn::binding::Object& object) {
     if (object.holderKind < 0) {
         object.holderKind = kOther;
         if (object.cls == "AnimationMixer") object.holderKind = kMixer;
+        else if (object.cls == "RenderTarget") object.holderKind = kTarget;
+        else if (object.cls == "Texture" || object.cls == "Data3DTexture" || object.cls == "CubeTexture")
+            object.holderKind = kTexture;
         else if (tn::binding::isObject3DClass(object.cls))
             object.holderKind = dynamic_cast<tn::engine::Mesh*>(static_cast<tn::engine::Object3D*>(object.ptr.get())) != nullptr ? kMesh : kNode;
     }
@@ -340,7 +345,7 @@ struct tn_context : tn::binding::Store {
         if (object == nullptr) return {};
         // A borrowed object (no shared owner) has no handle to give.
         std::shared_ptr<const tn::engine::Object3D> shared = object->weak_from_this().lock();
-        return shared ? valueOf(std::string(object->type()), shared) : tn_value_t{};
+        return shared ? valueOf(std::string(tn::engine::bindingType(*object)), shared) : tn_value_t{};
     }
     std::vector<double> numbers(const tn::binding::Value& arg) override {
         return tn::binding::numbersOf(arg);
@@ -821,6 +826,9 @@ std::mutex gHistogramLock;
 std::unordered_map<std::string, uint64_t, NameHash, std::equal_to<>> gHistogram;
 
 void crossed(std::string_view name) {
+#ifdef TN_TEST_BINDING_SITES
+    if (tn::abi::crossingTrace) tn::abi::crossingTrace(name);
+#endif
     gCrossings.fetch_add(1, std::memory_order_relaxed);
     if (!gHistogramOn.load(std::memory_order_relaxed)) return;
     const std::lock_guard<std::mutex> hold(gHistogramLock);
@@ -932,6 +940,15 @@ bool holdsAlone(tn_handle_t holder, tn_handle_t handle) {
     if (holderKind(*kept) == kNode || holderKind(*kept) == kMesh)
         if (const auto* parent = static_cast<const engine::Object3D*>(kept->ptr.get())->parent) return parent == by->ptr.get();
     if (holderKind(*by) == kMixer) return &static_cast<const engine::animation::AnimationMixer*>(by->ptr.get())->getRoot() == kept->ptr.get();
+    if (holderKind(*by) == kTarget && holderKind(*kept) == kTexture) {
+        const auto& pass = *static_cast<const engine::RenderTarget*>(by->ptr.get());
+        // Check membership as well as the weak hint. A texture cloned separately may carry a stale hint.
+        if (!pass.layerTexture) return false;
+        if (pass.layerTexture.get() == kept->ptr.get()) return true;
+        for (const auto& extra : pass.more)
+            if ((extra->layerTexture ? extra->layerTexture : extra->texture).get() == kept->ptr.get()) return true;
+        return false;
+    }
     if (holderKind(*by) != kMesh) return false;
     const auto* mesh = static_cast<const engine::Mesh*>(static_cast<const engine::Object3D*>(by->ptr.get()));
     return mesh->geometry.get() == kept->ptr.get() || mesh->material.get() == kept->ptr.get();
@@ -953,34 +970,44 @@ tn_handle_t soleHolder(tn_handle_t handle, tn_handle_t candidate) {
             if (known == context->records_.end()) return {};
             candidate = known->second.primary;
         }
+    // The layer destination comes through a nested option, outside the adapter's direct argument list.
+    if (object && holderKind(*object) == kTexture)
+        if (auto pass = static_cast<const engine::Texture*>(object->ptr.get())->layerOwner.lock()) {
+            const tn_context* context = contextFor(handle.context);
+            const auto known = context->records_.find(pass.get());
+            if (known != context->records_.end()) candidate = known->second.primary;
+        }
     return holdsAlone(candidate, handle) ? candidate : tn_handle_t{};
 }
 
 std::vector<tn_handle_t> drawnUnder(tn_handle_t root) {
-    struct Walk {
-        tn_context* context;
-        std::vector<tn_handle_t> found;
-    } walk{contextFor(root.context), {}};
-    const tn::binding::Object* object = objectOf(root);
+    const auto* object = objectOf(root);
     if (!object || (holderKind(*object) != kNode && holderKind(*object) != kMesh)) return {};
-    // A copy of an LOD clones its levels too, and one can have another parent by now.
-    std::vector<engine::Object3D*> roots{static_cast<engine::Object3D*>(object->ptr.get())};
-    for (size_t at = 0; at < roots.size(); ++at)
-        roots[at]->traverse([](engine::Object3D& node, void* data) {
-            auto& all = *static_cast<std::vector<engine::Object3D*>*>(data);
-            const auto* lod = dynamic_cast<const engine::LOD*>(&node);
-            if (!lod) return;
+    const auto* context = contextFor(root.context);
+    std::vector<tn_handle_t> found;
+    // Clone also reaches detached LOD levels and both SpotLight subgraphs. They can
+    // intersect the normal child tree or lead back to the same light.
+    using Node = const engine::Object3D*;
+    std::vector<Node> pending{static_cast<Node>(object->ptr.get())};
+    std::unordered_set<Node> visited;
+    while (!pending.empty()) {
+        const auto* node = pending.back();
+        pending.pop_back();
+        if (!node || !visited.insert(node).second) continue;
+        if (const auto* lod = dynamic_cast<const engine::LOD*>(node))
             for (const auto& level : lod->levels)
-                if (level.object->parent != &node && std::find(all.begin(), all.end(), level.object) == all.end()) all.push_back(level.object);
-        }, &roots);
-    for (engine::Object3D* each : roots) each->traverse([](engine::Object3D& node, void* data) {
-        auto& [context, found] = *static_cast<Walk*>(data);
-        const auto* mesh = dynamic_cast<const engine::Mesh*>(&node);
-        if (!mesh) return;
+                if (level.object && level.object->parent != node) pending.push_back(level.object);
+        if (const auto* spot = dynamic_cast<const engine::SpotLight*>(node)) {
+            if (spot->shadow) pending.push_back(spot->shadow->camera.get());
+            pending.push_back(spot->target.get());
+        }
+        pending.insert(pending.end(), node->children.rbegin(), node->children.rend());
+        const auto* mesh = dynamic_cast<const engine::Mesh*>(node);
+        if (!mesh) continue;
         for (const void* drawn : {static_cast<const void*>(mesh->geometry.get()), static_cast<const void*>(mesh->material.get())})
             if (const auto known = context->records_.find(drawn); known != context->records_.end()) found.push_back(known->second.primary);
-    }, &walk);
-    return std::move(walk.found);
+    }
+    return found;
 }
 
 struct ViewClaim {
@@ -1714,9 +1741,53 @@ extern "C" tn_status_t tn_tsl_compile(tn_handle_t material, const char* wgsl_pat
     return guarded(diagnostic, [&]() -> tn_status_t {
         namespace s = tn::engine::shader;
         s::VertexVariant variant;
-        variant.nodes.colorNode = tn::abi::shaderNode(material, "colorNode");
-        if (!variant.nodes.colorNode) return report(diagnostic, TN_ERROR_INVALID_STATE, 0, "TN_TSL_GRAPH_MISSING");
-        const auto programs = s::buildBasic(variant);
+        const auto* object = tn::abi::objectOf(material);
+        const bool lambert = object && object->cls == "MeshLambertNodeMaterial";
+        const bool phong = object && object->cls == "MeshPhongNodeMaterial";
+        if (lambert || phong) {
+            // Compile only graph inputs consumed by this pass. Shadow overrides,
+            // light selection and slots inherited from a PBR copy are not color graphs.
+            const auto& surface = *static_cast<const tn::engine::Material*>(object->ptr.get());
+            const auto& nodes = surface.nodes;
+            variant.unlit = s::unlitDiffuse(surface.lights, nodes.lightsNode);
+            auto& pass = variant.nodes;
+            pass.positionNode = nodes.positionNode;
+            pass.vertexNode = nodes.vertexNode;
+            pass.fragmentNode = nodes.fragmentNode;
+            pass.depthNode = nodes.depthNode;
+            pass.mrt = nodes.mrt;
+            pass.colorNode = nodes.colorNode;
+            pass.opacityNode = nodes.opacityNode;
+            if (!pass.fragmentNode) {
+                pass.emissiveNode = nodes.emissiveNode;
+                if (!variant.unlit) {
+                    pass.normalNode = nodes.normalNode;
+                    pass.aoNode = nodes.aoNode;
+                    if (surface.lights) {
+                        pass.lightMapNode = nodes.lightMapNode;
+                        variant.combine = s::litCombine(surface.combine);
+                        if (variant.combine != s::LitCombine::Unsupported) pass.envNode = nodes.envNode;
+                    }
+                }
+                if (phong && !variant.unlit) {
+                    pass.shininessNode = nodes.shininessNode;
+                    pass.specularNode = nodes.specularNode;
+                }
+                pass.backdropNode = nodes.backdropNode;
+                if (pass.backdropNode) pass.backdropAlphaNode = nodes.backdropAlphaNode;
+                pass.outputNode = nodes.outputNode;
+                pass.maskNode = nodes.maskNode;
+                pass.alphaTestNode = nodes.alphaTestNode;
+            }
+        } else {
+            variant.nodes.colorNode = tn::abi::shaderNode(material, "colorNode");
+        }
+        if (variant.nodes == s::MaterialNodes{})
+            return report(diagnostic, TN_ERROR_INVALID_STATE, 0, "TN_TSL_GRAPH_MISSING");
+        // As in RenderDatabase, a fragment override supplies the entire output.
+        const auto programs = variant.nodes.fragmentNode ? s::buildBasic(variant)
+                            : lambert ? s::buildLambert(variant)
+                            : phong ? s::buildPhong(variant) : s::buildBasic(variant);
         const auto vertex = s::WgslEmitter::emit(programs.vertex);
         const auto fragment = s::WgslEmitter::emit(programs.fragment, 1);
         if (!programs.diagnostics.empty() || !vertex.ok() || !fragment.ok())
@@ -1730,8 +1801,8 @@ extern "C" tn_status_t tn_tsl_compile(tn_handle_t material, const char* wgsl_pat
 // with a typed array over the attribute's own storage, so an element write is a write to the
 // attribute. The view leases the store, so it cannot reallocate under the view, until
 // tnw_attribute_view_release. out[0] is the data address, out[1] the element count, out[2] the
-// Scalar and out[3] the store's write count, which the view itself leaves: the JS side writes through
-// it only the copy it keeps. The result is the lease (0: not an attribute).
+// view tag (Scalar or 8 for Uint8ClampedArray) and out[3] the store's write count. The view itself
+// leaves that count unchanged. The result is the lease (0: not an attribute).
 extern "C" uintptr_t tnw_attribute_view(const tn_handle_t* attribute, uint64_t* out) {
     tn::binding::Object* object = attribute ? tn::abi::objectOf(*attribute) : nullptr;
     if (object == nullptr || out == nullptr) return 0;
@@ -1743,7 +1814,7 @@ extern "C" uintptr_t tnw_attribute_view(const tn_handle_t* attribute, uint64_t* 
     store->acquireLease();
     out[0] = reinterpret_cast<uintptr_t>(std::as_const(*store).data());
     out[1] = store->count();
-    out[2] = static_cast<uint64_t>(store->scalar());
+    out[2] = store->clamped() ? 8 : static_cast<uint64_t>(store->scalar());
     out[3] = store->writes();
     return reinterpret_cast<uintptr_t>(new std::shared_ptr<tn::engine::BufferStore>(std::move(store)));
 }

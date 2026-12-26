@@ -19,6 +19,7 @@ import {
 } from "../src/browser-backend.js";
 import { withTextureSources } from "../src/browser-entry.js";
 import { loadCatalog } from "../src/catalog.js";
+import { createTextureImages } from "../src/object-surface.js";
 
 const REPO = process.cwd();
 const registry = JSON.parse(
@@ -54,7 +55,7 @@ function recording(host: Partial<IBrowserRuntime> = {}) {
     ...host,
   };
   const { classes } = defineBrowserClasses(registry, runtime, loadCatalog(REPO));
-  return { bound: withTextureSources(classes, runtime), constructed, writes, invocations };
+  return { bound: withTextureSources(classes, runtime), constructed, writes, invocations, typeId };
 }
 
 type Ctor = new (...args: unknown[]) => Record<string, unknown>;
@@ -62,6 +63,27 @@ type Ctor = new (...args: unknown[]) => Record<string, unknown>;
 afterEach(() => vi.unstubAllGlobals());
 
 describe("browser texture sources", () => {
+  it("preserves the undefined data marker for a sized volume across the ABI", () => {
+    const { bound, constructed } = recording();
+    new (bound.Data3DTexture as Ctor)(null, 3, 2, 4);
+    expect(constructed.at(-1)).toEqual(["Data3DTexture", [undefined, 3, 2, 4]]);
+  });
+
+  it("forwards empty volume and layer updates without attempting canvas readback", () => {
+    const { bound, writes } = recording();
+    for (const name of ["Data3DTexture", "DataArrayTexture"]) {
+      const texture = new (bound[name] as Ctor)();
+      texture.needsUpdate = true;
+      expect(writes.splice(0).map(([, key, value]) => [key, value])).toEqual([
+        ["needsUpdate", true],
+      ]);
+      texture.image = {};
+      expect(() => {
+        texture.needsUpdate = true;
+      }).toThrow("TN_BROWSER_TEXTURE_SOURCE");
+    }
+  });
+
   it("clones through the engine while retaining the shared JS image for later uploads", () => {
     const { bound, writes, invocations } = recording();
     const DataTexture = bound.DataTexture as Ctor;
@@ -147,12 +169,22 @@ describe("browser texture sources", () => {
   });
 
   it("builds a DataArrayTexture over the engine's class and re-sends its layers on needsUpdate", () => {
-    const { bound, constructed, writes } = recording();
+    const get = vi.fn((_self: unknown, field: string) => {
+      if (field === "isDataArrayTexture") return true;
+      if (field === "isArrayTexture") return false;
+      return undefined;
+    });
+    const { bound, constructed, writes } = recording({ get });
     const layers = new Uint8Array(2 * 2 * 3 * 4).fill(7);
     const map = new (bound.DataArrayTexture as Ctor)(layers, 2, 2, 3);
     expect(constructed.at(-1)).toEqual(["DataArrayTexture", [Array(48).fill(7), 2, 2, 3]]);
     expect(map.isDataArrayTexture).toBe(true);
-    expect(map.isArrayTexture).toBe(true);
+    // r188 calls super(null) before setting image.depth. The class marker is independent.
+    expect(map.isArrayTexture).toBe(false);
+    expect(get).toHaveBeenCalledWith(expect.anything(), "isDataArrayTexture");
+    expect(get).toHaveBeenCalledWith(expect.anything(), "isArrayTexture");
+    map.isArrayTexture = true;
+    expect(writes.at(-1)?.slice(1)).toEqual(["isArrayTexture", true]);
     expect(map instanceof (bound.DataArrayTexture as Ctor)).toBe(true);
     expect((map.image as { data: unknown }).data).toBe(layers);
     layers[0] = 9;
@@ -179,6 +211,8 @@ describe("browser texture sources", () => {
     expect(texture.image).toEqual({ width: 8, height: 8 });
     const fine = new Uint8Array(64);
     (mipmaps[0] as { data: Uint8Array | null }).data = fine;
+    texture.needsUpdate = 1;
+    expect(writes.splice(1)).toEqual([[writes[0]?.[0], "needsUpdate", 1]]);
     texture.needsUpdate = true;
     expect(writes.slice(1).map(([, field, value]) => [field, value])).toEqual([
       ["mipmaps.0.data", Array.from(fine)],
@@ -377,13 +411,162 @@ describe("browser texture sources", () => {
     expect(drawn).toEqual([canvas]);
   });
 
+  it("delivers edited pixel views before clone without a second update", () => {
+    for (const name of ["DataTexture", "DataArrayTexture"]) {
+      const calls: unknown[] = [];
+      const { bound } = recording({
+        typedArrays: true,
+        set(self, field, value) {
+          if (!(value instanceof Uint8Array)) throw Error(`Unexpected write: ${field}`);
+          calls.push([self.key, field, value.byteOffset, [...value]]);
+        },
+        invoke(self, method, args) {
+          calls.push([self.key, method, (args[0] as typeof self | undefined)?.key]);
+          return { type: self.type, key: `clone#${calls.length}` };
+        },
+      });
+      const Type = bound[name] as new (
+        ...args: unknown[]
+      ) => {
+        clone(): unknown;
+        image: { data: Uint8Array };
+      };
+      const bytes = new Uint8Array([99, 1, 2, 3, 4, 99]).subarray(1, 5);
+      const src = new Type(bytes, 1, 1);
+      bytes[1] = 42;
+      src.clone();
+      src.image.data = new Uint8Array([5, 6, 7, 8]);
+      src.clone();
+      new Type().clone();
+      expect(calls).toEqual([
+        [`${name}#0`, "image.data", 1, [1, 42, 3, 4]],
+        [`${name}#0`, "clone", undefined],
+        [`${name}#0`, "image.data", 0, [5, 6, 7, 8]],
+        [`${name}#0`, "clone", undefined],
+        [`${name}#1`, "clone", undefined],
+      ]);
+    }
+  });
+
+  it("keeps image transfers working when a host has no source accessor", () => {
+    class Host {
+      clone() {
+        return new Host();
+      }
+    }
+    const images = createTextureImages();
+    const publish = vi.fn();
+    images.install(Host.prototype, () => {}, publish);
+    const first = new Host();
+    const data = new Uint8Array([1, 2, 3, 4]);
+    images.set(first, { data });
+    const second = first.clone();
+    expect(publish).toHaveBeenCalledWith(first);
+    expect(images.get(second)).toBe(images.get(first));
+  });
+
+  it("rebinds texture sources on copy and keeps prior images and clones independent", () => {
+    const shared = new Map<string, string>();
+    let sourceType = 0;
+    const { bound, typeId, writes } = recording({
+      get: (self, field) =>
+        field === "source"
+          ? { key: `Source#${shared.get(String(self.key)) ?? self.key}`, type: sourceType }
+          : undefined,
+      invoke(self, method, args) {
+        if (method !== "clone" && method !== "copy") throw Error(method);
+        const from = method === "clone" ? self : (args[0] as typeof self);
+        const to = method === "clone" ? { key: `clone#${self.key}`, type: self.type } : self;
+        shared.set(String(to.key), shared.get(String(from.key)) ?? String(from.key));
+        return to;
+      },
+    });
+    sourceType = typeId("Source");
+    type View = {
+      source: { data: unknown };
+      image: unknown;
+      clone(): View;
+      copy(from: View): View;
+      needsUpdate: boolean;
+    };
+    for (const name of ["Texture", "DataTexture", "DataArrayTexture"]) {
+      const Type = bound[name] as new (...args: unknown[]) => View;
+      const create = (n: number) =>
+        name === "Texture"
+          ? new Type({ width: n, height: 1 })
+          : new Type(new Float32Array([n, 0, 0, 1]), 1, 1);
+      const dst = create(1);
+      const src = create(2);
+      const old = dst.source;
+      const image = dst.image;
+      if (name !== "Texture")
+        expect((image as { data: unknown }).data).toBeInstanceOf(Float32Array);
+      const peer = dst.clone();
+      const next = src.source;
+      expect(next).not.toBe(old);
+      if (name !== "Texture") (src.image as { data: Float32Array }).data[0] = 9;
+      expect(dst.copy(src)).toBe(dst);
+      if (name !== "Texture") expect(writes.at(-2)?.slice(1)).toEqual(["image.data", [9, 0, 0, 1]]);
+      expect(dst.source).toBe(next);
+      expect(dst.image).toBe(src.image);
+      expect(dst.image).toBe(next.data);
+      expect(dst.copy(dst)).toBe(dst);
+      const replacement = { data: new Float32Array([3, 0, 0, 1]), width: 1, height: 1, depth: 1 };
+      dst.image = replacement;
+      expect(next.data).toBe(replacement);
+      expect(src.image).toBe(replacement);
+      const later = { ...replacement, data: new Float32Array([4, 0, 0, 1]) };
+      next.data = later;
+      expect(dst.image).toBe(later);
+      expect(src.image).toBe(later);
+      if (name !== "Texture") {
+        dst.needsUpdate = true;
+        expect(writes.at(-2)?.slice(1)).toEqual(["image.data", [4, 0, 0, 1]]);
+      } else {
+        dst.copy(new Type());
+        expect(dst.image).toBeNull();
+        expect(dst.source.data).toBeNull();
+        expect(src.image).toBe(later);
+      }
+      expect(peer.source).toBe(old);
+      expect(peer.image).toBe(image);
+      expect(old.data).toBe(image);
+      old.data = { detached: true };
+      expect(peer.image).toBe(old.data);
+      expect(src.image).toBe(later);
+    }
+  });
+
+  it("passes dimension records to Texture and keeps the source image shared across clones", () => {
+    let type = 0;
+    const { bound, constructed, typeId } = recording({
+      get: (_self, field) => (field === "source" ? { key: "Source#shared", type } : undefined),
+    });
+    type = typeId("Source");
+    const Texture = bound.Texture as Ctor;
+    const image = { width: 2, height: 1, depth: 3 };
+    const texture = new Texture(image, 300);
+    expect(constructed.at(-1)).toEqual(["Texture", [{ width: 2, height: 1, depth: 3 }, 300]]);
+    expect(texture.image).toBe(image);
+    expect((texture.source as { data: unknown }).data).toBe(image);
+    const clone = (texture.clone as () => Record<string, unknown>)();
+    expect(clone.source).toBe(texture.source);
+    expect(clone.image).toBe(image);
+    const next = { width: 1, height: 1 };
+    clone.image = next;
+    expect(texture.image).toBe(next);
+    expect((texture.source as { data: unknown }).data).toBe(next);
+    expect(() => new Texture({ ...image, pixels: true })).toThrow("TN_BROWSER_TEXTURE_SOURCE");
+  });
+
   it("uploads an image's pixels for new Texture(image), and refuses what it cannot read", () => {
-    const { bound, constructed } = recording();
+    const { bound, constructed, writes } = recording();
     const Texture = bound.Texture as Ctor;
     new Texture();
     expect(constructed.at(-1)).toEqual(["Texture", []]);
     new Texture({ data: new Uint8ClampedArray([1, 2, 3, 4]), width: 1, height: 1 });
     expect(constructed.at(-1)).toEqual(["DataTexture", [[1, 2, 3, 4], 1, 1]]);
+    expect(writes.map((entry) => entry.slice(1))).toContainEqual(["__tnImagePixels", true]);
     // A decoded ImageBitmap is drawn once into an OffscreenCanvas and read back.
     vi.stubGlobal(
       "OffscreenCanvas",
@@ -471,7 +654,11 @@ describe("browser texture sources", () => {
     expect(reads).toBe(2);
     expect(sent()).toBe(1);
     // An `<img>` can load another file, so it is read again as before.
-    const image = new (bound.Texture as Ctor)({ width: 1, height: 1 });
+    class ImageElement {
+      width = 1;
+      height = 1;
+    }
+    const image = new (bound.Texture as Ctor)(new ImageElement());
     image.needsUpdate = true;
     expect(reads).toBe(4);
     vi.unstubAllGlobals();
@@ -496,8 +683,13 @@ describe("browser texture sources", () => {
     expect(texture.image).toBe(first);
     expect(given.map(([, bitmap]) => bitmap)).toEqual([first]);
     expect(writes.at(-1)?.slice(1)).toEqual(["needsUpdate", true]);
+    (texture.clone as () => unknown)();
+    expect(given).toHaveLength(1);
     const second = new Bitmap();
     texture.image = second;
+    const clone = (texture.clone as () => Record<string, unknown>)();
+    expect(given).toHaveLength(2);
+    clone.needsUpdate = true;
     texture.needsUpdate = true;
     texture.needsUpdate = true;
     expect(given.map(([, bitmap]) => bitmap)).toEqual([first, second]);

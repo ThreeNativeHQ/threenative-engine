@@ -933,9 +933,9 @@ void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
             return refuse("TN_NATIVE_ASSET_TEXTURE_INVALID: " + path);
         auto texture = std::make_shared<Texture>();
         texture->name = path;
-        texture->width = width; texture->height = height;
+        texture->width() = width; texture->height() = height;
         texture->colorSpace = format == 19 || format == 23 ? TextureColorSpace::SRGB : TextureColorSpace::None;
-        texture->data.assign(data.begin() + 12, data.end());
+        texture->data().assign(data.begin() + 12, data.end());
         texture->needsUpdate();
         value = game.adapter_->wrap(tn::abi::shareObject(game.context_, "Texture", texture));
     }
@@ -1336,13 +1336,13 @@ void V8Game::decodeImage(const v8::FunctionCallbackInfo<v8::Value>& info) {
 #if TN_PLAYER_NATIVE_GLTF
     auto texture = std::make_shared<Texture>();
     if (gltf::imageFormat(bytes.data(), bytes.size()) == gltf::ImageFormat::Unknown ||
-        !gltf::decodeImage(bytes.data(), bytes.size(), texture->width, texture->height, texture->data)) {
+        !gltf::decodeImage(bytes.data(), bytes.size(), texture->width(), texture->height(), texture->data())) {
         isolate->ThrowException(v8::Exception::Error(v8str(isolate,
             "TN_NATIVE_IMAGE_DECODE: the bytes are not a PNG, JPEG or WebP this decoder reads, or the image is damaged or larger than 8192")));
         return;
     }
     texture->needsUpdate();
-    const uint32_t width = texture->width, height = texture->height;
+    const uint32_t width = texture->width(), height = texture->height();
     auto record = v8::Object::New(isolate);
     record->Set(ctx, v8str(isolate, "texture"), game.adapter_->wrap(
         tn::abi::shareObject(game.context_, "Texture", std::move(texture)))).Check();
@@ -1361,7 +1361,9 @@ tn::binding::Object* V8Game::engineObject(v8::Local<v8::Value> value, std::strin
     if (!adapter_->unwrap(value, handle)) return nullptr;
     auto* object = tn::abi::objectOf(handle);
     if (object == nullptr) return nullptr;
-    const bool matches = cls == "Object3D" ? tn::binding::isObject3DClass(object->cls)
+    // StorageBufferAttribute and StorageInstancedBufferAttribute wrap these two engine classes.
+    const bool matches = cls == "BufferAttribute" ? object->cls == "BufferAttribute" || object->cls == "InstancedBufferAttribute"
+                         : cls == "Object3D" ? tn::binding::isObject3DClass(object->cls)
                          : cls == "Camera" ? object->cls == "PerspectiveCamera" || object->cls == "OrthographicCamera"
                                            : object->cls == cls;
     return matches ? object : nullptr;
@@ -1437,10 +1439,10 @@ void V8Game::initTexture(const v8::FunctionCallbackInfo<v8::Value>& info) {
         return;
     }
     const bool texelsOnGpu = info[1]->BooleanValue(isolate);
-    texture->dataReady = !texelsOnGpu;
+    texture->dataReady() = !texelsOnGpu;
     game.textureOp([texture, texelsOnGpu](Renderer& renderer) {
         renderer.initTexture(*texture);
-        if (texelsOnGpu) std::vector<uint8_t>().swap(texture->data);
+        if (texelsOnGpu) std::vector<uint8_t>().swap(texture->data());
     });
 }
 

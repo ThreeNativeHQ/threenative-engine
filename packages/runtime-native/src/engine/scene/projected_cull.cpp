@@ -45,6 +45,12 @@ ProjectedCull::Bound ProjectedCull::boundsOf(Node& node, const Sphere*& sphere,
                                              std::unordered_map<const BufferGeometry*, Version>& versions) {
     sphere = nullptr;
     const Mesh* mesh = node.mesh;
+    if (node.batched) {
+        // Packed positions are untransformed and include deleted or unused ranges.
+        // Until the application supplies a batch sphere, keep the draw and full animation rate.
+        sphere = static_cast<const BatchedMesh*>(mesh)->boundingSphere.get();
+        return sphere ? Bound::Sphere : Bound::None;
+    }
     if (node.instanced) {
         const auto& own = static_cast<const InstancedMesh*>(mesh)->boundingSphere;
         if (own) return sphere = own.get(), Bound::Sphere;
@@ -214,7 +220,7 @@ void ProjectedCull::walk(std::vector<Node>& nodes, WalkKey& key, std::vector<Chi
     const auto append = [&](Object3D& object, bool underCamera) {
         const std::string_view type = object.type();
         const Mesh* mesh = renderable(type) ? static_cast<const Mesh*>(&object) : nullptr;
-        next.push_back({&object, mesh, 0, underCamera, type == "InstancedMesh"});
+        next.push_back({&object, mesh, 0, underCamera, type == "InstancedMesh", type == "BatchedMesh"});
     };
     const auto add = [&](auto& self, Object3D& object, bool underCamera) -> void {
         const auto index = uint32_t(next.size());

@@ -315,7 +315,7 @@ constexpr const char* kSlotNames[] = {
     "specularIntensityMapUvTransform", "clearcoatMapUvTransform", "clearcoatRoughnessMapUvTransform",
     "clearcoatNormalMapUvTransform", "anisotropyMapUvTransform", "aoMapIntensity", "clearcoat", "clearcoatRoughness", "clearcoatNormalScale", "bumpScale",
     "pmremMaxMip", "pmremRotation", "screenSize", "cameraNear", "cameraFar",
-    "modelNormalMatrix", "subsurfaceColor", "shadowNoiseFrame", "viewMipBias", "anisotropyVector", "gpuCullIdBase", "vsmRecordBase"};
+    "modelNormalMatrix", "subsurfaceColor", "shadowNoiseFrame", "viewMipBias", "anisotropyVector", "gpuCullIdBase", "vsmRecordBase", "tnLitReflectivity"};
 constexpr const char* kLightFieldNames[] = {"Color",       "Direction",        "Position",     "Distance",
                                             "Decay",       "Axis",             "ConeCos",      "PenumbraCos",
                                             "ShadowMatrix", "ShadowBias",      "ShadowNormalBias", "ShadowRadius",
@@ -583,6 +583,7 @@ struct Renderer::Planned {
     /** PRD-775: a batched VSM draw's base in `vsmPageRecords` and its five-word indirect record's slot. */
     uint32_t vsmRecordBase = 0;
     uint32_t vsmArgsSlot = 0;
+    uint32_t drawCount = 1; // ordered authored records, validated before handing off to encode
 };
 
 /**
@@ -611,6 +612,8 @@ struct Renderer::MainRow {
     uint32_t instances = 0;  // this frame's; 0 while out of view
     WGPUBuffer indirect = nullptr;  // the geometry's own GPU-filled record (PRD-857), drawn in place of the pass's
     uint64_t indirectOffset = 0;
+    std::shared_ptr<const std::vector<double>> indirectOffsets;
+    uint32_t drawCount = 1;
     bool authored = false;          // `indirect` is the game's to fill, so nothing zeroes it while the draw is out of view
     uint64_t seen = 0;
     std::vector<uint64_t> words;  // the draw's row of the per-draw bundle key: unchanged, the commands are too

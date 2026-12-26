@@ -13,6 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { withTextureSources } from "../src/browser-entry.js";
 
+import { LightShadow } from "three";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -73,6 +74,38 @@ describe("the browser-JS back end", () => {
     expect(Object.keys(classes).sort()).toEqual(supported.sort());
   });
 
+  it("passes omitted spot-light values and nullable maps through without coercion", () => {
+    const args: (readonly EngineValue[])[] = [];
+    const writes: [string, EngineValue][] = [];
+    const engine: IBrowserRuntime = {
+      ...surfaceOnly(),
+      construct(name, values) {
+        args.push(values);
+        return { key: name, type: engine.typeId(name) };
+      },
+      set(_ref, name, value) {
+        writes.push([name, value]);
+      },
+    };
+    const { classes } = defineBrowserClasses(registry, engine);
+    for (const name of ["SpotLight", "IESSpotLight", "ProjectorLight"]) {
+      const Light = classes[name] as new (...args: unknown[]) => Record<string, unknown>;
+      const light = new Light(undefined, 2, undefined, 0.4, undefined, 0);
+      expect(args.at(-1)).toStrictEqual([undefined, 2, undefined, 0.4, undefined, 0]);
+      const fields = ["map"];
+      if (name === "IESSpotLight") fields.push("iesMap");
+      if (name === "ProjectorLight") fields.push("aspect");
+      for (const field of fields) {
+        light[field] = undefined;
+        light[field] = null;
+        expect(writes.slice(-2)).toStrictEqual([
+          [field, undefined],
+          [field, null],
+        ]);
+      }
+    }
+  });
+
   it("gives each class exactly its registry members", () => {
     for (const [name, binding] of Object.entries(registry.classes)) {
       const prototype = classes[name]?.prototype as object;
@@ -85,10 +118,12 @@ describe("the browser-JS back end", () => {
         .flatMap((side) => Object.getOwnPropertyNames(side))
         .filter((key) => key !== "constructor");
       // PRD-540: scene-graph classes also carry the JavaScript-side members (browser-surface.spec.ts).
-      // Disposable classes (textures, materials, geometries) and AnimationClip carry `userData` as three's do.
+      // LightShadow has dispose() but carries no userData in pinned three.
+      if (name === "LightShadow") expect("userData" in new LightShadow()).toBe(false);
       const language: readonly string[] = binding.members.includes("parent")
         ? LANGUAGE_MEMBERS
-        : binding.methods.includes("dispose") || name === "AnimationClip"
+        : (name !== "LightShadow" && binding.methods.includes("dispose")) ||
+            name === "AnimationClip"
           ? ["userData"]
           : [];
       const expected = new Set([
@@ -97,6 +132,10 @@ describe("the browser-JS back end", () => {
         ...binding.members.filter((key) => !key.includes(".")),
         ...binding.callbacks,
         ...language,
+        // Standalone dispatchers have no native event types. All four callback methods are required.
+        ...(name === "EventDispatcher"
+          ? ["addEventListener", "removeEventListener", "hasEventListener", "dispatchEvent"]
+          : []),
         // A write-only setter (`needsUpdate`) is a property of its own, or the write never lands.
         ...binding.setters.filter((key) => !key.includes(".")),
         // A dotted setter whose head is no member or getter (`morphAttributes.position`) exposes its
@@ -301,6 +340,86 @@ describe("the browser-JS back end", () => {
     expect(JSON.stringify(first)).toContain('"total":2');
   });
 
+  it("keeps texture range records live and exposes a missed engine mutation", () => {
+    type Range = { count: number; start: number };
+    const entries: Range[] = [];
+    const calls: string[] = [];
+    let generation = 0;
+    let ignore = false;
+    const runtime: IBrowserRuntime = {
+      ...surfaceOnly(),
+      construct: (name) => ({ key: name, type: runtime.typeId(name) }),
+      get: (_self, property) => {
+        if (property === "__tnRangeGeneration") return generation;
+        expect(property).toBe("updateRanges");
+        return JSON.stringify(entries);
+      },
+      invoke: (_self, method, args) => {
+        calls.push(method);
+        if (ignore) return undefined;
+        if (method === "addUpdateRange")
+          entries.push({ count: Number(args[1]), start: Number(args[0]) });
+        else if (method === "clearUpdateRanges") {
+          generation++;
+          entries.length = 0;
+        } else throw new Error(method);
+        return undefined;
+      },
+      set: (_self, property) => {
+        expect(property).toBe("needsUpdate");
+      },
+    };
+    const { classes } = defineBrowserClasses(registry, runtime);
+    const textures = Object.keys(classes).filter((key) => key.endsWith("Texture"));
+    expect(textures).toContain("Texture");
+    for (const name of textures) {
+      const Texture = classes[name] as new () => {
+        updateRanges: Range[];
+        addUpdateRange(start: number, count: number): void;
+        clearUpdateRanges(): void;
+        needsUpdate: boolean;
+      };
+      const texture = new Texture();
+      const ranges = texture.updateRanges;
+      expect(ranges).toEqual([]);
+      expect(texture.addUpdateRange(5, 2)).toBeUndefined();
+      const first = ranges[0] as Range;
+      first.count = 9;
+      texture.addUpdateRange(3, 7);
+      expect(texture.updateRanges).toBe(ranges);
+      expect(ranges[0]).toBe(first);
+      expect(ranges[1]).toEqual({ start: 3, count: 7 });
+      expect(calls.splice(0)).toEqual(["addUpdateRange", "addUpdateRange"]);
+      const pushed = { start: 0, count: 2 };
+      ranges.push(pushed);
+      expect(ranges[2]).toBe(pushed);
+      expect(ranges[0]).toBe(first);
+      texture.needsUpdate = true;
+      expect(entries[0]?.count).toBe(9);
+      first.count = 11;
+      texture.addUpdateRange(7, 1);
+      texture.needsUpdate = true;
+      expect(entries[0]?.count).toBe(11);
+      expect(entries[3]).toEqual({ start: 7, count: 1 });
+      expect(texture.clearUpdateRanges()).toBeUndefined();
+      texture.addUpdateRange(5, 11);
+      expect(ranges[0]).not.toBe(first);
+      // A renderer upload consumed the old records and an identical range was added.
+      const detached = ranges[0];
+      generation++;
+      expect(ranges[0]).not.toBe(detached);
+      ignore = true;
+      texture.addUpdateRange(6, 4);
+      expect(ranges).toHaveLength(1);
+      texture.clearUpdateRanges();
+      expect(ranges).toEqual([{ start: 5, count: 11 }]);
+      ignore = false;
+      texture.clearUpdateRanges();
+      expect(ranges).toEqual([]);
+      calls.length = 0;
+    }
+  });
+
   it("sends a write-only setter to the engine instead of keeping a JS property", () => {
     const writes: unknown[][] = [];
     const runtime: IBrowserRuntime = {
@@ -404,9 +523,12 @@ interface IAttribute {
   getY(index: number): number;
   getZ(index: number): number;
   getComponent(index: number, component: number): number;
+  setComponent(index: number, component: number, value: number): unknown;
   setX(index: number, value: number): unknown;
   setY(index: number, value: number): unknown;
   setXYZ(index: number, x: number, y: number, z: number): unknown;
+  set(values: ArrayLike<number>, offset?: number): unknown;
+  copyArray(values: ArrayLike<number>): unknown;
   copyAt(index: number, attribute: unknown, source: number): unknown;
   addUpdateRange(start: number, count: number): unknown;
   clearUpdateRanges(): unknown;
@@ -512,6 +634,7 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
         for (let c = 0; c < 3 && c < stride; c++)
           data[item * stride + c] = (data[item * stride + c] as number) + (translation[c] ?? 0);
     };
+    let attributeQueries = 0;
     const geometryInvoke = (self: IEngineRef, method: string, args: EngineValue[]): EngineValue => {
       const attributes = geometries.get(self.key) as Map<string, IEngineRef>;
       const name = String(args[0]);
@@ -520,6 +643,7 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
           attributes.set(name, args[1] as IEngineRef);
           return null;
         case "getAttribute":
+          attributeQueries++;
           return attributes.get(name) ?? null;
         case "hasAttribute":
           return attributes.has(name);
@@ -595,6 +719,10 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
         case "copy":
           store(self).set(store(args[0] as IEngineRef) as never);
           updateRanges.delete(self.key);
+          return null;
+        case "copyArray":
+        case "set":
+          store(self).set(args[0] as number[], method === "set" ? Number(args[1]) : 0);
           return null;
         case "copyAt": {
           const source = args[1] as IEngineRef;
@@ -699,6 +827,10 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
       get(self, property): EngineValue {
         const instance = instanceProperty(self, property);
         if (instance !== undefined) return instance;
+        if (property === "__attributes") {
+          const pairs = geometries.get(self.key) ?? new Map<string, IEngineRef>();
+          return Object.fromEntries(Array.from(pairs, ([name, ref]) => [name, [ref, []]]));
+        }
         if (property === "__attributeNames") {
           const attributes = geometries.get(self.key);
           return attributes === undefined ? "" : [...attributes.keys()].join("\n");
@@ -731,13 +863,30 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
     };
     /** What a draw does to the declared ranges: the engine sends them and clears its list. */
     const upload = () => updateRanges.clear();
-    return { runtime, matrices, instances, counts, writes, upload };
+    return {
+      runtime,
+      matrices,
+      instances,
+      counts,
+      writes,
+      upload,
+      queries: () => attributeQueries,
+    };
   }
 
   function facade() {
-    const { runtime, matrices, instances, counts, writes, upload } = engine();
+    const { runtime, matrices, instances, counts, writes, upload, queries } = engine();
     const { classes, flush } = defineBrowserClasses(registry, runtime, loadCatalog(REPO));
-    return { classes, matrices, instances, counts, writes, flush, upload };
+    return {
+      classes,
+      matrices,
+      instances,
+      counts,
+      writes,
+      flush,
+      upload,
+      queries,
+    };
   }
 
   function attributeClass(classes: Record<string, new (...args: never[]) => object>) {
@@ -946,6 +1095,42 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
     expect(counts.reads).toBeLessThan(300 * 3000);
   });
 
+  it("does not enqueue a full array upload for a short or rejected write", () => {
+    const { classes, flush, counts } = facade();
+    const Attribute = attributeClass(classes);
+    const dest = new Attribute(new Float32Array(3000), 3);
+    flush();
+    const before = counts.writes;
+    dest.set([1, 2], 3);
+    expect(() => dest.set([1, 2], 2999)).toThrow(RangeError);
+    flush();
+    expect(counts.writes).toBe(before);
+  });
+
+  it("keeps bulk writes at their element offset without losing adjacent caller edits", () => {
+    const { classes } = facade();
+    const Attribute = attributeClass(classes);
+    const attribute = new Attribute(new Float32Array(6), 3);
+    const held = attribute.array;
+    held[5] = 99;
+    attribute.set(new Float32Array([4, 5, 6, 7]).subarray(1, 3), 2.75);
+    attribute.copyArray([8, 9]);
+    attribute.set([], 6);
+    expect(Array.from(held)).toEqual([8, 9, 5, 6, 0, 99]);
+    expect(attribute.array).toBe(held);
+  });
+
+  it("uploads the destination width when copyAt reads across source items", () => {
+    const { classes } = facade();
+    const Attribute = attributeClass(classes);
+    const source = new Attribute(new Float32Array(9), 3);
+    const destination = new Attribute(new Float32Array(8), 4);
+    const held = destination.array;
+    source.array.set([7, 8, 9, 10], 3);
+    destination.copyAt(1, source, 1);
+    expect(Array.from(held)).toEqual([0, 0, 0, 0, 7, 8, 9, 10]);
+  });
+
   it("sends copyAt's source item before the engine copies it", () => {
     const { classes } = facade();
     const Attribute = attributeClass(classes);
@@ -999,15 +1184,64 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
     expect(p.getY(0)).toBe(7);
   });
 
+  it("keeps storage shadows out of geometry uploads", () => {
+    const { classes, writes } = facade();
+    const Geometry = classes.BufferGeometry as unknown as new () => IGeometry;
+    const Attribute = attributeClass(classes);
+    const geometry = new Geometry();
+    for (const flag of ["isStorageBufferAttribute", "isStorageInstancedBufferAttribute"]) {
+      const item = Object.assign(new Attribute(new Float32Array([1, 2, 3]), 3), { [flag]: true });
+      geometry.setAttribute(flag, item);
+      expect(item.array[0]).toBe(1);
+    }
+    writes.length = 0;
+    geometry.translate(1, 0, 0);
+    expect(writes).toEqual([]);
+  });
+
+  it("uses raw storage edits only in the CPU transform's slots without queuing GPU uploads", () => {
+    const { classes, writes, flush } = facade();
+    const Geometry = classes.BufferGeometry as unknown as new () => IGeometry;
+    const Attribute = attributeClass(classes);
+    for (const flag of ["isStorageBufferAttribute", "isStorageInstancedBufferAttribute"]) {
+      const geometry = new Geometry();
+      const position = new Float32Array([1, 2, 3, 1]);
+      const unrelated = new Float32Array([7, 8, 9, 1]);
+      geometry.setAttribute(
+        "position",
+        Object.assign(new Attribute(position, 4), { [flag]: true }),
+      );
+      geometry.setAttribute(
+        "kernelOutput",
+        Object.assign(new Attribute(unrelated, 4), { [flag]: true }),
+      );
+      flush();
+      writes.length = 0;
+      position[0] = 9;
+      unrelated[0] = 41;
+      flush();
+      expect(writes).toEqual([]);
+      geometry.translate(5, 0, 0);
+      expect(Array.from(position)).toEqual([14, 2, 3, 1]);
+      expect(unrelated[0]).toBe(41);
+      expect(writes.map(({ values }) => values)).toEqual([[9, 2, 3, 1]]);
+      writes.length = 0;
+      flush();
+      expect(writes).toEqual([]);
+    }
+  });
+
   it("follows a geometry translate in a retained position array, both edits included", () => {
-    const { classes } = facade();
+    const { classes, queries } = facade();
     const Geometry = classes.BufferGeometry as unknown as new () => IGeometry;
     const Attribute = attributeClass(classes);
     const geometry = new Geometry();
     const position = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
     geometry.setAttribute("position", new Attribute(position, 3));
     position[3] = 5;
+    const before = queries();
     geometry.translate(1, 0, 0);
+    expect(queries()).toBe(before);
     expect(Array.from(position)).toEqual([1, 0, 0, 6, 0, 0, 1, 1, 0]);
     position[4] = 7;
     geometry.translate(0, 1, 0);
@@ -1064,6 +1298,37 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
   // index is an error (not a silent read of element 0), and a provider that answers a required range
   // read short or not at all is a fault, never a silently stale shadow. A merely out-of-range index
   // is the engine's bounds no-op, so it syncs nothing.
+  it("converts a half input before the float32 ABI can round it to a midpoint", () => {
+    const { classes } = facade();
+    const Half = (Reflect.get(globalThis, "Float16Array") ?? Float32Array) as typeof Float32Array;
+    const p = new (attributeClass(classes))(new Half([0, 0, 0]), 3);
+    const value = 1 + 2 ** -11 + 2 ** -25;
+    p.setX(0, value);
+    expect(p.getX(0)).toBe(new Half([value])[0]);
+    p.setComponent(0, 1, -value);
+    expect(p.getY(0)).toBe(new Half([-value])[0]);
+    const values = [value];
+    p.set(values, 2);
+    p.copyArray([-value]);
+    expect(p.getZ(0)).toBe(new Half([value])[0]);
+    expect(p.getX(0)).toBe(new Half([-value])[0]);
+    expect(values).toEqual([value]);
+  });
+
+  it("leaves a fractional component absent without refreshing a nonexistent lane", () => {
+    const { classes } = facade();
+    const p = new (attributeClass(classes))(new Float32Array([1, 2, 3, 4, 5, 6]), 3);
+    expect(p.getComponent(1, 2.5)).toBeUndefined();
+    p.setComponent(1, 2.5, 8);
+    expect(Array.from(p.array)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(p.getX(2)).toBeUndefined();
+    const integer = new (attributeClass(classes))(new Uint16Array([1, 2, 3]), 3);
+    Object.defineProperty(integer, "normalized", { value: true });
+    expect(integer.getX(1)).toBeNaN();
+    Object.defineProperty(p, "normalized", { value: true });
+    expect(p.getX(2)).toBeUndefined();
+  });
+
   it("throws when a setter's index is malformed", () => {
     const { classes } = facade();
     const p = new (attributeClass(classes))(new Float32Array(6), 3);

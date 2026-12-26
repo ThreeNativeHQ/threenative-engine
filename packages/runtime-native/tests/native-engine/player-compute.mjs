@@ -266,7 +266,15 @@ async function run() {
   renderer.compute(step);
   same("after refusals", new Uint32Array(await renderer.getArrayBufferAsync(words.value)), [407, 408, 409]);
 
+  if (!filled.value.isInstancedBufferAttribute) faults.push("instanced storage lost its attribute class");
   renderer.deleteAttribute(filled.value);
+  same("explicit delete restores initial bytes", new Float32Array(await renderer.getArrayBufferAsync(filled.value)), new Float32Array(256));
+  const wrong = new Scene();
+  await renderer.getArrayBufferAsync(wrong).then(
+    () => faults.push("read accepted a Scene"),
+    (error) => { if (!String(error).includes("TN_NATIVE_READ_STORAGE")) faults.push(String(error)); },
+  );
+  if (!reason(() => renderer.deleteAttribute(wrong)).includes("TN_NATIVE_DELETE_ATTRIBUTE")) faults.push("delete accepted a non-attribute");
 }
 `);
 assert.equal(verdict, "COMPUTE_OK", `${verdict}\n${output.slice(-2000)}`);

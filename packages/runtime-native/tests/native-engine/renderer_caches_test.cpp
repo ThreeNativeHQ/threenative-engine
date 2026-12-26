@@ -694,8 +694,8 @@ void siblingTextureChangeSettles() {
     camera.position.z = 8;
     auto material = std::make_shared<Material>(MaterialType::Basic);
     auto map = std::make_shared<Texture>();
-    map->width = map->height = 2;
-    map->data.assign(16, 255);
+    map->width() = map->height() = 2;
+    map->data().assign(16, 255);
     material->maps["map"] = map;
     Mesh mesh(makeBoxGeometry(), material);
     scene.add(mesh);
@@ -780,7 +780,7 @@ void textureUpdateInPlace() {
     const uint64_t groups = bindGroupsCreated();
     const uint64_t uploads = box.renderer->textureUploadBytes();
     const uint64_t created = waste::counters().textureCreatedBytes.load();
-    box.map->data.assign({0, 0, 255, 255});
+    box.map->data().assign({0, 0, 255, 255});
     box.map->needsUpdate();
     box.frames(1);
     const auto blue = box.centre();
@@ -827,8 +827,8 @@ void compileBeforeRender() {
     auto geometry = makeBoxGeometry();
     auto material = std::make_shared<Material>(MaterialType::Standard);
     auto map = std::make_shared<Texture>();
-    map->width = map->height = 2;
-    map->data.assign(16, 255);
+    map->width() = map->height() = 2;
+    map->data().assign(16, 255);
     material->maps["map"] = map;
     std::vector<std::shared_ptr<Mesh>> meshes;
     for (int i = 0; i < 5; ++i) {
@@ -1159,8 +1159,8 @@ void initializeTexture() {
     if (!d.device) return;
     Renderer renderer(d.instance, d.device, d.queue, d.events);
     Texture texture;
-    texture.width = texture.height = 2;
-    texture.data.assign(16, 255);
+    texture.width() = texture.height() = 2;
+    texture.data().assign(16, 255);
     uploadTexture(renderer, texture);
     CHECK(renderer.textureUploadBytes() == 16);
     CHECK(renderer.materialTextureCount() == 1);

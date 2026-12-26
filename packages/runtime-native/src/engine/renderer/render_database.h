@@ -327,6 +327,8 @@ class RenderDatabase {
             shader::MaterialNodes nodes;
             std::vector<DrawItem::CustomAttribute> attributes;
             shadows::ShadowLodChain lodShadowChain;
+            // Another callback can replace the geometry's record before this draw is submitted.
+            std::shared_ptr<BufferStore> indirectStore;
             DrawItem item;
         };
         std::unique_ptr<Draw> draw; // materialize only actual draws, not every batched member
@@ -386,6 +388,8 @@ class RenderDatabase {
     std::unordered_map<const Light*, DirectLight::Shadow> shadowByLight_;
     /** A light whose shadow has `autoUpdate` off keeps the matrices of its last refresh, by light id. */
     struct RequestedShadow {
+        // SpotLight.copy replaces the shadow and clones its camera without changing the light id.
+        uint64_t cameraId = 0;
         DirectLight::Shadow shadow;
         Frustum frustum;
     };
@@ -529,6 +533,8 @@ class RenderDatabase {
     };
     std::unordered_map<const BufferAttribute*, Converted> converted_;
     std::size_t convertedSweepAt_ = 64;
+    // Consecutive packed spans can share the same immutable (0,1,0) fallback.
+    std::weak_ptr<BufferStore> lastFallbackNormals_;
 
     struct AutoShadowLodEntry {
         std::weak_ptr<const BufferGeometry> owner;

@@ -26,7 +26,7 @@ struct MrtOutput {
 };
 
 /** One graph root per MaterialNodes::pointers(), for the arrays that hold them (the draw's source cache). */
-inline constexpr std::size_t kMaterialGraphRoots = 19;
+inline constexpr std::size_t kMaterialGraphRoots = 26;
 
 /** NodeMaterial slots; null nodes use the non-node material path. */
 struct MaterialNodes {
@@ -46,7 +46,7 @@ struct MaterialNodes {
     /** NodeMaterial.castShadowPositionNode: the local position the shadow depth pass casts from, in place of
      *  positionNode. A bare positionLocal casts the rest pose, so a cached shadow page holds what any later
      *  refresh draws again: a swaying tree's shadow cannot snap when its page re-renders. */
-    graph::Node castShadowPositionNode;
+    graph::Node castShadowPositionNode, receivedShadowPositionNode;
     /** NodeMaterial.maskNode: a bool; a colour-pass fragment where it is false is discarded before its colour is read
      *  (three's setupDiffuseColor). The shadow depth pass masks with it only when no maskShadowNode is set. */
     graph::Node maskNode;
@@ -67,6 +67,9 @@ struct MaterialNodes {
     /** NodeMaterial.lightsNode: a `lights([...])` of the only lights the material sums (three's LightsNode). Not a
      *  graph: its args hold the light objects, so it stays out of graphs() and the renderer keys the program on it. */
     graph::Node lightsNode;
+    /** MeshPhongNodeMaterial.setupVariants overrides the exponent and RGB reflection colour. */
+    graph::Node shininessNode, specularNode;
+    graph::Node lightMapNode, backdropNode, backdropAlphaNode, outputNode;
     bool operator==(const MaterialNodes&) const = default;
     /** The material's own slots: the draw item's `fogNode` is the scene's, so no material owns it. */
     auto pointers() const {
@@ -76,17 +79,20 @@ struct MaterialNodes {
                           scaleNode.get(),    rotationNode.get(),  depthNode.get(),
                           aoNode.get(),       irradianceNode.get(), castShadowPositionNode.get(),
                           maskNode.get(),     envNode.get(),
-                          alphaTestNode.get(), maskShadowNode.get()};
+                          alphaTestNode.get(), maskShadowNode.get(),
+                          shininessNode.get(), specularNode.get(), lightMapNode.get(),
+                          backdropNode.get(), backdropAlphaNode.get(), outputNode.get(), receivedShadowPositionNode.get()};
     }
     auto graphSlots() const {
-        return std::array<const graph::Node*, 20>{
+        return std::array<const graph::Node*, kMaterialGraphRoots + 1>{
             &colorNode, &positionNode, &normalNode, &emissiveNode, &roughnessNode,
             &metalnessNode, &opacityNode, &vertexNode, &fragmentNode,
             &scaleNode, &rotationNode, &depthNode, &aoNode, &irradianceNode,
-            &fogNode, &castShadowPositionNode, &maskNode, &envNode, &alphaTestNode, &maskShadowNode};
+            &fogNode, &castShadowPositionNode, &maskNode, &envNode, &alphaTestNode, &maskShadowNode,
+            &shininessNode, &specularNode, &lightMapNode, &backdropNode, &backdropAlphaNode, &outputNode, &receivedShadowPositionNode};
     }
     auto graphs() const {
-        std::array<graph::Node, 20> result;
+        std::array<graph::Node, kMaterialGraphRoots + 1> result;
         const auto slots = graphSlots();
         for (std::size_t i = 0; i < slots.size(); ++i) result[i] = *slots[i];
         return result;
@@ -103,9 +109,17 @@ struct MaterialNodes {
         if (!castShadowPositionNode) return positionNode;
         return castShadowPositionNode->kind == graph::Kind::PositionLocal ? graph::Node{} : castShadowPositionNode;
     }
+    // Preserve existing cache keys when the appended lit overrides are absent.
+    std::size_t keySlots() const {
+        return shininessNode || specularNode || lightMapNode || backdropNode || backdropAlphaNode ||
+               outputNode || receivedShadowPositionNode ? kMaterialGraphRoots + 1 : 20;
+    }
     std::string key() const {
         std::string out;
-        for (const auto& node : graphs()) {
+        const auto slots = graphSlots();
+        const auto count = keySlots();
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto& node = *slots[i];
             // An empty slot is most slots on most frames: graph::key(null) is "null;", without its
             // hash map, std::function and string.
             if (!node) { out += "5:null;"; continue; }
@@ -122,7 +136,12 @@ struct MaterialNodes {
      *  materials one TSL function made, whose programs differ only in those names. Built once per program miss. */
     std::string canonicalKey(std::vector<std::string>& serials) const {
         std::string out;
-        for (const auto& node : graphs()) out += node ? "{" + graph::canonicalKey(node, serials) + "};" : "5:null;";
+        const auto slots = graphSlots();
+        const auto count = keySlots();
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto& node = *slots[i];
+            out += node ? "{" + graph::canonicalKey(node, serials) + "};" : "5:null;";
+        }
         for (const auto& slot : mrt)
             out += "{" + std::to_string(slot.name.size()) + ":" + slot.name + ":" +
                    (slot.node ? graph::canonicalKey(slot.node, serials) : "null") + "};";

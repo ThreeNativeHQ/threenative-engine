@@ -65,14 +65,24 @@ const unknown: string[] = [];
 
 /** A bound field whose three type the catalog narrows to what the binding accepts. */
 const FIELD_TYPE_OVERRIDE: Record<string, string> = {
+  "LightShadow.camera": "Camera | null | undefined",
+  "LightShadow.map": "RenderTarget | null",
+  "LightShadow.mapPass": "RenderTarget | null",
+  "LightShadow.mapType": "number",
+  "LightShadow.biasNode": "Node | null",
+  "LightShadow.shadowNode": "Node | null",
+  "LightShadow.filterNode":
+    "((options: { depthTexture: Texture; shadowCoord: Node; shadow: LightShadow; depthLayer: number }) => Node) | null",
+  "DepthTexture.compareFunction": "number | null",
   // @types/three's RenderTarget<TTexture> is generic; the engine's target colour is a Texture.
   "RenderTarget.texture": "Texture",
   // The 2D curves a CurvePath holds; `Curve` itself is not a catalog class.
   "CurvePath.curves": "object[]",
   // @types/three names these by union aliases the catalog does not publish; they are three's numbers.
   "Texture.format": "number",
+  "Texture.internalFormat": "string | null",
   "Texture.type": "number",
-  "BufferGeometry.groups": "string",
+  "BufferGeometry.groups": "{ start: number; count: number; materialIndex?: number }[]",
   // three's `indirect` is an IndirectStorageBufferAttribute, which three/webgpu publishes and this catalog
   // does not; the binding keeps and shares any BufferAttribute, which is what crosses (PRD-857).
   "BufferGeometry.indirect": "BufferAttribute | null",
@@ -109,7 +119,30 @@ const dispatcherMethods = (owner: string) => ({
   ],
 });
 
+const meshNodeMaterials = new Set([
+  "MeshBasicNodeMaterial",
+  "MeshLambertNodeMaterial",
+  "MeshPhongNodeMaterial",
+  "MeshStandardNodeMaterial",
+]);
+
 const METHOD_OVERRIDE: Record<string, { parameters: ICatalogParameter[]; returns: string }[]> = {
+  // The public Texture class does not expose upstream’s TImage parameter.
+  "Texture.copy": [
+    { parameters: [{ name: "source", type: "Texture", optional: false }], returns: "this" },
+  ],
+  "LightShadow.getCamera": [
+    {
+      parameters: [{ name: "viewportIndex", type: "number", optional: true }],
+      returns: "Camera | null | undefined",
+    },
+  ],
+  "LightShadow.getViewport": [
+    {
+      parameters: [{ name: "viewportIndex", type: "number", optional: false }],
+      returns: "Vector4 | undefined",
+    },
+  ],
   ...dispatcherMethods("AnimationMixer"),
   ...dispatcherMethods("Object3D"),
   ...dispatcherMethods("BufferAttribute"),
@@ -159,8 +192,7 @@ const METHOD_OVERRIDE: Record<string, { parameters: ICatalogParameter[]; returns
   ...Object.fromEntries(
     [
       "LineBasicMaterial",
-      "MeshBasicNodeMaterial",
-      "MeshStandardNodeMaterial",
+      ...meshNodeMaterials,
       "NodeMaterial",
       "PointsMaterial",
       "SpriteMaterial",
@@ -369,6 +401,13 @@ const UNDECLARED_FIELDS: Record<string, string> = {
   subsurfaceColor: "Color | undefined",
   "BufferGeometry.parameters": "Record<string, unknown>",
   // Basic stores these authored slots too; upstream only evaluates emissiveNode.
+  // The graph bridge accepts authored nodes. Callback-based shadow functions remain unbound.
+  "MeshLambertNodeMaterial.receivedShadowNode": "Node | null",
+  "MeshPhongNodeMaterial.receivedShadowNode": "Node | null",
+  "MeshLambertNodeMaterial.contextNode": "Node | null",
+  "MeshPhongNodeMaterial.contextNode": "Node | null",
+  "MeshLambertNodeMaterial.lightsNode": "Node | null",
+  "MeshPhongNodeMaterial.lightsNode": "Node | null",
   "MeshBasicNodeMaterial.emissiveNode": "Node | null",
   "MeshBasicNodeMaterial.roughnessNode": "Node | null",
   "MeshBasicNodeMaterial.metalnessNode": "Node | null",
@@ -389,7 +428,10 @@ function registryMembers(binding: IRegistryClass): Set<string> {
   return new Set([
     ...binding.methods.filter(published),
     ...binding.getters.filter((name) => !name.includes(".") && published(name)),
-    ...binding.setters.filter((name) => name === "needsUpdate" && !binding.getters.includes(name)),
+    ...binding.setters.filter(
+      (name) =>
+        (name === "needsUpdate" || name === "needsPMREMUpdate") && !binding.getters.includes(name),
+    ),
     ...binding.members.filter((name) => !name.includes(".")),
     ...binding.callbacks,
   ]);
@@ -677,7 +719,13 @@ function classEntry(name: string): MutableClass {
   return {
     name,
     kind: "class",
-    source: "three",
+    source:
+      meshNodeMaterials.has(name) ||
+      name === "ClippingGroup" ||
+      name === "IESSpotLight" ||
+      name === "ProjectorLight"
+        ? "three/webgpu"
+        : "three",
     status: SUPPORTED,
     extends: null,
     constructor: [],
@@ -699,10 +747,9 @@ function nearestCataloguedParent(
 function fieldFor(className: string, member: string, mutable: boolean): MutableField | null {
   const key = `${className}.${member}`;
   const override = FIELD_TYPE_OVERRIDE[key] ?? UNDECLARED_FIELDS[key] ?? UNDECLARED_FIELDS[member];
-  const counterpart =
-    className === "MeshBasicNodeMaterial" || className === "MeshStandardNodeMaterial"
-      ? className.replace("NodeMaterial", "Material")
-      : null;
+  const counterpart = meshNodeMaterials.has(className)
+    ? className.replace("NodeMaterial", "Material")
+    : null;
   const type =
     override ??
     findFieldType(className, member) ??
@@ -763,8 +810,26 @@ function ensureSupportedClasses(
     }
     entry.status = SUPPORTED;
     const parent = nearestCataloguedParent(name, (candidate) => byName.has(candidate));
-    if (name === "MeshBasicNodeMaterial" || name === "MeshStandardNodeMaterial") {
+    if (name === "IESSpotLight" || name === "ProjectorLight") {
+      const spot = byName.get("SpotLight");
+      if (!spot || parent !== "SpotLight") throw Error(`Expected ${name} to inherit SpotLight`);
+      entry.extends = parent;
+      entry.constructor = spot.constructor.map((parameter) => ({ ...parameter }));
+    } else if (name === "LightProbe") {
+      entry.constructor = [
+        { name: "sh", type: "SphericalHarmonics3", optional: true },
+        { name: "intensity", type: "number", optional: true },
+      ];
+    } else if (name === "LightShadow") {
+      entry.constructor = [{ name: "camera", type: "Camera | null", optional: true }];
+    } else if (parent === "LightShadow") {
+      // Attached shadows expose their own registry surface without standalone-only queries.
+      entry.extends = null;
+    } else if (meshNodeMaterials.has(name)) {
       // Publish the bound Material surface; the full upstream NodeMaterial base remains unbound.
+      if (name === "MeshLambertNodeMaterial" || name === "MeshPhongNodeMaterial") {
+        entry.constructor = [{ name: "parameters", type: `Partial<${name}>`, optional: true }];
+      }
       entry.extends = "Material";
     } else if (parent !== null) entry.extends = parent;
   }
@@ -864,10 +929,7 @@ function main(): void {
 
   syncConstants(catalog, dump.constants ?? []);
 
-  if (
-    dump.classes.MeshBasicNodeMaterial !== undefined ||
-    dump.classes.MeshStandardNodeMaterial !== undefined
-  ) {
+  if ([...meshNodeMaterials].some((name) => dump.classes[name] !== undefined)) {
     const node = byName.get("Node");
     if (node !== undefined)
       node.status = { kind: "partial", gaps: ["graph-authoring-only", "constructor-not-bound"] };

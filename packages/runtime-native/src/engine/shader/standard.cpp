@@ -762,8 +762,10 @@ static void materialInputs(Program& f, const VertexVariant& variant,
                            std::unordered_map<std::string, ExprId>& inputs) {
     const auto pinned = [&](Type type, ExprId value) { return f.load(f.var(type, value)); };
     const auto& nodes = variant.nodes;  // the slots this fragment lowers; position, vertex and scale nodes run in the vertex stage
-    std::vector<graph::Node> slots{nodes.colorNode, nodes.emissiveNode, nodes.roughnessNode, nodes.metalnessNode, nodes.opacityNode,
-                                   nodes.aoNode, nodes.irradianceNode, nodes.envNode, nodes.fragmentNode, nodes.depthNode, nodes.maskNode, nodes.alphaTestNode};
+    std::vector<graph::Node> slots{nodes.backdropNode, nodes.backdropAlphaNode, nodes.outputNode, nodes.receivedShadowPositionNode,
+                                   nodes.colorNode, nodes.emissiveNode, nodes.shininessNode, nodes.specularNode,
+                                   nodes.roughnessNode, nodes.metalnessNode, nodes.opacityNode,
+                                   nodes.aoNode, nodes.lightMapNode, nodes.irradianceNode, nodes.envNode, nodes.fragmentNode, nodes.depthNode, nodes.maskNode, nodes.alphaTestNode};
     for (const auto& slot : nodes.mrt) slots.push_back(slot.node);
     for (const auto& node : slots)
         for (const std::string& name : graph::materialInputs(node)) {
@@ -877,7 +879,9 @@ static void nodeDiffuseColor(Program& f, graph::Lowering& slots, const VertexVar
     // lowers only here. Supplied raw, the bake captured the mip-thinned leaf alpha and a sparse crown baked empty.
     if (!nodes.colorNode && !nodes.opacityNode && !coverageFaded(variant)) return;
     bool read = false;
-    for (const graph::Node* node : {&nodes.emissiveNode, &nodes.roughnessNode, &nodes.metalnessNode, &nodes.aoNode, &nodes.irradianceNode,
+    for (const graph::Node* node : {&nodes.backdropNode, &nodes.backdropAlphaNode, &nodes.outputNode, &nodes.receivedShadowPositionNode,
+                                    &nodes.emissiveNode, &nodes.shininessNode, &nodes.specularNode, &nodes.roughnessNode,
+                                    &nodes.metalnessNode, &nodes.aoNode, &nodes.lightMapNode, &nodes.irradianceNode,
                                     &nodes.envNode, &nodes.fragmentNode, &nodes.depthNode, &nodes.maskNode, &nodes.alphaTestNode})
         for (const std::string& name : graph::materialInputs(*node)) read |= name == "diffuseColor";
     for (const auto& slot : nodes.mrt)
@@ -2140,82 +2144,135 @@ StandardPrograms buildLit(bool phong, const VertexVariant& variant, const LightL
     v.output("normalView", v.call("normalize", {v.mul(normalMatrix, variant.backSide ? v.neg(normal) : normal)}));
     v.output("positionView", v.swizzle(positionView, "xyz"));
     // positionWorld, before instanceColor: varyings take locations in creation order in both stages.
-    if (lights.shadowed()) v.output("positionWorld", v.swizzle(v.mul(model, position), "xyz"));
+    const bool shadowed = !variant.unlit && lights.shadowed();
+    if (shadowed) v.output("positionWorld", v.swizzle(v.mul(model, position), "xyz"));
     outputInstanceColor(v, local);
     outputMapUv(v, local);
 
     Program& f = out.fragment;
     Tsl t{f};
-    ExprId n = facedNormal(f, variant, f.call("normalize", {f.varying("normalView", Type::vec(3))}));
+    const ExprId geometryNormal = f.call("normalize", {f.varying("normalView", Type::vec(3))});
+    ExprId n = facedNormal(f, variant, geometryNormal);
     const ExprId positionViewDirection = f.call("normalize", {f.neg(f.varying("positionView", Type::vec(3)))});
-    const ExprId positionWorld = lights.shadowed() ? f.varying("positionWorld", Type::vec(3)) : kInvalid;
-    if (variant.normalMap) n = perturbedNormal(f, variant, n);
+    ExprId positionWorld = shadowed ? f.varying("positionWorld", Type::vec(3)) : kInvalid;
+    if (variant.normalMap && !variant.nodes.normalNode) n = perturbedNormal(f, variant, n);
+    graph::Lowering slots = slotLowering(f, variant, n);
+    if (variant.nodes.normalNode) {
+        // Inside setupNormal read the geometry normal. Later slots and every light see its replacement.
+        slots.input("normalViewGeometry", geometryNormal);
+        n = slotValue(f, slots, variant.nodes.normalNode, Type::vec(3), n);
+        slots.input("normalView", n);
+        slots.input("normalViewGeometry", std::nullopt);
+    }
     // normalWorld = normalView.transformNormalByInverseViewMatrix(cameraViewMatrix), in the fragment:
     // normalize((vec4(normalView, 0) * viewMatrix).xyz).
     const ExprId normalWorld = f.call("normalize", {f.swizzle(f.mul(f.construct(Type::vec(4), {n, f.constant(0.0f)}),
                                                                      f.uniform("viewMatrix", Type::mat(4, 4))), "xyz")});
-    graph::Lowering slots = slotLowering(f, variant, n);
     nodeDiffuseColor(f, slots, variant);
+    if (shadowed)
+        positionWorld = slotValue(f, slots, variant.nodes.receivedShadowPositionNode, Type::vec(3), positionWorld);
     discardMasked(f, slots, variant);
     const ExprId diffuse = slotValue(f, slots, variant.nodes.colorNode, Type::vec(4), f.uniform("diffuse", Type::vec(4)));
     const ExprId texel = variant.nodes.colorNode ? kInvalid : mapTexel(f, variant);
     ExprId diffuseColor = materialColor(f, variant, diffuse);
     if (texel != kInvalid) diffuseColor = f.mul(diffuseColor, f.swizzle(texel, "xyz"));
 
-    // PhongLightingModel.direct for each light, in three's order: BRDF_Lambert, and with phong the
-    // Blinn-Phong specular (shininess clamped to 1e-4, the material's specular colour).
-    const ExprId brdfLambert = f.mul(diffuseColor, t.f(1 / kPi));
-    const ExprId fragmentView = f.varying("positionView", Type::vec(3));
-    const ExprId shininess = phong ? f.call("max", {f.uniform("shininess", Type::f32()), t.f(1e-4f)}) : kInvalid;
-    ExprId directDiffuse = f.construct(Type::vec(3), {t.f(0)}), directSpecular = directDiffuse;
-    // As in buildStandardProgram: lamps and directional lights skip shadows and direct BRDF outside reach or N.L <= 0,
-    // and shared reads plus VSM screen derivatives are evaluated once before the first branch.
-    bool branches = false;
-    bool hasVsm = false;
-    for (std::size_t i = 0; i < lights.kinds.size(); ++i) {
-        const char k = lights.kinds[i];
-        branches = branches || lightBranches(k, true);
-        hasVsm = hasVsm || (k != LightLayout::kExcluded && k >= '1' && k <= '@');
-    }
-    const auto held = [&](ExprId value) {
-        return branches && value != kInvalid ? f.load(f.var(f.expr(value).type, value)) : value;
+    // LightsNode mixes the backdrop into total diffuse before specular and emission.
+    const auto backdrop = [&](ExprId base) {
+        const auto& nodes = variant.nodes;
+        if (!nodes.backdropNode) return base;
+        const ExprId tint = slotValue(f, slots, nodes.backdropNode, Type::vec(3), kInvalid);
+        if (!nodes.backdropAlphaNode) return tint;
+        const ExprId weight = slotValue(f, slots, nodes.backdropAlphaNode, Type::f32(), kInvalid);
+        return f.call("mix", {base, tint, weight});
     };
-    const ExprId lightNormal = held(n), lightView = held(positionViewDirection), lightLambert = held(brdfLambert);
-    const ExprId lightNormWorld = held(normalWorld);
-    const ExprId vsmPixelX = hasVsm ? f.load(f.var(Type::vec(3), f.call("dFdx", {positionWorld}))) : kInvalid;
-    const ExprId vsmPixelY = hasVsm ? f.load(f.var(Type::vec(3), f.call("dFdy", {positionWorld}))) : kInvalid;
-    const ExprId vsmPlane = hasVsm ? f.load(f.var(Type::vec(3), f.call("cross", {vsmPixelX, vsmPixelY}))) : kInvalid;
-    const VarId diffuseSum = branches ? f.var(Type::vec(3), directDiffuse) : VarId{};
-    const VarId specularSum = branches && phong ? f.var(Type::vec(3), directSpecular) : VarId{};
-    const auto accumulate = [&](ExprId& sum, VarId var, ExprId term) {
-        if (branches) f.assign(var, f.add(f.load(var), term));
-        else sum = f.add(sum, term);
-    };
-    for (std::size_t i = 0; i < lights.kinds.size(); ++i) {
-        if (lights.kinds[i] == LightLayout::kExcluded) continue;  // not in the material's lightsNode
-        const auto shade = [&](const Incoming& light) {
-            const ExprId irradiance = f.mul(t.saturate(t.dot(lightNormal, light.direction)), light.color);
-            accumulate(directDiffuse, diffuseSum, f.mul(irradiance, lightLambert));
-            if (phong)
-                accumulate(directSpecular, specularSum, f.mul(irradiance, brdfBlinnPhong(t, lightNormal, lightView, light.direction,
-                                                                                       f.uniform("specular", Type::vec(3)), shininess)));
+    ExprId lighting = diffuseColor;
+    ExprId indirectDiffuse = kInvalid;
+    if (variant.unlit) {
+        lighting = backdrop(lighting);
+        indirectDiffuse = f.construct(Type::vec(3), {t.f(0)});
+    } else {
+        // PhongLightingModel.direct for each light, in three's order: BRDF_Lambert, and with phong the
+        // Blinn-Phong specular (shininess clamped to 1e-4, the material's specular colour).
+        const ExprId brdfLambert = f.mul(diffuseColor, t.f(1 / kPi));
+        const ExprId fragmentView = f.varying("positionView", Type::vec(3));
+        // r188 MeshPhongNodeMaterial.setupVariants casts before clamping. Lower
+        // graphs once outside light branches so texture derivatives stay uniform.
+        const auto& nodes = variant.nodes;
+        const ExprId gloss = phong ? slotValue(f, slots, nodes.shininessNode, Type::f32(),
+                                                nodes.shininessNode ? kInvalid : f.uniform("shininess", Type::f32())) : kInvalid;
+        const ExprId shininess = phong ? f.call("max", {gloss, t.f(1e-4f)}) : kInvalid;
+        ExprId directDiffuse = f.construct(Type::vec(3), {t.f(0)}), directSpecular = directDiffuse;
+        // As in buildStandardProgram: lamps and directional lights skip shadows and direct BRDF outside reach or N.L <= 0,
+        // and shared reads plus VSM screen derivatives are evaluated once before the first branch.
+        bool branches = false;
+        bool hasVsm = false;
+        for (std::size_t i = 0; i < lights.kinds.size(); ++i) {
+            const char k = lights.kinds[i];
+            branches = branches || lightBranches(k, true);
+            hasVsm = hasVsm || (k != LightLayout::kExcluded && k >= '1' && k <= '@');
+        }
+        const auto held = [&](ExprId value) {
+            return branches && value != kInvalid ? f.load(f.var(f.expr(value).type, value)) : value;
         };
-        emitDirectLight(f, t, lights.kinds[i], i, fragmentView, positionWorld, lightNormal, lightNormWorld,
-                        vsmPixelX, vsmPixelY, vsmPlane, variant.leafReceiver, false, true, shade);
-    }
-    if (branches) {
-        directDiffuse = f.load(diffuseSum);
-        if (phong) directSpecular = f.load(specularSum);
-    }
+        const ExprId exponent = phong && nodes.shininessNode ? held(shininess) : shininess;
+        const ExprId specular = phong && nodes.specularNode
+            ? held(slotValue(f, slots, nodes.specularNode, Type::vec(3), kInvalid)) : kInvalid;
+        const ExprId lightNormal = held(n), lightView = held(positionViewDirection), lightLambert = held(brdfLambert);
+        const ExprId lightNormWorld = held(normalWorld);
+        const ExprId vsmPixelX = hasVsm ? f.load(f.var(Type::vec(3), f.call("dFdx", {positionWorld}))) : kInvalid;
+        const ExprId vsmPixelY = hasVsm ? f.load(f.var(Type::vec(3), f.call("dFdy", {positionWorld}))) : kInvalid;
+        const ExprId vsmPlane = hasVsm ? f.load(f.var(Type::vec(3), f.call("cross", {vsmPixelX, vsmPixelY}))) : kInvalid;
+        const VarId diffuseSum = branches ? f.var(Type::vec(3), directDiffuse) : VarId{};
+        const VarId specularSum = branches && phong ? f.var(Type::vec(3), directSpecular) : VarId{};
+        const auto accumulate = [&](ExprId& sum, VarId var, ExprId term) {
+            if (branches) f.assign(var, f.add(f.load(var), term));
+            else sum = f.add(sum, term);
+        };
+        for (std::size_t i = 0; i < lights.kinds.size(); ++i) {
+            if (lights.kinds[i] == LightLayout::kExcluded) continue;  // not in the material's lightsNode
+            const auto shade = [&](const Incoming& light) {
+                const ExprId irradiance = f.mul(t.saturate(t.dot(lightNormal, light.direction)), light.color);
+                accumulate(directDiffuse, diffuseSum, f.mul(irradiance, lightLambert));
+                if (phong) {
+                    const ExprId tint = nodes.specularNode ? specular : f.uniform("specular", Type::vec(3));
+                    const ExprId brdf = brdfBlinnPhong(t, lightNormal, lightView, light.direction, tint, exponent);
+                    accumulate(directSpecular, specularSum, f.mul(irradiance, brdf));
+                }
+            };
+            emitDirectLight(f, t, lights.kinds[i], i, fragmentView, positionWorld, lightNormal, lightNormWorld,
+                            vsmPixelX, vsmPixelY, vsmPlane, variant.leafReceiver, false, true, shade);
+        }
+        if (branches) {
+            directDiffuse = f.load(diffuseSum);
+            if (phong) directSpecular = f.load(specularSum);
+        }
 
-    // Hemisphere and ambient irradiance, then PhongLightingModel.indirect diffuse.
-    const ExprId hemiWeight = f.add(f.mul(t.dot(normalWorld, f.call("normalize", {f.uniform("hemisphereDirection", Type::vec(3))})), t.f(0.5f)), t.f(0.5f));
-    const ExprId hemisphere = f.call("mix", {f.uniform("hemisphereGround", Type::vec(3)), f.uniform("hemisphereSky", Type::vec(3)), hemiWeight});
-    const ExprId indirectIrradiance = f.add(hemisphere, f.uniform("ambient", Type::vec(3)));
-    const ExprId indirectDiffuse = f.mul(indirectIrradiance, brdfLambert);
+        // Hemisphere and ambient irradiance, then PhongLightingModel.indirect diffuse.
+        const ExprId hemiWeight = f.add(f.mul(t.dot(normalWorld, f.call("normalize", {f.uniform("hemisphereDirection", Type::vec(3))})), t.f(0.5f)), t.f(0.5f));
+        const ExprId hemisphere = f.call("mix", {f.uniform("hemisphereGround", Type::vec(3)), f.uniform("hemisphereSky", Type::vec(3)), hemiWeight});
+        ExprId indirectIrradiance = f.add(hemisphere, f.uniform("ambient", Type::vec(3)));
+        // IrradianceNode adds the authored RGB before PhongLightingModel.indirect applies AO.
+        if (nodes.lightMapNode)
+            indirectIrradiance = f.add(indirectIrradiance, slotValue(f, slots, nodes.lightMapNode, Type::vec(3), kInvalid));
+        if (nodes.aoNode)
+            indirectIrradiance = f.mul(indirectIrradiance, slotValue(f, slots, nodes.aoNode, Type::f32(), kInvalid));
+        indirectDiffuse = f.mul(indirectIrradiance, brdfLambert);
 
-    ExprId lighting = f.add(directDiffuse, indirectDiffuse);
-    if (phong) lighting = f.add(lighting, directSpecular);
+        lighting = backdrop(f.add(directDiffuse, indirectDiffuse));
+        if (phong) lighting = f.add(lighting, directSpecular);
+        // BasicLightingModel.finish mixes the authored radiance after specular and before emissive.
+        // With no specular map, materialSpecularStrength is one on both lit materials.
+        if (nodes.envNode && variant.combine != LitCombine::Unsupported) {
+            const ExprId env = slotValue(f, slots, nodes.envNode, Type::vec(3), kInvalid);
+            const ExprId weight = f.uniform("tnLitReflectivity", Type::f32());
+            if (variant.combine == LitCombine::Add) lighting = f.add(lighting, f.mul(env, weight));
+            else {
+                const ExprId target = variant.combine == LitCombine::Mix ? env : f.mul(lighting, env);
+                lighting = f.call("mix", {lighting, target, weight});
+            }
+        }
+    }
     const ExprId emissive = slotValue(f, slots, variant.nodes.emissiveNode, Type::vec(3), variant.nodes.emissiveNode ? kInvalid : f.uniform("emissive", Type::vec(3)));
     const ExprId outgoing = f.add(lighting, emissive);
     const ExprId alpha = diffuseAlpha(f, slots, variant, diffuse, texel);
@@ -2224,8 +2281,10 @@ StandardPrograms buildLit(bool phong, const VertexVariant& variant, const LightL
     out.emissive = emissive;
     out.indirectDiffuse = indirectDiffuse;
     const ExprId finalAlpha = materialAlpha(f, alpha, variant.alphaHash, discardCutoff(f, slots, variant), variant.alphaTest);
-    out.alpha = f.call("max", {finalAlpha, f.constant(0.0f)});
-    f.output("color", materialOutput(f, variant, outgoing, finalAlpha));
+    const ExprId result = slotValue(f, slots, variant.nodes.outputNode, Type::vec(4),
+                                    materialOutput(f, variant, outgoing, finalAlpha));
+    out.alpha = variant.nodes.outputNode ? f.swizzle(result, "w") : f.call("max", {finalAlpha, f.constant(0.0f)});
+    f.output("color", result);
     outputDepthNode(f, slots, variant);
     lowerMrtOutputs(out, slots, variant);
     linkNodeVaryings(out, variant, local.position, local.normal);

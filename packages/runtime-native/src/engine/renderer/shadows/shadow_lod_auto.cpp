@@ -285,6 +285,7 @@ ShadowLodChain buildAutoShadowLodChain(const BufferGeometry& geometry,
 
         auto rung = std::make_shared<BufferGeometry>();
         rung->attributes = geometry.attributes;
+        rung->attributeOrder = geometry.attributeOrder;
         rung->morphTargetsRelative = geometry.morphTargetsRelative;
         rung->boundingBox = geometry.boundingBox;
         rung->boundingSphere = geometry.boundingSphere;
