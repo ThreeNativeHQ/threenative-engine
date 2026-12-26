@@ -57,6 +57,7 @@ fn refusal(flag: Option<&str>, layouts: &[u64]) -> Option<&'static str> {
 extern "C" {
     fn dlopen(name: *const c_char, flags: c_int) -> Ptr;
     fn dlsym(library: Ptr, name: *const c_char) -> Ptr;
+    fn dlerror() -> *const c_char;
 }
 const RTLD_NOW: c_int = 2;
 const RTLD_DEEPBIND: c_int = 8;
@@ -86,17 +87,20 @@ macro_rules! api {
         #[allow(non_snake_case)]
         struct Api { $($name: unsafe extern "C" fn($($arg),*) $(-> $ret)?,)* }
         impl Api {
-            fn load() -> Option<Self> {
+            fn load() -> Result<Self, String> {
                 // SAFETY: the signatures are those of the headers of WPE WebKit 2.54, API version 2.0.
                 unsafe {
                     let library = dlopen(c"libWPEWebKit-2.0.so.1".as_ptr(), RTLD_NOW | RTLD_DEEPBIND);
-                    if library.is_null() { return None; }
+                    if library.is_null() {
+                        let why = dlerror();
+                        let why = if why.is_null() { "it does not load".into() } else { std::ffi::CStr::from_ptr(why).to_string_lossy() };
+                        return Err(format!("WPE WebKit is not here ({why})"));
+                    }
                     share_environment(library);
-                    Some(Self { $($name: {
+                    Ok(Self { $($name: {
                         let symbol = dlsym(library, concat!(stringify!($name), "\0").as_ptr().cast());
                         if symbol.is_null() {
-                            eprintln!("TN_UI_WPE_REFUSED: {} is missing", stringify!($name));
-                            return None;
+                            return Err(format!("WPE WebKit has no {}", stringify!($name)));
                         }
                         std::mem::transmute::<Ptr, unsafe extern "C" fn($($arg),*) $(-> $ret)?>(symbol)
                     },)* })
@@ -315,6 +319,11 @@ thread_local! {
     static PAGE: RefCell<Option<Page>> = const { RefCell::new(None) };
 }
 
+fn memory_pictures() -> WholePictures {
+    println!("TN_UI_WPE:{{\"pictures\":\"memory\"}}");
+    WholePictures::default()
+}
+
 impl Page {
     fn with<T>(run: impl FnOnce(&mut Page) -> T) -> Option<T> {
         PAGE.with(|page| {
@@ -409,10 +418,7 @@ impl Page {
         if !is_newest(&mut self.read, picture) {
             return;
         }
-        let pictures = self.in_memory.get_or_insert_with(|| {
-            println!("TN_UI_WPE:{{\"pictures\":\"memory\"}}");
-            WholePictures::default()
-        });
+        let pictures = self.in_memory.get_or_insert_with(memory_pictures);
         let api = &self.api;
         // SAFETY: the buffer is live, and its bytes stay its own.
         unsafe {
@@ -1092,14 +1098,14 @@ pub fn refused() -> Option<&'static str> {
     )
 }
 
-/// The web thread of a WPE page: `None` when WPE cannot start here, and then none of its types exist yet.
+/// The web thread of a WPE page. The error says why WPE cannot start here, and then none of its types exist yet.
 pub fn web_thread(
     root: PathBuf,
     width: u32,
     height: u32,
     shared: Arc<Shared>,
     ready: &Sender<bool>,
-) -> Option<()> {
+) -> Result<(), String> {
     let api = Api::load()?;
     // SAFETY: two getters without state.
     let version = unsafe {
@@ -1110,35 +1116,32 @@ pub fn web_thread(
     };
     if version < (2, 54) {
         // The classes below have another layout there.
-        eprintln!(
-            "TN_UI_WPE_REFUSED: WPE WebKit {}.{} is older than 2.54",
+        return Err(format!(
+            "WPE WebKit {}.{} is older than 2.54",
             version.0, version.1
-        );
-        return None;
+        ));
     }
     if !sandbox_starts("/usr/bin/bwrap") {
-        eprintln!(
-            "TN_UI_WPE_REFUSED: WebKit's sandbox (bwrap, xdg-dbus-proxy) does not start here"
-        );
-        return None;
+        return Err("WebKit's sandbox (bubblewrap, xdg-dbus-proxy) does not start here".into());
     }
     // At most 120 pictures a second: on a 240 Hz screen 240 of them took 0.7 ms of each frame of a large game, 120 none.
     let (mut layouts, refresh) = screen_facts();
     let refresh = refresh.clamp(60_000, 120_000);
+    // A game that names no layouts takes pictures through memory only, so none may go out on the card.
+    let in_memory = layouts.is_empty().then(memory_pictures);
     // Every device reads a linear picture, and so does the memory path.
     if !layouts.contains(&0) {
         layouts.push(0);
     }
     CLOCK.with(|clock| *clock.borrow_mut() = Clock::new(refresh));
-    gtk::init().ok()?; // the display and its keyboard layout, no widget
+    gtk::init().map_err(|error| error.to_string())?; // the display and its keyboard layout, no widget
     let main_loop = glib::MainLoop::new(None, false);
     // SAFETY: every object here is created, used and released on this thread.
     unsafe {
         let display = (api.wpe_display_headless_new)();
         let mut error: *mut g::GError = null_mut();
         if display.is_null() || (api.wpe_display_connect)(display, &mut error) == 0 {
-            eprintln!("TN_UI_WPE_REFUSED: no headless display");
-            return None;
+            return Err("WPE WebKit has no headless display here".into());
         }
         (api.wpe_display_set_primary)(display);
         let device = (api.wpe_display_get_drm_device)(display);
@@ -1353,7 +1356,7 @@ pub fn web_thread(
                 buttons: 0,
                 counter: 0,
                 read: 0,
-                in_memory: None,
+                in_memory,
                 revival: Default::default(),
                 main_loop: main_loop.clone(),
             });
@@ -1368,7 +1371,8 @@ pub fn web_thread(
                 api.wpe_toplevel_resize,
                 api.webkit_web_view_load_uri,
             )
-        })?;
+        })
+        .ok_or("the page is in use")?;
         visible(wpe, 1);
         map(wpe);
         resize(toplevel(wpe), width as c_int, height as c_int);
@@ -1381,7 +1385,7 @@ pub fn web_thread(
     glib::source::timeout_add_local_once(Duration::from_secs(10), || {
         if Page::with(|page| page.counter) == Some(0) {
             eprintln!(
-                "TN_UI_WPE_NO_PICTURE: the page drew nothing in 10 s, so the game has no HUD. TN_UI_WPE=0 starts it with the WebKitGTK page."
+                "TN_UI_WPE_NO_PICTURE: the page drew nothing in 10 s, so the game has no HUD yet. TN_UI_WPE=0 starts it with the WebKitGTK page."
             );
         }
     });
@@ -1397,7 +1401,7 @@ pub fn web_thread(
         // SAFETY: the view is live until the process ends.
         unsafe { (page.api.webkit_web_view_stop_loading)(page.view) }
     });
-    Some(())
+    Ok(())
 }
 
 #[cfg(test)]

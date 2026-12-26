@@ -558,8 +558,6 @@ fn cancel_startup(shared: &Shared, thread: std::thread::JoinHandle<()>) {
     }
 }
 
-const NO_GL_VIDEO: &str = "WEBKIT_GST_DISABLE_GL_SINK";
-
 /// The web thread: GDK init, one web view, one main loop, and nothing else ever touches it.
 /// Answers whether GTK started here.
 fn web_thread(
@@ -569,25 +567,17 @@ fn web_thread(
     shared: Arc<Shared>,
     ready: Sender<bool>,
 ) -> bool {
-    let why = match crate::wpe::refused() {
-        Some(why) => why,
-        None => {
-            // WebKit's GL video sink shows a solid green film on an NVIDIA card. The page's process inherits this. The
-            // WebKitGTK page has no such fault, so it does not get the variable.
-            let ours = std::env::var_os(NO_GL_VIDEO).is_none();
-            if ours {
-                std::env::set_var(NO_GL_VIDEO, "1");
-            }
-            if crate::wpe::web_thread(ui_root.clone(), width, height, Arc::clone(&shared), &ready).is_some() {
-                return true;
-            }
-            if ours {
-                std::env::remove_var(NO_GL_VIDEO);
-            }
-            "WPE WebKit 2.54 or later does not start here"
-        }
+    let (why, repair) = match crate::wpe::refused() {
+        Some(why) => (why.to_string(), ""),
+        None => match crate::wpe::web_thread(ui_root.clone(), width, height, Arc::clone(&shared), &ready) {
+            Ok(()) => return true,
+            Err(why) => (why, " WPE WebKit 2.54 or later repairs it. Arch: pacman -S wpewebkit. Debian 14 or later: apt install libwpewebkit-2.0-1 bubblewrap xdg-dbus-proxy. Debian 13, Ubuntu 24.04 and Fedora have no such version."),
+        },
     };
-    println!("TN_UI_PAGE:{{\"engine\":\"webkitgtk\",\"why\":\"{why}\"}}");
+    if why != "TN_UI_WPE=0" {
+        eprintln!("TN_UI_PAGE_SLOW: the HUD runs on the slower WebKitGTK page: {why}.{repair}");
+    }
+    println!("TN_UI_PAGE:{{\"engine\":\"webkitgtk\",\"why\":{why:?}}}");
     if gtk::init().is_err() {
         shared.failed.store(true, Ordering::Release);
         let _ = ready.send(false);

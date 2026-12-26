@@ -343,7 +343,9 @@ if(TN_NODE_EXECUTABLE)
                 $<TARGET_FILE:tn-native-engine-player-v8>)
         set_tests_properties(native_engine_player_ui_overlay PROPERTIES LABELS "native-engine" TIMEOUT 300)
         # Where WPE WebKit is installed, the default is its page, with its pictures on the graphics card.
-        pkg_check_modules(TN_WPE_WEBKIT QUIET "wpe-webkit-2.0>=2.54")
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            pkg_check_modules(TN_WPE_WEBKIT QUIET "wpe-webkit-2.0>=2.54")
+        endif()
         if(TN_WPE_WEBKIT_FOUND)
             add_test(NAME native_engine_player_ui_overlay_shared
                 COMMAND ${CMAKE_COMMAND} -E env TN_UI_PAGE_ENGINE=wpe TN_UI_PICTURES=shared
