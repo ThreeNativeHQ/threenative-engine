@@ -198,11 +198,19 @@ test("a pinned payload survives a transient status, and still fails closed on a 
 
   const lasting = tempFile("lasting.h");
   const down = await run([503], lasting);
-  assert.equal(down.attempts, 5, "the first attempt plus four retries");
+  assert.equal(down.attempts, 7, "the first attempt plus six retries: about a minute");
   assert.match(down.error.message, /TN_NATIVE_DEP_FETCH_FAILED: .*HTTP 503/u);
   assert.equal(existsSync(lasting), false);
 
   const missing = await run([404], tempFile("missing.h"));
   assert.equal(missing.attempts, 1, "a 404 is the answer, not a transient failure");
   assert.match(missing.error.message, /HTTP 404/u);
+});
+
+test("only an Android dependency fetches the Gradle wrapper", async () => {
+  const { needsGradleWrapper } = await import("../scripts/download-deps.mjs");
+  // The host lanes fetch these too, and a 503 on the wrapper they never use failed one.
+  assert.equal(needsGradleWrapper(["webp-source", "meshopt", "basisu", "sdl3"]), false);
+  assert.equal(needsGradleWrapper(["v8-android"]), true);
+  assert.equal(needsGradleWrapper(["sdl3", "wgpu-android"]), true);
 });

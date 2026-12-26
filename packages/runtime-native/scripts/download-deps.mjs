@@ -733,7 +733,7 @@ function retryDelayMs(response, attempt) {
 // as a deleted upstream file. The cache restore in the workflow is what removes the fetch; this
 // retry only has to survive the cold-cache run.
 async function fetchWithRetry(url, options = {}) {
-  const { fetchImpl = fetch, sleep = defaultSleep, retries = 4 } = options;
+  const { fetchImpl = fetch, sleep = defaultSleep, retries = 6 } = options;
   const init = { redirect: 'follow' };
 
   for (let attempt = 0; ; attempt += 1) {
@@ -940,6 +940,9 @@ function verifyFinalUrl(id, requested, response) {
     `TN_NATIVE_DEP_URL_MISMATCH: payload '${id}' requested ${requested} but answered from ${final}. Lock the redirect target instead of accepting it silently.`,
   );
 }
+
+/** Only an Android build runs Gradle; `webp-source`, `sdl3` and the like also serve the other hosts. */
+export const needsGradleWrapper = (names) => names.some((name) => name.endsWith('-android'));
 
 async function ensureGradleWrapper() {
   if (existsSync(GRADLE_WRAPPER) && sha256(GRADLE_WRAPPER) === GRADLE_WRAPPER_SHA256) return;
@@ -1738,7 +1741,7 @@ async function main() {
     console.log(`wgpu-native override: ${requestedWgpuVersion} (isolated under .runtime/wgpu-version-matrix)`);
   }
 
-  if (depsToDownload.some((name) => androidDeps.includes(name))) await ensureGradleWrapper();
+  if (needsGradleWrapper(depsToDownload)) await ensureGradleWrapper();
 
   // The lock is read once per invocation so every selected payload resolves
   // against the same reviewed bytes. No acquisition runs without it.
