@@ -734,7 +734,6 @@ for (const { prototype } of new Set([BufferGeometry, ...geometries])) {
       return entry.attributes.get(name);
     },
   });
-  const get = prototype.getAttribute;
   for (const name of ["setAttribute", "setIndex", "copyAttributesFrom", ...geometryWrites.keys()]) {
     const method = Object.getOwnPropertyDescriptor(prototype, name);
     if (typeof method?.value !== "function") continue;
@@ -749,7 +748,8 @@ for (const { prototype } of new Set([BufferGeometry, ...geometries])) {
         }
         if (!storageGeometries.has(this)) return method.value.apply(this, args);
         // Resolve the current slots so replacing or deleting an attribute detaches its old array.
-        const retained = geometryWrites.get(name).map((slot) => get.call(this, slot))
+        const current = this.__attributes;
+        const retained = geometryWrites.get(name).map((slot) => current[slot]?.[0])
           .filter((attribute) => attributeSources.get(attribute)?.storage);
         if (name === "computeTangents" || name === "computeVertexNormals") {
           const index = this.index;

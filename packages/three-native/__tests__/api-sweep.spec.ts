@@ -1840,6 +1840,53 @@ it("observes Object3D copy state, recursion, independent descendants and metadat
   }
 });
 
+it("checks live Object3D vectors, clone isolation and local and world matrix effects", () => {
+  const upstream = { Object3D, Vector3 };
+  const { cases } = buildCases(upstream, new Map());
+  for (const field of ["position", "scale", "up"] as const) {
+    const id = `Object3D.${field} (read)`;
+    const selected = cases.filter((one) => one.id === id);
+    const outcome = (candidate: typeof Object3D) =>
+      runCases(selected, upstream, () => ({ Object3D: candidate, Vector3 })).outcomes[id];
+    class Snapshot extends Object3D {
+      constructor() {
+        super();
+        const original = this[field];
+        Object.defineProperty(this, field, { get: () => original.clone() });
+      }
+    }
+    class Aliased extends Object3D {
+      override clone(recursive = true): this {
+        const clone = super.clone(recursive);
+        Object.defineProperty(clone, field, { value: this[field] });
+        return clone;
+      }
+    }
+    const shared = new Object3D()[field];
+    class Shared extends Object3D {
+      constructor() {
+        super();
+        Object.defineProperty(this, field, { value: shared });
+      }
+    }
+    class StaleWorld extends Object3D {
+      override updateMatrixWorld(force?: boolean) {
+        super.updateMatrixWorld(force);
+        this.matrixWorld.elements[12] = 42;
+      }
+    }
+    class StaleLocal extends Object3D {
+      override updateMatrix() {
+        super.updateMatrix();
+        this.matrix.elements[5] = 42;
+      }
+    }
+    expect(outcome(Object3D)).toBe("pass");
+    for (const wrong of [Snapshot, Aliased, Shared, StaleWorld, StaleLocal])
+      expect(outcome(wrong)).toBe("mismatch");
+  }
+});
+
 it("checks world output identity and lanes, depth-first names and independent graph clones", () => {
   const upstream = { Object3D, Vector3, Quaternion, AnimationClip };
   const methods = (
@@ -2834,6 +2881,82 @@ it("observes precise Box3 vertices, retained bounds and return identity", () => 
     expect(runCases(group, upstream, () => ({ ...upstream, Box3: wrong })).outcomes[id]).toBe(
       "mismatch",
     );
+  }
+});
+
+it("checks retained geometry attributes, populated lookups, replacement and removal", () => {
+  const upstream = { BufferGeometry, BufferAttribute };
+  const methods = ["getAttribute", "setAttribute", "deleteAttribute"].map((name) => ({
+    name,
+    overloads: [
+      {
+        parameters: [
+          { name: "name", type: "string", optional: false },
+          ...(name === "setAttribute"
+            ? [{ name: "attribute", type: "BufferAttribute", optional: false }]
+            : []),
+        ],
+      },
+    ],
+  }));
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      ["BufferGeometry", { name: "BufferGeometry", kind: "class", constructor: [], methods }],
+    ]),
+  );
+  class MissingNull extends BufferGeometry {
+    constructor() {
+      super();
+      Object.defineProperty(this, "getAttribute", {
+        value: (name: string) => this.attributes[name] ?? null,
+      });
+    }
+  }
+  class WrongReturn extends BufferGeometry {
+    constructor() {
+      super();
+      Object.defineProperty(this, "setAttribute", {
+        value: (name: string, value: BufferAttribute) => {
+          this.attributes[name] = value;
+          return value;
+        },
+      });
+    }
+  }
+  class IgnoreDeletes extends BufferGeometry {
+    override deleteAttribute() {
+      return this;
+    }
+  }
+  class Snapshot extends BufferGeometry {
+    constructor() {
+      super();
+      const slots = this.attributes;
+      Object.defineProperty(this, "attributes", { get: () => ({ ...slots }) });
+    }
+  }
+  class CopyOnRead extends BufferGeometry {
+    constructor() {
+      super();
+      Object.defineProperty(this, "getAttribute", {
+        value: (name: string) => this.attributes[name]?.clone(),
+      });
+    }
+  }
+  for (const [suffix, wrong] of [
+    ["getAttribute('a')", MissingNull],
+    ["getAttribute('a')", CopyOnRead],
+    ["setAttribute('a', BufferAttribute)", WrongReturn],
+    ["deleteAttribute('a')", IgnoreDeletes],
+    ["attributes (read)", Snapshot],
+  ] as const) {
+    const id = `BufferGeometry.${suffix}`;
+    const selected = cases.filter((one) => one.id === id);
+    expect(runCases(selected, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(
+      runCases(selected, upstream, () => ({ ...upstream, BufferGeometry: wrong })).outcomes[id],
+    ).toBe("mismatch");
   }
 });
 

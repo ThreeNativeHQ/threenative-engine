@@ -216,13 +216,21 @@ describe("defineObjectSurface", () => {
     geometry.setAttribute("custom", "c");
     geometry.setAttribute("position", "p");
     reads = 0;
-    expect(Reflect.ownKeys(geometry.attributes)).toEqual(["position", "custom"]);
+    expect(Reflect.ownKeys(geometry.attributes)).toEqual(["custom", "position"]);
     expect(reads).toBe(1);
     geometry.setAttribute("", "unnamed"); // the engine takes any text as a name
+    geometry.setAttribute("custom", "replacement");
+    expect(Object.entries(geometry.attributes)).toEqual([
+      ["custom", "replacement"],
+      ["position", "p"],
+      ["", "unnamed"],
+    ]);
+    geometry.deleteAttribute("custom");
+    geometry.setAttribute("custom", "c");
     expect(Object.entries(geometry.attributes)).toEqual([
       ["position", "p"],
-      ["custom", "c"],
       ["", "unnamed"],
+      ["custom", "c"],
     ]);
   });
 

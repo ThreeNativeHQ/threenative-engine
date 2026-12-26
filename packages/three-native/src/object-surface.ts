@@ -31,24 +31,9 @@ export interface ISurfaceClasses {
 
 // three's `geometry.attributes` map over the native named attributes: one live view per geometry,
 // reading through getAttribute and writing through setAttribute/deleteAttribute.
-// The engine lists names in its own (sorted) order; three's standard names come first, as three
-// adds them, then the rest.
-const STANDARD_ATTRIBUTES = [
-  "position",
-  "normal",
-  "uv",
-  "uv1",
-  "uv2",
-  "uv3",
-  "color",
-  "tangent",
-  "skinIndex",
-  "skinWeight",
-];
-
 interface IGeometry {
-  /** Every attribute name, one per line: one engine call. */
-  readonly __attributeNames: string;
+  /** The ABI sends a list for keys that cannot fit the one-name-per-line form. */
+  readonly __attributeNames: string | string[];
   setAttribute(name: string, attribute: unknown): unknown;
   deleteAttribute(name: string): unknown;
   hasAttribute(name: string): boolean;
@@ -236,10 +221,10 @@ function defineGeometrySurface(
         if (cached !== undefined) return cached;
         const names = () => {
           const text = this.__attributeNames;
-          const listed = text === "" ? [] : text.split("\n");
-          return [...new Set([...STANDARD_ATTRIBUTES, ...listed])].filter((name) =>
-            listed.includes(name),
-          );
+          const keys = Array.isArray(text) ? text : text === "" ? [] : text.split("\n");
+          // A Proxy must supply JS own-key order, including integer indices before names.
+          if (!keys.some((key) => /^\d/u.test(key))) return keys;
+          return Object.keys(Object.fromEntries(keys.map((key) => [key, true])));
         };
         const view = new Proxy(
           {},

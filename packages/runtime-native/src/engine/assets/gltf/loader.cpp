@@ -593,8 +593,8 @@ class Builder {
                 if (name == "NORMAL") normal = accessor(*target.data);
                 if (!error_.empty()) return geometry;
             }
-            if (hasPosition) geometry->morphPositions.push_back(position ? position : zeroLike(geometry->attributes["position"]));
-            if (hasNormal) geometry->morphNormals.push_back(normal ? normal : zeroLike(geometry->attributes["normal"]));
+            if (hasPosition) geometry->morphPositions.push_back(position ? position : zeroLike(geometry->getAttribute("position")));
+            if (hasNormal) geometry->morphNormals.push_back(normal ? normal : zeroLike(geometry->getAttribute("normal")));
         }
         if (primitive.targets_count) geometry->morphTargetsRelative = true;
         return geometry;

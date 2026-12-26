@@ -602,6 +602,7 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
         for (let c = 0; c < 3 && c < stride; c++)
           data[item * stride + c] = (data[item * stride + c] as number) + (translation[c] ?? 0);
     };
+    let attributeQueries = 0;
     const geometryInvoke = (self: IEngineRef, method: string, args: EngineValue[]): EngineValue => {
       const attributes = geometries.get(self.key) as Map<string, IEngineRef>;
       const name = String(args[0]);
@@ -610,6 +611,7 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
           attributes.set(name, args[1] as IEngineRef);
           return null;
         case "getAttribute":
+          attributeQueries++;
           return attributes.get(name) ?? null;
         case "hasAttribute":
           return attributes.has(name);
@@ -793,6 +795,10 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
       get(self, property): EngineValue {
         const instance = instanceProperty(self, property);
         if (instance !== undefined) return instance;
+        if (property === "__attributes") {
+          const pairs = geometries.get(self.key) ?? new Map<string, IEngineRef>();
+          return Object.fromEntries(Array.from(pairs, ([name, ref]) => [name, [ref, []]]));
+        }
         if (property === "__attributeNames") {
           const attributes = geometries.get(self.key);
           return attributes === undefined ? "" : [...attributes.keys()].join("\n");
@@ -825,13 +831,30 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
     };
     /** What a draw does to the declared ranges: the engine sends them and clears its list. */
     const upload = () => updateRanges.clear();
-    return { runtime, matrices, instances, counts, writes, upload };
+    return {
+      runtime,
+      matrices,
+      instances,
+      counts,
+      writes,
+      upload,
+      queries: () => attributeQueries,
+    };
   }
 
   function facade() {
-    const { runtime, matrices, instances, counts, writes, upload } = engine();
+    const { runtime, matrices, instances, counts, writes, upload, queries } = engine();
     const { classes, flush } = defineBrowserClasses(registry, runtime, loadCatalog(REPO));
-    return { classes, matrices, instances, counts, writes, flush, upload };
+    return {
+      classes,
+      matrices,
+      instances,
+      counts,
+      writes,
+      flush,
+      upload,
+      queries,
+    };
   }
 
   function attributeClass(classes: Record<string, new (...args: never[]) => object>) {
@@ -1177,14 +1200,16 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
   });
 
   it("follows a geometry translate in a retained position array, both edits included", () => {
-    const { classes } = facade();
+    const { classes, queries } = facade();
     const Geometry = classes.BufferGeometry as unknown as new () => IGeometry;
     const Attribute = attributeClass(classes);
     const geometry = new Geometry();
     const position = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
     geometry.setAttribute("position", new Attribute(position, 3));
     position[3] = 5;
+    const before = queries();
     geometry.translate(1, 0, 0);
+    expect(queries()).toBe(before);
     expect(Array.from(position)).toEqual([1, 0, 0, 6, 0, 0, 1, 1, 0]);
     position[4] = 7;
     geometry.translate(0, 1, 0);

@@ -197,6 +197,8 @@ public:
     static uint64_t nextId();
 
     std::map<std::string, std::shared_ptr<BufferAttribute>> attributes;
+    // Three exposes Object.keys(geometry.attributes) in insertion order for named attributes, independent of map lookup.
+    std::vector<std::string> attributeOrder;
     std::shared_ptr<BufferAttribute> index;
     /**
      * three's `setIndirect(attribute, offset)`: the storage attribute holding this geometry's indirect

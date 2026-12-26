@@ -1354,6 +1354,85 @@ function cameraEffect(target: Obj, held: unknown): ObservedEffect {
   );
 }
 
+// Preserve the generated call on its original receiver, including absent-name reads and
+// deletes. Then exercise the same slot while populated and after replacing its value.
+function attributeSlotEffect(
+  ns: Ns,
+  target: Obj,
+  method: string,
+  args: unknown[],
+  invoke: () => unknown,
+) {
+  const { BufferAttribute, BufferGeometry } = ns as typeof import("three");
+  const geometry = target as unknown as import("three").BufferGeometry;
+  const read = method === "attributes";
+  const name = read ? "a" : (args[0] as string);
+  const held = read ? (invoke() as typeof geometry.attributes) : geometry.attributes;
+  const originals = Object.entries(held);
+  const values = [Number(held === geometry.attributes)];
+  if (read) {
+    values.push(originals.length);
+    for (const [key, attribute] of originals)
+      values.push(
+        key.length,
+        ...Array.from(key, (c) => c.charCodeAt(0)),
+        Number(attribute === geometry.getAttribute(key)),
+        attribute.itemSize,
+        attribute.count,
+        Number(attribute.normalized),
+      );
+  } else {
+    const answer = invoke();
+    values.push(Number(method === "getAttribute" ? answer === undefined : answer === geometry));
+  }
+  const first =
+    method === "setAttribute"
+      ? (args[1] as import("three").BufferAttribute)
+      : new BufferAttribute(new Float32Array([1, 2, 3, 4, 5, 6]), 3);
+  const second = new BufferAttribute(new Float32Array([7, 8, 9, 10]), 2);
+  const check = (expected?: typeof first) => {
+    const current = geometry.getAttribute(name);
+    values.push(
+      Number(held === geometry.attributes),
+      Number(held[name] === expected),
+      Number(current === expected),
+      Number(geometry.hasAttribute(name)),
+      Number(name in held),
+      Number(Object.hasOwn(held, name)),
+      Number(Object.keys(held).includes(name)),
+      Number(originals.every(([key, entry]) => held[key] === entry)),
+    );
+  };
+  if (method !== "setAttribute") {
+    check();
+    values.push(Number(geometry.setAttribute(name, first) === geometry));
+  }
+  check(first);
+  first.setX(0, -13);
+  values.push(held[name]?.getX(0) ?? Number.NaN);
+  held[name] = second;
+  check(second);
+  geometry.getAttribute(name)?.setY(0, 17);
+  values.push(first.getX(0), second.getY(0), first.version, second.version);
+  values.push(Number(geometry.deleteAttribute(name) === geometry));
+  check();
+  values.push(Number(geometry.setAttribute(name, second) === geometry));
+  check(second);
+  values.push(Number(delete held[name]));
+  check();
+  if (read) {
+    const odd = new BufferGeometry();
+    for (const key of ["", "a\nb", "a", "10", "2"]) {
+      odd.setAttribute(key, first);
+      const keys = Object.keys(odd.attributes);
+      values.push(keys.length, Number(odd.getAttribute(key) === first));
+      for (const entry of keys)
+        values.push(entry.length, ...Array.from(entry, (c) => c.charCodeAt(0)));
+    }
+  }
+  return new ObservedEffect([...values, first.getX(0), second.getY(0)]);
+}
+
 function bufferCopyEffect(
   ns: Ns,
   geometry: boolean,
@@ -1859,6 +1938,63 @@ function batchQueries(): ICase[] {
       return measure(() => batch.intersectsFrustum(frustum));
     },
   }));
+}
+
+// Trace only the inherited field read. Edits through both references, composition and
+// cloning then distinguish the live Vector3 from a snapshot with the same initial values.
+function objectVectorEffect(
+  ns: Ns,
+  className: string,
+  target: Obj,
+  field: "position" | "scale" | "up",
+  measure: Measure,
+) {
+  const { Vector3 } = ns as typeof import("three");
+  const node = target as unknown as import("three").Object3D;
+  const held = measure(() => node[field], target) as typeof node.position;
+  const peer = receiver(ns, className) as unknown as typeof node;
+  const lanes = (v: typeof held) => [v.x, v.y, v.z];
+  const values = [
+    Number(held instanceof Vector3),
+    Number(held.isVector3 === true),
+    Number(held === node[field]),
+    Number(held !== peer[field]),
+    Number(held === node.position),
+    Number(held === node.scale),
+    Number(held === node.up),
+    ...lanes(held),
+  ];
+  node.updateMatrixWorld(true);
+  const set = field === "up" ? held.set(0, 0, -1) : held.set(2, 3, -5);
+  values.push(Number(set === held), ...lanes(node[field]));
+  node[field].z = field === "up" ? 1 : 7;
+  values.push(...lanes(held), ...lanes(peer[field]));
+  if (field === "up") node.lookAt(4, -3, 2);
+  node.updateMatrix();
+  values.push(Number(node.matrixWorldNeedsUpdate), ...node.matrix.elements);
+  node.updateMatrixWorld(true);
+  values.push(Number(node.matrixWorldNeedsUpdate), ...node.matrixWorld.elements);
+  const detached = held.clone();
+  const clone = node.clone();
+  const copied = clone[field];
+  values.push(
+    Number(detached instanceof Vector3 && detached !== held),
+    Number(clone !== node && copied !== held && copied !== detached),
+    Number(copied === clone[field]),
+    ...lanes(detached),
+    ...lanes(copied),
+  );
+  detached.x = 13;
+  copied.y = -11;
+  held.z = 17;
+  return new ObservedEffect([
+    ...values,
+    Number(held === node[field]),
+    ...lanes(node[field]),
+    ...lanes(clone[field]),
+    ...lanes(detached),
+    ...lanes(peer[field]),
+  ]);
 }
 
 // These receivers inherit Object3D.copy. Mesh, lights, cameras and other overrides also
@@ -3187,6 +3323,8 @@ function methodCase(
               sample.isBufferGeometry ? "id" : "version",
             ),
         );
+      if (sample.isBufferGeometry && /^(getAttribute|setAttribute|deleteAttribute)$/u.test(method))
+        return attributeSlotEffect(ns, target, method, args, invoke);
       if (sample.isBufferGeometry && method === "toNonIndexed")
         return expandGeometry(ns, target, list.label, invoke);
       if (sample.isBufferGeometry && method === "setDrawRange") {
@@ -4959,6 +5097,10 @@ function fieldCases(
             Number(target.version),
           ]);
         }
+        if (sample.isBufferGeometry && field === "attributes")
+          return attributeSlotEffect(ns, target, field, [], () =>
+            measure(() => target.attributes, target),
+          );
         if (sample.isBufferGeometry && field === "drawRange") {
           const geometry = target as unknown as import("three").BufferGeometry;
           const { range, values } = measure(() => {
@@ -5135,6 +5277,8 @@ function fieldCases(
           matrix.identity();
           return new ObservedEffect([...values, Number(held === matrix.elements), ...held]);
         }
+        if (sample.isObject3D && (field === "position" || field === "scale" || field === "up"))
+          return objectVectorEffect(ns, className, target, field, measure);
         const result = measure(() => target[field]);
         if (sample.isBufferGeometry && field === "parameters") {
           const params = result as Obj;

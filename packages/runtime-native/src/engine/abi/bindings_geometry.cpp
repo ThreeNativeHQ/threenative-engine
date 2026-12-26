@@ -602,7 +602,14 @@ void registerBufferGeometry(ClassBinding& b) {
     b.getters["__attributeNames"] = [](void* self) {
         std::string names;
         bool first = true;
-        for (const auto& [name, attribute] : as<BufferGeometry>(self)->attributes) {
+        const auto& order = as<BufferGeometry>(self)->attributeOrder;
+        for (const auto& name : order) {
+            // Empty and multiline keys cannot be represented by the compact wire format.
+            if (name.empty() || name.find('\n') != std::string::npos) {
+                std::vector<Value> keys;
+                for (const auto& key : order) keys.push_back(string(key));
+                return Value::array(std::move(keys));
+            }
             if (!first) names += '\n';
             names += name;
             first = false;
@@ -621,8 +628,13 @@ void registerBufferGeometry(ClassBinding& b) {
         if (v.kind != Value::Kind::Record) throw Unsupported{"geometry.attributes must be an object"};
         auto* geometry = as<BufferGeometry>(self);
         std::map<std::string, std::shared_ptr<BufferAttribute>> attributes;
-        for (const auto& [name, attribute] : v.fields) attributes[name] = sharedAttributeArg(store, attribute);
+        std::vector<std::string> order;
+        for (const auto& [name, attribute] : v.fields) {
+            if (!attributes.contains(name)) order.push_back(name);
+            attributes[name] = sharedAttributeArg(store, attribute);
+        }
         geometry->attributes = std::move(attributes);
+        geometry->attributeOrder = std::move(order);
         geometry->bumpRevision();
     };
     b.getters["parameters"] = [](void* self) {
@@ -808,7 +820,9 @@ void registerBufferGeometry(ClassBinding& b) {
         Object* found = store.find(a.at(0));
         if (found == nullptr || found->cls != "BufferGeometry") throw Unsupported{"argument is not a BufferGeometry"};
         auto* geometry = as<BufferGeometry>(self);
-        geometry->attributes = static_cast<BufferGeometry*>(found->ptr.get())->attributes;
+        const auto& source = *static_cast<BufferGeometry*>(found->ptr.get());
+        geometry->attributes = source.attributes;
+        geometry->attributeOrder = source.attributeOrder;
         geometry->bumpRevision();
         return Value::undefined();
     };

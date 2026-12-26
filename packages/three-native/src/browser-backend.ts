@@ -999,17 +999,22 @@ export function defineBrowserClasses(
     };
   // A geometry bulk mutator (`translate`, `applyMatrix4`, `computeVertexNormals`, ...) writes the
   // bytes of its attributes. The engine already keeps the geometry's current attribute list, so the
-  // wrapper enumerates it (one `__attributeNames` read, then a `getAttribute` each) rather than track
+  // wrapper reads all current handles in one `__attributes` call instead of tracking
   // links that an engine-side attribute replacement would leave stale. A game's edit reaches the
   // engine before the call, and a kept array follows the transform after it.
   const geometryAttributes = (geometry: object, method: string): object[] => {
-    const listed = runtime.get(refOf(geometry), "__attributeNames");
-    if (typeof listed !== "string" || listed === "") return [];
+    const listed = runtime.get(refOf(geometry), "__attributes");
+    if (!listed || typeof listed !== "object" || Array.isArray(listed))
+      throw new TypeError("Missing geometry attribute record");
     const found: object[] = [];
-    for (const name of listed.split("\n")) {
-      const attribute = fromEngine(runtime.invoke(refOf(geometry), "getAttribute", [name]));
-      if (typeof attribute !== "object" || attribute === null) continue;
-      if (storageAttribute(attribute) && !geometryWrites.get(method)?.includes(name)) continue;
+    for (const [name, entry] of Object.entries(listed)) {
+      if (!Array.isArray(entry) || !isRef(entry[0]))
+        throw new TypeError(`Missing geometry attribute handle for ${name}`);
+      const attribute = wrap(entry[0]);
+      if (method === "computeLineDistances") {
+        if (name !== "position") continue;
+      } else if (storageAttribute(attribute) && !geometryWrites.get(method)?.includes(name))
+        continue;
       found.push(attribute);
     }
     return found;
@@ -1322,11 +1327,8 @@ export function defineBrowserClasses(
           if (geometryWrite || method === "toNonIndexed") uploadGeometry(this, method);
           if (method === "computeLineDistances") {
             // The line reads its geometry's retained positions and replaces its distance attribute.
-            const geometry = (this as { geometry: { getAttribute(name: string): object | null } })
-              .geometry;
-            const position = geometry.getAttribute("position");
-            const held = position && arrays.get(position);
-            if (position && held) attributeWrite?.call(runtime, refOf(position), held.array);
+            const { geometry } = this as { geometry: object };
+            uploadGeometry(geometry, method);
             labels.delete(geometry);
           }
           // copyAt starts at the source stride but copies the destination width.

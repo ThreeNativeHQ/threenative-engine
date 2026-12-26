@@ -2252,7 +2252,7 @@ void litMeshWithoutNormals() {
     LightState lights;
     auto geometry = makeSphereGeometry();
     const uint64_t vertices = geometry->attributes.at("position")->count();
-    geometry->attributes.erase("normal");
+    geometry->deleteAttribute("normal");
     auto material = std::make_shared<Material>(MaterialType::Standard);
     auto mesh = std::make_shared<Mesh>(geometry, material); scene.add(*mesh);
     auto draws = database.prepare(scene, camera, lights);
@@ -5705,7 +5705,7 @@ void flatShadingNeedsNoNormals() {
     scene.add(*light);
 
     auto geometry = makeBoxGeometry(1.5, 1.5, 1.5);
-    geometry->attributes.erase("normal");
+    geometry->deleteAttribute("normal");
     auto material = std::make_shared<Material>(MaterialType::Standard);
     material->flatShading = true;
     Mesh mesh(geometry, material);

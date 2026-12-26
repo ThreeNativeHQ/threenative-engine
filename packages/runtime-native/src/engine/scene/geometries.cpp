@@ -40,11 +40,14 @@ struct Builder {
     std::vector<uint32_t> indices;
 };
 
-void finish(BufferGeometry& geometry, const Builder& builder) {
+void finish(BufferGeometry& geometry, const Builder& builder, bool uvFirst = false) {
     geometry.setIndexFromArray(builder.indices);
     geometry.setAttribute("position", BufferAttribute::fromFloats(builder.positions, 3));
-    geometry.setAttribute("normal", BufferAttribute::fromFloats(builder.normals, 3));
-    geometry.setAttribute("uv", BufferAttribute::fromFloats(builder.uvs, 2));
+    auto normal = BufferAttribute::fromFloats(builder.normals, 3);
+    auto uv = BufferAttribute::fromFloats(builder.uvs, 2);
+    if (uvFirst) geometry.setAttribute("uv", uv);
+    geometry.setAttribute("normal", std::move(normal));
+    if (!uvFirst) geometry.setAttribute("uv", std::move(uv));
 }
 
 }  // namespace
@@ -692,7 +695,7 @@ std::shared_ptr<BufferGeometry> makeLatheGeometry(const std::vector<Vector2>& po
     phiLength = std::clamp(phiLength, 0.0, kTwoPi);
     const double inverseSegments = 1.0 / segments;
     if (points.empty()) {
-        finish(*geometry, Builder{});
+        finish(*geometry, Builder{}, true);
         return geometry;
     }
     const size_t last = points.size() - 1;
@@ -748,7 +751,7 @@ std::shared_ptr<BufferGeometry> makeLatheGeometry(const std::vector<Vector2>& po
             builder.indices.insert(builder.indices.end(), {a, b, d, c, d, b});
         }
     }
-    finish(*geometry, builder);
+    finish(*geometry, builder, true);
     return geometry;
 }
 

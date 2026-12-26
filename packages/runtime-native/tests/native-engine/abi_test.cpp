@@ -1713,6 +1713,7 @@ void property_bind() {
 
 // PRD-540: TSL by name through the C ABI, the table the V8 back end shares. Midway's first call is
 // a class field `uniform(0)`; its graph then reaches a node material and compiles.
+tn_value_t stringValue(const char* literal);
 tn_value_t bytes(const char* type, const void* data, uint64_t count);
 
 void tsl_call() {
@@ -2609,6 +2610,26 @@ void geometry_shapes() {
     tn_handle_t box{};
     CHECK(tn_construct(ctx, "BoxGeometry", nullptr, 0, &box, &d.value) == TN_OK);
     tn_value_t result{};
+    auto keys = [&](tn_handle_t geometry, const char* expected) {
+        CHECK(tn_get(geometry, "__attributeNames", &result, &d.value) == TN_OK);
+        CHECK(result.kind == TN_VALUE_STRING && text(result) == expected);
+    };
+    keys(box, "position\nnormal\nuv");
+    for (auto kind : {"LatheGeometry", "ExtrudeGeometry"}) {
+        tn_handle_t geometry{};
+        CHECK(tn_construct(ctx, kind, nullptr, 0, &geometry, &d.value) == TN_OK);
+        keys(geometry, "position\nuv\nnormal");
+        const auto name = stringValue("position");
+        CHECK(tn_invoke(geometry, "getAttribute", &name, 1, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const tn_value_t pair[] = {name, ref(result.handle)};
+        CHECK(tn_invoke(geometry, "setAttribute", pair, 2, &result, &d.value) == TN_OK);
+        keys(geometry, "position\nuv\nnormal");
+        CHECK(tn_invoke(geometry, "deleteAttribute", &name, 1, &result, &d.value) == TN_OK);
+        CHECK(tn_invoke(geometry, "setAttribute", pair, 2, &result, &d.value) == TN_OK);
+        keys(geometry, "uv\nnormal\nposition");
+        CHECK(tn_invoke(geometry, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        keys(result.handle, "uv\nnormal\nposition");
+    }
     const tn_value_t group[] = {num(1), num(2), num(3)};
     CHECK(tn_invoke(box, "clearGroups", nullptr, 0, &result, &d.value) == TN_OK);
     CHECK(result.kind == TN_VALUE_UNDEFINED);

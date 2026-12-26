@@ -570,19 +570,26 @@ void BufferGeometry::setIndexFromArray(const std::vector<uint32_t>& values) {
 }
 
 void BufferGeometry::setAttribute(const std::string& name, std::shared_ptr<BufferAttribute> attribute) {
+    TN_TRACE_OPERATION();
+    if (!attributes.contains(name)) attributeOrder.push_back(name);
     attributes[name] = std::move(attribute);
     bumpRevision();
 }
 
 std::shared_ptr<BufferAttribute> BufferGeometry::getAttribute(const std::string& name) const {
+    TN_TRACE_OPERATION();
     const auto it = attributes.find(name);
     return it == attributes.end() ? nullptr : it->second;
 }
 
 bool BufferGeometry::deleteAttribute(const std::string& name) {
-    const bool erased = attributes.erase(name) > 0;
-    if (erased) bumpRevision();
-    return erased;
+    TN_TRACE_OPERATION();
+    const auto it = attributes.find(name);
+    if (it == attributes.end()) return false;
+    std::erase(attributeOrder, it->first);
+    attributes.erase(it);
+    bumpRevision();
+    return true;
 }
 
 bool BufferGeometry::hasAttribute(const std::string& name) const {
@@ -981,7 +988,8 @@ BufferGeometry& BufferGeometry::copy(const BufferGeometry& source) {
     TN_TRACE_OPERATION();
     index = source.index ? source.index->clone() : nullptr;
     attributes.clear();
-    for (const auto& [name, attribute] : source.attributes) setAttribute(name, attribute->clone());
+    attributeOrder.clear();
+    for (const auto& name : source.attributeOrder) setAttribute(name, source.attributes.at(name)->clone());
     morphPositions.clear();
     morphNormals.clear();
     for (const auto& target : source.morphPositions) morphPositions.push_back(target->clone());
@@ -1015,6 +1023,7 @@ const std::vector<std::shared_ptr<BufferGeometry>>& BufferGeometry::groupViews()
         }
         auto view = std::make_shared<BufferGeometry>();
         view->attributes = attributes;
+        view->attributeOrder = attributeOrder;
         std::vector<uint32_t> slice;
         slice.reserve(static_cast<std::size_t>(last - first));
         const auto begin = static_cast<uint64_t>(first), end = static_cast<uint64_t>(last);
@@ -1099,7 +1108,7 @@ std::shared_ptr<BufferGeometry> BufferGeometry::toNonIndexed() const {
         }
         return copy;
     };
-    for (const auto& [name, attribute] : attributes) geometry->setAttribute(name, expand(attribute));
+    for (const auto& name : attributeOrder) geometry->setAttribute(name, expand(attributes.at(name)));
     for (const auto& target : morphPositions) geometry->morphPositions.push_back(expand(target));
     for (const auto& target : morphNormals) geometry->morphNormals.push_back(expand(target));
     geometry->morphTargetsRelative = morphTargetsRelative;

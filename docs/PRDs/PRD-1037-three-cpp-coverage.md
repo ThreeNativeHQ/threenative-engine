@@ -402,6 +402,13 @@ Twelve new comparisons failed on each target before the C++ geometry operations 
 - The same 20,926 inputs gained 47 passes on both targets. Bare clone without a camera is now refused by upstream and stays unresolved. Both pass 13,814 with 421 gaps including probes, 1,581 unsupported, 4,431 blocked and 745 refused. No lost passes, new gaps or unrun baseline IDs. The standard check still reports fixed entries and stale field data. Ordered matches reached 6,507 across 137 sampled IDs, 6,947 unsampled.
 - TypeScript, 370 focused tests, ten V8 groups, the focused ABI checks, registry comparison and Wasm smoke passed. Native fixtures retained 96 passes and 111 blocks. Both acceptance conditions stay open.
 
+### Geometry attribute order and inherited Object3D vectors
+
+- The #1042 integration preserved every outcome, probe, dispatch and body trace. Native ring tests and fuzz passed. Wasm GC reported 2,117 checks across 12 seeds with zero losses or exceptions.
+- Stronger observers exercise 78 retained vector reads and 92 geometry attribute cases. Old ABI enumeration failed nine order checks. Both targets disagreed on LatheGeometry and ExtrudeGeometry. The C++ map now keeps insertion order through replacement, deletion, copy and expansion. The facade preserves integer key order. Empty and multiline names take the list path. The prior string split threw on all 23 geometry reads with the expanded cases.
+- Per-attribute synchronization initially displaced 750 ordered traces. Both adapters now read the current attribute records in bulk. All prior ordered cases remain. Three more methods have receiver-matched C++ evidence across 69 cases. Both targets gained 170 passes, reaching 13,984/20,926 with 421 gaps including probes, 1,411 unsupported, 4,431 blocked and 745 refused. Ordered matches reached 6,576 across 140 sampled IDs, 6,944 unsampled. No baseline change.
+- TypeScript, 372 focused tests, ten V8 groups, focused ABI checks and Wasm smoke passed. Native fixtures retained 96 passes and 111 blocks. The shadow LOD object compiled. The test build lacked WebGPU headers. With the installed WGPU and glTF headers the render database test and loader passed C++ syntax checks only. No GPU run or final clean-build claim.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.
