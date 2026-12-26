@@ -35,7 +35,11 @@ A marker of 64 x 64 pixels pays for the full 1920 x 1080 picture three times. Th
 
 ### Phase 3: close what is left
 
-- [ ] Each remaining difference to web has a measured cause, and a fix or a closed lever with its number.
+- [x] The player takes the page's picture right before the present, not before it draws the world, and a present that waits for the next frame boundary takes it there. Proof: the screen judge below, faster in 4 of 4 comparisons (3 to 10 ms).
+- [x] A vsync game keeps its refresh rate under a HUD, and its picture does not wait for the next surface image. The guard of long script turns also counted the wait for the vblank, broke in and presented one frame more. Each present now acquires the next image at once. Proof: `player-ui-rate.mjs vsync` fails on the player before (56 and 57 frames a second) and passes after (60 and 60).
+- [x] A mouse move during the game's script reaches the page before the frame waits for its present. Proof: the screen judge, faster in 4 of 4 paired runs (1 to 9 ms).
+- [x] Closed lever: hold the present until 2.5 ms before the vblank, and take the picture then. With a period estimated from the acquires the game fell to 19 frames a second. With the display's own rate and a brake it kept 60, and was not faster than the player without it (mouse 49 and 41 ms against 47 and 45 ms).
+- [ ] Each remaining difference to web has a measured cause, and a fix or a closed lever with its number. Open: with vsync a finished frame waits about one refresh longer in the FIFO queue than on web. With vsync off the mouse takes about 30 ms, as on web.
 - [ ] The slower first start with an empty shader cache (141 against 123 fps, #1030): the page is part of the cause, or it is not.
 
 ### Phase 4: merge
@@ -54,3 +58,16 @@ A marker of 64 x 64 pixels pays for the full 1920 x 1080 picture three times. Th
 ## The 60 Hz limit
 
 Measured with a small WebKitGTK program and a simulated 144 Hz monitor (2026-12-25): 60 pictures a second through GDK's clock, 143 when each frame is read at its commit. A display without a real monitor behind it, like the hidden one of the tests, gives WebKit no refresh signal, so there the page's own animation stays at 60 while Chrome runs at 240. That is a limit of the test display. A real monitor above 60 Hz is not measured.
+
+## Mouse and key to the screen
+
+A judge moves the real pointer or presses a key, and times the change of a pixel on the display. Both platforms show the same HUD page over a game with 8 ms of script. Hidden 1920x1080 display at 60 Hz, RTX 2080, 30 samples a run, medians in ms, 2026-12-25. Other work ran on the processor (load 5 to 34), so differences of a few ms are noise.
+
+| Player | Mouse | Key | Game frames a second |
+| --- | --- | --- | --- |
+| Web (Chrome), 7 runs | 20 to 34 | 20 to 45 | not logged |
+| develop `6464aeb1fb`, 1 run | 114 | 122 | 49 to 58 |
+| Phase 1, 1 run | 70 | 92 | 50 |
+| Picture right before the present, 3 runs | 67 to 70 | 80 to 82 | 52 |
+| Early acquire, no extra presents, 6 runs | 47 to 53 | 48 to 65 | 60 |
+| Mouse before the wait, 4 runs | 41 to 50 | 55 to 66 | 60 |
