@@ -41,9 +41,10 @@ public:
         return sync(store, usage);
     }
     /**
-     * What encode needs of a synced store, read from the cache using only the store's immutable id:
-     * the render thread (PRD-613) encodes while JavaScript may still write the store. Throws for a
-     * store this frame's sync pass did not reach.
+     * What encode needs of a synced store, read from the cache by the store's address alone: the render
+     * thread (PRD-613) encodes while JavaScript may write the store, or may already have destroyed it, so
+     * no field of the store is read. Throws for an address with no copy. A new store at the address of a
+     * synced one reads as that one until it is synced or swept; only a read of the store could tell them apart.
      */
     struct Resolved {
         Handle buffer;

@@ -39,7 +39,7 @@ engines. This is a load/assembly lever, not evidence of a per-frame rendering bo
 
 ## Acceptance criteria
 
-- [x] All retained component benchmarks improve beyond the baseline noise in at least four of five pairs, with matching checksums. proof: `benchmark/geometry-cpu/results-2026-12-26.json`.
+- [x] All retained component benchmarks improve beyond the baseline noise in at least four of five pairs, with matching checksums. proof: `bash benchmark/geometry-cpu/run.sh b994567a /tmp/geometry-results 3`; see receipt below.
 - [ ] Confirm full product correctness and no material regression on the matched real game. proof: full native qualification, browser playtest and matched load report.
 
 ## Results
@@ -82,8 +82,7 @@ float transform/normal batching was also explored, then rejected because the sma
 did not consistently exceed noise and large position transforms failed the final four-of-five bar.
 It is not part of the candidate.
 
-Reproducer: `bash benchmark/geometry-cpu/run-extra.sh /tmp/geometry-groups 3`. The raw receipt is
-[here](../../../benchmark/geometry-cpu/results-groups-2026-12-26.json).
+Reproducer: `bash benchmark/geometry-cpu/run-extra.sh /tmp/geometry-groups 3`.
 
 ### Follow-up: triangle BVH build
 
@@ -110,9 +109,7 @@ brute-force rays, 72 LOD cases, direct reads, edge bounds, and invalidation, zer
 This is tree construction speed, not measured per-ray or gameplay FPS.
 
 Reproducer: `bash benchmark/geometry-cpu/run-bvh.sh /tmp/geometry-bvh 3`.
-[Final paired rows](../../../benchmark/geometry-cpu/results-bvh-2026-12-26.json),
-[screening rows](../../../benchmark/geometry-cpu/results-bvh-screen-2026-12-26.json),
-and [raycast suite log](../../../benchmark/geometry-cpu/raycast-oracle-2026-12-26.txt).
+See the [raycast suite log](../../../benchmark/geometry-cpu/raycast-oracle-2026-12-26.txt).
 
 ### Follow-up: per-frame frustum and plane tests
 
@@ -143,7 +140,6 @@ were rejected (0–2 of 5 wins across four workloads); no transform change retai
 StressLab hardware was unavailable; these are component timings and cannot establish whole-frame FPS.
 
 Reproducer: `bash benchmark/geometry-cpu/run-cull.sh /tmp/frustum-results 3`.
-[Raw timing and checksum rows](../../../benchmark/geometry-cpu/results-cull-2026-12-26.json).
 
 ### Follow-up: world-space box transforms
 
@@ -167,7 +163,6 @@ form passed on both arms (identity, affine, projective, singular, nonfinite, emp
 Component result only: actual StressLab frame impact remains unmeasured.
 
 Reproducer: `bash benchmark/geometry-cpu/run-box.sh /tmp/box-results 3`.
-[Raw rows](../../../benchmark/geometry-cpu/results-box-2026-12-26.json).
 
 ### Follow-up: shared-pointer-free material uniform root walks
 
@@ -194,8 +189,6 @@ material uniform suite tests include graph-slot order, live mutation, conflict a
 identity. This is CPU binding work in isolation, not measured frame time.
 
 Reproducer: `bash benchmark/geometry-cpu/run-uniform.sh /tmp/uniform-results 3`.
-[Confirmation](../../../benchmark/geometry-cpu/results-uniform-2026-12-26.json) and
-[screening](../../../benchmark/geometry-cpu/results-uniform-screen-2026-12-26.json).
 
 ### Omaha Beach spike follow-up (#1036)
 
@@ -240,8 +233,6 @@ and its small control was inconclusive. This is an isolated cull path, not campa
 and not the complete scene or draw preparation cost.
 
 Reproducer: `bash benchmark/geometry-cpu/run-streaming-cull.sh /tmp/streaming-cull 3`.
-[Paired rows](../../../benchmark/geometry-cpu/results-streaming-cull-2026-12-26.json),
-[threshold-free screen](../../../benchmark/geometry-cpu/results-streaming-cull-screen-2026-12-26.json).
 3. Shadow-light inventory under hierarchy churn: cache immediate-child results keyed by
    stable object id and subtree revision, sharing the last root across render databases as before.
    Preserve exact supported light set and traversal order, even for hidden nodes; visibility and layers
@@ -254,13 +245,12 @@ Reproducer: `bash benchmark/geometry-cpu/run-streaming-cull.sh /tmp/streaming-cu
    detach/destroy, replacement, root switching and sibling reorder. These are component CPU
    measures; no campaign frame-time or appearance result.
    Reproduce: `bash benchmark/geometry-cpu/run-light-walk.sh /tmp/light-walk-results 3`.
-   [Raw paired observations](../../../benchmark/geometry-cpu/results-light-walk-2026-12-26.json).
 
 4. Repeated GPU geometry-handle lookup: the old 256-slot cache hashes allocator addresses,
    even when thousands of stores recur in several passes. Index by never-reused store id and grow
    the direct table from 256 to at most 16,384 slots with resident entry count. Invalidation, usage
-   widening, upload version and sweep semantics remain unchanged. Store identity also prevents a
-   new untracked store at a reused address from receiving the dead store's GPU handle. Real Dawn
+   widening, upload version and sweep semantics remain unchanged. Store identity also stops
+   `sync` from giving a new untracked store at a reused address the dead store's GPU handle. Real Dawn
    Null backend: that regression fails on baseline and passes on candidate, with collision,
    resize/release, growth to 1,025 entries, removal and existing allocation telemetry controls green.
    Three passes per frame, 64 repetitions per observation, 32 observations per process, three A/A
@@ -282,7 +272,6 @@ Reproducer: `bash benchmark/geometry-cpu/run-streaming-cull.sh /tmp/streaming-cu
    motivating bounded adaptive growth. Memory is 4 KiB initially and at most 256 KiB per
    shared geometry cache on this 64-bit build, excluding map entries. GPU data/quality unchanged.
    Reproduce: `bash benchmark/geometry-cpu/run-geometry-cache.sh /tmp/geometry-cache-results 3 /path/to/pinned-dawn`.
-   [Raw paired observations](../../../benchmark/geometry-cpu/results-geometry-cache-2026-12-26.json).
    Compact draw sorting was screened separately. The candidate had small-cohort regression or
    inconsistent gains beyond noise, so the original draw ordering implementation remains unchanged.
 
@@ -310,35 +299,14 @@ Reproducer: `bash benchmark/geometry-cpu/run-streaming-cull.sh /tmp/streaming-cu
    same binaries, three A/A processes and five alternating pairs per row; 1,600 matching paired
    output hashes combined. This measures uniform CPU binding, excluding actual draw/GPU execution.
    Reproduce: `bash benchmark/geometry-cpu/run-node-stages.sh /tmp/node-stages 3 /path/to/pinned-dawn`.
-   [Final observations](../../../benchmark/geometry-cpu/results-node-stages-2026-12-26.json),
-   [repeat](../../../benchmark/geometry-cpu/results-node-stages-repeat-2026-12-26.json),
-   [rejected factored one-stage writer screen](../../../benchmark/geometry-cpu/results-node-stages-screen-2026-12-26.json).
 
-6. Geometry resolution during draw preparation and encode: reuse the read-only identity slots
-   already populated by sync rather than hash the store pointer again. Only the immutable id
-   is read from the store; allocation metadata is read from the published cache. The fallback
-   map now also checks identity. The old path returned a dead buffer for a fresh unsynced
-   store at a reused address, and replacement cleared the newly set scalar/size metadata.
-   Actual Dawn Null red/green proves both; collision, resize, eviction and frame-snapshot
-   regressions ensure encode never reads the live mutable size. The renderer thread already
-   joins before the next prepare; no encode writes or new cache allocations.
-
-   | Stores / visitation | Before (ms) | After (ms) | Pairs beyond noise |
-   | --- | ---: | ---: | ---: |
-   | 64 / sequential | 0.000882 | 0.000764 | 5/5 |
-   | 256 / sequential | 0.004344 | 0.003753 | 4/5 |
-   | 1,024 / sequential | 0.033108 | 0.016348 | 5/5 |
-   | 4,096 / sequential | 0.121429 | 0.093844 | 5/5 |
-   | 1,024 / shuffled | 0.037613 | 0.019337 | 5/5 |
-   | 4,096 / shuffled | 0.153590 | 0.133994 | 3/5 |
-   | 8,192 / shuffled | 0.437078 | 0.339693 | 5/5 |
-
-   Three passes, 64 repeats per sample, 32 samples per process, 3 A/A and 5 alternating
-   pairs. All 1,120 paired hashes of resolved handle, byte length and scalar match;
-   no uploads during timing. 4,096 shuffled is noisy; the other six clear the pair bar.
-   This is read-only cache lookup CPU time (Dawn Null), not actual draw encode or frame FPS.
-   Reproduce: `bash benchmark/geometry-cpu/run-resolved-cache.sh /tmp/resolved-cache 3 /path/to/pinned-dawn`.
-   [Raw observations](../../../benchmark/geometry-cpu/results-resolved-cache-2026-12-26.json).
+6. Geometry resolution during draw preparation and encode: no speed-up shipped. A first version
+   answered `resolved()` from the identity slots, so the render thread read the store's id. The game
+   may destroy that store while the frame is encoded, so `resolved()` looks the address up in the map
+   again and reads no field of the store. A slot table keyed by address was screened: its hit rate
+   did not keep the gain of item 4, so it is not used. The identity check and the metadata fix on a
+   reused address stay in `sync`. A new store that the frame did not sync, at the address of a synced
+   one, reads as that one until a sync or a sweep.
 
 7. Pipeline instance step mask: iterate the usually sparse per-instance custom attributes first.
    Regular custom attributes (tangent, secondary UV, etc.) cannot set any slot bit. No caching or
@@ -363,7 +331,6 @@ Reproducer: `bash benchmark/geometry-cpu/run-streaming-cull.sh /tmp/streaming-cu
    no gain or meaningful regression established there. Actual renderer component only, not
    pipeline creation, frame time or GPU performance. Reproduce:
    `bash benchmark/geometry-cpu/run-instance-mask.sh /tmp/instance-mask 3 /path/to/pinned-dawn`.
-   [Raw observations](../../../benchmark/geometry-cpu/results-instance-mask-2026-12-26.json).
 
 Remaining work: current hardware first-use trace; per-store content duplicate and use chronology;
 actual settlement A/B; draw-plan miss counters and targeted reuse; image
@@ -374,8 +341,8 @@ staging only if the real trace warrants it. Keep other open PR owners' changes s
 From this repository root, use `bash benchmark/geometry-cpu/run.sh b994567a /tmp/geometry-results 3`
 with a free logical CPU number and a fresh output directory. This compiles actual baseline and
 candidate geometry translation units plus identical current supporting engine sources and
-records both binary hashes, compiler, load and per-iteration checksums. The checked-in raw
-receipt is [here](../../../benchmark/geometry-cpu/results-2026-12-26.json).
+records both binary hashes, compiler, load and per-iteration checksums. The raw timing files are
+not in the repository; each reproducer writes them to its output directory.
 
 ## Blocked on
 

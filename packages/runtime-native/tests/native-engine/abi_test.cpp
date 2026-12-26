@@ -3491,8 +3491,10 @@ void projected_cull_multiple_views() {
 void projectedCullStreamingOracle() {
     using namespace tn::engine;
     auto scene = std::make_shared<Scene>();
-    auto geometry = std::make_shared<BufferGeometry>();
+    // Two bounds: the small one is culled at z = -1000 and the large one is not, so a stale one shows.
+    auto geometry = std::make_shared<BufferGeometry>(), large = std::make_shared<BufferGeometry>();
     geometry->boundingSphere = std::make_shared<Sphere>(Vector3{}, 0.01);
+    large->boundingSphere = std::make_shared<Sphere>(Vector3{}, 5);
     auto a = std::make_shared<Group>(), b = std::make_shared<Group>(), nested = std::make_shared<Group>();
     scene->add(*a); scene->add(*b); a->add(*nested);
     auto camera = std::make_shared<PerspectiveCamera>(50, 1, 0.1, 5000);
@@ -3500,7 +3502,7 @@ void projectedCullStreamingOracle() {
     scene->add(*camera); scene->add(*second);
     std::vector<std::shared_ptr<Mesh>> meshes;
     for (int i = 0; i < 5000; ++i) {
-        auto mesh = std::make_shared<Mesh>(geometry, nullptr);
+        auto mesh = std::make_shared<Mesh>(i % 5 == 0 ? large : geometry, nullptr);
         mesh->position.z = i % 3 == 0 ? -1000 : -2;
         (i % 2 == 0 ? a : b)->add(*mesh);
         meshes.push_back(mesh);
@@ -3527,6 +3529,10 @@ void projectedCullStreamingOracle() {
             (frame % 22 == 0 ? static_cast<Object3D&>(*camera) : static_cast<Object3D&>(*scene)).add(*a);
         if (frame % 13 == 0) b->setVisible(!b->visible());
         if (frame % 19 == 0) { Object3D local; b->add(local); } // destruction invalidates the parent
+        // Swap geometries in place, and move a far mesh with its geometry to the other group.
+        auto& swapped = *meshes[size_t(frame) * 3];
+        swapped.geometry = swapped.geometry == large ? geometry : large;
+        if (frame % 3 == 0) (frame % 2 == 0 ? a : b)->add(*meshes[size_t(frame) * 15 + 30]);
         scene->updateMatrixWorld();
         auto& view = frame % 9 == 0 ? *second : *camera;
         const auto first = kept.apply(*scene, view, true, 720, 2, true);
@@ -3546,6 +3552,43 @@ void projectedCullStreamingOracle() {
         fresh.restore();
     }
     CHECK(work.cullWalkReusedNodes.load() > reused);
+
+    // A new geometry at a freed one's address, with the same revision: a reused span must not keep the
+    // attribute it cached. The old attribute stays alive here, so a stale read is defined and visible.
+    alignas(BufferGeometry) static std::byte storage[sizeof(BufferGeometry)];
+    const auto placed = [&] {
+        std::shared_ptr<BufferGeometry> made(std::construct_at(reinterpret_cast<BufferGeometry*>(storage)),
+                                             [](BufferGeometry* old) { std::destroy_at(old); });
+        auto position = std::make_shared<BufferAttribute>(Scalar::F32, 2, 3);
+        position->setXYZ(0, -0.01, 0, 0).setXYZ(1, 0.01, 0, 0);
+        made->setAttribute("position", position);
+        made->boundingSphere = std::make_shared<Sphere>(Vector3{}, 0.01);
+        return made;
+    };
+    auto& replaced = *meshes[0];  // z = -1000, in a child of the scene that the next walk reuses
+    scene->add(*a);
+    a->add(replaced);
+    replaced.geometry = placed();
+    const auto apply = [&] {
+        scene->updateMatrixWorld();
+        kept.apply(*scene, *camera, true, 720, 2, true);
+        const bool shown = replaced.visible();
+        kept.restore();
+        return shown;
+    };
+    CHECK(!apply());
+    const auto oldPosition = replaced.geometry->getAttribute("position");
+    replaced.geometry.reset();
+    replaced.geometry = placed();
+    auto elsewhere = std::make_shared<Group>();
+    b->add(*elsewhere);  // rebuilds the walk; the span of `a` is reused
+    const uint64_t reusedBefore = work.cullWalkReusedNodes.load();
+    CHECK(!apply());
+    CHECK(work.cullWalkReusedNodes.load() > reusedBefore);
+    const auto position = replaced.geometry->getAttribute("position");
+    position->setXYZ(0, -50, 0, 0).setXYZ(1, 50, 0, 0);
+    position->setNeedsUpdate();
+    CHECK(apply());  // the new attribute's version moved, so the bound grew
     tn::engine::waste::setDebugEnabled(oldDebug);
 }
 

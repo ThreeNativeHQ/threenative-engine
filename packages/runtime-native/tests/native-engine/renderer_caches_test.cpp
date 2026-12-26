@@ -145,22 +145,25 @@ void geometryAllocationTelemetry(GpuResources& gpu) {
     waste::setDebugEnabled(old);
 }
 
-// A new store can reuse an untracked store's address before sweep. Neither the map nor
-// a direct slot may mistake its bytes for the new identity. Forgetting a reused address must
-// clear the old slot even when its identity hashes elsewhere.
+// A new store can reuse a dead store's address. sync must not mistake it for the dead one, and resolved()
+// runs on the render thread, where the game may already have destroyed the store: it reads the address only.
 void geometryQuickIdentity(GpuResources& gpu) {
     GeometryCache cache(gpu);
+    const auto refused = [&](const BufferStore& store) {
+        try { (void)cache.resolved(store); }
+        catch (const std::runtime_error& error) {
+            return std::string_view(error.what()).starts_with("TN_RENDER_THREAD_UNSYNCED");
+        }
+        return false;
+    };
     alignas(BufferStore) std::byte storage[sizeof(BufferStore)];
     auto* first = std::construct_at(reinterpret_cast<BufferStore*>(storage), Scalar::U32, 4);
     const Handle old = cache.sync(*first, WGPUBufferUsage_Vertex);
     std::destroy_at(first);
+    std::memset(storage, 0xff, sizeof(storage));  // a resolved() that reads the dead store reads this
+    CHECK(!refused(*first) && cache.resolved(*first).buffer.generation == old.generation &&
+          cache.resolved(*first).bytes == 16);
     auto* second = std::construct_at(reinterpret_cast<BufferStore*>(storage), Scalar::F32, 5);
-    bool refused = false;
-    try { (void)cache.resolved(*second); }
-    catch (const std::runtime_error& error) {
-        refused = std::string_view(error.what()).starts_with("TN_RENDER_THREAD_UNSYNCED");
-    }
-    CHECK(refused);
     const Handle fresh = cache.syncIfMissing(*second, WGPUBufferUsage_Vertex);
     const auto resolvedFresh = cache.resolved(*second);
     CHECK(resolvedFresh.buffer.index == fresh.index && resolvedFresh.buffer.generation == fresh.generation);
@@ -185,6 +188,27 @@ void geometryQuickIdentity(GpuResources& gpu) {
     CHECK(gpu.buffer(last) != nullptr);
     cache.forget(*fourth);
     std::destroy_at(fourth);
+
+    // forget() takes the store's quick slot with its entry: neither lookup may answer from the destroyed copy.
+    BufferStore forgotten(Scalar::U32, 4);
+    cache.sync(forgotten, WGPUBufferUsage_Vertex);
+    cache.forget(forgotten);
+    CHECK(refused(forgotten));
+    const Handle again = cache.sync(forgotten, WGPUBufferUsage_Vertex);
+    CHECK(cache.entries() == 1 && gpu.buffer(again) != nullptr);
+    cache.forget(forgotten);
+
+    // A shared-owned store at a dead one's address is refused after the sweep that every frame runs first.
+    const auto owned = [&] {
+        return std::shared_ptr<BufferStore>(std::construct_at(reinterpret_cast<BufferStore*>(storage), Scalar::U32, 4),
+                                            [](BufferStore* store) { std::destroy_at(store); });
+    };
+    auto one = owned();
+    cache.sync(*one, WGPUBufferUsage_Vertex);
+    one.reset();
+    cache.sweep();
+    auto two = owned();
+    CHECK(refused(*two));
 
     auto a = std::make_shared<BufferStore>(Scalar::U32, 4);
     const auto aHandle = cache.sync(*a, WGPUBufferUsage_Vertex);

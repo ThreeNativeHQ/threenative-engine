@@ -145,14 +145,10 @@ Handle GeometryCache::sync(BufferStore& store, uint32_t usage, bool compiling) {
 }
 
 GeometryCache::Resolved GeometryCache::resolved(const BufferStore& store) const {
-    // Prepare owns and fills this table before publishing the encode job. Read it only:
-    // the store's immutable identity is safe to read even while its contents change.
-    const auto id = store.id();
-    const QuickSlot& slot = quick_[id & (quick_.size() - 1)];
-    if (slot.storeId == id) return {slot.entry->buffer, slot.entry->bytes, slot.entry->scalar};
+    // The store is an address here and nothing more: it may be dead by now. The quick slots are
+    // indexed by its id, so this takes the map.
     const auto it = entries_.find(&store);
-    if (it == entries_.end() || it->second.storeId != id)
-        throw std::runtime_error("TN_RENDER_THREAD_UNSYNCED: a drawn store reached encode without a sync");
+    if (it == entries_.end()) throw std::runtime_error("TN_RENDER_THREAD_UNSYNCED: a drawn store reached encode without a sync");
     return {it->second.buffer, it->second.bytes, it->second.scalar};
 }
 
