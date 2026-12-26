@@ -499,6 +499,12 @@ Against unchanged binaries, 40 previously unsupported field reads on each target
 
 A focused test first failed to recognize the flat intersection helpers. Both targets now agree on the same receiver, exact helper and source location, and first C++ body for 116 calls (57 singular, 59 plural). Mismatched helpers, stale sites, repeated calls, a shadow receiver and point-only dispatch are rejected. Two cases with intervening geometry work remain unproven. This brings ordered matches to 7,465 and sampled IDs to 162. A sample does not establish complete route ownership or target-array behavior. All 122 sweep tests and package type checking passed. Both acceptance conditions remain open.
 
+### Polar coordinates and vector observations
+
+Both targets now compare 121 previously unsupported shapes, 79 new inputs and one former upstream refusal. The out-of-range Vector2.setComponent check first failed as upstream-refused. It now compares the exception type and text and the receiver before and after the call, including a populated receiver. A silent implementation fails. The sweep checks pole clamping at epsilon scale, argument mutation, state after cloning and output identity.
+
+The previous binaries and the instrumented builds both passed 16,270 of 21,745 cases (74.82%). The C++ entries for Spherical and Cylindrical added 70 ordered matches across 11 method IDs, bringing the totals to 7,535 and 173. No previous passes, IDs or ordered matches were lost. JS vector arithmetic, including Vector3 conversions that read C++ polar fields, earns no execution credit. The strict comparison stays red with 376 gaps including probes, 923 unsupported, 3,325 blocked and 910 upstream refusals. All 123 sweep tests, package type checking, ABI, V8 and Wasm smoke passed. Native fixtures retained 96 passes and 111 blocks. Both acceptance conditions remain open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

@@ -145,6 +145,8 @@ const SHAPES: Record<string, readonly IVariant[]> = {
     of("Quaternion", 0, 0, 0, 1),
     variant("{x,y,z,w}", () => ({ x: 0, y: 0, z: 0, w: 1 })),
   ],
+  Cylindrical: [of("Cylindrical", 3, -0.5, 7)],
+  Spherical: [of("Spherical", 3, 0.5, -0.75)],
   Euler: [of("Euler", 0.1, 0.2, 0.3)],
   Color: [of("Color", 1, 0.5, 0)],
   Matrix3: [of("Matrix3")],
@@ -807,6 +809,28 @@ function constructorCases(
     run: (ns: Ns, measure: Measure) => {
       const args = list.make(ns);
       const result = measure(() => neu(ns, className, ...args));
+      if (className === "Vector2" || className === "Spherical" || className === "Cylindrical") {
+        const Type = ns[className] as Ctor;
+        const value = result as Obj;
+        const peer = new Type(...args);
+        const keys =
+          className === "Vector2"
+            ? ["x", "y", "width", "height"]
+            : className === "Spherical"
+              ? ["radius", "phi", "theta"]
+              : ["radius", "theta", "y"];
+        const components = (item: Obj) => keys.map((key) => item[key] as number);
+        const values = [
+          Number(value.constructor === Type),
+          Number(Object.getPrototypeOf(value) === Type.prototype),
+          Number(value !== peer),
+          Number(className !== "Vector2" || value.isVector2 === true),
+          ...components(value),
+        ];
+        if (className === "Vector2") value.x = -7;
+        else value.radius = 7;
+        return new ObservedEffect([...values, ...components(value), ...components(peer)]);
+      }
       if (className === "Quaternion" || className === "Vector4" || className === "Euler") {
         const Type = ns[className] as Ctor;
         const value = result as Obj;
@@ -3390,13 +3414,19 @@ function hierarchyEffect(
 }
 
 function mathResult(name: string, method: string) {
+  if (name === "Spherical" || name === "Cylindrical")
+    return /^(clone|copy|makeSafe|set|setFromCartesianCoords|setFromVector3)$/u.test(method);
+  if (name === "Vector2" || name === "Vector4")
+    return /^(applyMatrix[34]|clone|divideScalar|from(Array|BufferAttribute)|rotateAround|setAxisAngleFrom(Quaternion|RotationMatrix)|setComponent|setFromMatrixPosition|toArray)$/u.test(
+      method,
+    );
   if (name === "Matrix3" || name === "Matrix4")
     return /^(clone|compose|copy(Position)?|decompose|extract(Basis|Rotation)|fromArray|getNormalMatrix|identity|invert|lookAt|make(Basis|Orthographic|Perspective|Rotation(Axis|FromEuler|FromQuaternion|[XYZ])?|Scale|Shear|Translation)|multiply(Matrices|Scalar)?|premultiply|rotate|scale|set(FromMatrix[34]|Position|UvTransform)?|toArray|translate|transpose(IntoArray)?)$/u.test(
       method,
     );
   return (
     name === "Vector3" &&
-    /^(apply(AxisAngle|Euler|Matrix[34]|NormalMatrix|Quaternion)|clone|divideScalar|from(Array|BufferAttribute)|project|setComponent|setFrom(CylindricalCoords|Euler|Matrix(3?Column|Position|Scale)|SphericalCoords)|toArray|transformDirection|unproject)$/u.test(
+    /^(apply(AxisAngle|Euler|Matrix[34]|NormalMatrix|Quaternion)|clone|divideScalar|from(Array|BufferAttribute)|project|setComponent|setFrom(Cylindrical(Coords)?|Euler|Matrix(3?Column|Position|Scale)|Spherical(Coords)?)|toArray|transformDirection|unproject)$/u.test(
       method,
     )
   );
@@ -3418,11 +3448,19 @@ function seedMath(value: Obj, index: number) {
       ? basis
       : [...basis.slice(0, 3), 0, ...basis.slice(3, 6), 0, ...basis.slice(6), 0, a, -7, 11, 1];
     for (const [i, n] of data.entries()) lanes[i] = n;
+  } else if ("radius" in value && "theta" in value) {
+    if (index < 0)
+      Object.assign(
+        value,
+        "phi" in value ? { radius: 5, phi: 4, theta: -2 } : { radius: 5, theta: -2, y: 4 },
+      );
   } else if ("w" in value) {
-    Object.assign(value, { x: 0, y: 0.6, z: 0, w: 0.8 });
+    Object.assign(value, index < 0 ? { x: 2, y: -3, z: 5, w: -7 } : { x: 0, y: 0.6, z: 0, w: 0.8 });
   } else if ("z" in value && !value.isEuler) {
     const axis = index === 0 ? [0.6, 0.8, 0] : index === 1 ? [0, 0, 1] : [2, -3, 4];
     Object.assign(value, { x: axis[0], y: axis[1], z: axis[2] });
+  } else if ("x" in value && "y" in value) {
+    Object.assign(value, index < 0 ? { x: 2, y: -3 } : { x: -4, y: 5 });
   }
 }
 
@@ -3437,6 +3475,11 @@ function mathEffect(
   if (populated) {
     seedMath(target, -1);
     objects.forEach(seedMath);
+    // Axis-angle extraction requires a pure rotation, without the usual scale and translation.
+    if (method === "setAxisAngleFromRotationMatrix") {
+      const rotation = args[0] as import("three").Matrix4;
+      rotation.makeRotationZ(0.75);
+    }
   }
   const attribute =
     method === "fromBufferAttribute" ? (args[0] as import("three").BufferAttribute) : undefined;
@@ -3444,6 +3487,24 @@ function mathEffect(
   if (array && populated) array.set([2, -3, 5, 7, 11, -13, -17, 19, 23, 29, -31, 37]);
   const version = attribute?.version;
   const held = [target, ...objects].map((value) => value.elements);
+  // r188 rejects index 2 for Vector2. Compare the exception and receiver after the call.
+  if (target.isVector2 && method === "setComponent" && args[0] === 2) {
+    const state = () => [target.x as number, target.y as number];
+    const before = state();
+    try {
+      invoke();
+      return new ObservedEffect([0, ...before, ...state()]);
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      return new ObservedEffect([
+        1,
+        Number(error.constructor === Error),
+        ...before,
+        ...state(),
+        ...Array.from(error.name + "\0" + error.message, (char) => char.charCodeAt(0)),
+      ]);
+    }
+  }
   const result = invoke();
   const values = [
     Number(result === target),
@@ -3478,7 +3539,15 @@ function mathEffect(
       ])
         lanes(matrix.elements);
     } else if (value.isBufferAttribute) lanes(value.array as ArrayLike<number>);
-    else {
+    else if ("radius" in value && "theta" in value) {
+      lanes([value.radius, value.theta, "phi" in value ? value.phi : value.y] as number[]);
+      // The pole epsilon is smaller than the sweep's numeric tolerance.
+      if ("phi" in value) {
+        const phi = value.phi as number;
+        values.push(Number(phi > 0 && phi < Math.PI));
+        if (method === "makeSafe") values.push(Math.min(phi, Math.PI - phi) * 1e6);
+      }
+    } else {
       const axes = ["x", "y", "z", "w"].filter((key) => key in value);
       lanes(axes.map((key) => value[key] as number));
       if (value.isEuler) values.push(Number(value.order === "XYZ"));
@@ -3507,6 +3576,7 @@ function mathEffect(
     snapshot(clone);
     const change = (copy: Obj, value: number) => {
       if (copy.elements) (copy.elements as number[])[0] = value;
+      else if ("radius" in copy) copy.radius = value;
       else copy.x = value;
     };
     change(clone, -31);
@@ -3956,6 +4026,10 @@ function curveSampleEffect(target: Obj, method: string, args: unknown[], measure
 // These primitives have no id. Read one member on the fresh receiver before isolating the call.
 // Frustum.planes also invalidates cached JS planes, so use it only on the unconfigured default query.
 const primitiveMember = new Map([
+  ["Spherical", "radius"],
+  ["Cylindrical", "radius"],
+  ["Vector2", "x"],
+  ["Vector4", "x"],
   ["Line3", "start"],
   ["Triangle", "a"],
   ["Ray", "origin"],
@@ -5800,6 +5874,8 @@ function methodCases(
         if (
           (mathResult(className, method) &&
             (!list.label ||
+              className === "Spherical" ||
+              className === "Cylindrical" ||
               /^(Matrix|Vector|Quaternion|Euler|\{x|PerspectiveCamera|OrthographicCamera)/u.test(
                 list.label,
               ) ||

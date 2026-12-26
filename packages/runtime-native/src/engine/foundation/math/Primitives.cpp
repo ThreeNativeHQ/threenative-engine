@@ -1232,22 +1232,38 @@ std::array<double, 27> SphericalHarmonics3::toArray() const {
 
 // ------------------------------------------------------------------ Spherical, Cylindrical
 
+Spherical Spherical::clone() const {
+    TN_TRACE_OPERATION();
+    return *this;
+}
+
+Spherical& Spherical::setFromVector3(const Vector3& v) {
+    TN_TRACE_OPERATION();
+    return setFromCartesianCoords(v.x, v.y, v.z);
+}
+
 Spherical& Spherical::set(double radius, double phi, double theta) {
+    TN_TRACE_OPERATION();
     this->radius = radius;
     this->phi = phi;
     this->theta = theta;
     return *this;
 }
 
-Spherical& Spherical::copy(const Spherical& other) { return set(other.radius, other.phi, other.theta); }
+Spherical& Spherical::copy(const Spherical& other) {
+    TN_TRACE_OPERATION();
+    return set(other.radius, other.phi, other.theta);
+}
 
 Spherical& Spherical::makeSafe() {
+    TN_TRACE_OPERATION();
     const double eps = 0.000001;
     phi = clamp(phi, eps, PI - eps);
     return *this;
 }
 
 Spherical& Spherical::setFromCartesianCoords(double x, double y, double z) {
+    TN_TRACE_OPERATION();
     radius = std::sqrt(x * x + y * y + z * z);
     if (radius == 0) {
         theta = 0;
@@ -1259,16 +1275,31 @@ Spherical& Spherical::setFromCartesianCoords(double x, double y, double z) {
     return *this;
 }
 
+Cylindrical Cylindrical::clone() const {
+    TN_TRACE_OPERATION();
+    return *this;
+}
+
+Cylindrical& Cylindrical::setFromVector3(const Vector3& v) {
+    TN_TRACE_OPERATION();
+    return setFromCartesianCoords(v.x, v.y, v.z);
+}
+
 Cylindrical& Cylindrical::set(double radius, double theta, double y) {
+    TN_TRACE_OPERATION();
     this->radius = radius;
     this->theta = theta;
     this->y = y;
     return *this;
 }
 
-Cylindrical& Cylindrical::copy(const Cylindrical& other) { return set(other.radius, other.theta, other.y); }
+Cylindrical& Cylindrical::copy(const Cylindrical& other) {
+    TN_TRACE_OPERATION();
+    return set(other.radius, other.theta, other.y);
+}
 
 Cylindrical& Cylindrical::setFromCartesianCoords(double x, double y, double z) {
+    TN_TRACE_OPERATION();
     radius = std::sqrt(x * x + z * z);
     theta = ieee754::atan2(x, z);
     this->y = y;

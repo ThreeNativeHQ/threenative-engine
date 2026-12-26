@@ -13,6 +13,7 @@ import {
   Camera,
   Color,
   CurvePath,
+  Cylindrical,
   Data3DTexture,
   DataArrayTexture,
   DataTexture,
@@ -63,6 +64,7 @@ import {
   Skeleton,
   SkinnedMesh,
   SphereGeometry,
+  Spherical,
   SphericalHarmonics3,
   SpotLight,
   Sprite,
@@ -3475,6 +3477,138 @@ it("requires reparenting, return identity and preserved world transforms", () =>
     const group = cases.filter((one) => one.id === id);
     expect(runCases(group, upstream, () => ({ Object3D: cls })).outcomes[id]).toBe("mismatch");
     expect(runCases(group, upstream, () => upstream).outcomes[id]).toBe("pass");
+  }
+});
+
+it("observes polar and vector components, argument writes, clone identity and pole clamping", () => {
+  const upstream = { Cylindrical, Spherical, Vector2, Vector3, Vector4, Matrix4 };
+  const parameter = (type: string, i: number) => ({ name: `v${i}`, type, optional: false });
+  const method = (name: string, ...types: string[]) => ({
+    name,
+    overloads: [{ parameters: types.map(parameter) }],
+  });
+  const entry = (name: string, count: number, ...methods: ReturnType<typeof method>[]) => ({
+    name,
+    kind: "class",
+    constructor: Array<string>(count).fill("number").map(parameter),
+    methods,
+  });
+  const catalog = [
+    entry("Cylindrical", 3, method("copy", "Cylindrical"), method("setFromVector3", "Vector3")),
+    entry(
+      "Spherical",
+      3,
+      method("clone"),
+      method("makeSafe"),
+      method("setFromCartesianCoords", "number", "number", "number"),
+    ),
+    entry(
+      "Vector2",
+      2,
+      method("rotateAround", "Vector2Like", "number"),
+      method("setComponent", "integer", "number"),
+    ),
+    entry(
+      "Vector3",
+      0,
+      method("setFromSpherical", "Spherical"),
+      method("setFromCylindrical", "Cylindrical"),
+    ),
+    entry(
+      "Vector4",
+      0,
+      method("divideScalar", "number"),
+      method("setAxisAngleFromRotationMatrix", "Matrix4"),
+    ),
+  ];
+  const { cases } = buildCases(upstream, new Map(catalog.map((row) => [row.name, row])));
+  class WrongCylinder extends Cylindrical {
+    constructor(radius = 1, theta = 0, y = 0) {
+      super(radius, theta, Math.trunc(y));
+    }
+    override copy(other: Cylindrical) {
+      super.copy(other);
+      other.theta += 1;
+      return this;
+    }
+    override setFromVector3(v: Vector3) {
+      super.setFromVector3(v);
+      v.z = 17;
+      return this;
+    }
+  }
+  class WrongSphere extends Spherical {
+    constructor(radius = 1, phi = 0, theta = 0) {
+      super(radius, phi, Math.min(theta, 1));
+    }
+    override clone() {
+      return this;
+    }
+    override makeSafe() {
+      return this;
+    }
+    override setFromCartesianCoords() {
+      return this;
+    }
+  }
+  class Wrong2 extends Vector2 {
+    constructor(x = 0, y = 0) {
+      super(x, Math.trunc(y));
+    }
+    override setComponent() {
+      return this;
+    }
+    override rotateAround() {
+      return this;
+    }
+  }
+  class Wrong3 extends Vector3 {
+    override setFromSpherical() {
+      return this;
+    }
+    override setFromCylindrical() {
+      return this;
+    }
+  }
+  class Wrong4 extends Vector4 {
+    override divideScalar() {
+      return this;
+    }
+    override setAxisAngleFromRotationMatrix() {
+      return this;
+    }
+  }
+  const ids = [
+    "new Cylindrical(1, 1, 2.5)",
+    "new Spherical(1, 1, 2.5)",
+    "new Vector2(1, 2.5)",
+    "Cylindrical.copy(Cylindrical)",
+    "Cylindrical.setFromVector3(Vector3)",
+    "Spherical.clone() [populated]",
+    "Spherical.makeSafe()",
+    "Spherical.makeSafe() [populated]",
+    "Spherical.setFromCartesianCoords(1, 1, 1)",
+    "Vector2.rotateAround({x,y}, 1) [populated]",
+    "Vector2.setComponent(2, 1) [populated]",
+    "Vector3.setFromCylindrical(Cylindrical)",
+    "Vector3.setFromSpherical(Spherical)",
+    "Vector4.divideScalar(0) [populated]",
+    "Vector4.setAxisAngleFromRotationMatrix(Matrix4) [populated]",
+  ];
+  const selected = cases.filter(({ id }) => ids.includes(id));
+  expect(selected).toHaveLength(ids.length);
+  const good = runCases(selected, upstream, () => upstream);
+  const bad = runCases(selected, upstream, () => ({
+    ...upstream,
+    Cylindrical: WrongCylinder,
+    Spherical: WrongSphere,
+    Vector2: Wrong2,
+    Vector3: Wrong3,
+    Vector4: Wrong4,
+  }));
+  for (const id of ids) {
+    expect(good.outcomes[id], id).toBe("pass");
+    expect(bad.outcomes[id], id).toBe("mismatch");
   }
 });
 

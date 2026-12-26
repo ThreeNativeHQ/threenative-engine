@@ -254,9 +254,9 @@ public:
     Spherical& set(double radius, double phi, double theta);
     Spherical& copy(const Spherical& other);
     Spherical& makeSafe();
-    Spherical& setFromVector3(const Vector3& v) { return setFromCartesianCoords(v.x, v.y, v.z); }
+    Spherical& setFromVector3(const Vector3& v);
     Spherical& setFromCartesianCoords(double x, double y, double z);
-    [[nodiscard]] Spherical clone() const { return *this; }
+    [[nodiscard]] Spherical clone() const;
 };
 
 class Cylindrical {
@@ -270,9 +270,9 @@ public:
 
     Cylindrical& set(double radius, double theta, double y);
     Cylindrical& copy(const Cylindrical& other);
-    Cylindrical& setFromVector3(const Vector3& v) { return setFromCartesianCoords(v.x, v.y, v.z); }
+    Cylindrical& setFromVector3(const Vector3& v);
     Cylindrical& setFromCartesianCoords(double x, double y, double z);
-    [[nodiscard]] Cylindrical clone() const { return *this; }
+    [[nodiscard]] Cylindrical clone() const;
 };
 
 /** Six planes, left, right, bottom, top, near, far, in three's order. */
