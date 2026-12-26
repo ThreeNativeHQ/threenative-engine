@@ -2,7 +2,9 @@
 // `native_engine_wasm_api_sweep` ctest over the Wasm ABI module; this spec pins how it expands types.
 import {
   BufferGeometry,
+  CurvePath,
   Float32BufferAttribute,
+  LineCurve,
   MeshBasicMaterial,
   Object3D,
   Quaternion,
@@ -739,4 +741,40 @@ it("distinguishes a cleared update range from a no-op or a replacement array", (
       runCases(clear, upstream, () => ({ Float32BufferAttribute: candidate })).outcomes,
     ).toEqual({ [id]: "mismatch" });
   expect(runCases(clear, upstream, () => upstream).outcomes).toEqual({ [id]: "pass" });
+});
+
+it("rejects stale arc lengths and empty paths that return a numeric length", () => {
+  class Stale extends LineCurve {
+    override updateArcLengths() {}
+  }
+  class Reuse extends LineCurve {
+    override updateArcLengths() {
+      this.getLengths();
+    }
+  }
+  class Empty extends CurvePath {
+    override getLength() {
+      return 0;
+    }
+    override updateArcLengths() {}
+  }
+  const upstream = { LineCurve, CurvePath };
+  const { cases } = buildCases(upstream, new Map());
+  const selected = cases.filter(({ id }) =>
+    /^(LineCurve\.updateArcLengths|CurvePath\.(updateArcLengths|getLength))\(\)$/u.test(id),
+  );
+  expect(selected).toHaveLength(3);
+  expect(
+    runCases(selected, upstream, () => ({ ...upstream, LineCurve: Reuse })).outcomes[
+      "LineCurve.updateArcLengths()"
+    ],
+  ).toBe("mismatch");
+  expect(Object.values(runCases(selected, upstream, () => upstream).outcomes)).toEqual(
+    Array(3).fill("pass"),
+  );
+  expect(
+    Object.values(
+      runCases(selected, upstream, () => ({ LineCurve: Stale, CurvePath: Empty })).outcomes,
+    ),
+  ).toEqual(Array(3).fill("mismatch"));
 });

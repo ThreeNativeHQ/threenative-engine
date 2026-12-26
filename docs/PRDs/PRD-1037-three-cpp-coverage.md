@@ -135,6 +135,12 @@ For 23 geometry receivers the sweep compares mutated position, normal and tangen
 
 The single-binding check still matches 3,222 cases. A separate ordered trace requires a unique named call immediately followed by the binding and the first method entry on the same receiver. Independent review confirmed that its 3,933 matches include every single-binding match. The additional 711 include geometry calls that also read attributes. Tests reject repeated calls, intervening dispatches, wrong receivers and duplicate sites. These totals overlap. Typecheck, 206 focused tests, C++ material, scene and geometry_shapes, registry and inventory comparison passed. Native fixtures remain at 96 passes and 111 blocked.
 
+### Curve lengths and cache invalidation
+
+The shared bindings return undefined for arc-length updates and empty path lengths. C++ distinguishes an uninitialized cache from a computed empty array. Review caught a false pass for a repeated cache read. The negative control failed before moving a control point and now detects stale lengths at the same division count.
+
+On both targets 19 mismatches became passes in the same 18,702 cases, including populated paths and a populated spline. All seven new cases pass. The original empty spline is still refused upstream. Paired passes reached 7,235, with 814 Wasm and 830 native gaps. All prior implementation IDs remain, with no new implementation claims. Typecheck, 142 related tests, scene and geometry_shapes, registry and inventory checks passed. Native fixtures stayed at 96 passes and 111 blocked.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

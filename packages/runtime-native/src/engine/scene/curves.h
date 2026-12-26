@@ -8,6 +8,7 @@
 #include "engine/foundation/math/Vector.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -163,8 +164,8 @@ public:
     [[nodiscard]] double getLength() const override;
     void updateArcLengths() override;
     [[nodiscard]] const std::vector<double>& getCurveLengths() const;
-    /** three's `cacheLengths`: empty until the first getCurveLengths (three's null). */
-    [[nodiscard]] const std::vector<double>& cachedCurveLengths() const { return cacheLengths_; }
+    /** three's `cacheLengths`: null before the first query, then an array even on an empty path. */
+    [[nodiscard]] const std::optional<std::vector<double>>& cachedCurveLengths() const { return cacheLengths_; }
     [[nodiscard]] std::vector<Vector2> getSpacedPoints(double divisions = 40) const override;
     [[nodiscard]] std::vector<Vector2> getPoints(double divisions = 12) const override;
     Path& closePath();
@@ -187,7 +188,7 @@ public:
     Vector2 currentPoint;
 
 private:
-    mutable std::vector<double> cacheLengths_;
+    mutable std::optional<std::vector<double>> cacheLengths_;
 };
 
 class Shape final : public Path {

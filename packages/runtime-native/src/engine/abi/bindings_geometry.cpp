@@ -1141,7 +1141,7 @@ void registerCurve3(ClassBinding& b) {
     };
     b.methods["updateArcLengths"] = [](void* self, const Args&, Store&) {
         as<CurveType>(self)->updateArcLengths();
-        return Value{};
+        return Value::undefined();
     };
     b.methods["getUtoTmapping"] = [](void* self, const Args& a, Store&) {
         const double distance = a.size() > 1 && a.at(1).kind == Value::Kind::Number ? a.at(1).number : 0;
@@ -1374,7 +1374,6 @@ void registerPath(ClassBinding& b) {
             out.push_back(store.adopt("Vector2", std::make_shared<Vector2>(p)));
         return Value::array(std::move(out));
     };
-    b.methods["getLength"] = [](void* self, const Args&, Store&) { return Value::of(as<P>(self)->getLength()); };
     bindPointComponents<P>(b, "currentPoint", &P::currentPoint);
     fixedMember(b, "currentPoint", [](void* self, const Args&, Store& store) {
         return store.adoptAlias("Vector2", &as<P>(self)->currentPoint, self);
@@ -1451,7 +1450,7 @@ void registerCurve2(ClassBinding& b) {
     };
     b.methods["updateArcLengths"] = [](void* self, const Args&, Store&) {
         as<C>(self)->updateArcLengths();
-        return Value{};
+        return Value::undefined();
     };
     b.methods["getUtoTmapping"] = [](void* self, const Args& a, Store&) {
         const double distance = a.size() > 1 && a.at(1).kind == Value::Kind::Number ? a.at(1).number : 0;
@@ -1660,7 +1659,12 @@ void bindCurvePath(ClassBinding& b) {
     };
     b.getters["cacheLengths"] = [](void* self) {
         const auto& cache = as<P>(self)->cachedCurveLengths();
-        return cache.empty() ? Value{} : Value::list(cache);
+        return cache ? Value::list(*cache) : Value{};
+    };
+    b.methods["getLength"] = [](void* self, const Args&, Store&) {
+        const auto* path = as<P>(self);
+        const double length = path->getLength();
+        return path->curves.empty() ? Value::undefined() : Value::of(length);
     };
     b.methods["add"] = [](void* self, const Args& a, Store& store) {
         as<P>(self)->curves.push_back(curve2Arg(store, a.at(0)));

@@ -818,6 +818,7 @@ function methodCase(
   sample: Obj,
   rotated = false,
   seedView = false,
+  populated = false,
 ): ICase {
   const object3D = sample.isObject3D === true;
   const geometry =
@@ -826,10 +827,17 @@ function methodCase(
       method,
     );
   return {
-    id: `${className}.${method}(${rotated ? "rotated " : ""}${list.label})${seedView ? " [existing view]" : ""}`,
+    id: `${className}.${method}(${rotated ? "rotated " : ""}${list.label})${seedView ? " [existing view]" : ""}${populated ? " [populated]" : ""}`,
     owner: className,
     run: (ns, measure) => {
-      const target = receiver(ns, className);
+      const target =
+        populated && className === "SplineCurve"
+          ? neu(ns, className, [
+              neu(ns, "Vector2"),
+              neu(ns, "Vector2", 2, 3),
+              neu(ns, "Vector2", 4, 1),
+            ])
+          : receiver(ns, className);
       const fn = target[method];
       if (typeof fn !== "function")
         throw new Error(`TN_SWEEP_MISSING: ${className}.${method} is not a function`);
@@ -846,6 +854,44 @@ function methodCase(
             ? target
             : undefined,
         );
+      const path = typeof sample.getCurveLengths === "function";
+      if (method === "updateArcLengths" || (path && method === "getLength")) {
+        // Read the cache directly. Calling getLengths after the operation would repair a no-op.
+        if (!path) {
+          (target.getLengths as Fn).call(target);
+          if (sample.v2) (target.v2 as Obj).x = 4;
+          else if (sample.xRadius !== undefined) target.xRadius = 3;
+          else {
+            const point = (target.points as Obj[])[1];
+            if (!point) throw new Error("Missing curve control point");
+            point.x = 5;
+          }
+        }
+        if (path && populated) {
+          const segment = neu(ns, "LineCurve", neu(ns, "Vector2"), neu(ns, "Vector2", 3, 4));
+          (target.add as Fn).call(target, segment);
+          if (method === "updateArcLengths") {
+            (target.getCurveLengths as Fn).call(target);
+            (segment.v2 as Obj).x = 6;
+            (segment.updateArcLengths as Fn).call(segment);
+          }
+        }
+        const result = invoke();
+        if (
+          path && populated && method === "getLength"
+            ? typeof result !== "number"
+            : result !== undefined
+        )
+          return result;
+        const cache = (path ? target.cacheLengths : target.cacheArcLengths) as number[] | null;
+        return new ObservedEffect([
+          ...(typeof result === "number" ? [result] : []),
+          Number(target.needsUpdate === true),
+          Number(target.needsUpdate === false),
+          cache?.length ?? -1,
+          ...(cache ?? []),
+        ]);
+      }
       if (object3D && /^(add|remove|clear|removeFromParent|attach)$/u.test(method))
         return hierarchyEffect(ns, method, target, args, invoke);
       if (
@@ -1172,6 +1218,14 @@ function methodCases(
             cases.set(test.id, test);
           }
           continue;
+        }
+        if (
+          (className === "SplineCurve" && method === "updateArcLengths") ||
+          (typeof sample.getCurveLengths === "function" &&
+            (method === "getLength" || method === "updateArcLengths"))
+        ) {
+          const seeded = methodCase(className, method, list, sample, false, false, true);
+          cases.set(seeded.id, seeded);
         }
         const one = methodCase(className, method, list, sample);
         if (!cases.has(one.id)) cases.set(one.id, one);

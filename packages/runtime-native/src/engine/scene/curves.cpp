@@ -383,12 +383,12 @@ double Path::getLength() const {
 
 void Path::updateArcLengths() {
     needsUpdate = true;
-    cacheLengths_.clear();
+    cacheLengths_.reset();
     (void)getCurveLengths();
 }
 
 const std::vector<double>& Path::getCurveLengths() const {
-    if (!cacheLengths_.empty() && cacheLengths_.size() == curves.size()) return cacheLengths_;
+    if (cacheLengths_ && cacheLengths_->size() == curves.size()) return *cacheLengths_;
     std::vector<double> lengths;
     double sums = 0;
     for (const auto& curve : curves) {
@@ -396,7 +396,7 @@ const std::vector<double>& Path::getCurveLengths() const {
         lengths.push_back(sums);
     }
     cacheLengths_ = std::move(lengths);
-    return cacheLengths_;
+    return *cacheLengths_;
 }
 
 std::vector<Vector2> Path::getSpacedPoints(double divisions) const {
