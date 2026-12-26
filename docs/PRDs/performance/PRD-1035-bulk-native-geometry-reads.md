@@ -37,7 +37,7 @@ engines. This is a load/assembly lever, not evidence of a per-frame rendering bo
 - [x] Refresh native coverage using the exact candidate and verify the full native suite. proof: `pnpm --filter @threenative/runtime-native native:coverage`. Result on 2026-12-26, joined with #1038 and #1039: exit 0, no failed test, 81.68% in total, source digest `4a4616889ed5`. The Wasm engine suite passes 300 of 300.
 - [x] Measure the equivalent production game load on a real graphics adapter, with matched assets. proof: existing packed-game playtest and loading report on both arms. Result on 2026-12-26, joined with #1038 and #1039, against develop: no gain and no loss.
   - Start to ready on an idle Intel HD 620, median of the paired differences: rts -16 ms (8 pairs, 2,111 ms before), open-world -56 ms (8 pairs, 4,574 ms), squad-commander -25 ms (7 pairs, 4,232 ms). All inside the noise.
-  - RTX 2080, two rounds: all 12 playtests pass. GPU p95 in the calm round 2.82 to 2.90, 5.33 to 5.47 and 3.45 to 3.49 ms. Two rounds are too few to claim a change.
+  - RTX 2080: all 12 playtests pass, but the times do not count. Round 1 ran at a load of 19 to 29, and another program used the card during round 2.
 
 ## Acceptance criteria
 
@@ -360,6 +360,36 @@ Reproducer: `bash benchmark/geometry-cpu/run-streaming-cull.sh /tmp/streaming-cu
   Rejected additional per-row geometry-handle memoization and specialized matrix-column sync:
   steady selection did not reproducibly improve ordinary and mixed rows. A storage usage lookup
   cache also regressed larger workloads and is not shipped.
+
+- [x] Specialize the glTF loader's interleaved accessor copy for common byte widths (proof:
+  `bash benchmark/geometry-cpu/run-interleaved-assets.sh /tmp/interleaved-assets 3`).
+  Quantized positions and normals are frequently six-byte records in padded buffers.
+  Dispatch once per validated accessor rather than calling a variable-width memcpy for every
+  item. Keep packed copy and arbitrary-width fallback; sparse overrides still follow the copy
+  unchanged. No storage sharing, semantic conversion or upload scheduling changes.
+
+  | Shipped asset / interleaved payload | Before (ms) | After (ms) | Pairs beyond noise |
+  | --- | ---: | ---: | ---: |
+  | Terrain fir-c-lod2, 12 accessors / 633,368 bytes | 0.420399 | 0.066588 | 5/5 |
+  | Mannequin, 4 accessors / 91,464 bytes | 0.051212 | 0.007511 | 5/5 |
+
+  These use the actual GLB buffer views, component widths, offsets and strides from the two
+  checked-in assets, not generated vertex arrays. Identical 240 paired payload digests.
+  The 3,072 exact width/stride/count/alignment/canary cases pass optimized and ASan/UBSan
+  (leak detection disabled), and the loader plus native hierarchy test syntax compile against
+  the locked cgltf 1.15 header. The oracle is also included in the normal hierarchy test;
+  the full loader test and hardware launch remain open. This is only accessor-copy CPU cost
+  (about 0.35 ms saved for the measured tree), not complete model-load time.
+  The raw observations are not in the repository, the script makes them again.
+
+  Fresh real-clip screening rejected quaternion dot-angle caching despite synthetic gains:
+  actual 195-track walk, jog, and idle mannequin clips failed to establish broad improvement.
+  The x86 Matrix4 multiply screen also had a small/inconclusive aggregate win. Neither ships.
+
+  The revised outdoor-game spike #1036 independently rejected first-use buffer content sharing,
+  broader light-list reuse and another draw-decision cache on hardware. Its image throttle did
+  not reduce queued bytes. Upload pacing is separately owned by #1039. Do not repeat these
+  hypotheses without new evidence. Existing component gains above do not establish a frame-time win.
 
 Remaining work: current hardware first-use trace; per-store content duplicate and use chronology;
 actual settlement A/B; draw-plan miss counters and targeted reuse; image
