@@ -353,6 +353,10 @@ C++ preserves unpackAlignment through texture writes and clones without advancin
 
 The ray observer now compares hit order, wrapper identity, point, distance, face and optional components. All 70 previously unsupported cases matched. Eight upstream refusals and optional target overloads remain open. No extra execution credit was inferred from the flat intersection bridge. Paired passes reached 12,630/20,635 with 600 gaps, 1,866 unsupported, 4,893 class-blocked and 715 upstream refusals per target. No previous passes were lost. Ordered matches reached 6,222 across 135 IDs with 6,949 IDs unsampled. Core direct is 1,313/2,727. Eight ABI groups, ten V8 groups, Wasm smoke, 287 focused tests and type checking passed. Native fixtures retained 96 passes and 111 blocked. Baseline comparison remains red. Both acceptance checks remain open.
 
+### Geometry input synchronization
+
+Twelve new comparisons failed on each target before the C++ geometry operations received the caller's latest positions, normals, texture coordinates and indices. All twelve now match. The prior 20,635 outcomes were unchanged. Paired passes reached 12,642/20,647 with 6,234 ordered matches across 135 IDs. Each target still has 600 gaps. Direct inventory was unchanged. Type checking, 287 focused tests, four ABI groups, two V8 groups and Wasm smoke passed. Native fixtures retained 96 passes and 111 blocked. The preceding commit's package suite on CachyOS passed 856 tests with three skipped. GPU data flow, full execution proof and clean exhaustive parity remain open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

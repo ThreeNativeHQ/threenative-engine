@@ -594,6 +594,54 @@ function storageAttributeCases(name: string): ICase[] {
       },
     });
   }
+  if (!indirect) {
+    for (const method of ["computeVertexNormals", "computeTangents"] as const) {
+      for (const slot of method === "computeVertexNormals"
+        ? ["position", "index"]
+        : ["position", "normal", "uv", "index"]) {
+        cases.push({
+          id: `BufferGeometry.${method}() [edited ${name} ${slot}]`,
+          run(ns, measure) {
+            const raw = neu(ns, "BufferGeometry");
+            const geometry = raw as unknown as import("three").BufferGeometry;
+            const arrays = {
+              position: new Float32Array([0, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1]),
+              normal: new Float32Array([0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0]),
+              uv: new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]),
+              index: new Uint32Array([0, 1, 2]),
+            };
+            for (const [key, array] of Object.entries(arrays)) {
+              const attr = neu(
+                ns,
+                name,
+                array,
+                key === "index" ? 1 : key === "uv" ? 2 : 4,
+              ) as unknown as import("three").BufferAttribute;
+              if (key === "index") geometry.setIndex(attr);
+              else geometry.setAttribute(key, attr);
+            }
+            if (slot === "position") arrays.position[5] = arrays.position[6] = 0.5;
+            if (slot === "normal") arrays.normal.set([1, 0, 0]);
+            if (slot === "uv") arrays.uv[2] = -1;
+            if (slot === "index") arrays.index[2] = 3;
+            const answer = measure(() => geometry[method](), raw);
+            const output = geometry.getAttribute(
+              method === "computeTangents" ? "tangent" : "normal",
+            );
+            if (!output) throw Error("missing computed attribute");
+            return new ObservedEffect([
+              Number(answer === undefined),
+              ...output.array,
+              ...arrays.position,
+              ...arrays.normal,
+              ...arrays.uv,
+              ...arrays.index,
+            ]);
+          },
+        });
+      }
+    }
+  }
   return cases;
 }
 

@@ -926,15 +926,19 @@ export function defineBrowserClasses(
   };
   const uploadGeometry = (geometry: object, method: string): void => {
     const attributes = geometryAttributes(geometry, method);
-    if (method === "toNonIndexed" || method === "computeTangents") {
+    if (
+      method === "toNonIndexed" ||
+      method === "computeTangents" ||
+      method === "computeVertexNormals"
+    ) {
       // A retained view can change again after the pending write was flushed.
       const source = geometry as {
         index: object | null;
         morphAttributes: { position?: object[]; normal?: object[] };
       };
       const index = source.index;
-      if (!index) return;
-      if (!storageAttribute(index)) attributes.push(index);
+      if (!index && method !== "computeVertexNormals") return;
+      if (index && (method !== "toNonIndexed" || !storageAttribute(index))) attributes.push(index);
       if (method === "toNonIndexed") {
         const morph = source.morphAttributes;
         for (const attribute of [...(morph.position ?? []), ...(morph.normal ?? [])])

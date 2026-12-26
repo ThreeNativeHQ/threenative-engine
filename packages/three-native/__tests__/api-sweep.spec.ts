@@ -727,7 +727,16 @@ it("observes valid storage receivers independently of the unchanged empty receiv
       runCases(transforms, reference, () => ({ ...reference, BufferGeometry: Detached })).outcomes,
     ),
   ).toEqual(["mismatch", "mismatch"]);
-  const edited = cases.filter(({ id }) => id.includes(" [edited Storage"));
+  const computed = cases.filter(
+    ({ id }) => id.startsWith("BufferGeometry.compute") && id.includes(" [edited Storage"),
+  );
+  expect(computed).toHaveLength(12);
+  expect(Object.values(runCases(computed, reference, () => reference).outcomes)).toEqual(
+    computed.map(() => "pass"),
+  );
+  const edited = cases.filter(
+    ({ id }) => id.startsWith("BufferGeometry.translate") && id.includes(" [edited Storage"),
+  );
   expect(edited).toHaveLength(2);
   class Stale extends BufferGeometry {
     override translate(x: number, y: number, z: number) {

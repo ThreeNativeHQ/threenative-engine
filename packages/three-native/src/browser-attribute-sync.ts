@@ -8,7 +8,7 @@
 import type { IBrowserRuntime, IEngineRef } from "./browser-abi-types.js";
 import type { TypedArray } from "./browser-marshal.js";
 
-// Storage shadows are CPU inputs only for the slots the operation itself changes.
+// Keep only the slots a CPU geometry operation reads or writes in sync.
 // Refreshing an unrelated slot would discard retained edits. Sending it could undo GPU work.
 const transformedSlots = ["position", "normal", "tangent"];
 export const geometryWrites: ReadonlyMap<string, readonly string[]> = new Map<
@@ -24,8 +24,8 @@ export const geometryWrites: ReadonlyMap<string, readonly string[]> = new Map<
   ["rotateZ", transformedSlots],
   ["scale", transformedSlots],
   ["center", transformedSlots],
-  ["computeTangents", ["tangent"]],
-  ["computeVertexNormals", ["normal"]],
+  ["computeTangents", ["position", "normal", "uv", "tangent"]],
+  ["computeVertexNormals", ["position", "normal"]],
   ["normalizeNormals", ["normal"]],
   ["setFromPoints", ["position"]],
 ]);
