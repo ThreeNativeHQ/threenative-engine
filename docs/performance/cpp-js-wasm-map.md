@@ -21,7 +21,7 @@
 
 4. **The kit gains do not carry over to Omaha.** The open-world gain comes from one fault, X099: a kit with only the old physics package needs 70 M again. The section "Omaha beach profile" shows why Omaha gains nothing.
 5. **Wave 2 on the desktop engine, Omaha** (coordinator, two runs each, develop `63d14cbaa5` against wave 2 `940ba05515`): 27.3 and 27.9 M down to 25.1 and 25.4 M for each frame in the steady part, 8.6% less. Beach and village are lower too, but host load makes the size uncertain. The boat part was higher, 45.5 and 55.0 M against 56.4 and 61.6 M, and is too short to decide. Memory shows no difference.
-6. **Not measured:** phones.
+6. **Phones:** the counters were read on the Android emulator, before and after. Not measured: a real phone and an iOS device.
 
 All rows of table A except X028 are on develop. The branches are removed: their commit ids name the work before the squash.
 
