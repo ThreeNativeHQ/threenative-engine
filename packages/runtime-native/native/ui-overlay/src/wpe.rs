@@ -8,11 +8,12 @@
 //! The library is loaded at run time: a system without it keeps the WebKitGTK page. Its symbols have the
 //! names of WebKitGTK's, so it is loaded with a scope of its own, and only one of the two is ever started.
 
-use crate::offscreen::{self, Command, Shared};
+use crate::offscreen::{self, Command, Shared, WholePictures};
 use gtk::glib::{self, ffi as g, gobject_ffi as gobject};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::{c_char, c_double, c_int, c_uint, c_void, CStr, CString};
+use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::mpsc::Sender;
@@ -117,6 +118,7 @@ api! {
     wpe_buffer_dma_buf_get_modifier: fn(Ptr) -> u64;
     wpe_buffer_take_rendering_fence: fn(Ptr) -> c_int;
     wpe_buffer_set_release_fence: fn(Ptr, c_int);
+    wpe_buffer_import_to_pixels: fn(Ptr, *mut *mut g::GError) -> *mut g::GBytes;
     webkit_web_view_get_type: fn() -> usize;
     webkit_web_context_new: fn() -> Ptr;
     webkit_web_context_register_uri_scheme: fn(Ptr, *const c_char, unsafe extern "C" fn(Ptr, Ptr), Ptr, Ptr);
@@ -188,7 +190,11 @@ pub struct SharedFrames {
 /// The buffers whose copy is submitted, each with the fence of that copy.
 static DONE: Mutex<VecDeque<(u64, c_int)>> = Mutex::new(VecDeque::new());
 
-/// The copy of `buffer` is submitted. `fence` signals when it is complete, and is taken over here.
+/// What `done` gets for a picture that this graphics card cannot copy.
+const NOT_COPIED: c_int = -2;
+
+/// The copy of `buffer` is submitted. `fence` signals when it is complete, and is taken over here. After
+/// `NOT_COPIED`, this picture and the next ones go through memory.
 pub fn done(buffer: u64, fence: c_int) {
     DONE.lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -219,6 +225,8 @@ struct Page {
     size: (u32, u32),
     buttons: i32,
     counter: u64,
+    /// Set for good by the first picture that the graphics card cannot share.
+    in_memory: Option<WholePictures>,
     main_loop: glib::MainLoop,
 }
 
@@ -236,20 +244,21 @@ impl Page {
     }
 
     /// WebKit finished a picture. One that the game did not take in time goes straight back.
-    fn rendered(&mut self, buffer: Ptr) -> bool {
+    fn rendered(&mut self, buffer: Ptr) {
         let api = &self.api;
         // SAFETY: WebKit passes a live buffer of this view.
         unsafe {
-            if gobject::g_type_check_instance_is_a(
-                buffer.cast(),
-                (api.wpe_buffer_dma_buf_get_type)(),
-            ) == 0
+            gobject::g_object_ref(buffer.cast());
+            if self.in_memory.is_some()
+                || gobject::g_type_check_instance_is_a(
+                    buffer.cast(),
+                    (api.wpe_buffer_dma_buf_get_type)(),
+                ) == 0
                 || (api.wpe_buffer_dma_buf_get_n_planes)(buffer) != 1
             {
-                eprintln!("TN_UI_WPE_REFUSED: the page's picture is not one DMA-BUF plane");
-                return false;
+                self.read(buffer);
+                return self.release(buffer as u64, -1);
             }
-            gobject::g_object_ref(buffer.cast());
             self.counter += 1;
             let mut memory =
                 gobject::g_object_get_data(buffer.cast(), c"tn-memory".as_ptr()) as u64;
@@ -280,7 +289,40 @@ impl Page {
                 self.release(missed.buffer, missed.fence);
             }
         }
-        true
+    }
+
+    /// Publish a picture as the WebKitGTK page does, through memory.
+    fn read(&mut self, buffer: Ptr) {
+        let pictures = self.in_memory.get_or_insert_with(|| {
+            println!("TN_UI_WPE:{{\"pictures\":\"memory\"}}");
+            WholePictures::default()
+        });
+        let api = &self.api;
+        // SAFETY: the buffer is live, and its bytes stay its own.
+        unsafe {
+            let fence = (api.wpe_buffer_take_rendering_fence)(buffer);
+            if fence >= 0 {
+                // Nothing else orders the read below after the page's drawing.
+                let mut drawn = g::GPollFD { fd: fence, events: g::G_IO_IN as u16, revents: 0 };
+                g::g_poll(&mut drawn, 1, 100);
+                drop(OwnedFd::from_raw_fd(fence));
+            }
+            let mut error: *mut g::GError = null_mut();
+            let bytes = (api.wpe_buffer_import_to_pixels)(buffer, &mut error);
+            if bytes.is_null() {
+                let reason = CStr::from_ptr((*error).message).to_string_lossy();
+                eprintln!("TN_UI_WPE_REFUSED: a picture cannot be read: {reason}");
+                return g::g_error_free(error);
+            }
+            let mut length = 0;
+            let data = g::g_bytes_get_data(bytes, &mut length);
+            pictures.publish(
+                &self.shared.frames,
+                std::slice::from_raw_parts(data.cast(), length),
+                (api.wpe_buffer_get_width)(buffer) as u32,
+                (api.wpe_buffer_get_height)(buffer) as u32,
+            );
+        }
     }
 
     fn release(&self, buffer: u64, fence: c_int) {
@@ -302,6 +344,9 @@ impl Page {
                 .unwrap_or_else(|error| error.into_inner())
                 .pop_front();
             let Some((buffer, fence)) = next else { return };
+            if fence == NOT_COPIED {
+                self.read(buffer as Ptr);
+            }
             self.release(buffer, fence);
         }
     }
@@ -479,17 +524,9 @@ unsafe extern "C" fn render_buffer(
     buffer: Ptr,
     _: *const c_void,
     _: c_uint,
-    error: *mut *mut g::GError,
+    _: *mut *mut g::GError,
 ) -> c_int {
-    if !Page::with(|page| page.rendered(buffer)).unwrap_or(false) {
-        g::g_set_error_literal(
-            error,
-            g::g_quark_from_static_string(c"tn-ui-wpe".as_ptr()),
-            0,
-            c"the picture cannot be shared".as_ptr(),
-        );
-        return 0;
-    }
+    Page::with(|page| page.rendered(buffer));
     // The page draws its next picture on its own clock of 60 a second, as the WebKitGTK page does.
     let (view, buffer) = (view as usize, gobject::g_object_ref(buffer.cast()) as usize);
     glib::source::idle_add_full(glib::Priority::HIGH, move || {
@@ -734,6 +771,7 @@ pub fn web_thread(
                 size: (width, height),
                 buttons: 0,
                 counter: 0,
+                in_memory: None,
                 main_loop: main_loop.clone(),
             });
         });

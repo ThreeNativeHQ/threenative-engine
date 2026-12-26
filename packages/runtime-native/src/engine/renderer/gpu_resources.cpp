@@ -407,6 +407,7 @@ struct GpuResources::SharedImports {
         WGPUSharedTextureMemory memory = nullptr;
         WGPUTexture texture = nullptr;
     };
+    static constexpr int kNotCopied = -2;  // the page hands this picture and the next ones over in memory
     static constexpr size_t kKept = 8;  // the writer goes round fewer, and an import holds its memory
     std::vector<Import> imports;        // oldest first
     uint32_t width = 0, height = 0;
@@ -454,7 +455,7 @@ struct GpuResources::SharedImports {
         return import;
     }
 
-    /** Copies one picture. Returns the sync file of the copy's end, or -1. */
+    /** Copies one picture. Returns the sync file of the copy's end, -1 without one, or kNotCopied. */
     int copy(WGPUDevice device, WGPUQueue queue, const SharedPicture& picture, WGPUTexture target) {
         Import& import = find(device, picture);
         WGPUSharedFence drawn = nullptr;
@@ -477,7 +478,7 @@ struct GpuResources::SharedImports {
         begin.signaledValues = &signaled;
         const bool open = wgpuSharedTextureMemoryBeginAccess(import.memory, import.texture, &begin) == WGPUStatus_Success;
         if (drawn) wgpuSharedFenceRelease(drawn);
-        if (!open) return -1;
+        if (!open) return kNotCopied;
         WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
         WGPUImageCopyTexture_Compat from = {}, to = {};
         from.texture = import.texture;
@@ -512,6 +513,12 @@ GpuStatus GpuResources::copySharedPicture(Handle texture, const SharedPicture& p
     if (status != GpuStatus::Ok) {
         done(picture.buffer, picture.fence);
         return status;
+    }
+    if (!wgpuDeviceHasFeature(device_, WGPUFeatureName_SharedTextureMemoryDmaBuf) ||
+        !wgpuDeviceHasFeature(device_, WGPUFeatureName_SharedFenceSyncFD)) {
+        if (picture.fence >= 0) close(picture.fence);
+        done(picture.buffer, SharedImports::kNotCopied);
+        return GpuStatus::DeviceError;
     }
     if (!sharedImports_) sharedImports_ = std::make_shared<SharedImports>();
     flushSubmits();

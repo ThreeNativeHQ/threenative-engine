@@ -1800,6 +1800,40 @@ impl BufferPool {
     }
 }
 
+/// Pictures that a page hands over whole, in memory.
+/// ponytail: a change uploads the whole picture. Compare by tile as `copy_composited` does if such a system is common.
+#[derive(Default)]
+pub struct WholePictures {
+    newest: Option<Arc<Vec<u8>>>,
+    pool: BufferPool,
+}
+
+impl WholePictures {
+    /// Publish `data`, `height` rows of BGRA, unless it is the picture before.
+    pub fn publish(&mut self, frames: &Mailbox, data: &[u8], width: u32, height: u32) {
+        if width == 0 || height == 0 || data.len() < width as usize * 4 * height as usize {
+            return;
+        }
+        let stride = data.len() / height as usize;
+        let data = &data[..stride * height as usize];
+        let whole = Tiles::new(width as usize, height as usize, true);
+        let (mut pixels, _) = self.pool.take(width as usize, height as usize, stride);
+        let unchanged = copy_and_compare(
+            data,
+            stride,
+            self.newest.as_deref().map(Vec::as_slice),
+            Arc::get_mut(&mut pixels).expect("the pool hands out buffers nobody reads"),
+        );
+        if unchanged {
+            return self.pool.keep(pixels, whole);
+        }
+        if let Some(older) = self.newest.replace(Arc::clone(&pixels)) {
+            self.pool.keep(older, whole.clone());
+        }
+        frames.publish(pixels, width, height, stride as u32, whole);
+    }
+}
+
 /// Copy `data` into `buffer` one row at a time, deciding equality against `previous` as it goes.
 ///
 /// `row` is the stride in bytes. Returns true only when every copied byte matches a `previous` of
@@ -2116,6 +2150,59 @@ setInterval(talk, 0);
             let _ = done.send(());
         });
         exited.recv_timeout(Duration::from_secs(5)).expect("the web thread must exit");
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// A picture that the graphics card cannot share was refused, and WebKit does not get a refused buffer back: it
+    /// made a new one for each picture, until the card was full. Such a picture goes through memory now.
+    #[test]
+    #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]
+    fn a_page_whose_pictures_cannot_be_shared_is_shown_and_does_not_grow() {
+        use std::time::{Duration, Instant};
+        std::env::set_var("TN_UI_WPE", "1");
+        std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+        let files = || {
+            let mut open = 0;
+            for process in std::fs::read_dir("/proc").unwrap().flatten() {
+                let path = process.path();
+                if std::fs::read_to_string(path.join("comm")).is_ok_and(|name| name.starts_with("WPEWebProcess")) {
+                    open = open.max(std::fs::read_dir(path.join("fd")).map_or(0, |files| files.count()));
+                }
+            }
+            open
+        };
+        let directory = std::env::temp_dir().join(format!("tn-ui-memory-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("index.html"), r#"<!doctype html>
+<div id="box" style="position:fixed;left:0;top:0;width:64px;height:64px"></div>
+<script>
+let frame = 0;
+const next = () => {
+  box.style.background = `rgb(${100 + frame++ % 100},20,40)`;
+  requestAnimationFrame(next);
+};
+requestAnimationFrame(next);
+</script>"#).unwrap();
+        let mut overlay = super::spawn(directory.clone(), 640, 360).expect("WPE WebKit must start");
+        let start = Instant::now();
+        let mut wait_for = |count: u64| {
+            while overlay.shared.frames.published() < count {
+                assert!(start.elapsed() < Duration::from_secs(15), "picture {count} must come");
+                overlay.shared.frames.acquire();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        wait_for(30);
+        let before = files();
+        assert!(before > 0, "the page's process must be found");
+        wait_for(210);
+        let after = files();
+        assert!(after < before + 20, "the page's process went from {before} to {after} open files");
+        let view = overlay.shared.frames.acquire().unwrap();
+        // SAFETY: the held frame lives until the next acquire, and it is BGRA.
+        let pixel = unsafe { std::slice::from_raw_parts(view.pixels.add(32 * view.stride as usize + 32 * 4), 4) };
+        assert!((pixel[0], pixel[1], pixel[3]) == (40, 20, 255) && pixel[2] >= 100, "the box is {pixel:?}");
+        overlay.detach();
         std::fs::remove_dir_all(directory).unwrap();
     }
 

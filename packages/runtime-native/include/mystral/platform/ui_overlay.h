@@ -175,7 +175,8 @@ struct UiSharedFrame {
 /** The newest picture of a UI that shares them, once. The caller copies it and then calls `uiOverlaySharedDone`. */
 bool uiOverlaySharedFrame(UiSharedFrame& frame);
 
-/** The copy is submitted; `fence` (taken over, -1 for none) signals its end. Any thread may call it. */
+/** The copy is submitted; `fence` (taken over, -1 for none) signals its end. -2: this card cannot copy it, so the
+    page hands it and the next ones over in memory. Any thread may call it. */
 void uiOverlaySharedDone(uint64_t buffer, int fence);
 
 /** How many frames the web view has published. Monotonic; reported in the composite marker. */
