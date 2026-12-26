@@ -105,6 +105,12 @@ The isolated trace builds now record the compiler's source location inside the m
 
 Independent review caught a receiver ambiguity, repeated measurements and a boolean-only world update check. Negative controls reproduced the gaps. The sweep now checks parent, receiver and child matrices and dirty flags. Review confirmed the three fixes. All 18,405 verdicts per target stayed unchanged, with 4,334 paired passes, 856 Wasm gaps and 872 native gaps. The baseline check remains red. Typecheck, 74 focused tests, scanner regression, registry comparison, native scene and geometry_shapes passed. All 52 native TSL graphs matched. Native fixtures remain at 96 passes and 111 blocked. Direct core stays at 1,284/2,727.
 
+### Material disposal
+
+All 13 exercised material classes returned null instead of undefined. The shared C++ binding now preserves the void return. The observer checks duplicate registration, callback receiver, event type and target, target reset, listener removal, version and name. Independent review caught one-shot dispatch. Its negative control failed before the observer checked listener retention and a second disposal with a fresh event.
+
+Replaying the same strengthened observer against both saved pre-fix binaries and both rebuilds moved exactly 13 mismatches to passes on each target. All 13 have matching receiver and C++ implementation traces. Across 18,405 cases, 4,347 now pass on both targets and 1,146 have paired method entry evidence. The baseline check remains red with 843 Wasm gaps and 859 native gaps. Typecheck, 75 focused tests, C++ material, scene and geometry_shapes, registry snapshot and inventory comparison passed. Native fixtures remain at 96 passes and 111 blocked.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

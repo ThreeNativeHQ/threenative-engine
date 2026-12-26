@@ -127,7 +127,7 @@ void registerMaterialBase(ClassBinding& b) {
     // engine frees a material's GPU state when the material itself is released, so there is nothing to
     // free early; the material stays usable, as three's does after dispose().
     registerEventBindings(b, [](void* self) -> EventDispatcher* { return &as<Material>(self)->events; }, {"dispose"});
-    b.methods["dispose"] = [](void* self, const Args&, Store&) { as<Material>(self)->dispose(); return Value{}; };
+    b.methods["dispose"] = [](void* self, const Args&, Store&) { as<Material>(self)->dispose(); return Value::undefined(); };
     b.methods["copy"] = [](void* self, const Args& a, Store& store) {
         as<Material>(self)->copy(*store.shared<Material>(a.at(0), "Material"));
         return chain();

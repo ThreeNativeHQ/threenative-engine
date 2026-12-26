@@ -171,7 +171,7 @@ public:
     void needsUpdate() { ++version_; }
     MaterialEvents events;
     /** three's Material.dispose(): listeners hear "dispose". The engine frees GPU state when the material is released. */
-    void dispose() { Event event{"dispose"}; events.dispatchEvent(event); }
+    void dispose();
     [[nodiscard]] uint32_t version() const { return version_; }
     /** three's `material.version = n`: a plain counter a game may set; the renderer compares it. */
     void setVersion(uint32_t version) { version_ = version; }

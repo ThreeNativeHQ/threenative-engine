@@ -1,5 +1,7 @@
 #include "engine/scene/material.h"
 
+#include "engine/foundation/operation_trace.h"
+
 #include <atomic>
 
 namespace tn::engine {
@@ -10,6 +12,12 @@ std::atomic<uint32_t> nextMaterialId{0};  // three's `_materialId`; atomic for t
 
 Material::Material(MaterialType t, bool node) : type(t), nodeMaterial(node), id(nextMaterialId++) {
     specular.setHex(0x111111);  // MeshPhongMaterial's default, through ColorManagement as setHex does
+}
+
+void Material::dispose() {
+    TN_TRACE_OPERATION();
+    Event event{"dispose"};
+    events.dispatchEvent(event);
 }
 
 std::shared_ptr<Material> Material::clone() const {

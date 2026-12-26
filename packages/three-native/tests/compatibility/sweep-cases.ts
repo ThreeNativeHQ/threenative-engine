@@ -723,7 +723,9 @@ function methodCase(
       const invoke = () =>
         measure(
           () => (fn as Fn).apply(target, args),
-          object3D || sample.isBufferGeometry ? target : undefined,
+          object3D || sample.isBufferGeometry || (sample.isMaterial && method === "dispose")
+            ? target
+            : undefined,
         );
       if (rotated) {
         if (method === "setRotationFromAxisAngle") args[0] = neu(ns, "Vector3", 0, 0, 1);
@@ -818,6 +820,41 @@ function methodCase(
         if (seedView && method === "updateProjectionMatrix") (held as Obj).offsetX = 73;
         const answer = invoke();
         return answer === undefined ? cameraEffect(target, held) : answer;
+      }
+      if (sample.isMaterial && method === "dispose") {
+        const material = target as unknown as import("three").Material;
+        const events: { target: unknown }[] = [];
+        const observations: number[] = [];
+        function listener(this: unknown, event: { type: string; target: unknown }) {
+          events.push(event);
+          observations.push(
+            Number(this === material),
+            Number(event.target === material),
+            Number(event.type === "dispose"),
+          );
+        }
+        material.name = "still usable";
+        const before = material.version;
+        material.addEventListener("dispose", listener);
+        material.addEventListener("dispose", listener);
+        const answer = invoke();
+        const firstCount = events.length;
+        const retained = material.hasEventListener("dispose", listener);
+        const repeat = material.dispose();
+        material.removeEventListener("dispose", listener);
+        if (answer !== undefined) return answer;
+        return new ObservedEffect([
+          firstCount,
+          Number(retained),
+          Number(repeat === undefined),
+          Number(events[0] !== events[1]),
+          events.length,
+          ...observations,
+          ...events.map((event) => Number(event.target === null)),
+          material.version - before,
+          Number(material.name === "still usable"),
+          Number(material.hasEventListener("dispose", listener)),
+        ]);
       }
       if (object3D && method === "updateWorldMatrix") {
         const { Object3D } = ns as typeof import("three");

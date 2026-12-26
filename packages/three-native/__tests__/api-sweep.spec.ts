@@ -1,6 +1,12 @@
 // PRD-960: the parity sweep's case generator. The sweep itself runs as the
 // `native_engine_wasm_api_sweep` ctest over the Wasm ABI module; this spec pins how it expands types.
-import { BufferGeometry, Float32BufferAttribute, Object3D, Quaternion } from "three";
+import {
+  BufferGeometry,
+  Float32BufferAttribute,
+  MeshBasicMaterial,
+  Object3D,
+  Quaternion,
+} from "three";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -273,6 +279,34 @@ it("detects a world update delegated to a different object", () => {
   const world = cases.filter((c) => c.id === id);
   expect(runCases(world, upstream, () => upstream).outcomes[id]).toBe("pass");
   expect(runCases(world, upstream, () => ({ Object3D: Wrong })).outcomes[id]).toBe("mismatch");
+});
+
+it("checks disposal dispatch even when the return is undefined", () => {
+  class Silent extends MeshBasicMaterial {
+    override dispose() {}
+  }
+  class Twice extends MeshBasicMaterial {
+    override dispose() {
+      super.dispose();
+      super.dispose();
+    }
+  }
+  class Once extends MeshBasicMaterial {
+    private fired = false;
+    override dispose() {
+      if (!this.fired) super.dispose();
+      this.fired = true;
+    }
+  }
+  const upstream = { MeshBasicMaterial };
+  const { cases } = buildCases(upstream, new Map());
+  const id = "MeshBasicMaterial.dispose()";
+  const dispose = cases.filter((c) => c.id === id);
+  for (const candidate of [Silent, Twice, Once])
+    expect(runCases(dispose, upstream, () => ({ MeshBasicMaterial: candidate })).outcomes[id]).toBe(
+      "mismatch",
+    );
+  expect(runCases(dispose, upstream, () => upstream).outcomes[id]).toBe("pass");
 });
 
 it("requires matching passes on both targets before closing a gap", () => {
