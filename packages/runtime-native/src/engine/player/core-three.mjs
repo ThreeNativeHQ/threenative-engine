@@ -311,7 +311,7 @@ function readAttributesInJs(prototype) {
   const read = (attribute, index, lane) => {
     const { array, itemSize, normalized } = shapeOf(attribute);
     const value = array[index * itemSize + lane];
-    return normalized && value !== undefined ? denormalize(value, array) : value;
+    return normalized ? denormalize(value, array) : value;
   };
   const methods = {
     getX(index) { return read(this, index, 0); },

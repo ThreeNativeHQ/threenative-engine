@@ -778,3 +778,41 @@ it("rejects stale arc lengths and empty paths that return a numeric length", () 
     ),
   ).toEqual(Array(3).fill("mismatch"));
 });
+
+it("detects a substituted array type and a getter that repairs a stale held view", () => {
+  class Attribute {
+    isBufferAttribute = true;
+    version = 0;
+    data: Float32Array | Uint8Array = new Float32Array(3);
+    get array() {
+      return this.data;
+    }
+    setX() {
+      this.data[0] = 3;
+      return this;
+    }
+  }
+  class WrongType extends Attribute {
+    override data = new Uint8Array(3);
+  }
+  class Late extends Attribute {
+    pending = false;
+    override get array() {
+      if (this.pending) this.data[0] = 3;
+      return this.data;
+    }
+    override setX() {
+      this.pending = true;
+      return this;
+    }
+  }
+  const upstream = { Attribute };
+  const { cases } = buildCases(upstream, new Map());
+  const id = "Attribute.setX()";
+  const selected = cases.filter((one) => one.id === id);
+  expect(runCases(selected, upstream, () => upstream).outcomes[id]).toBe("pass");
+  for (const candidate of [WrongType, Late])
+    expect(runCases(selected, upstream, () => ({ Attribute: candidate })).outcomes[id]).toBe(
+      "mismatch",
+    );
+});

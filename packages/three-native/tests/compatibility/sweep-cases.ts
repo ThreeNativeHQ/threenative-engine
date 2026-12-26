@@ -1010,6 +1010,35 @@ function methodCase(
       }
       if (
         sample.isBufferAttribute &&
+        /^(getComponent|set(Component|[XYZW]|XY|XYZ|XYZW))$/u.test(method)
+      ) {
+        const attribute = target as unknown as import("three").BufferAttribute;
+        const array = attribute.array;
+        for (let i = 0; i < array.length; i++) array[i] = i + 7;
+        const version = attribute.version;
+        const result = measure(() => (fn as Fn).apply(target, args), target, "version");
+        // Snapshot the held view before a getter can refresh it.
+        const held = Array.from(array);
+        const tag = Object.prototype.toString.call(array);
+        const current = attribute.array;
+        const read = method === "getComponent";
+        if (read && result !== undefined && typeof result !== "number") return result;
+        return new ObservedEffect([
+          ...(read
+            ? [Number(result === undefined), Number(result ?? 0)]
+            : [Number(result === target)]),
+          Number(current === array),
+          tag.length,
+          ...Array.from(tag, (c) => c.charCodeAt(0)),
+          held.length,
+          ...held,
+          attribute.version - version,
+          current.length,
+          ...current,
+        ]);
+      }
+      if (
+        sample.isBufferAttribute &&
         (method === "addUpdateRange" || method === "clearUpdateRanges")
       ) {
         const attribute = target as {

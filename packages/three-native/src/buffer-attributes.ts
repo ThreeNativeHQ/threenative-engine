@@ -17,11 +17,10 @@ export function defineTypedBufferAttribute(base: Attribute, storage: Storage) {
 
 /**
  * three r188's `Float16BufferAttribute(array, itemSize, normalized)`: plain float values, no half bits.
- * three holds a Float16Array where the host has one and falls back to a Float32Array. The engine has no
- * float16 vertex storage, so it always takes three's fallback.
+ * A host with a half-precision array view can supply it. The native engine view uses float32.
  */
-export function defineFloat16BufferAttribute(base: Attribute) {
-  return class Float16BufferAttribute extends defineTypedBufferAttribute(base, Float32Array) {
+export function defineFloat16BufferAttribute(base: Attribute, storage: Storage = Float32Array) {
+  return class Float16BufferAttribute extends defineTypedBufferAttribute(base, storage) {
     readonly isFloat16BufferAttribute = true;
   };
 }

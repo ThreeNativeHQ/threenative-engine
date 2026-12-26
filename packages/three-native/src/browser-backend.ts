@@ -20,7 +20,12 @@ import {
   isRef,
   refId,
 } from "./browser-abi-types.js";
-import { ATTRIBUTE_CLASSES, defineAttributeSync, denormalize } from "./browser-attribute-sync.js";
+import {
+  ATTRIBUTE_CLASSES,
+  HalfArray,
+  defineAttributeSync,
+  denormalize,
+} from "./browser-attribute-sync.js";
 import { REF, type TypedArray, isPlainObject, setValues } from "./browser-marshal.js";
 import {
   UpstreamFrustum,
@@ -969,6 +974,7 @@ export function defineBrowserClasses(
   // Attribute methods that write only their own range, and the full-array transforms that read their
   // own data. A per-vertex setter must not flush a whole shadow (O(N) per call); a full transform
   // uploads its own shadow once before the call (O(N), bulk, as three reads its array).
+  const halfLane = HalfArray && new HalfArray(1);
   const rangeMethods = new Set([
     "setX",
     "setY",
@@ -1178,6 +1184,20 @@ export function defineBrowserClasses(
             return this;
           }
           if (itemLanes !== undefined && writeLanesAt(this, itemLanes, args)) return this;
+          // Convert once at the public precision. A float32 intermediate can round a half twice.
+          if (
+            rangeMethod &&
+            method !== "copyAt" &&
+            HalfArray &&
+            halfLane &&
+            arrays.get(this)?.array instanceof HalfArray
+          ) {
+            for (let i = method === "setComponent" ? 2 : 1; i < args.length; i++) {
+              if (typeof args[i] !== "number") continue;
+              halfLane[0] = Number(args[i]);
+              args[i] = halfLane[0];
+            }
+          }
           // three's toArray(array, offset) writes the lanes into the array it is given and answers that array; the
           // engine answers a new one, since a plain array crosses by value.
           if (method === "toArray" && args[0] !== undefined) {
@@ -1327,7 +1347,15 @@ export function defineBrowserClasses(
             const entry = arrays.get(this);
             if (entry !== undefined) {
               const [offset, count] = rangeOf(method, args, itemSizeOf(this));
-              syncRange(this, entry, offset, count);
+              // A fractional component on a valid item names no typed-array element.
+              // C++ ignored that write, so there is no range to read back.
+              const absent =
+                method === "setComponent" &&
+                Number.isSafeInteger(args[0]) &&
+                Number(args[0]) >= 0 &&
+                Number.isFinite(offset) &&
+                !Number.isInteger(offset);
+              if (!absent) syncRange(this, entry, offset, count);
             }
           } else if (transformMethod) {
             const entry = arrays.get(this);
@@ -2164,9 +2192,9 @@ export function defineBrowserClasses(
         }
         return entry.array;
       };
-      const component = (attribute: object, index: number, lane: number): number => {
+      const component = (attribute: object, index: number, lane: number): number | undefined => {
         const array = shadow(attribute);
-        const value = Number(array[index * itemSizeOf(attribute) + lane]);
+        const value = array[index * itemSizeOf(attribute) + lane];
         return (attribute as { normalized?: boolean }).normalized === true
           ? denormalize(value, array)
           : value;

@@ -141,6 +141,14 @@ The shared bindings return undefined for arc-length updates and empty path lengt
 
 On both targets 19 mismatches became passes in the same 18,702 cases, including populated paths and a populated spline. All seven new cases pass. The original empty spline is still refused upstream. Paired passes reached 7,235, with 814 Wasm and 830 native gaps. All prior implementation IDs remain, with no new implementation claims. Typecheck, 142 related tests, scene and geometry_shapes, registry and inventory checks passed. Native fixtures stayed at 96 passes and 111 blocked.
 
+### Buffer component reads and writes
+
+The sweep checks the returned receiver, retained array before any reread, storage type, version and component values. Review caught false passes for an array that refreshed on read and an incorrect storage type. A Float16 midpoint rounded twice before the fix. Unit and Wasm checks reproduced the error and passed after conversion at the public precision. Twelve normalized and plain read comparisons matched on both targets.
+
+With the strengthened observer held fixed, Wasm gaps fell from 872 to 793 and native stayed at 889. The native count includes 59 newly exposed Uint8Clamped failures, four previously credited on scalar reads and 55 formerly opaque. The V8 adapter omits the type tag and remains reserved by #1032. The 7,781 paired passes out of 18,702 include 948 of the original 1,728 Wasm gaps. Of 4,003 ordered signature matches, 3,285 matched the single-binding rule. JS shadow reads remain open for execution ownership.
+
+Typecheck and 191 related tests passed. Fresh registry, inventory, scene and geometry_shapes passed. Native fixtures stayed at 96 passes and 111 blocked. Both full sweeps remain red.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

@@ -14,6 +14,7 @@ import { AnimationUtils, defineCreateInterpolant } from "./animation-utils.js";
 import { type IAudioEngine, defineAudioClasses } from "./audio.js";
 import { BlendMode } from "./blend-mode.js";
 import { defineBox2 } from "./box2.js";
+import { HalfArray } from "./browser-attribute-sync.js";
 import {
   type IBrowserRuntime,
   type IRegistryDump,
@@ -269,7 +270,8 @@ export async function bindWebEngine(
   bound.Uint16BufferAttribute = defineTypedBufferAttribute(attribute, Uint16Array);
   bound.Int32BufferAttribute = defineTypedBufferAttribute(attribute, Int32Array);
   bound.Uint32BufferAttribute = defineTypedBufferAttribute(attribute, Uint32Array);
-  bound.Float16BufferAttribute = defineFloat16BufferAttribute(attribute);
+  // Keep the public half-precision view where available. The ABI receives its numeric values.
+  bound.Float16BufferAttribute = defineFloat16BufferAttribute(attribute, HalfArray);
   bound.AnimationUtils = AnimationUtils;
   // three's track.createInterpolant over the engine tracks, shared with V8 (PRD-854).
   defineCreateInterpolant(classes);

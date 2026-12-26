@@ -313,6 +313,7 @@ double BufferAttribute::getComponent(uint64_t index, int component) const {
 }
 
 BufferAttribute& BufferAttribute::setComponent(uint64_t index, int component, double value) {
+    TN_TRACE_OPERATION();
     uint64_t at = 0;
     if (element(index, component, at)) setRaw(at, normalize(value));
     return *this;
@@ -323,12 +324,25 @@ double BufferAttribute::getY(uint64_t index) const { return getComponent(index, 
 double BufferAttribute::getZ(uint64_t index) const { return getComponent(index, 2); }
 double BufferAttribute::getW(uint64_t index) const { return getComponent(index, 3); }
 
-BufferAttribute& BufferAttribute::setX(uint64_t index, double x) { return setComponent(index, 0, x); }
-BufferAttribute& BufferAttribute::setY(uint64_t index, double y) { return setComponent(index, 1, y); }
-BufferAttribute& BufferAttribute::setZ(uint64_t index, double z) { return setComponent(index, 2, z); }
-BufferAttribute& BufferAttribute::setW(uint64_t index, double w) { return setComponent(index, 3, w); }
+BufferAttribute& BufferAttribute::setX(uint64_t index, double x) {
+    TN_TRACE_OPERATION();
+    return setComponent(index, 0, x);
+}
+BufferAttribute& BufferAttribute::setY(uint64_t index, double y) {
+    TN_TRACE_OPERATION();
+    return setComponent(index, 1, y);
+}
+BufferAttribute& BufferAttribute::setZ(uint64_t index, double z) {
+    TN_TRACE_OPERATION();
+    return setComponent(index, 2, z);
+}
+BufferAttribute& BufferAttribute::setW(uint64_t index, double w) {
+    TN_TRACE_OPERATION();
+    return setComponent(index, 3, w);
+}
 
 BufferAttribute& BufferAttribute::setXY(uint64_t index, double x, double y) {
+    TN_TRACE_OPERATION();
     index *= static_cast<uint64_t>(itemSize);
     setRaw(index + 0, normalize(x));
     setRaw(index + 1, normalize(y));
@@ -336,6 +350,7 @@ BufferAttribute& BufferAttribute::setXY(uint64_t index, double x, double y) {
 }
 
 BufferAttribute& BufferAttribute::setXYZ(uint64_t index, double x, double y, double z) {
+    TN_TRACE_OPERATION();
     if (float* at = floatXYZ(index)) {
         const float xyz[3] = {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)};
         std::memcpy(at, xyz, sizeof(xyz));
@@ -354,6 +369,7 @@ BufferAttribute& BufferAttribute::setXYZ(uint64_t index, double x, double y, dou
 }
 
 BufferAttribute& BufferAttribute::setXYZW(uint64_t index, double x, double y, double z, double w) {
+    TN_TRACE_OPERATION();
     index *= static_cast<uint64_t>(itemSize);
     setRaw(index + 0, normalize(x));
     setRaw(index + 1, normalize(y));

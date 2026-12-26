@@ -404,6 +404,7 @@ interface IAttribute {
   getY(index: number): number;
   getZ(index: number): number;
   getComponent(index: number, component: number): number;
+  setComponent(index: number, component: number, value: number): unknown;
   setX(index: number, value: number): unknown;
   setY(index: number, value: number): unknown;
   setXYZ(index: number, x: number, y: number, z: number): unknown;
@@ -1064,6 +1065,31 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
   // index is an error (not a silent read of element 0), and a provider that answers a required range
   // read short or not at all is a fault, never a silently stale shadow. A merely out-of-range index
   // is the engine's bounds no-op, so it syncs nothing.
+  it("converts a half input before the float32 ABI can round it to a midpoint", () => {
+    const { classes } = facade();
+    const Half = (Reflect.get(globalThis, "Float16Array") ?? Float32Array) as typeof Float32Array;
+    const p = new (attributeClass(classes))(new Half([0, 0, 0]), 3);
+    const value = 1 + 2 ** -11 + 2 ** -25;
+    p.setX(0, value);
+    expect(p.getX(0)).toBe(new Half([value])[0]);
+    p.setComponent(0, 1, -value);
+    expect(p.getY(0)).toBe(new Half([-value])[0]);
+  });
+
+  it("leaves a fractional component absent without refreshing a nonexistent lane", () => {
+    const { classes } = facade();
+    const p = new (attributeClass(classes))(new Float32Array([1, 2, 3, 4, 5, 6]), 3);
+    expect(p.getComponent(1, 2.5)).toBeUndefined();
+    p.setComponent(1, 2.5, 8);
+    expect(Array.from(p.array)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(p.getX(2)).toBeUndefined();
+    const integer = new (attributeClass(classes))(new Uint16Array([1, 2, 3]), 3);
+    Object.defineProperty(integer, "normalized", { value: true });
+    expect(integer.getX(1)).toBeNaN();
+    Object.defineProperty(p, "normalized", { value: true });
+    expect(p.getX(2)).toBeUndefined();
+  });
+
   it("throws when a setter's index is malformed", () => {
     const { classes } = facade();
     const p = new (attributeClass(classes))(new Float32Array(6), 3);
