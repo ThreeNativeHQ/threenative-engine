@@ -719,9 +719,8 @@ export function defineBrowserClasses(
         const memberRef = (member as Partial<IWrapped> | null)?.[REF];
         if (memberRef !== undefined) {
           part ??= !!runtime.soleHolders?.([memberRef], [refOf(this)])[0];
-          if (part) {
-            // Each keeps the other, so a root here would keep any ring the owner is in.
-            (member as IWrapped)[OWNER] = this;
+          // Each keeps the other, so a root here would keep any ring the owner is in. A frozen member stays a root.
+          if (part && Reflect.set(member as object, OWNER, this)) {
             memberRef.holder = null;
             held.delete(member as object);
             settled.delete(member as object);
@@ -1408,7 +1407,7 @@ export function defineBrowserClasses(
           }
           // An action reaches the root through its mixer.
           if (name === "AnimationMixer" && (method === "clipAction" || method === "existingAction"))
-            if (typeof result === "object" && result !== null) (result as IWrapped)[OWNER] = this;
+            if (typeof result === "object" && result !== null) Reflect.set(result, OWNER, this);
           if (method === "__tnInstancedLodAttach")
             for (const level of args[0] as object[]) engineCounted.add(level);
           if (method === "copy") {
@@ -2102,7 +2101,7 @@ export function defineBrowserClasses(
                   if (target === undefined) return;
                   const event = fromEngine(args[0] as EngineValue) as Record<string, unknown>;
                   if (name === "AnimationMixer" && typeof event.action === "object" && event.action)
-                    (event.action as IWrapped)[OWNER] = target;
+                    Reflect.set(event.action, OWNER, target);
                   dispatch(target, event);
                 });
                 callbackNames.set(
@@ -2606,6 +2605,8 @@ export function defineBrowserClasses(
           if (answer !== last) {
             last = answer;
             holder = answer === null ? undefined : wrappers.get(refId(answer))?.deref();
+            // A frozen holder takes no list of what it keeps: the object stays a root.
+            if (holder !== undefined && !Object.isExtensible(holder)) holder = undefined;
           }
           holders[alone[at] as number] = holder;
         }

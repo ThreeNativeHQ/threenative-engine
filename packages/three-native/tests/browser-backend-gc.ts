@@ -121,7 +121,8 @@ const safePoints = async () => {
 };
 const byRoot = new WeakMap<object, object>();
 const { AnimationClip, VectorKeyframeTrack } = classes as Record<string, Class>;
-const { SkeletonUtils, DirectionalLight, RenderTarget, Texture } = classes as unknown as {
+const { LOD, SkeletonUtils, DirectionalLight, RenderTarget, Texture } = classes as unknown as {
+  LOD: new () => Node3D & { addLevel(level: object, distance: number): void; clone(): Node3D };
   SkeletonUtils: new () => { clone(source: object): Node3D };
   DirectionalLight: new () => { shadow: { camera: Node3D } };
   RenderTarget: new (width: number, height: number) => { texture: Node3D };
@@ -134,10 +135,11 @@ const playing = (root: Node3D) => {
   };
   if (!AnimationClip || !VectorKeyframeTrack) throw new Error("TN_BROWSER_GC_CLASSES: clips");
   const track = new VectorKeyframeTrack(".position", [0, 1], [0, 0, 0, 1, 2, 3]);
-  const action = mixer.clipAction(new AnimationClip("move", 1, [track]));
+  const clip = new AnimationClip("move", 1, [track]);
+  const action = mixer.clipAction(clip);
   action.play();
   mixer.update(0.25);
-  return { mixer, action };
+  return { mixer, action, clip };
 };
 type IPart = { position: { x: number }; rotation: { y: number }; quaternion: object };
 const inScene = (...objects: Node3D[]) => {
@@ -364,6 +366,14 @@ const shares: Record<string, (source: IDrawn) => Promise<Node3D> | Node3D> = {
     second.add(source);
     return second.clone();
   },
+  // A clone of an LOD clones its levels, also one that another group took since.
+  "a clone of an LOD whose level has another parent": async (source) => {
+    const [lod, other] = [new LOD(), new Group()];
+    lod.addLevel(source, 0);
+    other.add(source);
+    await safePoints();
+    return lod.clone();
+  },
   "another mesh": (source) => new Mesh(source.geometry, source.material),
   "the material list of another mesh": (source) => {
     const mesh = new Mesh(source.geometry) as IDrawn;
@@ -442,6 +452,30 @@ for (const [name, make] of Object.entries(members)) {
   await safePoints();
   marked(read(), name);
 }
+// A frozen object takes no list of what it keeps: its parts stay roots, and the safe point goes on for the others.
+await (async () => {
+  const home = new Group();
+  scene.add(home);
+  const { mixer, clip } = (() => {
+    const names = ["part of a frozen mesh", "part of its neighbour"];
+    const [frozen, neighbour] = names.map((name) => {
+      const mesh = new Mesh(new BufferGeometry(), new MeshBasicMaterial()) as IDrawn;
+      mark(mesh.geometry, name);
+      home.add(mesh);
+      return mesh;
+    });
+    Object.freeze(frozen);
+    Object.seal(neighbour);
+    const played = playing(new Group());
+    Object.freeze(played.action);
+    return { mixer: played.mixer, clip: played.clip };
+  })();
+  await safePoints();
+  const [frozen, neighbour] = home.children as IDrawn[];
+  marked(frozen?.geometry, "part of a frozen mesh");
+  marked(neighbour?.geometry, "part of its neighbour");
+  mixer.clipAction(clip).play();
+})().catch((error) => failures.push(`a frozen object: ${error}`));
 // A parent and a child that swap places keep each other until a pass asks them.
 await (async () => {
   const [outer, inner] = [new Group() as IDrawn, new Group() as IDrawn];

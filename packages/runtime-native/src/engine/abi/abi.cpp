@@ -37,6 +37,7 @@
 #include "engine/scene/geometry.h"
 #include "engine/scene/object3d.h"
 #include "engine/scene/nodes.h"
+#include "engine/scene/raycaster.h"
 #include "engine/abi/tsl_call.h"
 #include "engine/scene/material.h"
 #include "engine/abi/bindings.h"
@@ -962,7 +963,17 @@ std::vector<tn_handle_t> drawnUnder(tn_handle_t root) {
     } walk{contextFor(root.context), {}};
     const tn::binding::Object* object = objectOf(root);
     if (!object || (holderKind(*object) != kNode && holderKind(*object) != kMesh)) return {};
-    static_cast<engine::Object3D*>(object->ptr.get())->traverse([](engine::Object3D& node, void* data) {
+    // A copy of an LOD clones its levels too, and one can have another parent by now.
+    std::vector<engine::Object3D*> roots{static_cast<engine::Object3D*>(object->ptr.get())};
+    for (size_t at = 0; at < roots.size(); ++at)
+        roots[at]->traverse([](engine::Object3D& node, void* data) {
+            auto& all = *static_cast<std::vector<engine::Object3D*>*>(data);
+            const auto* lod = dynamic_cast<const engine::LOD*>(&node);
+            if (!lod) return;
+            for (const auto& level : lod->levels)
+                if (level.object->parent != &node && std::find(all.begin(), all.end(), level.object) == all.end()) all.push_back(level.object);
+        }, &roots);
+    for (engine::Object3D* each : roots) each->traverse([](engine::Object3D& node, void* data) {
         auto& [context, found] = *static_cast<Walk*>(data);
         const auto* mesh = dynamic_cast<const engine::Mesh*>(&node);
         if (!mesh) return;

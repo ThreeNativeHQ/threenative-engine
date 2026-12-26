@@ -1437,6 +1437,29 @@ void objectRings(bool jsMath) {
         expect("lost(find('copy').geometry, 'shared') + lost(find('copy').material, 'shared')", "");
         expect("(() => { const copy = find('copy'); (copy.parent === scene ? copy : copy.parent).removeFromParent(); })(); 'ok'", "ok");
     }
+    // A clone of an LOD clones its levels, also one that another group took since. A pass over many other objects asks
+    // the level before its geometry or after it, and a collection comes between.
+    for (const char* order : {"level", "part"}) {
+        expect((std::string("(() => { const pad = () => { for (let i = 0; i < 16000; i++) pads.add(new Object3D()); };"
+                            "globalThis.pads = new Group(); globalThis.lod = new LOD(); globalThis.other = new Group();"
+                            "const part = mark(new BufferGeometry(), 'level'); if ('") + order + "' === 'part') pad();"
+                "const level = new Mesh(part, new MeshBasicMaterial()); level.name = 'copy';"
+                "lod.addLevel(level, 0); other.add(level); if ('" + order + "' === 'level') pad(); })(); 'ok'").c_str(), "ok");
+        safePoints();
+        expect("scene.add(lod.clone()); other.clear(); globalThis.lod = globalThis.other = null; 'ok'", "ok");
+        for (int i = 0; i < 40; ++i) {
+            gc();
+            ctx->Exit();
+            adapter.collect();
+            ctx->Enter();
+        }
+        expect("lost(find('copy').geometry, 'level')", "");
+        expect("find('copy').parent.removeFromParent(); globalThis.pads = null; 'ok'", "ok");
+    }
+    // A frozen object keeps its parts like any other.
+    expect("(() => { const mesh = shape('frozen'); mesh.name = 'ice'; scene.add(Object.freeze(mesh)); })(); 'ok'", "ok");
+    safePoints();
+    expect("lost(find('ice').geometry, 'frozen') + lost(find('ice').material, 'frozen')", "");
     // A material in the list of another mesh.
     expect("globalThis.source = shape('listed'); 'ok'", "ok");
     safePoints();
