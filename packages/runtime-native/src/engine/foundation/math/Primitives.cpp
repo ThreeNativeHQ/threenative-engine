@@ -7,6 +7,7 @@
 #include "engine/foundation/operation_trace.h"
 
 #include <cmath>
+#include <stdexcept>
 
 namespace tn::engine {
 
@@ -1092,10 +1093,22 @@ bool Triangle::equals(const Triangle& triangle) const {
     return triangle.a.equals(a) && triangle.b.equals(b) && triangle.c.equals(c);
 }
 
-SphericalHarmonics3& SphericalHarmonics3::set(const std::array<const Vector3*, 9>& vectors) {
+SphericalHarmonics3& SphericalHarmonics3::set(const std::array<const Vector3*, 9>& vectors, unsigned sourceMissing) {
     TN_TRACE_OPERATION();
-    missing = 0;
-    for (size_t i = 0; i < coefficients.size(); ++i) coefficients[i].copy(*vectors[i]);
+    for (size_t i = 0; i < coefficients.size(); ++i) {
+        if (!vectors[i]) throw std::invalid_argument("SphericalHarmonics3.set requires nine Vector3 coefficients");
+        const auto shift = 3 * i;
+        unsigned lanes = (sourceMissing >> shift) & 7u;
+        // A reordered list can read a coefficient that an earlier copy just changed.
+        for (size_t j = 0; j < coefficients.size(); ++j) {
+            if (vectors[i] == &coefficients[j]) {
+                lanes = (missing >> (3 * j)) & 7u;
+                break;
+            }
+        }
+        coefficients[i].copy(*vectors[i]);
+        missing = (missing & ~(7u << shift)) | (lanes << shift);
+    }
     return *this;
 }
 

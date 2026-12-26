@@ -700,6 +700,26 @@ it("checks projector identity, aspect resets, shadow disposal and inherited spot
   }
 });
 
+it("detects lost missing lanes and premature rejection of short harmonic coefficient lists", () => {
+  const upstream = { SphericalHarmonics3, Vector3 };
+  const cases = buildCases(upstream, new Map()).cases.filter(
+    ({ id }) => id.startsWith("SphericalHarmonics3.set(") && id.endsWith(" coefficients]"),
+  );
+  expect(cases).toHaveLength(6);
+  class Broken extends SphericalHarmonics3 {
+    override set(vectors: Vector3[]) {
+      if (vectors.length < 9) throw new TypeError("short list");
+      if (vectors[1]?.y !== undefined) return this;
+      super.set(vectors);
+      for (const v of this.coefficients) if (v.y === undefined) v.y = Number.NaN;
+      return this;
+    }
+  }
+  const wrong = runCases(cases, upstream, () => ({ ...upstream, SphericalHarmonics3: Broken }));
+  for (const { id } of cases)
+    expect(wrong.outcomes[id], id).toBe(id.includes("Vector3[0]") ? "pass" : "mismatch");
+});
+
 it("observes harmonic math, output identity and retained light-probe coefficients", () => {
   const upstream = { LightProbe, Object3D, SphericalHarmonics3, Vector3 };
   const { cases } = buildCases(upstream, new Map());
@@ -761,7 +781,17 @@ it("observes harmonic math, output identity and retained light-probe coefficient
 });
 
 it("checks IES and inherited spot-light defaults, maps, graph copies and shadow isolation", () => {
-  const upstream = { AnimationClip, Color, IESSpotLight, Object3D, SpotLight, Texture, Vector3 };
+  const upstream = {
+    AnimationClip,
+    Color,
+    IESSpotLight,
+    MeshBasicMaterial,
+    MeshStandardMaterial,
+    Object3D,
+    SpotLight,
+    Texture,
+    Vector3,
+  };
   const parameters = ["color", "intensity", "distance", "angle", "penumbra", "decay"].map(
     (name) => ({
       name,
@@ -917,7 +947,15 @@ it("detects lost spot-light self-copy data and wrongly ordered circular copy fai
 });
 
 it("observes RectAreaLight constructor, luminous power, graph and independent copies", () => {
-  const upstream = { AnimationClip, Color, Object3D, RectAreaLight, Vector3 };
+  const upstream = {
+    AnimationClip,
+    Color,
+    MeshBasicMaterial,
+    MeshStandardMaterial,
+    Object3D,
+    RectAreaLight,
+    Vector3,
+  };
   const ctor = ["color", "intensity", "width", "height"].map((name) => ({
     name,
     type: name === "color" ? "ColorRepresentation" : "number",
@@ -949,7 +987,7 @@ it("observes RectAreaLight constructor, luminous power, graph and independent co
   const selected = cases.filter(({ id }) =>
     /^(new RectAreaLight\(|RectAreaLight\.(power = |copy\(RectAreaLight|clone\())/u.test(id),
   );
-  expect(selected).toHaveLength(33 + 3 + 3 + 3 + 3);
+  expect(selected).toHaveLength(33 + 3 + 3 + 3 + 3 + 2);
   expect(Object.values(runCases(selected, upstream, () => upstream).outcomes)).toEqual(
     selected.map(() => "pass"),
   );
@@ -1465,6 +1503,68 @@ it("observes layered resize dimensions, attached images, rectangles and disposal
   ] as const) {
     const probe = selected.filter((c) => c.id === id);
     expect(runCases(probe, upstream, () => candidate).outcomes[id]).toBe("mismatch");
+  }
+});
+
+it("checks missing and assigned shadow materials, independent slots and preserved destination references", () => {
+  const upstream = { Object3D, Mesh, BoxGeometry, MeshBasicMaterial, MeshStandardMaterial };
+  const cases = buildCases(upstream, new Map()).cases.filter(({ id }) =>
+    /^(Object3D|Mesh)\.(custom(Depth|Distance)Material|.*\[custom shadow materials\]$)/u.test(id),
+  );
+  expect(cases).toHaveLength(24);
+  const { outcomes } = runCases(cases, upstream, () => upstream);
+  for (const { id } of cases) expect(outcomes[id], id).toBe("pass");
+  class Missing extends Object3D {
+    constructor() {
+      super();
+      Reflect.deleteProperty(this, "customDepthMaterial");
+    }
+  }
+  class Collapsed extends Object3D {
+    constructor() {
+      super();
+      let slot: unknown;
+      Object.defineProperty(this, "customDistanceMaterial", {
+        get: () => slot,
+        set: (v: unknown) => {
+          slot = v ?? null;
+        },
+      });
+    }
+  }
+  class Detached extends Object3D {
+    constructor() {
+      super();
+      let value: MeshBasicMaterial | undefined;
+      Object.defineProperty(this, "customDepthMaterial", {
+        get: () => value?.clone(),
+        set: (v: MeshBasicMaterial) => {
+          value = v;
+        },
+      });
+    }
+  }
+  class Propagated extends Object3D {
+    override copy(source: Object3D, recursive?: boolean) {
+      super.copy(source, recursive);
+      this.customDepthMaterial = source.customDepthMaterial;
+      this.customDistanceMaterial = source.customDistanceMaterial;
+      return this;
+    }
+  }
+  for (const [id, wrong] of [
+    ["Object3D.customDepthMaterial (read)", Missing],
+    ["Object3D.customDepthMaterial (read) [assigned]", Detached],
+    ["Object3D.customDepthMaterial = MeshBasicMaterial", Detached],
+    ["Object3D.customDistanceMaterial = undefined", Collapsed],
+    ["Object3D.copy(Object3D) [custom shadow materials]", Propagated],
+    ["Object3D.clone() [custom shadow materials]", Propagated],
+  ] as const) {
+    const probe = cases.filter((one) => one.id === id);
+    expect(
+      runCases(probe, upstream, () => ({ ...upstream, Object3D: wrong })).outcomes[id],
+      id,
+    ).toBe("mismatch");
   }
 });
 

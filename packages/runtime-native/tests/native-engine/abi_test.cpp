@@ -239,6 +239,56 @@ tn_value_t boolean(bool b) {
 std::string text(const tn_value_t& v) { return std::string(v.text, v.count); }
 bool same(tn_handle_t a, tn_handle_t b) { return a.type == b.type && a.index == b.index && a.generation == b.generation; }
 
+void custom_shadow_materials() {
+    const tn_version_info_t own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    tn_value_t out{}, missing{}, empty{};
+    missing.kind = TN_VALUE_UNDEFINED;
+    empty.kind = TN_VALUE_NULL;
+    const char* depth = "customDepthMaterial";
+    const char* distance = "customDistanceMaterial";
+    for (const char* cls : {"Object3D", "Mesh"}) {
+        tn_handle_t src{}, dst{}, standard{}, sprite{};
+        CHECK(tn_construct(ctx, cls, nullptr, 0, &src, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, cls, nullptr, 0, &dst, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "MeshStandardMaterial", nullptr, 0, &standard, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "SpriteNodeMaterial", nullptr, 0, &sprite, &d.value) == TN_OK);
+        const auto first = ref(standard), second = ref(sprite), source = ref(src);
+        for (const char* key : {depth, distance})
+            CHECK(tn_get(src, key, &out, &d.value) == TN_OK && out.kind == TN_VALUE_UNDEFINED);
+        CHECK(tn_set(src, depth, &first, &d.value) == TN_OK);
+        CHECK(tn_set(src, distance, &second, &d.value) == TN_OK);
+        CHECK(tn_set(src, depth, &source, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(tn_get(src, depth, &out, &d.value) == TN_OK && same(out.handle, standard));
+        CHECK(tn_get(src, distance, &out, &d.value) == TN_OK && same(out.handle, sprite));
+        CHECK(tn_set(dst, depth, &second, &d.value) == TN_OK);
+        CHECK(tn_set(dst, distance, &empty, &d.value) == TN_OK);
+        CHECK(tn_invoke(dst, "copy", &source, 1, &out, &d.value) == TN_OK && same(out.handle, dst));
+        CHECK(tn_get(dst, depth, &out, &d.value) == TN_OK && same(out.handle, sprite));
+        CHECK(tn_get(dst, distance, &out, &d.value) == TN_OK && out.kind == TN_VALUE_NULL);
+        CHECK(tn_invoke(src, "clone", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+        const auto clone = out.handle;
+        for (const char* key : {depth, distance})
+            CHECK(tn_get(clone, key, &out, &d.value) == TN_OK && out.kind == TN_VALUE_UNDEFINED);
+
+        // After the original handles go away each member must restore the concrete material class.
+        CHECK(tn_object_release(standard, &d.value) == TN_OK);
+        CHECK(tn_object_release(sprite, &d.value) == TN_OK);
+        for (const auto& [key, type] : {std::pair{depth, standard.type}, std::pair{distance, sprite.type}}) {
+            CHECK(tn_get(src, key, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE && out.handle.type == type);
+            const auto retained = out.handle;
+            CHECK(tn_set(src, key, &empty, &d.value) == TN_OK);
+            CHECK(tn_get(src, key, &out, &d.value) == TN_OK && out.kind == TN_VALUE_NULL);
+            CHECK(tn_set(src, key, &missing, &d.value) == TN_OK);
+            CHECK(tn_get(src, key, &out, &d.value) == TN_OK && out.kind == TN_VALUE_UNDEFINED);
+            CHECK(tn_get(retained, "opacity", &out, &d.value) == TN_OK && out.kind == TN_VALUE_NUMBER && out.number == 1);
+        }
+    }
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
 // The generic calls drive the same registry the differential fixtures prove.
 void generic() {
     const tn_version_info_t own = tn_engine_version();
@@ -3553,12 +3603,38 @@ void spherical_harmonics() {
     tn_value_t list{};
     list.kind = TN_VALUE_ARRAY;
     list.values = vectors;
+    // Empty arrays cross both adapters as numeric lists. A short set writes
+    // the available prefix before reporting a missing coefficient.
+    const auto empty = numberList(nullptr, 0);
+    CHECK(tn_invoke(clone, "set", &empty, 1, &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(d.message().find("TN_TYPE_ERROR:") != std::string::npos);
+    CHECK(tn_invoke(clone, "toArray", nullptr, 0, &out, &d.value) == TN_OK && out.count == 27 && out.numbers && out.numbers[0] == 1);
+    const auto shortInput = numberList(values, 4);
+    CHECK(tn_invoke(clone, "fromArray", &shortInput, 1, &out, &d.value) == TN_OK);
     list.count = 8;
     CHECK(tn_invoke(clone, "set", &list, 1, &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(d.message().find("TN_TYPE_ERROR:") != std::string::npos);
+    CHECK(tn_invoke(clone, "toArray", nullptr, 0, &out, &d.value) == TN_OK && out.count == 27 && out.numbers &&
+          out.numbers[0] == 7 && out.numbers[23] == 24 && std::isnan(out.numbers[24]));
+    CHECK(tn_get(clone, "__missingLanes", &out, &d.value) == TN_OK && out.number == (7u << 24));
     list.count = 9;
     CHECK(tn_invoke(clone, "set", &list, 1, &out, &d.value) == TN_OK && same(out.handle, clone));
     CHECK(tn_invoke(sh, "equals", other, 1, &out, &d.value) == TN_OK && out.boolean);
     CHECK(tn_get(sh, "coefficients", &out, &d.value) == TN_OK && out.count == 9 && out.values && same(first, out.values[0].handle));
+    CHECK(tn_get(clone, "__missingLanes", &out, &d.value) == TN_OK && out.number == 0);
+    CHECK(tn_invoke(sh, "fromArray", &shortInput, 1, &out, &d.value) == TN_OK);
+    const unsigned missing = (1u << 27) - 16;
+    const tn_value_t borrowed[]{list, num(missing)};
+    CHECK(tn_invoke(clone, "set", borrowed, 2, &out, &d.value) == TN_OK);
+    CHECK(tn_get(clone, "__missingLanes", &out, &d.value) == TN_OK && out.number == missing);
+    CHECK(tn_invoke(sh, "equals", other, 1, &out, &d.value) == TN_OK && out.boolean);
+    // Copy in order. The second source now names the updated first coefficient.
+    std::swap(vectors[0], vectors[1]);
+    CHECK(tn_invoke(sh, "set", &list, 1, &out, &d.value) == TN_OK);
+    CHECK(tn_get(sh, "__missingLanes", &out, &d.value) == TN_OK && out.number == (missing | 6u));
+    CHECK(tn_get(first, "x", &out, &d.value) == TN_OK && out.number == 3);
+    CHECK(tn_invoke(sh, "fromArray", input, 2, &out, &d.value) == TN_OK);
+    CHECK(tn_set(first, "x", &seven, &d.value) == TN_OK);
     CHECK(tn_object_release(sh, &d.value) == TN_OK);
     CHECK(tn_get(first, "x", &out, &d.value) == TN_OK && out.number == 7);
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
@@ -8297,6 +8373,7 @@ TN_TEST_MAIN({"handle_records", handleRecords}, {"named_read_allocates_nothing",
              {"projected_cull_band_animation", projected_cull_band_animation},
              {"projected_cull_multiple_views", projected_cull_multiple_views},
              {"bounds_in_view", bounds_in_view}, {"projected_cull_held_restore", projected_cull_held_restore},
+             {"custom_shadow_materials", custom_shadow_materials},
              {"object_dispose", object_dispose}, {"instanced_mesh_clone", instanced_mesh_clone}, {"object3d_clone_cameras_points_sprite_lod", object3d_clone_cameras_points_sprite_lod}, {"instanced_lod_partial_partition", instanced_lod_partial_partition},
              {"ground_snap_apply", ground_snap_apply}, {"ground_snap_apply_all", ground_snap_apply_all},
              {"billboard_face", billboard_face}, {"ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes", ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes}, {"ground_snap_animated_bones_single_pass", ground_snap_animated_bones_single_pass}, {"instanced_lod_store_version_and_lease", instanced_lod_store_version_and_lease}, {"raycaster_flat_intersections_match_standard_without_handles", raycaster_flat_intersections_match_standard_without_handles}, {"dotted_bindings_roundtrip", dotted_bindings_roundtrip})

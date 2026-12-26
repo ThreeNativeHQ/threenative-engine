@@ -223,7 +223,7 @@ public:
 class SphericalHarmonics3 {
 public:
     std::array<Vector3, 9> coefficients{};
-    SphericalHarmonics3& set(const std::array<const Vector3*, 9>& vectors);
+    SphericalHarmonics3& set(const std::array<const Vector3*, 9>& vectors, unsigned sourceMissing = 0);
     SphericalHarmonics3& zero();
     Vector3& getAt(const Vector3& normal, Vector3& target) const;
     Vector3& getIrradianceAt(const Vector3& normal, Vector3& target) const;

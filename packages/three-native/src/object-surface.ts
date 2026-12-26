@@ -1435,6 +1435,7 @@ export function defineClassStatics(classes: Readonly<Record<string, unknown>>): 
   if (typeof classes.SphericalHarmonics3 === "function") {
     const Harmonics = classes.SphericalHarmonics3 as new () => {
       readonly __missingLanes: number;
+      set(vectors: IVec3Like[], missing?: number): unknown;
       __getBasisAt(normal: unknown): number[];
       toArray(): number[];
     };
@@ -1471,6 +1472,19 @@ export function defineClassStatics(classes: Readonly<Record<string, unknown>>): 
         },
       });
     }
+    // Aliased vectors cross as numeric handles. Carry the undefined bits separately from NaN.
+    const set = prototype.set;
+    prototype.set = function (vectors: IVec3Like[]) {
+      let missing = 0;
+      for (let i = 0; i < Math.min(vectors.length, 9); i++) {
+        const v = vectors[i];
+        if (!v) break;
+        if (v.x === undefined) missing |= 1 << (3 * i);
+        if (v.y === undefined) missing |= 2 << (3 * i);
+        if (v.z === undefined) missing |= 4 << (3 * i);
+      }
+      return set.call(this, vectors, missing);
+    };
     // Arrays cross the ABI by value. Keep the caller's output and any untouched lanes.
     const pack = prototype.toArray;
     prototype.toArray = function (array: number[] = [], offset = 0) {

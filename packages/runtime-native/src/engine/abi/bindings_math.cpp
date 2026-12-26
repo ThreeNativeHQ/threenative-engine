@@ -1524,11 +1524,22 @@ void registerSphericalHarmonics3(ClassBinding& b) {
         std::vector<Value> refs;
         if (list.kind != Value::Kind::Array) refs = refsOf(list);
         const auto& items = list.kind == Value::Kind::Array ? list.items : refs;
-        if (items.size() < 9) throw Unsupported{"SphericalHarmonics3.set requires nine Vector3 coefficients"};
+        // The public wrapper passes undefined lane bits for borrowed coefficient
+        // vectors. Their numeric storage alone cannot distinguish undefined from NaN.
+        const double mask = optional(a, 1, 0);
+        if (!(mask >= 0 && mask < (1u << 27) && std::floor(mask) == mask))
+            throw Unsupported{"invalid SphericalHarmonics3 coefficient mask"};
         std::array<Vector3, 9> scratch{};
         std::array<const Vector3*, 9> vectors{};
-        for (size_t i = 0; i < vectors.size(); ++i) vectors[i] = &store.in<Vector3>(items[i], "Vector3", scratch[i]);
-        as<SH>(self)->set(vectors);
+        for (size_t i = 0; i < std::min(items.size(), vectors.size()); ++i) {
+            if (items[i].kind == Value::Kind::Undefined || items[i].kind == Value::Kind::Null) break;
+            vectors[i] = &store.in<Vector3>(items[i], "Vector3", scratch[i]);
+        }
+        try {
+            as<SH>(self)->set(vectors, static_cast<unsigned>(mask));
+        } catch (const std::invalid_argument& e) {
+            throw Unsupported{std::string("TN_TYPE_ERROR: ") + e.what()};
+        }
         return chain();
     };
     for (const bool irradiance : {false, true}) {

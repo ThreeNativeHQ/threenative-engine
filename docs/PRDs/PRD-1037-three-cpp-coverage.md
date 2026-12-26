@@ -459,6 +459,12 @@ Independent review found two earlier passes that omitted meshPerAttribute. The s
 
 Both runs went from 15,370 to 15,377 passes of 21,229 (72.43%), resolving all seven including the two earlier omissions. No prior pass, input ID or ordered trace was lost. There are 7,272 ordered matches and 156 sampled IDs. The ABI, V8, Wasm smoke, Debian typecheck and 889 package tests passed with three package skips. Four renderer checks unexpectedly opened the GPU without the capture lock and are excluded. The native fixtures still have 96 passes and 111 blocked. The unchanged strict gate remains red with 412 gaps including probes, 1,291 unsupported, 3,297 blocked and 911 refusals upstream. Review of harmonics found missing-lane copies and short coefficient lists still need work. Both acceptance conditions stay open.
 
+### Scene shadow-material references and coefficient lists
+
+The new inputs exposed 319 shadow-material mismatches per target. C++ now retains independent customDepthMaterial and customDistanceMaterial slots, distinguishes null from undefined, and leaves destination slots alone on copy. QuadMesh.clone returned a plain Mesh until its wrapper was restored around the C++ clone. The cases check the retained camera, geometry and material. These are state checks, with no new rendering claim. Harmonics set now copies the available prefix before TypeError, including aliased vectors. Borrowed vectors use an internal missing-lane mask to distinguish undefined from NaN.
+
+All 354 targeted cases passed on both engines. The pair reached 15,731 of 21,525 (73.08%), up 354 over the preceding checkpoint. All earlier IDs, passes and ordered traces remain. There are 7,277 ordered matches and 156 sampled IDs. The two new ABI regressions, V8 and browser smoke checks passed. Debian passed 891 tests with three skips before the final QuadMesh wrapper and observer. Native fixtures remain 96 passed and 111 blocked. The unchanged strict gate remains red with 412 gaps including probes, 1,233 unsupported, 3,297 blocked and 911 upstream refusals. Both acceptance conditions remain open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

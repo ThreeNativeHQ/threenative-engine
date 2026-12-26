@@ -1518,6 +1518,28 @@ void registerObject3D(ClassBinding& b) {
             rotation.notify();
         };
     }
+    using ShadowMaterials = Object3D::ShadowMaterials;
+    const auto bindShadowMaterial = [&](const char* name, ShadowMaterials::Slot ShadowMaterials::*slot) {
+        b.members[name] = [slot](void* self, const Args&, Store& store) {
+            const auto& materials = as<Object3D>(self)->shadowMaterials;
+            if (!materials) return Value::undefined();
+            const auto& field = materials.get()->*slot;
+            if (!field) return Value::undefined();
+            return *field ? store.share(std::string((*field)->typeName()), *field) : Value{};
+        };
+        b.setters[name] = [slot](void* self, const Value& value, Store& store) {
+            auto& materials = as<Object3D>(self)->shadowMaterials;
+            if (value.kind == Value::Kind::Undefined) {
+                if (materials) (materials.get()->*slot).reset();
+                return;
+            }
+            auto material = value.kind == Value::Kind::Null ? nullptr : materialArg(store, value);
+            if (!materials) materials = std::make_unique<ShadowMaterials>();
+            materials.get()->*slot = std::move(material);
+        };
+    };
+    bindShadowMaterial("customDepthMaterial", &ShadowMaterials::depth);
+    bindShadowMaterial("customDistanceMaterial", &ShadowMaterials::distance);
     // `pivot` is `null` in three until something sets it: the member answers null, or the pivot's own
     // Vector3, and the setter takes a Vector3 (copied in) or null. A read marks the transform dirty,
     // because a caller that holds the answer may write its lanes, which no setter sees. The dotted

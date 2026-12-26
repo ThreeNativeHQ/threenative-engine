@@ -16599,8 +16599,7 @@
           "lifetime": "reference",
           "default": "undefined",
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -16610,8 +16609,7 @@
           "lifetime": "reference",
           "default": "undefined",
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {

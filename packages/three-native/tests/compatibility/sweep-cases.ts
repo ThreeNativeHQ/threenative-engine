@@ -5490,6 +5490,109 @@ function objectOrientationEffect(
   ]);
 }
 
+function customMaterialCases(owner: string): ICase[] {
+  const cases: ICase[] = [];
+  for (const field of ["customDepthMaterial", "customDistanceMaterial"] as const) {
+    const sibling =
+      field === "customDepthMaterial" ? "customDistanceMaterial" : "customDepthMaterial";
+    for (const op of ["read", "MeshBasicMaterial", "null", "undefined"] as const) {
+      cases.push({
+        id: owner + "." + field + (op === "read" ? " (read) [assigned]" : " = " + op),
+        owner,
+        run(ns, measure) {
+          const target = receiver(ns, owner);
+          const peer = receiver(ns, owner);
+          const { MeshStandardMaterial, MeshBasicMaterial } = ns as typeof import("three");
+          const old = new MeshStandardMaterial();
+          const other = new MeshStandardMaterial();
+          const material = new MeshBasicMaterial();
+          old.opacity = 0.25;
+          other.opacity = 0.5;
+          const present = field in target;
+          target[sibling] = other;
+          target[field] = op === "read" ? material : old;
+          const held = target[field];
+          const next = op === "null" ? null : op === "undefined" ? undefined : material;
+          const answer =
+            op === "read"
+              ? measure(() => target[field], target)
+              : measure(() => Reflect.set(target, field, next), target);
+          material.opacity = 0.75;
+          const after = target[field];
+          return new ObservedEffect([
+            Number(present),
+            Number(held === (op === "read" ? material : old)),
+            Number(answer === (op === "read" ? material : true)),
+            Number(after === next),
+            Number(target[field] === after),
+            Number(after === undefined),
+            Number(after === null),
+            after === null || after === undefined ? -1 : (after as typeof material).opacity,
+            (held as typeof old).opacity,
+            Number(target[sibling] === other),
+            other.opacity,
+            Number(peer[field] === undefined),
+            Number(peer[sibling] === undefined),
+          ]);
+        },
+      });
+    }
+  }
+  // r188 copy leaves the destination's overrides in place. clone copies onto a fresh receiver.
+  for (const copy of [true, false])
+    cases.push({
+      id: owner + (copy ? ".copy(" + owner + ")" : ".clone()") + " [custom shadow materials]",
+      owner,
+      run(ns, measure) {
+        const { MeshStandardMaterial, MeshBasicMaterial } = ns as typeof import("three");
+        const raw = receiver(ns, owner);
+        const dst = receiver(ns, owner);
+        const source = raw as unknown as import("three").Object3D;
+        const target = dst as unknown as typeof source;
+        source.name = "shadow caster";
+        const depth = new MeshStandardMaterial();
+        const distance = new MeshBasicMaterial();
+        source.customDepthMaterial = depth;
+        source.customDistanceMaterial = distance;
+        const first = new MeshBasicMaterial();
+        const second = new MeshStandardMaterial();
+        target.customDepthMaterial = first;
+        target.customDistanceMaterial = second;
+        const result = measure(
+          () => (copy ? target.copy(source) : source.clone()),
+          copy ? dst : raw,
+        ) as typeof source;
+        const values = [
+          Number(result !== source),
+          Number(result === target),
+          Number(result.constructor === source.constructor),
+          Number(result.name === "shadow caster"),
+          Number("customDepthMaterial" in result),
+          Number("customDistanceMaterial" in result),
+          Number(result.customDepthMaterial === (copy ? first : undefined)),
+          Number(result.customDistanceMaterial === (copy ? second : undefined)),
+        ];
+        if (owner === "QuadMesh") {
+          const quad = result as unknown as Obj;
+          values.push(
+            Number(quad.isQuadMesh === true),
+            Number(quad.camera === raw.camera && !!raw.camera),
+            Number(quad.geometry === raw.geometry),
+            Number(quad.material === raw.material),
+          );
+        }
+        result.customDepthMaterial = second;
+        result.customDistanceMaterial = first;
+        return new ObservedEffect([
+          ...values,
+          Number(source.customDepthMaterial === depth),
+          Number(source.customDistanceMaterial === distance),
+        ]);
+      },
+    });
+  return cases;
+}
+
 /** Every own field upstream exposes must read back; one typed plain number or boolean must take a write. */
 function fieldCases(
   classes: Map<string, ICatalogClass>,
@@ -5498,6 +5601,7 @@ function fieldCases(
   sample: Obj,
 ): ICase[] {
   const cases: ICase[] = [];
+  if (sample.isObject3D) cases.push(...customMaterialCases(className));
   // Write-only prototype setters are absent from the enumerable field list.
   if (
     sample.isTexture ||
@@ -5580,6 +5684,18 @@ function fieldCases(
             Number(array === sh.coefficients),
             ...before,
             ...shValues(sh),
+          ]);
+        }
+        if (
+          sample.isObject3D &&
+          (field === "customDepthMaterial" || field === "customDistanceMaterial")
+        ) {
+          const present = field in target;
+          const initial = measure(() => target[field], target);
+          return new ObservedEffect([
+            Number(present),
+            Number(initial === undefined),
+            Number(initial === target[field]),
           ]);
         }
         if (className === "LightShadow" && /^(camera|matrix|mapSize)$/u.test(field)) {
@@ -6294,9 +6410,44 @@ function heldSH(sh: Harmonics) {
   ];
 }
 
+function harmonicSetCases(): ICase[] {
+  const owner = "SphericalHarmonics3";
+  return (["foreign", "self", "valid", 0, 2, 8] as const).map((kind) => ({
+    owner,
+    id: `${owner}.set(Vector3[${typeof kind === "number" ? kind : 9}]) [${kind} coefficients]`,
+    run(ns, measure) {
+      const dest = seededSH(ns, -3);
+      const source = kind === "self" ? dest : seededSH(ns, 7);
+      if (kind === "self" || kind === "foreign") source.fromArray([1, Number.NaN, 3, 4]);
+      if (kind === "valid" || kind === 2) dest.fromArray([11, 13, 17, 19]);
+      const input =
+        typeof kind === "number" ? source.coefficients.slice(0, kind) : source.coefficients;
+      const held = heldSH(dest);
+      const original = heldSH(source);
+      const snapshot = () =>
+        [...held(dest), ...dest.toArray(), ...original(source), ...source.toArray()].flatMap(
+          (n) => [Number(n === undefined), Number(Number.isNaN(n)), Number.isFinite(n) ? n : 0],
+        );
+      let result: unknown;
+      let failed = false;
+      try {
+        result = measure(() => dest.set(input), dest as unknown as Obj, "isSphericalHarmonics3");
+      } catch (error) {
+        // r188 copies the available prefix before it reads the first absent vector.
+        if (typeof kind !== "number" || !(error instanceof TypeError)) throw error;
+        failed = true;
+      }
+      const values = [Number(failed), Number(result === dest), ...snapshot()];
+      source.coefficients[0]?.set(41, 43, 47);
+      return new ObservedEffect([...values, ...snapshot()]);
+    },
+  }));
+}
+
 function harmonicCases(): ICase[] {
   const owner = "SphericalHarmonics3";
   const cases: ICase[] = [
+    ...harmonicSetCases(),
     {
       id: "new SphericalHarmonics3()",
       owner,

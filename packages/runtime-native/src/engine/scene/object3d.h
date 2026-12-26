@@ -9,8 +9,8 @@
 //
 // Not ported, and why:
 //   - `clone`, `toJSON`: out of scope for the object model (PRD-508 phases 1-2).
-//   - `userData`, `animations`, `customDepthMaterial`, `customDistanceMaterial`, `static`:
-//     a bag, an animation list, renderer-only materials and a renderer fast-path flag.
+//   - `userData`, `animations`, `static`:
+//     a bag, an animation list and a renderer fast-path flag.
 //   - `onBeforeShadow`/`onAfterShadow`/`onBeforeRender`/`onAfterRender`: renderer callbacks that
 //     only a renderer calls (PRD-514).
 //   - `modelViewMatrix`, `normalMatrix`: the renderer's per-frame matrices (PRD-514).
@@ -319,6 +319,13 @@ public:
     Object3D* parent = nullptr;
     /** three's onBeforeRender: run before this object is drawn (RenderDatabase::render). */
     RenderCallback onBeforeRender;
+    // r188 Object3D.copy leaves these references on the destination. Clones start with both
+    // undefined. Keep the two optional slots off the common path until the first assignment.
+    struct ShadowMaterials {
+        using Slot = std::optional<std::shared_ptr<Material>>;  // empty = undefined, engaged null = null
+        Slot depth, distance;
+    };
+    std::unique_ptr<ShadowMaterials> shadowMaterials;
     std::vector<Object3D*> children;
 
     /** `Object3D.DEFAULT_UP`, the up direction a new object copies. */
