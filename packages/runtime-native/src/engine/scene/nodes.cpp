@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -20,7 +21,10 @@ Box3& Box3::setFromObject(Object3D& object, bool precise) {
 
 Box3& Box3::expandByObject(Object3D& object, bool precise) {
     object.updateWorldMatrix(false, false);
-    if (auto* mesh = dynamic_cast<Mesh*>(&object); mesh && mesh->geometry) {
+    if (auto* batch = dynamic_cast<BatchedMesh*>(&object)) {
+        if (!batch->boundingBox) batch->computeBoundingBox();
+        unionWith(batch->boundingBox->clone().applyMatrix4(object.matrixWorld));
+    } else if (auto* mesh = dynamic_cast<Mesh*>(&object); mesh && mesh->geometry) {
         const auto position = mesh->geometry->getAttribute("position");
         if (precise && position && dynamic_cast<InstancedMesh*>(mesh) == nullptr) {
             Vector3 vertex;
@@ -243,7 +247,9 @@ void BatchedMesh::deleteInstance(uint32_t id) {
 }
 
 BatchedMesh& BatchedMesh::setMatrixAt(uint32_t id, const Matrix4& matrix) {
-    instance(id).matrix.copy(matrix);
+    // Three stores these values in a Float32Array before getMatrixAt or bounds queries.
+    auto& stored = instance(id).matrix;
+    for (int i = 0; i < 16; ++i) stored.elements[i] = static_cast<float>(matrix.elements[i]);
     dirty_ = true;
     return *this;
 }
@@ -271,12 +277,71 @@ uint32_t BatchedMesh::instanceCount() const {
     return uint32_t(instances_.size() - freeInstances_.size());
 }
 
+namespace {
+// BatchedMesh uses only vertices referenced by the batch index, unlike BufferGeometry.
+template <typename Visit>
+void visitBatchVertices(const BufferGeometry& geometry, Visit visit) {
+    const auto& positions = *geometry.attributes.at("position");
+    const auto& index = geometry.index;
+    const uint64_t count = index ? index->count() : positions.count();
+    Vector3 point;
+    for (uint64_t i = 0; i < count; ++i) {
+        const double vertex = index ? index->getX(i) : double(i);
+        if (!(vertex >= 0 && vertex < double(positions.count()) && vertex == std::floor(vertex)))
+            throw std::out_of_range("BatchedMesh: invalid vertex index");
+        visit(positions.getXYZ(static_cast<uint64_t>(vertex), point));
+    }
+}
+
+const Box3& batchBox(BufferGeometry& geometry) {
+    if (!geometry.boundingBox) {
+        auto box = std::make_shared<Box3>();
+        visitBatchVertices(geometry, [&](const Vector3& p) { box->expandByPoint(p); });
+        geometry.boundingBox = std::move(box);
+    }
+    return *geometry.boundingBox;
+}
+} // namespace
+
+void BatchedMesh::computeBoundingBox() {
+    if (!boundingBox) boundingBox = std::make_shared<Box3>();
+    boundingBox->makeEmpty();
+    Box3 box;
+    for (const auto& item : instances_) {
+        if (!item.active) continue;
+        boundingBox->unionWith(box.copy(batchBox(*geometries_[item.geometry])).applyMatrix4(item.matrix));
+    }
+}
+
+void BatchedMesh::computeBoundingSphere() {
+    if (!boundingSphere) boundingSphere = std::make_shared<Sphere>();
+    boundingSphere->makeEmpty();
+    Sphere sphere;
+    for (const auto& item : instances_) {
+        if (!item.active) continue;
+        auto& geom = *geometries_[item.geometry];
+        if (!geom.boundingSphere) {
+            auto local = std::make_shared<Sphere>();
+            batchBox(geom).getCenter(local->center);
+            double radiusSq = 0;
+            visitBatchVertices(geom, [&](const Vector3& p) {
+                radiusSq = std::max(radiusSq, local->center.distanceToSquared(p));
+            });
+            local->radius = std::sqrt(radiusSq);
+            geom.boundingSphere = std::move(local);
+        }
+        boundingSphere->unionWith(sphere.copy(*geom.boundingSphere).applyMatrix4(item.matrix));
+    }
+}
+
 void BatchedMesh::copyBatch(const BatchedMesh& source) {
     if (source.maxInstanceCount != maxInstanceCount || source.maxVertexCount != maxVertexCount ||
         source.maxIndexCount != maxIndexCount)
         throw std::runtime_error("THREE.BatchedMesh: copy needs the same maximum instance, vertex and index counts.");
     geometries_.clear();
     for (const auto& geometry : source.geometries_) geometries_.push_back(geometry->clone());
+    boundingBox = source.boundingBox ? std::make_shared<Box3>(*source.boundingBox) : nullptr;
+    boundingSphere = source.boundingSphere ? std::make_shared<Sphere>(*source.boundingSphere) : nullptr;
     instances_ = source.instances_;
     freeInstances_ = source.freeInstances_;
     nextVertex_ = source.nextVertex_;

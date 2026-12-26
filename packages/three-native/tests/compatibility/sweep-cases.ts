@@ -393,6 +393,95 @@ function observedEffect(
   return undefined;
 }
 
+function batchBounds(method: string, populated: boolean): ICase {
+  return {
+    id: `BatchedMesh.${method}()${populated ? " [transformed instances]" : ""}`,
+    owner: "BatchedMesh",
+    run: (ns, measure) => {
+      const { BoxGeometry, Matrix4 } = ns as typeof import("three");
+      const batch = populated
+        ? (neu(ns, "BatchedMesh", 3, 24, 36) as unknown as import("three").BatchedMesh)
+        : (receiver(ns, "BatchedMesh") as unknown as import("three").BatchedMesh);
+      if (populated) {
+        const box = batch.addGeometry(new BoxGeometry(2, 4, 6));
+        const hidden = batch.addInstance(box);
+        batch.setVisibleAt(hidden, false);
+        const moved = batch.addInstance(box);
+        batch.setMatrixAt(moved, new Matrix4().makeTranslation(6, 0, 0));
+        const removed = batch.addInstance(box);
+        batch.setMatrixAt(removed, new Matrix4().makeTranslation(99, 0, 0));
+        batch.deleteInstance(removed);
+      }
+      const answer = measure(() =>
+        batch[method as "computeBoundingBox" | "computeBoundingSphere"](),
+      );
+      if (answer !== undefined) return answer;
+      if (method === "computeBoundingBox") {
+        const box = batch.boundingBox;
+        if (!box) throw Error("missing boundingBox");
+        const { min, max } = box;
+        const values = [min.x, min.y, min.z, max.x, max.y, max.z];
+        return new ObservedEffect(
+          populated
+            ? values
+            : values.map((v, i) =>
+                Number(v === (i < 3 ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY)),
+              ),
+        );
+      }
+      const sphere = batch.boundingSphere;
+      if (!sphere) throw Error("missing boundingSphere");
+      const { center, radius } = sphere;
+      return new ObservedEffect([center.x, center.y, center.z, radius]);
+    },
+  };
+}
+
+function batchQueries(): ICase[] {
+  return ["world box", "frustum near", "frustum far", "matrix precision"].map((query) => ({
+    id:
+      query === "world box"
+        ? "Box3.setFromObject(BatchedMesh)"
+        : query === "matrix precision"
+          ? "BatchedMesh.computeBoundingBox() [matrix precision]"
+          : `BatchedMesh.intersectsFrustum(Frustum) [${query}]`,
+    owner: "BatchedMesh",
+    run: (ns, measure) => {
+      const { BoxGeometry, Box3, Matrix4, Frustum } = ns as typeof import("three");
+      const batch = neu(ns, "BatchedMesh", 1, 24, 36) as unknown as import("three").BatchedMesh;
+      const geometry = new BoxGeometry(4, 4, 4);
+      const precision = query === "matrix precision";
+      if (precision) geometry.translate(-16777216, 0, 0);
+      const id = batch.addInstance(batch.addGeometry(geometry));
+      batch.setMatrixAt(id, new Matrix4().makeTranslation(precision ? 16777217 : 6, 0, 0));
+      batch.position.x = query === "frustum near" ? -6 : 10;
+      batch.updateMatrixWorld();
+      if (precision) {
+        const answer = measure(() => batch.computeBoundingBox());
+        if (answer !== undefined) return answer;
+        const box = batch.boundingBox;
+        if (!box) throw Error("missing boundingBox");
+        return new ObservedEffect([box.min.x, box.max.x]);
+      }
+      if (query === "world box") {
+        const box = new Box3();
+        const answer = measure(() => box.setFromObject(batch));
+        return new ObservedEffect([
+          Number(answer === box),
+          box.min.x,
+          box.min.y,
+          box.min.z,
+          box.max.x,
+          box.max.y,
+          box.max.z,
+        ]);
+      }
+      const frustum = new Frustum().setFromProjectionMatrix(new Matrix4());
+      return measure(() => batch.intersectsFrustum(frustum));
+    },
+  }));
+}
+
 function methodCase(
   className: string,
   method: string,
@@ -473,6 +562,17 @@ function methodCases(
     }
     for (const parameters of overloads)
       for (const list of argumentLists(parameters) ?? []) {
+        if (
+          className === "BatchedMesh" &&
+          (method === "computeBoundingBox" || method === "computeBoundingSphere") &&
+          !list.label
+        ) {
+          for (const populated of [false, true]) {
+            const bounds = batchBounds(method, populated);
+            cases.set(bounds.id, bounds);
+          }
+          continue;
+        }
         const one = methodCase(className, method, list, sample.isObject3D === true);
         if (!cases.has(one.id)) cases.set(one.id, one);
         if (
@@ -548,6 +648,7 @@ export function buildCases(
   for (const className of Object.keys(upstream).sort()) {
     const sample = upstreamSample(upstream, className);
     if (sample === null) continue;
+    if (className === "BatchedMesh") cases.push(...batchQueries());
     const typedAs = catalogAncestors(classes, upstream[className] as Ctor);
     cases.push(
       ...constructorCases(className, classes.get(className)),

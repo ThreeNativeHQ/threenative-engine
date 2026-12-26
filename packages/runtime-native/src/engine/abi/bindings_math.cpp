@@ -1614,7 +1614,10 @@ void registerFrustum(ClassBinding& b) {
 
 bool frustumIntersectsObject(const Frustum& frustum, Object3D& object) {
     Sphere sphere;
-    if (auto* instanced = dynamic_cast<InstancedMesh*>(&object)) {
+    if (auto* batch = dynamic_cast<BatchedMesh*>(&object)) {
+        if (!batch->boundingSphere) batch->computeBoundingSphere();
+        sphere = *batch->boundingSphere;
+    } else if (auto* instanced = dynamic_cast<InstancedMesh*>(&object)) {
         if (instanced->boundingSphere == nullptr) instanced->computeBoundingSphere();
         sphere = *instanced->boundingSphere;
     } else if (auto* mesh = dynamic_cast<Mesh*>(&object); mesh != nullptr && mesh->geometry != nullptr) {

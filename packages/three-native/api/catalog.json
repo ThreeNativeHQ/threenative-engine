@@ -825,6 +825,24 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "boundingBox",
+          "type": "Box3 | null",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "boundingSphere",
+          "type": "Sphere | null",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -1028,6 +1046,32 @@
                 }
               ],
               "returns": "this"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "computeBoundingBox",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "computeBoundingSphere",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "void"
             }
           ],
           "status": {

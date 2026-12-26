@@ -33,6 +33,18 @@ test("coverage distinguishes native bindings from declarations and catches a rem
   assert.ok(report.rates["addon export paths"].total > 0);
   const clean = run("--check", baseline);
   assert.equal(clean.status, 0, clean.stderr);
+  // If a changed scanner drops a covered ID on both sides the ordinary diff sees no loss.
+  const truncated = join(dir, "truncated.json");
+  writeFileSync(
+    truncated,
+    JSON.stringify({
+      ...report,
+      covered: report.covered.filter((id) => id !== "three methods Vector3.add"),
+    }),
+  );
+  const lost = run("--check", truncated);
+  assert.equal(lost.status, 1);
+  assert.match(lost.stderr, /Pinned inventory differs/);
   const native = readJson(join(import.meta.dirname, "../api/native-registry.json"));
   native.classes.Vector3.methods = native.classes.Vector3.methods.filter((name) => name !== "add");
   writeFileSync(registry, JSON.stringify(native));

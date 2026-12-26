@@ -3532,15 +3532,26 @@ void registerAnimationClip(ClassBinding& b) {
     };
 }
 
+template <typename T>
+void registerInstanceSphere(ClassBinding& b) {
+    b.methods["computeBoundingSphere"] = [](void* self, const Args&, Store&) {
+        as<T>(self)->computeBoundingSphere();
+        return Value::undefined();
+    };
+    b.members["boundingSphere"] = [](void* self, const Args&, Store& store) {
+        return store.share("Sphere", as<T>(self)->boundingSphere);
+    };
+    b.setters["boundingSphere"] = [](void* self, const Value& value, Store& store) {
+        as<T>(self)->boundingSphere = value.kind == Value::Kind::Null ? nullptr : store.shared<Sphere>(value, "Sphere");
+    };
+}
+
 // three's InstancedMesh(geometry, material, count): every matrix the identity, no colour attribute
 // until setColorAt; the arrays are float32 and reach the GPU on `needsUpdate`.
 void registerInstancedMesh(ClassBinding& b) {
     registerMesh(b);
     registerObjectBounds<InstancedMesh>(b);
-    b.methods["computeBoundingSphere"] = [](void* self, const Args&, Store&) {
-        as<InstancedMesh>(self)->computeBoundingSphere();
-        return Value::undefined();
-    };
+    registerInstanceSphere<InstancedMesh>(b);
     // PRD-898 J3: core's attachInstancedLod in one call a frame. `__tnInstancedLodAttach(children,
     // partitionOf, distances, local, chainErrors, budget, hysteresis)` hands the engine the partitions core
     // minted (partition * levels + level), the authored switch distances (first 0) or, with `distances`
@@ -3605,12 +3616,6 @@ void registerInstancedMesh(ClassBinding& b) {
         if (!lod::selectInstancedLods(mesh, state, *camera, number(a.at(1)), number(a.at(2)), triangles))
             throw Unsupported{"TN_LOD selection refused for an instanced batch"};
         return Value::of(triangles);
-    };
-    b.members["boundingSphere"] = [](void* self, const Args&, Store& store) {
-        return store.share("Sphere", as<InstancedMesh>(self)->boundingSphere);
-    };
-    b.setters["boundingSphere"] = [](void* self, const Value& value, Store& store) {
-        as<InstancedMesh>(self)->boundingSphere = value.kind == Value::Kind::Null ? nullptr : store.shared<Sphere>(value, "Sphere");
     };
     b.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
         std::shared_ptr<BufferGeometry> geometry;
@@ -3688,6 +3693,8 @@ void registerInstancedMesh(ClassBinding& b) {
 // the members core's projection uses, with three's refusals by three's messages.
 void registerBatchedMesh(ClassBinding& b) {
     registerMesh(b);
+    registerObjectBounds<BatchedMesh>(b);
+    registerInstanceSphere<BatchedMesh>(b);
     b.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
         const auto count = [&](std::size_t i, double fallback) {
             const double value = i < a.size() && a.at(i).kind == Value::Kind::Number ? a.at(i).number : fallback;

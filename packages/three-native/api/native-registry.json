@@ -410,6 +410,8 @@
         "attach",
         "clear",
         "clone",
+        "computeBoundingBox",
+        "computeBoundingSphere",
         "copy",
         "deleteInstance",
         "dispatchEvent",
@@ -577,6 +579,8 @@
         "__alwaysRender",
         "__debugTelemetry",
         "__tnBatchHidden",
+        "boundingBox",
+        "boundingSphere",
         "castShadow",
         "count",
         "frustumCulled",
@@ -684,6 +688,8 @@
         "visible"
       ],
       "members": [
+        "boundingBox",
+        "boundingSphere",
         "children",
         "geometry",
         "layers",

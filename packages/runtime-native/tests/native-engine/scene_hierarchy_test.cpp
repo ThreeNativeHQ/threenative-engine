@@ -1282,6 +1282,32 @@ void batched_mesh() {
     CHECK(refused([&] { batch.getVisibleAt(a); },
                   "THREE.BatchedMesh: Invalid instanceId 0. Instance is either out of range or has been deleted."));
     CHECK(batch.addInstance(box) == a && batch.getVisibleAt(a) && batch.drawBatches()[0]->count == 2);
+
+    BufferGeometry indexed;
+    indexed.setAttribute("position", BufferAttribute::fromFloats({-1, 0, 0, 1, 0, 0, 99, 0, 0}, 3));
+    indexed.setIndex(BufferAttribute::fromIndices({0, 1, 0}));
+    BatchedMesh bounds(2, 3, 3, nullptr);
+    const auto shape = bounds.addGeometry(indexed);
+    const auto hidden = bounds.addInstance(shape);
+    bounds.setVisibleAt(hidden, false);
+    const auto translated = bounds.addInstance(shape);
+    bounds.setMatrixAt(translated, moved.makeTranslation(6, 0, 0));
+    bounds.computeBoundingBox();
+    bounds.computeBoundingSphere();
+    const auto before = bounds.boundingBox;
+    CHECK(before->min.x == -1 && before->max.x == 7);
+    CHECK(bounds.boundingSphere->center.x == 3 && bounds.boundingSphere->radius == 4);
+    BatchedMesh copy(2, 3, 3, nullptr);
+    copy.copyBatch(bounds);
+    bounds.deleteInstance(translated);
+    bounds.computeBoundingBox();
+    bounds.computeBoundingSphere();
+    CHECK(before == bounds.boundingBox && before->max.x == 1 && bounds.boundingSphere->radius == 1);
+    CHECK(copy.boundingBox->max.x == 7 && copy.boundingSphere->radius == 4);
+    bounds.deleteInstance(hidden);
+    bounds.computeBoundingBox();
+    bounds.computeBoundingSphere();
+    CHECK(bounds.boundingBox->isEmpty() && bounds.boundingSphere->isEmpty());
 }
 
 // PRD-573 v1.11 step 4b groundwork: a language that views the transform columns in place reads their

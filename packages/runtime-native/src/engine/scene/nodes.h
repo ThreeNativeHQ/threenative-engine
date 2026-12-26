@@ -240,6 +240,11 @@ class BatchedMesh : public Mesh {
 
     [[nodiscard]] std::string_view type() const override { return "BatchedMesh"; }
 
+    std::shared_ptr<Box3> boundingBox;
+    std::shared_ptr<Sphere> boundingSphere;
+    void computeBoundingBox();
+    void computeBoundingSphere();
+
     /** three's addGeometry: the geometry's id; refuses a geometry past the reserved buffer sizes. */
     uint32_t addGeometry(const BufferGeometry& geometry, int64_t reservedVertexCount = -1,
                          int64_t reservedIndexCount = -1);

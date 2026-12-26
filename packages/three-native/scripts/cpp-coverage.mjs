@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -433,6 +434,12 @@ if (flags.check) {
     !previous.covered?.length
   )
     throw Error("Invalid or different Three.js revision in baseline");
+  // CI runs the same scanner on both registries. Pin the independently recorded
+  // 7,084 r188 IDs so a scanner omission cannot erase a route from both reports.
+  const inventory = [...previous.covered, ...previous.missing].sort();
+  const fingerprint = createHash("sha256").update(JSON.stringify(inventory)).digest("hex");
+  if (fingerprint !== "438ef7d1e2cb41fc290ba81d7dd6ac35f73b0669dbb7540ca0e4a904279a2ce6")
+    throw Error("Pinned inventory differs from the base report. Review the upstream API delta.");
   const known = new Set(previous.missing);
   const now = new Set(covered);
   const currentMissing = new Set(missing);

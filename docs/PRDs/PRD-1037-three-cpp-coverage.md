@@ -61,6 +61,12 @@ Independent review exposed identity-only rotation probes and missing observer pr
 
 The native-engine job checks the fresh registry and compares it to the base registry using the same pinned scanner. The step passed locally against b994567a07 with the isolated build path. All 18 native-engine scope tests passed. Hosted CI remains unverified on the draft.
 
+### BatchedMesh bounds
+
+The same six empty and populated bounds comparisons failed before and passed after adding the C++ methods and fields. Independent review found the world box, frustum and matrix precision gaps. Their five cases passed on both targets after fixing object-level bounds and matching float32 instance storage. No other verdict changed. The 16,565 cases now give 3,870 paired passes, 996 native gaps and 1,033 Wasm gaps. The precise Box3 option remains unverified. The native batched_mesh, scene and geometry_shapes checks passed. The 207 fixture outcomes stayed unchanged and 75 related unit tests passed.
+
+The fresh registry now covers 1,283 of 2,727 core IDs (47.05%). All 7,084 inventory IDs remained present. A truncated base report previously passed. The r188 inventory fingerprint now rejects it, and the scanner regression and local CI base comparison passed. Independent review confirmed the recorded IDs and both five-case reductions.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

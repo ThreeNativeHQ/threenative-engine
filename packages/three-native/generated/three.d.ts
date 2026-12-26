@@ -148,6 +148,8 @@ readonly instanceCount: number;
 readonly maxInstanceCount: number;
 perObjectFrustumCulled: boolean;
 sortObjects: boolean;
+boundingBox: Box3 | null;
+boundingSphere: Sphere | null;
 
   addGeometry(geometry: BufferGeometry, reservedVertexRange?: number, reservedIndexRange?: number): number;
 
@@ -166,6 +168,10 @@ sortObjects: boolean;
   setMatrixAt(instanceId: number, matrix: Matrix4): this;
 
   setVisibleAt(instanceId: number, visible: boolean): this;
+
+  computeBoundingBox(): void;
+
+  computeBoundingSphere(): void;
 }
 
 /** Catalog partial (native-not-implemented): three/Blending. */
