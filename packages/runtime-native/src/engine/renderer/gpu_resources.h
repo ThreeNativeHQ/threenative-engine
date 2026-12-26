@@ -141,7 +141,8 @@ public:
     GpuStatus writeTextureParts(Handle texture, const uint8_t* pixels, uint32_t stride, std::vector<TextureRect> parts = {});
     /** A picture of another process on the same graphics card: a Linux DMA-BUF with one B,G,R,A plane. */
     struct SharedPicture {
-        uint64_t buffer = 0, modifier = 0;  // the memory's name, the same for each picture in it; its DRM layout
+        uint64_t buffer = 0;                // for `done`
+        uint64_t memory = 0, modifier = 0;  // the same number for each picture in the same memory; its DRM layout
         uint32_t width = 0, height = 0, stride = 0, offset = 0;
         int fd = -1, fence = -1;  // borrowed until `done`; a sync file that signals when it is drawn, taken over here
     };

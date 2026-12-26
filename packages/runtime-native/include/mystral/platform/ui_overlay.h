@@ -163,7 +163,8 @@ bool uiOverlayFrame(UiOverlayFrame& frame);
 
 /** A UI picture that stays on the graphics card (a Linux DMA-BUF of premultiplied `B,G,R,A`). */
 struct UiSharedFrame {
-    uint64_t buffer = 0;    // the same for each picture in the same memory
+    uint64_t buffer = 0;    // what uiOverlaySharedDone gives back
+    uint64_t memory = 0;    // the same for each picture in the same memory
     uint64_t modifier = 0;  // the DRM layout
     uint64_t counter = 0;
     uint32_t width = 0, height = 0, stride = 0, offset = 0;

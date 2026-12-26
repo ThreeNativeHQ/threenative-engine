@@ -2846,7 +2846,7 @@ int main(int argc, char** argv) {
         configured.uiFrame = [&game] { game.uiFrame(); };
         configured.uiDraw = [](Renderer& renderer) {
             if (mystral::platform::UiSharedFrame shared; mystral::platform::uiOverlaySharedFrame(shared)) {
-                renderer.setSharedOverlay({shared.buffer, shared.modifier, shared.width, shared.height, shared.stride,
+                renderer.setSharedOverlay({shared.buffer, shared.memory, shared.modifier, shared.width, shared.height, shared.stride,
                                            shared.offset, shared.fd, shared.fence}, mystral::platform::uiOverlaySharedDone);
                 return;
             }

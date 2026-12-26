@@ -20,7 +20,6 @@
 
 #if defined(MYSTRAL_WEBGPU_DAWN) && defined(__linux__) && !defined(__ANDROID__)
 #include <unistd.h>
-#include <unordered_map>
 #endif
 
 #if !WGPU_BUFFER_MAP_USES_CALLBACK_INFO
@@ -404,27 +403,36 @@ GpuStatus GpuResources::writeTextureParts(Handle texture, const uint8_t* pixels,
 #if defined(MYSTRAL_WEBGPU_DAWN) && defined(__linux__) && !defined(__ANDROID__)
 struct GpuResources::SharedImports {
     struct Import {
+        uint64_t name = 0;
         WGPUSharedTextureMemory memory = nullptr;
         WGPUTexture texture = nullptr;
     };
-    std::unordered_map<uint64_t, Import> imports;
+    static constexpr size_t kKept = 8;  // the writer goes round fewer, and an import holds its memory
+    std::vector<Import> imports;        // oldest first
     uint32_t width = 0, height = 0;
     ~SharedImports() { clear(); }
     void clear() {
-        for (auto& [buffer, import] : imports) {
-            if (import.texture) wgpuTextureRelease(import.texture);
-            if (import.memory) wgpuSharedTextureMemoryRelease(import.memory);
-        }
+        for (const Import& import : imports) release(import);
         imports.clear();
     }
+    static void release(const Import& import) {
+        if (import.texture) wgpuTextureRelease(import.texture);
+        if (import.memory) wgpuSharedTextureMemoryRelease(import.memory);
+    }
 
-    /** The buffer's texture, imported once. Another size means another set of buffers. */
+    /** The memory's texture, imported once. Another size means another set of buffers. */
     Import& find(WGPUDevice device, const SharedPicture& picture) {
         if (picture.width != width || picture.height != height) clear();
         width = picture.width;
         height = picture.height;
-        Import& import = imports[picture.buffer];
-        if (import.texture) return import;
+        for (Import& known : imports)
+            if (known.name == picture.memory) return known;
+        if (imports.size() == kKept) {
+            release(imports.front());
+            imports.erase(imports.begin());
+        }
+        Import& import = imports.emplace_back();
+        import.name = picture.memory;
         WGPUSharedTextureMemoryDmaBufPlane plane = {};
         plane.fd = picture.fd;
         plane.offset = picture.offset;

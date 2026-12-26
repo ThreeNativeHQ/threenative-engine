@@ -162,8 +162,11 @@ struct ViewClass {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SharedFrame {
-    /// The same for each picture in the same memory, so a reader imports that once.
+    /// What `done` gives back.
     pub buffer: u64,
+    /// The same for each picture in the same memory, so a reader imports that once. An address would not do:
+    /// WPE replaces its buffers, and a new one can get the address of an old one.
+    pub memory: u64,
     pub modifier: u64,
     pub counter: u64,
     pub width: u32,
@@ -246,8 +249,15 @@ impl Page {
             }
             gobject::g_object_ref(buffer.cast());
             self.counter += 1;
+            let mut memory =
+                gobject::g_object_get_data(buffer.cast(), c"tn-memory".as_ptr()) as u64;
+            if memory == 0 {
+                memory = self.counter;
+                gobject::g_object_set_data(buffer.cast(), c"tn-memory".as_ptr(), memory as Ptr);
+            }
             let frame = SharedFrame {
                 buffer: buffer as u64,
+                memory,
                 modifier: (api.wpe_buffer_dma_buf_get_modifier)(buffer),
                 counter: self.counter,
                 width: (api.wpe_buffer_get_width)(buffer) as u32,
