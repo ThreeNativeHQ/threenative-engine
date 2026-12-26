@@ -379,6 +379,28 @@ if(SDL3_SOURCE_DIRS)
             set_target_properties(SDL_uclibc PROPERTIES POSITION_INDEPENDENT_CODE ON)
         endif()
 
+        # SDL waits without end, with the lock of the device held, for a PipeWire output that never starts,
+        # such as a headset that dropped. Upstream bounds that wait since f1f4d0d229. The build compiles a
+        # patched copy: the downloaded source, which checkouts share, stays as it is.
+        if(TARGET SDL3-static)
+            set(SDL_PIPEWIRE_SOURCE "${SDL3_SOURCE_DIR}/src/audio/pipewire/SDL_pipewire.c")
+            get_target_property(SDL_SOURCES SDL3-static SOURCES)
+            if(SDL_PIPEWIRE_SOURCE IN_LIST SDL_SOURCES)
+                set(SDL_PIPEWIRE_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/patches/sdl3-pipewire-open.patch")
+                set(SDL_PIPEWIRE_PATCHED "${CMAKE_BINARY_DIR}/sdl3-build/patched/SDL_pipewire.c")
+                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SDL_PIPEWIRE_PATCH}")
+                file(COPY "${SDL_PIPEWIRE_SOURCE}" DESTINATION "${CMAKE_BINARY_DIR}/sdl3-build/patched")
+                execute_process(COMMAND patch --batch --forward "${SDL_PIPEWIRE_PATCHED}" "${SDL_PIPEWIRE_PATCH}"
+                    RESULT_VARIABLE SDL_PIPEWIRE_RESULT OUTPUT_VARIABLE SDL_PIPEWIRE_OUTPUT ERROR_VARIABLE SDL_PIPEWIRE_OUTPUT)
+                if(NOT SDL_PIPEWIRE_RESULT EQUAL 0)
+                    message(FATAL_ERROR "patches/sdl3-pipewire-open.patch does not apply to ${SDL_PIPEWIRE_SOURCE}: ${SDL_PIPEWIRE_OUTPUT}")
+                endif()
+                list(REMOVE_ITEM SDL_SOURCES "${SDL_PIPEWIRE_SOURCE}")
+                set_property(TARGET SDL3-static PROPERTY SOURCES ${SDL_SOURCES} "${SDL_PIPEWIRE_PATCHED}")
+                target_include_directories(SDL3-static PRIVATE "${SDL3_SOURCE_DIR}/src/audio/pipewire")
+            endif()
+        endif()
+
         # SDL3 creates SDL3::SDL3-static target
         if(TARGET SDL3::SDL3-static)
             set(SDL3_FOUND ON)

@@ -2,7 +2,10 @@
 #include "mystral/audio/audio_context.h"
 #include "mystral/js/engine.h"
 
+#include <SDL3/SDL.h>
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -64,6 +67,30 @@ int main() {
 #endif
 
     AudioContext context;
+
+    // The game thread never waits for a sound device. SDL holds the device's lock during a callback, as it
+    // does while it moves a stream to another output: a second stream on the same device keeps it for 2 s here.
+    {
+        for (int i = 0; i < 200 && !context.hasOutput(); i++) sleepMs(10);
+        static std::atomic<bool> held{false};
+        const SDL_AudioSpec spec{SDL_AUDIO_F32, 2, 44100};
+        SDL_AudioStream* slow = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec,
+            [](void*, SDL_AudioStream*, int, int) {
+                if (!held.exchange(true)) sleepMs(2000);
+            }, nullptr);
+        SDL_ResumeAudioStreamDevice(slow);
+        for (int i = 0; i < 200 && !held; i++) sleepMs(10);
+        const auto began = std::chrono::steady_clock::now();
+        context.resume();
+        context.suspend();
+        AudioContext second;
+        const auto waited = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+        if (!context.hasOutput() || !held || waited > 500) {
+            std::cerr << "a held sound device stopped the caller for " << waited << " ms" << std::endl;
+            return 1;
+        }
+        SDL_DestroyAudioStream(slow);
+    }
 
     // A loop at fractional speed keeps both phase and interpolation through a live rate change.
     {
