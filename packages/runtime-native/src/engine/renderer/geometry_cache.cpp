@@ -8,6 +8,9 @@
 
 namespace tn::engine {
 
+// One write of `trickle`. A browser stages a larger one in memory of its own (gpu_resources.cpp, kInitialWriteBytes).
+constexpr uint64_t kPartBytes = 128u << 10;
+
 // GPU buffer writes are whole 4-byte words. A range is widened to words; a final partial word
 // (an odd-count uint16 index buffer) goes up through a zero-padded copy, never dropped.
 void GeometryCache::upload(Handle buffer, const BufferStore& store, uint64_t offset, uint64_t size) {
@@ -142,6 +145,64 @@ Handle GeometryCache::sync(BufferStore& store, uint32_t usage, bool compiling) {
     store.clearUpdateRanges();
     e.version = store.version();
     return e.buffer;
+}
+
+void GeometryCache::queue(BufferStore& store, uint32_t usage) {
+    auto shared = store.weak_from_this();
+    if (shared.expired() || entries_.contains(&store)) return static_cast<void>(sync(store, usage, true));
+    queue_.push_back({std::move(shared), usage, store.gpuReleases(), {}, 0});
+}
+
+void GeometryCache::trickle(uint64_t bytes) {
+    while (bytes >= 4 && !queue_.empty()) {
+        Queued& next = queue_.front();
+        Entry& copy = next.copy;
+        const auto store = next.store.lock();
+        const auto settle = [&] { queue_.pop_front(); ++settled_; };
+        // Nobody waits for a store that died, that the game disposed, or that a draw sent first.
+        const bool needless = !store || store->gpuReleases() != next.releases || entries_.contains(store.get());
+        const uint64_t byteLength = needless ? 0 : (store->byteLength() + 3) & ~uint64_t{3};
+        const bool changed = next.sent > 0 && !needless && (copy.version != store->version() ||
+                             copy.epoch != store->epoch() || copy.byteLength != byteLength);
+        if (next.sent > 0 && (needless || changed)) gpu_.destroy(copy.buffer);
+        if (needless) { settle(); continue; }
+        // One that changed on the way goes at once: a store that changes in each frame would start again for ever.
+        if (changed || (next.sent == 0 && byteLength <= bytes)) {
+            const uint32_t usage = next.usage;
+            settle();
+            try { sync(*store, usage, true); } catch (const std::runtime_error&) {}  // the draw asks again, and names the refusal
+            bytes -= std::min(bytes, std::max<uint64_t>(byteLength, 4));
+            continue;
+        }
+        if (next.sent == 0) {
+            copy.usage = next.usage | WGPUBufferUsage_CopyDst;
+            copy.buffer = gpu_.createBuffer(byteLength, copy.usage);
+            if (!gpu_.buffer(copy.buffer)) { settle(); continue; }  // as above
+            copy.byteLength = byteLength;
+            copy.version = store->version();
+            copy.epoch = store->epoch();
+            copy.releases = next.releases;
+            copy.storeId = store->id();
+            copy.owner = store;
+            copy.tracked = true;
+        }
+        const uint64_t part = std::min({kPartBytes, bytes & ~uint64_t{3}, store->byteLength() - next.sent});
+        upload(copy.buffer, *store, next.sent, part);
+        next.sent += part;
+        bytes -= std::min(bytes, part);
+        if (next.sent < store->byteLength()) continue;
+        copy.bytes = store->byteLength();
+        copy.scalar = store->scalar();
+        entries_.emplace(store.get(), std::move(copy));
+        store->clearUpdateRanges();
+        ++stats_.fullUploads;
+        if (waste::debugEnabled().load(std::memory_order_relaxed)) {
+            auto& w = waste::counters();
+            for (auto* copies : {&w.geometryNewCopies, &w.geometryCompileCopies}) copies->fetch_add(1, std::memory_order_relaxed);
+            for (auto* total : {&w.geometryNewBytes, &w.geometryCompileBytes}) total->fetch_add(store->byteLength(), std::memory_order_relaxed);
+        }
+        settle();
+    }
 }
 
 GeometryCache::Resolved GeometryCache::resolved(const BufferStore& store) const {

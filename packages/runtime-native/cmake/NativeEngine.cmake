@@ -367,6 +367,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
 
     tn_native_engine_test(tn-native-engine-render-database-test tests/native-engine/render_database_test.cpp
         native_engine_compile_sends_geometry=compile_sends_geometry
+        native_engine_compile_paces_geometry=compile_paces_geometry
         native_engine_rigid_and_skinned_uses_keep_their_shadow_lods=rigid_and_skinned_uses_keep_their_shadow_lods
         native_engine_deforming_caster_stops_rebuilding_its_shadow_lods=deforming_caster_stops_rebuilding_its_shadow_lods
         native_engine_still_transparent_run_uploads_once=still_transparent_run_uploads_once
@@ -569,6 +570,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     tn_native_engine_test(tn-native-engine-renderer-caches-test tests/native-engine/renderer_caches_test.cpp
         native_engine_renderer_geometry_cache=geometry
         native_engine_renderer_geometry_usage_union=geometry_usage_union
+        native_engine_renderer_geometry_trickle=geometry_trickle
+        native_engine_renderer_geometry_trickle_never_waits=geometry_trickle_never_waits
         native_engine_renderer_pipeline_cache=pipelines
         native_engine_renderer_sibling_pipelines=sibling_pipelines
         native_engine_renderer_sibling_texture_change=sibling_texture_change

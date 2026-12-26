@@ -256,6 +256,7 @@ void onDevice(WGPURequestDeviceStatus status, WGPUDevice result, WGPUStringView 
     });
     if (presentationHeld) renderer->deferUncompiledDraws(true);
     renderer->setPresentationRevealed(!presentationHeld);
+    renderer->paceGeometry(!presentationHeld);
     configureWebSurface();
     renderer->drawsCanvas();
     renderer->setOutput(output);
@@ -427,6 +428,7 @@ extern "C" void tnw_web_set_presentation_hold(int held) {
     if ((held || presentationHeld) && renderer) renderer->deferUncompiledDraws(true);
     if (presentationHeld != (held != 0)) firstPresentedSerial = 0;
     if (renderer) renderer->setPresentationRevealed(held == 0);
+    if (renderer) renderer->paceGeometry(held == 0);
     presentationHeld = held != 0;
 }
 
@@ -627,7 +629,11 @@ extern "C" int tnw_web_prepare_environment(const tn_handle_t* sceneHandle, const
 
 namespace {
 // three's compileAsync, by the id tnw_web_compile_async returned: the pipelines still compiling.
-std::map<uint32_t, std::vector<std::shared_ptr<PipelineCompilation>>> compilations;
+struct Compilation {
+    std::vector<std::shared_ptr<PipelineCompilation>> pipelines;
+    uint64_t geometry = 0;  // renderer->geometryQueued() at its end
+};
+std::map<uint32_t, Compilation> compilations;
 uint32_t nextCompilation = 1;
 } // namespace
 
@@ -660,7 +666,8 @@ extern "C" uint32_t tnw_web_compile_async(const tn_handle_t* rootHandle, const t
         RenderDatabase compiling;  // the frame's own database keeps its records for the draws
         compiling.shadowMapEnabled = shadowMap;
         compiling.shadowMapType = shadowMapType;
-        compilations[nextCompilation] = compiling.compileAsync(*renderer, *root, *camera, scene, surfaceFormat);
+        auto pipelines = compiling.compileAsync(*renderer, *root, *camera, scene, surfaceFormat);
+        compilations[nextCompilation] = {std::move(pipelines), renderer->geometryQueued()};
         for (const std::string& diagnostic : compiling.diagnostics()) refuse(diagnostic);
     } catch (const std::exception& error) {
         refuse(std::string("TN_WASM_COMPILE: ") + error.what());
@@ -669,7 +676,7 @@ extern "C" uint32_t tnw_web_compile_async(const tn_handle_t* rootHandle, const t
     return nextCompilation++;
 }
 
-/** 0 while a pipeline of compilation `id` still compiles, 1 once every one is built, -1 when one was refused (named by tnw_web_error). */
+/** 0 while a pipeline of compilation `id` still compiles or its geometry is on the way, 1 once all of it is ready to draw, -1 when one was refused (named by tnw_web_error). */
 extern "C" int tnw_web_compile_status(uint32_t id) {
     tnw_web_poll();
     const auto found = compilations.find(id);
@@ -681,10 +688,14 @@ extern "C" int tnw_web_compile_status(uint32_t id) {
         refuse("TN_WASM_COMPILE: no compilation " + std::to_string(id));
         return -1;
     }
-    for (const auto& pipeline : found->second)
+    if (renderer->geometrySettled() < found->second.geometry) {
+        renderer->sendQueuedGeometry(emscripten_get_now());
+        if (renderer->geometrySettled() < found->second.geometry) return 0;
+    }
+    for (const auto& pipeline : found->second.pipelines)
         if (!pipeline->ready()) return 0;
     std::string refused;
-    for (const auto& pipeline : found->second) {
+    for (const auto& pipeline : found->second.pipelines) {
         try { pipeline->get(); } catch (const std::exception& error) { refused = error.what(); break; }
     }
     compilations.erase(found);
