@@ -38,6 +38,14 @@ function globalName(key) {
   return found;
 }
 
+test('the Linux compositor settles pending GTK layout before sizing and drawing the frame', () => {
+  const read = desktop.split('fn read_view(')[1]?.split('\n    }')[0];
+  assert.ok(read);
+  const resize = read.indexOf('self.window.check_resize()');
+  const size = read.indexOf('self.view.allocated_width()');
+  assert.ok(resize >= 0 && resize < size && size < read.indexOf('self.view.draw('));
+});
+
 test('every host injects the page-facing object under the one declared name', () => {
   const host = globalName('uiHost');
   assert.equal(host, 'tnHost');

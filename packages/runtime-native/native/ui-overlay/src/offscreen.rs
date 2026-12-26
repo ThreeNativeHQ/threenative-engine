@@ -1713,6 +1713,9 @@ impl Driver {
     /// Draw the view into the kept surface and copy it out, or `None` when the frame is partial.
     fn read_view(&mut self) -> Option<Picture> {
         use gtk::cairo::{Context, Format, ImageSurface, Operator};
+        // A compositor commit can beat GTK's layout pass. Drawing the unallocated view
+        // raises a GTK critical, even if it still reports the previous frame's dimensions.
+        self.window.check_resize();
         let (width, height) = (self.view.allocated_width(), self.view.allocated_height());
         if width <= 0 || height <= 0 {
             return None;
