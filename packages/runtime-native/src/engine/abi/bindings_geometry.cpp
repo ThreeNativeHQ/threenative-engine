@@ -490,11 +490,11 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
         if (start == UINT64_MAX || count == UINT64_MAX)
             throw Unsupported{"addUpdateRange takes a non-negative integer start and count"};
         as<BufferAttribute>(self)->addUpdateRange(start, count);
-        return chain();
+        return Value::undefined();
     };
     b.methods["clearUpdateRanges"] = [](void* self, const Args&, Store&) {
         as<BufferAttribute>(self)->clearUpdateRanges();
-        return chain();
+        return Value::undefined();
     };
     b.methods["setComponent"] = [](void* self, const Args& a, Store&) {
         as<BufferAttribute>(self)->setComponent(jsIndex(a.at(0)),

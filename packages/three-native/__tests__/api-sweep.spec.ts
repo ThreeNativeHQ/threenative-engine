@@ -316,3 +316,23 @@ it("rejects a matching void return when normal values, identity or version diffe
     "Triangle.normalizeNormals()": "pass",
   });
 });
+
+it("distinguishes a cleared update range from a no-op or a replacement array", () => {
+  class NoOp extends Float32BufferAttribute {
+    override clearUpdateRanges() {}
+  }
+  class Replace extends Float32BufferAttribute {
+    override clearUpdateRanges() {
+      Object.defineProperty(this, "updateRanges", { value: [] });
+    }
+  }
+  const upstream = { Float32BufferAttribute };
+  const { cases } = buildCases(upstream, new Map());
+  const id = "Float32BufferAttribute.clearUpdateRanges()";
+  const clear = cases.filter((one) => one.id === id);
+  for (const candidate of [NoOp, Replace])
+    expect(
+      runCases(clear, upstream, () => ({ Float32BufferAttribute: candidate })).outcomes,
+    ).toEqual({ [id]: "mismatch" });
+  expect(runCases(clear, upstream, () => upstream).outcomes).toEqual({ [id]: "pass" });
+});

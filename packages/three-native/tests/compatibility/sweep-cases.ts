@@ -629,6 +629,24 @@ function methodCase(
             : Number(copy.wrapR === undefined),
         ]);
       }
+      if (
+        sample.isBufferAttribute &&
+        (method === "addUpdateRange" || method === "clearUpdateRanges")
+      ) {
+        const attribute = target as {
+          updateRanges: { start: number; count: number }[];
+          addUpdateRange(start: number, count: number): void;
+        };
+        const ranges = attribute.updateRanges;
+        attribute.addUpdateRange(5, 2);
+        const answer = measure(() => (fn as Fn).apply(target, args));
+        if (answer !== undefined) return answer;
+        return new ObservedEffect([
+          Number(ranges === attribute.updateRanges),
+          ranges.length,
+          ...ranges.flatMap(({ start, count }) => [start, count]),
+        ]);
+      }
       if (geometry) {
         const buffer = target as unknown as import("three").BufferGeometry;
         const normal = buffer.getAttribute("normal") as import("three").BufferAttribute | undefined;

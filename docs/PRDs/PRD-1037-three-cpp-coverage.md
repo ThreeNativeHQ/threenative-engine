@@ -81,6 +81,12 @@ Both targets failed 88 checks for geometry bounds and normals. The shared bindin
 
 A partial position update moved a relative morph endpoint to X = 15 outside a sphere ending at 10. The regression failed before the grow shortcut deferred to full recomputation. All 11 native geometry checks and 63 focused TypeScript tests passed. The package typecheck passed.
 
+### BufferAttribute update ranges
+
+The observer retains the live updateRanges array through a seeded mutation and checks identity, length, start and count. A no-op and a replacement array both fail. Native already returned undefined for addUpdateRange, so observing the effect established 55 native passes before the C++ change. With the same observer hash and all 18,361 IDs retained, returning undefined in the shared bindings fixed 66 Wasm and 11 native mismatches. No other outcome changed. The paired total reached 4,252. The sweep remains red with 894 Wasm and 910 native gaps.
+
+All 64 focused tests and the package typecheck passed. The fresh registry matched at 1,283 of 2,727 direct core IDs, and native fixtures retained 96 passes and 111 blocks.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.
