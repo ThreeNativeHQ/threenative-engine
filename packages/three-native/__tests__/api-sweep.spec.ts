@@ -8,6 +8,7 @@ import {
   compareBaseline,
   groupKey,
   runCases,
+  validateSweep,
 } from "../tests/compatibility/sweep.js";
 
 const labels = (parameters: Parameters<typeof argumentLists>[0]) =>
@@ -64,6 +65,7 @@ describe("compareBaseline", () => {
         { id: "D.new()", detail: "y" },
       ],
       { "A.ran()": "pass", "C.still()": "throws", "D.new()": "missing" },
+      { "A.ran()": "pass" },
     );
     expect(result.fixed).toEqual(["A.ran()"]);
     expect(result.unrun).toEqual(["B.vanished()"]);
@@ -96,7 +98,7 @@ it("keeps skipped, opaque and removed cases open even when a constructor probe p
     "A.opaque()": "unsupported",
   });
   const known = [...cases.map((c) => c.id), "A.removed()", "new B()"];
-  expect(compareBaseline(known, gaps, outcomes)).toEqual({
+  expect(compareBaseline(known, gaps, outcomes, outcomes)).toEqual({
     fixed: ["A.ok()"],
     fresh: [],
     unrun: ["B.blocked()", "A.refused()", "A.opaque()", "A.removed()"],
@@ -136,4 +138,47 @@ it("requires the same rotation after a void lookAt call", () => {
   const { cases } = buildCases({ A }, new Map());
   expect(runCases(cases, { A }, () => ({ A: NoOp })).outcomes["A.lookAt()"]).toBe("mismatch");
   expect(runCases(cases, { A }, () => ({ A })).outcomes["A.lookAt()"]).toBe("pass");
+});
+
+it("isolates method dispatch from receiver construction and JS-only fallbacks", () => {
+  let names: string[] = [];
+  class A {
+    constructor() {
+      names.push("A");
+    }
+    fallback() {
+      return 1;
+    }
+    invoke() {
+      names.push("invoke");
+      return 1;
+    }
+  }
+  const { cases } = buildCases({ A }, new Map());
+  const { crossings, outcomes } = runCases(
+    cases,
+    { A },
+    () => ({ A }),
+    (start) => {
+      if (start) names = [];
+      return names.join("\n");
+    },
+  );
+  expect(outcomes["A.fallback()"]).toBe("pass");
+  expect(crossings["A.fallback()"]).toEqual([]);
+  expect(crossings["A.invoke()"]).toEqual(["invoke"]);
+});
+
+it("requires matching passes on both targets before closing a gap", () => {
+  const wasm = { "A.x": "pass" } as const;
+  expect(compareBaseline(["A.x"], [], wasm).fixed).toEqual([]);
+  expect(compareBaseline(["A.x"], [], wasm, { "A.x": "mismatch" }).fixed).toEqual([]);
+  expect(compareBaseline(["A.x"], [], wasm, wasm).fixed).toEqual(["A.x"]);
+});
+
+it("rejects incomplete receipts and missing observations", () => {
+  const report = runCases([{ id: "A.x", run: () => 1 }], {}, () => ({}));
+  expect(() => validateSweep(report, report.outcomes)).toThrow(/Missing trace/);
+  expect(() => validateSweep(report, { "A.y": "pass" })).toThrow(/inventory/);
+  expect(() => validateSweep({ ...report, compared: 3 }, report.outcomes)).toThrow(/counts/);
 });
