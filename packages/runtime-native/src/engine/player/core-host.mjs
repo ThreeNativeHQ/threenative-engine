@@ -122,9 +122,13 @@ const openTurn = () => {
   turnBegan = undefined; // set by the turn's first load: the game's own work must not spend the budget of every turn
   turnWaiters.splice(0).forEach((go, index) => go(index === 0)); // the oldest load always gets its turn
 };
+const turnSpent = () => {
+  const now = globalThis.performance.now();
+  turnBegan ??= now;
+  return now - turnBegan > TURN_BUDGET_MS;
+};
 globalThis.__tnTurn = async () => {
-  while (globalThis.performance.now() - (turnBegan ??= globalThis.performance.now()) > TURN_BUDGET_MS)
-    if (await new Promise((go) => turnWaiters.push(go))) return;
+  while (turnSpent()) if (await new Promise((go) => turnWaiters.push(go))) return;
 };
 const fetchEmbedded = globalThis.__tnFetchEmbedded;
 delete globalThis.__tnFetchEmbedded;
