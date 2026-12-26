@@ -1018,10 +1018,13 @@ export function defineBrowserClasses(
       graphNode || binding.methods.includes("dispose") || name === "AnimationClip";
     const hierarchyClass = readWord !== undefined && binding.getters.includes("__hierarchy");
     const own: IOwnField[] = [];
-    // Keep omitted numeric slots and the public empty volume distinct from explicit null.
+    // Mesh and texture defaults distinguish omitted arguments from explicit null.
     const preserveUndefined = (value: unknown) =>
       value === undefined ? undefined : toEngine(value);
-    const constructorArgument = name === "Data3DTexture" ? preserveUndefined : toEngine;
+    const constructorArgument =
+      name === "Data3DTexture" || name === "Mesh" || name === "BatchedMesh"
+        ? preserveUndefined
+        : toEngine;
     const engineClass = class {
       constructor(...args: unknown[]) {
         if (!binding.constructor) throw new TypeError(`TN_BROWSER_NOT_CONSTRUCTIBLE: ${name}`);

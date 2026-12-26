@@ -2,6 +2,7 @@
 // `native_engine_wasm_api_sweep` ctest over the Wasm ABI module; this spec pins how it expands types.
 import {
   AnimationClip,
+  BatchedMesh,
   Box3,
   BoxGeometry,
   BufferAttribute,
@@ -10,6 +11,7 @@ import {
   DataArrayTexture,
   DepthTexture,
   Float32BufferAttribute,
+  InstancedMesh,
   LOD,
   Line,
   LineBasicMaterial,
@@ -29,6 +31,7 @@ import {
   Vector3,
 } from "three";
 import {
+  QuadMesh,
   Storage3DTexture,
   StorageTexture,
   Uint16BufferAttribute,
@@ -622,6 +625,49 @@ it("detects shared or transient scene metadata and animation lists", () => {
         runCases(selected, upstream, () => ({ ...upstream, Object3D: candidate })).outcomes[id],
       ).toBe("mismatch");
   }
+});
+
+it("checks mesh type lookup and stable, independent default geometry and materials", () => {
+  const upstream = { BatchedMesh, InstancedMesh, QuadMesh, BoxGeometry, MeshStandardMaterial };
+  const { cases } = buildCases(upstream, new Map());
+  const check = (id: string, replacement: Record<string, unknown>) => {
+    const group = cases.filter((one) => one.id === id);
+    expect(runCases(group, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(runCases(group, upstream, () => ({ ...upstream, ...replacement })).outcomes[id]).toBe(
+      "mismatch",
+    );
+  };
+  class WrongType extends InstancedMesh {
+    constructor() {
+      super();
+      Object.assign(this, { type: "InstancedMesh" });
+    }
+  }
+  class MissingLookup extends BatchedMesh {
+    override getObjectsByProperty() {
+      return [];
+    }
+  }
+  const geometry = new BufferGeometry();
+  const material = new MeshBasicMaterial();
+  class Shared extends BatchedMesh {
+    constructor() {
+      super();
+      this.material = material;
+      this.geometry = geometry;
+    }
+  }
+  class Unstable extends QuadMesh {
+    constructor(...args: ConstructorParameters<typeof QuadMesh>) {
+      super(...args);
+      Object.defineProperty(this, "material", { get: () => new MeshBasicMaterial() });
+    }
+  }
+  check("InstancedMesh.type (read)", { InstancedMesh: WrongType });
+  check("BatchedMesh.type (read)", { BatchedMesh: MissingLookup });
+  check("BatchedMesh.geometry (read)", { BatchedMesh: Shared });
+  check("BatchedMesh.material (read)", { BatchedMesh: Shared });
+  check("QuadMesh.material (read)", { QuadMesh: Unstable });
 });
 
 it("distinguishes shared render resources, copied morph state and Sprite geometry", () => {

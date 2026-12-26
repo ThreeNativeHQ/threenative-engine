@@ -279,6 +279,12 @@ Expanded checks failed on all 25 storage texture constructor shapes and all 12 r
 
 Paired passes reached 11,447/20,328, up 40 including three field reads. Each target retains 732 gaps, 2,512 unsupported and 4,992 class-blocked shapes. Of the initial 1,728 Wasm gaps, 1,007 pass on both. Raw core stays at 1,302/2,727 and ordered C++ matches at 5,786 across 89 sampled method IDs. Wasm smoke, six native ABI groups, eight V8 groups, 231 focused tests and type checking passed. Native fixtures passed 96 with 111 blocked. Both acceptance checks stay open.
 
+### Mesh resource defaults and public type
+
+Both targets failed five checks for default geometry, default material and type lookup. The engine now allocates fresh defaults, preserving explicit null material arguments, and uses the public Mesh type for instanced and batched queries while dispatch retains the internal subclass. The first browser run exposed a fourth cause, conversion of undefined material to null. The constructor bridge now preserves the argument.
+
+All five passed on both targets without losing prior passes. Paired passes reached 11,452/20,328. There are 727 gaps per backend. Ordered matches stayed at 5,786 across 89 method IDs. Raw core stayed at 1,302/2,727. Type checking, 232 focused tests, Wasm smoke, three ABI and eight V8 groups passed. Native fixtures retained 96 passes and 111 blocked. A separate Wasm check rejects null geometry while retaining null material. Batched material array drawing remains unverified. Both acceptance checks stay open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

@@ -251,7 +251,7 @@ void InstancedMesh::computeBoundingSphere() {
 
 // three's BatchedMesh (r185 objects/BatchedMesh.js): its refusals by its own messages.
 BatchedMesh::BatchedMesh(uint32_t instances, uint32_t vertices, uint32_t indices, std::shared_ptr<Material> m)
-    : Mesh(nullptr, std::move(m)), maxInstanceCount(instances), maxVertexCount(vertices), maxIndexCount(indices) {}
+    : Mesh(std::make_shared<BufferGeometry>(), std::move(m)), maxInstanceCount(instances), maxVertexCount(vertices), maxIndexCount(indices) {}
 
 uint32_t BatchedMesh::addGeometry(const BufferGeometry& geometry, int64_t reservedVertexCount, int64_t reservedIndexCount) {
     const auto position = geometry.attributes.find("position");

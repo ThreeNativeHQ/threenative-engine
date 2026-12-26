@@ -1102,6 +1102,12 @@ std::vector<double> staleEntries(const std::vector<double>& slab, const std::vec
 
 }  // namespace
 
+// The engine discriminator still selects the specialized wrapper. Three exposes Mesh on both.
+std::string_view publicObjectType(const Object3D& object) {
+    const auto type = object.type();
+    return type == "BatchedMesh" || type == "InstancedMesh" ? "Mesh" : type;
+}
+
 void registerObject3D(ClassBinding& b) {
     b.members["parent"] = [](void* self, const Args&, Store& store) {
         return foundObject(store, as<Object3D>(self)->parent);
@@ -1352,7 +1358,7 @@ void registerObject3D(ClassBinding& b) {
                 const Value& v = *c.target;
                 bool matched = false;
                 if (c.prop == "name" && v.kind == Value::Kind::String) matched = (obj.name == v.text);
-                else if (c.prop == "type" && v.kind == Value::Kind::String) matched = (obj.type() == v.text);
+                else if (c.prop == "type" && v.kind == Value::Kind::String) matched = (publicObjectType(obj) == v.text);
                 else if (c.prop == "visible" && v.kind == Value::Kind::Bool) matched = (obj.authoredVisible() == v.flag);
                 else if (c.prop == "castShadow" && v.kind == Value::Kind::Bool) matched = (obj.castShadow() == v.flag);
                 else if (c.prop == "receiveShadow" && v.kind == Value::Kind::Bool) matched = (obj.receiveShadow() == v.flag);
@@ -1488,7 +1494,7 @@ void registerObject3D(ClassBinding& b) {
         return Value{Value::Kind::String, 0, text};
     };
     b.getters["type"] = [](void* self) {
-        return Value{Value::Kind::String, 0, std::string(as<Object3D>(self)->type())};
+        return Value{Value::Kind::String, 0, std::string(publicObjectType(*as<Object3D>(self)))};
     };
     b.getters["name"] = [](void* self) { return Value{Value::Kind::String, 0, as<Object3D>(self)->name}; };
     b.setters["name"] = [](void* self, const Value& v) { as<Object3D>(self)->name = v.text; };
@@ -2764,13 +2770,15 @@ void registerLOD(ClassBinding& b) {
 
 void registerMesh(ClassBinding& b) {
     registerObject3D(b);
-    // three's Mesh builds a BufferGeometry and a MeshBasicMaterial by default; this port takes both
-    // from the caller, so a no-argument Mesh stays empty.
+    // Omitted and explicit undefined arguments get fresh resources. An explicit null material stays null.
     b.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
         std::shared_ptr<BufferGeometry> geometry;
         std::shared_ptr<Material> material;
         if (!a.empty() && a.at(0).kind == Value::Kind::Ref) geometry = geometryArg(store, a.at(0));
         if (a.size() >= 2 && a.at(1).kind == Value::Kind::Ref) material = materialArg(store, a.at(1));
+        if (a.empty() || a.at(0).kind == Value::Kind::Undefined) geometry = std::make_shared<BufferGeometry>();
+        else if (!geometry) throw Unsupported{"Mesh needs a geometry"};
+        if (a.size() < 2 || a.at(1).kind == Value::Kind::Undefined) material = std::make_shared<Material>(MaterialType::Basic);
         auto mesh = detail::makeShared<Mesh>(geometry, material);
         if (a.size() >= 2 && isMaterialArray(a.at(1))) {
             mesh->materials = materialsArg(store, a.at(1));
@@ -3803,6 +3811,7 @@ void registerBatchedMesh(ClassBinding& b) {
         const uint32_t instances = count(0, 0), vertices = count(1, 0), indices = count(2, double(vertices) * 2);
         std::shared_ptr<Material> material;
         if (a.size() >= 4 && a.at(3).kind == Value::Kind::Ref) material = materialArg(store, a.at(3));
+        if (a.size() < 4 || a.at(3).kind == Value::Kind::Undefined) material = std::make_shared<Material>(MaterialType::Basic);
         return std::static_pointer_cast<void>(detail::makeShared<BatchedMesh>(instances, vertices, indices, material));
     };
     const auto id = [](const Value& v) {

@@ -359,6 +359,18 @@ engine.collect();
   camera.add(listener as never);
   scene.add(camera);
   camera.position.set(0, 1, 5);
+  const emptyMesh = Reflect.construct(web.Mesh, [undefined, null]);
+  check(
+    emptyMesh.geometry?.isBufferGeometry && emptyMesh.material === null,
+    "only geometry defaults",
+  );
+  let rejectedNullGeometry = false;
+  try {
+    Reflect.construct(web.Mesh, [null]);
+  } catch (error) {
+    rejectedNullGeometry = String(error).includes("geometry");
+  }
+  check(rejectedNullGeometry, "explicit null does not construct a mesh with missing geometry");
   const boat = new web.Mesh();
   scene.add(boat);
   const voice = new sound.PositionalAudio(listener);

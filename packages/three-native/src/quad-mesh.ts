@@ -33,9 +33,8 @@ export function defineQuadMesh(classes: EngineClasses) {
     readonly isQuadMesh = true;
     readonly camera: object;
 
-    constructor(material: unknown = null) {
-      // three passes `null`; the engine Mesh takes its default material until one is assigned.
-      super(quad().geometry, material ?? undefined);
+    constructor(material?: unknown) {
+      super(quad().geometry, material);
       this.camera = quad().camera;
     }
 

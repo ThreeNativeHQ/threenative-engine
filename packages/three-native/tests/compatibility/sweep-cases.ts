@@ -3025,6 +3025,41 @@ function fieldCases(
       run: (ns, measure) => {
         const target = receiver(ns, className);
         const result = measure(() => target[field]);
+        if (field === "type" && (className === "BatchedMesh" || className === "InstancedMesh")) {
+          // Three exposes "Mesh" but lookup must still return the original specialized wrapper.
+          const matches = (target.getObjectsByProperty as Fn).call(target, "type", value) as Obj[];
+          return new ObservedEffect([
+            Number(result === value),
+            Number(target.isMesh === true),
+            Number(target[`is${className}`] === true),
+            matches.length,
+            Number(matches[0] === target),
+          ]);
+        }
+        if (
+          (className === "BatchedMesh" && field === "geometry") ||
+          (field === "material" && (className === "BatchedMesh" || className === "QuadMesh"))
+        ) {
+          if (!result || typeof result !== "object") return result;
+          const resource = result as Obj;
+          const other = receiver(ns, className);
+          const material = field === "material";
+          const expectedType = material ? "MeshBasicMaterial" : "BufferGeometry";
+          const values = [
+            Number(resource.type === expectedType),
+            Number(resource[`is${expectedType}`] === true),
+            Number(resource === target[field]),
+            Number(resource === other[field]),
+            Number(resource.name === ""),
+            material ? Number(resource.opacity === 1) : Number(resource.index === null),
+          ];
+          resource.name = "assigned";
+          values.push(
+            Number((target[field] as Obj).name === "assigned"),
+            Number((other[field] as Obj).name === ""),
+          );
+          return new ObservedEffect(values);
+        }
         if (field === "morphTargetInfluences" || field === "morphTargetDictionary") {
           const values = [Number(field in target), Number(result === undefined)];
           const entry = field === "morphTargetInfluences" ? "0" : "first";
