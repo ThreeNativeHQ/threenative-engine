@@ -8293,6 +8293,19 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "computeLineDistances",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "this"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
         }
       ]
     },

@@ -136,6 +136,7 @@ public:
     [[nodiscard]] virtual bool segments() const { return false; }
     /** three's LineLoop closes the last vertex back to the first in raycast. */
     [[nodiscard]] virtual bool loop() const { return false; }
+    virtual Line& computeLineDistances();
     /** three's Line.raycast: each segment within the raycaster's line threshold of the ray. */
     bool raycast(const Raycaster& caster, std::vector<Intersection>& hits) override;
 };
@@ -146,6 +147,7 @@ public:
     using Line::Line;
     [[nodiscard]] std::string_view type() const override { return "LineSegments"; }
     [[nodiscard]] bool segments() const override { return true; }
+    LineSegments& computeLineDistances() override;
 };
 
 /**

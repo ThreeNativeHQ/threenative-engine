@@ -1226,6 +1226,15 @@ export function defineBrowserClasses(
             if (entry !== undefined) attributeWrite?.call(runtime, refOf(this), entry.array);
           }
           if (geometryWrite) uploadGeometry(this);
+          if (method === "computeLineDistances") {
+            // The line reads its geometry's retained positions and replaces its distance attribute.
+            const geometry = (this as { geometry: { getAttribute(name: string): object | null } })
+              .geometry;
+            const position = geometry.getAttribute("position");
+            const held = position && arrays.get(position);
+            if (position && held) attributeWrite?.call(runtime, refOf(position), held.array);
+            labels.delete(geometry);
+          }
           // copyAt reads the source attribute's item: send that item first, then the engine copies it.
           if (
             rangeMethod &&

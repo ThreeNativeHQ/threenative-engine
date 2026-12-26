@@ -411,6 +411,69 @@ function observedEffect(
   return undefined;
 }
 
+function lineCase(owner: string, shape: "default" | "strip" | "empty" | "odd"): ICase {
+  return {
+    owner,
+    id: `${owner}.computeLineDistances()${shape === "default" ? "" : ` [${shape}]`}`,
+    run(ns, measure) {
+      const { BufferGeometry, Float32BufferAttribute } = ns as typeof import("three");
+      const geometry = new BufferGeometry();
+      if (shape !== "default") {
+        const points = new Float32Array([0, 0, 0, 3, 4, 0, 3, 4, 12, 3, 9, 12]);
+        geometry.setAttribute(
+          "position",
+          new Float32BufferAttribute(
+            points.slice(0, shape === "empty" ? 0 : shape === "odd" ? 9 : 12),
+            3,
+          ),
+        );
+      }
+      const line = (shape === "default"
+        ? receiver(ns, owner)
+        : neu(ns, owner, geometry)) as unknown as import("three").Line;
+      const buffer = line.geometry;
+      const prior = new Float32BufferAttribute(new Float32Array([23]), 1);
+      if (shape !== "empty") buffer.setAttribute("lineDistance", prior);
+      const existed = buffer.hasAttribute("lineDistance");
+      const held = shape === "strip" ? buffer.getAttribute("position")?.array : undefined;
+      if (shape === "strip" && !held) throw new Error("Missing line positions");
+      const before = buffer.getAttribute("lineDistance");
+      const result = measure(() => line.computeLineDistances(), line as unknown as Obj);
+      const distance = buffer.getAttribute("lineDistance");
+      if (!distance) throw new Error("Missing line distance attribute");
+      const state = [
+        Number(existed),
+        Number(buffer.hasAttribute("lineDistance")),
+        Number(result === line),
+        Number(line.geometry === buffer),
+        Number(before === prior),
+        Number(distance === prior),
+        prior.getX(0),
+        Number(distance.array instanceof Float32Array),
+        distance.itemSize,
+        distance.count,
+        ...Array.from(distance.array).flatMap((v) => [
+          Number(Number.isNaN(v)),
+          Number.isNaN(v) ? 0 : v,
+        ]),
+      ];
+      if (held) {
+        held[3] = 9;
+        const next = line.computeLineDistances();
+        const updated = buffer.getAttribute("lineDistance");
+        if (!updated) throw new Error("Missing updated line distances");
+        state.push(
+          Number(next === line),
+          Number(updated === distance),
+          ...updated.array,
+          ...distance.array,
+        );
+      }
+      return new ObservedEffect(state);
+    },
+  };
+}
+
 function skeletonCase(method: string, populated: boolean): ICase {
   return {
     id: `Skeleton.${method === "boneMatrices" ? "boneMatrices (read)" : `${method}()`}${populated ? " [two bones]" : ""}`,
@@ -1194,6 +1257,17 @@ function methodCases(
     }
     for (const parameters of overloads)
       for (const list of typedLists(`${className}.${method}`, parameters, ungenerated)) {
+        if (
+          method === "computeLineDistances" &&
+          !list.label &&
+          /^(Line|LineSegments|LineLoop)$/u.test(className)
+        ) {
+          for (const shape of ["default", "strip", "empty", "odd"] as const) {
+            const test = lineCase(className, shape);
+            cases.set(test.id, test);
+          }
+          continue;
+        }
         if (
           className === "BatchedMesh" &&
           (method === "computeBoundingBox" || method === "computeBoundingSphere") &&

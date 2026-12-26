@@ -3857,6 +3857,10 @@ void registerSceneBindings(Registry& classes) {
         auto& line = classes[name];
         registerMesh(line);
         line.methods.erase("getVertexPosition");  // three's Line is no Mesh: it has no vertex reader
+        line.methods["computeLineDistances"] = [](void* self, const Args&, Store&) {
+            as<Line>(self)->computeLineDistances();
+            return chain();
+        };
         line.getters.erase("count");
         line.setters.erase("count");
         const bool segments = std::string_view(name) == "LineSegments";

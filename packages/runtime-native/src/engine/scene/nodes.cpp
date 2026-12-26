@@ -44,6 +44,43 @@ Box3& Box3::expandByObject(Object3D& object, bool precise) {
     return *this;
 }
 
+namespace {
+// r188 Line and LineSegments accumulate in double before creating the float attribute.
+void lineDistances(BufferGeometry& geometry, bool pairs) {
+    if (geometry.index) return;
+    const auto positions = geometry.getAttribute("position");
+    if (!positions) throw std::runtime_error("computeLineDistances needs a position attribute");
+    std::vector<double> lengths;
+    const auto count = positions->count();
+    lengths.reserve(count + 1);
+    double total = 0;
+    if (!pairs) lengths.push_back(total);
+    Vector3 start, end;
+    for (uint64_t i = 0; pairs ? i < count : i + 1 < count; i += pairs ? 2 : 1) {
+        if (pairs) lengths.push_back(total);
+        positions->getXYZ(i, start);
+        positions->getXYZ(i + 1, end);
+        total += start.distanceTo(end);
+        lengths.push_back(total);
+    }
+    geometry.setAttribute("lineDistance", BufferAttribute::fromFloats(lengths, 1));
+}
+} // namespace
+
+Line& Line::computeLineDistances() {
+    TN_TRACE_OPERATION();
+    if (!geometry) throw std::runtime_error("computeLineDistances needs a geometry");
+    lineDistances(*geometry, false);
+    return *this;
+}
+
+LineSegments& LineSegments::computeLineDistances() {
+    TN_TRACE_OPERATION();
+    if (!geometry) throw std::runtime_error("computeLineDistances needs a geometry");
+    lineDistances(*geometry, true);
+    return *this;
+}
+
 const Box3& Mesh::cachedBounds() {
     if (!geometry->boundingBox) geometry->computeBoundingBox();
     return *geometry->boundingBox;

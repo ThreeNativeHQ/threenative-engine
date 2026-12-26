@@ -712,6 +712,23 @@ int raycaster() {
         check(layers.isEnabled(layer)==field(test,"enabled").boolean(),"layer enabled");
     }
     check(count>=30 && observations>0,"ray table not vacuous");
+    {
+        auto geometry = std::make_shared<BufferGeometry>();
+        geometry->setAttribute("position", BufferAttribute::fromFloats({0,0,0, 3,4,0, 3,4,12, 3,9,12}, 3));
+        auto material = std::make_shared<Material>(MaterialType::Basic);
+        LineLoop loop(geometry, material);
+        LineSegments pairs(geometry, material);
+        check(&loop.computeLineDistances() == &loop, "line distance chaining");
+        const auto strip = geometry->getAttribute("lineDistance");
+        check(strip && strip->toNumbers() == std::vector<double>{0,5,17,22}, "loop has no extra closing vertex");
+        pairs.computeLineDistances();
+        const auto segments = geometry->getAttribute("lineDistance");
+        check(segments && segments != strip && segments->toNumbers() == std::vector<double>{0,5,5,10},
+              "pair distances omit the gap and replace the attribute");
+        geometry->setIndex(BufferAttribute::fromIndices({0,1}));
+        loop.computeLineDistances();
+        check(geometry->getAttribute("lineDistance") == segments, "indexed line keeps its distance attribute");
+    }
     // PRD-961 Phase 3: Line.threshold, Points.threshold and LineLoop closing segment.
     {
         auto lineGeo = std::make_shared<BufferGeometry>();

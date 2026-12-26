@@ -149,6 +149,12 @@ With the strengthened observer held fixed, Wasm gaps fell from 872 to 793 and na
 
 Typecheck and 191 related tests passed. Fresh registry, inventory, scene and geometry_shapes passed. Native fixtures stayed at 96 passes and 111 blocked. Both full sweeps remain red.
 
+### Line distances
+
+Line, LineLoop and LineSegments compute line distances in shared C++. Both targets failed all 11 callable cases before the change. Review and the first implementation run exposed stale browser geometry queries. The revised adapter refreshes retained position data and invalidates the attribute cache. All 11 cases passed with matching ordered execution traces, including a second call after editing the retained array. The default LineLoop without positions remains refused upstream.
+
+Paired passes reached 7,792/18,711. Wasm has 791 gaps and native 887. Ordered C++ signature matches reached 4,014 without losing earlier matches. Direct bindings reached 1,288/2,727. Typecheck, 191 related tests, five raycaster checks, scene, geometry_shapes, scanner regression and fresh registry checks passed. The native fixture comparison retained 96 passes and 111 blocks. Neither acceptance condition is complete.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

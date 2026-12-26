@@ -1106,6 +1106,8 @@ geometry: BufferGeometry;
 material: Material;
 
   updateMorphTargets(): void;
+
+  computeLineDistances(): this;
 }
 
 /** Catalog supported: three/Line3. */
