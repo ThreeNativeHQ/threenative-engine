@@ -49,9 +49,8 @@ const built = spawnSync("cc", ["-shared", "-fPIC", "-x", "c", "-", "-o", resolve
   { encoding: "utf8", input: `#include <unistd.h>\n__attribute__((constructor)) static void slow(void) { sleep(${scan}); }\n` });
 assert.equal(built.status, 0, `no slow plugin: ${built.error ?? built.stderr}`);
 
-const env = { ...process.env, SDL_AUDIODRIVER: "dummy", TN_PLAYER_WIDTH: "640", TN_PLAYER_HEIGHT: "360", TN_XVFB_SCREEN: "640x360x24",
+const env = { ...process.env, DISPLAY: undefined, SDL_AUDIODRIVER: "dummy", TN_PLAYER_WIDTH: "640", TN_PLAYER_HEIGHT: "360", TN_XVFB_SCREEN: "640x360x24",
   GST_PLUGIN_PATH_1_0: resolve(work, "plugins"), GST_REGISTRY_1_0: resolve(work, "registry.bin") };
-delete env.DISPLAY;
 const started = Date.now();
 const child = spawn("sh", [resolve(native, "scripts/xvfb.sh"), "stdbuf", "-oL", "-eL", resolve(executable), outfile], { env, detached: true });
 const lines = [];
