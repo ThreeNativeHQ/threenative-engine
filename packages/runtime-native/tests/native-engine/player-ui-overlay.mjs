@@ -91,6 +91,7 @@ assert.doesNotMatch(logged, /TN_UI_LOAD_FAILED/u, `the overlay could not attach:
 assert.match(logged, /TN_UI_OVERLAY:\{"attached":true\}/u, `the overlay never reported attached: ${why}`);
 
 assert.equal([...logged.matchAll(/^TN_UI_PAGE:\{"engine":"(?:wpe|webkitgtk)"/gmu)].length, 1, `the player does not say which page it runs: ${why}`);
+if (process.env.TN_UI_PAGE_ENGINE) assert.ok(logged.includes(`TN_UI_PAGE:{"engine":"${process.env.TN_UI_PAGE_ENGINE}"`), `another page than ${process.env.TN_UI_PAGE_ENGINE} ran: ${why}`);
 if (process.env.TN_UI_PICTURES === "shared") {
   const pictures = [...logged.matchAll(/TN_UI_WPE:\{"pictures":"(\w+)"[^\n]*/gu)].map((line) => line[0]);
   assert(pictures.length === 1 && pictures[0].includes('"shared"'), `the page's pictures did not stay on the card: ${JSON.stringify(pictures)} ${why}`);

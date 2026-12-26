@@ -1351,6 +1351,15 @@ int Session::initialize() {
     startupStage("sdl-window-begin");
     const bool windowed = openWindow(window);
     startupStage(windowed ? "sdl-window-ready" : "sdl-window-failed");
+    // A game's UI over this window (PRD-554); one that asked for a UI and cannot show it stops by name
+    // rather than playing behind an empty rectangle. On Linux the page shares its pictures with the graphics
+    // device, so it starts after the device there, and before it everywhere else.
+    const auto attachUi = [&](const std::vector<uint64_t>& pictureLayouts) {
+        return !game.uiAttach || game.uiAttach(windowed ? window.handle : nullptr, pictureLayouts);
+    };
+#if !defined(__linux__) || defined(__ANDROID__)
+    if (!attachUi({})) return 1;
+#endif
     auto candidate = std::make_unique<mystral::webgpu::Context>();
     startupStage("webgpu-surface-begin");
     if (windowed && candidate->initialize() && surfaceForWindow(*candidate, window) &&
@@ -1370,10 +1379,9 @@ int Session::initialize() {
             return 2;
     }
     startupStage("webgpu-surface-ready");
-    // A game's UI over this window (PRD-554); one that asked for a UI and cannot show it stops by name
-    // rather than playing behind an empty rectangle.
-    if (game.uiAttach && !game.uiAttach(windowed ? window.handle : nullptr, context->sharedPictureLayouts()))
-        return 1;
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (!attachUi(context->sharedPictureLayouts())) return 1;
+#endif
 
 #if defined(__ANDROID__)
     mystral::webgpu::notePresentationFramesStopped();

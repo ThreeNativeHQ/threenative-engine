@@ -68,7 +68,7 @@ struct Game {
     /**
      * PRD-554: a UI the game runtime shows over the frame (the V8 player's overlay seam). Every hook is
      * optional; a game with no UI sets none, and this loop links no UI code.
-     * - uiAttach: once the window and the graphics device exist (window null when headless); false stops the player by name.
+     * - uiAttach: once the window exists (null when headless), on Linux also the graphics device; false stops the player by name.
      * - uiFrame: at the top of each loop pass, the page's queued frames to the game.
      * - uiDraw: before each present, the page's newest frame handed to the renderer (Renderer::setOverlay).
      * - uiAwait: before a uiDraw that comes right after the game's script, waits for the page's picture of a new state.

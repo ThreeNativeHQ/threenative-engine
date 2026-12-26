@@ -701,8 +701,11 @@ thread_local! {
     /// The page asked for beats: something on it changes or animates.
     static BEATING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static CLOCK: RefCell<Clock> = const { RefCell::new(Clock::new(60_000)) };
-    /// A picture was answered since the last beat.
-    static SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The pictures since the last beat, and how many beats in a row had two.
+    static SHOWN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static DOUBLE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// For how many beats the page counts as one with a CSS animation. Then second pictures must show it again.
+    static ANIMATES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// The view and the picture that WebKit waits to hear about, and the number of the timer that will answer.
     static WAITING: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
     static TIMER: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -802,8 +805,27 @@ fn answer_when_due() {
 /// One beat: the last picture is shown, and the page may draw the next one.
 fn beat() {
     CLOCK.with(|clock| clock.borrow_mut().answered(Instant::now()));
-    answer();
-    SHOWN.with(|shown| shown.set(false));
+    // WebKit draws a CSS animation again at once after the answer, without the page's news, and then a second time
+    // with it. So the page gets a head start, and one picture shows both. A page that is late shows its news one
+    // refresh later.
+    if ANIMATES.with(|beats| beats.replace(beats.get().saturating_sub(1))) > 0 {
+        glib::source::timeout_add_local_full(
+            Duration::from_millis(3),
+            glib::Priority::HIGH,
+            || {
+                answer();
+                glib::ControlFlow::Break
+            },
+        );
+    } else {
+        answer();
+    }
+    // Three in a row, because one late picture also makes two in a beat.
+    let double = SHOWN.with(|shown| shown.replace(0)) > 1;
+    let row = DOUBLE.with(|row| row.replace(if double { row.get() + 1 } else { 0 }));
+    if double && row == 2 {
+        ANIMATES.with(|beats| beats.set(60));
+    }
     BEAT_HAS.store(SERVED.load(Ordering::Relaxed), Ordering::Relaxed);
     if BEATING.with(|beating| beating.get()) {
         let sync = SYNC.with(|sync| sync.get());
@@ -850,13 +872,16 @@ unsafe extern "C" fn render_buffer(
         }
     });
     answer_when_due();
-    // The beat already sets the rate, so the picture it started does not wait for the next beat. Only one: a CSS
-    // animation draws again after each answer.
-    if BEATING.with(|beating| beating.get()) && !SHOWN.with(|shown| shown.replace(true)) {
-        glib::source::idle_add_local_full(glib::Priority::HIGH, || {
-            answer();
-            glib::ControlFlow::Break
-        });
+    // The beat already sets the rate, so the picture it started does not wait for the next beat. A second picture in
+    // one beat is a CSS animation, which draws again after each answer.
+    if BEATING.with(|beating| beating.get()) {
+        let first = SHOWN.with(|shown| shown.replace(shown.get() + 1)) == 0;
+        if first && ANIMATES.with(|beats| beats.get()) == 0 {
+            glib::source::idle_add_local_full(glib::Priority::HIGH, || {
+                answer();
+                glib::ControlFlow::Break
+            });
+        }
     }
     1
 }

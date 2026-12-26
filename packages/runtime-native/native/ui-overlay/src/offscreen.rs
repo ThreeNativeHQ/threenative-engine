@@ -2221,14 +2221,30 @@ requestAnimationFrame(next);
     #[test]
     #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]
     fn a_css_animation_draws_no_more_than_the_page_clock() {
+        a_moving_page_draws_once_a_refresh("");
+    }
+
+    /// The page's script and the animation each drew a picture, 85 to 108 a second, and a slow graphics card lost a
+    /// fifth of the game's frames.
+    #[test]
+    #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]
+    fn a_css_animation_and_a_moving_hud_share_one_picture() {
+        a_moving_page_draws_once_a_refresh(
+            r#"<div id="marker" style="width:32px;height:32px;position:fixed;background:#2a2"></div>
+<script>let frame = 0; const next = () => { marker.style.left = `${frame++ % 100}px`; requestAnimationFrame(next); }; next();</script>"#,
+        );
+    }
+
+    fn a_moving_page_draws_once_a_refresh(more: &str) {
         use std::time::Duration;
         std::env::set_var("TN_UI_WPE", "1");
         std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
         let directory = std::env::temp_dir().join(format!("tn-ui-pace-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(directory.join("index.html"), r#"<!doctype html>
+        let page = r#"<!doctype html>
 <style>@keyframes go { to { transform: translateX(200px) } }</style>
-<div style="width:64px;height:64px;background:red;animation:go 1s linear infinite alternate"></div>"#).unwrap();
+<div style="width:64px;height:64px;background:red;animation:go 1s linear infinite alternate"></div>"#;
+        std::fs::write(directory.join("index.html"), format!("{page}{more}")).unwrap();
         let mut overlay = super::spawn(directory.clone(), 320, 180).expect("WPE WebKit must start");
         std::thread::sleep(Duration::from_secs(2));
         let before = overlay.shared.frames.published();
