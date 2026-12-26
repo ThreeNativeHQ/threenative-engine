@@ -20,12 +20,15 @@ import {
   MeshBasicMaterial,
   MeshStandardMaterial,
   Object3D,
+  OrthographicCamera,
   Path,
   PerspectiveCamera,
   PlaneGeometry,
+  PointLight,
   Quaternion,
   Shape,
   SphereGeometry,
+  SpotLight,
   Sprite,
   SpriteMaterial,
   Texture,
@@ -491,6 +494,100 @@ it("checks every box, plane and sphere constructor and independent parameter rec
     ["new BoxGeometry()", { BoxGeometry: SharedVertex }],
     ["BoxGeometry.parameters (read)", { BoxGeometry: Shared }],
     ["BoxGeometry.parameters (read)", { BoxGeometry: Fresh }],
+  ] as const)
+    expect(
+      runCases(
+        selected.filter((c) => c.id === id),
+        upstream,
+        () => ({ ...upstream, ...wrong }),
+      ).outcomes[id],
+    ).toBe("mismatch");
+});
+
+it("checks spot and point power against intensity in both directions", () => {
+  const upstream = { PointLight, SpotLight };
+  const cases = buildCases(upstream, new Map()).cases.filter((one) => one.id.includes(".power = "));
+  expect(cases).toHaveLength(6);
+  expect(Object.values(runCases(cases, upstream, () => upstream).outcomes)).toEqual(
+    cases.map(() => "pass"),
+  );
+  class WrongScale extends PointLight {}
+  Object.defineProperty(WrongScale.prototype, "power", {
+    get(this: PointLight) {
+      return this.intensity * Math.PI;
+    },
+    set(this: PointLight, value: number) {
+      this.intensity = value / Math.PI;
+    },
+  });
+  class Stale extends SpotLight {}
+  Object.defineProperty(Stale.prototype, "power", { value: 0, writable: true });
+  expect(
+    Object.values(
+      runCases(cases, upstream, () => ({ PointLight: WrongScale, SpotLight: Stale })).outcomes,
+    ),
+  ).toEqual(cases.map(() => "mismatch"));
+});
+
+it("checks camera constructor defaults, matrix identity and singular projections", () => {
+  const upstream = { OrthographicCamera, PerspectiveCamera };
+  const signatures = {
+    OrthographicCamera: ["left", "right", "top", "bottom", "near", "far"],
+    PerspectiveCamera: ["fov", "aspect", "near", "far"],
+  };
+  const { cases } = buildCases(
+    upstream,
+    new Map(
+      Object.entries(signatures).map(([name, keys]) => [
+        name,
+        {
+          name,
+          kind: "class",
+          constructor: keys.map((key) => ({ name: key, type: "number", optional: true })),
+        },
+      ]),
+    ),
+  );
+  const selected = cases.filter((c) => c.id.startsWith("new "));
+  expect(selected).toHaveLength(49 + 25);
+  expect(Object.values(runCases(selected, upstream, () => upstream).outcomes)).toEqual(
+    selected.map(() => "pass"),
+  );
+  class WrongFocus extends PerspectiveCamera {
+    override focus = 11;
+  }
+  class WrongPlane extends OrthographicCamera {
+    override bottom = 2;
+  }
+  class WrongInverse extends PerspectiveCamera {
+    constructor() {
+      super();
+      this.projectionMatrixInverse.elements[14] = 99;
+    }
+  }
+  class ReverseInfinity extends OrthographicCamera {
+    constructor(left: number) {
+      super(left);
+      this.projectionMatrix.elements[0] = Number.NEGATIVE_INFINITY;
+    }
+  }
+  class ReplaceNaN extends PerspectiveCamera {
+    constructor(fov: number) {
+      super(fov);
+      this.projectionMatrix.elements[8] = 0;
+    }
+  }
+  const shared = new OrthographicCamera().projectionMatrix;
+  class SharedProjection extends OrthographicCamera {
+    override projectionMatrix = shared;
+  }
+  for (const [id, wrong] of [
+    ["new PerspectiveCamera()", { PerspectiveCamera: WrongFocus }],
+    ["new OrthographicCamera()", { OrthographicCamera: WrongPlane }],
+    ["new PerspectiveCamera()", { PerspectiveCamera: WrongInverse }],
+    ["new OrthographicCamera(1)", { OrthographicCamera: ReverseInfinity }],
+    ["new PerspectiveCamera(0)", { PerspectiveCamera: ReplaceNaN }],
+    ["new OrthographicCamera()", { OrthographicCamera: SharedProjection }],
   ] as const)
     expect(
       runCases(

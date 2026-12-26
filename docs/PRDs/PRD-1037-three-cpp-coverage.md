@@ -321,6 +321,12 @@ Numeric 1 incorrectly published an update on 31 shapes per target. Two focused t
 
 The test build distinguishes setter dispatch from method calls and requires both targets to agree on the receiver, ordered site, implementation and declaring accessor. It found 41 matched setter shapes on two Texture accessors alongside the previous 5,859 method matches across 100 IDs. DataTexture.needsUpdate = true still has two binding sites and receives no execution credit. The 77 extra probes added 38 paired passes and 39 class-blocked cases. Paired parity is 11,920/20,577, with 707 gaps, 2,189 unsupported and 5,116 class-blocked per target. Type checking, 283 focused tests, five native ABI groups, eight V8 groups and Wasm smoke passed. Fixtures retained 96 passes and 111 blocked. The sweep baseline check remains red. Neither acceptance condition is complete.
 
+### Projection and light constructors
+
+Both targets matched 74 camera constructors, including singular projections, matrix independence and scalar defaults. The light observer exposed 61 spot constructors and six power writes without a working power accessor on each target. C++ now derives power from the same intensity used by the renderer, with separate point and spot conversions. All 141 observed cases matched after the change. SpotLight.map is still open.
+
+Paired passes rose to 12,061/20,583 with no losses. Both targets retain 707 gaps, 2,054 unsupported and 5,116 class-blocked. Ordered samples remain 5,900 across 100 methods and two accessors. Direct core is 1,309/2,727. Type checking, 248 focused tests, three ABI groups, eight V8 groups and Wasm smoke passed. Native fixtures retained 96 passes and 111 blocked. The full sweep baseline check remains red. Neither acceptance condition is complete.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

@@ -25,6 +25,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <string>
 
@@ -810,6 +811,12 @@ template <typename L> void numberField(ClassBinding& b, const char* name, double
     b.setters[name] = [member](void* self, const Value& v) { as<L>(self)->*member = number(v); };
 }
 
+// Power is derived from intensity in candela. Three uses pi for a spot and 4*pi for a point.
+template <typename L> void lightPower(ClassBinding& b, double factor) {
+    b.getters["power"] = [factor](void* self) { return Value::of(as<L>(self)->intensity * factor); };
+    b.setters["power"] = [factor](void* self, const Value& v) { as<L>(self)->intensity = number(v) / factor; };
+}
+
 // three's PointLight(color, intensity, distance = 0, decay = 2).
 void registerPointLight(ClassBinding& b) {
     registerObject3DBindings(b);
@@ -819,6 +826,7 @@ void registerPointLight(ClassBinding& b) {
             std::make_shared<PointLight>(color, optional(a, 1, 1), optional(a, 2, 0), optional(a, 3, 2)));
     };
     registerLightBase(b);
+    lightPower<PointLight>(b, 4 * std::numbers::pi);
     numberField<PointLight>(b, "distance", &PointLight::distance);
     numberField<PointLight>(b, "decay", &PointLight::decay);
     // An engine field three does not declare: Unreal's Source Radius (PRD-653).
@@ -836,6 +844,7 @@ void registerSpotLight(ClassBinding& b) {
             optional(a, 5, 2)));
     };
     registerLightBase(b);
+    lightPower<SpotLight>(b, std::numbers::pi);
     numberField<SpotLight>(b, "distance", &SpotLight::distance);
     numberField<SpotLight>(b, "angle", &SpotLight::angle);
     numberField<SpotLight>(b, "penumbra", &SpotLight::penumbra);

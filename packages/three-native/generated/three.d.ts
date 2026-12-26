@@ -2314,6 +2314,7 @@ intensity: number;
 color: Color;
 readonly shadow: PointLightShadow;
 sourceRadius: number;
+power: number;
 }
 
 /** Catalog supported: three/Points. */
@@ -3831,6 +3832,7 @@ color: Color;
 target: Object3D;
 readonly shadow: SpotLightShadow;
 sourceRadius: number;
+power: number;
 }
 
 /** Catalog supported: three/AnimationAction. */

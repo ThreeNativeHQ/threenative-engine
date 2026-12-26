@@ -459,6 +459,42 @@ function constructorCases(
     run: (ns: Ns, measure: Measure) => {
       const args = list.make(ns);
       const result = measure(() => neu(ns, className, ...args));
+      if (className === "SpotLight") {
+        const light = result as import("three").SpotLight;
+        const target = light.target;
+        const peer = neu(ns, className, ...args) as unknown as import("three").SpotLight;
+        return new ObservedEffect([
+          Number(light.constructor === ns[className]),
+          Number(light.type === className),
+          Number(Reflect.get(light, "isSpotLight") === true),
+          Number(Reflect.get(light, "isLight") === true),
+          light.color.r,
+          light.color.g,
+          light.color.b,
+          light.intensity,
+          light.power,
+          light.distance,
+          light.angle,
+          light.penumbra,
+          light.decay,
+          light.position.x,
+          light.position.y,
+          light.position.z,
+          ...light.matrix.elements,
+          Number(light.color === peer.color),
+          Number(light.target === peer.target),
+          Number(target === light.target),
+          Number(light.target.parent === null),
+          light.target.position.x,
+          light.target.position.y,
+          light.target.position.z,
+          Number(light.shadow === peer.shadow),
+          light.shadow.camera.near,
+          light.shadow.camera.far,
+        ]);
+      }
+      if (className === "PerspectiveCamera" || className === "OrthographicCamera")
+        return generatedCamera(ns, className, result as Obj, neu(ns, className, ...args));
       if (/^(Box|Plane|Sphere)Geometry$/u.test(className))
         return generatedGeometry(
           ns,
@@ -816,6 +852,56 @@ function skeletonCase(method: string, populated: boolean): ICase {
       ]);
     },
   };
+}
+
+function generatedCamera(ns: Ns, className: string, target: Obj, peer: Obj) {
+  const camera = target as unknown as
+    | import("three").PerspectiveCamera
+    | import("three").OrthographicCamera;
+  const keys = [
+    "matrix",
+    "matrixWorld",
+    "matrixWorldInverse",
+    "projectionMatrix",
+    "projectionMatrixInverse",
+  ] as const;
+  const matrices = keys.map((key) => ({
+    key,
+    matrix: camera[key],
+    elements: camera[key].elements,
+  }));
+  const all = keys.flatMap((key) => [camera[key], peer[key] as import("three").Matrix4]);
+  // Observe constructor output before any projection refresh. cameraEffect distinguishes NaN and both infinities.
+  return new ObservedEffect([
+    Number(camera.constructor === ns[className]),
+    Number(camera.type === className),
+    Number(camera.isObject3D === true),
+    Number(target.isCamera === true),
+    Number(target.isPerspectiveCamera === true),
+    Number(target.isOrthographicCamera === true),
+    Number(target === peer),
+    Number(Number.isInteger(camera.id) && camera.id !== peer.id),
+    Number(camera.reversedDepth === false),
+    camera.coordinateSystem,
+    camera.zoom,
+    camera.near,
+    camera.far,
+    ...("fov" in camera
+      ? [camera.focus, camera.filmGauge, camera.filmOffset]
+      : [camera.left, camera.right, camera.top, camera.bottom]),
+    new Set(all).size,
+    new Set(all.map((m) => m.elements)).size,
+    ...matrices.flatMap(({ key, matrix, elements }) => [
+      Number(Reflect.get(matrix, "isMatrix4") === true),
+      Number(matrix === camera[key]),
+      Number(elements === matrix.elements),
+      elements.length,
+    ]),
+    ...camera.matrix.elements,
+    ...camera.matrixWorld.elements,
+    ...camera.matrixWorldInverse.elements,
+    ...cameraEffect(target, null).values,
+  ]);
 }
 
 function cameraReplacement(owner: string, copy: boolean, clear: boolean): ICase {
@@ -3674,6 +3760,23 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
         ungenerated.push(`class ${className}`);
       continue;
     }
+    if (className === "PointLight" || className === "SpotLight")
+      for (const power of [0, -2, 11.5])
+        cases.push({
+          id: `${className}.power = ${power}`,
+          owner: className,
+          run(ns, measure) {
+            const light = receiver(ns, className);
+            light.intensity = 2;
+            const initial = Number(light.power);
+            measure(() => {
+              light.power = power;
+            }, light);
+            const values = [initial, Number(light.power), Number(light.intensity)];
+            light.intensity = 3;
+            return new ObservedEffect([...values, Number(light.power)]);
+          },
+        });
     if (className === "BatchedMesh") cases.push(...batchQueries());
     if (className === "Skeleton") cases.push(skeletonCase("boneMatrices", true));
     if (className === "PerspectiveCamera" || className === "OrthographicCamera")
