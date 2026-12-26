@@ -1337,7 +1337,9 @@ void objectRings(bool jsMath) {
     // Twice: a holder that nothing keeps goes first, and what only it held goes in the round after that.
     const auto safePoints = [&] {
         for (int round = 0; round < 2; ++round) {
+            ctx->Exit();  // the player calls it with no context entered
             for (int i = 0; i < 600; ++i) adapter.collect();
+            ctx->Enter();
             gc();
         }
     };
@@ -1507,11 +1509,7 @@ void collectVisits() {
         v8::String::Utf8Value text(rt.isolate, result);
         return std::string(*text ? *text : "");
     };
-    const auto settle = [&] {  // to the end of a round, with no context entered, as the player calls it
-        ctx->Exit();
-        for (int i = 0; i < 17; ++i) adapter.collect();
-        ctx->Enter();
-    };
+    const auto settle = [&] { for (int i = 0; i < 17; ++i) adapter.collect(); };  // to the end of a round
     const auto gc = [&] { for (int i = 0; i < 4; ++i) rt.isolate->LowMemoryNotification(); };
     CHECK(js(R"JS(
         globalThis.scene = new Group();
