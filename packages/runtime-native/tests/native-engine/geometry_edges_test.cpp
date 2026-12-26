@@ -8,6 +8,7 @@
 #include <cstring>
 #include <cstdint>
 #include <string>
+#include <limits>
 #include <vector>
 
 using namespace tn::engine;
@@ -160,6 +161,57 @@ void plainBounds() {
                     const Sphere &c = *plain.boundingSphere, &d = *general.boundingSphere;
                     CHECK(same(c.center.x, d.center.x) && same(c.center.y, d.center.y) && same(c.center.z, d.center.z));
                     CHECK(same(c.radius, d.radius));
+                }
+}
+
+// Compare the SIMD path to the exact ordered scalar float scan, including signed zero,
+// ignored padding, incomplete tails and count limits. The final xyz must not overread.
+void orderedFloatBounds() {
+    const auto same = [](double a, double b) {
+        return (std::isnan(a) && std::isnan(b)) || (a == b && std::signbit(a) == std::signbit(b));
+    };
+    for (const int stride : {3, 4, 7})
+        for (const uint64_t count : {uint64_t(1), uint64_t(2), uint64_t(3), uint64_t(17)})
+            for (int odd = 0; odd < 5; ++odd)
+                for (bool limited : {false, true}) {
+                    const uint64_t capacity = count + (limited ? 2 : 0);
+                    std::vector<double> v(capacity * stride + (limited ? 1 : 0), NAN);
+                    for (uint64_t i = 0; i < capacity; ++i) {
+                        v[i * stride] = i % 2 == 0 ? -0.0 : 0.0;
+                        v[i * stride + 1] = i % 2 == 0 ? 0.0 : -0.0;
+                        v[i * stride + 2] = double(i % 5) - 2.0;
+                    }
+                    if (odd == 1) v[(count - 1) * stride + 2] = NAN;
+                    if (odd == 2) v[0] = INFINITY;
+                    if (odd == 3) v[(count - 1) * stride + 1] = -INFINITY;
+                    if (odd == 4) v[0] = std::numeric_limits<float>::denorm_min();
+                    const auto attr = BufferAttribute::fromFloats(v, stride);
+                    if (limited) attr->setCount(count);
+                    Box3 expected, actual;
+                    expected.makeEmpty();
+                    bool finite = true;
+                    for (uint64_t i = 0; i < count; ++i)
+                        for (int k = 0; k < 3; ++k) finite &= std::isfinite(attr->getComponent(i, k));
+                    if (finite) {
+                        double lo[3], hi[3];
+                        for (int k = 0; k < 3; ++k) lo[k] = hi[k] = attr->getComponent(0, k);
+                        for (uint64_t i = 0; i < count; ++i)
+                            for (int k = 0; k < 3; ++k) {
+                                const double x = attr->getComponent(i, k);
+                                lo[k] = x < lo[k] ? x : lo[k];
+                                hi[k] = x > hi[k] ? x : hi[k];
+                            }
+                        expected.min.set(lo[0], lo[1], lo[2]);
+                        expected.max.set(hi[0], hi[1], hi[2]);
+                    } else {
+                        Vector3 p;
+                        for (uint64_t i = 0; i < count; ++i) expected.expandByPoint(attr->getXYZ(i, p));
+                    }
+                    const auto writes = attr->store->writes();
+                    actual.setFromBufferAttribute(*attr);
+                    CHECK(same(actual.min.x, expected.min.x) && same(actual.min.y, expected.min.y) && same(actual.min.z, expected.min.z));
+                    CHECK(same(actual.max.x, expected.max.x) && same(actual.max.y, expected.max.y) && same(actual.max.z, expected.max.z));
+                    CHECK(attr->store->writes() == writes);
                 }
 }
 
@@ -417,4 +469,4 @@ void mergeFrom() {
 
 TN_TEST_MAIN({"merge_from", mergeFrom}, {"reads_leave_writes", readsLeaveWrites}, {"float_items_match_elements", floatItemsMatchElements}, {"typed_items_match_elements", typedItemsMatchElements}, {"from_doubles_matches_set_raw", fromDoublesMatchesSetRaw}, {"js_numbers", jsNumbers}, {"typed_writes", typedWrites}, {"normalized", normalized},
              {"out_of_range", outOfRange}, {"floats_match_components", floatsMatchComponents}, {"nan_bounds", nanBounds},
-             {"plain_bounds", plainBounds})
+             {"plain_bounds", plainBounds}, {"ordered_float_bounds", orderedFloatBounds})

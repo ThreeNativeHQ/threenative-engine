@@ -1741,3 +1741,17 @@ no COOP/COEP); that lane is open.
   hardware trace is required before selecting a GPU allocation sharing/usage policy.
   [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md),
   [spike](https://github.com/ThreeNativeHQ/threenative-engine/pull/1036).
+
+### 2026-12-26 — Packed float bounding-box scan — CANDIDATE
+
+- SSE2 scans the three position axes together, masks the extra lane and uses the original
+  scalar non-finite fallback; the final vertex is scalar. Original first-on-tie semantics,
+  including signed zero, and shortened counts remain unchanged. Other architectures retain
+  the scalar scan.
+- 65k / 262k XYZ boxes: **0.188 → 0.062** and **0.819 → 0.248 ms** (5/5 wins).
+  Sphere construction (includes box scan): **0.331 → 0.194** and **1.308 → 0.776 ms**.
+  1,080 paired hashes match; signed-zero, non-finite, padding and tail oracle and all
+  13 candidate geometry tests pass under ASan/UBSan. Small sphere timings are inconclusive.
+- Rejected adjacent store memoization, matrix-column-only sync and storage-usage cache after
+  screening: no repeatable broad improvement. No hardware or Wasm speedup claim.
+  [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).

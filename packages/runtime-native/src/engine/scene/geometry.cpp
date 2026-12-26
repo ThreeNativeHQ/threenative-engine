@@ -14,6 +14,9 @@
 #include <limits>
 #include <type_traits>
 #include <utility>
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
 
 namespace tn::engine {
 
@@ -558,7 +561,31 @@ Box3& Box3::setFromBufferAttribute(const BufferAttribute& attribute) {
     if (const float* at = plainPositions(attribute); at != nullptr && attribute.count() > 0) {
         float lo[3] = {at[0], at[1], at[2]}, hi[3] = {at[0], at[1], at[2]};
         bool finite = true;
-        for (uint64_t i = 0, n = attribute.count(); i < n; ++i, at += attribute.itemSize)
+        uint64_t i = 0, n = attribute.count();
+#if defined(__SSE2__) || defined(_M_X64)
+        // Process the three axes together. MINPS/MAXPS choose their second argument on
+        // ties, preserving the first occurrence (including the sign of zero).
+        auto low = _mm_set_ps(0, lo[2], lo[1], lo[0]);
+        auto high = low;
+        auto nonfinite = _mm_setzero_si128();
+        const auto exponent = _mm_set1_epi32(0x7f800000);
+        const auto xyzMask = _mm_castsi128_ps(_mm_set_epi32(0, -1, -1, -1));
+        // The ignored fourth lane reads the next vertex or this vertex's padding.
+        // Leave the last vertex to the scalar loop, so no read can cross the store.
+        for (; i + 1 < n; ++i, at += attribute.itemSize) {
+            const auto xyz = _mm_and_ps(_mm_loadu_ps(at), xyzMask);
+            low = _mm_min_ps(xyz, low);
+            high = _mm_max_ps(xyz, high);
+            nonfinite = _mm_or_si128(nonfinite, _mm_cmpeq_epi32(
+                _mm_and_si128(_mm_castps_si128(xyz), exponent), exponent));
+        }
+        finite = (_mm_movemask_ps(_mm_castsi128_ps(nonfinite)) & 7) == 0;
+        alignas(16) float lowLanes[4], highLanes[4];
+        _mm_store_ps(lowLanes, low);
+        _mm_store_ps(highLanes, high);
+        for (int k = 0; k < 3; ++k) { lo[k] = lowLanes[k]; hi[k] = highLanes[k]; }
+#endif
+        for (; i < n; ++i, at += attribute.itemSize)
             for (int k = 0; k < 3; ++k) {
                 finite &= at[k] - at[k] == 0;
                 lo[k] = at[k] < lo[k] ? at[k] : lo[k];
