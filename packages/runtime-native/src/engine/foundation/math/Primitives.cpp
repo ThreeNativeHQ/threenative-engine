@@ -225,18 +225,23 @@ Box3& Box3::unionWith(const Box3& box) {
 Box3& Box3::applyMatrix4(const Matrix4& matrix) {
     // the transform of an empty box is an empty box
     if (isEmpty()) return *this;
-    // every one of the 2^3 corner combinations, in the binary pattern of three's comment
-    Vector3 points[8];
-    points[0].set(min.x, min.y, min.z).applyMatrix4(matrix);  // 000
-    points[1].set(min.x, min.y, max.z).applyMatrix4(matrix);  // 001
-    points[2].set(min.x, max.y, min.z).applyMatrix4(matrix);  // 010
-    points[3].set(min.x, max.y, max.z).applyMatrix4(matrix);  // 011
-    points[4].set(max.x, min.y, min.z).applyMatrix4(matrix);  // 100
-    points[5].set(max.x, min.y, max.z).applyMatrix4(matrix);  // 101
-    points[6].set(max.x, max.y, min.z).applyMatrix4(matrix);  // 110
-    points[7].set(max.x, max.y, max.z).applyMatrix4(matrix);  // 111
-    return setFromPoints({points[0], points[1], points[2], points[3], points[4], points[5],
-                          points[6], points[7]});
+    // Preserve all eight corners, the perspective divide, and the exact Math.min/max order.
+    // The old initializer-list vector allocated for every transformed box.
+    const Vector3 lo = min, hi = max;
+    const auto& e = matrix.elements;
+    makeEmpty();
+    for (unsigned i = 0; i < 8; ++i) {
+        const double x = (i & 4) ? hi.x : lo.x;
+        const double y = (i & 2) ? hi.y : lo.y;
+        const double z = (i & 1) ? hi.z : lo.z;
+        const double w = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15]);
+        const double px = (e[0] * x + e[4] * y + e[8] * z + e[12]) * w;
+        const double py = (e[1] * x + e[5] * y + e[9] * z + e[13]) * w;
+        const double pz = (e[2] * x + e[6] * y + e[10] * z + e[14]) * w;
+        min.x = jsMin(min.x, px); min.y = jsMin(min.y, py); min.z = jsMin(min.z, pz);
+        max.x = jsMax(max.x, px); max.y = jsMax(max.y, py); max.z = jsMax(max.z, pz);
+    }
+    return *this;
 }
 
 Box3& Box3::translate(const Vector3& offset) {

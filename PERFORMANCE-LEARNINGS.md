@@ -1707,3 +1707,12 @@ no COOP/COEP); that lane is open.
   and expanded edge comparisons pass baseline and candidate. No graphics quality change.
 - Skipping unchanged world-matrix copies was rejected after four workloads failed repeatability.
 - No hardware StressLab measurement on this cloud host. [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-26 — Allocation-free world-space box transforms — CANDIDATE
+
+- `Box3::applyMatrix4` used a temporary heap vector and out-of-line calls for all eight corners.
+  Accumulate directly in the same corner order, preserving projection, signed zero, NaNs and empty boxes.
+- 1k / 4k / 16k moving boxes per sweep: **0.150 → 0.099**, **0.627 → 0.407**,
+  **2.543 → 1.682 ms**. 4/5, 5/5, 5/5 paired wins beyond noise; 240 paired output hashes match.
+  Existing 17-scene camera oracle and 2,560 exact corner-transform cases pass both arms.
+- Component evidence only, not measured StressLab FPS. [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).

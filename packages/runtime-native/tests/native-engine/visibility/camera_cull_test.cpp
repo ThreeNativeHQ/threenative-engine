@@ -125,8 +125,44 @@ void frustumDistanceOracle() {
             }
 }
 
+// Exactly the previous eight-corner transformation, including corner order and perspective projection.
+void boxTransformOracle() {
+    const double inf = std::numeric_limits<double>::infinity();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double values[] = {-inf, -2, -0.0, 0.0, 0.5, 2, inf, nan};
+    Matrix4 affine, projective, singular, nonfinite;
+    affine.set(0.5, 0.3, 0, 1, 0, -0.7, -0.2, -2, 0.25, 0, 0.5, 3, 0, 0, 0, 1);
+    projective.copy(affine); projective.elements[3] = 0.25;
+    singular.copy(affine); singular.elements[15] = 0;
+    nonfinite.copy(affine); nonfinite.elements[0] = inf;
+    for (double a : values)
+        for (double b : values)
+            for (double c : values) {
+                Box3 box;
+                box.set({a, b, c}, {a+1, b+2, c+3});
+                for (const Matrix4& matrix : {Matrix4{}, affine, projective, singular, nonfinite}) {
+                    Box3 expected = box;
+                    if (!box.isEmpty()) {
+                        std::vector<Vector3> corners;
+                        for (unsigned i = 0; i < 8; ++i)
+                            corners.emplace_back((i & 4) ? box.max.x : box.min.x,
+                                                 (i & 2) ? box.max.y : box.min.y,
+                                                 (i & 1) ? box.max.z : box.min.z).applyMatrix4(matrix);
+                        expected.setFromPoints(corners);
+                    }
+                    const Box3 actual = Box3(box).applyMatrix4(matrix);
+                    CHECK(sameDouble(actual.min.x, expected.min.x) && sameDouble(actual.min.y, expected.min.y) &&
+                          sameDouble(actual.min.z, expected.min.z) && sameDouble(actual.max.x, expected.max.x) &&
+                          sameDouble(actual.max.y, expected.max.y) && sameDouble(actual.max.z, expected.max.z));
+                }
+            }
+    Box3 empty;
+    CHECK(empty.applyMatrix4(affine).isEmpty());
+}
+
 void cameraCull() {
     frustumDistanceOracle();
+    boxTransformOracle();
     std::size_t compared = 0;
     std::size_t mismatched = 0;
 

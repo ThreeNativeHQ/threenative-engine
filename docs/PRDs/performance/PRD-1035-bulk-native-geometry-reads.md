@@ -24,6 +24,8 @@ engines. This is a load/assembly lever, not evidence of a per-frame rendering bo
 
 - [x] Remove per-plane dot-call overhead from camera and shadow visibility tests, and use local box-test scratch. proof: six paired workloads, exact visibility checksums, 17 camera scenes and scalar edge oracle on both arms.
 
+- [x] Remove per-box allocation and out-of-line corner calls in world-space bound transforms. proof: three paired workloads, exact corner checksums and 2,560 scalar-reference transforms.
+
 ### Phase 2 — qualify the engine change
 
 - [x] Run all twelve existing geometry edge cases on both arms, including expanded controls. proof: standalone build of `geometry_edges_test.cpp`, 12/12 on both; ASan/UBSan 12/12 on the candidate (LeakSanitizer unavailable under sandbox ptrace).
@@ -137,6 +139,30 @@ StressLab hardware was unavailable; these are component timings and cannot estab
 
 Reproducer: `bash benchmark/geometry-cpu/run-cull.sh /tmp/frustum-results 3`.
 [Raw timing and checksum rows](../../../benchmark/geometry-cpu/results-cull-2026-12-26.json).
+
+### Follow-up: world-space box transforms
+
+`Box3::applyMatrix4` is shared by world bounds, scene projection, picking and shadow fallback
+paths. It allocated a temporary vector of eight transformed corners and called out-of-line
+vector math for each corner. Transform and accumulate the same eight corners directly in
+the same binary order with identical perspective division and JS-style extrema. No affine
+approximation or changed bounds are admitted.
+
+Against `338ad73dce64e8fe334bb8654f2f40da80b57f3b`: 3 A/A, 5 alternating A/B pairs,
+16 measurement iterations, 32 moving-box sweeps per iteration. All 240 paired checksums match.
+
+| Boxes per sweep | Before (ms) | After (ms) | Speedup | Pairs beyond noise |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 0.1503 | 0.0994 | 1.51× | 4/5 |
+| 4,000 | 0.6270 | 0.4072 | 1.54× | 5/5 |
+| 16,000 | 2.5432 | 1.6821 | 1.51× | 5/5 |
+
+Existing 17-scene camera-cull suite plus 2,560 transforms comparing the actual prior eight-corner
+form passed on both arms (identity, affine, projective, singular, nonfinite, empty, signed zero).
+Component result only: actual StressLab frame impact remains unmeasured.
+
+Reproducer: `bash benchmark/geometry-cpu/run-box.sh /tmp/box-results 3`.
+[Raw rows](../../../benchmark/geometry-cpu/results-box-2026-12-26.json).
 
 ## Reproduce
 
