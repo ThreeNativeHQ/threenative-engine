@@ -8227,7 +8227,11 @@ function fieldCases(
           target[field] = kind === "number" ? (value === 1 ? 2 : 1) : !value;
         });
         if (className === "FramebufferTexture" && (field === "type" || field === "format")) {
-          const values = [Number(target[field]), Number(target.version), Number((target.source as Obj).version)];
+          const values = [
+            Number(target[field]),
+            Number(target.version),
+            Number((target.source as Obj).version),
+          ];
           target[field] = field === "type" ? 1016 : 1028;
           const clone = (target.clone as Fn).call(target) as Obj;
           const peer = receiver(ns, className);

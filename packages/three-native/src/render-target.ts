@@ -511,7 +511,7 @@ export function defineLayeredTargets(
     z: number,
     w: number,
   ) => IViewportLike & { set(x: number, y: number, z: number, w: number): void };
-  const RenderTarget = classes.RenderTarget as new (
+  const BaseRenderTarget = classes.RenderTarget as new (
     width: number,
     height: number,
     options: ITargetOptions,
@@ -525,7 +525,7 @@ export function defineLayeredTargets(
   };
   // three's RenderTarget.viewport, which r188's SkyMesh reads for its pixel size. A draw fills the target, so it is
   // the full extent and frozen: an edit throws instead of being ignored.
-  Object.defineProperty(RenderTarget.prototype, "viewport", {
+  Object.defineProperty(BaseRenderTarget.prototype, "viewport", {
     configurable: true,
     get(this: { width: number; height: number }): IViewportLike {
       return Object.freeze({ x: 0, y: 0, z: this.width, w: this.height });
@@ -580,7 +580,7 @@ export function defineLayeredTargets(
     readonly viewport: InstanceType<typeof Vector4>;
     readonly scissor: InstanceType<typeof Vector4>;
     scissorTest = false;
-    readonly #layer: InstanceType<typeof RenderTarget>;
+    readonly #layer: InstanceType<typeof BaseRenderTarget>;
     readonly #cube: boolean;
     #depth: number;
     // Three allows assigning the public dimensions without reallocating attachments.
@@ -625,7 +625,7 @@ export function defineLayeredTargets(
       });
       const pass: Record<string, unknown> = { ...options };
       for (const field of layerFields) delete pass[field];
-      this.#layer = new RenderTarget(width, height, {
+      this.#layer = new BaseRenderTarget(width, height, {
         ...pass,
         generateMipmaps: false,
         __tnLayerTexture: this.texture,
@@ -864,11 +864,11 @@ export function defineLayeredTargets(
   }
 
   for (const name of ["texture", "textures", "depthTexture"]) {
-    const field = Object.getOwnPropertyDescriptor(RenderTarget.prototype, name);
+    const field = Object.getOwnPropertyDescriptor(BaseRenderTarget.prototype, name);
     if (!field?.get) continue;
-    const {get, set} = field;
+    const { get, set } = field;
     const depth = name === "depthTexture";
-    Object.defineProperty(RenderTarget.prototype, name, {
+    Object.defineProperty(BaseRenderTarget.prototype, name, {
       ...field,
       get(this: object) {
         const value = get.call(this);
@@ -876,21 +876,24 @@ export function defineLayeredTargets(
           for (const texture of value) if (!owners.has(texture)) attach(texture, this);
         } else if (value && !owners.has(value)) attach(value, this);
         if (name === "texture" && value && !Object.hasOwn(this, name))
-          Object.defineProperty(this, name, {value});
+          Object.defineProperty(this, name, { value });
         return value;
       },
-      set: !depth || !set ? set : function(this: object, texture: object | null) {
-        const previous = get.call(this);
-        set.call(this, texture);
-        if (previous && owners.get(previous) === this) owners.delete(previous);
-        if (texture) {
-          owners.set(texture, Reflect.get(texture, "renderTarget"));
-          markLayerOwner?.(texture, this);
-        }
-      },
+      set:
+        !depth || !set
+          ? set
+          : function (this: object, texture: object | null) {
+              const previous = get.call(this);
+              set.call(this, texture);
+              if (previous && owners.get(previous) === this) owners.delete(previous);
+              if (texture) {
+                owners.set(texture, Reflect.get(texture, "renderTarget"));
+                markLayerOwner?.(texture, this);
+              }
+            },
     });
   }
-  const Target = new Proxy(RenderTarget, {
+  const RenderTarget = new Proxy(BaseRenderTarget, {
     construct(base, args, type) {
       const target = Reflect.construct(base, args, type);
       if (args[2] && Object.hasOwn(args[2], "depthTexture")) {
@@ -900,5 +903,5 @@ export function defineLayeredTargets(
       return target;
     },
   });
-  return { RenderTarget: Target, CubeRenderTarget, RenderTarget3D, CubeCamera };
+  return { RenderTarget, CubeRenderTarget, RenderTarget3D, CubeCamera };
 }

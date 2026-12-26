@@ -1478,7 +1478,12 @@ it("detects framebuffer copies carrying callbacks, sharing lists or losing forma
   const fields = ["type", "format"].map((name) => ({ name, type: "number" }));
   const { cases } = buildCases(
     upstream,
-    new Map([["FramebufferTexture", { name: "FramebufferTexture", kind: "class", constructor: [], fields }]]),
+    new Map([
+      [
+        "FramebufferTexture",
+        { name: "FramebufferTexture", kind: "class", constructor: [], fields },
+      ],
+    ]),
   );
   const ids = ["onUpdate (read)", "mipmaps (read)", "type = number", "format = number"].map(
     (field) => `FramebufferTexture.${field}`,
