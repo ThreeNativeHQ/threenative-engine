@@ -502,11 +502,11 @@ void traaValidation() {
         PerspectiveCamera camera(55, 4.0 / 3, 0.1, 100);
         camera.position.set(0.7, 0, 6); camera.lookAt(0, 0, 0);
         auto sky = std::make_shared<DataTexture>();
-        sky->width = 128; sky->height = 64; sky->mapping = 303;
+        sky->width() = 128; sky->height() = 64; sky->mapping = 303;
         sky->colorSpace = TextureColorSpace::SRGB;
         sky->minFilter = static_cast<uint16_t>(TextureFilter::LinearMipmapLinear);
         sky->magFilter = static_cast<uint16_t>(TextureFilter::Linear);
-        sky->data.resize(128 * 64 * 4, 255); sky->needsUpdate();
+        sky->data().resize(128 * 64 * 4, 255); sky->needsUpdate();
         scene.backgroundTexture = scene.environment = sky;
         scene.backgroundIntensity = scene.environmentIntensity = 2.5;
         scene.backgroundRotation.set(0.1, 0.4, 0); scene.environmentRotation.set(0.1, 0.4, 0);
@@ -546,8 +546,8 @@ void traaValidation() {
         // A sky narrower than 64 texels bakes and draws, as in three (PMREMGenerator floors the cube size).
         // The engine used to refuse it with TN_NATIVE_ENVIRONMENT_INVALID, which stopped the whole renderer.
         auto small = std::make_shared<DataTexture>();
-        small->width = 32; small->height = 16; small->mapping = 303;
-        small->data.resize(32 * 16 * 4, 200); small->needsUpdate();
+        small->width() = 32; small->height() = 16; small->mapping = 303;
+        small->data().resize(32 * 16 * 4, 200); small->needsUpdate();
         scene.backgroundTexture = scene.environment = small;
         CHECK(pumpUntilDrawn());
         CHECK(database.diagnostics().empty());
@@ -2642,9 +2642,9 @@ void traaResponsiveTransparent() {
     BufferStore uvs(Scalar::F32, ball->positions.count() / 3 * 2);
     overlay.uvs = &uvs;
     auto map = std::make_shared<DataTexture>();
-    map->width = map->height = 1;
+    map->width() = map->height() = 1;
     map->generateMipmaps = false;
-    map->data = {255, 255, 255, 255};
+    map->data() = {255, 255, 255, 255};
     map->needsUpdate();
     overlay.map = map.get();
     const std::array<DrawItem, 2> items{bars, overlay};
@@ -3217,12 +3217,12 @@ void alphaToCoveragePrepass() {
     const float uvData[8] = {0, 1, 1, 1, 0, 0, 1, 0};
     uvs.write(0, uvData, sizeof uvData);
     auto map = std::make_shared<Texture>();
-    map->width = 4;
-    map->height = 1;
+    map->width() = 4;
+    map->height() = 1;
     map->generateMipmaps = false;
     map->minFilter = static_cast<uint16_t>(TextureFilter::Linear);
     map->magFilter = static_cast<uint16_t>(TextureFilter::Linear);
-    map->data = {
+    map->data() = {
         255, 255, 255, 20,
         255, 255, 255, 90,
         255, 255, 255, 130,
@@ -3347,10 +3347,10 @@ void alphaHashCoverage() {
     materials[1].opacity = 1;
     for (const auto [alpha, expected] : {std::pair{uint8_t(0), 0}, std::pair{uint8_t(128), 1}, std::pair{uint8_t(255), 2}}) {
         auto map = std::make_shared<DataTexture>();
-        map->width = map->height = 1;
+        map->width() = map->height() = 1;
         map->generateMipmaps = false;
         map->minFilter = map->magFilter = static_cast<uint16_t>(TextureFilter::Nearest);
-        map->data = {255, 255, 255, alpha};
+        map->data() = {255, 255, 255, alpha};
         map->needsUpdate();
         items[1].map = map.get();
         renderer.render(items, wideOrtho(), LightState{}, {0, 0, 0, 1});
@@ -3392,10 +3392,10 @@ void lateShadowTextureKeepsGroups() {
     renderer.setPresentationRevealed(true);  // a revealed scene spreads its uploads, and publishes each one late
     const auto texel = [](std::vector<uint8_t> rgba) {
         auto map = std::make_shared<DataTexture>();
-        map->width = map->height = 1;
+        map->width() = map->height() = 1;
         map->generateMipmaps = false;
         map->minFilter = map->magFilter = static_cast<uint16_t>(TextureFilter::Nearest);
-        map->data = std::move(rgba);
+        map->data() = std::move(rgba);
         map->needsUpdate();
         return map;
     };
@@ -3515,10 +3515,10 @@ void alphaHashShadowCoverage() {
     std::vector<uint8_t> mapNone, mapHalf, mapFull;
     for (const auto [alpha, slot] : {std::pair{uint8_t(0), 0}, std::pair{uint8_t(128), 1}, std::pair{uint8_t(255), 2}}) {
         auto map = std::make_shared<DataTexture>();
-        map->width = map->height = 1;
+        map->width() = map->height() = 1;
         map->generateMipmaps = false;
         map->minFilter = map->magFilter = static_cast<uint16_t>(TextureFilter::Nearest);
-        map->data = {255, 255, 255, alpha};
+        map->data() = {255, 255, 255, alpha};
         map->needsUpdate();
         casterMaterial->maps["map"] = map;
         casterMaterial->opacity = 1;
@@ -3599,10 +3599,10 @@ void mipmapsShareOneSubmit() {
         std::vector<DrawItem> items(textureCount);
         for (int k = 0; k < textureCount; ++k) {
             auto texture = std::make_shared<DataTexture>();
-            texture->width = texture->height = 32;
+            texture->width() = texture->height() = 32;
             texture->generateMipmaps = true;
             texture->minFilter = static_cast<uint16_t>(TextureFilter::LinearMipmapLinear);
-            texture->data.assign(32 * 32 * 4, static_cast<uint8_t>(40 * k + 20));
+            texture->data().assign(32 * 32 * 4, static_cast<uint8_t>(40 * k + 20));
             texture->needsUpdate();
             textures.push_back(texture);
             DrawItem& d = items[k];

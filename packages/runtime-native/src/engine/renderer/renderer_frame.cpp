@@ -4861,7 +4861,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         const auto texture = [&](const Texture* map) {
             if (map && !map->volume && !map->compressed() && map->hasImage() && map->generateMipmaps &&
                 map->bytesPerTexel() == 4 &&
-                std::max(map->width, map->height) > 1)
+                std::max(map->width(), map->height()) > 1)
                 copyPipeline(textureFormat(*map), 0, compilation);
         };
         for (const DrawItem& item : items) {

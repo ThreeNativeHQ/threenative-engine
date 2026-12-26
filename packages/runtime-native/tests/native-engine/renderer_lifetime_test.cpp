@@ -75,9 +75,9 @@ void sharedRetiredSweep() {
 
     auto sky = std::make_shared<DataTexture>();
     sky->mapping = 303;
-    sky->width = 128;
-    sky->height = 64;
-    sky->data.assign(size_t(sky->width) * sky->height * 4, 255);
+    sky->width() = 128;
+    sky->height() = 64;
+    sky->data().assign(size_t(sky->width()) * sky->height() * 4, 255);
     sky->needsUpdate();
     std::array<DrawItem, 1> items{};
     items[0].envMap = sky.get();
@@ -142,9 +142,9 @@ void probeCaptureDuringEnvironmentBake() {
     scene.add(room);
     auto sky = std::make_shared<DataTexture>();
     sky->mapping = 303;
-    sky->width = 128;
-    sky->height = 64;
-    sky->data.assign(size_t(sky->width) * sky->height * 4, 255);
+    sky->width() = 128;
+    sky->height() = 64;
+    sky->data().assign(size_t(sky->width()) * sky->height() * 4, 255);
     sky->needsUpdate();
     scene.environment = sky;
     scene.background = std::make_shared<Color>(1, 1, 1);
@@ -235,9 +235,9 @@ void databaseEnvironmentWarmUp() {
     camera.position.set(0, 0, 6); camera.lookAt(0, 0, 0);
     auto sky = std::make_shared<DataTexture>();
     sky->mapping = 303;
-    sky->width = 128;
-    sky->height = 64;
-    sky->data.assign(size_t(sky->width) * sky->height * 4, 255);
+    sky->width() = 128;
+    sky->height() = 64;
+    sky->data().assign(size_t(sky->width()) * sky->height() * 4, 255);
     sky->needsUpdate();
     scene.environment = sky;
     auto material = std::make_shared<Material>(MaterialType::Standard);
@@ -278,9 +278,9 @@ void environmentBakeRoundTrips() {
     Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
     auto sky = std::make_shared<DataTexture>();
     sky->mapping = 303;
-    sky->width = 2048;  // a 512 cube: the kits' sky
-    sky->height = 1024;
-    sky->data.assign(size_t(sky->width) * sky->height * 4, 200);
+    sky->width() = 2048;  // a 512 cube: the kits' sky
+    sky->height() = 1024;
+    sky->data().assign(size_t(sky->width()) * sky->height() * 4, 200);
     sky->needsUpdate();
     std::array<DrawItem, 1> items{};
     items[0].envMap = sky.get();

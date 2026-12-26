@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   Material,
   createGraphMetadata,
+  defineClassStatics,
   defineObjectDispose,
   defineObjectSurface,
   defineStorageImages,
@@ -197,6 +198,62 @@ describe("defineObjectSurface", () => {
     expect(geometry.drawRange).toBe(held);
     expect(held).toEqual(geometry.state);
     expect(new Ranged().drawRange).not.toBe(held);
+  });
+
+  it("retains layer updates across native operations and publishes edits to assigned sets", () => {
+    class Layers {
+      pending = [3, 1];
+      writes: number[][] = [];
+      get layerUpdates() {
+        return this.pending.slice();
+      }
+      set layerUpdates(value: number[]) {
+        this.writes.push(value);
+        this.pending = value.slice();
+      }
+      addLayerUpdate(index: number) {
+        // A distinct native result catches wrappers that replay the call locally.
+        this.pending.push(index + 10);
+      }
+      clearLayerUpdates() {
+        this.pending = [];
+      }
+    }
+    defineClassStatics({ DataArrayTexture: Layers });
+    defineClassStatics({ DataArrayTexture: Layers });
+    const texture = new Layers() as unknown as Omit<Layers, "layerUpdates"> & {
+      layerUpdates: Set<number>;
+    };
+    const held = texture.layerUpdates;
+    expect(held).toBeInstanceOf(Set);
+    expect([...held]).toEqual([3, 1]);
+    const iterator = held.values();
+    expect(iterator.next().value).toBe(3);
+    expect(texture.layerUpdates).toBe(held);
+    expect(texture.addLayerUpdate(4)).toBeUndefined();
+    expect([...iterator]).toEqual([1, 14]);
+    expect(texture.writes).toEqual([]);
+    held.delete(1);
+    held.add(2);
+    expect(texture.layerUpdates).toBe(held);
+    expect(texture.pending).toEqual([3, 14, 2]);
+    const assigned = new Set([8, 2]);
+    texture.layerUpdates = assigned;
+    held.clear();
+    assigned.delete(8);
+    assigned.add(8);
+    texture.addLayerUpdate(5);
+    expect(texture.writes).toEqual([
+      [3, 14, 2],
+      [8, 2],
+      [2, 8],
+    ]);
+    expect(texture.layerUpdates).toBe(assigned);
+    expect([...assigned]).toEqual([2, 8, 15]);
+    expect(texture.clearLayerUpdates()).toBeUndefined();
+    expect(assigned.size).toBe(0);
+    expect(texture.pending).toEqual([]);
+    expect(held.size).toBe(0);
   });
 
   it("publishes edits through the retained indirect offsets and stops on scalar replacement", () => {

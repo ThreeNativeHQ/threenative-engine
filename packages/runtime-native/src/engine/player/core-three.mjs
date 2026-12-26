@@ -53,7 +53,6 @@ export const {
   CubeTexture,
   CustomBlending,
   CylinderGeometry,
-  DataArrayTexture,
   DepthTexture,
   DirectionalLight,
   DodecahedronGeometry,
@@ -190,9 +189,10 @@ export const { PropertyBinding, getConsoleFunction, setConsoleFunction } = defin
   globalThis.PropertyBinding,
 );
 // Texture sources (typed array, canvas, ImageBitmap) the engine copies; see core-textures.mjs.
-import { DataTexture, Texture } from "./core-textures.mjs";
+import { DataArrayTexture, DataTexture, Texture } from "./core-textures.mjs";
 export {
   CanvasTexture,
+  DataArrayTexture,
   DataTexture,
   Data3DTexture,
   DataUtils,
@@ -537,8 +537,6 @@ export const Float16BufferAttribute = defineFloat16BufferAttribute(BufferAttribu
 export { AnimationUtils };
 // three's track.createInterpolant over the engine tracks (shared with the Wasm entry, PRD-854).
 defineCreateInterpolant(globalThis);
-// three's flags on the engine's layered texture, as the Wasm entry sets them (texture-sources.ts).
-Object.assign(DataArrayTexture.prototype, { isArrayTexture: true, isDataArrayTexture: true });
 // three exports the engine does not provide: refused at use, by name, as on Wasm (unsupportedExport).
 export const WebGLRenderer = unsupportedExport("WebGLRenderer");
 export const CompressedArrayTexture = unsupportedExport("CompressedArrayTexture");

@@ -933,9 +933,9 @@ void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
             return refuse("TN_NATIVE_ASSET_TEXTURE_INVALID: " + path);
         auto texture = std::make_shared<Texture>();
         texture->name = path;
-        texture->width = width; texture->height = height;
+        texture->width() = width; texture->height() = height;
         texture->colorSpace = format == 19 || format == 23 ? TextureColorSpace::SRGB : TextureColorSpace::None;
-        texture->data.assign(data.begin() + 12, data.end());
+        texture->data().assign(data.begin() + 12, data.end());
         texture->needsUpdate();
         value = game.adapter_->wrap(tn::abi::shareObject(game.context_, "Texture", texture));
     }
@@ -1439,10 +1439,10 @@ void V8Game::initTexture(const v8::FunctionCallbackInfo<v8::Value>& info) {
         return;
     }
     const bool texelsOnGpu = info[1]->BooleanValue(isolate);
-    texture->dataReady = !texelsOnGpu;
+    texture->dataReady() = !texelsOnGpu;
     game.textureOp([texture, texelsOnGpu](Renderer& renderer) {
         renderer.initTexture(*texture);
-        if (texelsOnGpu) std::vector<uint8_t>().swap(texture->data);
+        if (texelsOnGpu) std::vector<uint8_t>().swap(texture->data());
     });
 }
 

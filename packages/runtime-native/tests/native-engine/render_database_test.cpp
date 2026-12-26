@@ -844,8 +844,8 @@ void sceneEnvironment() {
     LightState lights;
     auto material = std::make_shared<Material>(MaterialType::Standard);
     auto mesh = std::make_shared<Mesh>(makeSphereGeometry(), material); scene.add(*mesh);
-    auto sky = std::make_shared<DataTexture>(); sky->mapping = 303; sky->width = 128; sky->height = 64;
-    sky->data.resize(128 * 64 * 4, 255); sky->needsUpdate();
+    auto sky = std::make_shared<DataTexture>(); sky->mapping = 303; sky->width() = 128; sky->height() = 64;
+    sky->data().resize(128 * 64 * 4, 255); sky->needsUpdate();
     scene.backgroundTexture = scene.environment = sky;
     scene.backgroundIntensity = scene.environmentIntensity = 2.5;
     scene.fog = std::make_shared<FogExp2>(Color(0.1, 0.4, 0.8), 0.003);
@@ -873,8 +873,8 @@ void sceneEnvironment() {
     // A material envMap (a sphere reflection capture) replaces the scene environment for that mesh and is not refused.
     Scene mirrorScene; mirrorScene.environment = sky;
     auto mirror = std::make_shared<Material>(MaterialType::Standard);
-    auto probe = std::make_shared<DataTexture>(); probe->mapping = 303; probe->width = 128; probe->height = 64;
-    probe->data.resize(128 * 64 * 4, 128); probe->needsUpdate();
+    auto probe = std::make_shared<DataTexture>(); probe->mapping = 303; probe->width() = 128; probe->height() = 64;
+    probe->data().resize(128 * 64 * 4, 128); probe->needsUpdate();
     mirror->maps["envMap"] = probe; mirror->envMapIntensity = 0.5;
     auto mirrorMesh = std::make_shared<Mesh>(makeSphereGeometry(), mirror); mirrorScene.add(*mirrorMesh);
     RenderDatabase mirrorDatabase;
@@ -889,8 +889,8 @@ void sceneEnvironment() {
 void backgroundRefusal() {
     Scene scene; PerspectiveCamera camera(55, 4.0 / 3, 0.1, 100); camera.position.set(1, 2, 6);
     LightState lights;
-    auto sky = std::make_shared<DataTexture>(); sky->mapping = 303; sky->width = 8; sky->height = 4;
-    sky->data.resize(8 * 4 * 4, 255); sky->needsUpdate();
+    auto sky = std::make_shared<DataTexture>(); sky->mapping = 303; sky->width() = 8; sky->height() = 4;
+    sky->data().resize(8 * 4 * 4, 255); sky->needsUpdate();
     scene.backgroundTexture = sky;
     // A fresh database per arm: the rule is checked on preparation, and a refused one keeps no state.
     const auto refusal = [&]() {
@@ -1277,9 +1277,9 @@ void canvasLayerOverlay() {
 
     auto sky = std::make_shared<DataTexture>();
     sky->mapping = 303;
-    sky->width = 128;
-    sky->height = 64;
-    sky->data.assign(size_t(sky->width) * sky->height * 4, 255);
+    sky->width() = 128;
+    sky->height() = 64;
+    sky->data().assign(size_t(sky->width()) * sky->height() * 4, 255);
     sky->needsUpdate();
     s.scene.environment = sky;
     int asked = 0;
@@ -2206,8 +2206,8 @@ void envNodeBeatsSceneEnvironment() {
         camera.updateProjectionMatrix();
         scene.updateMatrixWorld(true);
         if (sceneEnvironment) {
-            auto sky = std::make_shared<DataTexture>(); sky->mapping = 303; sky->width = 128; sky->height = 64;
-            sky->data.resize(128 * 64 * 4, 255); sky->needsUpdate();
+            auto sky = std::make_shared<DataTexture>(); sky->mapping = 303; sky->width() = 128; sky->height() = 64;
+            sky->data().resize(128 * 64 * 4, 255); sky->needsUpdate();
             scene.environment = sky;
         }
         auto material = std::make_shared<Material>(MaterialType::Standard);
@@ -3688,8 +3688,8 @@ void steadyState() {
     // A diffuse map: its program samples a texture, so the sampler path and a per-draw fragment
     // group run every frame (the Midway case: many textures, one descriptor each).
     auto map = std::make_shared<Texture>();
-    map->width = map->height = 4;
-    for (int i = 0; i < 16; ++i) map->data.insert(map->data.end(), {200, 200, 200, 255});
+    map->width() = map->height() = 4;
+    for (int i = 0; i < 16; ++i) map->data().insert(map->data().end(), {200, 200, 200, 255});
     map->needsUpdate();
     rim->maps["map"] = map;
     const auto gain = g::uniform("steadyGain", shader::Type::f32(), {0.25f});
@@ -3935,8 +3935,8 @@ void steadyStateDrawRefreshWork() {
     };
     const auto texture = [](uint8_t r, uint8_t g, uint8_t b) {
         auto map = std::make_shared<Texture>();
-        map->width = map->height = 4;
-        for (int i = 0; i < 16; ++i) map->data.insert(map->data.end(), {r, g, b, 255});
+        map->width() = map->height() = 4;
+        for (int i = 0; i < 16; ++i) map->data().insert(map->data().end(), {r, g, b, 255});
         map->needsUpdate();
         return map;
     };
@@ -3971,8 +3971,8 @@ void steadyCacheInvalidation() {
     renderer.setSize(64, 48);
     const auto texture = [] {
         auto map = std::make_shared<Texture>();
-        map->width = map->height = 4;
-        for (int i = 0; i < 16; ++i) map->data.insert(map->data.end(), {200, 200, 200, 255});
+        map->width() = map->height() = 4;
+        for (int i = 0; i < 16; ++i) map->data().insert(map->data().end(), {200, 200, 200, 255});
         map->needsUpdate();
         return map;
     };
@@ -4906,9 +4906,9 @@ void normalMapTilt() {
             for (int i = 0; i < 4; ++i) texels.insert(texels.end(), {double(tilt.red), double(tilt.green), 220, 255});
             if (tilt.loaded) {
                 auto map = std::make_shared<Texture>();  // what the glTF loader makes: mipmapped, not a DataTexture
-                map->width = map->height = 2;
+                map->width() = map->height() = 2;
                 map->flipY = false;
-                for (double v : texels) map->data.push_back(static_cast<uint8_t>(v));
+                for (double v : texels) map->data().push_back(static_cast<uint8_t>(v));
                 map->needsUpdate();
                 material->maps["normalMap"] = map;
             } else {
@@ -4971,12 +4971,12 @@ void gpuMipmaps() {
     renderer.setSize(4, 4);
     renderer.setOutput(OutputState{std::nullopt, 1, true});
     auto map = std::make_shared<Texture>();
-    map->width = map->height = 16;
+    map->width() = map->height() = 16;
     map->colorSpace = TextureColorSpace::SRGB;
     for (uint32_t y = 0; y < 16; ++y)
         for (uint32_t x = 0; x < 16; ++x) {
             const uint8_t v = x % 4 == 0 && y % 4 == 0 ? 255 : 0;
-            map->data.insert(map->data.end(), {v, v, v, 255});
+            map->data().insert(map->data().end(), {v, v, v, 255});
         }
     map->needsUpdate();
     auto material = std::make_shared<Material>(MaterialType::Basic);
@@ -5006,10 +5006,10 @@ void gpuMipmaps() {
     // A host image (the web host's ImageBitmap) reaches level 0 through the host's copy, never as
     // bytes from here, and gets the same GPU chain. Without the host's copy it is refused by name.
     auto hosted = std::make_shared<Texture>();
-    hosted->width = hosted->height = 16;
+    hosted->width() = hosted->height() = 16;
     hosted->colorSpace = TextureColorSpace::SRGB;
     hosted->flipY = false;  // as GLTFLoader sets it
-    hosted->external = std::make_shared<const ExternalImage>(3, 16, 16, nullptr);
+    hosted->external() = std::make_shared<const ExternalImage>(3, 16, 16, nullptr);
     hosted->needsUpdate();
     std::vector<uint32_t> copied;
     renderer.setExternalImageCopy([&](uint32_t image, WGPUTexture gpu, bool flipY) {
@@ -5021,7 +5021,7 @@ void gpuMipmaps() {
         layout.bytesPerRow = 16 * 4;
         layout.rowsPerImage = 16;
         const WGPUExtent3D extent = {16, 16, 1};
-        wgpuQueueWriteTexture(context.getQueue(), &destination, map->data.data(), map->data.size(), &layout, &extent);
+        wgpuQueueWriteTexture(context.getQueue(), &destination, map->data().data(), map->data().size(), &layout, &extent);
         return !flipY;
     });
     material->maps["map"] = hosted;
@@ -5033,10 +5033,10 @@ void gpuMipmaps() {
     CHECK(renderer.textureUploadBytes() == 16 * 16 * 4);  // nothing more crossed from the CPU
     // Alpha is one more channel of data to a map: a clear texel keeps its colour in the smaller levels, as in three.
     auto clear = std::make_shared<Texture>();
-    clear->width = clear->height = 16;
+    clear->width() = clear->height() = 16;
     clear->colorSpace = TextureColorSpace::SRGB;
-    clear->data = map->data;
-    for (size_t i = 3; i < clear->data.size(); i += 4) clear->data[i] = 0;
+    clear->data() = map->data();
+    for (size_t i = 3; i < clear->data().size(); i += 4) clear->data()[i] = 0;
     clear->needsUpdate();
     material->maps["map"] = clear;
     database.render(renderer, scene, camera, {0, 0, 0, 1});
@@ -5091,13 +5091,13 @@ void envMapSlotIsRead() {
     LitScene s;
     auto mirror = std::make_shared<Material>(MaterialType::Standard);
     auto env = std::make_shared<DataTexture>();
-    env->width = 128;
-    env->height = 64;
+    env->width() = 128;
+    env->height() = 64;
     env->mapping = 303;  // EquirectangularReflectionMapping; the PMREM needs 64 px or more
     env->colorSpace = TextureColorSpace::SRGB;
     env->minFilter = static_cast<uint16_t>(TextureFilter::LinearMipmapLinear);
     env->magFilter = static_cast<uint16_t>(TextureFilter::Linear);
-    env->data.resize(128 * 64 * 4, 255);
+    env->data().resize(128 * 64 * 4, 255);
     env->needsUpdate();
     mirror->maps["envMap"] = env;
     Mesh drawn{s.geometry, mirror};
@@ -5900,8 +5900,8 @@ void mapSampleabilityChanges() {
     Mesh plane(makePlaneGeometry(1, 1), material);
     scene.add(plane);
     CHECK(database.prepare(scene, camera, lights).at(0).map == nullptr);
-    map->width = map->height = 1;
-    map->data = {200, 200, 200, 255};
+    map->width() = map->height() = 1;
+    map->data() = {200, 200, 200, 255};
     CHECK(database.prepare(scene, camera, lights).at(0).map == map.get());
     auto target = std::make_shared<int>();
     auto colour = std::make_shared<Texture>();
@@ -6037,8 +6037,8 @@ void maskedShadow() {
     // The card's left texel is transparent, its right opaque; it draws only on the light's layer 2,
     // so the camera sees the floor under it.
     auto map = std::make_shared<Texture>();
-    map->width = 2; map->height = 1;
-    map->data = {255, 255, 255, 0, 255, 255, 255, 255};
+    map->width() = 2; map->height() = 1;
+    map->data() = {255, 255, 255, 0, 255, 255, 255, 255};
     map->needsUpdate();
     auto leaf = std::make_shared<Material>(MaterialType::Standard);
     leaf->maps["map"] = map;
@@ -6118,8 +6118,8 @@ void alphaTestNode() {
     floor.setReceiveShadow(true);
     scene.add(floor);
     auto map = std::make_shared<Texture>();
-    map->width = 1; map->height = 1;
-    map->data = {255, 255, 255, 77};
+    map->width() = 1; map->height() = 1;
+    map->data() = {255, 255, 255, 77};
     map->needsUpdate();
     auto leaf = std::make_shared<Material>(MaterialType::Standard);
     leaf->maps["map"] = map;
@@ -6180,8 +6180,8 @@ void alphaTestNode() {
     // that texture in the shadow pass too (PRD-858): red 51 cuts at 0.2 and keeps the footprint, red 230 at 0.9 does not.
     const auto cutoff = [&](uint8_t red) {
         auto texture = std::make_shared<Texture>();
-        texture->width = 1; texture->height = 1;
-        texture->data = {red, 0, 0, 255};
+        texture->width() = 1; texture->height() = 1;
+        texture->data() = {red, 0, 0, 255};
         texture->needsUpdate();
         leaf->nodes.alphaTestNode =
             g::swizzle(g::objectTexture(texture, "nodeMapT" + std::to_string(texture->ident.value()), g::uv()), "x");
@@ -8497,8 +8497,8 @@ void gpuJointProduction() {
             water->nodes.colorNode = g::reflectorTexture(reflector, g::screenUV());
             water->needsUpdate();
             auto sky = std::make_shared<DataTexture>();
-            sky->mapping = 303; sky->width = 8; sky->height = 4;
-            sky->data.resize(8 * 4 * 4, 1); sky->needsUpdate(); // keep the sky below the rig coverage threshold
+            sky->mapping = 303; sky->width() = 8; sky->height() = 4;
+            sky->data().resize(8 * 4 * 4, 1); sky->needsUpdate(); // keep the sky below the rig coverage threshold
             scene.backgroundTexture = sky;
         }
         ~Fixture() {
@@ -10994,8 +10994,8 @@ void mapsShareOnePipeline() {
     Scene scene;
     const auto plane = [](uint8_t red, uint8_t green, double x) {
         auto texture = std::make_shared<Texture>();
-        texture->width = texture->height = 2;
-        for (int i = 0; i < 4; ++i) texture->data.insert(texture->data.end(), {red, green, 0, 255});
+        texture->width() = texture->height() = 2;
+        for (int i = 0; i < 4; ++i) texture->data().insert(texture->data().end(), {red, green, 0, 255});
         texture->needsUpdate();
         auto material = std::make_shared<Material>(MaterialType::Basic, true);
         material->rawNodeMaterial = true;
@@ -11154,8 +11154,8 @@ void programProbesAreResolvedOnce() {
     scene.add(sun);
     const auto image = [](uint8_t red, uint8_t green, uint8_t blue) {
         auto texture = std::make_shared<Texture>();
-        texture->width = texture->height = 2;
-        for (int i = 0; i < 4; ++i) texture->data.insert(texture->data.end(), {red, green, blue, 255});
+        texture->width() = texture->height() = 2;
+        for (int i = 0; i < 4; ++i) texture->data().insert(texture->data().end(), {red, green, blue, 255});
         texture->needsUpdate();
         return texture;
     };
@@ -11463,8 +11463,8 @@ void deferredDrawStillLoadsItsTextures() {
     camera.position.set(0, 0, 4);
     Scene scene;
     auto map = std::make_shared<Texture>();
-    map->width = map->height = 256;
-    map->data.assign(256 * 256 * 4, 200);
+    map->width() = map->height() = 256;
+    map->data().assign(256 * 256 * 4, 200);
     map->needsUpdate();
     auto material = std::make_shared<Material>(MaterialType::Basic);
     material->maps["map"] = map;
@@ -15072,8 +15072,8 @@ void rigidAndSkinnedUsesKeepTheirShadowLods() {
 /** A mesh whose material samples a texture of its own through a node, as TSL's `texture(map)` builds it. */
 std::shared_ptr<Mesh> nodeTexturedMesh(std::weak_ptr<Texture>& watched) {
     auto map = std::make_shared<Texture>();
-    map->width = map->height = 1;
-    map->data = {255, 0, 0, 255};
+    map->width() = map->height() = 1;
+    map->data() = {255, 0, 0, 255};
     map->needsUpdate();
     watched = map;
     auto material = std::make_shared<Material>(MaterialType::Basic);

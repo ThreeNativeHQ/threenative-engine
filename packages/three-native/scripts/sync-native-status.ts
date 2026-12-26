@@ -120,6 +120,10 @@ const dispatcherMethods = (owner: string) => ({
 });
 
 const METHOD_OVERRIDE: Record<string, { parameters: ICatalogParameter[]; returns: string }[]> = {
+  // The public Texture class does not expose upstream’s TImage parameter.
+  "Texture.copy": [
+    { parameters: [{ name: "source", type: "Texture", optional: false }], returns: "this" },
+  ],
   "LightShadow.getCamera": [
     {
       parameters: [{ name: "viewportIndex", type: "number", optional: true }],

@@ -473,6 +473,14 @@ All 236 indirect cases passed on both targets. The paired result reached 15,806 
 
 I mistakenly ran four render database cases without the capture lock. They selected the RTX 2080 during another lane's measurement. I flagged the overlap and excluded those results. The subsequent indirect record, quad, virtual shadow and callback checks passed under the lock with CPU-only Vulkan (llvmpipe). Headed hardware visual review remains open.
 
+### Shared texture sources, copy and array layers
+
+Texture used seven C++ references fixed at construction, so copy could not follow a replacement Source. Accessors now resolve that source, including in the loader and renderer. Copy preserves the receiving texture, listeners and UV handles. The former Source and existing clones remain usable. DepthTexture takes a private image after marking the incoming source. Both adapters preserve caller-owned pixel data. The tests cover a late fill, byte edits before clone and copy, self-copy, cross-class properties, layer set ownership and a JSON cycle before upload. DataArrayTexture keeps ordered pending indices in C++. The r188 array flag is distinct from the class marker. Selective layer upload and rendering of metadata-only fields remain unverified.
+
+At identical inputs both previous engines passed 15,813 of 21,653. Both rebuilt engines passed 15,867 (73.28%), resolving 54 failures and retaining every earlier ID, pass and ordered match. That is 61 more passes and 76 more inputs than ae6a5da3e0. There are 7,347 ordered matches and 159 sampled IDs. The expanded catalog also exposed 28 more cases on unavailable classes. The unchanged strict gate remains red with 376 gaps including probes, 1,233 unsupported, 3,325 blocked and 911 upstream refusals. The native fixture run passed 96 with 111 blocked. ABI, V8 and browser smoke checks passed. Debian passed type checking and 901 tests with three skips. Both acceptance conditions remain open.
+
+Dawn passed 11 targeted cases with the original fixtures under the capture lock (Null and llvmpipe). The earlier wgpu-native attempt lacked the Null adapter and rejected a PMREM shader parameter named sampler. That backend remains unverified. The Wasm web host compiled. Syntax checks caught a missed glTF data access. After correction, all six checked translation units passed including the loader, both player paths and texture fixtures.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

@@ -1211,10 +1211,28 @@ void textureOption(ClassBinding& b, const std::string& cls, const char* name, bo
     };
 }
 
+void bindWrapR(ClassBinding& b, bool sampler) {
+    b.getters["wrapR"] = [](void* self) {
+        const auto* t = as<Texture>(self);
+        return t->missingWrapR ? Value::undefined() : Value::of(double(t->wrapR));
+    };
+    b.setters["wrapR"] = [sampler](void* self, const Value& v) {
+        const double mode = number(v);
+        if (!(mode >= 0 && mode <= 65535 && mode == std::floor(mode)))
+            throw Unsupported{"wrapR must be an unsigned 16-bit integer"};
+        auto* t = as<Texture>(self);
+        if (sampler && t->wrapR != mode) t->needsUpdate();
+        t->wrapR = static_cast<uint16_t>(mode);
+        t->missingWrapR = false;
+    };
+}
+
 void registerTextureOptions(ClassBinding& b, const std::string& cls) {
     // Storage mipmap options were already bound, with a separate default on Storage3DTexture.
     const bool storage = cls == "StorageTexture" || cls == "Storage3DTexture";
     textureOption<&Texture::matrixAutoUpdate>(b, cls, "matrixAutoUpdate", true);
+    textureOption<&Texture::isArrayTexture>(b, cls, "isArrayTexture", false);
+    textureOption<&Texture::isPMREMTexture>(b, cls, "isPMREMTexture", false);
     textureOption<&Texture::normalized>(b, cls, "normalized", false);
     if (!storage) textureOption<&Texture::mipmapsAutoUpdate>(b, cls, "mipmapsAutoUpdate", true);
     b.getters["channel"] = [](void* self) { return Value::of(as<Texture>(self)->channel); };
@@ -1245,10 +1263,10 @@ void registerTextureFields(ClassBinding& b, std::string cls) {
     b.methods["clone"] = [cls](void* self, const Args&, Store& store) {
         return store.share(cls, as<Texture>(self)->clone());
     };
-    b.getters["image.width"] = [](void* self) { return as<Texture>(self)->imageSource->omittedWidth ? Value::undefined() : Value::of(double(as<Texture>(self)->width)); };
-    b.getters["image.height"] = [](void* self) { return as<Texture>(self)->imageSource->omittedHeight ? Value::undefined() : Value::of(double(as<Texture>(self)->height)); };
+    b.getters["image.width"] = [](void* self) { return as<Texture>(self)->imageSource->omittedWidth ? Value::undefined() : Value::of(double(as<Texture>(self)->width())); };
+    b.getters["image.height"] = [](void* self) { return as<Texture>(self)->imageSource->omittedHeight ? Value::undefined() : Value::of(double(as<Texture>(self)->height())); };
     b.getters["image.data"] = [](void* self) {
-        const auto& bytes = as<Texture>(self)->data;
+        const auto& bytes = as<Texture>(self)->data();
         return Value::list({bytes.begin(), bytes.end()});
     };
     b.methods["__tnTrimStreamedMipTail"] = [](void* self, const Args& args, Store&) {
@@ -1334,9 +1352,17 @@ void registerTextureFields(ClassBinding& b, std::string cls) {
     textureNumber<Texture>(b, "minFilter", &Texture::minFilter);
     textureNumber<Texture>(b, "rotation", &Texture::rotation);
     // three's `texture.source`: the texture's own image record, whose version moves with needsUpdate.
-    fixedMember(b, "source", [](void* self, const Args&, Store& store) {
+    const auto sourceOf = [](void* self, const Args&, Store& store) {
         return store.share("Source", as<Texture>(self)->imageSource);
-    });
+    };
+    b.members["source"] = sourceOf;
+    b.methods["copy"] = [](void* self, const Args& args, Store& store) {
+        Object* input = store.find(args.at(0));
+        if (!input || !isGpuTextureClass(input->cls)) throw Unsupported{"Texture.copy requires a Texture"};
+        const bool defer = args.size() > 1 && args[1].kind == Value::Kind::Bool && args[1].flag;
+        as<Texture>(self)->copy(*as<Texture>(input->ptr.get()), defer);
+        return chain();
+    };
     fixedMember(b, "matrix", [](void* self, const Args&, Store& store) {
         return memberAlias(store, self, as<Texture>(self)->matrix, "Matrix3");
     });
@@ -1380,37 +1406,58 @@ std::vector<double> widenChannels(const std::vector<double>& lanes, uint8_t chan
     return rgba;
 }
 
+double textureArgument(const Args& a, std::size_t i, const char* name, double fallback) {
+    if (a.size() <= i || a[i].kind == Value::Kind::Null || a[i].kind == Value::Kind::Undefined) return fallback;
+    return number(a[i], name);
+}
+
+uint32_t textureExtent(const Args& a, std::size_t i, const char* name) {
+    const double n = textureArgument(a, i, name, 1);
+    if (!(n >= 1 && n <= UINT32_MAX && n == std::floor(n)))
+        throw Unsupported{std::string(name) + " must be a positive 32-bit integer"};
+    return uint32_t(n);
+}
+
+// Leave room for an RGBA float upload, including on 32-bit Wasm. Also check
+// the setter path since a copied Source can come from a different class.
+std::size_t textureTexels(uint32_t width, uint32_t height, uint32_t depth = 1) {
+    constexpr auto limit = SIZE_MAX / (4 * sizeof(float));
+    if (!width || !height || !depth || width > UINT32_MAX / (4 * sizeof(float)) || width > limit / height / depth)
+        throw Unsupported{"texture dimensions exceed the upload size limit"};
+    return std::size_t(width) * height * depth;
+}
+
 void registerTextureClass(ClassBinding& b, bool data, const char* cls) {
     b.ctor = [data](const Args& a, Store&) -> std::shared_ptr<void> {
         if (!data) return std::static_pointer_cast<void>(std::make_shared<Texture>());
         auto texture = std::make_shared<DataTexture>();
-        if (!a.empty() && a[0].kind == Value::Kind::Numbers) {
-            // Named as three's own signature names them, so the refusal says which argument is wrong.
-            // A missing or undefined argument takes three's default (the ABI sends undefined as null).
-            const auto arg = [&a](std::size_t i, const char* name, double fallback) {
-                const bool empty = a.size() <= i || a[i].kind == Value::Kind::Null || a[i].kind == Value::Kind::Undefined;
-                return empty ? fallback : number(a[i], name);
-            };
-            const auto width = static_cast<uint32_t>(arg(1, "width", 1));
-            const auto height = static_cast<uint32_t>(arg(2, "height", 1));
-            const auto format = static_cast<uint16_t>(arg(3, "format", kTextureRGBAFormat));
-            const auto type = static_cast<uint16_t>(arg(4, "type", kTextureUnsignedByteType));
-            if (format != kTextureRGBAFormat && format != kTextureRedFormat && format != kTextureRGFormat)
-                throw Unsupported{"DataTexture format must be RGBAFormat, RGFormat or RedFormat"};
-            if (type != kTextureUnsignedByteType && type != kTextureFloatType && type != kTextureHalfFloatType)
-                throw Unsupported{"DataTexture type must be UnsignedByteType, FloatType or HalfFloatType"};
-            // The C ABI hands DataTexture its typed array's bytes (ctorTakesBytes); V8 hands numbers.
-            if (a[0].bytes.empty() && a[0].number != 0)
-                throw Unsupported{"DataTexture data must arrive with its contents, not deferred"};
-            texture->sourceLanes = format == kTextureRedFormat ? 1 : format == kTextureRGFormat ? 2 : 4;
-            if (!a[0].bytes.empty() && texture->setImageBytes(a[0].bytes, a[0].text, width, height, kTextureRGBAFormat, type,
-                                                              false, texture->sourceLanes))
-                return std::static_pointer_cast<void>(texture);
-            std::vector<double> values = a[0].bytes.empty() ? a[0].numbers : typedArrayNumbers(a[0].text, a[0].bytes);
-            if (type == kTextureHalfFloatType) checkHalfFloatBits(values);
-            if (texture->sourceLanes != 4) values = widenChannels(values, texture->sourceLanes, type);
-            texture->setImage(values, a[0].text, width, height, kTextureRGBAFormat, type, false);
-        }
+        const auto width = textureExtent(a, 1, "width"), height = textureExtent(a, 2, "height");
+        const auto texels = textureTexels(width, height);
+        const auto format = textureArgument(a, 3, "format", kTextureRGBAFormat);
+        const auto type = textureArgument(a, 4, "type", kTextureUnsignedByteType);
+        if (format != kTextureRGBAFormat && format != kTextureRedFormat && format != kTextureRGFormat)
+            throw Unsupported{"DataTexture format must be RGBAFormat, RGFormat or RedFormat"};
+        if (type != kTextureUnsignedByteType && type != kTextureFloatType && type != kTextureHalfFloatType)
+            throw Unsupported{"DataTexture type must be UnsignedByteType, FloatType or HalfFloatType"};
+        texture->sourceLanes = format == kTextureRedFormat ? 1 : format == kTextureRGFormat ? 2 : 4;
+        texture->type = uint16_t(type);
+        texture->width() = width;
+        texture->height() = height;
+        if (a.empty() || a[0].kind == Value::Kind::Null || a[0].kind == Value::Kind::Undefined)
+            return std::static_pointer_cast<void>(texture);
+        // The C ABI hands DataTexture its typed array's bytes (ctorTakesBytes); V8 hands numbers.
+        if (a[0].bytes.empty() && a[0].number != 0)
+            throw Unsupported{"DataTexture data must arrive with its contents, not deferred"};
+        const auto count = a[0].bytes.empty() ? a[0].numbers.size() : a[0].bytes.size() / typedArrayElementBytes(a[0].text);
+        if (a[0].kind != Value::Kind::Numbers || count != texels * texture->sourceLanes)
+            throw Unsupported{"DataTexture data length must match width, height and format"};
+        if (!a[0].bytes.empty() && texture->setImageBytes(a[0].bytes, a[0].text, width, height, kTextureRGBAFormat,
+                                                          texture->type, false, texture->sourceLanes))
+            return std::static_pointer_cast<void>(texture);
+        auto values = a[0].bytes.empty() ? a[0].numbers : typedArrayNumbers(a[0].text, a[0].bytes);
+        if (type == kTextureHalfFloatType) checkHalfFloatBits(values);
+        if (texture->sourceLanes != 4) values = widenChannels(values, texture->sourceLanes, texture->type);
+        texture->setImage(values, a[0].text, width, height, kTextureRGBAFormat, texture->type, false);
         return std::static_pointer_cast<void>(texture);
     };
     registerTextureFields(b, cls);
@@ -1420,20 +1467,20 @@ void registerTextureClass(ClassBinding& b, bool data, const char* cls) {
     // edits its typed array in place re-sends it this way before it sets needsUpdate.
     b.setters["image.data"] = [](void* self, const Value& v) {
         auto* texture = as<DataTexture>(self);
-        const std::size_t texels = std::size_t(texture->width) * texture->height;
+        const auto texels = textureTexels(texture->width(), texture->height());
         // The C ABI hands DataTexture its typed array's bytes (settersTakeBytes); V8 hands numbers.
         const std::size_t count = v.bytes.empty() ? v.numbers.size() : v.bytes.size() / typedArrayElementBytes(v.text);
         const std::size_t lanes = texture->sourceLanes;
         if (v.kind != Value::Kind::Numbers || texels == 0 || count != texels * lanes)
             throw Unsupported{"image.data must be a typed array of width * height * " + std::to_string(lanes) + " values"};
         // three moves `version` on needsUpdate only, so the new texels wait for it.
-        if (!v.bytes.empty() && texture->setImageBytes(v.bytes, v.text, texture->width, texture->height, texture->format,
+        if (!v.bytes.empty() && texture->setImageBytes(v.bytes, v.text, texture->width(), texture->height(), texture->format,
                                                        texture->type, false, texture->sourceLanes))
             return;
         const std::vector<double> values = v.bytes.empty() ? v.numbers : typedArrayNumbers(v.text, v.bytes);
         if (texture->isHalfFloat()) checkHalfFloatBits(values);
-        texture->setImage(widenChannels(values, texture->sourceLanes, texture->type), v.text, texture->width,
-                          texture->height, texture->format, texture->type, false);
+        texture->setImage(widenChannels(values, texture->sourceLanes, texture->type), v.text, texture->width(),
+                          texture->height(), texture->format, texture->type, false);
     };
 }
 
@@ -1611,7 +1658,7 @@ void registerTextureBindings(Registry& classes) {
     streamed.getters["__tnGltfImageIndex"] = [](void* self) { return Value::of(double(as<Texture>(self)->source)); };
     streamed.getters["__tnResidentMipCount"] = [](void* self) {
         const auto* texture = as<Texture>(self);
-        return Value::of(double(texture->mipmaps.size() - texture->residentLevel()));
+        return Value::of(double(texture->mipmaps().size() - texture->residentLevel()));
     };
     streamed.methods["__tnPrepareStreamedMips"] = [](void* self, const Args& args, Store&) {
 #if TN_GLTF_MIP_STREAMING
@@ -1637,7 +1684,7 @@ void registerTextureBindings(Registry& classes) {
             value.bytes.size() < 2 || typedArrayElementBytes(value.text) != 1)
             throw Unsupported{"__tnStreamKtx2Mip needs a byte array of the mip index followed by a single-level KTX2"};
         const uint32_t level = value.bytes.front();
-        if (level >= texture->mipmaps.size()) throw Unsupported{"Streamed mip index is out of bounds"};
+        if (level >= texture->mipmaps().size()) throw Unsupported{"Streamed mip index is out of bounds"};
         if (level >= texture->residentLevel()) return; // A second texture alias already wrote this level.
         if (level + 1 != texture->residentLevel()) throw Unsupported{"Streamed mips must arrive coarse first"};
         TextureSource decoded;
@@ -1645,7 +1692,7 @@ void registerTextureBindings(Registry& classes) {
         if (!gltf::decodeImage(reinterpret_cast<const uint8_t*>(value.bytes.data() + 1), value.bytes.size() - 1,
                                decoded, format) ||
             decoded.mipmapFormat != format || decoded.mipmaps.size() != 1 ||
-            decoded.width != texture->mipmaps[level].width || decoded.height != texture->mipmaps[level].height)
+            decoded.width != texture->mipmaps()[level].width || decoded.height != texture->mipmaps()[level].height)
             throw Unsupported{"TN_ASSETS_STREAM_FAILED: invalid KTX2 level for the resident texture"};
         try {
             texture->writeMipLevel(level, std::move(decoded.mipmaps[0].data));
@@ -1669,8 +1716,8 @@ void registerTextureBindings(Registry& classes) {
             if (a.size() < 4 || a[0].kind != Value::Kind::Number)
                 throw Unsupported{"CompressedTexture takes (levelCount, width, height, format) on the engine ABI"};
             auto texture = std::make_shared<Texture>();
-            texture->width = static_cast<uint32_t>(number(a[1]));
-            texture->height = static_cast<uint32_t>(number(a[2]));
+            texture->width() = static_cast<uint32_t>(number(a[1]));
+            texture->height() = static_cast<uint32_t>(number(a[2]));
             texture->flipY = false;  // three's CompressedTexture: blocks cannot be flipped
             texture->generateMipmaps = false;
             try {
@@ -1722,7 +1769,7 @@ void registerTextureBindings(Registry& classes) {
         storage.getters["isStorageTexture"] = [](void*) { return Value::of(true); };
         if (volume) {
             storage.getters["is3DTexture"] = [](void*) { return Value::of(true); };
-            textureNumber<Texture>(storage, "wrapR", &Texture::wrapR);
+            bindWrapR(storage, true);
         }
         storage.getters["mipmapsAutoUpdate"] = [](void* self) { return Value::of(as<Texture>(self)->mipmapsAutoUpdate); };
         storage.setters["mipmapsAutoUpdate"] = [](void* self, const Value& v) { as<Texture>(self)->mipmapsAutoUpdate = flag(v); };
@@ -1748,16 +1795,17 @@ void registerTextureBindings(Registry& classes) {
     auto& depth = classes["DepthTexture"];
     registerTextureFields(depth, "DepthTexture");
     depth.getters["compareFunction"] = [](void* self) {
+        if (as<Texture>(self)->missingCompareFunction) return Value::undefined();
         const auto compare = as<Texture>(self)->compareFunction;
         return compare ? Value::of(double(compare)) : Value{};
     };
     depth.setters["compareFunction"] = [](void* self, const Value& v) {
         auto& compare = as<Texture>(self)->compareFunction;
-        if (v.kind == Value::Kind::Null) { compare = 0; return; }
-        const auto code = number(v);
-        if (code < 512 || code > 519 || code != std::floor(code))
+        const auto code = v.kind == Value::Kind::Null ? 0 : number(v);
+        if (v.kind != Value::Kind::Null && (code < 512 || code > 519 || code != std::floor(code)))
             throw Unsupported{"DepthTexture.compareFunction expects null or a comparison constant"};
         compare = uint16_t(code);
+        as<Texture>(self)->missingCompareFunction = false;
     };
     depth.getters["type"] = [](void* self) { return Value::of(as<Texture>(self)->depthType()); };
     depth.setters["type"] = [](void* self, const Value& v) {
@@ -1830,8 +1878,8 @@ void registerTextureBindings(Registry& classes) {
                     if (!object || (object->cls != "CubeTexture" && object->cls != "Data3DTexture"))
                         throw Unsupported{"expected a cube or volume render destination"};
                     layerTexture = std::static_pointer_cast<Texture>(object->ptr);
-                    if ((!layerTexture->cube && !layerTexture->volume) || !layerTexture->data.empty() ||
-                        layerTexture->width != width || layerTexture->height != height)
+                    if ((!layerTexture->cube && !layerTexture->volume) || !layerTexture->data().empty() ||
+                        layerTexture->width() != width || layerTexture->height() != height)
                         throw Unsupported{"layer destination must be empty and match the target size"};
                 } else if (key != "depthBuffer" && key != "stencilBuffer") {
                     throw Unsupported{"RenderTarget option " + key + " is not supported natively"};
@@ -1843,7 +1891,7 @@ void registerTextureBindings(Registry& classes) {
             throw Unsupported{"RenderTarget mip filters need generateMipmaps or an array target (depth > 1) natively"};
         auto target = RenderTarget::make(static_cast<uint32_t>(width), static_cast<uint32_t>(height), type, count);
         if (layerTexture) {
-            target->imageDepth = layerTexture->cube ? 1 : layerTexture->depth;
+            target->imageDepth = layerTexture->cube ? 1 : layerTexture->depth();
             target->layerTexture = std::move(layerTexture);
         }
         target->layers = layers;
@@ -1852,7 +1900,8 @@ void registerTextureBindings(Registry& classes) {
             texture->generateMipmaps = generateMipmaps;
             // The texture a material samples is the layer array, read with depth(layer) like a DataArrayTexture.
             texture->array = layers > 1;
-            texture->depth = layers;
+            texture->isArrayTexture = layers > 1;
+            texture->depth() = layers;
             if (minFilter) texture->minFilter = *minFilter;
             if (magFilter) texture->magFilter = *magFilter;
             if (wrapS) texture->wrapS = *wrapS;
@@ -1886,11 +1935,11 @@ void registerTextureBindings(Registry& classes) {
     };
     target.getters["width"] = [](void* self) {
         const auto& t = *as<RenderTarget>(self);
-        return Value::of(double(t.layerTexture ? t.layerTexture->width : t.width));
+        return Value::of(double(t.layerTexture ? t.layerTexture->width() : t.width));
     };
     target.getters["height"] = [](void* self) {
         const auto& t = *as<RenderTarget>(self);
-        return Value::of(double(t.layerTexture ? t.layerTexture->height : t.height));
+        return Value::of(double(t.layerTexture ? t.layerTexture->height() : t.height));
     };
     target.methods["setSize"] = [](void* self, const Args& a, Store&) {
         auto& target = *as<RenderTarget>(self);
@@ -1900,7 +1949,7 @@ void registerTextureBindings(Registry& classes) {
                     throw Unsupported{"layered target needs integer extents in [0, 16384]"};
                 return uint32_t(value);
             };
-            if (!target.layerTexture->data.empty()) throw Unsupported{"expected an empty layer destination"};
+            if (!target.layerTexture->data().empty()) throw Unsupported{"expected an empty layer destination"};
             return Value::of(target.setSize(extent(number(a.at(0))), extent(number(a.at(1))), extent(optional(a, 2, 1))));
         }
         target.setSize(static_cast<uint32_t>(number(a.at(0))), static_cast<uint32_t>(number(a.at(1))));
@@ -1929,8 +1978,8 @@ void registerTextureBindings(Registry& classes) {
             throw Unsupported{"CanvasTexture pixels must be width * height * 4 bytes"};
         auto texture = std::make_shared<DataTexture>();
         if (hosted) {
-            texture->width = width;
-            texture->height = height;
+            texture->width() = width;
+            texture->height() = height;
         } else {
             texture->setImage(a[0].numbers, a[0].text, width, height, kTextureRGBAFormat, kTextureUnsignedByteType);
         }
@@ -1953,12 +2002,25 @@ void registerTextureBindings(Registry& classes) {
                               "format", "type", "anisotropy", "colorSpace"})
         sampler.push_back(baseTexture.setters.at(field));
     baseTexture.ctor = [make = baseTexture.ctor, sampler](const Args& a, Store& store) {
-        if (a.size() != sampler.size() + 1) return make(a, store);
-        if (a[0].kind != Value::Kind::Undefined && a[0].kind != Value::Kind::Null &&
+        const bool dimensions = !a.empty() && a[0].kind == Value::Kind::Record;
+        if (!dimensions && a.size() != sampler.size() + 1) return make(a, store);
+        if (!dimensions && a[0].kind != Value::Kind::Undefined && a[0].kind != Value::Kind::Null &&
             !(registerHostCanvas && a[0].kind == Value::Kind::Ref))
             throw Unsupported{"Texture image needs an image host"};
         auto texture = std::static_pointer_cast<Texture>(make(a, store));
-        for (std::size_t i = 0; i < sampler.size(); ++i)
+        if (dimensions) {
+            // A dimensions-only image carries no pixel data or GPU allocation.
+            for (const auto& [key, value] : a[0].fields) {
+                if (key != "width" && key != "height" && key != "depth")
+                    throw Unsupported{"Texture image needs an image host"};
+                const double n = number(value);
+                if (!(n >= 0 && n <= UINT32_MAX && n == std::floor(n)))
+                    throw Unsupported{"Texture dimensions must be unsigned integers"};
+                (key == "width" ? texture->width() : key == "height" ? texture->height() : texture->depth()) = uint32_t(n);
+            }
+            texture->isArrayTexture = texture->depth() > 1;
+        }
+        for (std::size_t i = 0; i < sampler.size() && i + 1 < a.size(); ++i)
             if (a[i + 1].kind != Value::Kind::Undefined) sampler[i](texture.get(), a[i + 1], store);
         // Initial sampler choices are not later writes to a live texture.
         texture->setVersion(0);
@@ -1974,16 +2036,16 @@ void registerTextureBindings(Registry& classes) {
         texture->volume = true;
         const auto size = [&](std::size_t i) { return a.size() > i ? static_cast<uint32_t>(number(a[i])) : 1u; };
         if (a.empty()) {
-            texture->width = texture->height = 1;
+            texture->width() = texture->height() = 1;
             return std::static_pointer_cast<void>(texture);
         }
         // A raw null reserves GPU-only storage. Both public facades pass undefined for
         // missing pixels, preserving three's source.dataReady until the caller changes it.
         if (a.size() > 1 && (a[0].kind == Value::Kind::Null || a[0].kind == Value::Kind::Undefined)) {
-            texture->width = size(1); texture->height = size(2); texture->depth = size(3);
-            if (texture->width == 0 || texture->height == 0 || texture->depth == 0)
+            texture->width() = size(1); texture->height() = size(2); texture->depth() = size(3);
+            if (texture->width() == 0 || texture->height() == 0 || texture->depth() == 0)
                 throw Unsupported{"Data3DTexture width, height and depth must be at least 1"};
-            texture->dataReady = a[0].kind == Value::Kind::Undefined;
+            texture->dataReady() = a[0].kind == Value::Kind::Undefined;
             return std::static_pointer_cast<void>(texture);
         }
         if (a[0].kind != Value::Kind::Numbers) return std::static_pointer_cast<void>(texture);
@@ -1993,11 +2055,11 @@ void registerTextureBindings(Registry& classes) {
         if (a[0].text == "Uint16Array") throw Unsupported{"Data3DTexture data must be bytes or floats"};
         const uint16_t type = a[0].text == "Float32Array" ? kTextureFloatType : kTextureUnsignedByteType;
         texture->setImage(a[0].numbers, a[0].text, width, height, kTextureRGBAFormat, type, false);
-        texture->depth = depth;
+        texture->depth() = depth;
         return std::static_pointer_cast<void>(texture);
     };
-    volume.getters["image.depth"] = [](void* self) { return Value::of(double(as<Texture>(self)->depth)); };
-    textureNumber<Texture>(volume, "wrapR", &Texture::wrapR);
+    volume.getters["image.depth"] = [](void* self) { return Value::of(double(as<Texture>(self)->depth())); };
+    bindWrapR(volume, true);
     volume.setters["type"] = [](void* self, const Value& v) {
         const auto type = number(v);
         if (type != kTextureFloatType && type != kTextureHalfFloatType && type != kTextureUnsignedByteType)
@@ -2008,15 +2070,15 @@ void registerTextureBindings(Registry& classes) {
     volume.setters["image.data"] = [](void* self, const Value& v) {
         auto* texture = as<DataTexture>(self);
         // V8 re-sends the volume image on needsUpdate. An empty render destination has no pixels to send.
-        if (v.kind == Value::Kind::Null && texture->data.empty() && !texture->dataReady) return;
-        const std::size_t texels = std::size_t(texture->width) * texture->height * texture->depth;
+        if (v.kind == Value::Kind::Null && texture->data().empty() && !texture->dataReady()) return;
+        const std::size_t texels = std::size_t(texture->width()) * texture->height() * texture->depth();
         if (v.kind != Value::Kind::Numbers || texels == 0 || v.numbers.size() != texels * 4)
             throw Unsupported{"image.data must be a typed array of width * height * depth * 4 values"};
         if (texture->isHalfFloat()) checkHalfFloatBits(v.numbers);
-        const uint32_t depth = texture->depth;
-        texture->setImage(v.numbers, v.text, texture->width, texture->height, texture->format, texture->type, false);
-        texture->depth = depth;
-        texture->dataReady = true;  // a volume made with null data uploads the texels it is given
+        const uint32_t depth = texture->depth();
+        texture->setImage(v.numbers, v.text, texture->width(), texture->height(), texture->format, texture->type, false);
+        texture->depth() = depth;
+        texture->dataReady() = true;  // a volume made with null data uploads the texels it is given
     };
     // three's CubeTexture(images, mapping, wrapS, wrapT, magFilter, minFilter, format, type): six faces sampled along a
     // direction. Natively only a render target's faces are bound (CubeRenderTarget's six `{ width, height }` records),
@@ -2026,12 +2088,12 @@ void registerTextureBindings(Registry& classes) {
     cube.ctor = [](const Args& a, Store&) -> std::shared_ptr<void> {
         auto texture = std::make_shared<Texture>();
         texture->array = texture->cube = true;
-        texture->depth = 6;
+        texture->depth() = 6;
         texture->flipY = false;
         texture->mapping = 301;  // CubeReflectionMapping
         if (a.empty() || a[0].kind == Value::Kind::Null || a[0].kind == Value::Kind::Undefined ||
             (a[0].kind == Value::Kind::Array && a[0].items.empty())) {
-            texture->width = texture->height = 0;  // an empty cube, as three's `new CubeTexture()`
+            texture->width() = texture->height() = 0;  // an empty cube, as three's `new CubeTexture()`
         } else {
             const auto faceSize = [](const Value& face, const char* key) -> uint32_t {
                 if (face.kind != Value::Kind::Record) return 0;
@@ -2044,14 +2106,14 @@ void registerTextureBindings(Registry& classes) {
             };
             if (a[0].kind != Value::Kind::Array || a[0].items.size() != 6)
                 throw Unsupported{"CubeTexture images must be six render-target faces"};
-            texture->width = faceSize(a[0].items[0], "width");
-            texture->height = faceSize(a[0].items[0], "height");
+            texture->width() = faceSize(a[0].items[0], "width");
+            texture->height() = faceSize(a[0].items[0], "height");
             for (const auto& face : a[0].items)
-                if (texture->width == 0 || texture->height != texture->width || faceSize(face, "width") != texture->width ||
-                    faceSize(face, "height") != texture->height)
+                if (texture->width() == 0 || texture->height() != texture->width() || faceSize(face, "width") != texture->width() ||
+                    faceSize(face, "height") != texture->height())
                     throw Unsupported{"CubeTexture images must be six square render-target faces of one size, with no pixels"};
         }
-        texture->dataReady = false;  // the GPU writes the faces (copyTextureToTexture, a CubeCamera render)
+        texture->dataReady() = false;  // the GPU writes the faces (copyTextureToTexture, a CubeCamera render)
         uint16_t* const optional[] = {&texture->mapping, &texture->wrapS, &texture->wrapT, &texture->magFilter,
                                       &texture->minFilter};
         for (std::size_t i = 1; i < a.size() && i - 1 < std::size(optional); ++i)
@@ -2073,50 +2135,67 @@ void registerTextureBindings(Registry& classes) {
     // DataTexture's does: a splat array is megabytes, and a double per byte would be eight times that.
     ClassBinding& layers = classes["DataArrayTexture"];
     registerTextureClass(layers, true, "DataArrayTexture");
-    // Array layers have a wrapR property in three, but no third sampler coordinate.
-    layers.getters["wrapR"] = [](void* self) { return Value::of(double(as<Texture>(self)->wrapR)); };
-    layers.setters["wrapR"] = [](void* self, const Value& v) {
-        const double mode = number(v);
-        if (!(mode >= 0 && mode <= 65535 && mode == std::floor(mode)))
-            throw Unsupported{"wrapR must be an unsigned 16-bit integer"};
-        as<Texture>(self)->wrapR = static_cast<uint16_t>(mode);
+    layers.getters["image.depth"] = volume.getters.at("image.depth");
+    layers.getters["isDataArrayTexture"] = [](void*) { return Value::of(true); };
+    layers.getters["layerUpdates"] = [](void* self) { return Value::list(as<Texture>(self)->layerUpdates()); };
+    layers.setters["layerUpdates"] = [](void* self, const Value& v) {
+        if (v.kind != Value::Kind::Numbers) throw Unsupported{"layerUpdates requires numeric layer indices"};
+        auto* texture = as<Texture>(self);
+        texture->clearLayerUpdates();
+        for (double index : v.numbers) texture->addLayerUpdate(index);
     };
+    layers.methods["addLayerUpdate"] = [](void* self, const Args& a, Store&) {
+        as<Texture>(self)->addLayerUpdate(number(a.at(0)));
+        return Value::undefined();
+    };
+    layers.methods["clearLayerUpdates"] = [](void* self, const Args&, Store&) {
+        as<Texture>(self)->clearLayerUpdates();
+        return Value::undefined();
+    };
+    // Array layers have a wrapR property in three, but no third sampler coordinate.
+    bindWrapR(layers, false);
     layers.ctorTakesBytes = true;
     layers.settersTakeBytes = {"image.data"};
     layers.ctor = [](const Args& a, Store&) -> std::shared_ptr<void> {
         auto texture = std::make_shared<DataTexture>();
         texture->array = true;
-        if (a.empty() || a[0].kind != Value::Kind::Numbers) return std::static_pointer_cast<void>(texture);
-        const auto size = [&](std::size_t i) { return a.size() > i ? static_cast<uint32_t>(number(a[i])) : 1u; };
-        const uint32_t width = size(1), height = size(2), depth = size(3);
+        const auto width = textureExtent(a, 1, "width"), height = textureExtent(a, 2, "height");
+        const auto depth = textureExtent(a, 3, "depth");
+        const auto texels = textureTexels(width, height, depth);
+        if (a.empty() || a[0].kind == Value::Kind::Null || a[0].kind == Value::Kind::Undefined) {
+            texture->width() = width;
+            texture->height() = height;
+            texture->depth() = depth;
+            return std::static_pointer_cast<void>(texture);
+        }
         const std::size_t count = a[0].bytes.empty() ? a[0].numbers.size() : a[0].bytes.size() / typedArrayElementBytes(a[0].text);
-        if (width == 0 || height == 0 || depth == 0 || count != std::size_t(width) * height * depth * 4)
+        if (a[0].kind != Value::Kind::Numbers || count != texels * 4)
             throw Unsupported{"DataArrayTexture data must be width * height * depth * 4 RGBA values"};
         if (a[0].text == "Uint16Array") throw Unsupported{"DataArrayTexture data must be bytes or floats"};
         const uint16_t type = a[0].text == "Float32Array" ? kTextureFloatType : kTextureUnsignedByteType;
         if (a[0].bytes.empty() || !texture->setImageBytes(a[0].bytes, a[0].text, width, height, kTextureRGBAFormat, type, false))
             texture->setImage(a[0].bytes.empty() ? a[0].numbers : typedArrayNumbers(a[0].text, a[0].bytes), a[0].text,
                               width, height, kTextureRGBAFormat, type, false);
-        texture->depth = depth;
+        texture->depth() = depth;
         return std::static_pointer_cast<void>(texture);
     };
     // three's `texture.image.data = array` for an array texture: width * height * depth texels, uploaded on needsUpdate.
     layers.setters["image.data"] = [](void* self, const Value& v) {
         auto* texture = as<DataTexture>(self);
-        const std::size_t texels = std::size_t(texture->width) * texture->height * texture->depth;
+        const auto texels = textureTexels(texture->width(), texture->height(), texture->depth());
         const std::size_t count = v.bytes.empty() ? v.numbers.size() : v.bytes.size() / typedArrayElementBytes(v.text);
         // An empty array releases the CPU copy of texels the GPU holds (`source.dataReady = false`), as in three.
-        if (v.kind == Value::Kind::Numbers && count == 0 && !texture->dataReady) return std::vector<uint8_t>().swap(texture->data);
+        if (v.kind == Value::Kind::Numbers && count == 0 && !texture->dataReady()) return std::vector<uint8_t>().swap(texture->data());
         if (v.kind != Value::Kind::Numbers || texels == 0 || count != texels * 4)
             throw Unsupported{"image.data must be a typed array of width * height * depth * 4 values"};
-        const uint32_t depth = texture->depth;
-        if (v.bytes.empty() || !texture->setImageBytes(v.bytes, v.text, texture->width, texture->height, texture->format,
+        const uint32_t depth = texture->depth();
+        if (v.bytes.empty() || !texture->setImageBytes(v.bytes, v.text, texture->width(), texture->height(), texture->format,
                                                        texture->type, false)) {
             const std::vector<double> values = v.bytes.empty() ? v.numbers : typedArrayNumbers(v.text, v.bytes);
             if (texture->isHalfFloat()) checkHalfFloatBits(values);
-            texture->setImage(values, v.text, texture->width, texture->height, texture->format, texture->type, false);
+            texture->setImage(values, v.text, texture->width(), texture->height(), texture->format, texture->type, false);
         }
-        texture->depth = depth;
+        texture->depth() = depth;
     };
 }
 

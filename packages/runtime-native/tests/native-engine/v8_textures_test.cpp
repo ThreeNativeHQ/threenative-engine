@@ -76,7 +76,7 @@ std::string text(v8::Isolate* isolate, v8::Local<v8::Context> ctx, const char* s
 
 uint16_t half(const Texture& t, std::size_t i) {
     uint16_t bits = 0;
-    std::memcpy(&bits, t.data.data() + i * 2, 2);
+    std::memcpy(&bits, t.data().data() + i * 2, 2);
     return bits;
 }
 
@@ -96,7 +96,7 @@ void halfFloat() {
     CHECK(t != nullptr);
     if (!t) return;
     CHECK(t->type == 1016 && !t->isFloat());
-    CHECK(t->width == 2 && t->height == 1 && t->data.size() == 16 && t->hasImage());
+    CHECK(t->width() == 2 && t->height() == 1 && t->data().size() == 16 && t->hasImage());
     CHECK(half(*t, 0) == 0x3c00 && half(*t, 1) == 0xc000 && half(*t, 3) == 0x7c00 && half(*t, 7) == 0x7bff);
 
     // `image.data` replaces the texels without moving `version`; needsUpdate moves it once.
@@ -116,7 +116,7 @@ void halfFloat() {
               .find("image.data must be a typed array of width * height * 4 values") != std::string::npos);
     CHECK(text(rt.isolate, ctx, "new DataTexture(new Uint8Array([1, 2, 3, 4]), 1, 1, RGBAFormat, 1010)")
               .find("DataTexture type must be UnsignedByteType, FloatType or HalfFloatType") != std::string::npos);
-    CHECK(half(*t, 0) == 0x4000 && t->data.size() == 16);
+    CHECK(half(*t, 0) == 0x4000 && t->data().size() == 16);
 }
 
 void texture_disposal() {
@@ -126,8 +126,8 @@ void texture_disposal() {
         return tn::abi::tslCall("texture", nullptr, {tn::abi::TslArg::objectOf("Texture", value)}, serial)->name;
     };
     const auto image = std::make_shared<DataTexture>();
-    image->width = image->height = 1;
-    image->data = {1, 2, 3, 4};
+    image->width() = image->height() = 1;
+    image->data() = {1, 2, 3, 4};
     const auto name = binding(image);
     image->needsUpdate();
     const auto cached = image->version();

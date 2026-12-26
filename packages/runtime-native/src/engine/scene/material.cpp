@@ -5,6 +5,7 @@
 #include "engine/foundation/operation_trace.h"
 
 #include <atomic>
+#include <cmath>
 
 namespace tn::engine {
 
@@ -100,41 +101,79 @@ std::string_view Material::typeName() const {
     return "Material";
 }
 
+void Texture::copyOptions(const Texture& other) {
+    name = other.name;
+    source = other.source;
+    mapping = other.mapping;
+    wrapS = other.wrapS;
+    wrapT = other.wrapT;
+    wrapR = other.wrapR;
+    magFilter = other.magFilter;
+    minFilter = other.minFilter;
+    format = other.format;
+    type = other.type;
+    channel = other.channel;
+    internalFormat = other.internalFormat;
+    matrixAutoUpdate = other.matrixAutoUpdate;
+    normalized = other.normalized;
+    isArrayTexture = other.isArrayTexture;
+    isPMREMTexture = other.isPMREMTexture;
+    unpackAlignment = other.unpackAlignment;
+    flipY = other.flipY;
+    generateMipmaps = other.generateMipmaps;
+    mipmapsAutoUpdate = other.mipmapsAutoUpdate;
+    anisotropy = other.anisotropy;
+    colorSpace = other.colorSpace;
+    repeat = other.repeat;
+    offset = other.offset;
+    rotation = other.rotation;
+    center = other.center;
+    matrix = other.matrix;
+    renderTarget = other.renderTarget;
+}
+
+Texture& Texture::copy(const Texture& other, bool deferUpload) {
+    TN_TRACE_OPERATION();
+    // Preserve this texture's history, listeners, pending updates and member aliases.
+    const auto uploads = uploadVersion(), revision = version();
+    imageSource = other.imageSource;
+    version_ = uploads - imageSource->streamedMipVersion;
+    revision_ = revision - imageSource->streamedMipVersion - imageSource->storageRevision;
+    copyOptions(other);
+    missingWrapR = other.missingWrapR || (!other.array && !other.volume);
+    missingCompareFunction = other.missingCompareFunction || !other.depthTexture;
+    if (auto* data = dynamic_cast<DataTexture*>(this))
+        if (const auto* input = dynamic_cast<const DataTexture*>(&other)) data->sourceLanes = input->sourceLanes;
+    // The facade copies JSON metadata before setting needsUpdate. A cycle aborts the upload.
+    if (!deferUpload) needsUpdate();
+    if (depthTexture) {
+        // DepthTexture.copy marks the incoming source, then keeps a private image.
+        auto fresh = std::make_shared<TextureSource>();
+        fresh->storageDimensions = 3;
+        fresh->omittedWidth = imageSource->omittedWidth;
+        fresh->omittedHeight = imageSource->omittedHeight;
+        fresh->width = width();
+        fresh->height = height();
+        fresh->depth = depth();
+        imageSource = std::move(fresh);
+        compareFunction = other.compareFunction;
+        otherDepthType = other.otherDepthType;
+        version_ = uploads + 1;
+        revision_ = revision + 1;
+    }
+    return *this;
+}
+
 std::shared_ptr<Texture> Texture::clone() const {
     TN_TRACE_OPERATION();
     if (depthTexture) {
         // DepthTexture.copy in r188 replaces the shared source after Texture.copy marks it dirty.
-        // Start with fresh storage so every reference member binds to this clone's source.
         auto copy = std::make_shared<Texture>();
         copy->compareFunction = compareFunction;
-        copy->initDepth(width, height, depthType(), imageSource->omittedWidth, imageSource->omittedHeight);
-        copy->depth = depth;
-        copy->name = name;
-        copy->source = source;
-        copy->mapping = mapping;
-        copy->wrapS = wrapS;
-        copy->wrapT = wrapT;
-        copy->wrapR = wrapR;
-        copy->magFilter = magFilter;
-        copy->minFilter = minFilter;
-        copy->format = format;
-        copy->type = type;
-        copy->channel = channel;
-        copy->internalFormat = internalFormat;
-        copy->matrixAutoUpdate = matrixAutoUpdate;
-        copy->normalized = normalized;
-        copy->unpackAlignment = unpackAlignment;
-        copy->flipY = flipY;
-        copy->generateMipmaps = generateMipmaps;
-        copy->mipmapsAutoUpdate = mipmapsAutoUpdate;
-        copy->anisotropy = anisotropy;
-        copy->colorSpace = colorSpace;
-        copy->repeat = repeat;
-        copy->offset = offset;
-        copy->rotation = rotation;
-        copy->center = center;
-        copy->matrix = matrix;
-        copy->renderTarget = renderTarget;
+        copy->missingCompareFunction = missingCompareFunction;
+        copy->initDepth(width(), height(), depthType(), imageSource->omittedWidth, imageSource->omittedHeight);
+        copy->depth() = depth();
+        copy->copyOptions(*this);
         copy->setVersion(1);
         ++imageSource->version;
         return copy;
@@ -169,8 +208,8 @@ void Texture::initDepth(uint32_t w, uint32_t h, double publicType, bool omitWidt
     imageSource->storageDimensions = 3;
     imageSource->omittedWidth = omitWidth;
     imageSource->omittedHeight = omitHeight;
-    width = w;
-    height = h;
+    width() = w;
+    height() = h;
     otherDepthType = publicType;
     type = publicType == 1014 || publicType == 1015 ? uint16_t(publicType) : 0;
     format = 1026;
@@ -183,19 +222,19 @@ void Texture::initStorage(uint32_t w, uint32_t h, uint32_t d, bool isVolume) {
     storageTexture = true;
     volume = isVolume;
     imageSource->storageDimensions = volume ? 3 : 2;
-    width = w;
-    height = h;
-    depth = d;
+    width() = w;
+    height() = h;
+    depth() = d;
     minFilter = magFilter = uint16_t(TextureFilter::Linear);
     mipmapsAutoUpdate = !volume;
 }
 
 void Texture::setSize(uint32_t w, uint32_t h, uint32_t d) {
     TN_TRACE_OPERATION();
-    if (width == w && height == h && depth == d) return;
-    width = w;
-    height = h;
-    depth = d;
+    if (width() == w && height() == h && depth() == d) return;
+    width() = w;
+    height() = h;
+    depth() = d;
     retireView(true);
 }
 
@@ -223,14 +262,14 @@ bool RenderTarget::setSize(uint32_t w, uint32_t h, uint32_t d) {
     TN_TRACE_OPERATION();
     if (!layerTexture) throw std::logic_error("expected a layered render target");
     auto& output = *layerTexture;
-    if (output.width == w && output.height == h && imageDepth == d) return false;
+    if (output.width() == w && output.height() == h && imageDepth == d) return false;
     // The private 2D pass keeps its minimum allocation. Only the public image may be empty.
     setSize(w, h);
     gpu.reset();
-    output.width = w;
-    output.height = h;
+    output.width() = w;
+    output.height() = h;
     imageDepth = d;
-    if (!output.cube) output.depth = d;
+    if (!output.cube) output.depth() = d;
     // RenderTarget.dispose notifies the target, not the attached texture (r188 RenderTarget.js:405).
     output.retireView(true, false);
     return true;
@@ -251,6 +290,19 @@ void Texture::retireView(bool resized, bool notify) {
 void Texture::updateMatrix() {
     TN_TRACE_OPERATION();
     matrix.setUvTransform(offset.x, offset.y, repeat.x, repeat.y, rotation, center.x, center.y);
+}
+
+void Texture::addLayerUpdate(double index) {
+    TN_TRACE_OPERATION();
+    // JS Set preserves insertion order, coalesces NaNs and stores positive zero.
+    for (double value : pending_.layers)
+        if (value == index || (std::isnan(value) && std::isnan(index))) return;
+    pending_.layers.push_back(index == 0 ? 0 : index);
+}
+
+void Texture::clearLayerUpdates() {
+    TN_TRACE_OPERATION();
+    pending_.layers.clear();
 }
 
 void Texture::addUpdateRange(uint64_t start, uint64_t count) {

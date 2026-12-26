@@ -859,9 +859,9 @@ extern "C" int tnw_web_init_texture(const tn_handle_t* textureHandle, int texels
     auto* texture = textureOf(textureHandle);
     if (texture == nullptr) return refuse("TN_WASM_INIT_TEXTURE: not a texture");
     try {
-        texture->dataReady = texelsOnGpu == 0;
+        texture->dataReady() = texelsOnGpu == 0;
         renderer->initTexture(*texture);
-        if (texelsOnGpu != 0) std::vector<uint8_t>().swap(texture->data);
+        if (texelsOnGpu != 0) std::vector<uint8_t>().swap(texture->data());
         return 0;
     } catch (const std::exception& error) {
         return refuse(error.what());
@@ -876,10 +876,10 @@ extern "C" int tnw_web_texture_image(const tn_handle_t* textureHandle, uint32_t 
     auto* texture = textureOf(textureHandle);
     if (texture == nullptr || texture->volume || texture->array || texture->cube || w == 0 || h == 0)
         return refuse("TN_WASM_TEXTURE_IMAGE: an ImageBitmap with a size goes into a 2D texture only");
-    std::vector<uint8_t>().swap(texture->data);
-    texture->width = w;
-    texture->height = h;
-    texture->external = hostImage(id, w, h);
+    std::vector<uint8_t>().swap(texture->data());
+    texture->width() = w;
+    texture->height() = h;
+    texture->external() = hostImage(id, w, h);
     return 0;
 }
 

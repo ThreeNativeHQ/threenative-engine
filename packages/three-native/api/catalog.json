@@ -24800,6 +24800,24 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "isArrayTexture",
+          "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "isPMREMTexture",
+          "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -24967,6 +24985,25 @@
             {
               "parameters": [],
               "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "copy",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "source",
+                  "type": "Texture",
+                  "optional": false
+                }
+              ],
+              "returns": "this"
             }
           ],
           "status": {
@@ -34285,9 +34322,60 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "isDataArrayTexture",
+          "type": "true",
+          "mutable": false,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "layerUpdates",
+          "type": "Set<number>",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
-      "methods": []
+      "methods": [
+        {
+          "name": "addLayerUpdate",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "layerIndex",
+                  "type": "number",
+                  "optional": false
+                }
+              ],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "clearLayerUpdates",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        }
+      ]
     },
     {
       "name": "MeshPhysicalNodeMaterial",

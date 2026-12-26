@@ -1440,7 +1440,9 @@ export function defineBrowserClasses(
                       : Boolean(recursiveArg);
                   syncGraphMeta(from, to, recursive);
                 } else {
-                  copyUserData(from, to, !geometryClass);
+                  // The texture wrapper serializes metadata between adopting the Source and upload.
+                  if (!(method === "copy" && name.endsWith("Texture") && args[1] === true))
+                    copyUserData(from, to, !geometryClass);
                 }
               }
             }
@@ -2461,12 +2463,15 @@ export function defineBrowserClasses(
       link = link.extends ? entries.get(link.extends) : undefined
     )
       // Writable: three's own value classes assign `this.isColor = true` in their constructors.
-      for (const field of (link.fields ?? []).filter(isTypeFlagField))
+      for (const field of (link.fields ?? []).filter(isTypeFlagField)) {
+        // A registered getter takes precedence over a fallback type marker.
+        if (Object.getOwnPropertyDescriptor(cls.prototype, field.name)?.get) continue;
         Object.defineProperty(cls.prototype, field.name, {
           configurable: true,
           writable: true,
           value: true,
         });
+      }
   }
   // PRD-828: the engine advances a whole frame's animation rigs in one crossing. Core finds it by this
   // name and keeps its own per-rig loop when a backend installs nothing, so this cannot change a game

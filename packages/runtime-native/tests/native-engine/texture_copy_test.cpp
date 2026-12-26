@@ -14,8 +14,8 @@ using tn::engine::kVolumeTextureUsage;
 void volumeUsage() {
     tn::engine::DataTexture volume;
     volume.volume = true;
-    volume.width = volume.height = volume.depth = 1;
-    CHECK(volume.dataReady && volume.data.empty());
+    volume.width() = volume.height() = volume.depth() = 1;
+    CHECK(volume.dataReady() && volume.data().empty());
     CHECK(volume.hasImage());  // a null source can still receive a GPU copy
     CHECK((kVolumeTextureUsage & WGPUTextureUsage_TextureBinding) != 0);  // a material samples it
     CHECK((kVolumeTextureUsage & WGPUTextureUsage_CopyDst) != 0);         // wgpuQueueWriteTexture fills it

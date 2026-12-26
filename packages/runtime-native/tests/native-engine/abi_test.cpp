@@ -3725,7 +3725,7 @@ void compressed_texture_levels() {
     tn_handle_t texture{};
     CHECK(tn_construct(ctx, "CompressedTexture", args, 4, &texture, &d.value) == TN_OK);
     auto* engine = engineObject<tn::engine::Texture>(texture);
-    CHECK(engine && engine->mipmaps.size() == 2 && !engine->compressed() && !engine->flipY);
+    CHECK(engine && engine->mipmaps().size() == 2 && !engine->compressed() && !engine->flipY);
     tn_value_t format{};
     CHECK(tn_get(texture, "format", &format, &d.value) == TN_OK && format.number == 36492);  // three's block format
     uint8_t fine[64] = {1}, coarse[16] = {2};
@@ -3737,7 +3737,7 @@ void compressed_texture_levels() {
     CHECK(engine->compressed() && engine->residentLevel() == 1);
     const uint32_t version = engine->version();
     CHECK(tn_set(texture, "mipmaps.0.data", &fineValue, &d.value) == TN_OK);
-    CHECK(engine->residentLevel() == 0 && engine->version() != version && engine->mipmaps[0].data[0] == 1);
+    CHECK(engine->residentLevel() == 0 && engine->version() != version && engine->mipmaps()[0].data[0] == 1);
     CHECK(engine->imageSource->writtenLevels == 3u);
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
@@ -3755,6 +3755,10 @@ void texture_metadata(tn_context_t* ctx, Diag& d) {
         const bool mipmaps = std::string_view(cls) != "Storage3DTexture";
         const auto check = [&](tn_handle_t handle, bool edited) {
             tn_value_t result{};
+            for (const char* key : {"isArrayTexture", "isPMREMTexture"}) {
+                CHECK(tn_get(handle, key, &result, &d.value) == TN_OK);
+                CHECK(result.kind == TN_VALUE_BOOL && bool(result.boolean) == edited);
+            }
             CHECK(tn_get(handle, "channel", &result, &d.value) == TN_OK);
             CHECK(result.kind == TN_VALUE_NUMBER && result.number == (edited ? 2 : 0));
             CHECK(tn_get(handle, "internalFormat", &result, &d.value) == TN_OK);
@@ -3769,6 +3773,8 @@ void texture_metadata(tn_context_t* ctx, Diag& d) {
         const auto set = [&](bool edited) {
             const auto channel = num(edited ? 2 : 0), format = edited ? stringValue("RGBA8") : tn_value_t{};
             const auto matrix = boolean(!edited), normalized = boolean(edited), mip = boolean(mipmaps != edited);
+            CHECK(tn_set(texture, "isArrayTexture", &normalized, &d.value) == TN_OK);
+            CHECK(tn_set(texture, "isPMREMTexture", &normalized, &d.value) == TN_OK);
             CHECK(tn_set(texture, "channel", &channel, &d.value) == TN_OK);
             CHECK(tn_set(texture, "internalFormat", &format, &d.value) == TN_OK);
             CHECK(tn_set(texture, "matrixAutoUpdate", &matrix, &d.value) == TN_OK);
@@ -3786,6 +3792,83 @@ void texture_metadata(tn_context_t* ctx, Diag& d) {
         check(texture, false);
         check(clone.handle, true);
         CHECK(tn_get(texture, "version", &result, &d.value) == TN_OK && result.number == (canvas || compressed ? 1 : 0));
+    }
+}
+
+// r188 shares only the new image source. Held source, transform and pending-update identities matter.
+void texture_copy_sources(tn_context_t* ctx, Diag& d) {
+    const auto member = [&](tn_handle_t owner, const char* key) {
+        tn_value_t value{};
+        CHECK(tn_get(owner, key, &value, &d.value) == TN_OK && value.kind == TN_VALUE_HANDLE);
+        return value.handle;
+    };
+    const auto read = [&](tn_handle_t owner, const char* key) {
+        tn_value_t value{};
+        CHECK(tn_get(owner, key, &value, &d.value) == TN_OK && value.kind == TN_VALUE_NUMBER);
+        return value.number;
+    };
+    for (const char* cls : {"Texture", "DataTexture", "DataArrayTexture"}) {
+        const bool plain = std::string_view(cls) == "Texture", layered = std::string_view(cls) == "DataArrayTexture";
+        const auto make = [&](int width) {
+            const tn_value_t dimensions[]{stringValue("width"), num(width), stringValue("height"), num(3)};
+            tn_value_t image{};
+            image.kind = TN_VALUE_RECORD;
+            image.count = 2;
+            image.values = dimensions;
+            const uint8_t pixels[48]{9, 7};
+            const int depth = layered ? width : 1;
+            const tn_value_t args[]{bytes("Uint8Array", pixels, 12 * width * depth), num(width), num(3), num(depth)};
+            tn_handle_t handle{};
+            CHECK(tn_construct(ctx, cls, plain ? &image : args, plain ? 1 : layered ? 4 : 3, &handle, &d.value) == TN_OK);
+            return handle;
+        };
+        const auto dst = make(1), src = make(2);
+        if (!dst.type || !src.type) continue;
+        const auto id = engineObject<tn::engine::Texture>(dst)->ident.value();
+        const auto prior = member(dst, "source"), next = member(src, "source");
+        const auto offset = member(dst, "offset"), matrix = member(dst, "matrix");
+        const auto x = num(0.25), pmrem = num(4), version = num(7);
+        CHECK(tn_set(member(src, "offset"), "x", &x, &d.value) == TN_OK);
+        tn_value_t result{};
+        CHECK(tn_invoke(src, "updateMatrix", nullptr, 0, &result, &d.value) == TN_OK);
+        CHECK(tn_set(dst, "pmremVersion", &pmrem, &d.value) == TN_OK);
+        CHECK(tn_set(dst, "version", &version, &d.value) == TN_OK);
+        if (layered) {
+            const auto first = num(0), second = num(1), wrap = num(1002);
+            CHECK(tn_invoke(dst, "addLayerUpdate", &first, 1, &result, &d.value) == TN_OK);
+            CHECK(tn_invoke(src, "addLayerUpdate", &second, 1, &result, &d.value) == TN_OK);
+            CHECK(tn_set(src, "wrapR", &wrap, &d.value) == TN_OK);
+        }
+        const tn_value_t range[]{num(1), num(2)};
+        CHECK(tn_invoke(dst, "addUpdateRange", range, 2, &result, &d.value) == TN_OK);
+        CHECK(tn_invoke(dst, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto held = result.handle;
+        const double priorVersion = read(prior, "version"), nextVersion = read(next, "version");
+        const double inputVersion = read(src, "version");
+        Calls disposed;
+        CHECK(tn_set_callback(dst, "dispose", recordCall, &disposed, releaseCall, &d.value) == TN_OK);
+        for (int step = 1; step <= 2; ++step) {
+            const auto from = ref(step == 1 ? src : dst); // self-copy still publishes one update
+            CHECK(tn_invoke(dst, "copy", &from, 1, &result, &d.value) == TN_OK && same(result.handle, dst));
+            CHECK(!same(prior, next) && same(member(dst, "source"), next) && same(member(held, "source"), prior));
+            CHECK(read(prior, "version") == priorVersion && read(next, "version") == nextVersion + step);
+            CHECK(read(src, "version") == inputVersion && read(dst, "version") == 7 + step && read(dst, "pmremVersion") == 4);
+            CHECK(read(held, "image.width") == 1 && read(dst, "image.width") == 2 && read(dst, "image.height") == 3);
+            CHECK(same(member(dst, "offset"), offset) && same(member(dst, "matrix"), matrix));
+            CHECK(read(offset, "x") == 0.25 && read(member(held, "offset"), "x") == 0);
+            const auto elements = numbersOf(matrix, "elements", d);
+            CHECK(elements.size() == 9 && elements[6] == 0.25);
+            CHECK(engineObject<tn::engine::Texture>(dst)->ident.value() == id);
+            CHECK(tn_get(dst, "updateRanges", &result, &d.value) == TN_OK && text(result) == R"([{"count":2,"start":1}])");
+            if (layered) {
+                CHECK(read(dst, "image.depth") == 2 && read(held, "image.depth") == 1 && read(dst, "wrapR") == 1002);
+                CHECK(numbersOf(dst, "layerUpdates", d) == std::vector<double>{0});
+                CHECK(numbersOf(src, "layerUpdates", d) == std::vector<double>{1});
+            }
+        }
+        CHECK(disposed.invoked == 0 && disposed.released == 0);
+        CHECK(tn_invoke(dst, "dispose", nullptr, 0, &result, &d.value) == TN_OK && disposed.invoked == 1);
+        CHECK(tn_set_callback(dst, "dispose", nullptr, nullptr, nullptr, &d.value) == TN_OK && disposed.released == 1);
     }
 }
 
@@ -3872,12 +3955,58 @@ void data_texture_bytes() {
     Diag d;
     CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
     texture_metadata(ctx, d);
+    texture_copy_sources(ctx, d);
+    // A copy of a sized, empty image can receive its pixels later through either alias.
+    for (const char* cls : {"DataTexture", "DataArrayTexture"}) {
+        const bool layered = std::string_view(cls) == "DataArrayTexture";
+        const unsigned depth = layered ? 3 : 1;
+        tn_value_t args[]{tn_value_t{}, num(2), num(2), num(depth)};
+        args[0].kind = layered ? TN_VALUE_UNDEFINED : TN_VALUE_NULL;
+        tn_handle_t src{}, dst{};
+        CHECK(tn_construct(ctx, cls, args, layered ? 4 : 3, &src, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, cls, nullptr, 0, &dst, &d.value) == TN_OK);
+        if (!src.type || !dst.type) continue;
+        const auto from = ref(src);
+        tn_value_t result{};
+        CHECK(tn_invoke(dst, "copy", &from, 1, &result, &d.value) == TN_OK && same(result.handle, dst));
+        const auto* shared = engineObject<tn::engine::Texture>(src);
+        CHECK(shared->width() == 2 && shared->height() == 2 && shared->depth() == depth);
+        CHECK(shared->data().empty() && shared->dataReady());
+        uint8_t data[48]{7};
+        const auto pixels = bytes("Uint8Array", data, 16 * depth);
+        CHECK(tn_set(dst, "image.data", &pixels, &d.value) == TN_OK);
+        CHECK(shared->data().size() == 16 * depth && shared->data().front() == 7);
+        CHECK(shared->depth() == depth && shared->imageSource->version == 1);
+        for (double bad : {-1.0, 1.5, 4294967296.0}) {
+            args[layered ? 3 : 1] = num(bad);
+            tn_handle_t refused{};
+            CHECK(tn_construct(ctx, cls, args, layered ? 4 : 3, &refused, &d.value) != TN_OK);
+        }
+        args[1] = args[2] = args[3] = num(4294967295.0);
+        tn_handle_t refused{};
+        CHECK(tn_construct(ctx, cls, args, layered ? 4 : 3, &refused, &d.value) != TN_OK);
+    }
+    for (int depth : {1, 3}) {
+        const tn_value_t dimensions[]{stringValue("width"), num(2), stringValue("height"), num(1),
+                                      stringValue("depth"), num(depth)};
+        tn_value_t image{};
+        image.kind = TN_VALUE_RECORD;
+        image.count = 3;
+        image.values = dimensions;
+        tn_handle_t texture{};
+        CHECK(tn_construct(ctx, "Texture", &image, 1, &texture, &d.value) == TN_OK);
+        tn_value_t field{};
+        CHECK(tn_get(texture, "isArrayTexture", &field, &d.value) == TN_OK);
+        CHECK(field.kind == TN_VALUE_BOOL && bool(field.boolean) == (depth > 1));
+        const auto* data = engineObject<tn::engine::Texture>(texture);
+        CHECK(data && data->width() == 2 && data->height() == 1 && data->depth() == unsigned(depth) && !data->array);
+    }
     texture_unpack_alignment(ctx, d);
     const auto texels = [&](const tn_value_t& data, double type) {
         const tn_value_t args[5] = {data, num(1), num(1), num(1023), num(type)};
         tn_handle_t texture{};
         if (tn_construct(ctx, "DataTexture", args, 5, &texture, &d.value) != TN_OK) return std::vector<uint8_t>{};
-        return engineObject<tn::engine::DataTexture>(texture)->data;
+        return engineObject<tn::engine::DataTexture>(texture)->data();
     };
     const auto same = [](const std::vector<uint8_t>& data, const void* expected, size_t size) {
         return data.size() == size && std::memcmp(data.data(), expected, size) == 0;
@@ -3902,12 +4031,12 @@ void data_texture_bytes() {
         if (redTexture.index != 0 || redTexture.generation != 0) {
             const auto* widened = engineObject<tn::engine::DataTexture>(redTexture);
             const uint16_t expected[8] = {0x3800, 0, 0, 0x3c00, 0x3c00, 0, 0, 0x3c00};
-            CHECK(widened->format == 1023 && same(widened->data, expected, sizeof(expected)));
+            CHECK(widened->format == 1023 && same(widened->data(), expected, sizeof(expected)));
             const uint16_t next[2] = {0x3c00, 0x3800};
             const tn_value_t redImage = bytes("Uint16Array", next, 2);
             CHECK(tn_set(redTexture, "image.data", &redImage, &d.value) == TN_OK);
             const uint16_t updated[8] = {0x3c00, 0, 0, 0x3c00, 0x3800, 0, 0, 0x3c00};
-            CHECK(same(widened->data, updated, sizeof(updated)));
+            CHECK(same(widened->data(), updated, sizeof(updated)));
         }
         // One and two channels keep their bits as well: no 64-bit number for each of the millions of values of a field.
         const tn_value_t pairArgs[5] = {bytes("Float32Array", floats, 4), num(2), num(1), num(1030), num(1015)};
@@ -3915,17 +4044,17 @@ void data_texture_bytes() {
         CHECK(tn_construct(ctx, "DataTexture", pairArgs, 5, &pair, &d.value) == TN_OK);
         const auto* two = engineObject<tn::engine::DataTexture>(pair);
         const uint32_t filled[8] = {floats[0], floats[1], 0, 0x3f800000u, floats[2], floats[3], 0, 0x3f800000u};
-        CHECK(two->format == 1023 && same(two->data, filled, sizeof(filled)));
+        CHECK(two->format == 1023 && same(two->data(), filled, sizeof(filled)));
         const uint32_t turned[4] = {floats[2], floats[0], floats[3], floats[1]};
         const tn_value_t pairImage = bytes("Float32Array", turned, 4);
         CHECK(tn_set(pair, "image.data", &pairImage, &d.value) == TN_OK);
         const uint32_t refilled[8] = {turned[0], turned[1], 0, 0x3f800000u, turned[2], turned[3], 0, 0x3f800000u};
-        CHECK(same(two->data, refilled, sizeof(refilled)));
+        CHECK(same(two->data(), refilled, sizeof(refilled)));
         const uint8_t foam[4] = {9, 200, 255, 0};
         const tn_value_t foamArgs[5] = {bytes("Uint8Array", foam, 4), num(2), num(1), num(1030), num(1009)};
         CHECK(tn_construct(ctx, "DataTexture", foamArgs, 5, &pair, &d.value) == TN_OK);
         const uint8_t wideFoam[8] = {9, 200, 0, 255, 255, 0, 0, 255};
-        CHECK(same(engineObject<tn::engine::DataTexture>(pair)->data, wideFoam, sizeof(wideFoam)));
+        CHECK(same(engineObject<tn::engine::DataTexture>(pair)->data(), wideFoam, sizeof(wideFoam)));
     }
 
     // `image.data = array` keeps the bytes the same way, and the new texels wait for needsUpdate.
@@ -3937,7 +4066,7 @@ void data_texture_bytes() {
     const uint32_t version = data->version();
     const tn_value_t image = bytes("Float32Array", floats, 4);
     CHECK(tn_set(texture, "image.data", &image, &d.value) == TN_OK);
-    CHECK(same(data->data, floats, sizeof(floats)));
+    CHECK(same(data->data(), floats, sizeof(floats)));
     CHECK(data->version() == version);
     const tn_value_t short_ = bytes("Float32Array", floats, 3);
     CHECK(tn_set(texture, "image.data", &short_, &d.value) != TN_OK);
@@ -3951,7 +4080,7 @@ void data_texture_bytes() {
     const auto halfData = bytes("Uint16Array", halves, 4);
     CHECK(tn_set(cube, "image.data", &halfData, &d.value) == TN_OK);
     const auto* cubeData = engineObject<tn::engine::DataTexture>(cube);
-    CHECK(cubeData && cubeData->type == 1016 && same(cubeData->data, halves, sizeof(halves)));
+    CHECK(cubeData && cubeData->type == 1016 && same(cubeData->data(), halves, sizeof(halves)));
 
     // Disposal releases every MRT pass but reports only the public target event.
     {
@@ -3995,11 +4124,11 @@ void data_texture_bytes() {
             tn_value_t result{};
             const tn_value_t invalid[] = {num(5), num(3), num(-1)};
             CHECK(tn_invoke(pass, "setSize", invalid, 3, &result, &d.value) == TN_ERROR_UNSUPPORTED);
-            CHECK(layer->gpu && output->width == 2 && output->ident.value() == initial);
+            CHECK(layer->gpu && output->width() == 2 && output->ident.value() == initial);
             const tn_value_t resize[] = {num(5), num(3), num(2)};
             CHECK(tn_invoke(pass, "setSize", resize, 3, &result, &d.value) == TN_OK && result.boolean);
             const auto next = output->ident.value();
-            CHECK(!layer->gpu && next != initial && layer->width == 5 && output->width == 5 && output->depth == 2);
+            CHECK(!layer->gpu && next != initial && layer->width == 5 && output->width() == 5 && output->depth() == 2);
             CHECK(tn_invoke(pass, "setSize", resize, 3, &result, &d.value) == TN_OK && !result.boolean);
             CHECK(output->ident.value() == next && output->uploadVersion() == version && output->imageSource->version == shared);
         }
@@ -4011,8 +4140,38 @@ void data_texture_bytes() {
     tn_handle_t layers{};
     CHECK(tn_construct(ctx, "DataArrayTexture", layerArgs, 4, &layers, &d.value) == TN_OK);
     const auto* layerData = engineObject<tn::engine::DataTexture>(layers);
-    CHECK(layerData && layerData->array && !layerData->volume && layerData->depth == 3 && layerData->hasImage());
-    CHECK(layerData && same(layerData->data, layerBytes, sizeof(layerBytes)));
+    CHECK(layerData && layerData->array && !layerData->volume && layerData->depth() == 3 && layerData->hasImage());
+    CHECK(layerData && same(layerData->data(), layerBytes, sizeof(layerBytes)));
+    {
+        tn_value_t field{};
+        CHECK(tn_get(layers, "isArrayTexture", &field, &d.value) == TN_OK && field.kind == TN_VALUE_BOOL && !field.boolean);
+        CHECK(tn_get(layers, "isDataArrayTexture", &field, &d.value) == TN_OK && field.kind == TN_VALUE_BOOL && field.boolean);
+        CHECK(tn_get(layers, "layerUpdates", &field, &d.value) == TN_OK && field.kind == TN_VALUE_NUMBERS && !field.count);
+        CHECK(tn_get(layers, "version", &field, &d.value) == TN_OK);
+        const double initial = field.number;
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        for (const double index : {2., 2., -1., 1.5, -0., 0., nan, nan}) {
+            const auto arg = num(index);
+            CHECK(tn_invoke(layers, "addLayerUpdate", &arg, 1, &field, &d.value) == TN_OK && field.kind == TN_VALUE_UNDEFINED);
+        }
+        const auto pending = numbersOf(layers, "layerUpdates", d);
+        CHECK(pending.size() == 5 && pending[0] == 2 && pending[1] == -1 && pending[2] == 1.5 &&
+              pending[3] == 0 && !std::signbit(pending[3]) && std::isnan(pending[4]));
+        CHECK(tn_get(layers, "version", &field, &d.value) == TN_OK && field.number == initial);
+        CHECK(tn_invoke(layers, "clone", nullptr, 0, &field, &d.value) == TN_OK && field.kind == TN_VALUE_HANDLE);
+        const auto cloned = field.handle;
+        CHECK(tn_get(cloned, "layerUpdates", &field, &d.value) == TN_OK && field.kind == TN_VALUE_NUMBERS && !field.count);
+        CHECK(numbersOf(layers, "layerUpdates", d).size() == 5);
+        const double replacement[]{4, 1, 4};
+        const auto values = numberList(replacement, 3);
+        CHECK(tn_set(layers, "layerUpdates", &values, &d.value) == TN_OK);
+        CHECK(numbersOf(layers, "layerUpdates", d) == (std::vector<double>{4, 1}));
+        for (int i = 0; i < 2; ++i) {
+            CHECK(tn_invoke(layers, "clearLayerUpdates", nullptr, 0, &field, &d.value) == TN_OK && field.kind == TN_VALUE_UNDEFINED);
+            CHECK(tn_get(layers, "layerUpdates", &field, &d.value) == TN_OK && field.kind == TN_VALUE_NUMBERS && !field.count);
+        }
+        CHECK(tn_get(layers, "version", &field, &d.value) == TN_OK && field.number == initial);
+    }
     const auto mirrored = num(1002);
     CHECK(tn_set(layers, "wrapR", &mirrored, &d.value) == TN_OK);
     if (layerData) {
@@ -4023,28 +4182,28 @@ void data_texture_bytes() {
 
     tn::engine::Texture depth;
     depth.depthTexture = true;
-    depth.width = 13;
-    depth.height = 7;
+    depth.width() = 13;
+    depth.height() = 7;
     depth.type = 1015;
     depth.format = 1026;
-    depth.dataReady = false;
+    depth.dataReady() = false;
     depth.offset.x = 0.25;
     depth.matrix.elements[6] = 0.125;
     depth.needsUpdate();
     depth.needsUpdate();
     const auto depthCopy = depth.clone();
-    CHECK(depthCopy->depthTexture && depthCopy->width == 13 && depthCopy->height == 7);
+    CHECK(depthCopy->depthTexture && depthCopy->width() == 13 && depthCopy->height() == 7);
     CHECK(depthCopy->format == 1026 && depthCopy->type == 1015);
     CHECK(depthCopy->depthType() == 1015);
     CHECK(depthCopy->offset.x == 0.25 && depthCopy->matrix.elements[6] == 0.125);
-    CHECK(depthCopy->imageSource != depth.imageSource && depthCopy->dataReady);
+    CHECK(depthCopy->imageSource != depth.imageSource && depthCopy->dataReady());
     CHECK(depthCopy->version() == 1 && depthCopy->imageSource->version == 0);
-    CHECK(depth.version() == 2 && depth.imageSource->version == 3 && !depth.dataReady);
-    depthCopy->width = 29;
-    CHECK(depthCopy->imageSource->width == 29 && depth.width == 13);
-    CHECK(&depthCopy->data == &depthCopy->imageSource->data);
-    CHECK(&depthCopy->mipmaps == &depthCopy->imageSource->mipmaps);
-    CHECK(&depthCopy->external == &depthCopy->imageSource->external);
+    CHECK(depth.version() == 2 && depth.imageSource->version == 3 && !depth.dataReady());
+    depthCopy->width() = 29;
+    CHECK(depthCopy->imageSource->width == 29 && depth.width() == 13);
+    CHECK(&depthCopy->data() == &depthCopy->imageSource->data);
+    CHECK(&depthCopy->mipmaps() == &depthCopy->imageSource->mipmaps);
+    CHECK(&depthCopy->external() == &depthCopy->imageSource->external);
     const tn_value_t shortLayers[4] = {bytes("Uint8Array", layerBytes, 2 * 2 * 2 * 4), num(2), num(2), num(3)};
     tn_handle_t refusedLayers{};
     CHECK(tn_construct(ctx, "DataArrayTexture", shortLayers, 4, &refusedLayers, &d.value) != TN_OK);
@@ -5774,7 +5933,7 @@ void starter_post_bindings() {
             const auto made = std::static_pointer_cast<tn::engine::RenderTarget>(tn::abi::objectOf(array)->ptr);
             CHECK(made->layers == 16 && made->more.size() == 1 && made->more[0]->layers == 16);
             for (const auto& texture : tn::engine::RenderTarget::texturesOf(*made))
-                CHECK(texture->array && texture->depth == 16 && texture->generateMipmaps && texture->minFilter == 1008);
+                CHECK(texture->array && texture->isArrayTexture && texture->depth() == 16 && texture->generateMipmaps && texture->minFilter == 1008);
         }
     }
     CHECK(tn_context_destroy(context, &diagnostic) == TN_OK);
@@ -5963,7 +6122,7 @@ void starter_post_bindings() {
     const auto volume = std::make_shared<tn::engine::DataTexture>();
     volume->volume = true;
     volume->setImage(std::vector<double>(32, 0.5), "Float32Array", 2, 2, 1023, 1015);
-    volume->depth = 2;
+    volume->depth() = 2;
     const auto lut = call("texture3D", {TslArg::objectOf("Data3DTexture", volume)});
     if (!lut) return;
     const auto graded = call("lut3D", {TslArg::of(scene), TslArg::of(lut), TslArg::of(2.0), TslArg::of(intensity)});
@@ -5994,7 +6153,7 @@ void starter_post_bindings() {
         const auto layers = std::make_shared<tn::engine::DataTexture>();
         layers->array = true;
         layers->setImage(std::vector<double>(48, 128), "Uint8Array", 2, 2, 1023, 1009);
-        layers->depth = 3;
+        layers->depth() = 3;
         const auto sampled = call("texture", {TslArg::objectOf("DataArrayTexture", layers)});
         const auto sampledReceiver = sampled ? TslArg::of(sampled) : TslArg::other();
         const auto layered = sampled ? tn::abi::tslCall("depth", &sampledReceiver, {TslArg::of(g::int_(2))}, serial) : nullptr;
@@ -6109,7 +6268,7 @@ void tsl_texture_store() {
     uint64_t serial = 0;
     const auto texture = std::make_shared<tn::engine::Texture>();
     texture->storageTexture = true;
-    texture->width = 16; texture->height = 8;
+    texture->width() = 16; texture->height() = 8;
     const auto object = TslArg::objectOf("StorageTexture", texture);
     const auto target = tn::abi::tslCall("storageTexture", nullptr, {object}, serial);
     CHECK(target && target->object == texture && target->lanes == "rgba8unorm");
@@ -6161,7 +6320,7 @@ void tsl_storage_texture_read() {
     uint64_t serial = 0;
     const auto texture = std::make_shared<tn::engine::Texture>();
     texture->storageTexture = true;
-    texture->width = 16; texture->height = 8;
+    texture->width() = 16; texture->height() = 8;
     const auto target = tn::abi::tslCall("storageTexture", nullptr, {TslArg::objectOf("StorageTexture", texture)}, serial);
     const TslArg self = TslArg::of(target);
     const auto readOnly = tn::abi::tslCall("toReadOnly", &self, {}, serial);
@@ -6178,7 +6337,7 @@ void tsl_storage_texture_read() {
     // The texel feeds a store into a second storage texture, so the lowered kernel reads the first.
     const auto out = std::make_shared<tn::engine::Texture>();
     out->storageTexture = true;
-    out->width = 16; out->height = 8;
+    out->width() = 16; out->height() = 8;
     tn::abi::TslScopes scopes;
     g::Node made, body;
     CHECK(scopes.call("scope:open", nullptr, {}, made));
@@ -6226,7 +6385,7 @@ void tsl_storage_texture_3d() {
     const auto aliasRevision = alias->version();
     const auto sourceVersion = resized.imageSource->version;
     resized.setSize(4, 4, 0);
-    CHECK(!alias->sampleable() && alias->depth == 0);
+    CHECK(!alias->sampleable() && alias->depth() == 0);
     CHECK(alias->version() != aliasRevision);
     CHECK(alias->uploadVersion() == 1 && alias->imageSource->version == sourceVersion);
 
@@ -6236,7 +6395,7 @@ void tsl_storage_texture_3d() {
     uint64_t serial = 0;
     const auto texture = std::make_shared<tn::engine::Texture>();
     texture->storageTexture = true; texture->volume = true;
-    texture->width = 8; texture->height = 4; texture->depth = 2;
+    texture->width() = 8; texture->height() = 4; texture->depth() = 2;
     const auto object = TslArg::objectOf("Storage3DTexture", texture);
     const auto coord = tn::abi::tslCall("uvec3", nullptr, {TslArg::of(1.0), TslArg::of(2.0), TslArg::of(1.0)}, serial);
     CHECK(coord->type == Type::vec(3, Type::Scalar::U32));
@@ -6257,7 +6416,7 @@ void tsl_storage_texture_3d() {
     CHECK(sampled && sampled->textureObject() == texture);
     bool refused = false;
     const auto flat = std::make_shared<tn::engine::Texture>();
-    flat->storageTexture = true; flat->width = 8; flat->height = 4;
+    flat->storageTexture = true; flat->width() = 8; flat->height() = 4;
     try { tn::abi::tslCall("texture3D", nullptr, {TslArg::objectOf("StorageTexture", flat)}, serial); }
     catch (const std::runtime_error& e) { refused = std::string(e.what()).find("texture3D needs") != std::string::npos; }
     CHECK(refused);
@@ -6272,7 +6431,7 @@ void tsl_cube_texture() {
     uint64_t serial = 0;
     const auto cube = std::make_shared<tn::engine::Texture>();
     cube->array = cube->cube = true;
-    cube->width = cube->height = 8; cube->depth = 6; cube->dataReady = false;
+    cube->width() = cube->height() = 8; cube->depth() = 6; cube->dataReady() = false;
     const auto node = TslArg::of(tn::abi::tslCall("cubeTexture", nullptr, {TslArg::objectOf("CubeTexture", cube)}, serial));
     const auto sampled = tn::abi::tslCall("sample", &node, {TslArg::of(g::vec3({g::float_(1), g::float_(0), g::float_(0)}))}, serial);
     CHECK(sampled && sampled->textureObject() == cube);
@@ -6300,7 +6459,7 @@ void tsl_cube_texture() {
     } catch (const std::runtime_error& e) { refused = std::string(e.what()).find("TN_TSL cubeTexture") != std::string::npos; }
     CHECK(refused);
     const auto flat = std::make_shared<tn::engine::Texture>();
-    flat->width = flat->height = 8; flat->dataReady = false;
+    flat->width() = flat->height() = 8; flat->dataReady() = false;
     refused = false;
     try { tn::abi::tslCall("cubeTexture", nullptr, {TslArg::objectOf("Texture", flat)}, serial); }
     catch (const std::runtime_error& e) { refused = std::string(e.what()).find("cubeTexture needs") != std::string::npos; }
@@ -6315,7 +6474,7 @@ void tsl_texture_level_argument() {
     using tn::abi::TslArg;
     uint64_t serial = 0;
     const auto map = std::make_shared<tn::engine::Texture>();
-    map->width = map->height = 8; map->dataReady = false;
+    map->width() = map->height() = 8; map->dataReady() = false;
     const auto at = TslArg::of(g::vec2({g::float_(0.25f), g::float_(0.5f)}));
     const auto wgsl = [&](const char* name, const std::vector<TslArg>& args) -> std::string {
         try {

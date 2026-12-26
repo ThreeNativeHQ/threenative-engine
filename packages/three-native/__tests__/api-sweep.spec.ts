@@ -1867,6 +1867,153 @@ it("checks disposal dispatch even when the return is undefined", () => {
   expect(runCases(dispose, upstream, () => upstream).outcomes[id]).toBe("pass");
 });
 
+it("checks source sharing, retained UV transforms, listeners and self-copy versions", () => {
+  const upstream = { Texture, DataTexture, DataArrayTexture };
+  const ids = Object.keys(upstream).flatMap((name) => [
+    `${name}.copy(${name})`,
+    `${name}.copy(self)`,
+  ]);
+  const cases = buildCases(upstream, new Map()).cases.filter(({ id }) => ids.includes(id));
+  expect(cases).toHaveLength(6);
+  const baseline = runCases(cases, upstream, () => upstream);
+  for (const id of ids) expect(baseline.outcomes[id], id).toBe("pass");
+
+  class Aliased extends Texture {
+    override copy(source: Texture) {
+      super.copy(source);
+      Reflect.set(this, "offset", source.offset);
+      return this;
+    }
+  }
+  class Detached extends DataTexture {
+    override copy(source: DataTexture) {
+      const held = this.source;
+      super.copy(source);
+      Reflect.set(this, "source", held);
+      return this;
+    }
+  }
+  class NoSelf extends DataArrayTexture {
+    override copy(source: DataArrayTexture): this {
+      return source === this ? this : super.copy(source);
+    }
+  }
+  class LostListeners extends Texture {
+    override copy(source: Texture) {
+      super.copy(source);
+      Reflect.deleteProperty(this, "_listeners");
+      return this;
+    }
+  }
+  for (const [id, replacement] of [
+    ["Texture.copy(Texture)", { Texture: Aliased }],
+    ["Texture.copy(Texture)", { Texture: LostListeners }],
+    ["DataTexture.copy(DataTexture)", { DataTexture: Detached }],
+    ["DataArrayTexture.copy(self)", { DataArrayTexture: NoSelf }],
+  ] as const) {
+    const result = runCases(cases, upstream, () => ({ ...upstream, ...replacement }));
+    expect(result.outcomes[id], id).toBe("mismatch");
+  }
+});
+
+it("observes retained layer sets, ordering, external mutations and copy isolation", () => {
+  const upstream = { DataArrayTexture };
+  const cases = buildCases(upstream, new Map()).cases.filter(({ id }) =>
+    /DataArrayTexture\.(layerUpdates|addLayerUpdate|clearLayerUpdates|copy\(DataArrayTexture\)|clone)/u.test(
+      id,
+    ),
+  );
+  expect(cases).toHaveLength(10);
+  expect(Object.values(runCases(cases, upstream, () => upstream).outcomes)).toEqual(
+    cases.map(() => "pass"),
+  );
+  class Snapshot extends DataArrayTexture {
+    constructor() {
+      super();
+      Object.defineProperty(this, "layerUpdates", { get: () => new Set() });
+    }
+  }
+  class Aliased extends DataArrayTexture {
+    override copy(source: DataArrayTexture) {
+      super.copy(source);
+      this.layerUpdates = source.layerUpdates;
+      return this;
+    }
+  }
+  class Broken extends DataArrayTexture {
+    override addLayerUpdate(index: number) {
+      this.layerUpdates.delete(index);
+      this.layerUpdates.add(index);
+    }
+    override clearLayerUpdates() {
+      this.layerUpdates = new Set();
+    }
+  }
+  class Fluent extends DataArrayTexture {
+    override addLayerUpdate(index: number) {
+      super.addLayerUpdate(index);
+      return this;
+    }
+    override clearLayerUpdates() {
+      super.clearLayerUpdates();
+      return this;
+    }
+  }
+  for (const [method, impl] of [
+    ["layerUpdates (read)", Snapshot],
+    ["layerUpdates = Set", Broken],
+    ["addLayerUpdate(2)", Broken],
+    ["addLayerUpdate(-1)", Fluent],
+    ["clearLayerUpdates()", Broken],
+    ["clearLayerUpdates()", Fluent],
+    ["copy(DataArrayTexture)", Aliased],
+    ["clone()", Aliased],
+  ] as const) {
+    const id = `DataArrayTexture.${method}`;
+    const result = runCases(cases, upstream, () => ({ DataArrayTexture: impl }));
+    expect(result.outcomes[id], id).toBe("mismatch");
+  }
+});
+
+it("checks texture array and PMREM flags across constructors, mutations and clones", () => {
+  const upstream = {
+    Texture,
+    DataTexture,
+    Data3DTexture,
+    DataArrayTexture,
+    DepthTexture,
+    StorageTexture,
+    Storage3DTexture,
+  };
+  const cases = buildCases(upstream, new Map()).cases.filter(({ id }) =>
+    /\.(isArrayTexture|isPMREMTexture) \(read\)$|\[array flag\]$/u.test(id),
+  );
+  expect(cases).toHaveLength(18);
+  expect(Object.values(runCases(cases, upstream, () => upstream).outcomes)).toEqual(
+    cases.map(() => "pass"),
+  );
+  class Lost extends Texture {
+    override clone() {
+      const copy = super.clone();
+      Object.assign(copy, { isArrayTexture: false, isPMREMTexture: false });
+      return copy;
+    }
+  }
+  const result = runCases(cases, upstream, () => ({ ...upstream, Texture: Lost }));
+  for (const field of ["isArrayTexture", "isPMREMTexture"])
+    expect(result.outcomes[`Texture.${field} (read)`]).toBe("mismatch");
+  class Ignored extends Texture {
+    constructor(image?: unknown) {
+      super(image);
+      Object.assign(this, { isArrayTexture: false });
+    }
+  }
+  const ignored = runCases(cases, upstream, () => ({ ...upstream, Texture: Ignored }));
+  expect(ignored.outcomes["new Texture({ width: 1, height: 1, depth: 3 }) [array flag]"]).toBe(
+    "mismatch",
+  );
+});
+
 it("observes texture metadata, live UV vectors and source identity across clones", () => {
   const upstream = {
     Texture,

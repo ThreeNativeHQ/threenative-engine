@@ -1107,6 +1107,111 @@ function defineCurveCache(ctor: Constructor) {
   });
 }
 
+// Only plain dimension records cross as Texture options. Pixel buffers, canvases
+// and image hosts keep their existing upload paths.
+export function dimensionImage(image: unknown): image is object {
+  if (!image || typeof image !== "object" || Object.getPrototypeOf(image) !== Object.prototype)
+    return false;
+  const keys = Reflect.ownKeys(image);
+  return (
+    keys.includes("width") &&
+    keys.includes("height") &&
+    keys.every(
+      (key) =>
+        (key === "width" || key === "height" || key === "depth") &&
+        typeof Object.getOwnPropertyDescriptor(image, key)?.value === "number",
+    )
+  );
+}
+
+// Texture.copy changes the C++ Source handle. Only image payloads that cannot
+// cross the ABI (typed arrays, host images and their original identity) live here.
+export function createTextureImages() {
+  const cells = new WeakMap<object, { data: unknown }>();
+  function set(texture: object, image: unknown) {
+    const cell = cells.get(texture);
+    if (cell) cell.data = image;
+    else cells.set(texture, { data: image });
+  }
+  function install(
+    prototype: object,
+    transferred: (from: object, to: object) => void,
+    publish: (from: object) => void,
+  ) {
+    const field = Object.getOwnPropertyDescriptor(prototype, "source");
+    const image = Object.getOwnPropertyDescriptor(prototype, "image");
+    const clone = Object.getOwnPropertyDescriptor(prototype, "clone");
+    const copy = Object.getOwnPropertyDescriptor(prototype, "copy");
+    const read = field?.get;
+    function share(from: object, to: object) {
+      const cell = cells.get(from);
+      if (cell) cells.set(to, cell);
+      else cells.delete(to);
+      transferred(from, to);
+    }
+    if (read && field?.configurable)
+      Object.defineProperty(prototype, "source", {
+        ...field,
+        get(this: object) {
+          const source = read.call(this);
+          const cell = cells.get(this);
+          if (cell && !Object.hasOwn(source, "data"))
+            Object.defineProperty(source, "data", {
+              configurable: true,
+              enumerable: true,
+              get: () => cell.data,
+              set: (value) => {
+                cell.data = value;
+              },
+            });
+          return source;
+        },
+      });
+    Object.defineProperty(prototype, "image", {
+      configurable: true,
+      get(this: object) {
+        const cell = cells.get(this);
+        return cell ? cell.data : image?.get?.call(this);
+      },
+      set(this: object, value: unknown) {
+        set(this, value);
+      },
+    });
+    // A held typed array can change without a setter. Send its current pixels
+    // before the C++ clone dirties the shared Source. Copy uses needsUpdate.
+    if (clone?.value)
+      Object.defineProperty(prototype, "clone", {
+        ...clone,
+        value(this: object) {
+          publish(this);
+          const result = clone.value.call(this);
+          share(this, result);
+          return result;
+        },
+      });
+    if (copy?.value)
+      Object.defineProperty(prototype, "copy", {
+        ...copy,
+        value(this: object, from: object) {
+          // Three switches Source before it serializes userData. Only a successful
+          // serialization publishes the pixels and increments the two versions.
+          const result = copy.value.call(this, from, true);
+          share(from, this);
+          if ("userData" in from)
+            Reflect.set(this, "userData", JSON.parse(JSON.stringify(from.userData)));
+          Reflect.set(this, "needsUpdate", true);
+          return result;
+        },
+      });
+  }
+  return {
+    install,
+    set,
+    get: (texture: object) => cells.get(texture)?.data,
+    has: (texture: object) => cells.has(texture),
+  };
+}
+
 // Clones share the Source and its live dimensions, even when a caller first reads source.data.
 export function defineStorageImages(classes: Readonly<Record<string, unknown>>) {
   type Source = { readonly __storageSize?: (number | undefined)[] };
@@ -1173,7 +1278,6 @@ export function defineStorageImages(classes: Readonly<Record<string, unknown>>) 
         },
       },
       isTexture: { configurable: true, value: true },
-      isArrayTexture: { configurable: true, value: false },
     });
   }
 }
@@ -1289,7 +1393,6 @@ const FLAGGED_CLASSES = [
   "CanvasTexture",
   "CubeTexture",
   "Data3DTexture",
-  "DataArrayTexture",
   "DepthTexture",
   "Source",
   "RenderTarget",
@@ -1511,6 +1614,76 @@ function defineTriangleStatics(
   };
 }
 
+const layerPrototypes = new WeakSet<object>();
+
+// The ABI passes ordered indices by value. Keep the public Set live, including one
+// supplied by the caller, and publish external edits before the next layer operation.
+function retainLayerUpdates(prototype: object) {
+  if (layerPrototypes.has(prototype)) return;
+  const field = Object.getOwnPropertyDescriptor(prototype, "layerUpdates");
+  const add = Object.getOwnPropertyDescriptor(prototype, "addLayerUpdate");
+  const clear = Object.getOwnPropertyDescriptor(prototype, "clearLayerUpdates");
+  if (!field?.get || !field.set || !add?.value || !clear?.value) return;
+  const { get, set } = field;
+  const retained = new WeakMap<object, { view: Set<number>; sent: number[] }>();
+  function publish(texture: object) {
+    const entry = retained.get(texture);
+    if (!entry) return;
+    const current = [...entry.view];
+    if (
+      current.length === entry.sent.length &&
+      current.every((value, i) => Object.is(value, entry.sent[i]))
+    )
+      return;
+    set.call(texture, current);
+    entry.sent = current;
+  }
+  function read(texture: object) {
+    const next = get.call(texture) as number[];
+    const entry = retained.get(texture);
+    if (!entry) {
+      const view = new Set(next);
+      retained.set(texture, { view, sent: next });
+      return view;
+    }
+    // Avoid invalidating active Set iterators on reads and duplicate additions.
+    const append = entry.sent.every((value, i) => Object.is(value, next[i]));
+    if (!append) entry.view.clear();
+    for (let i = append ? entry.sent.length : 0; i < next.length; i++)
+      entry.view.add(next[i] as number);
+    entry.sent = next;
+    return entry.view;
+  }
+  function method(descriptor: PropertyDescriptor) {
+    return {
+      ...descriptor,
+      value(this: object, ...args: unknown[]) {
+        publish(this);
+        const result = descriptor.value.apply(this, args);
+        if (retained.has(this)) read(this);
+        return result;
+      },
+    };
+  }
+  Object.defineProperties(prototype, {
+    layerUpdates: {
+      ...field,
+      get(this: object) {
+        publish(this);
+        return read(this);
+      },
+      set(this: object, view: Set<number>) {
+        const sent = [...view];
+        set.call(this, sent);
+        retained.set(this, { view, sent });
+      },
+    },
+    addLayerUpdate: method(add),
+    clearLayerUpdates: method(clear),
+  });
+  layerPrototypes.add(prototype);
+}
+
 /**
  * Attaches three@0.187 class statics (`Triangle.*`, `Object3D.DEFAULT_*`, `AnimationClip.findByName`,
  * `Texture.DEFAULT_*`) to bound engine constructors.
@@ -1533,6 +1706,9 @@ export function defineClassStatics(classes: Readonly<Record<string, unknown>>): 
     object3D.DEFAULT_MATRIX_AUTO_UPDATE ??= true;
     object3D.DEFAULT_MATRIX_WORLD_AUTO_UPDATE ??= true;
   }
+
+  if (typeof classes.DataArrayTexture === "function")
+    retainLayerUpdates(classes.DataArrayTexture.prototype);
 
   if (typeof classes.SphericalHarmonics3 === "function") {
     const Harmonics = classes.SphericalHarmonics3 as new () => {

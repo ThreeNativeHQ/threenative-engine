@@ -3674,6 +3674,114 @@ const primitiveMember = new Map([
   ["Plane", "constant"],
 ]);
 
+function layerState(target: Obj, held: Set<number>) {
+  const layers = target.layerUpdates as Set<number>;
+  return [Number(layers instanceof Set), Number(layers === held), layers.size, ...layers];
+}
+
+type ObservedTexture = import("three").Texture & {
+  image: unknown;
+  source: { data: unknown };
+  userData: Record<string, unknown>;
+};
+
+function textureCopyEffect(ns: Ns, name: string, self: boolean, measure: Measure) {
+  const create = (width: number) => {
+    if (name === "Texture") return neu(ns, name, { width, height: 1 });
+    if (name === "DataTexture") return neu(ns, name, new Uint8Array(4 * width), width, 1);
+    return neu(ns, name, new Uint8Array(12 * width), width, 1, 3);
+  };
+  const raw = create(1);
+  const peer = self ? raw : create(2);
+  const target = raw as unknown as ObservedTexture;
+  const source = peer as unknown as ObservedTexture;
+  const { source: old, image, offset, repeat, matrix } = target;
+  const incoming = source.source;
+  const incomingImage = source.image;
+  const held = name === "DataArrayTexture" ? (raw.layerUpdates as Set<number>) : null;
+  const other = name === "DataArrayTexture" ? (peer.layerUpdates as Set<number>) : null;
+  held?.add(2);
+  other?.add(1).add(0);
+  if (other) peer.wrapR = 1002;
+  target.needsUpdate = true;
+  offset.set(-1, -2);
+  repeat.set(3, 4);
+  matrix.set(1, 2, 3, 4, 5, 6, 7, 8, 9);
+  const prior = target.clone() as ObservedTexture;
+  source.offset.set(0.25, 0.75);
+  source.repeat.set(5, 6);
+  source.matrix.set(9, 8, 7, 6, 5, 4, 3, 2, 1);
+  source.needsUpdate = true;
+  source.needsUpdate = true;
+  source.needsUpdate = true;
+  let receiverEvents = 0;
+  let peerEvents = 0;
+  target.addEventListener("dispose", () => {
+    receiverEvents++;
+  });
+  source.addEventListener("dispose", () => {
+    peerEvents++;
+  });
+  const versions = () => [
+    target.version,
+    source.version,
+    prior.version,
+    old.version,
+    incoming.version,
+  ];
+  const values = versions();
+  const result = measure(() => target.copy(source), raw, "version");
+  values.push(
+    Number(result === target),
+    Number(target.source === source.source),
+    Number(target.source === incoming),
+    Number(source.source === incoming),
+    Number(prior.source === old),
+    Number(old.data === image),
+    Number(prior.image === image),
+    Number(target.image === incomingImage),
+    Number(source.image === incomingImage),
+    Number(incoming.data === incomingImage),
+    Number(target.offset === offset),
+    Number(target.repeat === repeat),
+    Number(target.matrix === matrix),
+    Number(target.offset === source.offset),
+    Number(target.repeat === source.repeat),
+    Number(target.matrix === source.matrix),
+    offset.x,
+    offset.y,
+    repeat.x,
+    repeat.y,
+    ...matrix.elements,
+    prior.offset.x,
+    prior.repeat.y,
+    ...prior.matrix.elements,
+    ...versions(),
+    receiverEvents,
+    peerEvents,
+  );
+  if (held && other) {
+    values.push(
+      Number(raw.wrapR === peer.wrapR),
+      Number(peer.wrapR === 1002),
+      Number(held !== other),
+      ...layerState(raw, held),
+      ...layerState(peer, other),
+    );
+    held.add(7);
+    values.push(...layerState(raw, held), ...layerState(peer, other));
+  }
+  source.offset.x = -4;
+  source.repeat.y = 7;
+  source.matrix.identity();
+  target.needsUpdate = true;
+  values.push(offset.x, repeat.y, ...matrix.elements, ...versions());
+  target.dispose();
+  values.push(receiverEvents, peerEvents);
+  if (!self) source.dispose();
+  return new ObservedEffect([...values, receiverEvents, peerEvents]);
+}
+
 function methodCase(
   className: string,
   method: string,
@@ -4414,6 +4522,64 @@ function methodCase(
           method === "copy" ? (args[0] as Obj) : target,
           () => measure(() => (fn as Fn).apply(target, args), target, "version"),
         );
+      if (
+        className === "DataArrayTexture" &&
+        (method === "addLayerUpdate" || method === "clearLayerUpdates")
+      ) {
+        const held = target.layerUpdates as Set<number>;
+        const version = Number(target.version);
+        const source = target.source as Obj;
+        const before = Number(source.version);
+        held.add(3).add(0);
+        held.delete(3);
+        const result = measure(() => Reflect.apply(fn, target, args), target, "version");
+        const values = [Number(result === undefined), ...layerState(target, held)];
+        // Adding the same index twice must not move it past a subsequent insertion.
+        held.add(7);
+        const repeat = Reflect.apply(fn, target, args);
+        values.push(Number(repeat === undefined), ...layerState(target, held));
+        held.clear();
+        const empty = Reflect.apply(fn, target, args);
+        return new ObservedEffect([
+          ...values,
+          Number(empty === undefined),
+          ...layerState(target, held),
+          Number(target.version) - version,
+          Number(source.version) - before,
+        ]);
+      }
+      if (sample.isTexture && method === "copy") {
+        const source = args[0] as Obj;
+        const incoming = source.source as Obj;
+        const previous = target.source as Obj;
+        const offset = target.offset as Obj;
+        source.name = "source";
+        (source.offset as Obj).x = 0.625;
+        const prior = [Number(incoming.version), Number(target.version)];
+        const result = measure(() => Reflect.apply(fn, target, args), target, "version") as Obj;
+        const adopted = target.source as Obj;
+        const values = [
+          ...prior,
+          Number(result === target),
+          Number(result.name === source.name),
+          Number(target.source === incoming),
+          Number(adopted === previous),
+          Number(source.source === incoming),
+          Number(target.offset === offset),
+          Number(target.offset === source.offset),
+          Number(offset.x),
+          Number(target.version),
+          Number(incoming.version),
+          Number(adopted.version),
+          Number(target.type === source.type),
+          Number(target.format === source.format),
+          Number(target.flipY === source.flipY),
+        ];
+        if ("wrapR" in sample) values.push(Number(target.wrapR === source.wrapR));
+        if ("compareFunction" in sample)
+          values.push(Number(target.compareFunction === source.compareFunction));
+        return new ObservedEffect(values);
+      }
       if (sample.isTexture && method === "clone") {
         target.name = "storage source";
         target.needsUpdate = true;
@@ -4424,9 +4590,19 @@ function methodCase(
           source.dataReady = false;
           target.compareFunction = 518;
         }
+        const layers =
+          className === "DataArrayTexture" ? (target.layerUpdates as Set<number>) : null;
+        layers?.add(2).add(0);
         if (className === "DataArrayTexture") target.wrapR = 1002; // MirroredRepeatWrapping
         const before = source.version as number;
         const copy = measure(() => (fn as Fn).apply(target, args), target, "version") as Obj;
+        const layerValues: number[] = [];
+        if (layers) {
+          const fresh = copy.layerUpdates as Set<number>;
+          layerValues.push(Number(fresh !== layers), ...layerState(copy, fresh));
+          fresh.add(1);
+          layerValues.push(...layerState(target, layers), ...layerState(copy, fresh));
+        }
         const comparison = [];
         if (className === "DepthTexture") {
           comparison.push(Number(copy.compareFunction === 518));
@@ -4450,6 +4626,7 @@ function methodCase(
               ]
             : []),
           ...comparison,
+          ...layerValues,
           Number(copy.isStorageTexture === true),
           Number(copy.name === target.name),
           target.version as number,
@@ -5120,6 +5297,17 @@ function methodCases(
       );
       cases.set(test.id, test);
     }
+    if (className === "DataArrayTexture" && method === "addLayerUpdate") {
+      for (const index of [2, -1, 1.5]) {
+        const test = methodCase(
+          className,
+          method,
+          { label: String(index), make: () => [index] },
+          sample,
+        );
+        cases.set(test.id, test);
+      }
+    }
     if (sample.isTexture && method === "addUpdateRange") {
       const test = methodCase(className, method, { label: "3, 7", make: () => [3, 7] }, sample);
       cases.set(test.id, test);
@@ -5548,6 +5736,61 @@ function methodCases(
           cases.set(rotated.id, rotated);
         }
       }
+  }
+  if (
+    ["Texture", "DataTexture", "DataArrayTexture"].includes(className) &&
+    typeof sample.copy === "function"
+  ) {
+    for (const cyclic of [false, true]) {
+      const id = `${className}.copy(${className}) [${cyclic ? "circular" : "nested"} metadata]`;
+      cases.set(id, {
+        id,
+        owner: className,
+        run(ns, measure) {
+          const make = () => neu(ns, className) as unknown as ObservedTexture;
+          const target = make(),
+            source = make();
+          const held = target.userData;
+          const meta = { tone: 3 };
+          source.userData.meta = meta;
+          if (cyclic) source.userData.self = source.userData;
+          source.name = "input";
+          source.offset.set(5, 6);
+          const incoming = source.source;
+          const before = [target.version, incoming.version];
+          let threw = false;
+          try {
+            measure(() => target.copy(source));
+          } catch (error) {
+            if (!(error instanceof TypeError) || !/circular|cyclic/iu.test(error.message))
+              throw error;
+            threw = true;
+          }
+          meta.tone = 8;
+          return new ObservedEffect([
+            ...before,
+            Number(threw),
+            Number(target.name === "input"),
+            target.offset.x,
+            Number(target.source === incoming),
+            Number(target.userData === held),
+            Number(target.userData === source.userData),
+            Number(target.userData.meta === meta),
+            Number((target.userData.meta as typeof meta | undefined)?.tone ?? -1),
+            target.version,
+            incoming.version,
+          ]);
+        },
+      });
+    }
+    for (const self of [false, true]) {
+      const id = `${className}.copy(${self ? "self" : className})`;
+      cases.set(id, {
+        id,
+        owner: className,
+        run: (ns, measure) => textureCopyEffect(ns, className, self, measure),
+      });
+    }
   }
   return [...cases.values()];
 }
@@ -6184,6 +6427,17 @@ function fieldCases(
           values.push(range.start, range.count, Number(range === geometry.drawRange));
           return new ObservedEffect(values);
         }
+        if (className === "DataArrayTexture" && field === "layerUpdates") {
+          const held = measure(() => target.layerUpdates, target, "version") as Set<number>;
+          const peer = receiver(ns, className);
+          const values = layerState(target, held);
+          held.add(2).add(1).add(2);
+          values.push(...layerState(target, held), ...layerState(peer, held));
+          held.delete(2);
+          values.push(...layerState(target, held));
+          held.clear();
+          return new ObservedEffect([...values, ...layerState(target, held)]);
+        }
         if (sample.isTexture && field === "source") {
           const texture = target as unknown as import("three").Texture;
           const held = measure(() => texture.source, target) as typeof texture.source & {
@@ -6259,7 +6513,9 @@ function fieldCases(
         }
         if (
           sample.isTexture &&
-          /^(channel|internalFormat|matrixAutoUpdate|normalized|mipmapsAutoUpdate)$/u.test(field)
+          /^(channel|internalFormat|matrixAutoUpdate|normalized|mipmapsAutoUpdate|isArrayTexture|isPMREMTexture)$/u.test(
+            field,
+          )
         ) {
           const initial = measure(() => target[field], target);
           const source = target.source as Obj;
@@ -7620,6 +7876,63 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
       cases.push(...divisorCases(className));
     if (sample.isBufferGeometry && typeof upstream.IndirectStorageBufferAttribute === "function")
       cases.push(...indirectCases(className));
+    if (className === "DataArrayTexture")
+      cases.push({
+        owner: className,
+        id: "DataArrayTexture.layerUpdates = Set",
+        run(ns, measure) {
+          const target = receiver(ns, className);
+          const prior = target.layerUpdates as Set<number>;
+          prior.add(3);
+          const external = new Set([2, 0]);
+          measure(
+            () => {
+              target.layerUpdates = external;
+            },
+            target,
+            "version",
+          );
+          const values = layerState(target, external);
+          external.delete(0);
+          (target.addLayerUpdate as Fn).call(target, 1);
+          values.push(...layerState(target, external), external.size, ...external);
+          (target.clearLayerUpdates as Fn).call(target);
+          return new ObservedEffect([
+            ...values,
+            ...layerState(target, external),
+            external.size,
+            prior.size,
+            ...prior,
+          ]);
+        },
+      });
+    if (className === "Texture" || className === "DataArrayTexture")
+      for (const depth of [1, 3]) {
+        const args =
+          className === "Texture"
+            ? `{ width: 1, height: 1, depth: ${depth} }`
+            : `Uint8Array, 1, 1, ${depth}`;
+        cases.push({
+          owner: className,
+          id: `new ${className}(${args}) [array flag]`,
+          run(ns, measure) {
+            const input =
+              className === "Texture"
+                ? [{ width: 1, height: 1, depth }]
+                : [new Uint8Array(4 * depth), 1, 1, depth];
+            const target = measure(() => neu(ns, className, ...input)) as Obj;
+            const image = target.image as Obj;
+            const flags = () => [
+              Number(target.isArrayTexture === true),
+              Number(target.isArrayTexture === false),
+              Number(target.isPMREMTexture === false),
+            ];
+            const values = [Number(image.depth), ...flags()];
+            image.depth = depth === 1 ? 3 : 1;
+            return new ObservedEffect([...values, ...flags()]);
+          },
+        });
+      }
     if (className === "BatchedMesh") cases.push(...batchQueries());
     if (className === "Skeleton") cases.push(skeletonCase("boneMatrices", true));
     if (className === "PerspectiveCamera" || className === "OrthographicCamera")

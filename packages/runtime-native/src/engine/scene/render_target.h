@@ -51,12 +51,12 @@ public:
     void setSize(uint32_t w, uint32_t h) {
         width = std::max<uint32_t>(w, 1);
         height = std::max<uint32_t>(h, 1);
-        texture->width = width;
-        texture->height = height;
+        texture->width() = width;
+        texture->height() = height;
         for (const auto& attachment : more) attachment->setSize(w, h);
-        if (depthTexture && (depthTexture->width != width || depthTexture->height != height)) {
+        if (depthTexture && (depthTexture->width() != width || depthTexture->height() != height)) {
             depthTexture->imageSource->omittedWidth = depthTexture->imageSource->omittedHeight = false;
-            depthTexture->width = width; depthTexture->height = height; depthTexture->needsUpdate();
+            depthTexture->width() = width; depthTexture->height() = height; depthTexture->needsUpdate();
         }
     }
     /** r188 RenderTarget.js:508 dispatches only on the target. Its textures remain reusable. */

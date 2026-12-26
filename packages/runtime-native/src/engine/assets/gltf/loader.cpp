@@ -1067,7 +1067,7 @@ class Builder {
             applySampler(*made, index);
             if (!decoded) {
                 decodeImage(*made);
-                if (!key.empty() && (!made->data.empty() || made->compressed())) decodedUriImage(key, made->imageSource);
+                if (!key.empty() && (!made->data().empty() || made->compressed())) decodedUriImage(key, made->imageSource);
             }
             texture = made;
         }
@@ -1168,16 +1168,16 @@ class Builder {
     void decodeImage(Texture& texture) {
         if (texture.source < 0 || static_cast<std::size_t>(texture.source) >= data_.images_count) return;
         if (auto image = hostImage(texture.source)) {
-            texture.width = image->width;
-            texture.height = image->height;
-            texture.external = std::move(image);
+            texture.width() = image->width;
+            texture.height() = image->height;
+            texture.external() = std::move(image);
             return;
         }
         if (const auto found = predecoded_.find(texture.source); found != predecoded_.end()) {
-            texture.width = found->second.width;
-            texture.height = found->second.height;
-            texture.data = std::move(found->second.data);
-            texture.mipmaps = std::move(found->second.mipmaps);
+            texture.width() = found->second.width;
+            texture.height() = found->second.height;
+            texture.data() = std::move(found->second.data);
+            texture.mipmaps() = std::move(found->second.mipmaps);
             texture.imageSource->mipmapFormat = found->second.mipmapFormat;
             predecoded_.erase(found);  // a second texture over this image decodes it again, as before
             return;
@@ -1214,7 +1214,7 @@ class Builder {
         }
         if (bytes && imageFormat(bytes, size) != ImageFormat::Unknown &&
             !gltf::decodeImage(bytes, size, *texture.imageSource)) {
-            texture.width = texture.height = 0;
+            texture.width() = texture.height() = 0;
             refuse("TN_NATIVE_GLTF_IMAGE_INVALID image " + std::to_string(texture.source));
         } else if (bytes && imageFormat(bytes, size) == ImageFormat::Ktx2) {
             gltf::reportKtx2(*texture.imageSource);

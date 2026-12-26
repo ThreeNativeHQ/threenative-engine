@@ -3145,6 +3145,8 @@ internalFormat: string | null;
 matrixAutoUpdate: boolean;
 mipmapsAutoUpdate: boolean;
 normalized: boolean;
+isArrayTexture: boolean;
+isPMREMTexture: boolean;
   /** callback listener: EventListener */
   addEventListener(type: string, listener: EventListener): void;
 
@@ -3163,6 +3165,8 @@ normalized: boolean;
   addUpdateRange(start: number, count: number): void;
 
   clearUpdateRanges(): void;
+
+  copy(source: Texture): this;
 }
 
 /** Catalog supported: three/ToneMapping. */
@@ -4187,6 +4191,12 @@ export declare function modelWorldMatrix(): void;
 export declare class DataArrayTexture extends Texture {
 constructor();
 wrapR: Wrapping;
+readonly isDataArrayTexture: true;
+layerUpdates: Set<number>;
+
+  addLayerUpdate(layerIndex: number): void;
+
+  clearLayerUpdates(): void;
 }
 
 /** Catalog supported: three/MeshPhysicalNodeMaterial. */
