@@ -49,7 +49,7 @@ A marker of 64 x 64 pixels pays for the full 1920 x 1080 picture three times. Th
 
 ## Acceptance criteria
 
-- [ ] AC-1: Omaha Beach, same machine and scene: native shows at least as many HUD pictures a second as web. Open: one round at load 39 to 44 gave 32 native against 16 web and 20 on develop on the beach (game 18 against 22 fps). It needs a round on a calmer PC. No code of this PR depends on it.
+- [ ] AC-1: Omaha Beach, same machine and scene: native shows at least as many HUD pictures a second as web. NOT MET. Final player at load 19 to 20, one run each, 2026-12-26: beach 43 native against 51 web (game 42 against 60 fps), boat 13 native against 56 web (game 56 against 60 fps). In the boat the page itself published only 21 pictures a second. An earlier round at load 39 to 44 gave 32 native, 16 web and 20 on develop on the beach, but the PC was overloaded and web suffered most. Next: find why the page publishes so few pictures in the boat.
 - [ ] AC-2: State to screen, p95: native is not slower than web, on the same capture, in three paired runs.
 - [ ] AC-3: Omaha Beach native: the HUD adds no more to the frame time (p50 and p99) than it adds on web.
 - [ ] AC-4: Click to answer: native is not slower than web.
