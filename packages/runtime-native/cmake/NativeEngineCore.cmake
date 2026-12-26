@@ -991,9 +991,10 @@ if(EMSCRIPTEN)
     target_link_options(tn_engine_shader PUBLIC -fwasm-exceptions)
     target_compile_options(tn_engine_bindings PUBLIC -fwasm-exceptions)
     target_link_options(tn_engine_bindings PUBLIC -fwasm-exceptions)
-    # Cold geometry/material/TSL-node construction bindings run at scene setup, not per frame:
-    # compile them at -Oz on Wasm (native keeps -O3) to hold LIMITS.webEngineBytes with headroom.
+    # Keep the expanded binding registry within LIMITS.webEngineBytes. Optimize the Wasm
+    # binding wrappers for size while the underlying scene and math implementations keep -O3.
     set_source_files_properties(src/engine/abi/bindings_geometry.cpp src/engine/abi/bindings_material.cpp
+        src/engine/abi/bindings_scene.cpp src/engine/abi/bindings_math.cpp
         src/engine/abi/tsl_call.cpp PROPERTIES COMPILE_OPTIONS "-Oz")
 endif()
 

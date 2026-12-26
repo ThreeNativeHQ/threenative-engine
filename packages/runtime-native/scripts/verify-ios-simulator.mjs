@@ -17,7 +17,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { hasIosSceneManifestFields } from './package-ios.mjs';
-import { judgeBundleMissing, judgePlainLaunch, judgePresentationCap, judgeWebUiLaunch } from './ios-webui-log.mjs';
+import { judgeBundleMissing, judgePlainLaunch, judgePresentationCap, judgeWebUiLaunch, webUiCaptureComplete } from './ios-webui-log.mjs';
 import { assertIosRuntime, bundleIsRegistered, selectIosSimulator } from './select-ios-simulator.mjs';
 // The same two assertions the desktop and Android gates run, from one source. A third copy would
 // drift, and the copy that drifts is always the lane nobody runs by hand.
@@ -412,7 +412,9 @@ function captureSimulatorLaunch(device, markers) {
     }
     const read = (chunk) => {
       output += String(chunk);
-      if (markers.every((marker) => output.includes(marker))) finish(0, undefined);
+      if (typeof markers === 'function' ? markers(output) : markers.every((marker) => output.includes(marker))) {
+        finish(0, undefined);
+      }
     };
     child.stdout.on('data', read);
     child.stderr.on('data', read);
@@ -700,12 +702,11 @@ try {
     markers: ['TN_NATIVE_SMOKE_300_FRAMES:300'],
   });
   // The WebUI host: attach before the game evaluates, load, page module, first state, layout.
-  // The smoke exits after 300 frames. At 60 fps that is 5 s, and on a CI simulator the game loop
-  // starves the main thread: run 42685499834 started the page navigation 3.5 s after attach and the
-  // app exited before `didFinishNavigation`. A 10 fps cap keeps the app alive for ~30 s.
+  // Run 51989409286 reached tick 300 after only 101 draws. Keep the console pipe open
+  // for WebKit as well, so a later page load still has a live reader for its diagnostics.
   hostVariants.webUi = await runVariant('web-ui', [['TNUIRenderer', '-string', 'web'], ['TNMaxFps', '-integer', 10]], {
     judge: judgeWebUiLaunch,
-    markers: ['TN_NATIVE_SMOKE_300_FRAMES:300'],
+    markers: webUiCaptureComplete,
     ui: true,
   });
   // A web renderer with no page must refuse by name before the game runs.
