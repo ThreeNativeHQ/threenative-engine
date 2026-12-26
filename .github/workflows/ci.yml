@@ -30,6 +30,17 @@ jobs:
           libpulse-dev libudev-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev
           libxfixes-dev libxss-dev libxkbcommon-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxcomposite-dev
           xcompmgr libvulkan1 mesa-vulkan-drivers vulkan-tools zlib1g-dev xdotool xvfb x11-utils
+      - name: Use LLVM 21 for empty-profile coverage exports
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o "$RUNNER_TEMP/llvm.asc"
+          gpg --show-keys --with-colons "$RUNNER_TEMP/llvm.asc" | grep -F '6084F3CF814B57C1CF12EFD515CF4D18AF4F7421'
+          sudo install -m 644 "$RUNNER_TEMP/llvm.asc" /usr/share/keyrings/llvm-apt.asc
+          echo 'deb [signed-by=/usr/share/keyrings/llvm-apt.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main' | sudo tee /etc/apt/sources.list.d/llvm21.list
+          sh scripts/retry-download.sh sudo apt-get update
+          sh scripts/retry-download.sh sudo apt-get install -y clang-21 llvm-21 libclang-rt-21-dev
+          echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
+          /usr/lib/llvm-21/bin/llvm-cov export --help | grep empty-profile
       - run: sh scripts/retry-download.sh node packages/runtime-native/scripts/download-deps.mjs
       - uses: ./.github/actions/native-engine-wasm
       - uses: actions/upload-artifact@v7
@@ -54,30 +65,3 @@ jobs:
           name: native-coverage-b553e82
           path: docs/verification/native-coverage-2026-08-28.md
           if-no-files-found: error
-  parity:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/cache/restore@v4
-        with:
-          path: ${{ github.workspace }}/.cache/emsdk
-          key: native-engine-emsdk-${{ runner.os }}-${{ runner.arch }}-6.0.11
-      - working-directory: packages/runtime-native
-        run: |
-          sh "$GITHUB_WORKSPACE/scripts/retry-download.sh" sudo apt-get update
-          sh "$GITHUB_WORKSPACE/scripts/retry-download.sh" sudo apt-get install -y ninja-build
-          if [ ! -f "$GITHUB_WORKSPACE/.cache/emsdk/emsdk" ]; then
-            git clone --depth 1 --branch 6.0.11 https://github.com/emscripten-core/emsdk.git "$GITHUB_WORKSPACE/.cache/emsdk"
-            "$GITHUB_WORKSPACE/.cache/emsdk/emsdk" install 6.0.11
-          fi
-          "$GITHUB_WORKSPACE/.cache/emsdk/emsdk" activate 6.0.11
-          for dependency in stb cgltf webp-source meshopt basisu; do
-            node scripts/download-deps.mjs --only "$dependency"
-          done
-          source "$GITHUB_WORKSPACE/.cache/emsdk/emsdk_env.sh"
-          emcmake cmake -S . -B build/native-engine-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release -DTN_ENGINE_CORE_ONLY=ON
-          cmake --build build/native-engine-wasm --target all tn-native-engine-core-tests --parallel "$(nproc)"
-          ctest --test-dir build/native-engine-wasm -L native-engine --no-tests=error --output-on-failure
