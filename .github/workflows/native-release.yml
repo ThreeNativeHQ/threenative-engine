@@ -554,7 +554,9 @@ jobs:
         run: |
           media=$(mktemp -d)
           node packages/runtime-native/scripts/collect-gstreamer.mjs "$media" /usr/lib/x86_64-linux-gnu/gstreamer-1.0
-          test -s "$media/gstreamer-1.0/NOTICE.txt"
+          for package in gstreamer1.0-plugins-base gstreamer1.0-plugins-good libvpx libmpg123 LGPL-2.1; do
+            grep -Fq "===== $package" "$media/gstreamer-1.0/NOTICE.txt"
+          done
           tar -czf release/threenative-gstreamer-linux-x64.tar.gz -C "$media" gstreamer-1.0
       # `publish` and `gates` collect `pattern: runtime-*`. macOS still builds and verifies above - a
       # row that stops compiling rots silently - but uploads under a name those jobs do not match, so

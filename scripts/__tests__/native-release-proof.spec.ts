@@ -892,6 +892,7 @@ test("Linux uploads the GStreamer tree the desktop packager extracts beside the 
   const stage = script("Stage Linux media plugins");
   assert.match(build, /Stage Linux media plugins\n +if: matrix\.key == 'linux-x64'/u);
   assert.match(stage, /node packages\/runtime-native\/scripts\/collect-gstreamer\.mjs/u);
+  assert.match(stage, /libvpx libmpg123 LGPL-2\.1/u);
   assert.ok(stage.includes(`tar -czf ${archive} -C "$media" gstreamer-1.0`));
   assert.ok(build.includes(`release/\${{ matrix.player_asset }}\n            ${archive}\n`));
 });

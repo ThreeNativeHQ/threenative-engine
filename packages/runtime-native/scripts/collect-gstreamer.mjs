@@ -43,7 +43,9 @@ export function collectGstreamer(output, source) {
     try {
       const listed = execFileSync("dpkg-query", ["-W", "-f", "${Package} ${source:Package} ${Version}\\n", `${name}*`], { encoding: "utf8" });
       notices.push(listed.trim());
-      found = listed.split(" ")[0];
+      // Ubuntu lists the uninstalled libmpg123-0 before libmpg123-0t64, which owns the notice.
+      found = listed.split("\n").map((line) => line.split(" ")[0])
+        .find((pkg) => pkg && existsSync(join(documents, pkg, "copyright"))) ?? name;
     } catch {
       notices.push(`${name}: version unknown (not a dpkg system)`);
     }
