@@ -1,10 +1,59 @@
-name: Verify Wasm parity
+name: Measure Linux native coverage
 on:
   push:
     branches: [ci/native-coverage-b553e82]
 permissions:
   contents: read
 jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: '3'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: pnpm
+      - uses: actions/cache/restore@v4
+        with:
+          path: packages/runtime-native/third_party
+          key: native-third-party-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/runtime-native/scripts/download-deps.mjs', 'packages/runtime-native/scripts/package-android.mjs') }}
+      - run: pnpm install --frozen-lockfile
+      - run: >-
+          sh scripts/retry-download.sh sudo apt-get update && sh scripts/retry-download.sh sudo apt-get install -y
+          clang llvm cmake ccache libasound2-dev libcurl4-openssl-dev libfontconfig1-dev libfreetype6-dev
+          libpulse-dev libudev-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev
+          libxfixes-dev libxss-dev libxkbcommon-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxcomposite-dev
+          xcompmgr libvulkan1 mesa-vulkan-drivers vulkan-tools zlib1g-dev xdotool xvfb x11-utils
+      - run: sh scripts/retry-download.sh node packages/runtime-native/scripts/download-deps.mjs
+      - uses: ./.github/actions/native-engine-wasm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wasm-optimized
+          path: packages/runtime-native/build/web/
+      - uses: ./.github/actions/workspace-dist
+        with:
+          pack-archives: "false"
+          save-bundles: "false"
+      - run: pnpm --filter @threenative/runtime-native native:coverage
+      - if: failure()
+        run: |
+          cd packages/runtime-native
+          ls -l build/web/*.wasm || true
+          find build -name LastTest.log -exec tail -100 {} \;
+          if test -x build/tn-linux-coverage/threenative-timestamp-query-test; then
+            sh ../../scripts/xvfb.sh build/tn-linux-coverage/threenative-timestamp-query-test
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-coverage-b553e82
+          path: docs/verification/native-coverage-2026-08-28.md
+          if-no-files-found: error
   parity:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
