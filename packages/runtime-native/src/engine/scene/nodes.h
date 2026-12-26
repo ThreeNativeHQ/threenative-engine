@@ -20,6 +20,7 @@
 
 namespace tn::engine {
 
+class Plane;
 class BufferGeometry;
 class Material;
 class Texture;
@@ -70,6 +71,16 @@ class Scene : public Object3D {
 class Group : public Object3D {
   public:
     [[nodiscard]] std::string_view type() const override { return "Group"; }
+};
+
+/** r188 ClippingGroup inherits Group.copy. Existing settings survive copy and clones start fresh. */
+class ClippingGroup : public Group {
+  public:
+    [[nodiscard]] std::string_view type() const override { return "ClippingGroup"; }
+    bool enabled = true;
+    bool clipIntersection = false;
+    bool clipShadows = false;
+    std::vector<std::shared_ptr<Plane>> clippingPlanes;
 };
 
 /** three/webgpu's BundleGroup state. The renderer still traverses the group normally. */

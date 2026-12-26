@@ -2559,7 +2559,12 @@ function mathResult(name: string, method: string) {
 // Separate populated cases keep the original receiver and argument shapes. Noncommuting matrices
 // and distinct axes reveal no-ops, swapped operands and incomplete output writes.
 function seedMath(value: Obj, index: number) {
-  if (value.isMatrix4 || value.isMatrix3) {
+  if (value.isCamera) {
+    const camera = value as unknown as import("three").Camera;
+    camera.position.set(1.25, -1.5, 8);
+    camera.rotation.set(0.2, -0.35, 0.4);
+    camera.updateMatrixWorld(true);
+  } else if (value.isMatrix4 || value.isMatrix3) {
     const lanes = value.elements as number[];
     const a = index + 3;
     const basis = index === 0 ? [2, 0, 0, 0, 0, 3, 0, -4, 0] : [0, a, 0, -3, 0, 0, 0, 0, 4];
@@ -3236,11 +3241,14 @@ function methodCase(
           result.power,
         ]);
       }
-      if (method === "clone" && /^(Object3D|Group|BundleGroup|Bone)$/u.test(className))
+      if (
+        method === "clone" &&
+        /^(Object3D|Group|BundleGroup|ClippingGroup|Bone)$/u.test(className)
+      )
         return graphCloneEffect(ns, target, invoke);
       if (object3D && method === "getObjectByName")
         return lookupEffect(ns, target, list.label, args, invoke, true);
-      if (method === "copy" && /^(Object3D|Group|BundleGroup|Bone)$/u.test(className))
+      if (method === "copy" && /^(Object3D|Group|BundleGroup|ClippingGroup|Bone)$/u.test(className))
         return objectCopyEffect(ns, target, args, invoke);
       if (
         method === "copy" &&
@@ -4527,6 +4535,50 @@ function fieldCases(
       owner: className,
       run: (ns, measure) => {
         const target = receiver(ns, className);
+        if (className === "ClippingGroup" && field === "clippingPlanes") {
+          const { Frustum, Plane } = ns as typeof import("three/webgpu");
+          const group = target as unknown as import("three/webgpu").ClippingGroup;
+          const held = measure(() => group.clippingPlanes, target) as typeof group.clippingPlanes;
+          const initial = held.length;
+          const frustum = new Frustum();
+          const first = frustum.planes[0] as import("three/webgpu").Plane;
+          first.constant = 7;
+          const second = new Plane();
+          held.push(first, second);
+          const values = [
+            initial,
+            Number(held === group.clippingPlanes),
+            group.clippingPlanes.length,
+            Number(group.clippingPlanes[0] === first),
+            Number(group.clippingPlanes[1] === second),
+          ];
+          held.length = 3;
+          values.push(Number(group.clippingPlanes === held), Number(2 in group.clippingPlanes));
+          held[2] = first;
+          values.push(Number(group.clippingPlanes[2] === first));
+          held.splice(1, 2, second);
+          values.push(group.clippingPlanes.length, Number(group.clippingPlanes[1] === second));
+          const next = [second];
+          group.clippingPlanes = next;
+          held.pop();
+          const replaced = group.clippingPlanes[0] === second;
+          next.push(first);
+          first.constant = -11;
+          const current = group.clippingPlanes;
+          const stored = current[1];
+          if (stored) stored.normal.x = -19;
+          return new ObservedEffect([
+            ...values,
+            Number(replaced),
+            Number(current === next),
+            current.length,
+            Number(current[1] === first),
+            current[1]?.constant ?? NaN,
+            Number(stored instanceof Plane),
+            Number(stored?.normal === first.normal),
+            frustum.planes[0]?.normal.x ?? NaN,
+          ]);
+        }
         if (
           sample.isMaterial &&
           /^(clipIntersection|clipShadows|dithering|precision|allowOverride|depthFunc)$/u.test(
@@ -5065,6 +5117,46 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
         ungenerated.push(`class ${className}`);
       continue;
     }
+    if (className === "BundleGroup" || className === "ClippingGroup") {
+      cases.push({
+        id: `new ${className}()`,
+        owner: className,
+        run(ns, measure) {
+          const { Group, BundleGroup, ClippingGroup } = ns as typeof import("three/webgpu");
+          const Type = className === "BundleGroup" ? BundleGroup : ClippingGroup;
+          const group = measure(() => new Type()) as InstanceType<typeof Type>;
+          const other = new Type();
+          const values = [
+            Number(group !== other && group.id !== other.id),
+            Number(group instanceof Group && group.constructor === Type),
+            Number(group.isObject3D && group.isGroup),
+            Number(group.type === (className === "BundleGroup" ? "BundleGroup" : "Group")),
+            Number(group.parent === null),
+            Number(group.children !== other.children),
+            group.children.length,
+            Number(group.position !== other.position),
+            ...group.matrixWorld.elements,
+          ];
+          if ("isClippingGroup" in group && "isClippingGroup" in other) {
+            values.push(
+              Number(group.isClippingGroup),
+              Number(group.enabled),
+              Number(group.clipIntersection),
+              Number(group.clipShadows),
+              group.clippingPlanes.length,
+              Number(group.clippingPlanes !== other.clippingPlanes),
+            );
+            group.enabled = false;
+            values.push(Number(other.enabled));
+          } else if ("isBundleGroup" in group && "isBundleGroup" in other) {
+            values.push(Number(group.isBundleGroup), Number(group.static), group.version);
+            group.needsUpdate = true;
+            values.push(group.version, other.version);
+          }
+          return new ObservedEffect(values);
+        },
+      });
+    }
     if (className === "BundleGroup") {
       cases.push({
         id: "new BundleGroup() [graph]",
@@ -5129,6 +5221,62 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
             ];
             result.needsUpdate = true;
             return new ObservedEffect([...values, result.version, source.version]);
+          },
+        });
+    }
+    if (className === "ClippingGroup") {
+      for (const copy of [false, true])
+        cases.push({
+          owner: className,
+          id: copy
+            ? "ClippingGroup.copy(ClippingGroup) [planes]"
+            : "ClippingGroup.clone() [planes]",
+          run(ns, measure) {
+            const { ClippingGroup, Group, Plane } = ns as typeof import("three/webgpu");
+            const source = new ClippingGroup();
+            const child = new ClippingGroup();
+            source.add(child);
+            source.enabled = false;
+            source.clipIntersection = true;
+            source.clipShadows = true;
+            const original = new Plane();
+            source.clippingPlanes.push(original);
+            child.clipShadows = true;
+            const receiver = copy ? new ClippingGroup() : source;
+            const prior = receiver.clippingPlanes;
+            const left = new Plane();
+            const right = new Plane();
+            if (copy) prior.push(left, right);
+            const result = measure(
+              () => (copy ? receiver.copy(source) : source.clone()),
+              receiver as unknown as Obj,
+            ) as typeof source;
+            const nested = result.children[0] as typeof child;
+            return new ObservedEffect([
+              Number(result !== source),
+              Number(result === receiver),
+              Number(result instanceof Group && result instanceof ClippingGroup),
+              Number(result.type === "Group"),
+              Number(result.isGroup && result.isClippingGroup),
+              Number(result.enabled),
+              Number(result.clipIntersection),
+              Number(result.clipShadows),
+              result.clippingPlanes.length,
+              Number(result.clippingPlanes === prior),
+              Number(result.clippingPlanes[0] === left),
+              Number(result.clippingPlanes[1] === right),
+              Number(source.clippingPlanes[0] === original),
+              Number(result.clippingPlanes !== source.clippingPlanes),
+              Number(
+                nested instanceof ClippingGroup && nested !== child && nested.parent === result,
+              ),
+              Number(nested.clipShadows),
+              Number(child.clipShadows),
+              Number(source.enabled),
+              Number(source.clipIntersection),
+              Number(source.clipShadows),
+              source.clippingPlanes.length,
+            ]);
           },
         });
     }

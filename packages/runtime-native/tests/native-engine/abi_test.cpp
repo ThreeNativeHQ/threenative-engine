@@ -356,6 +356,103 @@ void generic() {
     }
 
     {
+        tn_handle_t clipping{}, plane{}, child{}, target{};
+        CHECK(tn_construct(ctx, "ClippingGroup", nullptr, 0, &clipping, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "ClippingGroup", nullptr, 0, &target, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "Group", nullptr, 0, &child, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "Plane", nullptr, 0, &plane, &d.value) == TN_OK);
+        CHECK(tn_get(clipping, "type", &result, &d.value) == TN_OK && text(result) == "Group");
+        CHECK(tn_get(clipping, "isClippingGroup", &result, &d.value) == TN_OK && result.boolean);
+        const auto source = ref(clipping), node = ref(child);
+        CHECK(tn_invoke(clipping, "add", &node, 1, &result, &d.value) == TN_OK);
+        CHECK(tn_get(child, "parent", &result, &d.value) == TN_OK && same(result.handle, clipping));
+        const tn_value_t planes[] = {ref(plane), ref(child)};
+        tn_value_t list{};
+        list.kind = TN_VALUE_ARRAY;
+        list.count = 1;
+        list.values = planes;
+        CHECK(tn_set(clipping, "clippingPlanes", &list, &d.value) == TN_OK);
+        list.count = 2;
+        CHECK(tn_set(clipping, "clippingPlanes", &list, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(tn_get(clipping, "clippingPlanes", &result, &d.value) == TN_OK && result.count == 1);
+        CHECK(result.kind == TN_VALUE_ARRAY && result.count == 1 && result.values && same(result.values[0].handle, plane));
+        const auto value = num(-13);
+        CHECK(tn_set(plane, "constant", &value, &d.value) == TN_OK);
+        CHECK(tn_object_release(plane, &d.value) == TN_OK);
+        CHECK(tn_get(clipping, "clippingPlanes", &result, &d.value) == TN_OK && result.count == 1);
+        CHECK(result.kind == TN_VALUE_ARRAY && result.values && result.count == 1);
+        const auto retained = result.kind == TN_VALUE_ARRAY && result.values && result.count == 1 ? result.values[0].handle : tn_handle_t{};
+        CHECK(tn_get(retained, "constant", &result, &d.value) == TN_OK && result.number == -13);
+        for (const char* field : {"enabled", "clipIntersection", "clipShadows"}) {
+            const bool initial = std::string_view(field) == "enabled";
+            const auto changed = boolean(!initial);
+            CHECK(tn_get(clipping, field, &result, &d.value) == TN_OK && bool(result.boolean) == initial);
+            CHECK(tn_set(clipping, field, &changed, &d.value) == TN_OK);
+            CHECK(tn_get(clipping, field, &result, &d.value) == TN_OK && bool(result.boolean) != initial);
+        }
+        CHECK(tn_invoke(clipping, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto copy = result.handle;
+        CHECK(copy.type == clipping.type && !same(copy, clipping));
+        CHECK(tn_get(copy, "clippingPlanes", &result, &d.value) == TN_OK && result.count == 0);
+        CHECK(tn_get(copy, "enabled", &result, &d.value) == TN_OK && result.boolean);
+        CHECK(tn_get(copy, "children", &result, &d.value) == TN_OK && result.count == 1 && !same(child, result.values[0].handle));
+        CHECK(tn_invoke(target, "copy", &source, 1, &result, &d.value) == TN_OK && same(target, result.handle));
+        CHECK(tn_get(target, "clipShadows", &result, &d.value) == TN_OK && !result.boolean);
+        CHECK(tn_get(target, "clippingPlanes", &result, &d.value) == TN_OK && result.count == 0);
+
+        // planes[0] overlaps the Frustum itself. Exercise both finalization orders,
+        // dropping every sibling too so only the group's alias can pin the allocation.
+        for (const bool releaseParentFirst : {false, true}) {
+            tn_handle_t frustum{};
+            CHECK(tn_construct(ctx, "Frustum", nullptr, 0, &frustum, &d.value) == TN_OK);
+            CHECK(tn_get(frustum, "planes", &result, &d.value) == TN_OK && result.count == 6);
+            tn_handle_t siblings[6]{};
+            CHECK(result.kind == TN_VALUE_ARRAY && result.values && result.count == 6);
+            if (result.kind != TN_VALUE_ARRAY || !result.values || result.count != 6) continue;
+            for (int i = 0; i < 6; ++i) siblings[i] = result.values[i].handle;
+            const auto first = siblings[0];
+            const auto item = ref(first);
+            list.values = &item;
+            list.count = 1;
+            CHECK(tn_set(clipping, "clippingPlanes", &list, &d.value) == TN_OK);
+            const auto readPlane = [&]() {
+                tn_value_t out{};
+                CHECK(tn_get(clipping, "clippingPlanes", &out, &d.value) == TN_OK && out.count == 1);
+                if (out.count != 1 || out.values == nullptr) return tn_handle_t{};
+                CHECK(out.values[0].kind == TN_VALUE_HANDLE && out.values[0].handle.type == first.type);
+                return out.values[0].handle;
+            };
+            CHECK(same(readPlane(), first));
+            CHECK(tn_set(first, "constant", &value, &d.value) == TN_OK);
+            CHECK(tn_get(frustum, "planes.0.constant", &result, &d.value) == TN_OK && result.number == -13);
+            for (int i = 1; i < 6; ++i) CHECK(tn_object_release(siblings[i], &d.value) == TN_OK);
+            if (releaseParentFirst) {
+                CHECK(tn_object_release(frustum, &d.value) == TN_OK);
+                CHECK(same(readPlane(), first));
+                CHECK(tn_object_release(first, &d.value) == TN_OK);
+            } else {
+                CHECK(tn_object_release(first, &d.value) == TN_OK);
+                const auto replacement = readPlane();
+                CHECK(!same(replacement, first) && same(readPlane(), replacement));
+                CHECK(tn_object_release(replacement, &d.value) == TN_OK);
+                CHECK(tn_object_release(frustum, &d.value) == TN_OK);
+            }
+            const auto restored = readPlane();
+            CHECK(!same(restored, first) && same(restored, readPlane()));
+            CHECK(tn_get(restored, "constant", &result, &d.value) == TN_OK && result.number == -13);
+            CHECK(tn_get(restored, "normal", &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+            const auto normal = result.handle;
+            CHECK(tn_set(normal, "x", &value, &d.value) == TN_OK);
+            CHECK(tn_get(readPlane(), "normal", &result, &d.value) == TN_OK && same(result.handle, normal));
+            list.count = 0;
+            CHECK(tn_set(clipping, "clippingPlanes", &list, &d.value) == TN_OK);
+            CHECK(tn_object_release(restored, &d.value) == TN_OK);
+            CHECK(tn_get(normal, "x", &result, &d.value) == TN_OK && result.number == -13);
+            CHECK(tn_object_release(normal, &d.value) == TN_OK);
+        }
+    }
+
+    {
         tn_handle_t light{}, target{};
         const tn_value_t args[] = {num(0xff0000), num(2), num(3), num(5)};
         CHECK(tn_construct(ctx, "RectAreaLight", args, 4, &light, &d.value) == TN_OK);

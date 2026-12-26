@@ -682,7 +682,7 @@ function classEntry(name: string): MutableClass {
   return {
     name,
     kind: "class",
-    source: "three",
+    source: name === "ClippingGroup" ? "three/webgpu" : "three",
     status: SUPPORTED,
     extends: null,
     constructor: [],

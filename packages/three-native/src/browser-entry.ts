@@ -223,6 +223,7 @@ export async function bindWebEngine(
       ) as (new (
         ...args: never[]
       ) => object)[],
+      ...(classes.ClippingGroup === undefined ? {} : { clippingGroup: classes.ClippingGroup }),
       ...(classes.LOD === undefined ? {} : { lod: classes.LOD }),
       ...(classes.Shape === undefined ? {} : { shape: classes.Shape }),
       ...(classes.Raycaster === undefined ? {} : { raycaster: classes.Raycaster }),

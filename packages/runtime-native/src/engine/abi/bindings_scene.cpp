@@ -1105,6 +1105,7 @@ std::vector<double> staleEntries(const std::vector<double>& slab, const std::vec
 // The engine discriminator still selects the specialized wrapper. Three exposes Mesh on both.
 std::string_view publicObjectType(const Object3D& object) {
     const auto type = object.type();
+    if (type == "ClippingGroup") return "Group";
     return type == "BatchedMesh" || type == "InstancedMesh" ? "Mesh" : type;
 }
 
@@ -3959,6 +3960,42 @@ void registerSceneBindings(Registry& classes) {
         bundle.setters["version"] = [](void* self, const Value& v) { as<BundleGroup>(self)->version = number(v); };
         bundle.setters["needsUpdate"] = [](void* self, const Value& v) {
             as<BundleGroup>(self)->needsUpdate(v.kind == Value::Kind::Bool && v.flag);
+        };
+    }
+    {
+        auto& group = classes["ClippingGroup"];
+        registerObject3D(group);
+        group.ctor = [](const Args&, Store&) { return std::make_shared<ClippingGroup>(); };
+        group.getters["isClippingGroup"] = [](void* self) {
+            return Value::of(dynamic_cast<ClippingGroup*>(as<Object3D>(self)) != nullptr);
+        };
+        for (const auto& [name, field] : std::initializer_list<std::pair<const char*, bool ClippingGroup::*>>{
+                 {"enabled", &ClippingGroup::enabled}, {"clipIntersection", &ClippingGroup::clipIntersection},
+                 {"clipShadows", &ClippingGroup::clipShadows}}) {
+            group.getters[name] = [field](void* self) { return Value::of(as<ClippingGroup>(self)->*field); };
+            group.setters[name] = [field](void* self, const Value& v) { as<ClippingGroup>(self)->*field = flag(v); };
+        }
+        group.members["clippingPlanes"] = [](void* self, const Args&, Store& store) {
+            Args planes;
+            for (const auto& plane : as<ClippingGroup>(self)->clippingPlanes) {
+                auto ref = store.share("Plane", plane);
+                // A Frustum and planes[0] have one address. share may return the live
+                // Frustum handle. Only alias a verified owner with the same control block.
+                const auto* held = store.find(ref);
+                if (!held || held->ptr.get() != plane.get() || held->ptr.owner_before(plane) || plane.owner_before(held->ptr))
+                    throw Unsupported{"ClippingGroup: lost plane owner"};
+                if (held->cls != "Plane") {
+                    const auto owner = held->ptr;
+                    ref = store.adoptAlias("Plane", plane.get(), owner.get());
+                }
+                planes.push_back(std::move(ref));
+            }
+            return Value::array(std::move(planes));
+        };
+        group.setters["clippingPlanes"] = [](void* self, const Value& value, Store& store) {
+            std::vector<std::shared_ptr<Plane>> planes;
+            for (const auto& ref : refsOf(value)) planes.push_back(store.shared<Plane>(ref, "Plane"));
+            as<ClippingGroup>(self)->clippingPlanes = std::move(planes);
         };
     }
     registerLayers(classes["Layers"]);

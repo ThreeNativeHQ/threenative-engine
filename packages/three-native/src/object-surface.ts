@@ -16,6 +16,7 @@ export interface ISurfaceClasses {
   readonly meshes?: readonly Constructor[];
   readonly curves?: readonly Constructor[];
   readonly shape?: Constructor;
+  readonly clippingGroup?: Constructor;
   readonly lod?: Constructor;
   readonly raycaster?: Constructor;
   readonly cameras?: readonly Constructor[];
@@ -1005,6 +1006,73 @@ export function defineStorageImages(classes: Readonly<Record<string, unknown>>) 
   }
 }
 
+// The engine retains Plane objects. Keep the public array identity across reads, including
+// arrays assigned by the caller, whose in-place edits are published on the next read.
+function defineClippingPlanes(group: Constructor): void {
+  const field = Object.getOwnPropertyDescriptor(group.prototype, "clippingPlanes");
+  const read = field?.get;
+  const write = field?.set;
+  if (!read || !write) return;
+  const views = new WeakMap<object, { array: object[]; sent: object[] }>();
+  const same = (a: object[], b: object[]) => a.length === b.length && b.every((p, i) => p === a[i]);
+  // Array splice/shift and callers resizing before filling can leave temporary holes.
+  const complete = (array: object[]) => {
+    for (let i = 0; i < array.length; ++i) if (!Object.hasOwn(array, i)) return false;
+    return true;
+  };
+  let warned = false;
+  const publish = (owner: object, array: object[]) => {
+    const sent = Array.from(array);
+    write.call(owner, sent);
+    views.set(owner, { array, sent });
+    if (!warned && sent.length) {
+      warned = true;
+      console.warn(
+        'TN_NATIVE_FIELD_UNSUPPORTED: ClippingGroup.clippingPlanes are retained but do not clip rendered geometry or shadows. Set engine: "threejs" for clipping.',
+      );
+    }
+  };
+  Object.defineProperty(group.prototype, "clippingPlanes", {
+    configurable: true,
+    get(this: object) {
+      const held = views.get(this);
+      if (held && !same(held.array, held.sent)) {
+        if (!complete(held.array)) return held.array;
+        publish(this, held.array);
+      }
+      const current = read.call(this) as object[];
+      if (held && same(current, held.array)) return held.array;
+      const ref = new WeakRef(this);
+      const array: object[] = new Proxy(current, {
+        set(target, key, value) {
+          const owner = ref.deref();
+          if (!owner || views.get(owner)?.array !== array) return Reflect.set(target, key, value);
+          const length = target.length;
+          const previous = Object.getOwnPropertyDescriptor(target, key);
+          if (!Reflect.set(target, key, value)) return false;
+          if (complete(target)) {
+            try {
+              publish(owner, array);
+            } catch (error) {
+              if (previous) Reflect.defineProperty(target, key, previous);
+              else Reflect.deleteProperty(target, key);
+              target.length = length;
+              throw error;
+            }
+          }
+          return true;
+        },
+      });
+      views.set(this, { array, sent: current.slice() });
+      return array;
+    },
+    set(this: object, value: object[]) {
+      if (!Array.isArray(value)) throw new TypeError("ClippingGroup.clippingPlanes needs an array");
+      publish(this, value);
+    },
+  });
+}
+
 /** Attaches the shared views to a back end's engine classes. */
 export function defineObjectSurface(classes: ISurfaceClasses): void {
   defineGeometrySurface(
@@ -1016,6 +1084,7 @@ export function defineObjectSurface(classes: ISurfaceClasses): void {
   defineRenderableViews(classes.meshes ?? [], classes.sprite);
   for (const mesh of classes.meshes ?? []) defineMorphDictionary(mesh);
   for (const curve of classes.curves ?? []) defineCurveCache(curve);
+  if (classes.clippingGroup !== undefined) defineClippingPlanes(classes.clippingGroup);
   if (classes.lod !== undefined) defineLevelView(classes.lod);
   if (classes.shape !== undefined) defineShapeHoles(classes.shape);
   if (classes.skeleton !== undefined) defineSkeletonPalette(classes.skeleton);

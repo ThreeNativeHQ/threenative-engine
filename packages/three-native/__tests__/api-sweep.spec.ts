@@ -16,6 +16,7 @@ import {
   DataTexture,
   DepthTexture,
   Float32BufferAttribute,
+  Frustum,
   InstancedMesh,
   LOD,
   Line,
@@ -31,6 +32,7 @@ import {
   OrthographicCamera,
   Path,
   PerspectiveCamera,
+  Plane,
   PlaneGeometry,
   PointLight,
   Quaternion,
@@ -48,6 +50,7 @@ import {
 } from "three";
 import {
   BundleGroup,
+  ClippingGroup,
   CubeRenderTarget,
   Group,
   IndirectStorageBufferAttribute,
@@ -2063,6 +2066,85 @@ it("rejects constant transition progress and a visible level selected before its
   expect(outcome(Early)).toBe("mismatch");
 });
 
+it("compares zero-argument group constructors independently of availability probes", () => {
+  const upstream = { BundleGroup, ClippingGroup, Group };
+  const { cases } = buildCases(upstream, new Map());
+  class Disabled extends ClippingGroup {
+    override enabled = false;
+  }
+  class Dynamic extends BundleGroup {
+    override static = false;
+  }
+  for (const [name, wrong] of [
+    ["ClippingGroup", Disabled],
+    ["BundleGroup", Dynamic],
+  ] as const) {
+    const id = `new ${name}()`;
+    const selected = cases.filter((test) => test.id === id);
+    expect(selected).toHaveLength(1);
+    expect(runCases(selected, upstream, () => upstream).outcomes[id]).toBe("pass");
+    const mismatch = runCases(selected, upstream, () => ({ ...upstream, [name]: wrong }));
+    expect(mismatch.probes[name]).toBe("pass");
+    expect(mismatch.outcomes[id]).toBe("mismatch");
+    const blocked = runCases(selected, upstream, () => ({ Group }));
+    expect(blocked.probes[name]).toBe("class");
+    expect(blocked.outcomes[id]).toBe("class-blocked");
+    expect(blocked.gaps.map((gap) => gap.id)).toEqual([id]);
+  }
+});
+
+it("keeps ClippingGroup settings on copy and resets them on new graph clones", () => {
+  const upstream = { ClippingGroup, Frustum, Group, Plane };
+  const { cases } = buildCases(upstream, new Map());
+  class Wrong extends ClippingGroup {
+    override copy(source: ClippingGroup, recursive?: boolean) {
+      super.copy(source, recursive);
+      this.enabled = source.enabled;
+      this.clippingPlanes = source.clippingPlanes;
+      return this;
+    }
+  }
+  class CopiesIntersection extends ClippingGroup {
+    override copy(source: ClippingGroup, recursive?: boolean) {
+      super.copy(source, recursive);
+      this.clipIntersection = source.clipIntersection;
+      return this;
+    }
+  }
+  class SwapsPlanes extends ClippingGroup {
+    override copy(source: ClippingGroup, recursive?: boolean) {
+      super.copy(source, recursive);
+      this.clippingPlanes.reverse();
+      return this;
+    }
+  }
+  class CopiesPlanes extends ClippingGroup {
+    constructor() {
+      super();
+      let planes: Plane[] = [];
+      Object.defineProperty(this, "clippingPlanes", {
+        get: () => planes.slice(),
+        set: (value: Plane[]) => {
+          planes = value;
+        },
+      });
+    }
+  }
+  for (const [id, wrong] of [
+    ["ClippingGroup.copy(ClippingGroup) [planes]", Wrong],
+    ["ClippingGroup.copy(ClippingGroup) [planes]", CopiesIntersection],
+    ["ClippingGroup.copy(ClippingGroup) [planes]", SwapsPlanes],
+    ["ClippingGroup.clone() [planes]", Wrong],
+    ["ClippingGroup.clippingPlanes (read)", CopiesPlanes],
+  ] as const) {
+    const group = cases.filter((one) => one.id === id);
+    expect(runCases(group, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(
+      runCases(group, upstream, () => ({ ...upstream, ClippingGroup: wrong })).outcomes[id],
+    ).toBe("mismatch");
+  }
+});
+
 it("checks LOD ties, duplicate objects, omitted distance and retained level records", () => {
   class Deduplicate extends LOD {
     override addLevel(object: Object3D, distance?: number, hysteresis?: number) {
@@ -2325,6 +2407,45 @@ it("checks matrix results, retained elements, output arguments and nonfinite ent
     Vector3: WrongVector,
   }));
   for (const id of ids) expect(wrong.outcomes[id]).toBe("mismatch");
+});
+
+it("requires both camera transforms in populated Vector3 projections", () => {
+  const upstream = { Vector3, PerspectiveCamera, OrthographicCamera };
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "Vector3",
+        {
+          name: "Vector3",
+          kind: "class",
+          constructor: [],
+          methods: ["project", "unproject"].map((name) => ({
+            name,
+            overloads: [{ parameters: [{ name: "camera", type: "Camera", optional: false }] }],
+          })),
+        },
+      ],
+    ]),
+  );
+  class ProjectionOnly extends Vector3 {
+    override project(camera: import("three").Camera) {
+      return this.applyMatrix4(camera.projectionMatrix);
+    }
+    override unproject(camera: import("three").Camera) {
+      return this.applyMatrix4(camera.projectionMatrixInverse);
+    }
+  }
+  const selected = cases.filter(({ id }) =>
+    /^Vector3\.(un)?project\((Perspective|Orthographic)Camera\)( \[populated\])?$/u.test(id),
+  );
+  expect(selected).toHaveLength(8);
+  const correct = runCases(selected, upstream, () => upstream);
+  const wrong = runCases(selected, upstream, () => ({ ...upstream, Vector3: ProjectionOnly }));
+  for (const { id } of selected) {
+    expect(correct.outcomes[id]).toBe("pass");
+    expect(wrong.outcomes[id]).toBe(id.endsWith("[populated]") ? "mismatch" : "pass");
+  }
 });
 
 it("reads distinct buffer rows and rejects recycled vector results", () => {

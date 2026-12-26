@@ -4619,3 +4619,13 @@ width: number;
 height: number;
 power: number;
 }
+
+/** Catalog supported: three/webgpu/ClippingGroup. */
+export declare class ClippingGroup extends Group {
+constructor();
+clipIntersection: boolean;
+clipShadows: boolean;
+enabled: boolean;
+readonly isClippingGroup: true;
+clippingPlanes: Array<Plane>;
+}
