@@ -26,6 +26,10 @@ globalThis.ringFuzz = function* (T, from, to, report) {
       weak.push(new WeakRef(object));
       totals.made++;
     };
+    const link = (from, name, to) => {
+      from.userData ??= {};
+      from.userData[name] = to;
+    };
     const kept = [new T.Scene()]; // what the game holds
     mark(kept[0]);
     const newMesh = () => {
@@ -146,7 +150,7 @@ globalThis.ringFuzz = function* (T, from, to, report) {
       mixer: [1, () => {
         const root = node();
         const mixer = new T.AnimationMixer(root);
-        if (random(2)) (root.userData ??= {}).mixer = mixer;
+        if (random(2)) link(root, "mixer", mixer);
         if (random(2)) kept.push(mixer);
         if (random(2)) return;
         const track = new T.VectorKeyframeTrack(".position", [0, 1], [0, 0, 0, 1, 1, 1]);
@@ -182,7 +186,7 @@ globalThis.ringFuzz = function* (T, from, to, report) {
         const material = [mesh().material].flat()[0];
         material.map = texture;
       }],
-      ring: [1, () => { (node().userData ??= {}).owner = node(); }],
+      ring: [1, () => link(node(), "owner", node())],
       read: [1, () => {
         const at = node();
         void [at.position, at.rotation, at.quaternion, at.layers, at.parent?.children];
