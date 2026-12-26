@@ -1889,6 +1889,14 @@ void materialSlots() {
     value.kind = TN_VALUE_BOOL; value.boolean = 1;
     CHECK(tn_set(handle, "needsUpdate", &value, &diagnostic) == TN_OK);
     CHECK(stats.writes == 7 && material.version() == before + 8);
+    tn_value_t visible{};
+    CHECK(tn_get(handle, "version", &visible, &diagnostic) == TN_OK && visible.number == 1);
+    for (double threshold : {0.25, 0.5, 0.0}) {
+        value = {}; value.kind = TN_VALUE_NUMBER; value.number = threshold;
+        CHECK(tn_set(handle, "alphaTest", &value, &diagnostic) == TN_OK);
+    }
+    CHECK(tn_get(handle, "version", &visible, &diagnostic) == TN_OK && visible.number == 3);
+    CHECK(material.version() == before + 11);
     stats = saved;
 
 }

@@ -20,22 +20,46 @@ void Material::dispose() {
     events.dispatchEvent(event);
 }
 
+uint32_t Material::changedSwitches(const Material* previous) const {
+    uint32_t changes = 0;
+    for (const auto field : switches_) {
+        if (field != &Material::alphaTest && type != MaterialType::Physical) continue;
+        changes += (this->*field > 0) != (previous && previous->*field > 0);
+    }
+    return changes;
+}
+
 std::shared_ptr<Material> Material::clone() const {
+    TN_TRACE_OPERATION();
     auto copy = std::make_shared<Material>(*this);
     copy->id = nextMaterialId++;
     copy->uuid = generateUuid();
     copy->version_ = 0;
+    copy->publicVersion_ = changedSwitches(nullptr);
     return copy;
 }
 
 Material& Material::copy(const Material& source) {
+    TN_TRACE_OPERATION();
     if (&source == this) return *this;
     const MaterialType keptType = type;
     const bool keptRaw = rawNodeMaterial, keptNode = nodeMaterial, keptSprite = spriteMaterial, keptLine = lineMaterial,
               keptPoints = pointsMaterial;
     const uint32_t keptId = id, keptVersion = version_;
+    // NodeMaterial.copy skips setters unavailable on the source.
+    const bool keepPhysical = nodeMaterial && type == MaterialType::Physical && source.type != MaterialType::Physical;
+    double retained[std::size(switches_)];
+    if (keepPhysical) {
+        for (size_t i = 0; i < std::size(switches_); ++i) retained[i] = this->*switches_[i];
+    }
+    const uint32_t nextPublic = publicVersion_ +
+        (keepPhysical ? uint32_t((alphaTest > 0) != (source.alphaTest > 0)) : changedSwitches(&source));
     const std::string keptUuid = uuid;
     *this = source;
+    if (keepPhysical) {
+        for (size_t i = 0; i < std::size(switches_); ++i)
+            if (switches_[i] != &Material::alphaTest) this->*switches_[i] = retained[i];
+    }
     type = keptType;
     nodeMaterial = keptNode;
     rawNodeMaterial = keptRaw;
@@ -45,6 +69,7 @@ Material& Material::copy(const Material& source) {
     id = keptId;
     uuid = keptUuid;
     version_ = keptVersion;
+    publicVersion_ = nextPublic;
     needsUpdate();
     return *this;
 }

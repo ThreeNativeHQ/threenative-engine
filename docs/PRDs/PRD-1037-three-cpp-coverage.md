@@ -297,6 +297,12 @@ The old builds lost a reduced item count on clone for all eight tested scalar fo
 
 Paired passes reached 11,565/20,332. Ordered matches reached 5,846 across 99 method IDs, including receiver checks for the skeleton, batch and LOD calls. Of 6,985 inventory IDs without method samples, 2,567 are methods and the rest are other kinds. Raw core remains 1,303/2,727. The focused geometry edge test, four ABI groups, eight V8 groups, Wasm smoke, type checking and 237 focused tests passed. Native fixtures retained 96 passes and 111 blocked. Each target still has 715 gaps, 2,415 unsupported and 4,992 class-blocked cases. Both acceptance checks stay open.
 
+### Material copies and animation versioning
+
+New observations exposed 45 failing copy and clone cases per backend. Material edits now invalidate renderer caches separately from the public version. An explicit update, a shader feature crossing zero and an animation write retain their distinct effects. Physical node copies preserve existing switches when the source lacks the properties. The engine carries diffuse roughness and retroreflectivity as CPU properties. Their shader effects are still open.
+
+All 45 comparisons passed on both targets without losing a prior pass. Paired passes reached 11,610/20,332. Reading version instead of cached id for receiver tracing yielded 5,859 ordered matches across 100 method IDs. The other 6,984 inventory IDs remain unsampled by this method check. Raw core reached 1,305/2,727. Type checking, 238 focused tests, three ABI and nine V8 groups, Wasm smoke and property tracks passed. All 60 property samples matched, plus the nine zero-crossing probes. Native fixtures retained 96 passes and 111 blocked. Each backend still has 715 gaps, 2,370 unsupported and 4,992 class-blocked cases. Both acceptance checks stay open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

@@ -1331,6 +1331,102 @@ function objectCopyEffect(ns: Ns, target: Obj, args: unknown[], invoke: () => un
   ]);
 }
 
+function materialCopyEffect(ns: Ns, sample: Obj, target: Obj, source: Obj, invoke: () => unknown) {
+  type Surface = import("three").Material & {
+    alphaTest: number;
+    readonly id: number;
+    color?: import("three").Color;
+    map?: import("three").Texture | null;
+  };
+  const input = source as unknown as Surface;
+  const receiver = target as unknown as Surface;
+  const held = receiver.color;
+  const switches = [
+    "clearcoat",
+    "sheen",
+    "transmission",
+    "iridescence",
+    "anisotropy",
+    "dispersion",
+    "diffuseRoughness",
+    "retroreflectivity",
+  ];
+  if (String(input.type).startsWith("MeshPhysical")) {
+    for (const key of switches) source[key] = 0.25;
+  }
+  if (source !== target && String(receiver.type).startsWith("MeshPhysical"))
+    target.clearcoat = 0.75;
+  input.name = "copied material";
+  input.opacity = 0.375;
+  input.transparent = !sample.transparent;
+  input.visible = false;
+  input.vertexColors = true;
+  input.depthWrite = false;
+  if (sample.color) input.color?.setRGB(0.125, 0.25, 0.5);
+  const texture =
+    sample.map === undefined ? undefined : new (ns as typeof import("three")).Texture();
+  if (texture) input.map = texture;
+  // Source and destination have separate update histories before copy.
+  input.needsUpdate = true;
+  input.needsUpdate = true;
+  if (source !== target) receiver.needsUpdate = true;
+  const { id, uuid, type } = receiver;
+  const { id: sourceId, uuid: sourceUuid, version: sourceVersion } = input;
+  const result = invoke() as Surface;
+  const values = [
+    Number(result === receiver),
+    Number(result === input),
+    Number(Object.getPrototypeOf(result) === Object.getPrototypeOf(receiver)),
+    Number(result.type === type),
+    Number(Number.isInteger(result.id)),
+    Number(typeof result.uuid === "string" && result.uuid.length > 0),
+    Number(result.id === id),
+    Number(result.uuid === uuid),
+    Number(result.id === sourceId),
+    Number(result.uuid === sourceUuid),
+    Number(input.id === sourceId),
+    Number(input.uuid === sourceUuid),
+    Number(input.name === "copied material"),
+    input.opacity,
+    result.version,
+    Number(result.name === "copied material"),
+    result.opacity,
+    Number(result.transparent),
+    Number(result.visible),
+    Number(result.vertexColors),
+    Number(result.depthWrite),
+  ];
+  result.needsUpdate = true;
+  values.push(sourceVersion, result.version, input.version - sourceVersion);
+  if (String(type).startsWith("MeshPhysical")) {
+    const physical = result as unknown as Obj;
+    for (const key of switches) {
+      values.push(Number(physical[key] === 0.25), Number(physical[key] === 0.75));
+      physical[key] = 0.5;
+      values.push(result.version);
+      physical[key] = 0;
+      values.push(result.version);
+    }
+  }
+  for (const threshold of [0.25, 0.5, 0]) {
+    result.alphaTest = threshold;
+    values.push(result.alphaTest, result.version);
+  }
+  if (sample.color) {
+    const color = result.color;
+    if (!color || !input.color) throw Error("missing material color");
+    values.push(Number(color === held), Number(color === input.color), color.r, color.g, color.b);
+    color.r = 0.875;
+    values.push(result.color?.r ?? -1, input.color.r);
+  }
+  if (texture) {
+    values.push(Number(result.map === texture), Number(input.map === texture));
+    result.map = null;
+    values.push(Number(result.map === null), Number(input.map === texture));
+  }
+  return new ObservedEffect(values);
+}
+
 function renderableCopyEffect(
   ns: Ns,
   name: string,
@@ -2280,6 +2376,14 @@ function methodCase(
           1,
           2,
           3,
+        );
+      if (sample.isMaterial && (method === "copy" || method === "clone"))
+        return materialCopyEffect(
+          ns,
+          sample,
+          target,
+          method === "copy" ? (args[0] as Obj) : target,
+          () => measure(() => (fn as Fn).apply(target, args), target, "version"),
         );
       if (sample.isTexture && method === "clone") {
         target.name = "storage source";

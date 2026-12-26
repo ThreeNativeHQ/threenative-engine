@@ -1,4 +1,7 @@
 #pragma once
+
+#include <algorithm>
+#include <iterator>
 #include <memory>
 #include "engine/foundation/flags.h"
 #include <optional>
@@ -38,7 +41,7 @@ struct MaterialEvents : EventDispatcher {
 
 class Material {
 private:
-    uint32_t version_ = 0;
+    uint32_t version_ = 0, publicVersion_ = 0;
 public:
     // Temporary internal measurement only; no setter/cache semantics change.
     struct Diagnostic {
@@ -144,6 +147,8 @@ public:
     double specularIntensity = 1;    // Physical
     Color specularColor{1, 1, 1};    // Physical
     double clearcoat = 0, sheen = 0, transmission = 0, iridescence = 0, anisotropy = 0, dispersion = 0;
+    // CPU property state. No shader contribution yet for these two lobes.
+    double diffuseRoughness = 0, retroreflectivity = 0;
     double anisotropyRotation = 0;          // Physical
     double clearcoatRoughness = 0;          // Physical
     Vector2 clearcoatNormalScale{1, 1};     // Physical
@@ -163,18 +168,34 @@ public:
     // Texture slots by three's property name (`map`, `normalMap`, ...); empty slots are absent.
     std::map<std::string, std::shared_ptr<const Texture>> maps;
 
+private:
+    static constexpr double Material::* switches_[] = {
+        &Material::alphaTest, &Material::clearcoat, &Material::sheen, &Material::transmission,
+        &Material::iridescence, &Material::anisotropy, &Material::dispersion,
+        &Material::diffuseRoughness, &Material::retroreflectivity};
+    uint32_t changedSwitches(const Material* previous) const;
+public:
     /** three's Material.clone: every value copied, textures and nodes shared, with its own id and version. */
     [[nodiscard]] std::shared_ptr<Material> clone() const;
     /** three's Material.copy(source): every value taken from source; this keeps its class, id and version. */
     Material& copy(const Material& source);
-    /** three's `material.needsUpdate = true`: the renderer rebuilds what depends on the material. */
+    // Renderer invalidation includes ordinary property edits. Three exposes only explicit updates
+    // and changes that toggle shader features.
     void needsUpdate() { ++version_; }
+    void requestUpdate() { ++publicVersion_; needsUpdate(); }
+    [[nodiscard]] uint32_t publicVersion() const { return publicVersion_; }
+    void setNumber(double Material::*field, double next, bool animated = false) {
+        if (((this->*field > 0) != (next > 0)) && std::find(std::begin(switches_), std::end(switches_), field) != std::end(switches_))
+            ++publicVersion_;
+        this->*field = next;
+        if (animated) requestUpdate(); else needsUpdate();
+    }
     MaterialEvents events;
     /** three's Material.dispose(): listeners hear "dispose". The engine frees GPU state when the material is released. */
     void dispose();
     [[nodiscard]] uint32_t version() const { return version_; }
     /** three's `material.version = n`: a plain counter a game may set; the renderer compares it. */
-    void setVersion(uint32_t version) { version_ = version; }
+    void setVersion(uint32_t version) { if (publicVersion_ != version) needsUpdate(); publicVersion_ = version; }
 
     mutable std::size_t cachedUniformHash_ = 0;  // projection::detail::uniformHash, valid for one prepare
     mutable uint64_t uniformHashEpoch_ = 0;

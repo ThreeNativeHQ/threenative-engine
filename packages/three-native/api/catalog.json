@@ -30882,6 +30882,24 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "diffuseRoughness",
+          "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "retroreflectivity",
+          "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": []
@@ -32991,6 +33009,24 @@
         {
           "name": "anisotropyMap",
           "type": "Texture | null",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "diffuseRoughness",
+          "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "retroreflectivity",
+          "type": "number",
           "mutable": true,
           "lifetime": "owned",
           "status": {

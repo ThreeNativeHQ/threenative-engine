@@ -113,8 +113,7 @@ void materialNumber(ClassBinding& b, const char* name, double Material::*field) 
             else if (previous == next) ++diagnostic.unchanged;
             else ++diagnostic.changed;
         }
-        material.*field = next;
-        material.needsUpdate();
+        material.setNumber(field, next);
     };
 }
 
@@ -135,7 +134,7 @@ void registerMaterialBase(ClassBinding& b) {
     b.getters["type"] = [](void* self) { return string(std::string(as<Material>(self)->typeName())); };
     b.getters["id"] = [](void* self) { return Value::of(double(as<Material>(self)->id)); };
     b.getters["uuid"] = [](void* self) { return string(as<Material>(self)->uuid); };
-    b.getters["version"] = [](void* self) { return Value::of(double(as<Material>(self)->version())); };
+    b.getters["version"] = [](void* self) { return Value::of(double(as<Material>(self)->publicVersion())); };
     b.setters["version"] = [](void* self, const Value& v) {
         const double version = number(v);
         if (!(version >= 0 && version <= 4294967295.0) || version != std::floor(version))
@@ -148,7 +147,7 @@ void registerMaterialBase(ClassBinding& b) {
         as<Material>(self)->name = v.text;
     };
     b.setters["needsUpdate"] = [](void* self, const Value& v) {
-        if (flag(v)) as<Material>(self)->needsUpdate();
+        if (flag(v)) as<Material>(self)->requestUpdate();
     };
 
     materialBool(b, "transparent", &Material::transparent);
@@ -354,6 +353,8 @@ void registerTypeFields(ClassBinding& b, MaterialType type) {
     materialNumber(b, "anisotropy", &Material::anisotropy);
     materialNumber(b, "anisotropyRotation", &Material::anisotropyRotation);
     materialNumber(b, "dispersion", &Material::dispersion);
+    materialNumber(b, "diffuseRoughness", &Material::diffuseRoughness);
+    materialNumber(b, "retroreflectivity", &Material::retroreflectivity);
 }
 
 void registerMeshMaterial(ClassBinding& b, MaterialType type, bool node = false, bool raw = false) {

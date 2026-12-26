@@ -101,9 +101,8 @@ PropertyBinding::PropertyBinding(const std::shared_ptr<Object3D>& root, std::str
 
 namespace {
 
-// The material properties a track may drive, by the material types three declares them on. The
-// Physical setters that bump `version` on their own when crossing zero (clearcoat, sheen,
-// transmission, iridescence, anisotropy, dispersion) are left out until they are ported with it.
+// The material properties a track may drive, by the material types three declares them on. Physical
+// switches also advance the public version when crossing zero via Material::setNumber.
 double Material::* materialNumber(std::string_view property, MaterialType type) {
     const bool lit = type != MaterialType::Basic,
                pbr = type == MaterialType::Standard || type == MaterialType::Physical;
@@ -123,6 +122,16 @@ double Material::* materialNumber(std::string_view property, MaterialType type) 
         return &Material::ior;
     if (property == "specularIntensity" && type == MaterialType::Physical)
         return &Material::specularIntensity;
+    if (type == MaterialType::Physical) {
+        if (property == "clearcoat") return &Material::clearcoat;
+        if (property == "sheen") return &Material::sheen;
+        if (property == "transmission") return &Material::transmission;
+        if (property == "iridescence") return &Material::iridescence;
+        if (property == "anisotropy") return &Material::anisotropy;
+        if (property == "dispersion") return &Material::dispersion;
+        if (property == "diffuseRoughness") return &Material::diffuseRoughness;
+        if (property == "retroreflectivity") return &Material::retroreflectivity;
+    }
     return nullptr;
 }
 
@@ -352,12 +361,11 @@ void PropertyBinding::setValue(const double* buffer, std::size_t offset) {
         node->setVisible(buffer[offset] != 0 && !std::isnan(buffer[offset]));
         break;
     case Target::MaterialNumber:
-        (*material_).*materialNumber_ = buffer[offset];
-        material_->needsUpdate();
+        material_->setNumber(materialNumber_, buffer[offset], true);
         return;
     case Target::MaterialColor:
         ((*material_).*materialColor_).fromArray(buffer, at);
-        material_->needsUpdate();
+        material_->requestUpdate();
         return;
     case Target::LightIntensity:
         static_cast<Light&>(*node).intensity = buffer[offset];

@@ -3760,6 +3760,8 @@ clearcoatNormalScale: Vector2;
 clearcoatRoughnessMap: Texture | null;
 anisotropyRotation: number;
 anisotropyMap: Texture | null;
+diffuseRoughness: number;
+retroreflectivity: number;
 }
 
 /** Catalog supported: three/Ray. */
@@ -4036,6 +4038,8 @@ specularColorMap: Texture | null;
 specularIntensityMap: Texture | null;
 anisotropyRotation: number;
 anisotropyMap: Texture | null;
+diffuseRoughness: number;
+retroreflectivity: number;
 }
 
 /** Catalog partial (graph-authoring-only, constructor-not-bound): three/webgpu/MRTNode. */

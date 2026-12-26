@@ -605,6 +605,70 @@ it("detects a shared depth source and a reset array wrap mode", () => {
   }
 });
 
+it("checks material identity, version, color ownership and shared texture slots on copy and clone", () => {
+  const upstream = { MeshBasicMaterial, Texture };
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "MeshBasicMaterial",
+        {
+          name: "MeshBasicMaterial",
+          kind: "class",
+          constructor: [],
+          methods: [
+            { name: "clone", overloads: [{ parameters: [] }] },
+            {
+              name: "copy",
+              overloads: [{ parameters: [{ name: "source", type: "Material", optional: false }] }],
+            },
+          ],
+        },
+      ],
+    ]),
+  );
+  for (const id of ["MeshBasicMaterial.copy(MeshBasicMaterial)", "MeshBasicMaterial.clone()"]) {
+    const selected = cases.filter((one) => one.id === id);
+    expect(runCases(selected, upstream, () => upstream).outcomes[id]).toBe("pass");
+    for (const change of [
+      (to: MeshBasicMaterial) => {
+        to.needsUpdate = true;
+      },
+      (to: MeshBasicMaterial, from: MeshBasicMaterial) => {
+        Object.assign(to, { uuid: from.uuid });
+      },
+      (to: MeshBasicMaterial) => {
+        to.name = "";
+      },
+      (to: MeshBasicMaterial) => {
+        to.opacity = 1;
+      },
+      (to: MeshBasicMaterial) => {
+        to.transparent = false;
+      },
+      (to: MeshBasicMaterial, from: MeshBasicMaterial) => {
+        to.color = from.color;
+      },
+      (to: MeshBasicMaterial) => {
+        to.map = to.map?.clone() ?? null;
+      },
+    ]) {
+      class Wrong extends MeshBasicMaterial {
+        override copy(source: MeshBasicMaterial) {
+          super.copy(source);
+          change(this, source);
+          return this;
+        }
+      }
+      expect(
+        runCases(selected, upstream, () => ({ ...upstream, MeshBasicMaterial: Wrong })).outcomes[
+          id
+        ],
+      ).toBe("mismatch");
+    }
+  }
+});
+
 it("checks texture clone identity, source sharing, upload history and offset ownership", () => {
   class Aliased extends Texture {
     override clone() {
