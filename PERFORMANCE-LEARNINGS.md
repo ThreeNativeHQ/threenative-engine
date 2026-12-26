@@ -1683,3 +1683,15 @@ no COOP/COEP); that lane is open.
 - Float transform batching: rejected after smaller workload failed repeatability; no such production
   change retained. Hardware gameplay and native coverage remain open.
   Reproducer and raw timings: [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-26 — Precompute triangle BVH partition keys — CANDIDATE
+
+- `TriangleBVH` used the scalar attribute getters while building bounds and repeatedly recalculated
+  the same centroid inside the partition comparator. The existing grouped XYZ reader and one cached
+  split key per triangle per partition remove that repeated work without changing the comparator.
+- Grid rebuilds at 2,048 / 8,192 / 32,768 triangles: **1.51 → 0.80**, **6.72 → 4.71**,
+  **29.42 → 19.92 ms**. Five alternating pairs beyond A/A noise per workload; full tree hashes match.
+  Small early screening was noisy (3/5 wins); preserved in the PRD. All existing binary64 ray and
+  LOD oracles, brute-force comparisons and invalidation tests passed on both arms, zero differences.
+- This is first-pick tree construction, not steady-state ray or gameplay FPS. Candidate until
+  native coverage and production game qualification. [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).

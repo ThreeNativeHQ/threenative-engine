@@ -20,6 +20,8 @@ engines. This is a load/assembly lever, not evidence of a per-frame rendering bo
 
 - [x] Bulk-copy regular index windows on material-group view rebuilds; preserve draw clipping, index-width selection, cache invalidation and unusual layouts. proof: five alternating paired runs at each of two sizes, full checksums identical; expanded `merge_from` controls.
 
+- [x] Build the raycast triangle BVH with grouped XYZ reads and one cached split key per triangle per partition. proof: three mesh sizes, complete tree checksums and existing binary64 raycast suite on both arms.
+
 ### Phase 2 — qualify the engine change
 
 - [x] Run all twelve existing geometry edge cases on both arms, including expanded controls. proof: standalone build of `geometry_edges_test.cpp`, 12/12 on both; ASan/UBSan 12/12 on the candidate (LeakSanitizer unavailable under sandbox ptrace).
@@ -73,6 +75,35 @@ It is not part of the candidate.
 
 Reproducer: `bash benchmark/geometry-cpu/run-extra.sh /tmp/geometry-groups 3`. The raw receipt is
 [here](../../../benchmark/geometry-cpu/results-groups-2026-12-26.json).
+
+### Follow-up: triangle BVH build
+
+First picks of imported geometry construct a triangle acceleration tree. The builder read three
+components separately and recalculated the same triangle center on every partition comparison.
+Use the existing grouped XYZ reader, then calculate the split-axis center once per triangle per
+partition. The key is exactly the previous arithmetic, including the NaN mapping, and the tree
+still uses the same partitioning comparator.
+
+Portable GCC benchmark against `a334b38be45e53aad0dccfbe30500ffaab12af82`, grid terrain,
+three A/A and five alternating pairs, 24 measured builds per process, two warmups excluded:
+
+| Grid triangles | Baseline median (ms) | Candidate median (ms) | A/A noise (ms) | Pairs won |
+| ---: | ---: | ---: | ---: | ---: |
+| 2,048 | 1.511 | 0.803 | 0.165 | 5/5 |
+| 8,192 | 6.725 | 4.706 | 1.109 | 5/5 |
+| 32,768 | 29.417 | 19.918 | 2.741 | 5/5 |
+
+All 360 paired measurements have identical full tree checksums (node bounds, ranges, links,
+and triangle order). The earlier noisy 2,048-triangle screening round won only 3/5 beyond noise;
+the 32,768-triangle round won 5/5. Retained both rather than dropping the unfavorable observation.
+The existing raycaster/LOD tests pass on both arms: 107 reference rays, 2,048 accelerated versus
+brute-force rays, 72 LOD cases, direct reads, edge bounds, and invalidation, zero differences.
+This is tree construction speed, not measured per-ray or gameplay FPS.
+
+Reproducer: `bash benchmark/geometry-cpu/run-bvh.sh /tmp/geometry-bvh 3`.
+[Final paired rows](../../../benchmark/geometry-cpu/results-bvh-2026-12-26.json),
+[screening rows](../../../benchmark/geometry-cpu/results-bvh-screen-2026-12-26.json),
+and [raycast suite log](../../../benchmark/geometry-cpu/raycast-oracle-2026-12-26.txt).
 
 ## Reproduce
 
