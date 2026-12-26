@@ -1262,6 +1262,7 @@ struct Session {
     ThreadPlacement placement;
     std::unique_ptr<UiGuard> uiGuard;
     bool drawing = false;  // the renderer is mid-frame: script called from there must not present
+    bool pictureWhole = false;  // the renderer holds a finished frame: not after new targets, nor before the overlay
     std::shared_ptr<std::atomic<bool>> uiPresenting = std::make_shared<std::atomic<bool>>(false);
     bool drawUi();
     void serveUi(bool betweenUploads = false);
@@ -1298,8 +1299,8 @@ void Session::offerInput() {
 void Session::serveUi(bool betweenUploads) {
     offerInput();
     // A present still waiting for its vblank would hold the load for the rest of it.
-    if ((!betweenUploads && (drawing || RenderDatabase::rendering())) || firstFrame || !presenter || !gpuThread || *uiPresenting ||
-        presenter->width() != window.width || presenter->height() != window.height) return;
+    if ((!betweenUploads && (drawing || RenderDatabase::rendering())) || firstFrame || !pictureWhole ||
+        !presenter || !gpuThread || *uiPresenting || presenter->width() != window.width || presenter->height() != window.height) return;
     waitRenderThread(false);
     if (!drawUi()) return;
     uiTakenAt = {};  // uiPresentMs times the frames' own presents
@@ -1400,8 +1401,6 @@ int Session::initialize() {
             renderThread->post([] { frameCriticalThread("tn-render"); });
             renderThread->wait();
             renderer->collectFrame();
-            // A frame whose present still waits shows these targets: it goes out before they are replaced.
-            renderer->beforeTargetsChange = [this] { waitRenderThread(false); };
             game.setRenderBarrier([this](bool touch) {
                 rendererTouched |= touch;
                 const auto begin = metrics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
@@ -1490,6 +1489,11 @@ int Session::initialize() {
                 std::printf("TN_UI_STALL:{\"ms\":%lld,\"after\":\"%s\"}\n", static_cast<long long>(waitedMs), game.scriptPlace().c_str());
             serveUi();
         });
+    // A frame whose present still waits shows these targets: it goes out before they are replaced.
+    renderer->beforeTargetsChange = [this] {
+        waitRenderThread(false);
+        pictureWhole = false;
+    };
     if (uiGuard) {
         database.betweenBuilds = [this, gameThread = std::this_thread::get_id()] {
             if (!uiGuard || std::this_thread::get_id() != gameThread || !uiGuard->due()) return;
@@ -1604,6 +1608,7 @@ int Session::initialize() {
         if (overlay != 2) try {
             const uint64_t submission = database.render(*renderer, *scene, *camera,
                 game.clear ? game.clear() : std::array<double, 4>{0.05, 0.06, 0.09, 1}, metrics ? &renderSplitMs : nullptr);
+            pictureWhole |= submission != 0;
             if (submission != 0 && game.worldDrawn) game.worldDrawn(*renderer);
         } catch (...) {
             // A pass that planned before the failure still holds its frame: encode it, as the inline path would have.
@@ -1611,7 +1616,11 @@ int Session::initialize() {
             encodeJobs.clear();
             throw;
         }
-        if (overlay != 0) game.drawOverlay(*renderer);
+        if (overlay != 0) {
+            pictureWhole = false;
+            game.drawOverlay(*renderer);
+            pictureWhole = true;
+        }
         if (renderThread && !offThread) renderer->collectFrame();
         if (offThread) touchedFrames = std::exchange(rendererTouched, false) ? kTouchMemory : std::max(0, touchedFrames - 1);
         const bool deferPresent = offThread && touchedFrames > 0;
