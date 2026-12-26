@@ -813,7 +813,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     if (!compilation) virtualCut_ = false;
 
     addCpuStage(CpuVirtualPages, stageStarted);
-    // Stack-safe box-vs-frustum test (`Primitives.cpp` `Frustum::intersectsBox` holds a function-local `static Vector3`).
+    // Box-vs-frustum test with an optional last-rejecting-plane hint for the next draw.
     const auto frustumIntersectsBox = [](const Frustum& frustum, const Box3& box, uint8_t* hint = nullptr) {
         const auto outside = [&](const Plane& plane) {
             Vector3 corner;

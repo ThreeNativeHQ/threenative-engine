@@ -419,7 +419,9 @@ Plane& Plane::negate() {
     return *this;
 }
 
-double Plane::distanceToPoint(const Vector3& point) const { return normal.dot(point) + constant; }
+double Plane::distanceToPoint(const Vector3& point) const {
+    return normal.x * point.x + normal.y * point.y + normal.z * point.z + constant;
+}
 
 double Plane::distanceToSphere(const Sphere& sphere) const {
     return distanceToPoint(sphere.center) - sphere.radius;
@@ -1102,7 +1104,7 @@ Cylindrical& Cylindrical::setFromCartesianCoords(double x, double y, double z) {
 }
 
 bool Frustum::intersectsBox(const Box3& box) const {
-    static Vector3 corner;
+    Vector3 corner;
     for (const Plane& plane : planes) {
         // the corner at the maximum distance from this plane
         corner.x = plane.normal.x > 0 ? box.max.x : box.min.x;

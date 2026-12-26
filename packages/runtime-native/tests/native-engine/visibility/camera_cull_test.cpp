@@ -82,7 +82,51 @@ bool sameDouble(double got, double want) {
     return std::bit_cast<uint64_t>(got) == std::bit_cast<uint64_t>(want) || (std::isnan(got) && std::isnan(want));
 }
 
+void frustumDistanceOracle() {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    const double values[] = {-inf, -2, -0.0, 0.0, 0.5, 2, inf, nan};
+    for (double x : values)
+        for (double y : values)
+            for (double z : values) {
+                const Vector3 point{x, y, z};
+                for (double nx : values)
+                    for (double constant : values) {
+                        const Plane plane{{nx, -0.5, 0.75}, constant};
+                        CHECK(sameDouble(plane.distanceToPoint(point), plane.normal.dot(point) + constant));
+                    }
+            }
+    Frustum frustum;
+    frustum.setFromProjectionMatrix(Matrix4{});
+    for (double x : values)
+        for (double y : values)
+            for (double z : values) {
+                const Vector3 point{x, y, z};
+                for (double radius : {0.0, 0.5, 2.0}) {
+                    const Sphere sphere(point, radius);
+                    Box3 box;
+                    box.set({x-radius,y-radius,z-radius}, {x+radius,y+radius,z+radius});
+                    bool inside = true, sphereHit = true, boxHit = true;
+                    for (const Plane& plane : frustum.planes) {
+                        const auto distance = [&](const Vector3& p) {
+                            return plane.normal.dot(p) + plane.constant;
+                        };
+                        inside &= !(distance(point) < 0);
+                        sphereHit &= !(distance(point) < -radius);
+                        const Vector3 corner{plane.normal.x > 0 ? box.max.x : box.min.x,
+                                             plane.normal.y > 0 ? box.max.y : box.min.y,
+                                             plane.normal.z > 0 ? box.max.z : box.min.z};
+                        boxHit &= !(distance(corner) < 0);
+                    }
+                    CHECK(frustum.containsPoint(point) == inside);
+                    CHECK(frustum.intersectsSphere(sphere) == sphereHit);
+                    CHECK(frustum.intersectsBox(box) == boxHit);
+                }
+            }
+}
+
 void cameraCull() {
+    frustumDistanceOracle();
     std::size_t compared = 0;
     std::size_t mismatched = 0;
 

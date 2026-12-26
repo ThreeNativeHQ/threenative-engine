@@ -1695,3 +1695,15 @@ no COOP/COEP); that lane is open.
   LOD oracles, brute-force comparisons and invalidation tests passed on both arms, zero differences.
 - This is first-pick tree construction, not steady-state ray or gameplay FPS. Candidate until
   native coverage and production game qualification. [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-26 — Frustum and plane distance call overhead — CANDIDATE
+
+- StressLab Extended's scene projection and lamp/shadow selection use plane tests. Keeping the
+  binary64 dot expression inside `Plane::distanceToPoint` enables the compiler to inline it in
+  frustum loops; box scratch is local rather than shared.
+- Mixed 1k / 4k / 16k object sweeps: **0.056 → 0.021**, **0.344 → 0.201**, **1.525 → 1.130 ms**.
+  Isolated 4k sphere, box and point tests: **3.94×, 1.87×, 4.08×**. All six workloads won 5/5
+  paired medians beyond A/A noise, every visibility verdict hashed. Camera-cull oracle 17 scenes
+  and expanded edge comparisons pass baseline and candidate. No graphics quality change.
+- Skipping unchanged world-matrix copies was rejected after four workloads failed repeatability.
+- No hardware StressLab measurement on this cloud host. [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).

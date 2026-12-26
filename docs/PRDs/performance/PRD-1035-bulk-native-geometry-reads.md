@@ -22,6 +22,8 @@ engines. This is a load/assembly lever, not evidence of a per-frame rendering bo
 
 - [x] Build the raycast triangle BVH with grouped XYZ reads and one cached split key per triangle per partition. proof: three mesh sizes, complete tree checksums and existing binary64 raycast suite on both arms.
 
+- [x] Remove per-plane dot-call overhead from camera and shadow visibility tests, and use local box-test scratch. proof: six paired workloads, exact visibility checksums, 17 camera scenes and scalar edge oracle on both arms.
+
 ### Phase 2 — qualify the engine change
 
 - [x] Run all twelve existing geometry edge cases on both arms, including expanded controls. proof: standalone build of `geometry_edges_test.cpp`, 12/12 on both; ASan/UBSan 12/12 on the candidate (LeakSanitizer unavailable under sandbox ptrace).
@@ -104,6 +106,37 @@ Reproducer: `bash benchmark/geometry-cpu/run-bvh.sh /tmp/geometry-bvh 3`.
 [Final paired rows](../../../benchmark/geometry-cpu/results-bvh-2026-12-26.json),
 [screening rows](../../../benchmark/geometry-cpu/results-bvh-screen-2026-12-26.json),
 and [raycast suite log](../../../benchmark/geometry-cpu/raycast-oracle-2026-12-26.txt).
+
+### Follow-up: per-frame frustum and plane tests
+
+The StressLab Extended diagnostic in PRD-978 attributes significant frame cost to scene projection
+and shadow caster planning. Both use plane-distance tests for camera and light frusta; this is a
+shared per-frame path. `Plane::distanceToPoint` delegated to an out-of-line vector dot method
+even within tight frustum loops. Keep the identical ordered multiply/add expression in the same
+translation unit so that it can inline. Make the box test's scratch local instead of shared.
+
+Against `e696191a4578849f8780e1472fe31a3a30de9d84`, 3 A/A and 5 alternating pairs,
+16 iterations per process, 100 camera sweeps per iteration; medians below are per sweep.
+Each sweep changes a plane constant. Every verdict, not just the final sweep, is checksummed.
+
+| Workload | Baseline (ms) | Candidate (ms) | Speedup |
+| --- | ---: | ---: | ---: |
+| 1,000 spheres + boxes + points | 0.05635 | 0.02063 | 2.73× |
+| 4,000 spheres + boxes + points | 0.34380 | 0.20052 | 1.71× |
+| 16,000 spheres + boxes + points | 1.52516 | 1.12991 | 1.35× |
+| 4,000 spheres only | 0.08512 | 0.02160 | 3.94× |
+| 4,000 boxes only | 0.14872 | 0.07950 | 1.87× |
+| 4,000 points only | 0.08636 | 0.02117 | 4.08× |
+
+All six workloads won five of five pairs beyond A/A noise; 480 paired checksums match.
+The camera-cull suite passed both arms: 17 reference scenes plus 32,768 distance checks and
+4,608 visibility decisions, including signed zero, infinities, NaNs and boundary points.
+No cull thresholds or shadow quality change. Attempts to avoid unchanged transform copies
+were rejected (0–2 of 5 wins across four workloads); no transform change retained.
+StressLab hardware was unavailable; these are component timings and cannot establish whole-frame FPS.
+
+Reproducer: `bash benchmark/geometry-cpu/run-cull.sh /tmp/frustum-results 3`.
+[Raw timing and checksum rows](../../../benchmark/geometry-cpu/results-cull-2026-12-26.json).
 
 ## Reproduce
 
