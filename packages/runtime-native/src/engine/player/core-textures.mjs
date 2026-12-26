@@ -104,15 +104,16 @@ Object.setPrototypeOf(DataTexture, NativeDataTexture);
 export function DataArrayTexture(data = null, width = 1, height = 1, depth = 1) {
   const texture = Reflect.construct(NativeLayers, [data ?? undefined, width, height, depth], new.target ?? DataArrayTexture);
   const owner = new WeakRef(texture);
+  let pixels = data;
   const image = {
     width, height, depth,
-    get data() { return data; },
+    get data() { return pixels; },
     set data(next) {
       // GPU-only terrain releases its CPU copy without scheduling another upload.
       const current = owner.deref();
       if (next?.length === 0 && current && sources.get(current) === image && current.source.dataReady === false)
         nativeLayerImage.call(current).data = next;
-      data = next;
+      pixels = next;
     },
   };
   sources.set(texture, image);
