@@ -150,9 +150,15 @@ const loopFrames = {
   visible: false,
   epoch: 0,
   workStarted: undefined as number | undefined,
+  /** Load work seen since the last frame, and what long pieces before it still owe the picture. */
+  workedMs: 0,
+  owedMs: 0,
   budgetMs: DEFAULT_SLICE_BUDGET_MS,
   waiters: [] as Array<() => void>,
 };
+
+/** A long piece has not been paid back yet, so this frame belongs to the picture. */
+const resting = (): boolean => loopFrames.owedMs >= DEFAULT_SLICE_BUDGET_MS;
 
 /**
  * Called by the frame loop after every frame callback: its wall time, the target rate and
@@ -164,6 +170,14 @@ export function noteSliceFrame(frameMs: number, targetFps: number, visible: bool
   loopFrames.visible = visible;
   loopFrames.epoch += 1;
   loopFrames.workStarted = undefined;
+  // A piece that nothing could cut has cost a frame. Each frame pays one slice of it back before the
+  // next piece starts, or a load of long pieces is a slideshow for as long as it runs.
+  // ponytail: time between two builders' checks counts as work, also when the host was idle. That can
+  // cost a rest of a few frames, never more than LOOP_FRAME_WAIT_MS. Time each piece if loads get slow.
+  loopFrames.owedMs = visible
+    ? Math.max(0, loopFrames.owedMs + loopFrames.workedMs - DEFAULT_SLICE_BUDGET_MS)
+    : 0;
+  loopFrames.workedMs = 0;
   loopFrames.budgetMs =
     targetFps > 0
       ? Math.min(
@@ -174,7 +188,7 @@ export function noteSliceFrame(frameMs: number, targetFps: number, visible: bool
   // Once the world is on screen, advance at most one slice waiter per presented frame so concurrent
   // streaming tasks share a frame's headroom instead of multiplying work inside one frame.
   if (visible) {
-    loopFrames.waiters.shift()?.();
+    if (!resting()) loopFrames.waiters.shift()?.();
     return;
   }
   for (const resolve of loopFrames.waiters.splice(0)) resolve();
@@ -195,6 +209,7 @@ const nextLoopFrame = (): Promise<void> =>
       // A hidden tab can time out many times. Never spend resumed frames on stale work.
       const index = loopFrames.waiters.indexOf(resume);
       if (index !== -1) loopFrames.waiters.splice(index, 1);
+      loopFrames.owedMs = 0;
       resolve();
     }, LOOP_FRAME_WAIT_MS);
     loopFrames.waiters.push(resume);
@@ -205,9 +220,11 @@ const sliceBudget = (): number =>
   loopFrames.visible ? loopFrames.budgetMs : DEFAULT_SLICE_BUDGET_MS;
 
 function loadingBudgetSpent(): boolean {
+  if (resting()) return true;
   const time = now();
   loopFrames.workStarted ??= time;
-  return time - loopFrames.workStarted >= sliceBudget();
+  loopFrames.workedMs = time - loopFrames.workStarted;
+  return loopFrames.workedMs >= sliceBudget();
 }
 
 async function waitForWindow(): Promise<void> {

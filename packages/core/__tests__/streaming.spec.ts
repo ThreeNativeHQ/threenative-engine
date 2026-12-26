@@ -790,4 +790,48 @@ describe("shared adaptive admission", () => {
       clock.restore();
     }
   });
+
+  /** Load work in each frame, when every piece takes `pieceMs` and the frame itself `frameMs`. */
+  const workPerFrame = async (frames: number, frameMs: number, pieceMs: number) => {
+    const clock = fakeClock();
+    try {
+      const work: number[] = [];
+      let worked = 0;
+      let live = true;
+      noteSliceFrame(frameMs, 60, true);
+      const builder = (async () => {
+        while (live) {
+          await yieldForLoading();
+          clock.advance(pieceMs);
+          worked += pieceMs;
+        }
+      })();
+      for (let frame = 0; frame < frames; frame += 1) {
+        await settleHost();
+        work.push(worked);
+        worked = 0;
+        clock.advance(frameMs);
+        noteSliceFrame(frameMs, 60, true);
+      }
+      live = false;
+      endSliceFrames();
+      await builder;
+      return work;
+    } finally {
+      endSliceFrames();
+      clock.restore();
+    }
+  };
+
+  // No callback can cut a 50 ms piece, so it costs one frame. Without a rest the next piece took the
+  // next frame too, and a load of long pieces was a slideshow for as long as it ran.
+  test("a long piece is paid back before the next one starts", async () => {
+    const work = await workPerFrame(20, 12, 50);
+    expect(work.filter((ms) => ms > 0).length).toBeGreaterThan(1);
+    expect(work.some((ms, frame) => ms > 0 && (work[frame + 1] ?? 0) > 0)).toBe(false);
+  });
+
+  test("short pieces on a slow frame keep their turn in every frame", async () => {
+    expect(await workPerFrame(8, 100, 5)).toEqual(Array.from({ length: 8 }, () => 5));
+  });
 });
