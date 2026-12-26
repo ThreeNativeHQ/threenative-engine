@@ -355,7 +355,6 @@ Reproducer: `bash benchmark/geometry-cpu/run-streaming-cull.sh /tmp/streaming-cu
   All 1,080 paired output digests match. Small sphere timings are inconclusive. Portable
   Linux x86 component benchmark only; the Wasm, ARM and hardware game results remain unmeasured.
   Reproduce: `bash benchmark/geometry-cpu/run-bounds-simd.sh /tmp/bounds-simd 3`.
-  [Raw observations](../../../benchmark/geometry-cpu/results-bounds-simd-2026-12-26.json).
   Rejected additional per-row geometry-handle memoization and specialized matrix-column sync:
   steady selection did not reproducibly improve ordinary and mixed rows. A storage usage lookup
   cache also regressed larger workloads and is not shipped.
