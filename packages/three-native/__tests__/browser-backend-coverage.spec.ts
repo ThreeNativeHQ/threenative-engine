@@ -1237,6 +1237,11 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
     for (let query = 0; query < 3; query++) {
       terrain.array[0] = query;
       node?.updateWorldMatrix?.(true, false);
+      node?.__tnVisibleInWorld?.();
+      node?.getWorldPosition?.(make("Vector3"));
+      node?.getWorldQuaternion?.(make("Quaternion"));
+      node?.getWorldScale?.(make("Vector3"));
+      camera?.getWorldDirection?.(make("Vector3"));
       node?.rotateZ?.(1);
       camera?.updateProjectionMatrix?.();
       ray?.intersectsBox?.(box);
