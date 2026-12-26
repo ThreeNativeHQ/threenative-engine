@@ -1,6 +1,7 @@
 // Scene: three@0.185.1 src/scenes/Scene.js. Group adds nothing to Object3D and Mesh only carries the
 // two opaque pointers, so only `copy` has a body.
 
+#include "engine/foundation/operation_trace.h"
 #include "engine/scene/nodes.h"
 
 #include <algorithm>
@@ -304,6 +305,7 @@ const Box3& batchBox(BufferGeometry& geometry) {
 } // namespace
 
 void BatchedMesh::computeBoundingBox() {
+    TN_TRACE_OPERATION();
     if (!boundingBox) boundingBox = std::make_shared<Box3>();
     boundingBox->makeEmpty();
     Box3 box;
@@ -314,6 +316,7 @@ void BatchedMesh::computeBoundingBox() {
 }
 
 void BatchedMesh::computeBoundingSphere() {
+    TN_TRACE_OPERATION();
     if (!boundingSphere) boundingSphere = std::make_shared<Sphere>();
     boundingSphere->makeEmpty();
     Sphere sphere;

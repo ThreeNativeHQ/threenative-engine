@@ -3,6 +3,7 @@
 // a BufferStore (PRD-504) so `needsUpdate` and `version` are the store's and the renderer uploads
 // from it directly.
 
+#include "engine/foundation/operation_trace.h"
 #include "engine/scene/geometry.h"
 
 #include <algorithm>
@@ -496,16 +497,19 @@ bool BufferGeometry::hasAttribute(const std::string& name) const {
 }
 
 void BufferGeometry::addGroup(double start, double count, double materialIndex) {
+    TN_TRACE_OPERATION();
     groups.push_back(GeometryGroup{start, count, materialIndex});
     bumpRevision();
 }
 
 void BufferGeometry::clearGroups() {
+    TN_TRACE_OPERATION();
     groups.clear();
     bumpRevision();
 }
 
 void BufferGeometry::setDrawRange(double start, double count) {
+    TN_TRACE_OPERATION();
     drawRange.start = start;
     drawRange.count = count;
     bumpRevision();
@@ -569,6 +573,7 @@ static void boxWithMorphs(const BufferGeometry& geometry, const BufferAttribute&
 }
 
 void BufferGeometry::computeBoundingBox() {
+    TN_TRACE_OPERATION();
     if (boundingBox == nullptr) boundingBox = std::make_shared<Box3>();
     boundingBox->makeEmpty();
     const std::shared_ptr<BufferAttribute> position = getAttribute("position");
@@ -594,6 +599,7 @@ const Box3& BufferGeometry::morphReachBox() const {
 }
 
 void BufferGeometry::computeBoundingSphere() {
+    TN_TRACE_OPERATION();
     if (boundingSphere == nullptr) boundingSphere = std::make_shared<Sphere>();
     const std::shared_ptr<BufferAttribute> position = getAttribute("position");
     if (position == nullptr) return;
@@ -655,6 +661,7 @@ bool BufferGeometry::growBoundingSphere(uint32_t version) {
 }
 
 void BufferGeometry::computeVertexNormals() {
+    TN_TRACE_OPERATION();
     const std::shared_ptr<BufferAttribute> position = getAttribute("position");
     if (position == nullptr) return;
     std::shared_ptr<BufferAttribute> normal = getAttribute("normal");
@@ -705,6 +712,7 @@ void BufferGeometry::computeVertexNormals() {
 }
 
 void BufferGeometry::normalizeNormals() {
+    TN_TRACE_OPERATION();
     std::shared_ptr<BufferAttribute> normals = getAttribute("normal");
     if (normals == nullptr) return;
     Vector3 vector;

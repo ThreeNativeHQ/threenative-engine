@@ -4,6 +4,7 @@
 // its methods never re-enter. The one place this port could re-enter is a change callback, and the
 // two callbacks below use their own locals, so no temporary is shared across a re-entry.
 
+#include "engine/foundation/operation_trace.h"
 #include "engine/scene/object3d.h"
 #include "engine/foundation/flags.h"
 
@@ -442,6 +443,7 @@ void Object3D::disableAllLayers() {
 // ------------------------------------------------------------------------------ transforms
 
 void Object3D::applyMatrix4(const Matrix4& m) {
+    TN_TRACE_OPERATION();
     prepareLocalTransformWrite();
     markLocalTransformDirty();
     if (matrixAutoUpdate) updateMatrix();
@@ -458,24 +460,28 @@ Object3D& Object3D::applyQuaternion(const Quaternion& q) {
 }
 
 void Object3D::setRotationFromAxisAngle(const Vector3& axis, double angle) {
+    TN_TRACE_OPERATION();
     prepareLocalTransformWrite();
     quaternion.setFromAxisAngle(axis, angle);  // assumes the axis is normalized
     bump();
 }
 
 void Object3D::setRotationFromEuler(const Euler& euler) {
+    TN_TRACE_OPERATION();
     prepareLocalTransformWrite();
     quaternion.setFromEuler(euler, true);
     bump();
 }
 
 void Object3D::setRotationFromMatrix(const Matrix4& m) {
+    TN_TRACE_OPERATION();
     prepareLocalTransformWrite();
     quaternion.setFromRotationMatrix(m);  // assumes the upper 3x3 is a pure rotation
     bump();
 }
 
 void Object3D::setRotationFromQuaternion(const Quaternion& q) {
+    TN_TRACE_OPERATION();
     prepareLocalTransformWrite();
     quaternion.copy(q);  // assumes q is normalized
     bump();
@@ -529,6 +535,7 @@ Vector3& Object3D::worldToLocal(Vector3& vector) {
 }
 
 void Object3D::lookAt(const Vector3& target) {
+    TN_TRACE_OPERATION();
     prepareLocalTransformWrite();
     // This method does not support objects having non-uniformly-scaled parent(s).
     scratchTarget.copy(target);  // three copies too, so a target that aliases a member survives
@@ -553,6 +560,7 @@ void Object3D::lookAt(const Vector3& target) {
 }
 
 void Object3D::lookAt(double x, double y, double z) {
+    TN_TRACE_OPERATION();
     scratchTarget.set(x, y, z);
     lookAt(scratchTarget);
 }
@@ -865,6 +873,7 @@ inline bool bitsDiffer(const std::array<double, 16>& a, const std::array<double,
 }  // namespace
 
 void Object3D::updateMatrix() {
+    TN_TRACE_OPERATION();
     materializeLocalTransform();
     Matrix4 composed;
     if (!pivot.has_value() && quaternion.x == 0.0 && quaternion.y == 0.0 && quaternion.z == 0.0 && quaternion.w == 1.0 &&
@@ -963,6 +972,7 @@ bool Object3D::updateMatrixWorldSelf(bool force, bool identityParent, bool plain
 }
 
 void Object3D::updateMatrixWorld(bool force) {
+    TN_TRACE_OPERATION();
     if (skipsGpuJointSubtree()) { ++gpuBoundaryVisits_; return; }
     force = updateMatrixWorldSelf(force);
     for (Object3D* child : children) child->updateMatrixWorld(force);
@@ -1064,6 +1074,7 @@ uint32_t Object3D::updateMatrixWorldVisibleJobs(bool force, bool prune) {
 }
 
 bool Object3D::updateWorldMatrix(bool updateParents, bool updateChildren, bool force) {
+    TN_TRACE_OPERATION();
     lastWorldEvaluation_ = ++matrixEvaluations_;
     materializeLocalTransform();
     Object3D* const parent_ = parent;

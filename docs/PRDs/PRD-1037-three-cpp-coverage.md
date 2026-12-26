@@ -99,6 +99,12 @@ The C++ binding now exposes init and returns undefined for pose, update and calc
 
 On 18,405 identical IDs, seven mismatches and two throws became passes on each target. No other verdict changed. The 4,334 paired passes include 887 of the original 1,728 Wasm failures. The check remains red with 856 Wasm and 872 native gaps. Skeleton clone, bone textures and disposal are still open. The fresh registry matched at 1,284 of 2,727 direct core IDs. All seven native skeleton and GPU bind checks passed. Native fixtures retained 96 passes and 111 blocks. The 75 focused tests and package typecheck passed on Debian before the final internal registry snapshot refresh.
 
+### Paired C++ method entries
+
+The isolated trace builds now record the compiler's source location inside the method. 1,133 passing signatures across 16 method names have one matching binding and the same first C++ body on both targets. The binding and body must operate on the object identified by a separate getter. Ambiguous calls stay open. These are signature observations, not a count of fully verified inventory routes.
+
+Independent review caught a receiver ambiguity, repeated measurements and a boolean-only world update check. Negative controls reproduced the gaps. The sweep now checks parent, receiver and child matrices and dirty flags. Review confirmed the three fixes. All 18,405 verdicts per target stayed unchanged, with 4,334 paired passes, 856 Wasm gaps and 872 native gaps. The baseline check remains red. Typecheck, 74 focused tests, scanner regression, registry comparison, native scene and geometry_shapes passed. All 52 native TSL graphs matched. Native fixtures remain at 96 passes and 111 blocked. Direct core stays at 1,284/2,727.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

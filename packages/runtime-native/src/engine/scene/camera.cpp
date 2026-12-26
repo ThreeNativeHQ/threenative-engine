@@ -2,6 +2,7 @@
 // PerspectiveCamera.js and OrthographicCamera.js. Every projection is the reference's expression
 // order, and the trig goes through the ported fdlibm, so the matrices are bit-identical.
 
+#include "engine/foundation/operation_trace.h"
 #include "engine/scene/camera.h"
 
 #include "engine/foundation/math/ieee754.h"
@@ -100,6 +101,7 @@ PerspectiveCamera& PerspectiveCamera::copy(const PerspectiveCamera& source) {
 }
 
 void PerspectiveCamera::setFocalLength(double focalLength) {
+    TN_TRACE_OPERATION();
     // see http://www.bobatkins.com/photography/technical/field_of_view.html
     const double vExtentSlope = 0.5 * getFilmHeight() / focalLength;
     fov = RAD2DEG * 2 * ieee754::atan(vExtentSlope);
@@ -139,6 +141,7 @@ Vector2& PerspectiveCamera::getViewSize(double distance, Vector2& target) const 
 
 void PerspectiveCamera::setViewOffset(double fullWidth, double fullHeight, double x, double y,
                                      double width, double height) {
+    TN_TRACE_OPERATION();
     aspect = fullWidth / fullHeight;
     if (!view.has_value()) view = freshView();
     view->enabled = true;
@@ -152,11 +155,13 @@ void PerspectiveCamera::setViewOffset(double fullWidth, double fullHeight, doubl
 }
 
 void PerspectiveCamera::clearViewOffset() {
+    TN_TRACE_OPERATION();
     if (view.has_value()) view->enabled = false;
     updateProjectionMatrix();
 }
 
 void PerspectiveCamera::updateProjectionMatrix() {
+    TN_TRACE_OPERATION();
     const double n = near;
     double top = n * ieee754::tan(kDeg2Rad * 0.5 * fov) / zoom;
     double height = 2 * top;
@@ -201,6 +206,7 @@ OrthographicCamera& OrthographicCamera::copy(const OrthographicCamera& source) {
 
 void OrthographicCamera::setViewOffset(double fullWidth, double fullHeight, double x, double y,
                                        double width, double height) {
+    TN_TRACE_OPERATION();
     if (!view.has_value()) view = freshView();
     view->enabled = true;
     view->fullWidth = fullWidth;
@@ -213,11 +219,13 @@ void OrthographicCamera::setViewOffset(double fullWidth, double fullHeight, doub
 }
 
 void OrthographicCamera::clearViewOffset() {
+    TN_TRACE_OPERATION();
     if (view.has_value()) view->enabled = false;
     updateProjectionMatrix();
 }
 
 void OrthographicCamera::updateProjectionMatrix() {
+    TN_TRACE_OPERATION();
     const double dx = (right - left) / (2 * zoom);
     const double dy = (top - bottom) / (2 * zoom);
     const double cx = (right + left) / 2;

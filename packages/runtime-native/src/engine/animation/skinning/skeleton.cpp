@@ -2,6 +2,7 @@
 // for method, over the ported Object3D and Matrix4. Skeleton never throws; a null bone slot is
 // three's `undefined`, skipped by pose and replaced by the identity in update.
 
+#include "engine/foundation/operation_trace.h"
 #include "engine/animation/skinning/skeleton.h"
 #include "engine/scene/camera.h"
 #include "engine/scene/lights.h"
@@ -125,6 +126,7 @@ void Skeleton::refreshBoneLiveness() const {
 }
 
 void Skeleton::init() {
+    TN_TRACE_OPERATION();
     revokeGpuSkinning();
     paletteDue_ = false;
     markPoseChanged();
@@ -142,6 +144,7 @@ void Skeleton::init() {
 }
 
 void Skeleton::calculateInverses() {
+    TN_TRACE_OPERATION();
     revokeGpuSkinning();
     markPoseChanged();
     ++inverseRevision_;
@@ -154,6 +157,7 @@ void Skeleton::calculateInverses() {
 }
 
 void Skeleton::pose() {
+    TN_TRACE_OPERATION();
     revokeGpuSkinning();
     // Recover the bind-time world matrices.
     for (std::size_t i = 0; i < bones.size(); ++i) {
@@ -176,6 +180,7 @@ void Skeleton::pose() {
 }
 
 void Skeleton::update() {
+    TN_TRACE_OPERATION();
     updateAfterWorldWalk(0);
 }
 

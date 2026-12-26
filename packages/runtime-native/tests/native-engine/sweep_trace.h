@@ -5,6 +5,7 @@
 #include <string>
 #ifdef TN_TEST_BINDING_SITES
 #include "engine/abi/binding.h"
+#include "engine/foundation/operation_trace.h"
 #include <string_view>
 #endif
 
@@ -14,9 +15,18 @@ inline const char* sweepTrace(bool start) {
     names.clear();
 #ifdef TN_TEST_BINDING_SITES
     static std::string sites;
+    static const void* receiver;
+    static const void* dispatch;
+    static unsigned bindings;
     if (start) {
+        // A second start isolates the operation from the receiver's single identity getter.
+        receiver = tn::binding::bindingSite && bindings == 1 ? dispatch : nullptr;
+        dispatch = nullptr;
+        bindings = 0;
         sites.clear();
-        tn::binding::bindingSite = [](std::source_location at) {
+        tn::binding::bindingSite = [](std::source_location at, const void* self) {
+            ++bindings;
+            dispatch = self;
             const std::string_view path(at.file_name());
             const auto root = path.rfind("engine/abi/");
             if (root == path.npos || path.ends_with("binding.h")) return;
@@ -24,7 +34,20 @@ inline const char* sweepTrace(bool start) {
             sites += path.substr(root);
             sites += ":" + std::to_string(at.line()) + "\n";
         };
+        tn::engine::operationTrace = [](std::source_location at, const void* self) {
+            const std::string_view path(at.file_name()), signature(at.function_name());
+            const auto root = path.rfind("/engine/");
+            const auto start = signature.find("tn::engine::");
+            if (root == path.npos || start == signature.npos) return;
+            const auto name = signature.substr(start + sizeof("tn::engine::") - 1);
+            sites += receiver && receiver == dispatch && receiver == self ? "@self " : "@body ";
+            sites += path.substr(root + 1);
+            sites += ":" + std::to_string(at.line()) + " ";
+            sites += name.substr(0, name.find('('));
+            sites += '\n';
+        };
     } else {
+        tn::engine::operationTrace = nullptr;
         tn::binding::bindingSite = nullptr;
         names = sites;
     }

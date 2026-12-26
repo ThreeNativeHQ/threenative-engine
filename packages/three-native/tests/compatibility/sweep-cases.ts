@@ -200,7 +200,7 @@ function shapes(type: string): readonly IVariant[] | null {
 // ---------------------------------------------------------------------------------------------
 // Cases.
 
-type Measure = (call: () => unknown) => unknown;
+type Measure = (call: () => unknown, receiver?: Obj) => unknown;
 type Trace = (start: boolean) => string;
 const direct: Measure = (call) => call();
 
@@ -720,6 +720,11 @@ function methodCase(
       if (method.startsWith("setRotationFrom")) (target.rotation as Obj).x = 0.7;
       if (method === "clearGroups") (target.addGroup as Fn).call(target, 1, 2, 3);
       const args = list.make(ns);
+      const invoke = () =>
+        measure(
+          () => (fn as Fn).apply(target, args),
+          object3D || sample.isBufferGeometry ? target : undefined,
+        );
       if (rotated) {
         if (method === "setRotationFromAxisAngle") args[0] = neu(ns, "Vector3", 0, 0, 1);
         else if (method === "setRotationFromQuaternion")
@@ -761,7 +766,7 @@ function methodCase(
         target.needsUpdate = true;
         target.needsUpdate = true;
         (target.offset as Obj).x = 0.25;
-        const copy = measure(() => (fn as Fn).apply(target, args)) as Obj;
+        const copy = invoke() as Obj;
         const offset = copy.offset as { x: number };
         const x = offset.x;
         offset.x = 0.75;
@@ -794,7 +799,7 @@ function methodCase(
         };
         const ranges = attribute.updateRanges;
         attribute.addUpdateRange(5, 2);
-        const answer = measure(() => (fn as Fn).apply(target, args));
+        const answer = invoke();
         if (answer !== undefined) return answer;
         return new ObservedEffect([
           Number(ranges === attribute.updateRanges),
@@ -811,8 +816,28 @@ function methodCase(
         if (seedView) camera.setViewOffset(800, 600, 37, 29, 410, 325);
         const held = target.view;
         if (seedView && method === "updateProjectionMatrix") (held as Obj).offsetX = 73;
-        const answer = measure(() => (fn as Fn).apply(target, args));
+        const answer = invoke();
         return answer === undefined ? cameraEffect(target, held) : answer;
+      }
+      if (object3D && method === "updateWorldMatrix") {
+        const { Object3D } = ns as typeof import("three");
+        const parent = new Object3D();
+        const child = new Object3D();
+        const node = target as unknown as import("three").Object3D;
+        parent.add(node);
+        node.add(child);
+        parent.position.x = 2;
+        node.position.y = 3;
+        child.position.z = 4;
+        const result = invoke();
+        if (typeof result !== "boolean") return result;
+        return new ObservedEffect([
+          Number(result),
+          ...[parent, node, child].flatMap((o) => [
+            Number(o.matrixWorldNeedsUpdate),
+            ...Array.from(o.matrixWorld.elements),
+          ]),
+        ]);
       }
       if (geometry) {
         const buffer = target as unknown as import("three").BufferGeometry;
@@ -821,10 +846,10 @@ function methodCase(
           if (normal && normal.count > 0) normal.setXYZ(0, 3, 4, 0);
         }
         const version = normal?.version ?? 0;
-        const answer = measure(() => (fn as Fn).apply(target, args));
+        const answer = invoke();
         return answer === undefined ? geometryEffect(method, buffer, normal, version) : answer;
       }
-      const answer = measure(() => (fn as Fn).apply(target, args));
+      const answer = invoke();
       return answer === undefined ? observedEffect(method, target, object3D) : answer;
     },
   };
@@ -1090,6 +1115,8 @@ export function runCases(cases: readonly ICase[], upstream: Ns, engine: () => Ns
   const gaps: IGap[] = [];
   const crossings: Record<string, string[]> = {};
   const sites: Record<string, string[]> = {};
+  const sameReceiver: Record<string, boolean> = {};
+  const bodies: Record<string, string[]> = {};
   const probes: Outcomes = Object.create(null);
   const outcomes: Outcomes = {};
   let compared = 0;
@@ -1118,14 +1145,29 @@ export function runCases(cases: readonly ICase[], upstream: Ns, engine: () => Ns
       continue;
     }
     // Include only the operation. Constructors, argument setup and result reads can cross independently.
-    const measure: Measure = (call) => {
+    let measured = false;
+    const measure: Measure = (call, receiver) => {
+      if (measured) throw Error("Repeated differential measurement");
+      measured = true;
       if (!trace) return call();
       trace(true);
       try {
+        if (receiver) {
+          void receiver.id;
+          trace(true);
+        }
         return call();
       } finally {
         const lines = trace(false).split("\n").filter(Boolean);
-        crossings[one.id] = lines.filter((line) => !line.startsWith("@site "));
+        crossings[one.id] = lines.filter((line) => !line.startsWith("@"));
+        sameReceiver[one.id] =
+          !!receiver &&
+          lines
+            .find((line) => line.startsWith("@body ") || line.startsWith("@self "))
+            ?.startsWith("@self ") === true;
+        bodies[one.id] = lines
+          .filter((line) => line.startsWith("@body ") || line.startsWith("@self "))
+          .map((line) => line.slice(6));
         sites[one.id] = lines
           .filter((line) => line.startsWith("@site "))
           .map((line) => line.slice(6));
@@ -1149,7 +1191,7 @@ export function runCases(cases: readonly ICase[], upstream: Ns, engine: () => Ns
     )
       ns = engine();
   }
-  return { gaps, compared, refused, outcomes, probes, crossings, sites };
+  return { gaps, compared, refused, outcomes, probes, crossings, sites, bodies, sameReceiver };
 }
 
 export function runSweep(

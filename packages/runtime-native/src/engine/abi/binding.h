@@ -7,6 +7,7 @@
 
 #ifdef TN_TEST_BINDING_SITES
 #include <source_location>
+#include <tuple>
 #endif
 #include <cstdint>
 #include <cstring>
@@ -28,7 +29,7 @@ namespace tn::binding {
 
 #ifdef TN_TEST_BINDING_SITES
 // Isolated differential builds only. Record the binding that actually ran, not the ABI lookup.
-inline thread_local void (*bindingSite)(std::source_location) = nullptr;
+inline thread_local void (*bindingSite)(std::source_location, const void*) = nullptr;
 #endif
 
 struct Value {
@@ -164,7 +165,13 @@ public:
 #ifdef TN_TEST_BINDING_SITES
     Fn(F original, std::source_location at = std::source_location::current()) {
         auto f = [fn = std::move(original), at](A... args) mutable -> R {
-            if (bindingSite) bindingSite(at);
+            if (bindingSite) {
+                const void* self = nullptr;
+                if constexpr (std::is_same_v<std::tuple<A...>, std::tuple<void*>> ||
+                              std::is_same_v<std::tuple<A...>, std::tuple<void*, const Args&, Store&>>)
+                    self = std::get<0>(std::forward_as_tuple(args...));
+                bindingSite(at, self);
+            }
             return fn(std::forward<A>(args)...);
         };
 #else

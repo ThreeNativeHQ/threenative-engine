@@ -146,7 +146,7 @@ async function wasmSweep(modulePath: string) {
   const catalog = JSON.parse(
     readFileSync(path.join(PACKAGE_ROOT, "api", "catalog.json"), "utf8"),
   ) as { entries: ICatalogClass[] };
-  return runSweep(upstream, catalog.entries, engine, trace);
+  return { upstream, wasm: runSweep(upstream, catalog.entries, engine, trace) };
 }
 
 function nativeSweep(driver: string): ReturnType<typeof runSweep> {
@@ -216,10 +216,61 @@ export function validateSweep(report: Omit<Report, "untyped" | "ungenerated">, e
       throw Error(`Contradictory gap for ${id}`);
     if (
       report.outcomes[id] === "pass" &&
-      (!Array.isArray(report.crossings[id]) || !Array.isArray(report.sites[id]))
+      (!Array.isArray(report.crossings[id]) ||
+        !Array.isArray(report.sites[id]) ||
+        !Array.isArray(report.bodies[id]) ||
+        typeof report.sameReceiver[id] !== "boolean")
     )
       throw Error(`Missing trace for ${id}`);
+    if (
+      report.bodies[id]?.some(
+        (line) =>
+          typeof line !== "string" || !/^engine\/[\w/]+\.cpp:[1-9]\d* \w+::\w+$/u.test(line),
+      )
+    )
+      throw Error(`Invalid body trace for ${id}`);
   }
+}
+
+// Only unambiguous dispatches. Multiple bindings need a correlated trace.
+type Dispatch = Pick<Report, "outcomes" | "sites" | "bodies" | "crossings" | "sameReceiver">;
+export function pairedImplementations(upstream: Ns, wasm: Dispatch, native: Dispatch) {
+  const matches: Record<string, { site: string; body: string }> = {};
+  for (const [id, result] of Object.entries(wasm.outcomes)) {
+    if (result !== "pass" || native.outcomes[id] !== "pass") continue;
+    const [, receiver, method] = /^(\w+)\.(\w+)\(/u.exec(id) ?? [];
+    if (!receiver || !method) continue;
+    let prototype = (upstream[receiver] as { prototype?: object } | undefined)?.prototype;
+    while (prototype && !Object.hasOwn(prototype, method))
+      prototype = Object.getPrototypeOf(prototype);
+    if (
+      !prototype ||
+      typeof Object.getOwnPropertyDescriptor(prototype, method)?.value !== "function"
+    )
+      continue;
+    const owner = prototype.constructor.name;
+    const site = wasm.sites[id]?.[0];
+    const body = wasm.bodies[id]?.[0];
+    if (
+      !site ||
+      !/^engine\/abi\/[\w/]+\.cpp:[1-9]\d*$/u.test(site) ||
+      !body?.endsWith(` ${owner}::${method}`)
+    )
+      continue;
+    if (
+      [wasm, native].every(
+        (r) =>
+          r.sameReceiver[id] === true &&
+          r.crossings[id]?.length === 1 &&
+          r.crossings[id]?.[0] === method &&
+          r.sites[id]?.length === 1 &&
+          r.sites[id]?.[0] === site &&
+          r.bodies[id]?.[0] === body,
+      )
+    )
+      matches[id] = { site, body };
+  }
+  return matches;
 }
 
 function receipt(target: string, report: Report, known: string[], peer?: Outcomes) {
@@ -286,7 +337,7 @@ async function main(argv: readonly string[]): Promise<number> {
     throw Error("Invalid or empty sweep baseline");
   const driver = flag("--native");
   if (write && !driver) throw Error("Baseline updates require both targets");
-  const wasm = await wasmSweep(modulePath);
+  const { upstream, wasm } = await wasmSweep(modulePath);
   const native = driver ? nativeSweep(driver) : undefined;
   validateSweep(wasm, wasm.outcomes);
   if (native) validateSweep(native, wasm.outcomes);
@@ -314,9 +365,13 @@ async function main(argv: readonly string[]): Promise<number> {
   const { gaps } = wasm;
   const web = receipt("wasm", wasm, known, native?.outcomes);
   const desktop = native ? receipt("native", native, known, wasm.outcomes) : undefined;
+  const implementations = native ? pairedImplementations(upstream, wasm, native) : undefined;
   const { fixed, unrun, fresh } = web;
   if (out)
-    writeFileSync(out, `${JSON.stringify({ ...web, provenance, native: desktop }, null, 2)}\n`);
+    writeFileSync(
+      out,
+      `${JSON.stringify({ ...web, provenance, implementations, native: desktop }, null, 2)}\n`,
+    );
 
   if (write !== null) {
     if (unrun.length || fresh.length || desktop?.unrun.length || desktop?.fresh.length)

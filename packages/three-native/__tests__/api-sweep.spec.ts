@@ -8,6 +8,7 @@ import {
   buildCases,
   compareBaseline,
   groupKey,
+  pairedImplementations,
   runCases,
   validateSweep,
 } from "../tests/compatibility/sweep.js";
@@ -152,12 +153,16 @@ it("isolates method dispatch from receiver construction and JS-only fallbacks", 
       return 1;
     }
     invoke() {
-      names.push("invoke", "@site engine/abi/bindings_scene.cpp:502");
+      names.push(
+        "invoke",
+        "@site engine/abi/bindings_scene.cpp:502",
+        "@body engine/scene/object3d.cpp:114 A::invoke",
+      );
       return 1;
     }
   }
   const { cases } = buildCases({ A }, new Map());
-  const { crossings, outcomes, sites } = runCases(
+  const { crossings, outcomes, sites, bodies } = runCases(
     cases,
     { A },
     () => ({ A }),
@@ -171,6 +176,103 @@ it("isolates method dispatch from receiver construction and JS-only fallbacks", 
   expect(crossings["A.invoke()"]).toEqual(["invoke"]);
   expect(sites["A.invoke()"]).toEqual(["engine/abi/bindings_scene.cpp:502"]);
   expect(sites["A.fallback()"]).toEqual([]);
+  expect(bodies["A.fallback()"]).toEqual([]);
+  expect(bodies["A.invoke()"]).toEqual(["engine/scene/object3d.cpp:114 A::invoke"]);
+});
+
+it("requires both targets to enter the inherited implementation before helpers", () => {
+  class A {
+    invoke() {
+      return 1;
+    }
+  }
+  class B extends A {}
+  const id = "B.invoke()";
+  const site = "engine/abi/bindings_scene.cpp:502";
+  const body = "engine/scene/object3d.cpp:114 A::invoke";
+  const report = runCases(
+    [{ id, run: (_, measure) => measure(() => new B().invoke(), { id: 1 }) }],
+    { B },
+    () => ({ B }),
+    () => ["invoke", `@site ${site}`, `@self ${body}`].join("\n"),
+  );
+  const match = (peer: Partial<typeof report>) =>
+    pairedImplementations({ B }, report, { ...report, ...peer });
+  expect(match({ sameReceiver: { [id]: false } })).toEqual({});
+  expect(match({})).toEqual({ [id]: { site, body } });
+  expect(match({ outcomes: { [id]: "unsupported" } })).toEqual({});
+  expect(match({ crossings: { [id]: ["getter"] } })).toEqual({});
+  expect(match({ sites: { [id]: [site, site] } })).toEqual({});
+  for (const lines of [
+    [],
+    [body.replace("A::", "B::")],
+    [body.replace("114", "115")],
+    [body.replace("invoke", "helper"), body],
+  ]) {
+    expect(match({ bodies: { [id]: lines } })).toEqual({});
+  }
+  expect(() => validateSweep({ ...report, bodies: { [id]: ["bad"] } }, report.outcomes)).toThrow(
+    /Invalid body/,
+  );
+});
+
+it("rejects a second measurement hiding a fallback", () => {
+  const id = "A.invoke()";
+  const report = runCases(
+    [
+      {
+        id,
+        run: (_, measure) => {
+          measure(() => 1);
+          return measure(() => 1);
+        },
+      },
+    ],
+    {},
+    () => ({}),
+    () => "invoke",
+  );
+  expect(report.outcomes[id]).toBe("throws");
+});
+
+it("detects a world update delegated to a different object", () => {
+  class Wrong extends Object3D {
+    override updateWorldMatrix() {
+      return new Object3D().updateWorldMatrix(true, true);
+    }
+  }
+  const upstream = { Object3D };
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "Object3D",
+        {
+          name: "Object3D",
+          kind: "class",
+          constructor: [],
+          methods: [
+            {
+              name: "updateWorldMatrix",
+              overloads: [
+                {
+                  parameters: ["updateParents", "updateChildren"].map((name) => ({
+                    name,
+                    type: "boolean",
+                    optional: false,
+                  })),
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    ]),
+  );
+  const id = "Object3D.updateWorldMatrix(true, true)";
+  const world = cases.filter((c) => c.id === id);
+  expect(runCases(world, upstream, () => upstream).outcomes[id]).toBe("pass");
+  expect(runCases(world, upstream, () => ({ Object3D: Wrong })).outcomes[id]).toBe("mismatch");
 });
 
 it("requires matching passes on both targets before closing a gap", () => {
