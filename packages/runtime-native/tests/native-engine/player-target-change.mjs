@@ -69,3 +69,4 @@ for (let at = 0; at + 256 <= pixels.length; at += 256) {
 assert(shown > 200, `only ${shown} captures`);
 assert.equal(dark, 0, `${dark} of ${shown} captures show no world, over ${during} changes of the sample count`);
 console.log(`PASS the world stays on the screen over ${during} changes of the sample count (${shown} captures)`);
+process.exit(0);  // the exit handlers stop the player
