@@ -1,7 +1,7 @@
 # PRD-1033 — Sanitizers first, then Rust at the native edges
 
-**Status:** IN PROGRESS
-**Priority:** P1 — Three open phases: memory and race checks on the C++ engine have no gate, and the desktop HTTP client owns libuv handles by hand.
+**Status:** PARTIAL
+**Priority:** P2 — Two open phases: the desktop HTTP pilot and the package parser in Rust are planned improvements.
 **Complexity:** 9 (HIGH)
 **Owner:** João
 **Depends on:** None
@@ -18,8 +18,8 @@ A full rewrite is out of scope. This PRD does three bounded things in order: che
 
 What the code shows today:
 
-- `cmake/NativeEngineCore.cmake:11-13` has options for ASan and UBSan, TSan and libFuzzer. No workflow or package script was found that runs them on `src/engine`.
-- `native:test:asan` covers host lifetime tests only. Its build uses an unbounded `--parallel`.
+- `cmake/NativeEngineCore.cmake:11-13` has options for ASan and UBSan, TSan and libFuzzer. Before Phase 1, no workflow or package script ran them on `src/engine`.
+- `native:test:asan` covers host lifetime tests only. Its build used an unbounded `--parallel` before Phase 1.
 - The ASan lane built libuv from source, but `uv_a` got no `-fsanitize` flag, so a use-after-free inside libuv was invisible. That was the instrument that PRD-184 waits for. Fixed in `1e52e7de94`.
 - `src/http/async_http_client.cpp`, `shutdown()`: the code called `uv_close` with no callback and then freed the socket contexts. The defect was real, but only when a cancel callback started a new request during shutdown. In 168 probes of ordinary in-flight requests, curl emptied the map first. Fixed in `67bff32e92`. No test covers the close callback alone or the `openStream` guard.
 - `src/engine/assets/gltf/loader.cpp` is mostly a builder of scene objects over `cgltf`. `src/engine/assets/package.cpp` (208 lines) is pure bytes in, table out.
@@ -53,7 +53,7 @@ flowchart LR
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local]: One command runs the engine tests under ASan plus UBSan and under TSan with a bounded job count, and fails when no test runs. proof: the package script that Phase 1 adds, exit 0 with test counts.
+- [x] AC-1 [local]: One command runs the engine tests under ASan plus UBSan and under TSan with a bounded job count, and fails when no test runs. proof: `pnpm --filter @threenative/runtime-native native:test:engine-sanitizers`. Result 2026-12-25 on `9467789b99`: exit 0, 347 of 347 in each lane, 1,104 s on a loaded desktop. `native-sanitizer-lane.test.mjs` covers the zero-test failure and the job limit.
 - [ ] AC-2 [local]: A desktop game gets the same `fetch` results from the shipped HTTP client as from the C++ client it replaces. proof: the HTTP contract suite from Phase 2, run against both.
 - [ ] AC-3 [local]: A malformed package gives the same refusal code from the shipped parser as from the C++ parser, and does not crash. proof: the differential fuzz target from Phase 3.
 
@@ -80,7 +80,7 @@ flowchart LR
 
 #### Phase 1: The C++ engine passes its own sanitizers
 
-**Status:** IN PROGRESS
+**Status:** DONE
 **Files:** `packages/runtime-native/src/http/async_http_client.cpp`, `tests/shutdown_lifetime_test.cpp`, `CMakeLists.txt` (libuv flags), `scripts/measure-native-coverage.mjs`, `package.json`, and each file with a proven defect.
 **Implementation:**
 
@@ -90,7 +90,9 @@ flowchart LR
 4. Fix each real defect with its own red-green test.
 
 - [x] The HTTP shutdown path is clean under ASan with libuv instrumented. proof: `threenative-shutdown-lifetime-test`, modes `http` and `timer-watch`, 50 runs each. Result 2026-12-25: red before the fix (heap-use-after-free in `uv__queue_split`, freed by `AsyncHttpClient::shutdown`), then 0 of 50 failures in each mode. All 6 `native-sanitizer` tests pass, ctest exit 0.
-- [ ] Each sanitizer and fuzz finding is fixed with a test, or listed with its reason. proof: the command from AC-1, with results in the PR body.
+- [x] Each sanitizer and fuzz finding is fixed with a test, or listed with its reason. proof: the command from AC-1, with results in the PR body. Result 2026-12-25: one engine defect, a graph whose root is a uniform kept itself alive (`ea3ad62205`, red-green in `native_engine_tsl_shared_node_uniform_root`). Three test programs replaced only part of the allocator, and one had an unprotected counter (`bec2cb531a`). No suppression was added. libFuzzer ran 561 s per target with no finding: 822,654 ABI runs and 7,698,815 buffer runs, before the merge with `develop`.
+
+Known limits of these lanes: they have no GPU, `third_party/webp-source` is not instrumented, and the libFuzzer targets need Clang and are not part of the command.
 
 #### Phase 2: The desktop HTTP client runs in Rust
 
