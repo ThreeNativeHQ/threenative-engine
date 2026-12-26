@@ -44,6 +44,10 @@ a new parent inside C++, or an ancestor can have no wrapper yet. Each edge needs
 - [ ] Web adapter. proof: all cases free, no early release, and the cost of a safe point with 50,000 wrappers before and after.
 - [ ] V8 adapter. proof: the same cases in the native test, and the stress lab for 10 minutes.
 
+## Phase 3: the rest of the JS growth from S-8
+
+- [ ] The open-world kit, 30 minutes there and back (`mp-line30`), median of three runs, minute 5 to 30: JS heap below +5%. Today +5.3, +0.1 and +7.8%, with a peak of 22.3 MB in each run. Over new land +9.7%. proof: the three runs, and the owner of what grows.
+
 ## Acceptance
 
 - [ ] No object ring of the table stays in memory on web and on desktop. proof: the two tests above.
