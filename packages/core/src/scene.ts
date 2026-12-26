@@ -185,6 +185,8 @@ export interface IStartupStatus {
     work: Promise<unknown> | (() => boolean),
     budgetMs?: number,
     progress?: () => number,
+    /** Detach an observer on settlement, timeout or launch cancellation. */
+    cleanup?: () => void,
   ): void;
 }
 

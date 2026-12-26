@@ -947,3 +947,27 @@ describe("AudioBus", () => {
     }
   });
 });
+
+it("scoped ducks follow the slider and release independently in either order", () => {
+  audioContext();
+  const bus = new AudioBus({ camera: new PerspectiveCamera() });
+  try {
+    expect(() => bus.duck(2)).toThrow();
+    expect(() => bus.duck(0.5, -1)).toThrow();
+    const music = bus.duck(0.5);
+    const speech = bus.duck(0.25, 0.04, 0.3);
+    bus.setVolume(0.8);
+    expect(bus.volume).toBe(0.8);
+    expect(masterGain(bus).value).toBeCloseTo(0.2);
+    speech();
+    speech();
+    expect(masterGain(bus).value).toBeCloseTo(0.4);
+    music();
+    expect(masterGain(bus).value).toBeCloseTo(0.8);
+    const stale = bus.duck(0);
+    bus.dispose();
+    expect(stale).not.toThrow();
+  } finally {
+    bus.dispose();
+  }
+});

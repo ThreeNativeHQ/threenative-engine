@@ -213,3 +213,54 @@ export function demo(): string {
     (globalThis as { [EXECUTOR_KEY]?: unknown })[EXECUTOR_KEY] = saved;
   }
 }
+
+type PoseRequest<M> =
+  | ((elapsed: number, mixers: M[]) => void)
+  | ((elapsed: number, mixers: M[]) => () => void);
+
+/** Keep only the latest simulation step's requests and pose them once before rendering. */
+export function createPoseBatch<M extends IPosableMixer = IPosableMixer>(
+  ctx: Pick<import("./scene.js").ICtx, "beforeRender">,
+): { beginStep(dt: number): void; push(request: PoseRequest<M>): void; dispose(): void } {
+  let disposed = false;
+  let pending: PoseRequest<M>[] = [];
+  let elapsed = 0;
+  const off = ctx.beforeRender(() => {
+    const dt = elapsed;
+    elapsed = 0;
+    if (pending.length === 0) return;
+    // Detach first so a pose callback can start another step without changing this one.
+    const due = pending;
+    pending = [];
+    const mixers: M[] = [];
+    const after: Array<() => void> = [];
+    for (const prepare of due) {
+      const settle = prepare(dt, mixers);
+      if (disposed) return;
+      // A callback typed as returning void can still return Array.push's count.
+      if (typeof settle === "function") after.push(settle);
+    }
+    poseMixers(mixers);
+    for (const settle of after) {
+      if (disposed) return;
+      settle();
+    }
+  });
+  return {
+    beginStep(dt) {
+      if (disposed) return;
+      pending.length = 0;
+      elapsed += dt;
+    },
+    push(request) {
+      if (!disposed) pending.push(request);
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      off();
+      pending.length = 0;
+      elapsed = 0;
+    },
+  };
+}

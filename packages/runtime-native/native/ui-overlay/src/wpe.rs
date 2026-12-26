@@ -771,6 +771,9 @@ struct Clock {
     /// News started the last beat, so the next ones are expected with the game's frames.
     follows: bool,
     due: Option<Instant>,
+    /// How often a beat that drew nothing comes again soon. A page at rest listens to the beats only after it has
+    /// handled its news, so the beat that comes at once with the news is too early for it.
+    repeats: u32,
     /// One refresh of the screen.
     period: Duration,
 }
@@ -783,6 +786,7 @@ impl Clock {
             early: Self::part(period, 72),
             follows: false,
             due: None,
+            repeats: 0,
             period,
         }
     }
@@ -814,19 +818,33 @@ impl Clock {
     /// The page got a state or an input. Its next picture starts now, if the rate allows.
     fn news(&mut self, now: Instant) {
         self.follows = true;
+        self.repeats = 3;
         if let (Some(due), Some(last)) = (self.due, self.last) {
             self.due = Some(due.min((last + self.interval() - self.early).max(now)));
         }
     }
 
-    fn answered(&mut self, now: Instant) {
-        if let Some(last) = self.last {
+    /// A beat goes out. `quiet`: the page drew nothing since the last one, so that one cost nothing.
+    fn answered(&mut self, now: Instant, quiet: bool) {
+        if quiet {
+            self.early = self.early_limit();
+        } else if let Some(last) = self.last {
             self.early = (self.early + (now - last))
                 .saturating_sub(self.interval())
                 .min(self.early_limit());
         }
         self.last = Some(now);
         self.due = None;
+    }
+
+    /// After a beat to a page at rest: the next ones come 2, 4 and 8 ms later, until the page draws.
+    fn repeat(&mut self, now: Instant, quiet: bool) {
+        if !quiet {
+            self.repeats = 0;
+        } else if self.repeats > 0 {
+            self.due = Some(now + Duration::from_millis(16 >> self.repeats));
+            self.repeats -= 1;
+        }
     }
 }
 
@@ -853,7 +871,8 @@ fn answer_when_due() {
 
 /// One beat: the last picture is shown, and the page may draw the next one.
 fn beat() {
-    CLOCK.with(|clock| clock.borrow_mut().answered(Instant::now()));
+    let shown = SHOWN.with(|shown| shown.replace(0));
+    CLOCK.with(|clock| clock.borrow_mut().answered(Instant::now(), shown == 0));
     // WebKit draws a CSS animation again at once after the answer, without the page's news, and then a second time
     // with it. So the page gets a head start, and one picture shows both. A page that is late shows its news one
     // refresh later.
@@ -870,7 +889,7 @@ fn beat() {
         answer();
     }
     // Three in a row, because one late picture also makes two in a beat.
-    let double = SHOWN.with(|shown| shown.replace(0)) > 1;
+    let double = shown > 1;
     let row = DOUBLE.with(|row| row.replace(if double { row.get() + 1 } else { 0 }));
     if double && row == 2 {
         ANIMATES.with(|beats| beats.set(60));
@@ -885,7 +904,11 @@ fn beat() {
                 .cast::<SyncClass>();
             ((*class).sync)(sync);
         }
-        CLOCK.with(|clock| clock.borrow_mut().drawn(Instant::now()));
+        CLOCK.with(|clock| {
+            let (mut clock, now) = (clock.borrow_mut(), Instant::now());
+            clock.drawn(now);
+            clock.repeat(now, shown == 0);
+        });
         answer_when_due();
     }
 }
@@ -1470,7 +1493,7 @@ mod tests {
                 waiting_news.get_or_insert(at);
             }
             if clock.due.is_some_and(|due| due <= now) {
-                clock.answered(now);
+                clock.answered(now, false);
                 (drawn_at, count) = (at + 3, count + 1);
                 waits.extend(waiting_news.take().map(|since| at - since));
             }
@@ -1500,6 +1523,39 @@ mod tests {
         // A key now and then: at most 7 ms, where the page's own clock took up to 15.
         let (_, waits) = answers(60_000, Some(149));
         assert!(waits.iter().all(|wait| *wait <= 7), "{waits:?}");
+    }
+
+    #[test]
+    fn a_page_at_rest_draws_its_news_without_waiting_for_a_refresh() {
+        let ms = std::time::Duration::from_millis;
+        let start = std::time::Instant::now();
+        let mut clock = super::Clock::new(60_000);
+        // News each 170 ms. The page listens 3 ms after it, and until the beat that lets it draw.
+        let (mut listens, mut drew, mut waits, mut beats) = (None, true, Vec::new(), 0);
+        clock.drawn(start);
+        for at in 0..2000 {
+            let now = start + ms(at);
+            if at % 170 == 100 {
+                clock.news(now);
+                listens = Some(at + 3);
+            }
+            if clock.due.is_some_and(|due| due <= now) {
+                let quiet = !std::mem::take(&mut drew);
+                clock.answered(now, quiet);
+                clock.drawn(now);
+                clock.repeat(now, quiet);
+                beats += 1;
+                if let Some(since) = listens.filter(|since| at >= *since) {
+                    (listens, drew) = (None, true);
+                    waits.push(at + 3 - since);
+                }
+            }
+        }
+        assert!(
+            waits.len() == 12 && waits.iter().all(|wait| *wait <= 10),
+            "{waits:?}"
+        );
+        assert!(beats <= 160, "{beats}"); // 120 in two seconds, and at most three more for each news
     }
 
     #[test]
