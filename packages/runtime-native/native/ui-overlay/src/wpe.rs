@@ -1,0 +1,673 @@
+//! The Linux page in WPE WebKit, whose pictures stay on the graphics card.
+//!
+//! WebKitGTK's offscreen window hands over each picture in shared memory: the whole surface is read back
+//! from the graphics card, converted and compared for every change of a HUD, and on a battle scene that
+//! took half of the game's frames. WPE hands the picture over as a DMA-BUF with a fence, and the renderer
+//! copies it on the graphics card.
+//!
+//! The library is loaded at run time: a system without it keeps the WebKitGTK page. Its symbols have the
+//! names of WebKitGTK's, so it is loaded with a scope of its own, and only one of the two is ever started.
+
+use crate::offscreen::{self, Command, Shared};
+use gtk::glib::{self, ffi as g, gobject_ffi as gobject};
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::ffi::{c_char, c_double, c_int, c_uint, c_void, CStr, CString};
+use std::path::PathBuf;
+use std::ptr::{null, null_mut};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+
+type Ptr = *mut c_void;
+
+const AR24: u32 = 0x3432_5241;
+/// What Dawn imports on NVIDIA, best first, then linear.
+const LAYOUTS: [u64; 7] = [
+    0x0300_0000_0060_6015,
+    0x0300_0000_0060_6014,
+    0x0300_0000_0060_6013,
+    0x0300_0000_0060_6012,
+    0x0300_0000_0060_6011,
+    0x0300_0000_0060_6010,
+    0,
+];
+
+extern "C" {
+    fn dlopen(name: *const c_char, flags: c_int) -> Ptr;
+    fn dlsym(library: Ptr, name: *const c_char) -> Ptr;
+}
+const RTLD_NOW: c_int = 2;
+const RTLD_DEEPBIND: c_int = 8;
+
+/// A program that links libc's `environ` has a copy of its own, and a library with its own scope sees the
+/// first one, which stays null: WebKit reads it at its start. It gets a snapshot, because `setenv` may free
+/// the list it would otherwise share.
+unsafe fn share_environment(library: Ptr) {
+    let seen = dlsym(library, c"environ".as_ptr()).cast::<*mut *mut c_char>();
+    if seen.is_null() || !(*seen).is_null() {
+        return;
+    }
+    let mut list: Vec<*mut c_char> = std::env::vars_os()
+        .filter_map(|(name, value)| {
+            let mut entry = name.into_encoded_bytes();
+            entry.push(b'=');
+            entry.extend(value.into_encoded_bytes());
+            CString::new(entry).ok().map(CString::into_raw)
+        })
+        .collect();
+    list.push(null_mut());
+    *seen = Box::leak(list.into_boxed_slice()).as_mut_ptr();
+}
+
+macro_rules! api {
+    ($($name:ident: fn($($arg:ty),*) $(-> $ret:ty)?;)*) => {
+        #[allow(non_snake_case)]
+        struct Api { $($name: unsafe extern "C" fn($($arg),*) $(-> $ret)?,)* }
+        impl Api {
+            fn load() -> Option<Self> {
+                // SAFETY: the signatures are those of the headers of WPE WebKit 2.54, API version 2.0.
+                unsafe {
+                    let library = dlopen(c"libWPEWebKit-2.0.so.1".as_ptr(), RTLD_NOW | RTLD_DEEPBIND);
+                    if library.is_null() { return None; }
+                    share_environment(library);
+                    Some(Self { $($name: {
+                        let symbol = dlsym(library, concat!(stringify!($name), "\0").as_ptr().cast());
+                        if symbol.is_null() {
+                            eprintln!("TN_UI_WPE_REFUSED: {} is missing", stringify!($name));
+                            return None;
+                        }
+                        std::mem::transmute::<Ptr, unsafe extern "C" fn($($arg),*) $(-> $ret)?>(symbol)
+                    },)* })
+                }
+            }
+        }
+    };
+}
+
+api! {
+    wpe_display_headless_new: fn() -> Ptr;
+    wpe_display_set_primary: fn(Ptr);
+    wpe_display_connect: fn(Ptr, *mut *mut g::GError) -> c_int;
+    wpe_display_get_drm_device: fn(Ptr) -> Ptr;
+    wpe_buffer_formats_builder_new: fn(Ptr) -> Ptr;
+    wpe_buffer_formats_builder_append_group: fn(Ptr, Ptr, c_int);
+    wpe_buffer_formats_builder_append_format: fn(Ptr, u32, u64);
+    wpe_buffer_formats_builder_end: fn(Ptr) -> Ptr;
+    wpe_view_set_visible: fn(Ptr, c_int);
+    wpe_view_map: fn(Ptr);
+    wpe_view_focus_in: fn(Ptr);
+    wpe_view_get_toplevel: fn(Ptr) -> Ptr;
+    wpe_toplevel_resize: fn(Ptr, c_int, c_int) -> c_int;
+    wpe_view_buffer_rendered: fn(Ptr, Ptr);
+    wpe_view_buffer_released: fn(Ptr, Ptr);
+    wpe_view_event: fn(Ptr, Ptr);
+    wpe_event_pointer_button_new: fn(c_int, Ptr, c_int, u32, c_uint, c_uint, c_double, c_double, c_uint) -> Ptr;
+    wpe_event_pointer_move_new: fn(c_int, Ptr, c_int, u32, c_uint, c_double, c_double, c_double, c_double) -> Ptr;
+    wpe_event_unref: fn(Ptr);
+    wpe_buffer_dma_buf_get_type: fn() -> usize;
+    wpe_buffer_get_width: fn(Ptr) -> c_int;
+    wpe_buffer_get_height: fn(Ptr) -> c_int;
+    wpe_buffer_dma_buf_get_n_planes: fn(Ptr) -> u32;
+    wpe_buffer_dma_buf_get_fd: fn(Ptr, u32) -> c_int;
+    wpe_buffer_dma_buf_get_offset: fn(Ptr, u32) -> u32;
+    wpe_buffer_dma_buf_get_stride: fn(Ptr, u32) -> u32;
+    wpe_buffer_dma_buf_get_modifier: fn(Ptr) -> u64;
+    wpe_buffer_take_rendering_fence: fn(Ptr) -> c_int;
+    wpe_buffer_set_release_fence: fn(Ptr, c_int);
+    webkit_web_view_get_type: fn() -> usize;
+    webkit_web_context_new: fn() -> Ptr;
+    webkit_web_context_register_uri_scheme: fn(Ptr, *const c_char, unsafe extern "C" fn(Ptr, Ptr), Ptr, Ptr);
+    webkit_user_content_manager_new: fn() -> Ptr;
+    webkit_user_content_manager_register_script_message_handler: fn(Ptr, *const c_char, *const c_char) -> c_int;
+    webkit_user_content_manager_add_script: fn(Ptr, Ptr);
+    webkit_user_script_new: fn(*const c_char, c_int, c_int, Ptr, Ptr) -> Ptr;
+    webkit_website_policies_get_type: fn() -> usize;
+    webkit_web_view_get_wpe_view: fn(Ptr) -> Ptr;
+    webkit_web_view_set_background_color: fn(Ptr, *const [c_double; 4]);
+    webkit_web_view_load_uri: fn(Ptr, *const c_char);
+    webkit_web_view_stop_loading: fn(Ptr);
+    webkit_web_view_evaluate_javascript: fn(Ptr, *const c_char, isize, *const c_char, *const c_char, Ptr, Ptr, Ptr);
+    webkit_uri_scheme_request_get_path: fn(Ptr) -> *const c_char;
+    webkit_uri_scheme_request_get_http_headers: fn(Ptr) -> Ptr;
+    webkit_uri_scheme_request_finish_with_response: fn(Ptr, Ptr);
+    webkit_uri_scheme_request_finish_error: fn(Ptr, *mut g::GError);
+    webkit_uri_scheme_response_new: fn(Ptr, i64) -> Ptr;
+    webkit_uri_scheme_response_set_status: fn(Ptr, c_uint, *const c_char);
+    webkit_uri_scheme_response_set_content_type: fn(Ptr, *const c_char);
+    webkit_uri_scheme_response_set_http_headers: fn(Ptr, Ptr);
+    jsc_value_is_string: fn(Ptr) -> c_int;
+    jsc_value_to_string: fn(Ptr) -> *mut c_char;
+}
+
+/// The start of `WPEDisplayClass` and `WPEViewClass`, up to what is replaced here.
+#[repr(C)]
+struct DisplayClass {
+    parent: gobject::GObjectClass,
+    before: [Ptr; 5],
+    get_preferred_buffer_formats: unsafe extern "C" fn(Ptr) -> Ptr,
+    between: [Ptr; 3],
+    use_explicit_sync: unsafe extern "C" fn(Ptr) -> c_int,
+}
+#[repr(C)]
+struct ViewClass {
+    parent: gobject::GObjectClass,
+    buffers_changed: Ptr,
+    render_buffer:
+        unsafe extern "C" fn(Ptr, Ptr, *const c_void, c_uint, *mut *mut g::GError) -> c_int,
+}
+
+/// One picture on the graphics card. `fd` stays WPE's own, `fence` is the reader's to close.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SharedFrame {
+    /// The same for each picture in the same memory, so a reader imports that once.
+    pub buffer: u64,
+    pub modifier: u64,
+    pub counter: u64,
+    pub width: u32,
+    pub height: u32,
+    pub stride: u32,
+    pub offset: u32,
+    pub fd: c_int,
+    pub fence: c_int,
+}
+
+/// The newest picture nobody took.
+#[derive(Default)]
+pub struct SharedFrames {
+    pending: Mutex<Option<SharedFrame>>,
+}
+
+/// The buffers whose copy is submitted, each with the fence of that copy.
+static DONE: Mutex<VecDeque<(u64, c_int)>> = Mutex::new(VecDeque::new());
+
+/// The copy of `buffer` is submitted. `fence` signals when it is complete, and is taken over here.
+pub fn done(buffer: u64, fence: c_int) {
+    DONE.lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .push_back((buffer, fence));
+    glib::source::idle_add_full(glib::Priority::HIGH, || {
+        Page::with(Page::release_done);
+        glib::ControlFlow::Break
+    });
+}
+
+impl SharedFrames {
+    /// The newest picture, once.
+    pub fn take(&self) -> Option<SharedFrame> {
+        self.pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
+    }
+}
+
+/// The page, which lives on the web thread.
+struct Page {
+    api: Api,
+    shared: Arc<Shared>,
+    root: PathBuf,
+    view: Ptr,
+    wpe: Ptr,
+    size: (u32, u32),
+    buttons: i32,
+    counter: u64,
+    main_loop: glib::MainLoop,
+}
+
+thread_local! {
+    static PAGE: RefCell<Option<Page>> = const { RefCell::new(None) };
+}
+
+impl Page {
+    fn with<T>(run: impl FnOnce(&mut Page) -> T) -> Option<T> {
+        PAGE.with(|page| {
+            page.try_borrow_mut()
+                .ok()
+                .and_then(|mut page| page.as_mut().map(run))
+        })
+    }
+
+    /// WebKit finished a picture. One that the game did not take in time goes straight back.
+    fn rendered(&mut self, buffer: Ptr) -> bool {
+        let api = &self.api;
+        // SAFETY: WebKit passes a live buffer of this view.
+        unsafe {
+            if gobject::g_type_check_instance_is_a(
+                buffer.cast(),
+                (api.wpe_buffer_dma_buf_get_type)(),
+            ) == 0
+                || (api.wpe_buffer_dma_buf_get_n_planes)(buffer) != 1
+            {
+                eprintln!("TN_UI_WPE_REFUSED: the page's picture is not one DMA-BUF plane");
+                return false;
+            }
+            gobject::g_object_ref(buffer.cast());
+            self.counter += 1;
+            let frame = SharedFrame {
+                buffer: buffer as u64,
+                modifier: (api.wpe_buffer_dma_buf_get_modifier)(buffer),
+                counter: self.counter,
+                width: (api.wpe_buffer_get_width)(buffer) as u32,
+                height: (api.wpe_buffer_get_height)(buffer) as u32,
+                stride: (api.wpe_buffer_dma_buf_get_stride)(buffer, 0),
+                offset: (api.wpe_buffer_dma_buf_get_offset)(buffer, 0),
+                fd: (api.wpe_buffer_dma_buf_get_fd)(buffer, 0),
+                fence: (api.wpe_buffer_take_rendering_fence)(buffer),
+            };
+            let missed = self
+                .shared
+                .pictures
+                .pending
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .replace(frame);
+            if let Some(missed) = missed {
+                self.release(missed.buffer, missed.fence);
+            }
+        }
+        true
+    }
+
+    fn release(&self, buffer: u64, fence: c_int) {
+        let buffer = buffer as Ptr;
+        // SAFETY: `rendered` took a reference for this release.
+        unsafe {
+            if fence >= 0 {
+                (self.api.wpe_buffer_set_release_fence)(buffer, fence);
+            }
+            (self.api.wpe_view_buffer_released)(self.wpe, buffer);
+            gobject::g_object_unref(buffer.cast());
+        }
+    }
+
+    fn release_done(&mut self) {
+        loop {
+            let next = DONE
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .pop_front();
+            let Some((buffer, fence)) = next else { return };
+            self.release(buffer, fence);
+        }
+    }
+
+    fn evaluate(&self, script: &str) {
+        // SAFETY: the script is copied before the call returns.
+        unsafe {
+            (self.api.webkit_web_view_evaluate_javascript)(
+                self.view,
+                script.as_ptr().cast(),
+                script.len() as isize,
+                null(),
+                null(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            );
+        }
+    }
+
+    fn pointer(&mut self, kind: &str, nx: f32, ny: f32, buttons: i32) {
+        const DOWN: c_int = 1;
+        const UP: c_int = 2;
+        const MOVE: c_int = 3;
+        let cancelled = kind == "pointercancel";
+        if cancelled {
+            self.shared.set_keyboard_captured(false);
+            self.evaluate("document.activeElement && document.activeElement.blur()");
+        }
+        let next = if cancelled { 0 } else { buttons };
+        let at = |part: f32, size: u32| {
+            if cancelled {
+                -1.0
+            } else {
+                f64::from(part) * f64::from(size)
+            }
+        };
+        let (x, y) = (at(nx, self.size.0), at(ny, self.size.1));
+        let time = (glib::monotonic_time() / 1000) as u32;
+        // SAFETY: the view is live, and each event is released after the view took it.
+        unsafe {
+            if kind == "pointerdown" {
+                (self.api.wpe_view_focus_in)(self.wpe);
+            }
+            // DOM buttons are left/right/middle = 1/2/4, WPE's numbers 1/3/2, and its held buttons start at bit 8.
+            let held = |buttons: i32| {
+                ((buttons & 1) << 8 | (buttons & 4) << 7 | (buttons & 2) << 9) as c_uint
+            };
+            if kind == "pointermove" {
+                let event = (self.api.wpe_event_pointer_move_new)(
+                    MOVE,
+                    self.wpe,
+                    0,
+                    time,
+                    held(next),
+                    x,
+                    y,
+                    0.0,
+                    0.0,
+                );
+                (self.api.wpe_view_event)(self.wpe, event);
+                (self.api.wpe_event_unref)(event);
+            } else {
+                let changed = self.buttons ^ next;
+                for (mask, button) in [(1, 1), (2, 3), (4, 2)] {
+                    if changed & mask == 0 {
+                        continue;
+                    }
+                    let kind = if next & mask != 0 { DOWN } else { UP };
+                    // WPE wants the buttons as they are after this one.
+                    self.buttons ^= mask;
+                    let event = (self.api.wpe_event_pointer_button_new)(
+                        kind,
+                        self.wpe,
+                        0,
+                        time,
+                        held(self.buttons),
+                        button,
+                        x,
+                        y,
+                        c_uint::from(kind == DOWN),
+                    );
+                    (self.api.wpe_view_event)(self.wpe, event);
+                    (self.api.wpe_event_unref)(event);
+                }
+            }
+        }
+        self.buttons = next;
+    }
+}
+
+/// Runs the commands the game queued. Called on the web thread.
+pub fn service() {
+    Page::with(|page| {
+        while let Some(command) = page.shared.take_command() {
+            match command {
+                Command::Stop => return page.main_loop.quit(),
+                Command::Resize { width, height } => {
+                    if (width, height) != page.size && width > 0 && height > 0 {
+                        page.size = (width, height);
+                        // SAFETY: the view keeps its toplevel.
+                        unsafe {
+                            let toplevel = (page.api.wpe_view_get_toplevel)(page.wpe);
+                            (page.api.wpe_toplevel_resize)(
+                                toplevel,
+                                width as c_int,
+                                height as c_int,
+                            );
+                        }
+                    }
+                }
+                Command::Post(frame) => page.evaluate(&format!(
+                    "window.__tnUiReceive && window.__tnUiReceive({})",
+                    offscreen::serde_frame(&frame)
+                )),
+                Command::Pointer {
+                    kind,
+                    nx,
+                    ny,
+                    buttons,
+                    ..
+                } => page.pointer(&kind, nx, ny, buttons),
+                Command::Key { .. } => {}
+            }
+        }
+    });
+}
+
+unsafe extern "C" fn preferred_formats(_display: Ptr) -> Ptr {
+    FORMATS.with(|formats| formats.get())
+}
+unsafe extern "C" fn explicit_sync(_display: Ptr) -> c_int {
+    1
+}
+thread_local! {
+    static FORMATS: std::cell::Cell<Ptr> = const { std::cell::Cell::new(null_mut()) };
+}
+
+unsafe extern "C" fn render_buffer(
+    view: Ptr,
+    buffer: Ptr,
+    _: *const c_void,
+    _: c_uint,
+    error: *mut *mut g::GError,
+) -> c_int {
+    if !Page::with(|page| page.rendered(buffer)).unwrap_or(false) {
+        g::g_set_error_literal(
+            error,
+            g::g_quark_from_static_string(c"tn-ui-wpe".as_ptr()),
+            0,
+            c"the picture cannot be shared".as_ptr(),
+        );
+        return 0;
+    }
+    // The page draws its next picture on its own clock of 60 a second, as the WebKitGTK page does.
+    let (view, buffer) = (view as usize, gobject::g_object_ref(buffer.cast()) as usize);
+    glib::source::idle_add_full(glib::Priority::HIGH, move || {
+        Page::with(|page| (page.api.wpe_view_buffer_rendered)(view as Ptr, buffer as Ptr));
+        gobject::g_object_unref(buffer as *mut gobject::GObject);
+        glib::ControlFlow::Break
+    });
+    1
+}
+
+unsafe extern "C" fn message(_manager: Ptr, value: Ptr, focus: Ptr) {
+    Page::with(|page| {
+        if (page.api.jsc_value_is_string)(value) == 0 {
+            return;
+        }
+        let text = (page.api.jsc_value_to_string)(value);
+        let string = CStr::from_ptr(text).to_string_lossy().into_owned();
+        g::g_free(text.cast());
+        if focus.is_null() {
+            page.shared.push_inbound(string);
+        } else {
+            page.shared.set_keyboard_captured(string == "1");
+        }
+    });
+}
+
+unsafe extern "C" fn serve(request: Ptr, _: Ptr) {
+    use glib::translate::*;
+    Page::with(|page| {
+        let api = &page.api;
+        let path = (api.webkit_uri_scheme_request_get_path)(request);
+        let path = if path.is_null() {
+            String::new()
+        } else {
+            CStr::from_ptr(path).to_string_lossy().into_owned()
+        };
+        let headers = (api.webkit_uri_scheme_request_get_http_headers)(request);
+        let headers: Option<soup::MessageHeaders> =
+            from_glib_none(headers.cast::<soup::ffi::SoupMessageHeaders>());
+        let range = headers.and_then(|headers| headers.one("Range"));
+        match offscreen::staged_file(&page.root, &path, range.as_deref()) {
+            Some(file) => {
+                let body = glib::Bytes::from_owned(file.body);
+                let stream = gtk::gio::MemoryInputStream::from_bytes(&body);
+                let raw: *mut gtk::gio::ffi::GMemoryInputStream = stream.to_glib_none().0;
+                let response = (api.webkit_uri_scheme_response_new)(raw.cast(), body.len() as i64);
+                let kind = CString::new(file.content_type).unwrap_or_default();
+                (api.webkit_uri_scheme_response_set_content_type)(response, kind.as_ptr());
+                let headers = soup::MessageHeaders::new(soup::MessageHeadersType::Response);
+                headers.append("Accept-Ranges", "bytes");
+                if let Some(range) = &file.content_range {
+                    headers.append("Content-Range", range);
+                    (api.webkit_uri_scheme_response_set_status)(
+                        response,
+                        206,
+                        c"Partial Content".as_ptr(),
+                    );
+                } else {
+                    (api.webkit_uri_scheme_response_set_status)(response, 200, c"OK".as_ptr());
+                }
+                let headers: *mut soup::ffi::SoupMessageHeaders = headers.to_glib_full();
+                (api.webkit_uri_scheme_response_set_http_headers)(response, headers.cast());
+                (api.webkit_uri_scheme_request_finish_with_response)(request, response);
+                gobject::g_object_unref(response.cast());
+            }
+            None => {
+                let error = glib::Error::new(
+                    gtk::gio::IOErrorEnum::NotFound,
+                    &format!("threenative://{path} is not in the staged UI"),
+                );
+                let raw: *const g::GError = error.to_glib_none().0;
+                (api.webkit_uri_scheme_request_finish_error)(request, raw.cast_mut());
+            }
+        }
+    });
+}
+
+unsafe fn connect(
+    object: Ptr,
+    signal: &CStr,
+    handler: unsafe extern "C" fn(Ptr, Ptr, Ptr),
+    data: Ptr,
+) {
+    let handler =
+        std::mem::transmute::<unsafe extern "C" fn(Ptr, Ptr, Ptr), unsafe extern "C" fn()>(handler);
+    gobject::g_signal_connect_data(object.cast(), signal.as_ptr(), Some(handler), data, None, 0);
+}
+
+/// Whether this system can show the page this way. Nothing of WPE is started when it answers no.
+pub fn wanted() -> bool {
+    std::env::var("TN_UI_WPE").is_ok_and(|value| value == "1")
+}
+
+/// The web thread of a WPE page: `None` when WPE cannot start here, and then none of its types exist yet.
+pub fn web_thread(
+    root: PathBuf,
+    width: u32,
+    height: u32,
+    shared: Arc<Shared>,
+    ready: &Sender<bool>,
+) -> Option<()> {
+    let api = Api::load()?;
+    let main_loop = glib::MainLoop::new(None, false);
+    // SAFETY: every object here is created, used and released on this thread.
+    unsafe {
+        let display = (api.wpe_display_headless_new)();
+        let mut error: *mut g::GError = null_mut();
+        if display.is_null() || (api.wpe_display_connect)(display, &mut error) == 0 {
+            eprintln!("TN_UI_WPE_REFUSED: no headless display");
+            return None;
+        }
+        (api.wpe_display_set_primary)(display);
+        let device = (api.wpe_display_get_drm_device)(display);
+        let builder = (api.wpe_buffer_formats_builder_new)(device);
+        (api.wpe_buffer_formats_builder_append_group)(builder, device, 0);
+        for layout in LAYOUTS {
+            (api.wpe_buffer_formats_builder_append_format)(builder, AR24, layout);
+        }
+        let formats = (api.wpe_buffer_formats_builder_end)(builder);
+        FORMATS.with(|slot| slot.set(formats));
+        // Before anything asks: the display keeps its first answer.
+        let class = (*display.cast::<gobject::GTypeInstance>())
+            .g_class
+            .cast::<DisplayClass>();
+        (*class).get_preferred_buffer_formats = preferred_formats;
+        (*class).use_explicit_sync = explicit_sync;
+
+        let context = (api.webkit_web_context_new)();
+        (api.webkit_web_context_register_uri_scheme)(
+            context,
+            c"threenative".as_ptr(),
+            serve,
+            null_mut(),
+            null_mut(),
+        );
+        let manager = (api.webkit_user_content_manager_new)();
+        connect(
+            manager,
+            c"script-message-received::tnHost",
+            message,
+            null_mut(),
+        );
+        connect(
+            manager,
+            c"script-message-received::tnKeyFocus",
+            message,
+            1 as Ptr,
+        );
+        (api.webkit_user_content_manager_register_script_message_handler)(
+            manager,
+            c"tnHost".as_ptr(),
+            null(),
+        );
+        (api.webkit_user_content_manager_register_script_message_handler)(
+            manager,
+            c"tnKeyFocus".as_ptr(),
+            null(),
+        );
+        let select =
+            CString::new(offscreen::NATIVE_SELECT_SCRIPT).expect("the script has no zero byte");
+        (api.webkit_user_content_manager_add_script)(
+            manager,
+            (api.webkit_user_script_new)(select.as_ptr(), 1, 0, null_mut(), null_mut()),
+        );
+        let policies = gobject::g_object_new(
+            (api.webkit_website_policies_get_type)(),
+            c"autoplay".as_ptr(),
+            0 as c_int,
+            null::<c_char>(),
+        );
+        let view: Ptr = gobject::g_object_new(
+            (api.webkit_web_view_get_type)(),
+            c"display".as_ptr(),
+            display,
+            c"web-context".as_ptr(),
+            context,
+            c"user-content-manager".as_ptr(),
+            manager,
+            c"website-policies".as_ptr(),
+            policies,
+            null::<c_char>(),
+        )
+        .cast();
+        (api.webkit_web_view_set_background_color)(view, &[0.0; 4]);
+        let wpe = (api.webkit_web_view_get_wpe_view)(view);
+        let class = (*wpe.cast::<gobject::GTypeInstance>())
+            .g_class
+            .cast::<ViewClass>();
+        (*class).render_buffer = render_buffer;
+
+        PAGE.with(|page| {
+            *page.borrow_mut() = Some(Page {
+                api,
+                shared: Arc::clone(&shared),
+                root,
+                view,
+                wpe,
+                size: (width, height),
+                buttons: 0,
+                counter: 0,
+                main_loop: main_loop.clone(),
+            });
+        });
+        // Outside the borrow: these call back into the page.
+        let (visible, map, toplevel, resize, load) = Page::with(|page| {
+            let api = &page.api;
+            (
+                api.wpe_view_set_visible,
+                api.wpe_view_map,
+                api.wpe_view_get_toplevel,
+                api.wpe_toplevel_resize,
+                api.webkit_web_view_load_uri,
+            )
+        })?;
+        visible(wpe, 1);
+        map(wpe);
+        resize(toplevel(wpe), width as c_int, height as c_int);
+        load(view, c"threenative://localhost/index.html".as_ptr());
+    }
+    println!("TN_UI_WPE:{{\"attached\":true}}");
+    if ready.send(true).is_ok() {
+        main_loop.run();
+    }
+    Page::with(|page| {
+        // SAFETY: the view is live until the process ends.
+        unsafe { (page.api.webkit_web_view_stop_loading)(page.view) }
+    });
+    Some(())
+}

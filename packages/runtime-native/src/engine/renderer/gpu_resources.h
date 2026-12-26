@@ -139,6 +139,16 @@ public:
     /** Writes only `parts` of a picture whose rows are `stride` bytes apart; none means all of it. The caller keeps
      *  `pixels` alive until the GPU thread's next wait(), so a posted write needs no copy. */
     GpuStatus writeTextureParts(Handle texture, const uint8_t* pixels, uint32_t stride, std::vector<TextureRect> parts = {});
+    /** A picture of another process on the same graphics card: a Linux DMA-BUF with one B,G,R,A plane. */
+    struct SharedPicture {
+        uint64_t buffer = 0, modifier = 0;  // the memory's name, the same for each picture in it; its DRM layout
+        uint32_t width = 0, height = 0, stride = 0, offset = 0;
+        int fd = -1, fence = -1;  // borrowed until `done`; a sync file that signals when it is drawn, taken over here
+    };
+    /** Given the buffer and a sync file (or -1) that signals when the copy has ended, on the thread that submitted it. */
+    using SharedDone = std::function<void(uint64_t buffer, int fence)>;
+    /** Copies `picture` into a texture of its size on the graphics card. No CPU reads a pixel of it. */
+    GpuStatus copySharedPicture(Handle texture, const SharedPicture& picture, SharedDone done);
 
     /** Completes on a later drain of the event queue, never inside this call. */
     GpuStatus readBuffer(Handle buffer, uint64_t offset, uint64_t size, ReadbackCallback done);
@@ -257,6 +267,8 @@ private:
     std::vector<Record> records_;
     std::shared_ptr<Shared> shared_ = std::make_shared<Shared>();
     uint64_t queueWriteBytes_ = 0;
+    struct SharedImports;
+    std::shared_ptr<SharedImports> sharedImports_;  // used on the thread that submits
     uint64_t texturePartBytes_ = 0;
     bool batching_ = false;
 };

@@ -356,6 +356,8 @@ pub enum Command {
 #[derive(Default)]
 pub struct Shared {
     pub frames: Mailbox,
+    /// The pictures of a WPE page, which stay on the graphics card.
+    pub pictures: crate::wpe::SharedFrames,
     commands: Mutex<VecDeque<Command>>,
     inbound: Mutex<Vec<String>>,
     /// Set when the web thread could not start at all, so attach can report it rather than hang.
@@ -386,8 +388,9 @@ impl Shared {
         gtk::glib::source::idle_add_full(gtk::glib::Priority::DEFAULT, move || {
             shared.woken.store(false, Ordering::Release);
             let driver = DRIVER.with(|driver| driver.borrow().upgrade());
-            if let Some(driver) = driver {
-                Driver::service(&driver);
+            match driver {
+                Some(driver) => Driver::service(&driver),
+                None => crate::wpe::service(),
             }
             gtk::glib::ControlFlow::Break
         });
@@ -412,7 +415,7 @@ impl Shared {
         }
     }
 
-    fn take_command(&self) -> Option<Command> {
+    pub(crate) fn take_command(&self) -> Option<Command> {
         self.commands
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -524,6 +527,9 @@ fn web_thread(
     shared: Arc<Shared>,
     ready: Sender<bool>,
 ) -> bool {
+    if crate::wpe::wanted() && crate::wpe::web_thread(ui_root.clone(), width, height, Arc::clone(&shared), &ready).is_some() {
+        return true;
+    }
     if gtk::init().is_err() {
         shared.failed.store(true, Ordering::Release);
         let _ = ready.send(false);
@@ -788,8 +794,15 @@ fn enter_window_unseen(view: &WebView, window: &gtk::OffscreenWindow) {
 }
 
 /// Answer one `threenative://` request out of the staged UI directory.
-fn serve(root: &Path, request: &webkit2gtk::URISchemeRequest) {
-    let path = request.path().map(|value| value.to_string()).unwrap_or_default();
+/// A file of the staged UI, as the page asked for it.
+pub(crate) struct StagedFile {
+    pub body: Vec<u8>,
+    pub content_type: &'static str,
+    /// Set when `body` is a part of the file.
+    pub content_range: Option<String>,
+}
+
+pub(crate) fn staged_file(root: &Path, path: &str, range: Option<&str>) -> Option<StagedFile> {
     let relative = path.trim_start_matches('/');
     let relative = if relative.is_empty() {
         "index.html"
@@ -804,30 +817,40 @@ fn serve(root: &Path, request: &webkit2gtk::URISchemeRequest) {
         .ok()
         .zip(root.canonicalize().ok())
         .is_some_and(|(file, root)| file.starts_with(root));
-    match (inside, std::fs::read(&target)) {
-        (true, Ok(body)) => {
-            // WebKit's media source asks for byte ranges, and takes a whole file answered to one
-            // for an error: a page's `<audio src>` then never plays.
-            let total = body.len() as u64;
-            let range = request
-                .http_headers()
-                .and_then(|headers| headers.one("Range"))
-                .and_then(|value| byte_range(&value, total));
-            let mut body = body;
-            if let Some((first, last)) = range {
-                body.truncate(last as usize + 1);
-                body.drain(..first as usize);
-            }
-            let body = gtk::glib::Bytes::from_owned(body);
+    if !inside {
+        return None;
+    }
+    let mut body = std::fs::read(&target).ok()?;
+    // WebKit's media source asks for byte ranges, and takes a whole file answered to one
+    // for an error: a page's `<audio src>` then never plays.
+    let total = body.len() as u64;
+    let range = range.and_then(|value| byte_range(value, total));
+    if let Some((first, last)) = range {
+        body.truncate(last as usize + 1);
+        body.drain(..first as usize);
+    }
+    Some(StagedFile {
+        body,
+        content_type: content_type(relative),
+        content_range: range.map(|(first, last)| format!("bytes {first}-{last}/{total}")),
+    })
+}
+
+fn serve(root: &Path, request: &webkit2gtk::URISchemeRequest) {
+    let path = request.path().map(|value| value.to_string()).unwrap_or_default();
+    let range = request.http_headers().and_then(|headers| headers.one("Range"));
+    match staged_file(root, &path, range.as_deref()) {
+        Some(file) => {
+            let body = gtk::glib::Bytes::from_owned(file.body);
             let length = body.len() as i64;
             let stream = gtk::gio::MemoryInputStream::from_bytes(&body);
             let response = webkit2gtk::URISchemeResponse::new(&stream, length);
-            response.set_content_type(content_type(relative));
+            response.set_content_type(file.content_type);
             let headers = soup::MessageHeaders::new(soup::MessageHeadersType::Response);
             headers.append("Accept-Ranges", "bytes");
-            match range {
-                Some((first, last)) => {
-                    headers.append("Content-Range", &format!("bytes {first}-{last}/{total}"));
+            match &file.content_range {
+                Some(range) => {
+                    headers.append("Content-Range", range);
                     response.set_status(206, Some("Partial Content"));
                 }
                 None => response.set_status(200, Some("OK")),
@@ -835,10 +858,10 @@ fn serve(root: &Path, request: &webkit2gtk::URISchemeRequest) {
             response.set_http_headers(headers);
             request.finish_with_response(&response);
         }
-        _ => {
+        None => {
             let mut error = gtk::glib::Error::new(
                 gtk::gio::IOErrorEnum::NotFound,
-                &format!("threenative://{relative} is not in the staged UI"),
+                &format!("threenative://{path} is not in the staged UI"),
             );
             request.finish_error(&mut error);
         }
@@ -882,7 +905,7 @@ fn byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
 /// It reports whether the page holds the keyboard through the private `tnKeyFocus` channel, which
 /// is what lets the host forward keys to a focused control, or to a menu that set `data-tn-keyboard`
 /// on its root element, and leave every other key to the game.
-const NATIVE_SELECT_SCRIPT: &str = r#"
+pub(crate) const NATIVE_SELECT_SCRIPT: &str = r#"
 (function () {
   var host = window.tnHost
     || (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.tnHost);
@@ -1901,7 +1924,7 @@ fn pace_open(
 }
 
 /// A JSON string literal holding `frame`, so a quote or a newline in the payload cannot end it.
-fn serde_frame(frame: &str) -> String {
+pub(crate) fn serde_frame(frame: &str) -> String {
     let mut out = String::with_capacity(frame.len() + 2);
     out.push('"');
     for character in frame.chars() {

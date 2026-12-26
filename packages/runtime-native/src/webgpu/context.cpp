@@ -573,6 +573,11 @@ static RequiredFeatures buildRequiredFeatures(WGPUAdapter adapter,
     appendIfSupported(WGPUFeatureName_SharedTextureMemoryOpaqueFD, "shared-texture-memory-opaque-fd");
     appendIfSupported(WGPUFeatureName_SharedFenceVkSemaphoreOpaqueFD, "shared-fence-vk-semaphore-opaque-fd");
 #endif
+#if defined(MYSTRAL_WEBGPU_DAWN) && defined(__linux__) && !defined(__ANDROID__)
+    // The web UI's pictures come from WebKit's process as DMA-BUFs with a sync file (PRD-1034).
+    appendIfSupported(WGPUFeatureName_SharedTextureMemoryDmaBuf, "shared-texture-memory-dma-buf");
+    appendIfSupported(WGPUFeatureName_SharedFenceSyncFD, "shared-fence-sync-fd");
+#endif
     appendIfSupported(WGPUFeatureName_RG11B10UfloatRenderable, "rg11b10ufloat-renderable");
     // Float LUTs need linear filtering for continuous color grading.
     appendIfSupported(WGPUFeatureName_Float32Filterable, "float32-filterable");

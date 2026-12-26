@@ -843,6 +843,8 @@ public:
      */
     void setOverlay(const uint8_t* pixels, uint32_t width, uint32_t height, uint64_t version, uint32_t stride = 0,
                     bool bgra = false, std::vector<GpuResources::TextureRect> dirty = {}, uint64_t base = 0);
+    /** As above, for a UI picture that is on the graphics card already. `done` gives the picture back. */
+    void setSharedOverlay(const GpuResources::SharedPicture& picture, GpuResources::SharedDone done);
     /** How many overlay frames setOverlay uploaded: a steady UI adds none. */
     uint64_t overlayUploads() const { return overlayUploads_; }
     /** Bytes of map pixels written from the CPU by this renderer and its siblings: level 0 only, the GPU builds the mips. */

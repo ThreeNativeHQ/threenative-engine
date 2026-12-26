@@ -47,6 +47,19 @@ A marker of 64 x 64 pixels pays for the full 1920 x 1080 picture three times. Th
 
 - [x] The newest `origin/develop` is merged in, the tests above run again, and the native coverage record is regenerated as the last step (C++ changed). Order on develop: whoever is ready and green first, one at a time. Report the commit to the engine coordinator. Done: #1034 is merged as `221e8e308a` with the coverage record (81.61%, gate green). The page tests ran again on the player built from that commit, 2026-12-26, load 5 to 12: 11 of 11 pass.
 
+### Phase 5: hold the game's frame rate under a HUD
+
+Owner, 2026-12-26: "we should hold FPS still". The bar: with the HUD on, the game keeps at least 95% of the frames it makes with the HUD paused, in the same run, twice.
+
+- [x] The cost is measured. The HUD's page is paused, resumed and moved to the other half of the processor in turns of 4 s, on the beach of Omaha Beach (1920x1080, RTX 2080, player `221e8e308a`, one run each): 76 frames a second with the HUD, 111 with its threads on the other half and 140 paused, then 54, 89 and 113 in a busier run. The game's thread does the same work with 38% fewer instructions a cycle.
+- [x] Closed levers, each measured on that beach or on a page with one moving marker: WebKit without Skia's compositor (76 to 80 frames, 5%), its damage switches (100% of the picture is repainted with each of them), and reading the picture in strips of 64 rows without its empty tiles (the HUD's thread used 31% more processor time in the game, not 40% less).
+- [x] The way around the processor works on this card. WPE WebKit hands each picture over as a DMA-BUF with a fence, and Dawn imports it. 1,645 pictures in three runs: 62 a second, none torn, none empty, 0.85 to 1.36 ms of processor time a picture against about 7.5 ms today.
+- [ ] The player shows a WPE page (`native/ui-overlay/src/wpe.rs`, `GpuResources::copySharedPicture`). A system without WPE keeps the WebKitGTK page. Until the bar holds it needs `TN_UI_WPE=1`.
+- [ ] The bar holds on the beach, twice.
+- [ ] A page in WPE takes keys, keyboard layouts, select lists, sound and video like the WebKitGTK page, and the 11 page tests pass on it.
+- [ ] WPE reaches the player of a game: it is 150 MB, and its processes are looked up in `/usr/lib/wpe-webkit-2.0`.
+- [ ] A visual judge that did not write the change returns NEUTRAL or IMPROVEMENT.
+
 ## Acceptance criteria
 
 - [ ] AC-1: Omaha Beach, same machine and scene: native shows at least as many HUD pictures a second as web. NOT PROVEN. Final player at load 19 to 20, one run each, 2026-12-26: beach 43 native against 51 web (game 42 against 60 fps), boat 13 native against 56 web (game 56 against 60 fps). In the boat the page itself published only 21 pictures a second. An earlier round at load 39 to 44 gave 32 native, 16 web and 20 on develop on the beach, but the PC was overloaded and web suffered most. The two counters differ: web counts each frame with a page edit, also an edit that does not change the picture, and native counts pictures that differ. So these HUD numbers do not prove a gap or parity. The frame rates are comparable. Cause of the difference: the game sets `hidden = true` on hidden parts in each frame, which a browser reports as an edit. The web counter now compares the content of the page.

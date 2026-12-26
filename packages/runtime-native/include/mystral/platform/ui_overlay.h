@@ -161,6 +161,22 @@ struct UiOverlayFrame {
  */
 bool uiOverlayFrame(UiOverlayFrame& frame);
 
+/** A UI picture that stays on the graphics card (a Linux DMA-BUF of premultiplied `B,G,R,A`). */
+struct UiSharedFrame {
+    uint64_t buffer = 0;    // the same for each picture in the same memory
+    uint64_t modifier = 0;  // the DRM layout
+    uint64_t counter = 0;
+    uint32_t width = 0, height = 0, stride = 0, offset = 0;
+    int fd = -1;     // borrowed
+    int fence = -1;  // a sync file, the caller's to close: the picture is drawn when it signals
+};
+
+/** The newest picture of a UI that shares them, once. The caller copies it and then calls `uiOverlaySharedDone`. */
+bool uiOverlaySharedFrame(UiSharedFrame& frame);
+
+/** The copy is submitted; `fence` (taken over, -1 for none) signals its end. Any thread may call it. */
+void uiOverlaySharedDone(uint64_t buffer, int fence);
+
 /** How many frames the web view has published. Monotonic; reported in the composite marker. */
 uint64_t uiOverlayFramesPublished();
 

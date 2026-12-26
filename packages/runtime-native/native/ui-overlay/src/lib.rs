@@ -19,6 +19,8 @@ pub mod abi;
 
 #[cfg(target_os = "linux")]
 pub mod offscreen;
+#[cfg(target_os = "linux")]
+pub mod wpe;
 
 #[cfg(target_os = "macos")]
 pub mod desktop;

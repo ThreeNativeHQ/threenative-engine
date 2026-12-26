@@ -2845,6 +2845,11 @@ int main(int argc, char** argv) {
         };
         configured.uiFrame = [&game] { game.uiFrame(); };
         configured.uiDraw = [](Renderer& renderer) {
+            if (mystral::platform::UiSharedFrame shared; mystral::platform::uiOverlaySharedFrame(shared)) {
+                renderer.setSharedOverlay({shared.buffer, shared.modifier, shared.width, shared.height, shared.stride,
+                                           shared.offset, shared.fd, shared.fence}, mystral::platform::uiOverlaySharedDone);
+                return;
+            }
             mystral::platform::UiOverlayFrame ui;
             if (!mystral::platform::uiOverlayFrame(ui)) return;
             std::vector<GpuResources::TextureRect> dirty;
