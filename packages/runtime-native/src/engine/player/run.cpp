@@ -1125,6 +1125,8 @@ struct Session {
     std::shared_ptr<GpuThread> gpuThread;
     double gpuThreadCpuMs = -1;  // the GPU thread's CPU for the previous frame's present job
     double gpuJobCpuMs = -1;     // written by that job; copied above only after a wait
+    std::chrono::steady_clock::time_point uiTakenAt;  // measured runs: drawUi took a new picture, for the next present
+    double uiPresentMs = -1;     // from there to its present, written by the present job; the frame's line reports it
     // PRD-613: the encode half of the frame (every pass, main and reflections) runs here, off the game
     // thread, while the next frame's JS runs. On by default; TN_RENDER_THREAD=0 turns it off and GPU timing runs
     // keep it off. It needs the GPU thread.
@@ -1256,6 +1258,7 @@ struct Session {
     std::shared_ptr<std::atomic<bool>> uiPresenting = std::make_shared<std::atomic<bool>>(false);
     bool drawUi();
     void serveUi();
+    void offerInput();
     int initialize();
     int step();
     ~Session();
@@ -1267,18 +1270,23 @@ bool Session::drawUi() {
     game.uiDraw(*renderer);
     if (renderer->overlayUploads() == uploads) return false;
     if (metrics) {
+        uiTakenAt = std::chrono::steady_clock::now();
         std::printf("TN_UI_PICTURE:{\"uiPicture\":%llu}\n", static_cast<unsigned long long>(renderer->overlayUploads()));
         std::fflush(stdout);
     }
     return true;
 }
 
-/** Inside a long turn of the game's script (UiGuard): the UI gets its input, and the window the UI's newest picture. */
-void Session::serveUi() {
+/** The mouse to the page between two pumps of the loop. What is the game's waits for the loop's own pump, in its order. */
+void Session::offerInput() {
     SDL_Event event;
-    // Only the UI is served here. What is the game's waits for the loop's own pump, in its order.
     while (SDL_PollEvent(&event))
         if (!offerToUi(window, game, event)) window.waiting.push_back({event, true});
+}
+
+/** Inside a long turn of the game's script (UiGuard): the UI gets its input, and the window the UI's newest picture. */
+void Session::serveUi() {
+    offerInput();
     // A present still waiting for its vblank would hold the load for the rest of it.
     if (drawing || firstFrame || !presenter || !gpuThread || RenderDatabase::rendering() || *uiPresenting ||
         presenter->width() != window.width || presenter->height() != window.height) return;
@@ -1556,6 +1564,8 @@ int Session::initialize() {
         // One frame in flight: the previous frame's present job ends before this frame touches the queue.
         // The JS above ran while it was still going.
         // With the render thread on, the render thread's job ends first: it posts the present.
+        // A mouse move during the script reaches the page before that wait, not after it and this frame's render.
+        if (presenter && game.uiDraw) offerInput();
         waitRenderThread(true);
         if (uiGuard) uiGuard->served();  // the page's picture went to the window there
         const auto renderBegin = metrics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
@@ -1615,7 +1625,7 @@ int Session::initialize() {
                             auto plan = renderer->prepareBlit(format);
                             if (!plan) return;
                             gpuThread->post([plan = *plan, presenter = presenter.get(), queue,
-                                             stats = &gpuJobCpuMs, observation = endpoint.get(), presentationEpoch]() mutable {
+                                             stats = &gpuJobCpuMs, takenAt = &uiTakenAt, uiMs = &uiPresentMs, observation = endpoint.get(), presentationEpoch]() mutable {
                                 const double gpuBegin = threadCpuMs();
                                 Presenter::Frame frame;
                                 WGPUCommandBuffer commands = presenter->begin(frame) ? Renderer::encodeBlit(plan, frame.color) : nullptr;
@@ -1623,6 +1633,8 @@ int Session::initialize() {
                                     wgpuQueueSubmit(queue, 1, &commands);
                                     wgpuCommandBufferRelease(commands);
                                     const bool presented = presenter->present();
+                                    if (const auto taken = std::exchange(*takenAt, {}); taken.time_since_epoch().count() != 0)
+                                        *uiMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - taken).count();
                                     if (observation->liveClock()) observation->recordPresentation(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(), presentationEpoch, presented);
                                     // The next image now: a FIFO acquire waits for a vblank, and a picture taken before that
                                     // wait is a refresh old when it is drawn (PRD-1034). The next begin() returns this image.
@@ -1849,6 +1861,7 @@ int Session::initialize() {
                 // The previous frame's submit, acquire, blit and present, now off the game thread.
                 auto members = sample.members();
                 members.emplace_back("gpuThreadCpuMs", json::Value::makeNumber(gpuThreadCpuMs));
+                if (uiPresentMs >= 0) members.emplace_back("uiPresentMs", json::Value::makeNumber(uiPresentMs));
                 sample = json::Value::makeObject(std::move(members));
             }
             if (spans) {
