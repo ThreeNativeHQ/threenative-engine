@@ -61,12 +61,19 @@ globalThis.tn.onFrame(() => {
   readAtFrame(sinceFrame === 0 ? " between ticks" : "");
   if (sinceFrame === 0 && moved && !told) { told = true; log("input in a frame without a tick"); }
   sinceFrame = 0; moved = false;
+  if (!clicking) return;
+  for (const until = performance.now() + 10; performance.now() < until;);
+  log("frame");
 });
+// The clicks on the HUD come last, with a script of 10 ms: the page's answer is read before it, in the same frame.
+let clicking = false;
+canvas.addEventListener("keydown", (e) => { if (e.code === "KeyC") clicking = true; });
+globalThis.__tnUiGameReceive = (frame) => { if (JSON.parse(frame).name === "hud") log("hud"); };
 `);
 await bundleNativeEngine({ entry, outfile, boot: false });
 if (withUi) {
   mkdirSync(resolve(work, "ui"));
-  writeFileSync(resolve(work, "ui/index.html"), "<!doctype html><body style='margin:0;background:transparent'><button style='position:fixed;left:70%;top:70%;width:20%;height:20%'>hud</button></body>");
+  writeFileSync(resolve(work, "ui/index.html"), "<!doctype html><body style='margin:0;background:transparent'><button style='position:fixed;left:70%;top:70%;width:20%;height:20%' onclick='send({ type: `tn:intent`, name: `hud` })'>hud</button><script>const send = (frame) => window.webkit.messageHandlers.tnHost.postMessage(JSON.stringify(frame)); setTimeout(() => send({ type: `tn:hit-regions`, regions: [{ x: 0.7, y: 0.7, width: 0.2, height: 0.2 }] }), 500)</script></body>");
 }
 const logFile = resolve(work, "player.log");
 // xdotool addresses the X server the player's window is on; xvfb.sh exports DISPLAY to this script.
@@ -95,12 +102,21 @@ sleep 0.2
 xdotool key n
 for i in $(seq 1 40); do xdotool keydown g; sleep 0.037; xdotool keyup g; sleep 0.041; done
 for i in $(seq 1 40); do xdotool key --delay 0 h; sleep 0.061; done
+if [ -n "$CLICKS" ]; then
+  xdotool key c; xdotool mousemove 1160 650; sleep 0.3
+  for i in $(seq 1 20); do xdotool click 1; sleep 0.083; done
+  for i in $(seq 1 40); do
+    grep -q TN_UI_PAGE_GONE "$LOG" && break
+    kill -9 $(pstree -p $PLAYER_PID | grep -oE '(WebKitWebProces|WPEWebProcess)\\([0-9]*\\)' | grep -o '[0-9]*'); sleep 0.3
+  done
+  sleep 0.3; for i in $(seq 1 5); do xdotool click 1; sleep 0.083; done
+fi
 sleep 0.5
 kill $PLAYER_PID
 wait $PLAYER_PID
 [ -z "$TN_TEST_WM" ] || kill %1 2>/dev/null
 `;
-const env = { ...process.env, PLAYER: resolve(executable), GAME: outfile, LOG: logFile };
+const env = { ...process.env, PLAYER: resolve(executable), GAME: outfile, LOG: logFile, CLICKS: withUi ? "1" : "", TN_UI_LATENCY_TRACE: "1" };
 delete env.DISPLAY;
 delete env.SDL_VIDEODRIVER;
 spawnSync("sh", [resolve(native, "scripts/xvfb.sh"), "sh", "-c", script], {
@@ -126,4 +142,18 @@ for (const reads of ["frame", "tick"])
 for (const edge of ["frame pressed between ticks", "frame released between ticks"])
   assert(seen.includes(edge), `no "${edge}":\n${context}`);
 assert(seen.some((line) => line.startsWith("mousemove ")), `the game never saw a mousemove:\n${context}`);
+if (withUi) {
+  // Only a click that the HUD took waits for the page's answer: 20 here, and none for the game's own clicks, keys and
+  // moves, or for the 5 clicks after the page died. Those are the game's.
+  const gone = log.indexOf("TN_UI_PAGE_GONE");
+  assert(gone > 0, `the page did not end:\n${log.slice(-1500)}`);
+  assert.equal(log.slice(gone).split("REAL_INPUT pointerup button=0").length - 1, 5, `the clicks on a dead page did not reach the game:\n${log.slice(-1500)}`);
+  assert.equal([...log.matchAll(/"event":"click-wait"/gu)].length, 20, `not one wait for each click on the HUD:\n${log.slice(-1500)}`);
+  // The game's frames between each of them and the page's answer. The WebKitGTK page often answers later than the wait.
+  const clicks = log.slice(log.indexOf("REAL_INPUT frame"));
+  const frames = [...clicks.matchAll(/"detail":"pointerup"[^\n]*\n([\s\S]*?)REAL_INPUT hud/gu)].map((match) => match[1].split("REAL_INPUT frame").length - 1);
+  assert(frames.length >= 19, `the HUD's clicks did not reach the game: ${frames.join(" ")}`);
+  if (/TN_UI_PAGE:\{"engine":"wpe"/u.test(log))
+    assert(frames.filter((count) => count === 0).length >= 10, `frames before the game got a click on the HUD: ${frames.join(" ")}`);
+}
 console.log(`PASS real window keys, mouse and wheel reach the game's listeners${withUi ? " with the HUD overlay attached" : ""}`);

@@ -705,6 +705,7 @@ void traceUiLatency(const char* event, unsigned long long ordinal, const char* d
  * `uiOverlayHitTest` and `uiOverlayInjectPointer`, which is how the CSS UI gets the same drag
  * behaviour the web view has without a second copy of these rules.
  */
+static bool g_pageClicked = false;  // since the last pumpUiOverlay, on the game's thread
 struct UiPointerGesture {
     bool uiOwned = false;
     bool gameOwned = false;
@@ -742,6 +743,7 @@ struct UiPointerGesture {
             // page was already holding — measured as a loadout button that never activated.
             uiOverlayInjectPointer(nx < 0 || nx > 1 || ny < 0 || ny > 1 ? "pointercancel" : type,
                                    lastX, lastY, buttons, pointerId);
+            g_pageClicked = true;
             if (buttons == 0) uiOwned = false;
             return true;
         }
@@ -876,7 +878,19 @@ void pumpUiOverlay() {
     // from this thread, so this is the one crossing and the queue is the only thing it needs.
     // The hit regions are the host's own and take effect here: a pump inside a long turn of the game's
     // script (the player's uiPointer) routes the next press by the screen the page shows now.
-    while (char* frame = tn_ui_overlay_take()) {
+    char* frame = tn_ui_overlay_take();
+#if defined(__linux__) && !defined(__ANDROID__)
+    // The page answers a click about 1 ms later. With the answer in this frame, the game shows it one refresh earlier.
+    // Only a click inside the page's own hit regions gets here, so a missing, hidden or dead page costs nothing.
+    if (std::exchange(g_pageClicked, false)) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(3);
+        for (; !frame && std::chrono::steady_clock::now() < until; frame = tn_ui_overlay_take())
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+        static unsigned long long waits = 0;
+        traceUiLatency("click-wait", ++waits, frame ? "answered" : "");
+    }
+#endif
+    for (; frame; frame = tn_ui_overlay_take()) {
         if (std::string text(frame); !applyUiHitRegionsFrame(text)) queueUiMessage(std::move(text));
         tn_ui_overlay_free(frame);
     }
