@@ -45,8 +45,6 @@ class PerspectiveCamera;
 struct GpuJointScene {
     struct MeshPart {
         std::weak_ptr<SkinnedMesh> mesh;
-        const void* geometry = nullptr;
-        const void* material = nullptr;
     };
     struct Rig {
         std::weak_ptr<SkinnedMesh> mesh;
@@ -55,8 +53,6 @@ struct GpuJointScene {
         std::weak_ptr<Object3D> placement;
         std::vector<MeshPart> parts;
         const void* skeleton = nullptr;
-        const void* geometry = nullptr;
-        const void* material = nullptr;
         Matrix bind{};
         uint32_t outputBase = 0;
         bool hasArmature = false;

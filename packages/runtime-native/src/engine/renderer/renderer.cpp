@@ -381,19 +381,19 @@ bool GpuJointScene::current() const {
                 return false;
             }
         }
+        // The draw reads geometry and material live, so a swap (a distance level, a hit flash) keeps the plan while both qualify.
         for (const auto& part : saved.parts) {
             const auto rig = part.mesh.lock();
             if (rig) ++Object3D::gpuValidationVisits_;
             if (!rig || rig->gpuBindExposed || !rig->attached ||
-                rig->skeleton.get() != saved.skeleton || rig->geometry.get() != part.geometry ||
-                rig->material.get() != part.material || rig->bindMatrix.elements != saved.bind ||
+                rig->skeleton.get() != saved.skeleton || rig->bindMatrix.elements != saved.bind ||
                 rig->onBeforeRender) { return false; }
             if (!isSimilarityTransform(rig->matrixWorld.elements.data())) {
                 return false;
             }
             if (!rig->matrixAutoUpdate || !rig->matrixWorldAutoUpdate || !rig->material ||
                 rig->material->transparent || hasVertexMaterialNodes(*rig->material) ||
-                !rig->geometry->morphPositions.empty()) { return false; }
+                !rig->geometry || !rig->geometry->morphPositions.empty()) { return false; }
             for (auto* ancestor = static_cast<Object3D*>(rig.get()); ancestor; ancestor = ancestor->parent) {
                 ++Object3D::gpuValidationVisits_;
                 if (!gpuJointAncestorEligible(*ancestor, *rig, placement.get())) {
@@ -611,12 +611,10 @@ std::shared_ptr<GpuJointScene> Renderer::prepareGpuJoints(Object3D& scene, std::
         if (meshGroup) saved.meshGroup = meshGroup->weak_from_this();
         if (armature) { saved.armature = armature->weak_from_this(); saved.hasArmature = true; }
         saved.placement = placement->weak_from_this(); saved.skeleton = skeleton;
-        saved.geometry = group[0]->geometry.get(); saved.material = group[0]->material.get();
         saved.bind = firstBind; saved.outputBase = base;
         saved.instances = std::make_shared<BufferStore>(Scalar::F32, 16);
         for (auto* rig : group) {
-            saved.parts.push_back({std::static_pointer_cast<SkinnedMesh>(rig->shared_from_this()),
-                                   rig->geometry.get(), rig->material.get()});
+            saved.parts.push_back({std::static_pointer_cast<SkinnedMesh>(rig->shared_from_this())});
             plan->byMesh.emplace(rig, rigIdx);
         }
         plan->rigs.push_back(std::move(saved));
