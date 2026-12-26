@@ -1,8 +1,18 @@
-import type { Camera, Material, Object3D, Scene, Texture } from "three";
+import type {
+  BufferGeometry,
+  Camera,
+  InstancedMesh,
+  Material,
+  Object3D,
+  Scene,
+  SkinnedMesh,
+  Texture,
+} from "three";
 import { pmremTexture } from "three/tsl";
 
 import { isAutoBatchSource } from "./auto-batch.js";
 import { type IPipelineCensus, successfulPipelineCreations } from "./pipeline-census.js";
+import { hasHiddenAncestor } from "./renderer.js";
 import { STARTUP_HOLD_BUDGET_MS } from "./startup-readiness.js";
 
 /**
@@ -720,24 +730,63 @@ function collectRenderables(root: Object3D): Object3D[] {
   return found;
 }
 
+/** What besides the material picks a mesh's pipeline: the draw's kind, its shadows and its vertex layout. */
+function pipelineShape(object: Object3D, layouts: Map<BufferGeometry, string>): string {
+  const mesh = object as Partial<InstancedMesh & SkinnedMesh>;
+  const geometry = mesh.geometry;
+  let layout = geometry === undefined ? "" : layouts.get(geometry);
+  if (geometry !== undefined && layout === undefined) {
+    const parts = [geometry.index ? "indexed" : ""];
+    for (const [name, attribute] of Object.entries(geometry.attributes ?? {}))
+      parts.push(`${name}:${attribute.itemSize}:${attribute.normalized}`);
+    for (const [name, targets] of Object.entries(geometry.morphAttributes ?? {}))
+      parts.push(`${name}*${targets?.length}`);
+    layout = parts.sort().join();
+    layouts.set(geometry, layout);
+  }
+  return [
+    object.type,
+    mesh.isInstancedMesh === true,
+    Boolean(mesh.instanceColor),
+    mesh.isSkinnedMesh === true,
+    object.receiveShadow,
+    object.castShadow,
+    layout,
+  ].join("|");
+}
+
 /** Snapshot first-use inputs before warm-up so changes made while it yields count as dirty. */
 export function observeWarmUpInputs(
   scene: Scene,
   compute: () => readonly unknown[],
+  /** The warm-up also draws hidden meshes, so showing one later needs no second pass. */
+  includeHidden = false,
 ): () => boolean {
   const inputs = () => {
-    const materials = new Map<Material, number>();
+    const layouts = new Map<BufferGeometry, string>();
+    const surfaces = new Map<
+      Material,
+      { version: number; hidden: Set<string>; drawn: Set<string> }
+    >();
     for (const renderable of collectRenderables(scene)) {
+      const shape = pipelineShape(renderable, layouts);
+      const drawn = includeHidden || (renderable.visible && !hasHiddenAncestor(renderable));
       const material = (renderable as Object3D & { material: Material | Material[] }).material;
-      for (const surface of Array.isArray(material) ? material : [material])
-        materials.set(surface, surface.version);
+      for (const surface of Array.isArray(material) ? material : [material]) {
+        let seen = surfaces.get(surface);
+        if (seen === undefined) {
+          seen = { version: surface.version, hidden: new Set(), drawn: new Set() };
+          surfaces.set(surface, seen);
+        }
+        (drawn ? seen.drawn : seen.hidden).add(shape);
+      }
     }
     const lights = new Set<Object3D>();
     scene.traverseVisible((object) => {
       if ((object as Object3D & { isLight?: boolean }).isLight) lights.add(object);
     });
     return {
-      materials,
+      surfaces,
       lights,
       nodes: new Set(compute()),
       environment: scene.environment,
@@ -752,9 +801,14 @@ export function observeWarmUpInputs(
       current.fog === before.fog &&
       current.lights.size === before.lights.size &&
       [...current.lights].every((light) => before.lights.has(light)) &&
-      [...current.materials].every(
-        ([material, version]) => before.materials.get(material) === version,
-      ) &&
+      [...current.surfaces].every(([material, { version, hidden, drawn }]) => {
+        const known = before.surfaces.get(material);
+        return (
+          known?.version === version &&
+          [...drawn].every((shape) => known.drawn.has(shape)) &&
+          [...hidden].every((shape) => known.drawn.has(shape) || known.hidden.has(shape))
+        );
+      }) &&
       [...current.nodes].every((node) => before.nodes.has(node))
     );
   };

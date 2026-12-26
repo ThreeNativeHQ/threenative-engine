@@ -2,6 +2,7 @@ import "../../../test-support/project-init.js";
 import {
   BoxGeometry,
   DirectionalLight,
+  InstancedMesh,
   Mesh,
   MeshStandardMaterial,
   Object3D,
@@ -194,8 +195,9 @@ describe("startup timeline", () => {
   // The owned engine raises `material.version` when `alphaToCoverage` is set, and the renderer sets
   // it on every cutout inside the first warm-up. That is the engine's own change, not new content.
   it.each([
-    ["reuses the first warm-up when only the engine touched the cutouts", false, 0],
-    ["warms again when held work added a material", true, 1],
+    ["reuses the first warm-up when only the engine touched the cutouts", "nothing", 0],
+    ["warms again when held work added a material", "material", 1],
+    ["warms again when held work added instances of a known cutout", "instances", 1],
   ])("%s", async (_name, streams, heldWarmUps) => {
     const canvas = new EventTarget() as EventTarget & Partial<HTMLCanvasElement>;
     Object.defineProperties(canvas, {
@@ -265,7 +267,10 @@ describe("startup timeline", () => {
       await game.start();
       for (let index = 1; index <= 60 && ctx.startup.phase !== "ready"; index += 1) {
         if (index === 13) {
-          if (streams) ctx.scene.add(new Mesh(new BoxGeometry(), new MeshStandardMaterial()));
+          if (streams === "material")
+            ctx.scene.add(new Mesh(new BoxGeometry(), new MeshStandardMaterial()));
+          if (streams === "instances")
+            ctx.scene.add(new InstancedMesh(new BoxGeometry(), cutout, 8));
           land();
         }
         frame(index * 16.7);

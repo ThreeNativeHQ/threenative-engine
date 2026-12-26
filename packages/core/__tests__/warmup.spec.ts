@@ -1,4 +1,13 @@
-import { BoxGeometry, Mesh, MeshBasicMaterial, Scene } from "three";
+import {
+  BoxGeometry,
+  Float32BufferAttribute,
+  Group,
+  InstancedMesh,
+  Mesh,
+  MeshBasicMaterial,
+  Scene,
+  SkinnedMesh,
+} from "three";
 import { PMREMNode } from "three/webgpu";
 import { describe, expect, test, vi } from "vitest";
 
@@ -87,6 +96,39 @@ test("retains the warm-up proof through a transform, but invalidates for materia
 
   original.material.needsUpdate = true;
   expect(unchanged()).toBe(false);
+});
+
+test("a known material on a mesh that needs another pipeline, or was hidden, needs a new warm-up", () => {
+  const scene = new Scene();
+  const geometry = new BoxGeometry();
+  const material = new MeshBasicMaterial();
+  const hidden = new Group();
+  hidden.visible = false;
+  hidden.add(new Mesh(geometry, new MeshBasicMaterial()));
+  scene.add(new Mesh(geometry, material), hidden);
+  const unchanged = observeWarmUpInputs(scene, () => []);
+  const withHidden = observeWarmUpInputs(scene, () => [], true);
+  const adds = (object: Mesh): boolean => {
+    scene.add(object);
+    const same = unchanged();
+    scene.remove(object);
+    return same;
+  };
+
+  expect(adds(new Mesh(new BoxGeometry(), material))).toBe(true);
+  expect(adds(new InstancedMesh(geometry, material, 2))).toBe(false);
+  expect(adds(new SkinnedMesh(geometry, material))).toBe(false);
+  const receiver = new Mesh(geometry, material);
+  receiver.receiveShadow = true;
+  expect(adds(receiver)).toBe(false);
+  const painted = geometry.clone();
+  painted.setAttribute("color", new Float32BufferAttribute(new Float32Array(72), 3));
+  expect(adds(new Mesh(painted, material))).toBe(false);
+
+  expect(unchanged()).toBe(true);
+  hidden.visible = true;
+  expect(unchanged()).toBe(false);
+  expect(withHidden()).toBe(true);
 });
 
 describe("scene warm-up", () => {
