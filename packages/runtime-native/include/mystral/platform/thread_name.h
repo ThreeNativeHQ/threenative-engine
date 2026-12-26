@@ -18,7 +18,7 @@ inline constexpr const char* kBackgroundThreadPrefix = "tn-bg";
 inline constexpr const char* kFrameJobThreadName = "tn-jobs";
 
 #if defined(__linux__) && !defined(__ANDROID__)
-/** The CPUs that the player keeps for every thread but the game one. Null: nothing is pinned. */
+/** The CPUs for every thread but the game one, when that one holds a single core. Null: a new thread stays where it starts. */
 inline std::atomic<const cpu_set_t*> helperCpus{nullptr};
 #endif
 

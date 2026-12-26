@@ -117,8 +117,11 @@ async function placement(setting, { env: extra = {}, wrap = [] } = {}) {
     report: reports.at(-1) ?? "", startNice, cgroup, pid: child.pid };
 }
 
-for (const setting of [undefined, "off"]) {
-  const placed = await placement(setting);
+// Once with every CPU, once inside one L3 domain, as most PCs have: there the game thread holds a single core.
+const cpuList = (cpu, file) => parseList(readFileSync(`/sys/devices/system/cpu/cpu${cpu}/${file}`, "utf8"));
+const domain = cpuList(allowed[0], "cache/index3/shared_cpu_list").filter((cpu) => allowed.includes(cpu));
+for (const [setting, cpus] of [[undefined, allowed], ["off", allowed], [undefined, domain]]) {
+  const placed = await placement(setting, { wrap: ["taskset", "-c", cpus.join(",")] });
   const match = /TN_THREAD_PLACEMENT main=(\S+) helpers=(\d+)/.exec(placed.output);
   assert(match, `${removed} ${setting ?? "unset"} still gets the auto placement: ${placed.output.slice(-2000)}`);
   const main = match[1].split(",").map(Number);
@@ -127,11 +130,15 @@ for (const setting of [undefined, "off"]) {
   for (const helper of placed.helpers)
     assert(!helper.cpus.some((cpu) => main.includes(cpu)), `helper ${helper.tid} may run on the game core: ${helper.cpus}`);
   assert(placed.inLongFrame?.some((t) => t.comm === "tn-bg-audio"), "a worker started inside the long frame");
+  // A single core is left at once. A whole L3 domain has cores to spare, so there the worker waits for the sweep.
+  const siblings = cpuList(main[0], "topology/thread_siblings_list");
+  const oneCore = main.every((cpu) => siblings.includes(cpu));
   for (const worker of placed.inLongFrame) {
-    assert(!worker.cpus.some((cpu) => main.includes(cpu)), `${worker.comm} started inside a long frame and shares the game core: ${worker.cpus}`);
-    assert(worker.cpus.every((cpu) => allowed.includes(cpu)), `${worker.comm} left the CPUs the player was started with: ${worker.cpus}`);
+    if (oneCore) assert(!worker.cpus.some((cpu) => main.includes(cpu)), `${worker.comm} started inside a long frame and shares the game core: ${worker.cpus}`);
+    else assert.deepEqual(worker.cpus, main, `${worker.comm} stays in the game thread's domain until the sweep`);
+    assert(worker.cpus.every((cpu) => cpus.includes(cpu)), `${worker.comm} left the CPUs the player was started with: ${worker.cpus}`);
   }
-  console.log(`PASS ${removed} ${setting ?? "unset"} is ignored: the game thread holds ${main.join(",")}`);
+  console.log(`PASS ${removed} ${setting ?? "unset"} is ignored: of ${cpus.length} CPUs the game thread holds ${main.join(",")}`);
 }
 
 const pass = (name, run) => { console.log(`PASS ${name}: ${run.report}`); };
