@@ -240,10 +240,9 @@ void Texture::retireView(bool resized, bool notify) {
     // All clones observe a resize. Explicit disposal retires only the receiver.
     if (resized) ++imageSource->storageRevision;
     // RenderTarget owns its attachments. Standalone textures can be uploaded again on next use.
-    if (renderTarget.expired()) {
-        ident.renew();
-        if (!resized) ++revision_;
-    }
+    if (renderTarget.expired()) ident.renew();
+    // Retained draws must rebind attachments after their target releases its GPU state.
+    if (!resized) ++revision_;
     if (!notify) return;
     Event event{"dispose"};
     dispatchEvent(event);
