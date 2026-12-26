@@ -795,6 +795,17 @@ public:
     std::size_t deferredTargets() const { return deferred_.size(); }
     /** True from `renderDeferred` until `encodePending` returns: the game thread plans nothing meanwhile. */
     bool framePending() const { return pendingEncode_ || encoding_; }
+    /**
+     * On: compileAsync queues the geometry of what it compiles, and `sendQueuedGeometry` sends it in parts. Off (the
+     * default, and behind a loading cover): compileAsync sends all of it at once. A browser copies each write to its GPU
+     * process and stops the page when that falls behind: one 14 MB mesh stopped a running game for 75 to 110 ms.
+     */
+    void paceGeometry(bool on) { pacesGeometry_ = on; }
+    /** Sends the next part of the queued geometry, at most once per frame however many compilations ask. */
+    void sendQueuedGeometry(double nowMs);
+    /** Everything compileAsync queued so far is on the GPU once geometrySettled() reaches this number. */
+    uint64_t geometryQueued() const;
+    uint64_t geometrySettled() const;
     /** Pipeline preparation only: shares render's planning, submits no frame. */
     std::vector<std::shared_ptr<PipelineCompilation>> compileAsync(std::span<const DrawItem> items,
         const CameraState& camera, const LightState& lights, WGPUTextureFormat outputFormat = WGPUTextureFormat_RGBA8Unorm,
@@ -1525,6 +1536,8 @@ private:
     // (a test, a capture) budgets no uploads, so its first frame never depends on CPU load.
     bool revealed_ = false;
     bool switchingPost_ = false;
+    bool pacesGeometry_ = false;
+    double geometrySentAt_ = -1e9;
     bool sendsGeometry_ = false;  // inside compileAsync: the vertices travel while the pipelines compile
     bool precaching_ = false;  // inside compileAsync: a program built there is precache work, never a late draw
     std::uint64_t lateProgramBuilds_ = 0;
