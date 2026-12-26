@@ -159,6 +159,18 @@ describe("ctx.assets.memo (PRD-860)", () => {
     }
   });
 
+  it("keeps an array named __proto__ as an own key through a round trip", () => {
+    const value = { ["__proto__"]: new Uint8Array([7, 8]), next: new Float32Array([2.5]) };
+    const decoded = decodeMemo(encodeMemo(value));
+    expect(Object.keys(decoded)).toEqual(["__proto__", "next"]);
+    expect(Object.getPrototypeOf(decoded)).toBe(Object.prototype);
+    expect(decoded.__proto__).toBeInstanceOf(Uint8Array);
+    expect([...(Object.getOwnPropertyDescriptor(decoded, "__proto__")?.value ?? [])]).toEqual([
+      7, 8,
+    ]);
+    expect([...(decoded.next ?? [])]).toEqual([2.5]);
+  });
+
   it("validates array types, lengths and the envelope checksum before use", () => {
     const encoded = encodeMemo({ v: new Float32Array([1, 2]) });
     expect([...(decodeMemo(encoded).v ?? [])]).toEqual([1, 2]);

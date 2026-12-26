@@ -111,6 +111,11 @@ bool attachDesktopCssUi(const std::string& uiRoot);
 /** Give the desktop overlay its slice of the frame. A no-op where nothing is attached. */
 void pumpUiOverlay();
 
+/** A part of a UI frame, in pixels. */
+struct UiOverlayRect {
+    uint32_t x, y, width, height;
+};
+
 /**
  * One completed UI frame, as the renderer needs it.
  *
@@ -126,6 +131,10 @@ struct UiOverlayFrame {
     uint32_t stride = 0;
     /// Advances only when the page's pixels changed, so an unchanged frame needs no upload.
     uint64_t counter = 0;
+    /// What changed since the frame `base`, for a reader that still shows that one. None: everything did.
+    const UiOverlayRect* dirty = nullptr;
+    size_t dirtyCount = 0;
+    uint64_t base = 0;
     /**
      * True when the bytes are `R,G,B,A` rather than the desktop's `B,G,R,A`.
      *

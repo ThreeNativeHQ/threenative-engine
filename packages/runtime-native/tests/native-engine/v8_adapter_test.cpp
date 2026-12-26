@@ -458,6 +458,18 @@ void scene() {
         sun.shadow.shadowNode = {command:"invalidateRegion", bounds:[-1,0,-1,1,2,1]};
         "virtual-shadow-records-accepted";
     )JS") == "virtual-shadow-records-accepted");
+    // The rungs of a caster cross as a list of geometries inside the command. Refused, a game with a level-of-detail
+    // model and a virtual shadow ended in its first frames. A list of both kinds is still an error.
+    CHECK(run(rt, adapter, R"JS(
+        const sun = new DirectionalLight();
+        sun.shadow.shadowNode = {clipExtents:[8,24]};
+        sun.shadow.shadowNode = {command:"lod", id:7, geometries:[new BufferGeometry(), new BufferGeometry()], errors:[0.02,0.06]};
+        sun.shadow.shadowNode = {command:"unlod", id:7};
+        let mixed = "accepted";
+        try { sun.shadow.shadowNode = {command:"lod", id:7, geometries:[new BufferGeometry(), 1], errors:[0.02,0.06]}; }
+        catch { mixed = "refused"; }
+        mixed;
+    )JS") == "refused");
 
     const std::string got = run(rt, adapter, R"JS(
         const parent = new Object3D(), child = new Object3D();

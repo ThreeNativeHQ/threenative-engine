@@ -20,10 +20,12 @@
 #include "mystral/webgpu/bindings.h"
 #include <webgpu/webgpu.h>
 #include "mystral/webgpu_compat.h"
+#include "frame_gaps.h"
 #include <chrono>
 #include <thread>
 #include <mutex>
 #include <condition_variable>
+#include <algorithm>
 #include <atomic>
 #include <queue>
 #include <iostream>
@@ -57,7 +59,8 @@ bool checkFFmpegAvailable() {
 }
 
 // Convert WebP to MP4 using FFmpeg
-bool doConvertWebPToMP4(const std::string& webpPath, const std::string& mp4Path, int fps, bool deleteWebp, bool quiet) {
+bool doConvertWebPToMP4(const std::string& webpPath, const std::string& mp4Path, int fps, bool deleteWebp, bool quiet,
+                        const std::vector<int>& pictureLengths) {
     if (!checkFFmpegAvailable()) {
         if (!quiet) {
             std::cerr << "[Video] FFmpeg not found. WebP file saved: " << webpPath << std::endl;
@@ -118,6 +121,8 @@ bool doConvertWebPToMP4(const std::string& webpPath, const std::string& mp4Path,
 
             if (frameNum > 1) {
                 if (!quiet) std::cout << "[Video] Extracted " << (frameNum - 1) << " frames, encoding to MP4..." << std::endl;
+                if (pictureLengths.size() == static_cast<size_t>(frameNum - 1)) video::holdPictures(tempDir, pictureLengths);
+                else if (!quiet) std::cerr << "[Video] Not every picture was extracted: the MP4 plays too fast" << std::endl;
 
                 std::string ffmpegCmd = "ffmpeg -y -framerate " + std::to_string(fps) +
                     " -i \"" + tempDir.string() + "/frame_%04d.webp\" -c:v libx264 -pix_fmt yuv420p -crf 18 \"" + mp4Path + "\"";
@@ -200,8 +205,17 @@ public:
                 continue;
             }
 
-            const void* mappedData = wgpuBufferGetConstMappedRange(pending.buffer, 0, pending.bufferSize);
+            bool queueFull = false;
+            {
+                std::lock_guard<std::mutex> lock(frameMutex_);
+                queueFull = (frameQueue_.size() + 1) * pending.bufferSize > kMaxQueuedBytes;
+            }
+            const void* mappedData = queueFull
+                ? nullptr
+                : wgpuBufferGetConstMappedRange(pending.buffer, 0, pending.bufferSize);
             if (!mappedData) {
+                // A full queue means the encoder is behind: the frame is dropped before its copy,
+                // so a slow encoder cannot grow memory without end (X-N32).
                 droppedFrames_++;
                 wgpuBufferUnmap(pending.buffer);
                 wgpuBufferDestroy(pending.buffer);
@@ -259,6 +273,9 @@ public:
         if (!recording_ || !texture || !device_ || !queue_) {
             return;
         }
+        // Every presented frame takes a number, dropped or not: the encoder stamps frames from it,
+        // so a drop leaves a gap in time and the video keeps its speed.
+        const int frameNumber = frameNumber_++;
 
         // First, process any pending buffers from previous frames
         processPendingBuffers();
@@ -338,13 +355,11 @@ public:
                 height,
                 bytesPerRow,
                 bufferSize,
-                frameNumber_,
+                frameNumber,
                 mapComplete,
                 mapStatus
             });
         }
-
-        frameNumber_++;
     }
 
     ~GPUReadbackRecorder() override {
@@ -407,9 +422,9 @@ public:
         // Note: Encoder will be created when we know the frame dimensions
         encoder_ = nullptr;
         frameNumber_ = 0;
-        timestampMs_ = 0;
         frameDurationMs_ = 1000 / config_.fps;
         encodedFrames_ = 0;
+        pictureLengths_.clear();
         droppedFrames_ = 0;
 
         startTime_ = std::chrono::high_resolution_clock::now();
@@ -499,7 +514,7 @@ public:
                 mp4Path += ".mp4";
             }
 
-            if (doConvertWebPToMP4(webpPath_, mp4Path, config_.fps, true, false)) {
+            if (doConvertWebPToMP4(webpPath_, mp4Path, config_.fps, true, false, pictureLengths_)) {
                 std::cout << "[GPUReadbackRecorder] Converted to MP4: " << mp4Path << std::endl;
             }
         }
@@ -516,7 +531,9 @@ public:
     }
 
     VideoRecorderStats getStats() const override {
-        return stats_;
+        VideoRecorderStats stats = stats_;
+        stats.droppedFrames = droppedFrames_.load();
+        return stats;
     }
 
     const char* getTypeName() const override {
@@ -602,8 +619,9 @@ private:
         config.quality = static_cast<float>(config_.quality);
         config.method = 4;  // Balance speed/quality
 
-        // Add frame to animation
-        if (!WebPAnimEncoderAdd(encoder_, &pic, timestampMs_, &config)) {
+        // Add frame to animation, timed by its frame number so dropped frames keep their time.
+        const int timestampMs = frame.frameNumber * frameDurationMs_;
+        if (!WebPAnimEncoderAdd(encoder_, &pic, timestampMs, &config)) {
             std::cerr << "[GPUReadbackRecorder] Failed to add frame " << frame.frameNumber << ": "
                       << WebPAnimEncoderGetError(encoder_) << std::endl;
             WebPPictureFree(&pic);
@@ -612,7 +630,6 @@ private:
 
         WebPPictureFree(&pic);
 
-        timestampMs_ += frameDurationMs_;
         encodedFrames_++;
         stats_.encodedFrames = encodedFrames_;
 
@@ -625,8 +642,8 @@ private:
             return false;
         }
 
-        // Add final null frame
-        if (!WebPAnimEncoderAdd(encoder_, nullptr, timestampMs_, nullptr)) {
+        // Add final null frame, at the end of the last recorded frame, also when that one was dropped
+        if (!WebPAnimEncoderAdd(encoder_, nullptr, frameNumber_ * frameDurationMs_, nullptr)) {
             std::cerr << "[GPUReadbackRecorder] Failed to finalize animation" << std::endl;
             return false;
         }
@@ -639,6 +656,15 @@ private:
             std::cerr << "[GPUReadbackRecorder] Failed to assemble animation: "
                       << WebPAnimEncoderGetError(encoder_) << std::endl;
             return false;
+        }
+
+        if (WebPMux* mux = WebPMuxCreate(&webpData, 0)) {
+            WebPMuxFrameInfo picture;
+            for (uint32_t number = 1; WebPMuxGetFrame(mux, number, &picture) == WEBP_MUX_OK; ++number) {
+                pictureLengths_.push_back(std::max(1, picture.duration / frameDurationMs_));
+                WebPDataClear(&picture.bitstream);
+            }
+            WebPMuxDelete(mux);
         }
 
         // Write to file
@@ -673,7 +699,9 @@ private:
     std::atomic<bool> encodingDone_{false};
     std::chrono::high_resolution_clock::time_point startTime_;
 
-    // Frame queue for encoder thread
+    // Frame queue for encoder thread. Each entry is a full RGBA frame. The encoder is slower than the
+    // game, so the queue holds a whole short recording (580 frames at 720p) and drops frames only past this.
+    static constexpr size_t kMaxQueuedBytes = size_t(2) << 30;
     std::queue<video::CapturedFrame> frameQueue_;
     mutable std::mutex frameMutex_;
     std::condition_variable frameCondition_;
@@ -687,9 +715,9 @@ private:
 
     // Frame tracking
     int frameNumber_ = 0;
-    int timestampMs_ = 0;
     int frameDurationMs_ = 16;
     std::atomic<int> encodedFrames_{0};
+    std::vector<int> pictureLengths_;  // how many frames each picture of the finished WebP stands for
     std::atomic<int> droppedFrames_{0};
     uint32_t width_ = 0;
     uint32_t height_ = 0;

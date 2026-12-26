@@ -74,6 +74,8 @@ const resizeCallbacks = new Set();
 let lastSize = "";
 let soundsDue = false;
 globalThis.tn.onFrame((frameMs) => {
+  // No tick since the last picture: a runner holds the ticks until the scene it asks for has loaded.
+  if (turnTicks >= TICKS_PER_PICTURE) openTurn();
   const { width, height } = surface();
   const size = `${width}x${height}`;
   if (size !== lastSize) {
@@ -114,8 +116,19 @@ const TURN_BUDGET_MS = 12;
 const TICKS_PER_PICTURE = 6;
 let turnTicks = TICKS_PER_PICTURE;
 let turnBegan = globalThis.performance.now();
+const turnWaiters = [];
+const openTurn = () => {
+  turnTicks = 0;
+  turnBegan = undefined; // set by the turn's first load: the game's own work must not spend the budget of every turn
+  turnWaiters.splice(0).forEach((go, index) => go(index === 0)); // the oldest load always gets its turn
+};
+const turnSpent = () => {
+  const now = globalThis.performance.now();
+  turnBegan ??= now;
+  return now - turnBegan > TURN_BUDGET_MS;
+};
 globalThis.__tnTurn = async () => {
-  while (globalThis.performance.now() - turnBegan > TURN_BUDGET_MS) await new Promise((resolve) => setTimeout(resolve));
+  while (turnSpent()) if (await new Promise((go) => turnWaiters.push(go))) return;
 };
 const fetchEmbedded = globalThis.__tnFetchEmbedded;
 delete globalThis.__tnFetchEmbedded;
@@ -200,10 +213,7 @@ function pumpTimers(limit = nextId) {
 globalThis.tn.onUpdate((dt) => {
   time += dt * 1000;
   // A startup check draws no picture, so ticks alone open a turn too.
-  if (++turnTicks >= TICKS_PER_PICTURE) {
-    turnTicks = 0;
-    turnBegan = globalThis.performance.now();
-  }
+  if (++turnTicks >= TICKS_PER_PICTURE) openTurn();
   // Every held key by code (KeyW, ArrowUp), as keydown/keyup events with the DOM key beside the code.
   const now = new Set(globalThis.__tnHeldCodes());
   const send = (type, code) => {

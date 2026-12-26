@@ -1071,6 +1071,8 @@ public:
         : interrupt_(std::move(interrupt)) {
         breakIn() = [this, serve = std::move(serve)] {
             asked_ = false;
+            // Asked while the frame waited for its vblank: the UI was served there, and one more present takes a refresh.
+            if (now() - servedAt_ <= kLongTurn.count()) return;
             serve(now() - servedAt_);
             served();
         };
@@ -1123,6 +1125,9 @@ struct Session {
     std::shared_ptr<GpuThread> gpuThread;
     double gpuThreadCpuMs = -1;  // the GPU thread's CPU for the previous frame's present job
     double gpuJobCpuMs = -1;     // written by that job; copied above only after a wait
+    std::chrono::steady_clock::time_point uiTakenAt;  // measured runs: drawUi took a new picture, for the next present
+    double uiPresentMs = -1;     // from there to its present; the frame's line reports it once
+    double uiJobPresentMs = -1;  // written by the present job; moved above only after a wait
     // PRD-613: the encode half of the frame (every pass, main and reflections) runs here, off the game
     // thread, while the next frame's JS runs. On by default; TN_RENDER_THREAD=0 turns it off and GPU timing runs
     // keep it off. It needs the GPU thread.
@@ -1147,7 +1152,7 @@ struct Session {
      */
     static constexpr int kTouchMemory = 120;
     int touchedFrames = 0;
-    std::function<void()> pendingPresent;
+    std::function<void()> pendingPresent;  // runs on the game thread: takes the page's newest picture, then posts
     bool rendererTouched = false;  // the game's script reached the render barrier since the last frame was posted
     /**
      * Waits for the frame in flight: the render thread first, then the GPU thread its job fed, after posting the
@@ -1160,9 +1165,10 @@ struct Session {
             renderJobPosted = false;
         }
         if (gpuThread && present) {
-            if (pendingPresent) gpuThread->post(std::exchange(pendingPresent, nullptr));
+            if (pendingPresent) std::exchange(pendingPresent, nullptr)();
             gpuThread->wait();
             gpuThreadCpuMs = gpuJobCpuMs;
+            if (uiJobPresentMs >= 0) uiPresentMs = std::exchange(uiJobPresentMs, -1);
         }
         if (renderThread && renderer) renderer->collectFrame();
         if (rethrow && renderError) std::rethrow_exception(std::exchange(renderError, nullptr));
@@ -1254,6 +1260,7 @@ struct Session {
     std::shared_ptr<std::atomic<bool>> uiPresenting = std::make_shared<std::atomic<bool>>(false);
     bool drawUi();
     void serveUi();
+    void offerInput();
     int initialize();
     int step();
     ~Session();
@@ -1265,23 +1272,29 @@ bool Session::drawUi() {
     game.uiDraw(*renderer);
     if (renderer->overlayUploads() == uploads) return false;
     if (metrics) {
+        uiTakenAt = std::chrono::steady_clock::now();
         std::printf("TN_UI_PICTURE:{\"uiPicture\":%llu}\n", static_cast<unsigned long long>(renderer->overlayUploads()));
         std::fflush(stdout);
     }
     return true;
 }
 
-/** Inside a long turn of the game's script (UiGuard): the UI gets its input, and the window the UI's newest picture. */
-void Session::serveUi() {
+/** The mouse to the page between two pumps of the loop. What is the game's waits for the loop's own pump, in its order. */
+void Session::offerInput() {
     SDL_Event event;
-    // Only the UI is served here. What is the game's waits for the loop's own pump, in its order.
     while (SDL_PollEvent(&event))
         if (!offerToUi(window, game, event)) window.waiting.push_back({event, true});
+}
+
+/** Inside a long turn of the game's script (UiGuard): the UI gets its input, and the window the UI's newest picture. */
+void Session::serveUi() {
+    offerInput();
     // A present still waiting for its vblank would hold the load for the rest of it.
     if (drawing || firstFrame || !presenter || !gpuThread || RenderDatabase::rendering() || *uiPresenting ||
         presenter->width() != window.width || presenter->height() != window.height) return;
     waitRenderThread(false);
     if (!drawUi()) return;
+    uiTakenAt = {};  // uiPresentMs times the frames' own presents
     const auto format = static_cast<WGPUTextureFormat>(context->getPreferredFormat());
     if (auto plan = renderer->prepareBlit(format)) {
         *uiPresenting = true;
@@ -1291,6 +1304,7 @@ void Session::serveUi() {
                 wgpuQueueSubmit(queue, 1, &commands);
                 wgpuCommandBufferRelease(commands);
                 presenter->present();
+                presenter->begin(frame);  // as in renderFrame
             } else {
                 wgpuBindGroupRelease(plan.group);
                 if (plan.overGroup) wgpuBindGroupRelease(plan.overGroup);
@@ -1378,6 +1392,8 @@ int Session::initialize() {
             renderThread->post([] { frameCriticalThread("tn-render"); });
             renderThread->wait();
             renderer->collectFrame();
+            // A frame whose present still waits shows these targets: it goes out before they are replaced.
+            renderer->beforeTargetsChange = [this] { waitRenderThread(false); };
             game.setRenderBarrier([this](bool touch) {
                 rendererTouched |= touch;
                 const auto begin = metrics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
@@ -1553,10 +1569,10 @@ int Session::initialize() {
         // One frame in flight: the previous frame's present job ends before this frame touches the queue.
         // The JS above ran while it was still going.
         // With the render thread on, the render thread's job ends first: it posts the present.
+        // A mouse move during the script reaches the page before that wait, not after it and this frame's render.
+        if (presenter && game.uiDraw) offerInput();
         waitRenderThread(true);
-        // The page's newest frame goes over the world in the blit (PRD-554); uploaded before the render
-        // so its queue write never waits for this frame's submit on the GPU thread.
-        if (presenter && game.uiDraw) drawUi();
+        if (uiGuard) uiGuard->served();  // the page's picture went to the window there
         const auto renderBegin = metrics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         const double renderCpuBegin = metrics ? threadCpuMs() : -1;
         const double renderInstructionsBegin = metrics ? threadInstructions() : -1;
@@ -1581,6 +1597,11 @@ int Session::initialize() {
         }
         if (overlay != 0) game.drawOverlay(*renderer);
         if (renderThread && !offThread) renderer->collectFrame();
+        if (offThread) touchedFrames = std::exchange(rendererTouched, false) ? kTouchMemory : std::max(0, touchedFrames - 1);
+        const bool deferPresent = offThread && touchedFrames > 0;
+        // The page's newest frame goes over the world in the blit (PRD-554), taken as late as the frame allows
+        // (PRD-1034): after the render, or where a present that stays behind is posted, a whole script later.
+        if (presenter && game.uiDraw && !deferPresent) drawUi();
         const double renderMs = metrics ? elapsed(renderBegin) : 0;
         const double renderCpuMs = renderCpuBegin >= 0 ? threadCpuMs() - renderCpuBegin : -1;
         const double renderInstructions = renderInstructionsBegin >= 0 ? threadInstructions() - renderInstructionsBegin : -1;
@@ -1601,15 +1622,15 @@ int Session::initialize() {
                 // The jobs hold renderers, never scene data, and the game thread does not touch them until
                 // its next waitRenderThread().
                 renderJobPosted = true;
-                touchedFrames = std::exchange(rendererTouched, false) ? kTouchMemory : std::max(0, touchedFrames - 1);
-                renderThread->post([this, format, queue = context->getQueue(), presentationEpoch,
-                                    deferPresent = touchedFrames > 0]() mutable {
+                renderThread->post([this, format, queue = context->getQueue(), presentationEpoch, deferPresent]() mutable {
                     const double begin = threadCpuMs();
                     try {
                         for (auto& job : encodeJobs) job();
-                        if (auto plan = renderer->prepareBlit(format)) {
-                            auto present = [plan = *plan, presenter = presenter.get(), queue,
-                                            stats = &gpuJobCpuMs, observation = endpoint.get(), presentationEpoch]() mutable {
+                        auto present = [this, format, queue, presentationEpoch] {
+                            auto plan = renderer->prepareBlit(format);
+                            if (!plan) return;
+                            gpuThread->post([plan = *plan, presenter = presenter.get(), queue,
+                                             stats = &gpuJobCpuMs, takenAt = &uiTakenAt, uiMs = &uiJobPresentMs, observation = endpoint.get(), presentationEpoch]() mutable {
                                 const double gpuBegin = threadCpuMs();
                                 Presenter::Frame frame;
                                 WGPUCommandBuffer commands = presenter->begin(frame) ? Renderer::encodeBlit(plan, frame.color) : nullptr;
@@ -1617,16 +1638,26 @@ int Session::initialize() {
                                     wgpuQueueSubmit(queue, 1, &commands);
                                     wgpuCommandBufferRelease(commands);
                                     const bool presented = presenter->present();
+                                    if (const auto taken = std::exchange(*takenAt, {}); taken.time_since_epoch().count() != 0)
+                                        *uiMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - taken).count();
                                     if (observation->liveClock()) observation->recordPresentation(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(), presentationEpoch, presented);
+                                    // The next image now: a FIFO acquire waits for a vblank, and a picture taken before that
+                                    // wait is a refresh old when it is drawn (PRD-1034). The next begin() returns this image.
+                                    presenter->begin(frame);
                                 } else {
                                     wgpuBindGroupRelease(plan.group);
                                     if (plan.overGroup) wgpuBindGroupRelease(plan.overGroup);
                                 }
                                 *stats = threadCpuMs() - gpuBegin;
+                            });
+                        };
+                        if (deferPresent)
+                            pendingPresent = [this, present] {
+                                if (game.uiDraw) drawUi();
+                                present();
                             };
-                            if (deferPresent) pendingPresent = std::move(present);
-                            else gpuThread->post(std::move(present));
-                        }
+                        else
+                            present();
                     } catch (...) {
                         renderError = std::current_exception();
                     }
@@ -1645,6 +1676,7 @@ int Session::initialize() {
                             wgpuCommandBufferRelease(commands);
                             const bool presented = presenter->present();
                             if (observation->liveClock()) observation->recordPresentation(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(), presentationEpoch, presented);
+                            presenter->begin(frame);  // the same early acquire
                         } else {
                             wgpuBindGroupRelease(plan.group);
                             if (plan.overGroup) wgpuBindGroupRelease(plan.overGroup);
@@ -1834,6 +1866,7 @@ int Session::initialize() {
                 // The previous frame's submit, acquire, blit and present, now off the game thread.
                 auto members = sample.members();
                 members.emplace_back("gpuThreadCpuMs", json::Value::makeNumber(gpuThreadCpuMs));
+                if (uiPresentMs >= 0) members.emplace_back("uiPresentMs", json::Value::makeNumber(std::exchange(uiPresentMs, -1)));
                 sample = json::Value::makeObject(std::move(members));
             }
             if (spans) {
