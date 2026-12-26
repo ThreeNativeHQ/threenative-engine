@@ -1062,7 +1062,10 @@ struct ThreadPlacement {
  * thread asks the script engine to break in (Game::interruptScript) and the session serves the UI there, on its own
  * thread: input to the page, the page's newest picture to the window. A quiet UI costs the load an event pump.
  *
- * ponytail: a native call cannot be broken into, so a long one still holds the UI; it belongs on a worker.
+ * A render is such a call, and the first of a loaded world uploads every texture: there the renderer asks between two
+ * uploads (Renderer::setBetweenUploads), and `due()` answers.
+ *
+ * ponytail: any other native call cannot be broken into, so a long one still holds the UI; it belongs on a worker.
  */
 class UiGuard {
 public:
@@ -1095,6 +1098,7 @@ public:
     }
     /** The UI was just served, by the loop or from inside a long turn. */
     void served() { servedAt_ = now(); }
+    bool due() const { return now() - servedAt_ > kLongTurn.count(); }
 
 private:
     static std::function<void()>& breakIn() {
@@ -1259,7 +1263,7 @@ struct Session {
     bool drawing = false;  // the renderer is mid-frame: script called from there must not present
     std::shared_ptr<std::atomic<bool>> uiPresenting = std::make_shared<std::atomic<bool>>(false);
     bool drawUi();
-    void serveUi();
+    void serveUi(bool betweenUploads = false);
     void offerInput();
     int initialize();
     int step();
@@ -1286,11 +1290,14 @@ void Session::offerInput() {
         if (!offerToUi(window, game, event)) window.waiting.push_back({event, true});
 }
 
-/** Inside a long turn of the game's script (UiGuard): the UI gets its input, and the window the UI's newest picture. */
-void Session::serveUi() {
+/**
+ * Inside a long turn of the game's script or a long render (UiGuard): the UI gets its input, and the window the UI's
+ * newest picture. `betweenUploads`: the renderer asks, where its last finished frame is still whole.
+ */
+void Session::serveUi(bool betweenUploads) {
     offerInput();
     // A present still waiting for its vblank would hold the load for the rest of it.
-    if (drawing || firstFrame || !presenter || !gpuThread || RenderDatabase::rendering() || *uiPresenting ||
+    if ((!betweenUploads && (drawing || RenderDatabase::rendering())) || firstFrame || !presenter || !gpuThread || *uiPresenting ||
         presenter->width() != window.width || presenter->height() != window.height) return;
     waitRenderThread(false);
     if (!drawUi()) return;
@@ -1481,6 +1488,12 @@ int Session::initialize() {
             if (metrics && waitedMs > 100 && game.scriptPlace)
                 std::printf("TN_UI_STALL:{\"ms\":%lld,\"after\":\"%s\"}\n", static_cast<long long>(waitedMs), game.scriptPlace().c_str());
             serveUi();
+        });
+    if (uiGuard)
+        renderer->setBetweenUploads([this, gameThread = std::this_thread::get_id()] {
+            if (!uiGuard || std::this_thread::get_id() != gameThread || !uiGuard->due()) return;
+            serveUi(true);
+            uiGuard->served();
         });
     freeRunStart = std::chrono::steady_clock::now();
     database.shadowMapEnabled = game.shadowMapEnabled;

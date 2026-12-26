@@ -407,6 +407,7 @@ WGPUTexture Renderer::createMaterialTexture(const MaterialTexture::Key& key) {
 // The one upload both the create path and an in-place update run, so a re-upload of the same extent writes
 // exactly what the first upload wrote.
 void Renderer::uploadMaterialTexture(WGPUTexture destination, const Texture& texture, const MaterialTexture::Key& key) {
+    if (textures_->betweenUploads) textures_->betweenUploads();
     if (!textureUploadsToRemap_.empty()) flushMipmaps();
     WGPUImageCopyTexture_Compat image = {};
     image.texture = destination;

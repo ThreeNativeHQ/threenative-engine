@@ -139,6 +139,7 @@ Renderer::Program* Renderer::program(MaterialKind kind, const shader::VertexVari
         return found->second ? found->second.get() : refuse(refusedPrograms_.at(key));
     }
     // PRD-876 Phase 1: past the cache, this call compiles the program however it resolves.
+    if (textures_->betweenUploads) textures_->betweenUploads();
     const CompileMeter meter("program");
     waste::debugAdd(waste::counters().programBuilds);
     const auto refuseBuild = [&](const std::string& why) -> Program* {
@@ -468,6 +469,7 @@ Renderer::Program& Renderer::depthProgram(const shader::VertexVariant& variant, 
     const bool sharedView = sharedViewEnabled();
     const std::string key = std::string(masked ? "depth-masked|" : "depth|") + kind.key() + (sharedView ? "|sv1" : "|sv0");
     if (const auto found = programs_.find(key); found != programs_.end()) return *found->second;
+    if (textures_->betweenUploads) textures_->betweenUploads();
     const CompileMeter meter("program");
     waste::debugAdd(waste::counters().programBuilds);  // PRD-876 Phase 1: the depth pass's own build
     std::string canonical;
