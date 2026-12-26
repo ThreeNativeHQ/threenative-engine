@@ -1122,6 +1122,15 @@ private:
 
 struct Session {
     Game game;
+    /** When the last present's early acquire came back, which is a vblank (steady clock, ns). */
+    std::atomic<int64_t> vblankNs{0};
+    /** A present behind a new game state waits for the page's picture of it, while the next vblank is far enough. */
+    void awaitUiState() {
+        const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window.handle));
+        if (!game.uiAwait || !surfaceConfig().vsync || !mode || mode->refresh_rate <= 0 || vblankNs == 0) return;
+        const std::chrono::nanoseconds next(vblankNs + static_cast<int64_t>(1e9 / mode->refresh_rate));
+        game.uiAwait(std::chrono::steady_clock::time_point(next - std::chrono::milliseconds(3)));
+    }
     Window window;
     std::unique_ptr<mystral::webgpu::Context> context;
     std::unique_ptr<Presenter> presenter;
@@ -1657,7 +1666,7 @@ int Session::initialize() {
                             auto plan = renderer->prepareBlit(format);
                             if (!plan) return;
                             gpuThread->post([plan = *plan, presenter = presenter.get(), queue,
-                                             stats = &gpuJobCpuMs, takenAt = &uiTakenAt, uiMs = &uiJobPresentMs, observation = endpoint.get(), presentationEpoch]() mutable {
+                                             stats = &gpuJobCpuMs, vblank = &vblankNs, takenAt = &uiTakenAt, uiMs = &uiJobPresentMs, observation = endpoint.get(), presentationEpoch]() mutable {
                                 const double gpuBegin = threadCpuMs();
                                 Presenter::Frame frame;
                                 WGPUCommandBuffer commands = presenter->begin(frame) ? Renderer::encodeBlit(plan, frame.color) : nullptr;
@@ -1671,6 +1680,7 @@ int Session::initialize() {
                                     // The next image now: a FIFO acquire waits for a vblank, and a picture taken before that
                                     // wait is a refresh old when it is drawn (PRD-1034). The next begin() returns this image.
                                     presenter->begin(frame);
+                                    *vblank = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
                                 } else {
                                     wgpuBindGroupRelease(plan.group);
                                     if (plan.overGroup) wgpuBindGroupRelease(plan.overGroup);
@@ -1680,7 +1690,10 @@ int Session::initialize() {
                         };
                         if (deferPresent)
                             pendingPresent = [this, present] {
-                                if (game.uiDraw) drawUi();
+                                if (game.uiDraw) {
+                                    awaitUiState();
+                                    drawUi();
+                                }
                                 present();
                             };
                         else
