@@ -609,6 +609,10 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
             native_engine_device_stale_handle=stale_handle
             native_engine_device_no_adapter=no_adapter)
         target_link_libraries(tn-native-engine-device-loss-test PRIVATE tn_engine_renderer tn_host_services)
+        if(NOT WIN32)  # it forks
+            add_test(NAME native_engine_device_loss_fatal_exit COMMAND tn-native-engine-device-loss-test fatal_exit)
+            set_tests_properties(native_engine_device_loss_fatal_exit PROPERTIES LABELS native-engine)
+        endif()
     else()
         # Measured 2026-10-04: wgpu-native 25 never delivers the device-lost callback for
         # wgpuDeviceDestroy, so the engine gets no loss signal to recover from.
