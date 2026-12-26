@@ -27,17 +27,30 @@ type Ptr = *mut c_void;
 
 const AR24: u32 = 0x3432_5241;
 /// What the game's device and screen are, told before the page starts: the picture layouts that the device imports,
-/// best first, and the refresh rate in mHz.
+/// best first and none when it imports no picture, and the refresh rate in mHz.
 static SCREEN_FACTS: Mutex<(Vec<u64>, u32)> = Mutex::new((Vec::new(), 60_000));
 
-pub fn set_screen(mut layouts: Vec<u64>, refresh_mhz: u32) {
-    // Every device reads a linear picture, and so does the memory path.
-    if !layouts.contains(&0) {
-        layouts.push(0);
-    }
+pub fn set_screen(layouts: Vec<u64>, refresh_mhz: u32) {
     *SCREEN_FACTS
         .lock()
         .unwrap_or_else(|error| error.into_inner()) = (layouts, refresh_mhz);
+}
+
+fn screen_facts() -> (Vec<u64>, u32) {
+    SCREEN_FACTS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone()
+}
+
+/// `TN_UI_WPE=1` and `0` decide. Unset, the page is WPE's where the graphics device imports its pictures: through
+/// memory it has no advantage over the WebKitGTK page.
+fn chosen(flag: Option<&str>, layouts: &[u64]) -> bool {
+    match flag {
+        Some("1") => true,
+        Some("0") => false,
+        _ => !layouts.is_empty(),
+    }
 }
 
 extern "C" {
@@ -987,7 +1000,10 @@ fn sandbox_starts(bwrap: &str) -> bool {
 
 /// Whether this system can show the page this way. Nothing of WPE is started when it answers no.
 pub fn wanted() -> bool {
-    std::env::var("TN_UI_WPE").is_ok_and(|value| value == "1")
+    chosen(
+        std::env::var("TN_UI_WPE").ok().as_deref(),
+        &screen_facts().0,
+    )
 }
 
 /// The web thread of a WPE page: `None` when WPE cannot start here, and then none of its types exist yet.
@@ -1021,12 +1037,12 @@ pub fn web_thread(
         return None;
     }
     // At most 120 pictures a second: on a 240 Hz screen 240 of them took 0.7 ms of each frame of a large game, 120 none.
-    let (layouts, refresh) = {
-        let facts = SCREEN_FACTS
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        (facts.0.clone(), facts.1.clamp(60_000, 120_000))
-    };
+    let (mut layouts, refresh) = screen_facts();
+    let refresh = refresh.clamp(60_000, 120_000);
+    // Every device reads a linear picture, and so does the memory path.
+    if !layouts.contains(&0) {
+        layouts.push(0);
+    }
     CLOCK.with(|clock| *clock.borrow_mut() = Clock::new(refresh));
     gtk::init().ok()?; // the display and its keyboard layout, no widget
     let main_loop = glib::MainLoop::new(None, false);
@@ -1326,11 +1342,11 @@ mod tests {
     }
 
     #[test]
-    fn a_device_that_names_no_layout_still_gets_linear_pictures() {
-        super::set_screen(vec![], 60_000);
-        assert_eq!(super::SCREEN_FACTS.lock().unwrap().0, [0]);
-        super::set_screen(vec![9, 0], 60_000);
-        assert_eq!(super::SCREEN_FACTS.lock().unwrap().0, [9, 0]);
+    fn the_page_is_wpes_where_the_device_takes_its_pictures() {
+        assert!(super::chosen(None, &[9, 0]));
+        assert!(!super::chosen(None, &[]));
+        assert!(super::chosen(Some("1"), &[]));
+        assert!(!super::chosen(Some("0"), &[9, 0]));
     }
 
     #[test]
