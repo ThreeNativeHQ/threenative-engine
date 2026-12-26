@@ -32,6 +32,15 @@ The native registry describes bindings. The PRD-960 sweep describes behavior on 
 - [ ] Move remaining JS computation into C++ by shared cause, retaining the existing facade. proof: native and Wasm execution reports with no uncovered or fallback IDs
 - [ ] Resolve observable mismatches and previously untested signatures. proof: PRD-960 sweep and differential fixtures for uncovered shapes
 
+
+### Fail-closed differential sweep (required before automated gap closure)
+
+The current `packages/three-native/tests/compatibility/sweep.ts` can report a false fix: `runCases` skips a member if its owning class fails construction and skips inputs refused by upstream, while the baseline check passes the set of **generated** case IDs to `compareBaseline`. A known gap may therefore be marked fixed even though its behavior was never compared. This is a verified source-level risk, not a claim that a particular previous run was false.
+
+- [ ] Ratchet actual comparison outcomes, not generated IDs. Record explicit constructor probe verdicts, per-case IDs and per-target outcomes (compared/pass, mismatch/throw, upstream-refused, class-blocked, unsupported or unrun). A previously failing ID is fixed only after a successful comparison of the same receiver and signature on the required target(s). Preserve the existing removed-ID guard.
+- [ ] Add red/green tests for a known gap still generated but skipped because its class is unavailable or upstream refuses the input, a removed ID, and a genuine successful comparison. Only the last may count as a fix; a supported but untested signature remains unresolved.
+- [ ] Keep the pinned denominator and per-target registry, actual C++ execution and behavioral-parity receipts separate. Report unknown/skipped routes explicitly; do not credit generic object-return markers as proof of deep state or identity where those are observable. The loop must not declare 100% until both acceptance criteria are met without unexplained skips.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.
