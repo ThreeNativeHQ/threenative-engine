@@ -980,7 +980,7 @@ BufferAttribute& BufferAttribute::copy(const BufferAttribute& source) {
     countLimit = source.countLimit;
     omittedItemSize = source.omittedItemSize;
     nanCount = source.nanCount;
-    if (perInstance) meshPerAttribute = source.meshPerAttribute;
+    if (perInstance) meshPerAttribute = source.perInstance ? source.meshPerAttribute : std::nullopt;
     return *this;
 }
 

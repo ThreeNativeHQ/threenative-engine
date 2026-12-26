@@ -205,7 +205,7 @@ export {
 // three keeps the typed array a BufferAttribute is handed, so a game writes it and sets
 // `needsUpdate`. The engine copies it at construction; `needsUpdate` sends the elements the game
 // changed since the last sync and writes the engine's own changes (setX, computeVertexNormals)
-// back into it, so neither side's write is lost. `array` stays the view over engine storage.
+// back into it, so neither side's write is lost. Instanced and storage attributes keep the public input array.
 const attributeSources = new WeakMap();
 function syncAttributeSource(attribute) {
   const entry = attributeSources.get(attribute);
@@ -252,10 +252,10 @@ function attributeKeepingSource(Native) {
   function Attribute(array, ...rest) {
     const attribute = Reflect.construct(Native, [array, ...rest], new.target ?? Attribute);
     if (ArrayBuffer.isView(array) && !(array instanceof DataView)) {
-      const storage = attribute.isStorageBufferAttribute || attribute.isStorageInstancedBufferAttribute;
-      attributeSources.set(attribute, { source: array, synced: array.slice(), storage });
-      // Storage attributes retain their public input array. The GPU copy changes only on publication.
-      if (storage) Object.defineProperty(attribute, "array", {
+      const retained = Native === globalThis.InstancedBufferAttribute || attribute.isStorageBufferAttribute;
+      attributeSources.set(attribute, { source: array, synced: array.slice(), retained });
+      // The GPU copy changes only on publication.
+      if (retained) Object.defineProperty(attribute, "array", {
         configurable: true,
         get() { return attributeSources.get(this)?.source ?? this.__view; },
       });
@@ -314,7 +314,7 @@ function shapeOf(attribute) {
   if (shape === undefined) {
     const entry = attributeSources.get(attribute);
     shape = { array: attribute.__view, writes: undefined };
-    if (entry?.storage) {
+    if (entry?.retained) {
       shape.source = entry.source;
       shape.synced = entry.synced;
     }
@@ -340,8 +340,8 @@ function readAttributesInJs(prototype) {
   const mirrored = (name) => {
     const run = find(name).value;
     return function (...args) {
-      const mirror = attributeSources.get(this)?.storage;
-      if (name === "copyAt" && attributeSources.get(args[1])?.storage) syncAttributeSource(args[1]);
+      const mirror = attributeSources.get(this)?.retained;
+      if (name === "copyAt" && attributeSources.get(args[1])?.retained) syncAttributeSource(args[1]);
       if (mirror) syncAttributeSource(this);
       const result = run.apply(this, args);
       if (mirror && name !== "clone") syncAttributeSource(this);
@@ -361,10 +361,10 @@ function readAttributesInJs(prototype) {
     getComponent(index, lane) { return read(this, index, lane); },
     // The engine gives a copied attribute new storage.
     copy(source) {
-      if (attributeSources.get(source)?.storage) syncAttributeSource(source);
+      if (attributeSources.get(source)?.retained) syncAttributeSource(source);
       attributeShapes.delete(this);
       copy.call(this, source);
-      if (attributeSources.get(this)?.storage) {
+      if (attributeSources.get(this)?.retained) {
         attributeSources.delete(this);
         Reflect.deleteProperty(this, "array");
       }
@@ -426,7 +426,7 @@ function readAttributesInJs(prototype) {
       return this;
     },
   });
-  // The caller may still hold a storage array. Flush its edits before an engine operation
+  // The caller may still hold the input array. Flush its edits before an engine operation
   // that reads the bytes and reflect C++ writes immediately, including edits via a second attribute.
   if (prototype === globalThis.BufferAttribute.prototype || prototype === globalThis.InstancedBufferAttribute.prototype)
     for (const name of ["set", "copyArray", "copyAt", "setComponent", "applyMatrix3", "applyMatrix4",
@@ -722,7 +722,7 @@ CatmullRomCurve3.prototype.isCatmullRomCurve3 = true;
 // an answer is kept until any geometry changes, as the browser back end keeps it.
 const geometryChanges = globalThis.tn.geometryChanges;
 // A geometry transform writes its attributes in C++, bypassing the public attribute methods.
-// Only geometries given a retained storage array need to reconcile the two views.
+// Only geometries given a retained input array need to reconcile the two views.
 const storageGeometries = new WeakSet();
 for (const { prototype } of new Set([BufferGeometry, ...geometries])) {
   if (!Object.hasOwn(prototype, "getAttribute")) continue;
@@ -749,7 +749,7 @@ for (const { prototype } of new Set([BufferGeometry, ...geometries])) {
       value(...args) {
         if (name === "setAttribute" || name === "setIndex" || name === "copyAttributesFrom") {
           const result = method.value.apply(this, args);
-          if (name === "copyAttributesFrom" ? storageGeometries.has(args[0]) : attributeSources.get(args[name === "setIndex" ? 0 : 1])?.storage)
+          if (name === "copyAttributesFrom" ? storageGeometries.has(args[0]) : attributeSources.get(args[name === "setIndex" ? 0 : 1])?.retained)
             storageGeometries.add(this);
           return result;
         }
@@ -757,10 +757,10 @@ for (const { prototype } of new Set([BufferGeometry, ...geometries])) {
         // Resolve the current slots so replacing or deleting an attribute detaches its old array.
         const current = this.__attributes;
         const retained = geometryWrites.get(name).map((slot) => current[slot]?.[0])
-          .filter((attribute) => attributeSources.get(attribute)?.storage);
+          .filter((attribute) => attributeSources.get(attribute)?.retained);
         if (name === "computeTangents" || name === "computeVertexNormals") {
           const index = this.index;
-          if (attributeSources.get(index)?.storage) syncAttributeSource(index);
+          if (attributeSources.get(index)?.retained) syncAttributeSource(index);
         }
         for (const attribute of retained) syncAttributeSource(attribute);
         const result = method.value.apply(this, args);

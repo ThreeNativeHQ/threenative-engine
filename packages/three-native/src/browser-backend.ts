@@ -2058,6 +2058,7 @@ export function defineBrowserClasses(
                     refOf(this),
                     property,
                     (name === "LightShadow" && property === "camera") ||
+                      (name === "InstancedBufferAttribute" && property === "meshPerAttribute") ||
                       (spotLight &&
                         (property === "map" || property === "iesMap" || property === "aspect"))
                       ? preserveUndefined(value)

@@ -18,6 +18,7 @@ import {
   Euler,
   Float32BufferAttribute,
   Frustum,
+  InstancedBufferAttribute,
   InstancedMesh,
   LOD,
   Layers,
@@ -1092,6 +1093,76 @@ it("checks camera constructor defaults, matrix identity and singular projections
     ["new OrthographicCamera(1)", { OrthographicCamera: ReverseInfinity }],
     ["new PerspectiveCamera(0)", { PerspectiveCamera: ReplaceNaN }],
     ["new OrthographicCamera()", { OrthographicCamera: SharedProjection }],
+  ] as const)
+    expect(
+      runCases(
+        selected.filter((c) => c.id === id),
+        upstream,
+        () => ({ ...upstream, ...wrong }),
+      ).outcomes[id],
+    ).toBe("mismatch");
+});
+
+it("preserves populated instance divisors and distinguishes an absent source divisor", () => {
+  const upstream = { BufferAttribute, InstancedBufferAttribute, StorageInstancedBufferAttribute };
+  const { cases } = buildCases(upstream, new Map());
+  const ctor = "new InstancedBufferAttribute(Float32Array[6], 2, undefined, 3)";
+  const selected = cases.filter(
+    ({ id }) =>
+      id === ctor ||
+      id.endsWith("[populated divisor 3]") ||
+      id.endsWith("[populated plain source]"),
+  );
+  expect(selected).toHaveLength(9);
+  expect(Object.values(runCases(selected, upstream, () => upstream).outcomes)).toEqual(
+    selected.map(() => "pass"),
+  );
+  class WrongNormalization extends InstancedBufferAttribute {
+    constructor(...args: ConstructorParameters<typeof InstancedBufferAttribute>) {
+      super(...args);
+      this.normalized = true;
+    }
+  }
+  class Defaulted extends InstancedBufferAttribute {
+    override copy(source: BufferAttribute) {
+      super.copy(source);
+      this.meshPerAttribute ??= 1;
+      return this;
+    }
+  }
+  class Stale extends StorageInstancedBufferAttribute {
+    override copy(source: Parameters<StorageInstancedBufferAttribute["copy"]>[0]) {
+      const before = this.meshPerAttribute;
+      super.copy(source);
+      this.meshPerAttribute = before;
+      return this;
+    }
+  }
+  class Lost extends StorageInstancedBufferAttribute {
+    override clone() {
+      const copy = super.clone();
+      Object.assign(copy, { meshPerAttribute: 1 });
+      return copy;
+    }
+  }
+  for (const [id, wrong] of [
+    [ctor, { InstancedBufferAttribute: WrongNormalization }],
+    [
+      "InstancedBufferAttribute.copy(BufferAttribute) [populated plain source]",
+      { InstancedBufferAttribute: Defaulted },
+    ],
+    [
+      "StorageInstancedBufferAttribute.copy(StorageInstancedBufferAttribute) [populated divisor 3]",
+      { StorageInstancedBufferAttribute: Stale },
+    ],
+    [
+      "StorageInstancedBufferAttribute.clone() [populated divisor 3]",
+      { StorageInstancedBufferAttribute: Lost },
+    ],
+    [
+      "StorageInstancedBufferAttribute.clone() [populated plain source]",
+      { StorageInstancedBufferAttribute: Lost },
+    ],
   ] as const)
     expect(
       runCases(

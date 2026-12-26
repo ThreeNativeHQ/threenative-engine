@@ -169,6 +169,7 @@ Sprite::Sprite(std::shared_ptr<Material> m) : Mesh(makePlaneGeometry(), std::mov
 
 InstancedMesh::InstancedMesh(std::shared_ptr<BufferGeometry> g, std::shared_ptr<Material> m, uint32_t instances)
     : instanceMatrix(std::make_shared<BufferAttribute>(Scalar::F32, uint64_t{instances} * 16, 16)), count(instances) {
+    instanceMatrix->perInstance = true;
     // Mesh's constructor cannot dispatch to the per-instance override.
     geometry = std::move(g);
     material = std::move(m);
@@ -213,6 +214,7 @@ InstancedMesh& InstancedMesh::setColorAt(uint32_t index, const Color& color) {
     if (!instanceColor) {
         const uint64_t capacity = instanceMatrix->count();
         instanceColor = BufferAttribute::fromFloats(std::vector<double>(capacity * 3, 1.0), 3);
+        instanceColor->perInstance = true;
     }
     if (instanceColor->store && instanceColor->store->scalar() == Scalar::F32 && instanceColor->itemSize == 3 &&
         uint64_t(index) * 3 + 3 <= instanceColor->store->count()) {

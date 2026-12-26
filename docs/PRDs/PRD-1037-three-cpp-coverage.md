@@ -453,6 +453,12 @@ The previous ABI refused construction. The first implementation threw on four sh
 
 Old binaries with the expanded inputs passed 15,131 of 21,220. Both rebuilt targets passed 15,368 (72.42%), with no lost IDs, earlier passes or ordered matches. There are 7,268 ordered matches and 156 sampled IDs. The 385 focused checks, typecheck, ABI, V8 and browser smoke passed. Debian ran 888 package tests successfully with three skips before the final observer additions. Native fixtures remain 96 passed and 111 blocked. The unchanged strict gate is red with 412 gaps including probes, 1,291 unsupported, 3,297 blocked and 911 upstream refusals. Independent review found two earlier instanced copy passes omitted the divisor observation. Their reported counts remain provisional until corrected. Both acceptance conditions stay open.
 
+### Instanced copy divisor review
+
+Independent review found two earlier passes that omitted meshPerAttribute. The stronger observers and nine added cases exposed six copy or clone mismatches per target and one constructor error on explicit undefined. Shared C++ distinguishes an absent divisor from zero and one. Native now retains the input array for instanced attributes as well as storage attributes. The renderer still steps once per instance regardless of the public divisor.
+
+Both runs went from 15,370 to 15,377 passes of 21,229 (72.43%), resolving all seven including the two earlier omissions. No prior pass, input ID or ordered trace was lost. There are 7,272 ordered matches and 156 sampled IDs. The ABI, V8, Wasm smoke, Debian typecheck and 889 package tests passed with three package skips. Four renderer checks unexpectedly opened the GPU without the capture lock and are excluded. The native fixtures still have 96 passes and 111 blocked. The unchanged strict gate remains red with 412 gaps including probes, 1,291 unsupported, 3,297 blocked and 911 refusals upstream. Review of harmonics found missing-lane copies and short coefficient lists still need work. Both acceptance conditions stay open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

@@ -3342,6 +3342,42 @@ void attribute_fields_copy() {
         CHECK(tn_get(object, name, &result, &d.value) == TN_OK);
         return result.number;
     };
+    {
+        tn_value_t missing{};
+        missing.kind = TN_VALUE_UNDEFINED;
+        const tn_value_t custom[] = {args[0], num(2), missing, num(3)};
+        tn_handle_t instanced{}, other{}, plain{};
+        CHECK(tn_construct(ctx, "InstancedBufferAttribute", args, 2, &instanced, &d.value) == TN_OK);
+        CHECK(read(instanced, "meshPerAttribute") == 1);
+        CHECK(tn_construct(ctx, "BufferAttribute", custom, 3, &plain, &d.value) == TN_OK);
+        CHECK(tn_get(plain, "normalized", &result, &d.value) == TN_OK && result.kind == TN_VALUE_BOOL && !result.boolean);
+        CHECK(tn_construct(ctx, "InstancedBufferAttribute", custom, 4, &other, &d.value) == TN_OK);
+        CHECK(tn_get(other, "normalized", &result, &d.value) == TN_OK && result.kind == TN_VALUE_BOOL && !result.boolean);
+        CHECK(read(other, "meshPerAttribute") == 3);
+        const auto copy = [&](tn_handle_t to, tn_handle_t from) {
+            const auto source = ref(from);
+            CHECK(tn_invoke(to, "copy", &source, 1, &result, &d.value) == TN_OK && same(result.handle, to));
+        };
+        const auto clone = [&](tn_handle_t source) {
+            CHECK(tn_invoke(source, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+            return result.handle;
+        };
+        const auto absent = [&](tn_handle_t h) {
+            CHECK(tn_get(h, "meshPerAttribute", &result, &d.value) == TN_OK && result.kind == TN_VALUE_UNDEFINED);
+        };
+        copy(instanced, other);
+        CHECK(read(instanced, "meshPerAttribute") == 3 && read(clone(instanced), "meshPerAttribute") == 3);
+        copy(instanced, plain);
+        absent(instanced);
+        absent(clone(instanced));
+        copy(other, instanced);
+        absent(other);
+        const auto zero = num(0);
+        CHECK(tn_set(other, "meshPerAttribute", &zero, &d.value) == TN_OK);
+        CHECK(tn_get(other, "meshPerAttribute", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NUMBER && result.number == 0);
+        CHECK(tn_set(other, "meshPerAttribute", &missing, &d.value) == TN_OK);
+        absent(other);
+    }
     const tn_value_t five = num(5), two = num(2), yes = boolean(true), nine = num(9);
     for (const auto* name : {"BufferAttribute", "InstancedBufferAttribute"}) {
         tn_handle_t omitted{}, valid{}, rejected{};

@@ -378,7 +378,7 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
         const bool omitted = list && (a.size() == 1 || a[1].kind == Value::Kind::Undefined);
         const double itemSize = omitted ? 1 : optional(a, 1, 1);
         if (!(itemSize >= 1 && itemSize <= 65536) || itemSize != std::floor(itemSize)) throw Unsupported{"itemSize must be a positive integer"};
-        const bool normalized = a.size() > 2 && flag(a.at(2));
+        const bool normalized = a.size() > 2 && a[2].kind != Value::Kind::Undefined && flag(a[2]);
         // The typed array it was given decides the storage, as three keeps the array it is handed.
         const std::string& array = a.empty() ? std::string() : a.at(0).text;
         // Uint8ClampedArray stores as U8: its clamping is a write-time rule, and the values it holds are bytes.
@@ -1917,8 +1917,15 @@ void registerGeometryBindings(Registry& classes) {
     // instanceMatrix and instanceColor). InstancedMesh uses a divisor of one.
     ClassBinding& instanced = classes["InstancedBufferAttribute"];
     registerBufferAttribute(instanced, "InstancedBufferAttribute");
-    instanced.getters["meshPerAttribute"] = [](void* self) { return Value::of(as<BufferAttribute>(self)->meshPerAttribute); };
-    instanced.setters["meshPerAttribute"] = [](void* self, const Value& v) { as<BufferAttribute>(self)->meshPerAttribute = number(v); };
+    instanced.getters["meshPerAttribute"] = [](void* self) {
+        const auto divisor = as<BufferAttribute>(self)->meshPerAttribute;
+        return divisor ? Value::of(*divisor) : Value::undefined();
+    };
+    instanced.setters["meshPerAttribute"] = [](void* self, const Value& v) {
+        auto& divisor = as<BufferAttribute>(self)->meshPerAttribute;
+        if (v.kind == Value::Kind::Undefined) divisor.reset();
+        else divisor = number(v);
+    };
     // PRD-879: one frame of core's world instance records (world-cell-records.ts) in one call, written to
     // the engine's own buffers: `__tnRecords(attributes, ops, payload)` answers each BOX op's seven numbers.
     instanced.methods["__tnRecords"] = [](void*, const Args& a, Store& store) {

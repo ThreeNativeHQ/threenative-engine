@@ -57,7 +57,6 @@ public:
     int itemSize = 1;
     // A missing JS width still needs a positive native stride. Assigning the width later
     // enables component access but leaves the original NaN count until count is written.
-    double meshPerAttribute = 1;  // retained state; the renderer still steps once per instance
     bool omittedItemSize = false;
     bool nanCount = false;
     bool normalized = false;
@@ -67,6 +66,8 @@ public:
     uint64_t id = 0;
     /** three's InstancedBufferAttribute: read once per instance (meshPerAttribute 1), not per vertex. */
     bool perInstance = false;
+    // InstancedBufferAttribute.copy reads undefined from a plain attribute. Zero is distinct.
+    std::optional<double> meshPerAttribute = 1;
     // Constructor identity survives clone and array replacement. A plain BufferAttribute can also store U16/U32.
     uint8_t indexClassBits = 0;
     uint64_t countLimit = std::numeric_limits<uint64_t>::max();

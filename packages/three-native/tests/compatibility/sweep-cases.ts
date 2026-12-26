@@ -1565,6 +1565,68 @@ function attributeSlotEffect(
   return new ObservedEffect([...values, first.getX(0), second.getY(0)]);
 }
 
+function divisorState(attribute: Obj) {
+  const divisor = attribute.meshPerAttribute;
+  return [
+    Number(attribute.isInstancedBufferAttribute === true),
+    Number(attribute.isStorageInstancedBufferAttribute === true),
+    Number(divisor === undefined),
+    Number(typeof divisor === "number"),
+    typeof divisor === "number" ? divisor : 0,
+  ];
+}
+
+function divisorCases(name: string): ICase[] {
+  const cases: ICase[] = [];
+  const values = () => new Float32Array([2, 3, 5, 7, 11, 13]);
+  if (name === "InstancedBufferAttribute")
+    cases.push({
+      id: `new ${name}(Float32Array[6], 2, undefined, 3)`,
+      run(ns, measure) {
+        const held = values();
+        const raw = measure(() => neu(ns, name, held, 2, undefined, 3)) as Obj;
+        const attr = raw as unknown as import("three").InstancedBufferAttribute;
+        return new ObservedEffect([
+          ...divisorState(raw),
+          Number(attr.normalized === false),
+          Number(attr.array === held),
+          attr.count,
+          attr.itemSize,
+          ...attr.array,
+        ]);
+      },
+    });
+  for (const plain of [false, true])
+    for (const clone of [false, true]) {
+      const sourceName = plain ? "BufferAttribute" : name;
+      const method = clone ? "clone()" : `copy(${sourceName})`;
+      const shape = plain ? "plain source" : "divisor 3";
+      cases.push({
+        id: `${name}.${method} [populated ${shape}]`,
+        owner: name,
+        run(ns, measure) {
+          const target = neu(ns, name, values(), 2);
+          target.meshPerAttribute = 7;
+          const input = neu(ns, sourceName, values(), 2);
+          if (!plain) input.meshPerAttribute = 3;
+          if (clone) (target.copy as Fn).call(target, input);
+          const result = bufferCopyEffect(ns, false, target, clone ? target : input, () =>
+            measure(
+              () =>
+                clone ? (target.clone as Fn).call(target) : (target.copy as Fn).call(target, input),
+              target,
+              "version",
+            ),
+          );
+          const state = [...result.values, ...divisorState(input), ...divisorState(target)];
+          if (!plain) input.meshPerAttribute = 11;
+          return new ObservedEffect([...state, ...divisorState(target)]);
+        },
+      });
+    }
+  return cases;
+}
+
 function bufferCopyEffect(
   ns: Ns,
   geometry: boolean,
@@ -1652,7 +1714,11 @@ function bufferCopyEffect(
         ),
       );
     }
-  } else values.push(Number(result.isFloat16BufferAttribute === true));
+  } else {
+    values.push(Number(result.isFloat16BufferAttribute === true));
+    if (target.isInstancedBufferAttribute || result.isInstancedBufferAttribute)
+      values.push(...divisorState(source), ...divisorState(result));
+  }
   array[0] = 77;
   held[held.length - 1] = 81;
   values.push(...attribute(source).array, ...attribute(result).array);
@@ -7275,6 +7341,8 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
         });
     if (/^(?:IndirectStorage|Storage|StorageInstanced)BufferAttribute$/u.test(className))
       cases.push(...storageAttributeCases(className));
+    if (className === "InstancedBufferAttribute" || className === "StorageInstancedBufferAttribute")
+      cases.push(...divisorCases(className));
     if (className === "BatchedMesh") cases.push(...batchQueries());
     if (className === "Skeleton") cases.push(skeletonCase("boneMatrices", true));
     if (className === "PerspectiveCamera" || className === "OrthographicCamera")
