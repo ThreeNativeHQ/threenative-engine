@@ -114,6 +114,7 @@ api! {
     wpe_display_connect: fn(Ptr, *mut *mut g::GError) -> c_int;
     wpe_display_get_drm_device: fn(Ptr) -> Ptr;
     wpe_display_get_settings: fn(Ptr) -> Ptr;
+    wpe_display_set_available_input_devices: fn(Ptr, c_uint);
     wpe_settings_set_value: fn(Ptr, *const c_char, *mut g::GVariant, c_int, *mut *mut g::GError) -> c_int;
     wpe_buffer_formats_builder_new: fn(Ptr) -> Ptr;
     wpe_buffer_formats_builder_append_group: fn(Ptr, Ptr, c_int);
@@ -133,6 +134,7 @@ api! {
     wpe_screen_sync_observer_get_type: fn() -> usize;
     wpe_view_buffer_released: fn(Ptr, Ptr);
     wpe_view_event: fn(Ptr, Ptr);
+    wpe_view_compute_press_count: fn(Ptr, c_double, c_double, c_uint, u32) -> c_uint;
     wpe_event_pointer_button_new: fn(c_int, Ptr, c_int, u32, c_uint, c_uint, c_double, c_double, c_uint) -> Ptr;
     wpe_event_pointer_move_new: fn(c_int, Ptr, c_int, u32, c_uint, c_double, c_double, c_double, c_double) -> Ptr;
     wpe_event_keyboard_new: fn(c_int, Ptr, c_int, u32, c_uint, c_uint, c_uint) -> Ptr;
@@ -150,6 +152,7 @@ api! {
     wpe_buffer_import_to_pixels: fn(Ptr, *mut *mut g::GError) -> *mut g::GBytes;
     webkit_web_view_get_type: fn() -> usize;
     webkit_web_context_new: fn() -> Ptr;
+    webkit_web_context_set_preferred_languages: fn(Ptr, *const *const c_char);
     webkit_web_context_register_uri_scheme: fn(Ptr, *const c_char, unsafe extern "C" fn(Ptr, Ptr), Ptr, Ptr);
     webkit_user_content_manager_new: fn() -> Ptr;
     webkit_user_content_manager_register_script_message_handler: fn(Ptr, *const c_char, *const c_char) -> c_int;
@@ -534,6 +537,11 @@ impl Page {
                     let kind = if next & mask != 0 { DOWN } else { UP };
                     // WPE wants the buttons as they are after this one.
                     self.buttons ^= mask;
+                    let presses = if kind == DOWN {
+                        (self.api.wpe_view_compute_press_count)(self.wpe, x, y, button, time)
+                    } else {
+                        0
+                    };
                     let event = (self.api.wpe_event_pointer_button_new)(
                         kind,
                         self.wpe,
@@ -543,7 +551,7 @@ impl Page {
                         button,
                         x,
                         y,
-                        c_uint::from(kind == DOWN),
+                        presses,
                     );
                     (self.api.wpe_view_event)(self.wpe, event);
                     (self.api.wpe_event_unref)(event);
@@ -983,6 +991,37 @@ fn is_newest(newest: &mut u64, picture: u64) -> bool {
     newer
 }
 
+/// WPEAvailableInputDevices.
+const MOUSE_AND_KEYBOARD: c_uint = 1 | 2;
+const TOUCHSCREEN: c_uint = 4;
+
+/// WPE offers touch events whatever the devices are, and a page then shows its touch controls on a PC: the usual
+/// question is `"ontouchstart" in window`. WebKit has no setting for it.
+const NO_TOUCH: &CStr = c"for (const owner of [window, Document.prototype, Element.prototype, HTMLElement.prototype])
+  for (const name of ['ontouchstart', 'ontouchmove', 'ontouchend', 'ontouchcancel']) delete owner[name];";
+
+/// The font of a form control that the page does not style. WPE gives it the text font at 16 px, a browser and the
+/// WebKitGTK page the desktop's own. `font` is GTK's ("Noto Sans 10") and `dpi` its `gtk-xft-dpi`, in 1/1024.
+fn control_style(font: &str, dpi: i32) -> Option<String> {
+    let font = gtk::pango::FontDescription::from_string(font);
+    let family = font.family()?.replace(['"', '\\', ';', '}'], "");
+    let dpi = if dpi > 0 {
+        f64::from(dpi) / 1024.0
+    } else {
+        96.0
+    };
+    let size = (f64::from(font.size()) / f64::from(gtk::pango::SCALE) * dpi / 72.0).floor();
+    (size >= 1.0).then(|| format!("button,input,select,textarea{{font:{size}px \"{family}\"}}"))
+}
+
+/// The page's language from a locale's name: "pt_BR.UTF-8" is "pt-BR", and the C locale is American English.
+fn page_language(locale: &str) -> String {
+    match locale.split(['.', '@']).next().unwrap_or_default() {
+        "" | "C" | "POSIX" => "en-US".into(),
+        name => name.replace('_', "-"),
+    }
+}
+
 /// Whether WebKit's sandbox starts here. WPE has no page without it, and ends the whole game when it fails.
 fn sandbox_starts(bwrap: &str) -> bool {
     // The namespaces of WebKit's page process and of its bus proxy.
@@ -1131,9 +1170,31 @@ pub fn web_thread(
             .cast::<ToplevelClass>();
         (*toplevel).get_screen = window_screen;
 
+        // A headless display names no device, and the page then has no mouse: `@media (hover:hover)` is false, where
+        // Tailwind puts each `hover:` class.
+        let touch = gtk::gdk::Display::default()
+            .and_then(|display| display.default_seat())
+            .is_some_and(|seat| {
+                gtk::gdk::ffi::gdk_seat_get_capabilities(seat.to_glib_none().0)
+                    & gtk::gdk::ffi::GDK_SEAT_CAPABILITY_TOUCH
+                    != 0
+            });
+        (api.wpe_display_set_available_input_devices)(
+            display,
+            MOUSE_AND_KEYBOARD | if touch { TOUCHSCREEN } else { 0 },
+        );
+
         // What the WebKitGTK page reads from GTK itself: the desktop's font, its hinting (it decides the width of
-        // small text, and WPE's own default is another one), and whether motion is reduced.
+        // small text, and WPE's own default is another one), whether motion is reduced and whether it is dark.
+        let mut controls = None;
         if let Some(desktop) = gtk::Settings::default() {
+            let dark = desktop.is_gtk_application_prefer_dark_theme()
+                || desktop
+                    .gtk_theme_name()
+                    .is_some_and(|name| name.to_lowercase().ends_with("-dark"));
+            controls = desktop
+                .gtk_font_name()
+                .and_then(|name| control_style(&name, desktop.gtk_xft_dpi()));
             let settings = (api.wpe_display_get_settings)(display);
             let still = std::env::var("TN_UI_REDUCED_MOTION")
                 .map_or(!desktop.is_gtk_enable_animations(), |pin| pin == "1");
@@ -1155,6 +1216,7 @@ pub fn web_thread(
                 ),
                 (c"/wpe-platform/font-name", font),
                 (c"/wpe-platform/reduced-motion", Some(still.to_variant())),
+                (c"/wpe-platform/dark-mode", Some(dark.to_variant())),
             ] {
                 if let Some(value) = value {
                     (api.wpe_settings_set_value)(
@@ -1169,6 +1231,11 @@ pub fn web_thread(
         }
 
         let context = (api.webkit_web_context_new)();
+        let language = CString::new(page_language(&glib::language_names()[0])).unwrap_or_default();
+        (api.webkit_web_context_set_preferred_languages)(
+            context,
+            [language.as_ptr(), null()].as_ptr(),
+        );
         (api.webkit_web_context_register_uri_scheme)(
             context,
             c"threenative".as_ptr(),
@@ -1205,11 +1272,23 @@ pub fn web_thread(
             manager,
             (api.webkit_user_script_new)(select.as_ptr(), 1, 0, null_mut(), null_mut()),
         );
+        if !touch {
+            (api.webkit_user_content_manager_add_script)(
+                manager,
+                (api.webkit_user_script_new)(NO_TOUCH.as_ptr(), 0, 0, null_mut(), null_mut()),
+            );
+        }
         let order = CString::new(offscreen::LAYER_ORDER_STYLE).expect("the style has no zero byte");
         (api.webkit_user_content_manager_add_style_sheet)(
             manager,
             (api.webkit_user_style_sheet_new)(order.as_ptr(), 0, 0, null_mut(), null_mut()),
         );
+        if let Some(style) = controls.and_then(|style| CString::new(style).ok()) {
+            (api.webkit_user_content_manager_add_style_sheet)(
+                manager,
+                (api.webkit_user_style_sheet_new)(style.as_ptr(), 0, 0, null_mut(), null_mut()),
+            );
+        }
         // Without an audio sink the page's process dies on the first media element that loads, so on such a
         // system none does: each one fails as it does for a film that a browser cannot decode.
         let mut policy = null::<c_char>();
@@ -1373,6 +1452,21 @@ mod tests {
         assert!(super::refusal(None, &[]).is_some());
         assert_eq!(super::refusal(Some("1"), &[]), None);
         assert!(super::refusal(Some("0"), &[9, 0]).is_some());
+    }
+
+    #[test]
+    fn the_page_gets_the_desktops_language_and_control_font() {
+        for (locale, language) in [
+            ("pt_BR.UTF-8", "pt-BR"),
+            ("sr_RS@latin", "sr-RS"),
+            ("de", "de"),
+            ("C.UTF-8", "en-US"),
+        ] {
+            assert_eq!(super::page_language(locale), language);
+        }
+        let style = |font, dpi| super::control_style(font, dpi).unwrap();
+        assert!(style("Noto Sans 10", 96 * 1024).ends_with("{font:13px \"Noto Sans\"}"));
+        assert!(style("Noto Sans 10", 192 * 1024).ends_with("{font:26px \"Noto Sans\"}"));
     }
 
     #[test]

@@ -37,6 +37,9 @@ const REMOVED = { x: 0.4, y: 0.1, width: 0.2, height: 0.2 };
 // A lit layer behind a plate's text, as a menu button's glow: a composited ::before at z-index -1 is drawn over the
 // plate's background, not behind it (WebKit's graphics path once dropped it under).
 const GLOW = { x: 0.7, y: 0.4, width: 0.2, height: 0.2 };
+// Lights up under the mouse, by a rule inside `@media (hover:hover)`: there Tailwind puts each `hover:` class. A page
+// that names no mouse drops them all, while a plain `:hover` rule still works.
+const HOVER = { x: 0.1, y: 0.4, width: 0.2, height: 0.2 };
 const entry = resolve(work, "game.ts");
 const outfile = resolve(work, "game.js");
 await writeFile(entry, `
@@ -56,6 +59,8 @@ await writeFile(resolve(work, "ui/index.html"), `<!doctype html><html><body styl
 <style>#glow::before{content:"";position:absolute;inset:-24px;z-index:-1;border:24px solid transparent;
   border-image:linear-gradient(#ff8800,#ff8800) 24 fill;will-change:opacity}</style>
 <div id="glow" style="position:fixed;${percent(GLOW)};isolation:isolate;background:#223344"></div>
+<style>#hover{background:#00ffff}@media (hover:hover){#hover:hover{background:#ff0000}}</style>
+<div id="hover" style="position:fixed;${percent(HOVER)}"></div>
 <button id="button" style="position:fixed;${percent(BUTTON)};border:0;background:#ff00ff"></button>
 <script>
   const send = (frame) => window.webkit.messageHandlers.tnHost.postMessage(JSON.stringify(frame));
@@ -64,17 +69,26 @@ await writeFile(resolve(work, "ui/index.html"), `<!doctype html><html><body styl
     document.getElementById("removed").remove();
     send({ type: "tn:intent", name: "hud-click" });
   });
-  setTimeout(() => send({ type: "tn:hit-regions", regions: [${JSON.stringify(BUTTON)}] }), 200);
+  document.getElementById("button").addEventListener("dblclick", () => send({ type: "tn:intent", name: "hud-double" }));
+  const media = ["(hover: hover)", "(any-hover: hover)", "(pointer: fine)", "(any-pointer: fine)", "(any-pointer: coarse)"];
+  const touch = "ontouchstart" in window || "ontouchstart" in document.documentElement;
+  setTimeout(() => {
+    send({ type: "tn:hit-regions", regions: ${JSON.stringify([BUTTON, HOVER])} });
+    send({ type: "tn:intent", name: "media " + media.map((query) => Number(matchMedia(query).matches)).join("") + (touch ? " touch" : "") });
+  }, 200);
 </script></body></html>`);
 
 const scenario = resolve(work, "ui.playtest.json");
-const centre = (rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, buttons: 1 });
+const centre = (rect, buttons = 1) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, buttons });
 await writeFile(scenario, JSON.stringify({
   schemaVersion: 1, name: "player-ui-overlay", target: "desktop", warmupFrames: 8,
   steps: [
     { label: "hud-drawn", waitTicks: 180, release: true, screenshot: "before" },
+    { label: "hover", pointerPosition: centre(HOVER, 0), waitTicks: 180, screenshot: "hovered" },
     { label: "press", pointerPosition: centre(BUTTON), release: true, waitTicks: 30 },
     { label: "hud-clicked", waitTicks: 180, release: true, screenshot: "after" },
+    ...[0, 1].map((n) => ({ label: `double-${n}`, pointerPosition: centre(BUTTON), release: true, waitTicks: 3 })),
+    { label: "double-clicked", waitTicks: 60, release: true },
   ],
 }));
 const artifacts = resolve(work, "artifacts");
@@ -118,16 +132,22 @@ const shot = (name) => {
   return PNG.sync.read(readFileSync(file));
 };
 const before = shot("before");
+const hovered = shot("hovered");
 const after = shot("after");
 assert(share(before, BLOCK, [0, 255, 0]) > 0.95, `the HUD block is not in the presented frame (green share ${share(before, BLOCK, [0, 255, 0])})`);
 assert(share(before, BUTTON, [255, 0, 255]) > 0.95, "the HUD button is not in the presented frame");
 assert(share(before, { x: 0.7, y: 0.1, width: 0.2, height: 0.2 }, [0, 0, 0]) > 0.95, "the frame outside the HUD is not the game's");
 assert(share(before, REMOVED, [255, 255, 255]) > 0.95, "the element to remove is not in the presented frame");
 assert(share(before, GLOW, [255, 136, 0]) > 0.95, `a composited ::before is behind its parent (share ${share(before, GLOW, [255, 136, 0])})`);
+assert.match(logged, /UI_RECEIVED [^\n]*"name":"media 11110"/u, `the page does not know the player's mouse: ${/media [^"]+/u.exec(logged)?.[0]} ${why}`);
+assert(share(before, HOVER, [0, 255, 255]) > 0.95, "the element to hover is not in the presented frame");
+assert(share(hovered, HOVER, [255, 0, 0]) > 0.95, `a hover: class does nothing under the mouse (red share ${share(hovered, HOVER, [255, 0, 0])})`);
+assert(share(after, HOVER, [0, 255, 255]) > 0.95, "a hover: class stays after the mouse left");
 assert.match(logged, /UI_RECEIVED [^\n]*"name":"hud-click"/u, `the press never reached the page's button: ${why}`);
+assert.match(logged, /UI_RECEIVED [^\n]*"name":"hud-double"/u, `two quick presses are no double click: ${why}`);
 assert(share(after, BLOCK, [0, 0, 255]) > 0.95, `the page's reaction to the press is not in the presented frame (blue share ${share(after, BLOCK, [0, 0, 255])})`);
 assert(share(after, REMOVED, [0, 0, 0]) > 0.95, "an element that the page removed is still in the presented frame");
-// The page is still but for the press, so the press made its second picture (the runner's log may start after the first).
-// WPE WebKit may show the loading page in two pictures: then it is the third.
-assert.match(logged, /TN_UI_PICTURE:\{"uiPicture":[23]\}/u, `a measured run does not name the picture that the press made: ${why}`);
+// The page is still but for the mouse: one picture loads it, one lights the hovered element, one takes that light away,
+// and the press makes the next. WPE WebKit may show the loading page in two pictures.
+assert.match(logged, /TN_UI_PICTURE:\{"uiPicture":[45]\}/u, `a measured run does not name the picture that the press made: ${why}`);
 console.log("PASS the web HUD is drawn over the V8 player's frame and takes a press");

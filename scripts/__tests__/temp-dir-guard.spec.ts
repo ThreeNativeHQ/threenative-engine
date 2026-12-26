@@ -424,6 +424,10 @@ const allowedProductionCreators = new Map<string, string>([
     "The offline compare root links a capture folder into a scratch root removed in finally.",
   ],
   [
+    "packages/three-native/scripts/cpp-coverage.test.mjs",
+    "the test's after hook removes its private directory",
+  ],
+  [
     "packages/three-native/tests/compatibility/run-native.ts",
     "The conformance CLI retains captured frames because failed pixel-comparison reports name their paths.",
   ],
