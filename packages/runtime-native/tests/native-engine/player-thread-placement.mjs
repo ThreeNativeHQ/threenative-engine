@@ -79,7 +79,8 @@ async function placement(setting, { env: extra = {}, wrap = [] } = {}) {
   // The player inherits this process's nice value (a renice daemon such as ananicy-cpp may have moved it off 0).
   const startNice = niceOf(process.pid, process.pid);
   const child = spawn(command[0], command.slice(1), { env });
-  let output = "", inLongFrame;
+  let output = "";
+  let inLongFrame;
   const closed = new Promise((done) => child.once("close", done));
   const ready = new Promise((done) => {
     const read = (chunk) => {
