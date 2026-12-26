@@ -518,6 +518,22 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
               });
             }),
         }),
+    ...(abi._tn_object_drawn_under === undefined
+      ? {}
+      : {
+          drawnUnder: (root) =>
+            scoped(() => {
+              const under = abi._tn_object_drawn_under as (...args: number[]) => number;
+              const self = handleOf(root);
+              let room = 0;
+              let out = 0;
+              for (let count = under(self, 0, 0); count > room; count = under(self, out, room)) {
+                room = count;
+                out = alloc(room * HANDLE);
+              }
+              return Array.from({ length: room }, (_, i) => keyOf(out + i * HANDLE));
+            }),
+        }),
     // PRD-828: the rig batch, one crossing. Handles are three words each; a rig without an action or
     // a stride body repeats its mixer's handle there, and the flags word says which of the two exist.
     animTick: (batch) => {

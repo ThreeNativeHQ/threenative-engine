@@ -109,10 +109,13 @@ const ADDRESS = Symbol("tn.engineAddress");
 const SHARED_TRANSFORM = Symbol("tn.sharedTransform");
 /** On a wrapper: the wrappers it keeps, because its object alone holds theirs in the engine (PRD-1036). */
 const KEEPS = Symbol("tn.keeps");
+/** On the wrapper of a part (`mesh.position`) or an action: the wrapper of its object or mixer, which it needs. */
+const OWNER = Symbol("tn.owner");
 
 export interface IWrapped {
   [REF]: IEngineRef;
   [KEEPS]?: Set<object>;
+  [OWNER]?: object;
 }
 
 /** One own, enumerable field of a material: its descriptor is built once per class and shared by every instance. */
@@ -376,6 +379,15 @@ export function defineBrowserClasses(
             if (meter.counting && first !== undefined)
               meter.record("engineReferences", first, "soleHolders");
             return source.soleHolders?.(refs, candidates) ?? [];
+          },
+        }),
+    ...(source.drawnUnder === undefined
+      ? {}
+      : {
+          drawnUnder: (root: IEngineRef) => {
+            crossings++;
+            if (meter.counting) meter.record("engineReferences", root, "drawnUnder");
+            return source.drawnUnder?.(root) ?? [];
           },
         }),
   };
@@ -693,7 +705,10 @@ export function defineBrowserClasses(
         return read(addressOf(this) + offset, count);
       };
     }
-    if (binding.fixedMembers?.includes(property) && !binding.setters.includes(property))
+    if (binding.fixedMembers?.includes(property) && !binding.setters.includes(property)) {
+      // Whether the member lives inside the object (`position`), or is an object of its own that another one can hold
+      // too (`shadow.camera`, `target.texture`, `texture.source`). The same for the class, so the engine is asked once.
+      let part: boolean | undefined;
       // The first read defines the member as the object's own read-only property, as three's
       // Object3D has it: every later read is a plain property load, never this getter (R5 reads
       // position and rotation three times per cube per frame).
@@ -701,12 +716,16 @@ export function defineBrowserClasses(
         if (glueCounting) propertyReads += 1;
         const member = fromEngine(runtime.get(refOf(this), property));
         Object.defineProperty(this, property, { value: member, writable: false });
-        // This property keeps the member. As a root it would keep its owner, and any ring the owner is in.
         const memberRef = (member as Partial<IWrapped> | null)?.[REF];
         if (memberRef !== undefined) {
-          memberRef.holder = null;
-          held.delete(member as object);
-          settled.delete(member as object);
+          part ??= !!runtime.soleHolders?.([memberRef], [refOf(this)])[0];
+          if (part) {
+            // Each keeps the other, so a root here would keep any ring the owner is in.
+            (member as IWrapped)[OWNER] = this;
+            memberRef.holder = null;
+            held.delete(member as object);
+            settled.delete(member as object);
+          }
         }
         if (
           property === "position" ||
@@ -720,6 +739,7 @@ export function defineBrowserClasses(
         if (property === "quaternion") quaternions.set(member as object, this);
         return member;
       };
+    }
     return undefined;
   };
   // An own property, not a WeakMap: `position.x` and every other lane access reads it (PRD-748).
@@ -744,9 +764,8 @@ export function defineBrowserClasses(
   };
   // PRD-1036: a wrapper whose object one engine object alone holds is no root. The wrapper of that holder keeps it, so
   // the collector sees a ring that goes through the engine. An object that moves to another holder is an argument of
-  // the call that moves it, so `hold` has it until the next safe point; a copy shares some it does not name: `holdShared`.
+  // the call that moves it, so `hold` has it until the next safe point; a copy shares some it does not name: `recheckShared`.
   const edged = new Set<IEngineRef>(); // the refs of all kept wrappers, for the pass
-  const actionMixers = new WeakMap<object, object>(); // an action reaches the root through its mixer: it keeps it
   const weakOf = (wrapper: object) => wrappers.get(refId(refOf(wrapper)));
   // A geometry, a material and a mixer's root do not know who holds them, so the last one that took them is kept here.
   // ponytail: one name. When the last of two goes, the object is a root again until the first takes or reads it.
@@ -773,30 +792,23 @@ export function defineBrowserClasses(
     ref.holder = weakOf(holder);
     edged.add(ref);
   };
-  const isNode = (wrapper: object): boolean => byType.get(refOf(wrapper).type)?.node === true;
-  // Asks again for each geometry and material kept under `from`: a copy of it may hold them too.
-  const holdShared = (from: object): void => {
-    for (const wrapper of (from as IWrapped)[KEEPS] ?? []) {
-      if (isNode(wrapper)) holdShared(wrapper);
-      else {
-        unkeep(wrapper);
-        held.add(wrapper);
-      }
+  // Asks again for each geometry and material under `source`: a clone or a copy holds them too.
+  const recheckShared = (source: unknown): void => {
+    const root = (source as Partial<IWrapped> | null | undefined)?.[REF];
+    if (root === undefined || edged.size === 0) return;
+    for (const ref of runtime.drawnUnder?.(root) ?? []) {
+      const wrapper = wrappers.get(refId(ref))?.deref();
+      if (!wrapper || !refOf(wrapper).holder) continue;
+      unkeep(wrapper);
+      held.add(wrapper);
     }
   };
   // What one safe point found: `count` references, all of them `holder`'s when there is one.
   const decide = (wrapper: object, count: number, holder?: object): void => {
-    const root = settled.has(wrapper);
-    const kept = refOf(wrapper).holder !== undefined;
     if (holder !== undefined) keep(holder, wrapper);
-    else if (kept) unkeep(wrapper);
-    if (holder === undefined && count > 0) {
-      settled.add(wrapper);
-      return;
-    }
-    settled.delete(wrapper);
-    // A copy made above this object while it was a root did not find what it keeps.
-    if (root || (kept && count === 0)) holdShared(wrapper);
+    else if (refOf(wrapper).holder !== undefined) unkeep(wrapper);
+    if (holder === undefined && count > 0) settled.add(wrapper);
+    else settled.delete(wrapper);
   };
   let cursor = settled.values(); // collect()'s place in `settled`, then in `edged`
   let edgeCursor = edged.values();
@@ -1363,7 +1375,7 @@ export function defineBrowserClasses(
           if (method === "clone" || method === "copy") {
             const source = args[0];
             if (graphNode || name === "SkeletonUtils")
-              holdShared(typeof source === "object" && source !== null ? source : this);
+              recheckShared(typeof source === "object" && source !== null ? source : this);
             if (
               name === "SkeletonUtils" &&
               method === "clone" &&
@@ -1394,9 +1406,9 @@ export function defineBrowserClasses(
               }
             }
           }
-          if (name === "AnimationMixer" && typeof result === "object" && result !== null)
-            if (method === "clipAction" || method === "existingAction")
-              actionMixers.set(result, this);
+          // An action reaches the root through its mixer.
+          if (name === "AnimationMixer" && (method === "clipAction" || method === "existingAction"))
+            if (typeof result === "object" && result !== null) (result as IWrapped)[OWNER] = this;
           if (method === "__tnInstancedLodAttach")
             for (const level of args[0] as object[]) engineCounted.add(level);
           if (method === "copy") {
@@ -2090,7 +2102,7 @@ export function defineBrowserClasses(
                   if (target === undefined) return;
                   const event = fromEngine(args[0] as EngineValue) as Record<string, unknown>;
                   if (name === "AnimationMixer" && typeof event.action === "object" && event.action)
-                    actionMixers.set(event.action, target);
+                    (event.action as IWrapped)[OWNER] = target;
                   dispatch(target, event);
                 });
                 callbackNames.set(

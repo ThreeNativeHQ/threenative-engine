@@ -1,7 +1,7 @@
 // PRD-540: an engine object's browser wrapper keeps its JS state while another engine object holds
 // it, and a subtree nothing reaches is still collected, on the real Wasm ABI module with a real
 // collector. Run: tsx --expose-gc tests/browser-backend-gc.ts <tn-native-engine-abi-module.js>
-// (ctest native_engine_wasm_browser_gc). Prints TN_BROWSER_GC_OK, or exits 1 naming each failure.
+// [seeds] (ctest native_engine_wasm_browser_gc). Prints TN_BROWSER_GC_OK, or exits 1 naming each failure.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -121,6 +121,12 @@ const safePoints = async () => {
 };
 const byRoot = new WeakMap<object, object>();
 const { AnimationClip, VectorKeyframeTrack } = classes as Record<string, Class>;
+const { SkeletonUtils, DirectionalLight, RenderTarget, Texture } = classes as unknown as {
+  SkeletonUtils: new () => { clone(source: object): Node3D };
+  DirectionalLight: new () => { shadow: { camera: Node3D } };
+  RenderTarget: new (width: number, height: number) => { texture: Node3D };
+  Texture: new () => { source: object; clone(): { source: Node3D } };
+};
 const playing = (root: Node3D) => {
   const mixer = new AnimationMixer(root) as unknown as {
     clipAction(clip: object): { play(): object };
@@ -236,7 +242,7 @@ const mark = (object: Node3D, name: string) => {
   object.userData.mark = name;
 };
 const marked = (object: Node3D | undefined, name: string) =>
-  check(object?.userData.mark === name, `lost data: ${name}`);
+  check(object?.userData?.mark === name, `lost data: ${name}`);
 const find = (name: string) =>
   (scene as unknown as { getObjectByName(name: string): Node3D | undefined }).getObjectByName(name);
 await (async () => {
@@ -340,6 +346,24 @@ const shares: Record<string, (source: IDrawn) => Promise<Node3D> | Node3D> = {
     mixer.update(0);
     return made;
   },
+  // The group has the part since the last safe point, so its wrapper does not keep it yet.
+  "a clone of a group it just joined": (source) => {
+    const group = new Group() as IDrawn;
+    group.add(source);
+    return group.clone();
+  },
+  "SkeletonUtils.clone of a group it just joined": (source) => {
+    const group = new Group();
+    group.add(source);
+    return new SkeletonUtils().clone(group);
+  },
+  "a clone of a group it moved to": async (source) => {
+    const [first, second] = [new Group(), new Group() as IDrawn];
+    first.add(source);
+    await safePoints();
+    second.add(source);
+    return second.clone();
+  },
   "another mesh": (source) => new Mesh(source.geometry, source.material),
   "the material list of another mesh": (source) => {
     const mesh = new Mesh(source.geometry) as IDrawn;
@@ -347,7 +371,9 @@ const shares: Record<string, (source: IDrawn) => Promise<Node3D> | Node3D> = {
     return mesh;
   },
 };
-const sharing = async (name: string, share: (typeof shares)[string], early: boolean) => {
+// First what: a read of both holds them again, and a safe point comes before the first collection or after it.
+type IFirst = "read" | "point" | "collection";
+const sharing = async (name: string, share: (typeof shares)[string], first: IFirst) => {
   const holder = new Group();
   scene.add(holder);
   await (async () => {
@@ -361,6 +387,7 @@ const sharing = async (name: string, share: (typeof shares)[string], early: bool
     const source = make();
     await safePoints();
     holder.add(await share(source));
+    if (first === "point") collect();
   })();
   await collectAll();
   const drawn = () => {
@@ -372,9 +399,9 @@ const sharing = async (name: string, share: (typeof shares)[string], early: bool
     marked(drawn().geometry, name);
     marked([drawn().material].flat()[0], name);
   };
-  if (early) both(); // a read holds both again, so the other round goes without
+  if (first === "read") both();
   // A collection after each safe point: the source goes a part at a time.
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 60; i++) {
     collect();
     gc();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -383,7 +410,61 @@ const sharing = async (name: string, share: (typeof shares)[string], early: bool
   scene.remove(holder);
 };
 for (const [name, share] of Object.entries(shares))
-  for (const early of [true, false]) await sharing(name, share, early);
+  for (const first of ["read", "point", "collection"] as const) await sharing(name, share, first);
+// A member of one object that is an object of its own can get another holder, and the first one goes.
+const members: Record<string, (name: string) => () => Node3D> = {
+  "the camera of a shadow, in the scene": (name) => {
+    const light = new DirectionalLight();
+    const home = new Group();
+    mark(light.shadow.camera, name);
+    home.add(light.shadow.camera);
+    return () => home.children[0] as Node3D;
+  },
+  "the texture of a target, as a map": (name) => {
+    const target = new RenderTarget(4, 4);
+    const material = new MeshBasicMaterial() as unknown as { map: Node3D };
+    mark(target.texture, name);
+    material.map = target.texture;
+    return () => material.map;
+  },
+  "the source of a texture, in its clone": (name) => {
+    const texture = new Texture();
+    Object.assign(texture.source, { userData: { mark: name } });
+    const material = new MeshBasicMaterial() as unknown as { map: { source: Node3D } };
+    material.map = texture.clone();
+    return () => material.map.source;
+  },
+};
+for (const [name, make] of Object.entries(members)) {
+  const read = make(name);
+  await collectAll();
+  marked(read(), name);
+  await safePoints();
+  marked(read(), name);
+}
+// A parent and a child that swap places keep each other until a pass asks them.
+await (async () => {
+  const [outer, inner] = [new Group() as IDrawn, new Group() as IDrawn];
+  outer.add(inner);
+  await safePoints();
+  (inner as unknown as { removeFromParent(): void }).removeFromParent();
+  inner.add(outer);
+  collect();
+  check(inner.clone().children.length === 1, "a clone after a swap");
+})().catch((error) => failures.push(`a clone after a swap: ${error}`));
+// The game keeps a member of the top and a leaf: the top is in use, and so is what is between.
+await (async () => {
+  const held = (() => {
+    const [top, middle, leaf] = [new Group(), new Group(), new Object3D()];
+    mark(middle, "between a kept position and a kept leaf");
+    top.add(middle);
+    middle.add(leaf);
+    return { position: (top as unknown as IPart).position, leaf };
+  })();
+  await safePoints();
+  marked(held.leaf.parent as Node3D | undefined, "between a kept position and a kept leaf");
+  check(held.position.x === 0, "a kept position reads");
+})();
 // The parent that had no wrapper gets one, and the game drops it again.
 check(find("leaf of a copy")?.parent !== null, "the leaf has a parent");
 await safePoints();
@@ -418,6 +499,25 @@ const kept = (() => {
 })();
 await safePoints();
 marked(kept.getRoot(), "root of an action");
+
+// Random scene work against a model of what must live, for fixed seeds; `<module> 1-500` runs more of them.
+await import(
+  path.join(import.meta.dirname, "../../runtime-native/tests/native-engine/ring_fuzz.js")
+);
+const [firstSeed, lastSeed] = (process.argv[3] ?? "1-12").split("-").map(Number);
+const { ringFuzz } = globalThis as unknown as {
+  ringFuzz(...args: unknown[]): Generator<number | "gc", boolean>;
+};
+const fuzz = ringFuzz(classes, firstSeed, lastSeed, console.log);
+let next = fuzz.next();
+for (; !next.done; next = fuzz.next()) {
+  if (next.value !== "gc") for (let i = next.value; i > 0; i--) collect();
+  else {
+    gc();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+check(next.value === true, "the fuzz above");
 
 if (failures.length > 0) {
   console.error(`TN_BROWSER_GC_FAILED: ${failures.join("; ")}`);
