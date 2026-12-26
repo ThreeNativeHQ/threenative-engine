@@ -20,7 +20,13 @@ import {
   isRef,
   refId,
 } from "./browser-abi-types.js";
-import { ATTRIBUTE_CLASSES, defineAttributeSync, denormalize } from "./browser-attribute-sync.js";
+import {
+  ATTRIBUTE_CLASSES,
+  HalfArray,
+  defineAttributeSync,
+  denormalize,
+  geometryWrites,
+} from "./browser-attribute-sync.js";
 import { REF, type TypedArray, isPlainObject, setValues } from "./browser-marshal.js";
 import {
   UpstreamFrustum,
@@ -35,8 +41,9 @@ import {
   defineValueViews,
   valuePlans,
 } from "./browser-value-views.js";
+import { defineBulkWrites } from "./buffer-attributes.js";
 import { debugTelemetry, debugWritesRequested } from "./debug-telemetry.js";
-import { disposeObject } from "./object-surface.js";
+import { createGraphMetadata, disposeObject, syncGeometryViews } from "./object-surface.js";
 import { isCustomMrtOutput } from "./pass-node.js";
 import { detachVirtualShadow, shadowFilterOptions, virtualShadowOptions } from "./shadow-node.js";
 import { forgetUploadRanges, noteUpload, uploadRanges, withUpdateRanges } from "./update-ranges.js";
@@ -257,8 +264,10 @@ function defineTraversal(
       );
     },
   };
-  for (const [name, value] of Object.entries(lookups))
+  for (const [name, value] of Object.entries(lookups)) {
+    if (name === "getObjectById" && Object.hasOwn(prototype, name)) continue;
     Object.defineProperty(prototype, name, { configurable: true, writable: true, value });
+  }
   // three's Object3D.raycast(raycaster, intersects): push this object's own hits, no recursion. The engine
   // answers them through Raycaster.intersectObject (the object's native raycast). A class the engine
   // raycasts nothing for (a Group, a Bone, a light) keeps three's empty raycast and crosses nothing.
@@ -639,7 +648,7 @@ export function defineBrowserClasses(
   let glueCounting = false;
   // The hierarchy cache: `children`, `parent` and a whole-subtree walk are kept until the engine's
   // process-wide hierarchy counter (Object3D::hierarchyVersion, read in place) moves. Every add,
-  // remove, attach, clear and destructor moves it, and nothing else in the engine writes a children
+  // remove, attach, list edit, clear and destructor moves it, and nothing else in the engine writes a children
   // list, so a kept answer is never stale. The table is replaced when the counter moves, so a kept
   // array never holds a removed subtree alive past the next read or safe point.
   let hierarchyAt: number | undefined;
@@ -818,57 +827,15 @@ export function defineBrowserClasses(
   let epochAtPass: number | undefined;
   let passDue = true;
   let sinceFullPass = 0;
-  // userData is the game's: it lives with the wrapper, which `held` keeps while the engine references it.
-  const userData = new WeakMap<object, unknown>();
-  // `animations` is the game's too: three gives every Object3D an empty clip list it may fill.
-  const animations = new WeakMap<object, unknown>();
-  // Fast-path flag: skip subtree walks on clone/copy when no graph node has touched userData/animations.
-  let graphMetaTouched = false;
-  const copyUserData = (from: object, to: object, deep: boolean): void => {
-    if (from === to) return;
-    if (!userData.has(from)) {
-      userData.delete(to);
-      return;
-    }
-    const raw = userData.get(from);
-    userData.set(to, deep ? JSON.parse(JSON.stringify(raw)) : raw);
-  };
-  const copyAnimations = (from: object, to: object): void => {
-    if (from === to) return;
-    if (!animations.has(from)) {
-      animations.delete(to);
-      return;
-    }
-    const raw = animations.get(from);
-    animations.set(to, Array.isArray(raw) ? raw.slice() : raw);
-  };
-  const childPairs = (from: object, to: object): readonly [object, object][] => {
-    const lod = from as { isLOD?: boolean; levels?: { object?: object }[] };
-    const fromList =
-      lod.isLOD === true
-        ? (lod.levels ?? []).map((level) => level.object)
-        : ((from as { children?: object[] }).children ?? []);
-    const toList =
-      lod.isLOD === true
-        ? ((to as { levels?: { object?: object }[] }).levels ?? []).map((level) => level.object)
-        : ((to as { children?: object[] }).children ?? []);
-    const offset = toList.length - fromList.length;
-    if (offset < 0) return [];
-    const pairs: [object, object][] = [];
-    for (let i = 0; i < fromList.length; i += 1) {
-      const src = fromList[i];
-      const dst = toList[offset + i];
-      if (src !== undefined && dst !== undefined) pairs.push([src, dst]);
-    }
-    return pairs;
-  };
-  const syncGraphMeta = (from: object, to: object, recursive: boolean): void => {
-    if (from === to) return;
-    copyUserData(from, to, true);
-    copyAnimations(from, to);
-    if (!recursive || !graphMetaTouched) return;
-    for (const [src, dst] of childPairs(from, to)) syncGraphMeta(src, dst, true);
-  };
+  const {
+    userData,
+    animations,
+    copyUserData,
+    syncGraphMeta,
+    wrapCopy,
+    wrapChildren,
+    wrapShadowCopies,
+  } = createGraphMetadata();
   const shaderNodes = new Map<string, Map<string, unknown>>(); // material key -> slot -> TSL node
 
   const released = new FinalizationRegistry<IEngineRef>((ref) => {
@@ -1039,27 +1006,79 @@ export function defineBrowserClasses(
     };
   // A geometry bulk mutator (`translate`, `applyMatrix4`, `computeVertexNormals`, ...) writes the
   // bytes of its attributes. The engine already keeps the geometry's current attribute list, so the
-  // wrapper enumerates it (one `__attributeNames` read, then a `getAttribute` each) rather than track
+  // wrapper reads all current handles in one `__attributes` call instead of tracking
   // links that an engine-side attribute replacement would leave stale. A game's edit reaches the
   // engine before the call, and a kept array follows the transform after it.
-  const geometryAttributes = (geometry: object): object[] => {
-    const listed = runtime.get(refOf(geometry), "__attributeNames");
-    if (typeof listed !== "string" || listed === "") return [];
+  const geometryAttributes = (geometry: object, method: string): object[] => {
+    const listed = runtime.get(refOf(geometry), "__attributes");
+    if (!listed || typeof listed !== "object" || Array.isArray(listed))
+      throw new TypeError("Missing geometry attribute record");
     const found: object[] = [];
-    for (const name of listed.split("\n")) {
-      const attribute = fromEngine(runtime.invoke(refOf(geometry), "getAttribute", [name]));
-      if (typeof attribute === "object" && attribute !== null) found.push(attribute);
+    for (const [name, entry] of Object.entries(listed)) {
+      if (!Array.isArray(entry) || !isRef(entry[0]))
+        throw new TypeError(`Missing geometry attribute handle for ${name}`);
+      const attribute = wrap(entry[0]);
+      if (method === "computeLineDistances") {
+        if (name !== "position") continue;
+      } else if (
+        method !== "batch" &&
+        storageAttribute(attribute) &&
+        !geometryWrites.get(method)?.includes(name)
+      )
+        continue;
+      found.push(attribute);
     }
     return found;
   };
-  const uploadGeometry = (geometry: object): void => {
-    for (const attribute of geometryAttributes(geometry)) {
+  const storageAttribute = (attribute: object): boolean => {
+    const flags = attribute as {
+      isStorageBufferAttribute?: boolean;
+      isStorageInstancedBufferAttribute?: boolean;
+    };
+    return (
+      flags.isStorageBufferAttribute === true || flags.isStorageInstancedBufferAttribute === true
+    );
+  };
+  const uploadGeometry = (geometry: object, method: string): void => {
+    const attributes = geometryAttributes(geometry, method);
+    if (
+      method === "toNonIndexed" ||
+      method === "computeTangents" ||
+      method === "computeVertexNormals"
+    ) {
+      // A retained view can change again after the pending write was flushed.
+      const source = geometry as {
+        index: object | null;
+        morphAttributes: { position?: object[]; normal?: object[] };
+      };
+      const index = source.index;
+      if (!index && method !== "computeVertexNormals") return;
+      if (index && (method !== "toNonIndexed" || !storageAttribute(index))) attributes.push(index);
+      if (method === "toNonIndexed") {
+        const morph = source.morphAttributes;
+        for (const attribute of [...(morph.position ?? []), ...(morph.normal ?? [])])
+          if (!storageAttribute(attribute)) attributes.push(attribute);
+      }
+    }
+    for (const attribute of attributes) {
       const entry = arrays.get(attribute);
       if (entry !== undefined) attributeWrite?.call(runtime, refOf(attribute), entry.array);
     }
   };
-  const refreshGeometry = (geometry: object): void => {
-    for (const attribute of geometryAttributes(geometry)) {
+  // A packed write can move any vertex channel and the index. Re-send old views even after
+  // flush(): a caller can edit its retained array without reading the property a second time.
+  const batchAttributes = (geometry: object): object[] => {
+    const attributes = geometryAttributes(geometry, "batch");
+    const index = (geometry as { index: object | null }).index;
+    if (index) attributes.push(index);
+    for (const attribute of attributes) {
+      const entry = arrays.get(attribute);
+      if (entry) attributeWrite?.call(runtime, refOf(attribute), entry.array);
+    }
+    return attributes;
+  };
+  const refreshGeometry = (geometry: object, method: string): void => {
+    for (const attribute of geometryAttributes(geometry, method)) {
       const entry = arrays.get(attribute);
       if (entry !== undefined) syncFull(attribute, entry);
     }
@@ -1067,6 +1086,7 @@ export function defineBrowserClasses(
   // Attribute methods that write only their own range, and the full-array transforms that read their
   // own data. A per-vertex setter must not flush a whole shadow (O(N) per call); a full transform
   // uploads its own shadow once before the call (O(N), bulk, as three reads its array).
+  const halfLane = HalfArray && new HalfArray(1);
   const rangeMethods = new Set([
     "setX",
     "setY",
@@ -1077,6 +1097,8 @@ export function defineBrowserClasses(
     "setXYZW",
     "setComponent",
     "copyAt",
+    "set",
+    "copyArray",
   ]);
   const transformMethods = new Set([
     "applyMatrix3",
@@ -1084,23 +1106,6 @@ export function defineBrowserClasses(
     "applyNormalMatrix",
     "transformDirection",
   ]);
-  // Geometry methods that write attribute bytes, so a kept shadow must be refreshed after them.
-  const geometryWrites = new Set([
-    "applyMatrix4",
-    "applyQuaternion",
-    "lookAt",
-    "copy",
-    "translate",
-    "rotateX",
-    "rotateY",
-    "rotateZ",
-    "scale",
-    "center",
-    "computeVertexNormals",
-    "normalizeNormals",
-    "setFromPoints",
-  ]);
-
   const entries = new Map((catalog?.entries ?? []).map((entry) => [entry.name, entry]));
   // The engine raycasts a Mesh, a Line, a Sprite (each a Mesh in C++) and a LOD, and every kind of
   // them; any other node answers no hits. Without a catalog the chain is unknown, so every node asks.
@@ -1126,10 +1131,29 @@ export function defineBrowserClasses(
     const materialClass = name.endsWith("Material");
     const graphNode = binding.members.includes("parent") || binding.getters.includes("parent");
     const hasUserData =
-      graphNode || binding.methods.includes("dispose") || name === "AnimationClip";
+      graphNode ||
+      (name !== "LightShadow" && binding.methods.includes("dispose")) ||
+      name === "AnimationClip";
     const hierarchyClass = readWord !== undefined && binding.getters.includes("__hierarchy");
     const takes = name === "AnimationMixer" || binding.setters.includes("geometry");
     const own: IOwnField[] = [];
+    // These constructors distinguish defaulted arguments from explicit null.
+    const preserveUndefined = (value: unknown) =>
+      value === undefined ? undefined : toEngine(value);
+    const spotLight = name === "SpotLight" || name === "IESSpotLight" || name === "ProjectorLight";
+    const constructorArgument =
+      spotLight ||
+      name === "LightProbe" ||
+      name === "BufferAttribute" ||
+      name === "InstancedBufferAttribute" ||
+      name === "LightShadow" ||
+      name === "DepthTexture" ||
+      name === "RectAreaLight" ||
+      name === "Data3DTexture" ||
+      name === "Mesh" ||
+      name === "BatchedMesh"
+        ? preserveUndefined
+        : toEngine;
     const engineClass = class {
       constructor(...args: unknown[]) {
         if (!binding.constructor) throw new TypeError(`TN_BROWSER_NOT_CONSTRUCTIBLE: ${name}`);
@@ -1141,7 +1165,10 @@ export function defineBrowserClasses(
             ? (args.at(-1) as object)
             : undefined;
         const engineArgs = parameters === undefined ? args : args.slice(0, -1);
-        adopt(this, runtime.construct(name, engineArgs.map(toEngine)));
+        if (takes && args[0] && typeof args[0] === "object") syncGeometryViews(args[0]);
+        adopt(this, runtime.construct(name, engineArgs.map(constructorArgument)));
+        if (takes && Array.isArray(args[1]))
+          (this as { __tnRetainMaterials?(list: unknown[]): void }).__tnRetainMaterials?.(args[1]);
         if (takes) for (const arg of engineArgs) take(arg, this);
         if (
           debug !== undefined &&
@@ -1173,7 +1200,11 @@ export function defineBrowserClasses(
         if (adopts && ArrayBuffer.isView(handed) && !(handed instanceof DataView)) {
           arrays.set(this, { array: handed as TypedArray });
           itemSizes.set(this, Number(args[1]));
-          pending.add(this);
+          // Initialize storage before a kernel can run. A pending write could overwrite its output,
+          // and a public needsUpdate would count the initial contents as a user edit.
+          if (storageAttribute(this))
+            attributeWrite?.call(runtime, refOf(this), handed as TypedArray);
+          else pending.add(this);
         }
       }
     };
@@ -1213,12 +1244,16 @@ export function defineBrowserClasses(
       // kept arrays: a geometry transform sends and refreshes its attributes' shadows. The three
       // kinds are exclusive, so an attribute setter never enumerates a geometry and vice versa.
       const rangeMethod = attributeClass && rangeMethods.has(method);
+      const bulk = attributeClass && (method === "set" || method === "copyArray");
       const transformMethod = attributeClass && transformMethods.has(method);
       // Update-range bookkeeping reads no attribute bytes, so it flushes no shadow: a streamed batch
       // that clears and re-adds its range each write sent every pending array, whole, twice.
       const bookkeeping =
         attributeClass && (method === "clearUpdateRanges" || method === "addUpdateRange");
-      const geometryWrite = geometryClass && geometryWrites.has(method);
+      const geometryWrite = geometryClass && (method === "copy" || geometryWrites.has(method));
+      const batchWrite =
+        name === "BatchedMesh" && (method === "addGeometry" || method === "optimize");
+      const batchCopy = name === "BatchedMesh" && (method === "copy" || method === "clone");
       // A mesh-level write into an attribute a game can hold a shadow of (see `instanceItem`).
       const instanceWrite =
         name !== "InstancedMesh"
@@ -1232,6 +1267,8 @@ export function defineBrowserClasses(
       const drives =
         /^Animation(Mixer|Action|ObjectGroup)$/u.test(name) && !keeps && !/^is[A-Z]/u.test(method);
       const itemLanes = attributeClass ? { setXY: 2, setXYZ: 3, setXYZW: 4 }[method] : undefined;
+      const pathArc =
+        (name === "Path" || name === "Shape") && /^(abs)?(arc|ellipse)$/u.test(method);
       const transforms = hierarchyClass && transformOnly.test(method);
       // A call that can reach no attribute's bytes leaves the arrays a game read pending. Reading `array` is
       // enough to make one pending, so a game that asks its terrain for a height and then moves an object or
@@ -1278,6 +1315,22 @@ export function defineBrowserClasses(
             return this;
           }
           if (itemLanes !== undefined && writeLanesAt(this, itemLanes, args)) return this;
+          // Convert once at the public precision. A float32 intermediate can round a half twice.
+          if (
+            rangeMethod &&
+            method !== "copyAt" &&
+            HalfArray &&
+            halfLane &&
+            arrays.get(this)?.array instanceof HalfArray
+          ) {
+            if (bulk) args[0] = new HalfArray(args[0] as ArrayLike<number>);
+            else
+              for (let i = method === "setComponent" ? 2 : 1; i < args.length; i++) {
+                if (typeof args[i] !== "number") continue;
+                halfLane[0] = Number(args[i]);
+                args[i] = halfLane[0];
+              }
+          }
           // three's toArray(array, offset) writes the lanes into the array it is given and answers that array; the
           // engine answers a new one, since a plain array crosses by value.
           if (method === "toArray" && args[0] !== undefined) {
@@ -1305,8 +1358,23 @@ export function defineBrowserClasses(
             const entry = arrays.get(this);
             if (entry !== undefined) attributeWrite?.call(runtime, refOf(this), entry.array);
           }
-          if (geometryWrite) uploadGeometry(this);
-          // copyAt reads the source attribute's item: send that item first, then the engine copies it.
+          if (geometryWrite || method === "toNonIndexed") uploadGeometry(this, method);
+          const packed = batchWrite ? (this as { geometry?: object }).geometry : undefined;
+          const written = packed ? batchAttributes(packed) : undefined;
+          if (batchCopy || (batchWrite && method === "addGeometry")) {
+            const source = method === "clone" ? this : args[0];
+            if (source && typeof source === "object" && (source as Partial<IWrapped>)[REF]) {
+              const geometry = batchCopy ? (source as { geometry?: object }).geometry : source;
+              if (geometry) batchAttributes(geometry);
+            }
+          }
+          if (method === "computeLineDistances") {
+            // The line reads its geometry's retained positions and replaces its distance attribute.
+            const { geometry } = this as { geometry: object };
+            uploadGeometry(geometry, method);
+            labels.delete(geometry);
+          }
+          // copyAt starts at the source stride but copies the destination width.
           if (
             rangeMethod &&
             method === "copyAt" &&
@@ -1315,12 +1383,16 @@ export function defineBrowserClasses(
           ) {
             const source = args[1] as object;
             const entry = arrays.get(source);
-            if (entry !== undefined) {
+            if (
+              entry !== undefined &&
+              !Number.isNaN(itemSizeOf(source)) &&
+              !Number.isNaN(itemSizeOf(this))
+            ) {
               const item = itemSizeOf(source) * Number(args[2]);
               attributeWrite?.call(
                 runtime,
                 refOf(source),
-                entry.array.subarray(item, item + itemSizeOf(source)),
+                entry.array.subarray(item, item + itemSizeOf(this)),
                 item,
               );
             }
@@ -1342,13 +1414,24 @@ export function defineBrowserClasses(
             const raw = runtime.invoke(
               refOf(this),
               flatHits ?? method,
-              toEngineArgs(intersections ? args.slice(0, 2) : args, intersections),
+              pathArc || method === "setIndirect"
+                ? args.map(preserveUndefined)
+                : toEngineArgs(intersections ? args.slice(0, 2) : args, intersections),
             );
             result =
               flatHits !== undefined && Array.isArray(raw) ? raw.map(hitRecord) : fromEngine(raw);
           } finally {
             if (loans.length > mark) result = repay(mark, result);
             if (drives) animated = new WeakMap();
+            // r188 can initialize the layout even when a subsequent reservation fails.
+            if (packed && written) {
+              labels.delete(packed);
+              for (const attribute of written) {
+                forgetUploadRanges(attribute);
+                const entry = arrays.get(attribute);
+                if (entry) syncFull(attribute, entry);
+              }
+            }
             // A native record batch writes other attributes through the receiver's method.
             // Sync only the scalar subranges the op stream wrote instead of reading whole buffers back.
             if (method === "__tnRecords" && Array.isArray(args[0])) {
@@ -1360,9 +1443,26 @@ export function defineBrowserClasses(
           // follow them, or `clone().maskNode` answers null and a composed mask drops the source's.
           if (materialClass && (method === "clone" || method === "copy")) {
             const [from, to] = method === "clone" ? [this, result] : [args[0], this];
-            const slots = shaderNodes.get(refOf(from as object).key);
-            if (slots === undefined) shaderNodes.delete(refOf(to as object).key);
-            else shaderNodes.set(refOf(to as object).key, new Map(slots));
+            const source = refOf(from);
+            const target = refOf(to);
+            // Mirror Material::copy. A classic source leaves these lit graphs intact,
+            // while a node source with null slots must still clear the receiver's nodes.
+            const retainNodes =
+              method === "copy" &&
+              (name === "MeshLambertNodeMaterial" || name === "MeshPhongNodeMaterial") &&
+              !typeNames.get(source.type)?.endsWith("NodeMaterial");
+            if (!retainNodes) {
+              const slots = shaderNodes.get(source.key);
+              const previous = shaderNodes.get(target.key);
+              if (previous && name === "MeshPhongNodeMaterial" && source.type !== target.type) {
+                // A Lambert source has no Phong overrides, so C++ keeps the receiver's.
+                const merged = new Map(slots);
+                for (const key of ["shininessNode", "specularNode"])
+                  if (previous.has(key)) merged.set(key, previous.get(key));
+                shaderNodes.set(target.key, merged);
+              } else if (slots === undefined) shaderNodes.delete(target.key);
+              else shaderNodes.set(target.key, new Map(slots));
+            }
             if (method === "copy") {
               const host = globalThis as Record<symbol, unknown>;
               const key = Symbol.for("threenative.materialGraphVersion");
@@ -1371,10 +1471,14 @@ export function defineBrowserClasses(
           }
           // JS-owned `userData` and `animations` live on wrappers, so clone/copy and SkeletonUtils.clone
           // carry them over per three@0.187 (deep JSON clone except BufferGeometry, which shares userData).
-          if (method === "clone" || method === "copy") {
+          if (
+            (method === "clone" || method === "copy") &&
+            (graphNode || name === "SkeletonUtils")
+          ) {
             const source = args[0];
-            if (graphNode || name === "SkeletonUtils")
-              recheckShared(typeof source === "object" && source !== null ? source : this);
+            recheckShared(typeof source === "object" && source !== null ? source : this);
+          }
+          if (method === "clone" || (method === "copy" && !graphNode)) {
             if (
               name === "SkeletonUtils" &&
               method === "clone" &&
@@ -1400,7 +1504,9 @@ export function defineBrowserClasses(
                       : Boolean(recursiveArg);
                   syncGraphMeta(from, to, recursive);
                 } else {
-                  copyUserData(from, to, !geometryClass);
+                  // The texture wrapper serializes metadata between adopting the Source and upload.
+                  if (!(method === "copy" && name.endsWith("Texture") && args[1] === true))
+                    copyUserData(from, to, !geometryClass);
                 }
               }
             }
@@ -1410,7 +1516,40 @@ export function defineBrowserClasses(
             if (typeof result === "object" && result !== null) Reflect.set(result, OWNER, this);
           if (method === "__tnInstancedLodAttach")
             for (const level of args[0] as object[]) engineCounted.add(level);
+          const origin = method === "clone" ? this : args[0];
+          // Storage arrays can have unpublished edits. Copy them to the clone only, leaving
+          // any compute results on the source intact.
+          if (
+            attributeClass &&
+            method === "clone" &&
+            storageAttribute(this) &&
+            attributeArray &&
+            attributeWrite &&
+            typeof result === "object" &&
+            result !== null
+          ) {
+            const held = arrays.get(this)?.array;
+            if (held) {
+              const ref = refOf(result);
+              const cloned = attributeArray.call(runtime, ref);
+              if (held.some((value, index) => !Object.is(value, cloned[index]))) {
+                cloned.set(held as never);
+                attributeWrite.call(runtime, ref, cloned);
+              }
+              arrays.set(result, { array: cloned });
+            }
+          }
+          const halfCopy =
+            attributeClass &&
+            (method === "clone" || method === "copy") &&
+            HalfArray &&
+            typeof origin === "object" &&
+            origin !== null &&
+            arrays.get(origin)?.array instanceof HalfArray;
           if (method === "copy") {
+            // A childadded listener can read the destination before its resources are copied.
+            labels.delete(this);
+            assignedGeometries.delete(this);
             shapes.delete(this);
             itemSizes.delete(this);
             // An attribute copy replaces the engine's array: the game's shadow of the old one is stale.
@@ -1421,6 +1560,18 @@ export function defineBrowserClasses(
               forgetUploadRanges(this);
               firstSends.delete(this);
             }
+          }
+          if (
+            halfCopy &&
+            HalfArray &&
+            attributeArray &&
+            typeof result === "object" &&
+            result !== null
+          ) {
+            // A Wasm float32 store backs three's public half-precision array.
+            arrays.set(result, {
+              array: new HalfArray(attributeArray.call(runtime, refOf(result))) as TypedArray,
+            });
           } else if (instanceWrite !== undefined) {
             const known = shapes.get(this);
             // The engine creates `instanceColor` on the first setColorAt: a cached null is stale.
@@ -1432,13 +1583,25 @@ export function defineBrowserClasses(
           if (rangeMethod) {
             const entry = arrays.get(this);
             if (entry !== undefined) {
-              const [offset, count] = rangeOf(method, args, itemSizeOf(this));
-              syncRange(this, entry, offset, count);
+              const width = itemSizeOf(this);
+              const [offset, count] = rangeOf(method, args, width);
+              // A fractional component on a valid item names no typed-array element.
+              // C++ ignored that write, so there is no range to read back.
+              const absent =
+                method === "setComponent" &&
+                Number.isSafeInteger(args[0]) &&
+                Number(args[0]) >= 0 &&
+                Number.isFinite(offset) &&
+                !Number.isInteger(offset);
+              if (bulk ? count !== 0 : !absent && !Number.isNaN(width))
+                syncRange(this, entry, offset, count);
             }
           } else if (transformMethod) {
             const entry = arrays.get(this);
             if (entry !== undefined) syncFull(this, entry);
-          } else if (geometryWrite) refreshGeometry(this);
+          } else if (geometryWrite && !(method === "computeTangents" && result === false)) {
+            refreshGeometry(this, method);
+          }
           if (intersections && args[2] !== undefined) {
             if (!Array.isArray(args[2]) || !Array.isArray(result))
               throw new TypeError("intersection target must be an array");
@@ -1598,7 +1761,9 @@ export function defineBrowserClasses(
     const setters = new Set(binding.setters);
     // A node material's TSL slots (`colorNode`) take an engine graph node, which no ABI value
     // carries: the graph goes in through the TSL runtime, and reading the slot answers the node set.
-    for (const property of binding.setters.filter((key) => /^[a-z][A-Za-z]*Node$/u.test(key))) {
+    for (const property of binding.setters.filter(
+      (key) => name !== "LightShadow" && /^[a-z][A-Za-z]*Node$/u.test(key),
+    )) {
       Object.defineProperty(prototype, property, {
         configurable: true,
         get(this: object) {
@@ -1772,7 +1937,11 @@ export function defineBrowserClasses(
         get:
           (shape
             ? function (this: object) {
-                if (property === "itemSize") return itemSizeOf(this);
+                if (property === "itemSize") {
+                  // Keep NaN for index arithmetic but expose the omitted width as undefined.
+                  const width = itemSizeOf(this);
+                  return Number.isNaN(width) ? undefined : width;
+                }
                 if (instanceCount && engineCounted.has(this))
                   return runtime.get(refOf(this), property);
                 let known = shapes.get(this);
@@ -1951,7 +2120,18 @@ export function defineBrowserClasses(
                     if (caching) assignedGeometries.set(this, value);
                     else assignedGeometries.delete(this);
                   }
-                  runtime.set(refOf(this), property, toEngine(value));
+                  runtime.set(
+                    refOf(this),
+                    property,
+                    (name === "LightShadow" && property === "camera") ||
+                      (name === "InstancedBufferAttribute" && property === "meshPerAttribute") ||
+                      property === "customDepthMaterial" ||
+                      property === "customDistanceMaterial" ||
+                      (spotLight &&
+                        (property === "map" || property === "iesMap" || property === "aspect"))
+                      ? preserveUndefined(value)
+                      : toEngine(value),
+                  );
                   if (property === "geometry" || property === "material") take(value, this);
                   if (shape) {
                     let known = shapes.get(this);
@@ -1973,6 +2153,23 @@ export function defineBrowserClasses(
       Object.defineProperty(accessors, property, accessor);
       // three hides `id` (`Object.defineProperty(this, "id", { value })`), so a copy loop never
       // writes the getter-only field.
+      if (materialClass && property === "clippingPlanes") {
+        // Follow the shared retained-array accessor even on the instance's own field.
+        own.push({
+          key: property,
+          descriptor: {
+            configurable: true,
+            enumerable: true,
+            get(this: object) {
+              return Reflect.get(accessors, property, this);
+            },
+            set(this: object, value: unknown) {
+              Reflect.set(accessors, property, value, this);
+            },
+          },
+        });
+        continue;
+      }
       if (materialClass)
         own.push({ key: property, descriptor: { ...accessor, enumerable: property !== "id" } });
     }
@@ -2065,7 +2262,7 @@ export function defineBrowserClasses(
     }
     // three's EventDispatcher, as the V8 adapter keeps it: listeners live in JS, and the engine
     // calls back once per native event type something listens to; `target` is set while they run.
-    if (binding.methods.includes("addEventListener")) {
+    if (name === "EventDispatcher" || binding.methods.includes("addEventListener")) {
       const native = new Set(binding.events ?? []);
       type Listener = (this: object, event: Record<string, unknown>) => void;
       const listeners = new WeakMap<object, Map<string, Listener[]>>();
@@ -2090,7 +2287,7 @@ export function defineBrowserClasses(
             const table = listeners.get(this) ?? new Map<string, Listener[]>();
             listeners.set(this, table);
             let list = table.get(type as string);
-            if (list === undefined) {
+            if (!list?.length) {
               list = [];
               table.set(type as string, list);
               if (native.has(type as string)) {
@@ -2137,7 +2334,7 @@ export function defineBrowserClasses(
             if (table === undefined || list === undefined || !list.includes(listener)) return;
             list.splice(list.indexOf(listener), 1);
             if (list.length > 0) return;
-            table.delete(type as string);
+            // Keep the empty list so dispatch still clears event.target, as in three.
             if (native.has(type as string)) {
               const ref = refOf(this);
               runtime.setCallback(ref, type as string, null);
@@ -2158,33 +2355,18 @@ export function defineBrowserClasses(
     }
     // three gives Object3D, Material, Texture and BufferGeometry a `userData`; the engine classes
     // with a parent or a `dispose` are those.
-    if (hasUserData) {
-      Object.defineProperty(prototype, "userData", {
-        configurable: true,
-        get(this: object) {
-          if (graphNode) graphMetaTouched = true;
-          if (!userData.has(this)) userData.set(this, {});
-          return userData.get(this);
-        },
-        set(this: object, value: unknown) {
-          if (graphNode) graphMetaTouched = true;
-          userData.set(this, value);
-        },
-      });
+    if (name === "LightShadow") wrapShadowCopies(prototype);
+    if (hasUserData) Object.defineProperty(prototype, "userData", userData(graphNode));
+    if (graphNode) {
+      Object.defineProperty(prototype, "animations", animations);
+      wrapChildren(
+        prototype,
+        binding.getters.includes("__hierarchy")
+          ? (owner) => hierarchyKept(owner)?.children
+          : () => undefined,
+      );
+      wrapCopy(prototype);
     }
-    if (graphNode)
-      Object.defineProperty(prototype, "animations", {
-        configurable: true,
-        get(this: object) {
-          graphMetaTouched = true;
-          if (!animations.has(this)) animations.set(this, []);
-          return animations.get(this);
-        },
-        set(this: object, value: unknown) {
-          graphMetaTouched = true;
-          animations.set(this, value);
-        },
-      });
     if (graphNode) {
       defineTraversal(
         prototype,
@@ -2220,6 +2402,8 @@ export function defineBrowserClasses(
         });
     }
     if (name === "Frustum") keepPlanes(prototype);
+    if (name.endsWith("Texture") && binding.getters.includes("updateRanges"))
+      withUpdateRanges(prototype, "texture");
     classes[name] = cls;
     byType.set(runtime.typeId(name), {
       prototype: accessors,
@@ -2232,7 +2416,14 @@ export function defineBrowserClasses(
   let draws = 0;
   for (const name of ATTRIBUTE_CLASSES) {
     const cls = classes[name];
-    if (cls !== undefined) withUpdateRanges(cls.prototype);
+    if (cls !== undefined) {
+      withUpdateRanges(cls.prototype);
+      defineBulkWrites(
+        cls.prototype,
+        (target) =>
+          arrays.get(target)?.array.length ?? Number(runtime.get(refOf(target), "array.length")),
+      );
+    }
   }
   const firstSends = new WeakMap<object, number>();
   if (attributeArray !== undefined && attributeWrite !== undefined) {
@@ -2249,15 +2440,7 @@ export function defineBrowserClasses(
           }
           // A storage attribute's array is its initial contents: a kernel writes the GPU copy, never this array,
           // so reading it is not an edit, and writing it back would overwrite the kernel's result.
-          const flags = this as {
-            isStorageBufferAttribute?: boolean;
-            isStorageInstancedBufferAttribute?: boolean;
-          };
-          if (
-            !flags.isStorageBufferAttribute &&
-            !flags.isStorageInstancedBufferAttribute &&
-            !pending.has(this)
-          ) {
+          if (!storageAttribute(this) && !pending.has(this)) {
             // This read makes the next engine call send the whole array, so the census counts it as a crossing.
             // ponytail: one crossing whatever the array's size; weigh it by bytes if a large array read a few
             // times a frame ever goes unnamed.
@@ -2279,9 +2462,9 @@ export function defineBrowserClasses(
         }
         return entry.array;
       };
-      const component = (attribute: object, index: number, lane: number): number => {
+      const component = (attribute: object, index: number, lane: number): number | undefined => {
         const array = shadow(attribute);
-        const value = Number(array[index * itemSizeOf(attribute) + lane]);
+        const value = array[index * itemSizeOf(attribute) + lane];
         return (attribute as { normalized?: boolean }).normalized === true
           ? denormalize(value, array)
           : value;
@@ -2367,12 +2550,15 @@ export function defineBrowserClasses(
       link = link.extends ? entries.get(link.extends) : undefined
     )
       // Writable: three's own value classes assign `this.isColor = true` in their constructors.
-      for (const field of (link.fields ?? []).filter(isTypeFlagField))
+      for (const field of (link.fields ?? []).filter(isTypeFlagField)) {
+        // A registered getter takes precedence over a fallback type marker.
+        if (Object.getOwnPropertyDescriptor(cls.prototype, field.name)?.get) continue;
         Object.defineProperty(cls.prototype, field.name, {
           configurable: true,
           writable: true,
           value: true,
         });
+      }
   }
   // PRD-828: the engine advances a whole frame's animation rigs in one crossing. Core finds it by this
   // name and keeps its own per-rig loop when a backend installs nothing, so this cannot change a game

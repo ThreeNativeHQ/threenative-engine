@@ -1186,6 +1186,17 @@ describe("CI pipeline structure", () => {
       }
     });
 
+    it("checks fresh Three bindings against the frozen base registry", () => {
+      const step = workflow("ci.yml")
+        .job("native-engine")
+        .step("Compare fresh Three bindings with the base revision");
+      expect(step.env.TN_CI_BASE_SHA).toBe("${{ needs.scope.outputs.base_sha }}");
+      expect(step.run).toContain('"$dump" --check "$registry"');
+      expect(step.run).toContain('git show "$TN_CI_BASE_SHA:$registry"');
+      expect(step.run).toContain('--registry "$reports/base.json" --out "$reports/before.json"');
+      expect(step.run).toContain('--registry "$reports/fresh.json" --check "$reports/before.json"');
+    });
+
     it("wires one native-engine job: own ccache key, cached emsdk, guarded ctest, reported in the verdict", () => {
       const ci = workflow("ci.yml");
       const job = ci.job("native-engine");

@@ -80,6 +80,11 @@ int jsComponent(const Value& v) {
 
 /** One component, or undefined (null) past the end of the array. */
 Value component(const BufferAttribute& attribute, uint64_t index, int c) {
+    if (attribute.omittedItemSize) {
+        const auto scalar = attribute.store->scalar();
+        return attribute.normalized && scalar != Scalar::F32 && scalar != Scalar::F64
+            ? Value::of(std::numeric_limits<double>::quiet_NaN()) : Value::undefined();
+    }
     uint64_t at = 0;
     return attribute.element(index, c, at) ? Value::of(attribute.getComponent(index, c)) : Value{};
 }
@@ -187,17 +192,25 @@ Value shareAttribute(Store& store, const std::shared_ptr<BufferAttribute>& attri
     return store.share(float32 ? "Float32BufferAttribute" : "BufferAttribute", attribute);
 }
 
-// count, itemSize, normalized (0 or 1) and gpuType: the web surface reads the shape with one call.
+double publicCount(const BufferAttribute& attribute) {
+    if (attribute.nanCount) return std::numeric_limits<double>::quiet_NaN();
+    return attribute.omittedItemSize ? double(attribute.countLimit) : double(attribute.count());
+}
+
+// The packed numeric shape uses NaN for a missing itemSize. Explicit widths are positive integers.
 Value shapeOf(const BufferAttribute& attribute) {
-    return numbers({double(attribute.count()), double(attribute.itemSize), attribute.normalized ? 1.0 : 0.0,
+    const double width = attribute.omittedItemSize ? std::numeric_limits<double>::quiet_NaN() : double(attribute.itemSize);
+    return numbers({publicCount(attribute), width, attribute.normalized ? 1.0 : 0.0,
                     double(attribute.gpuType)});
 }
 
+}  // namespace
+
 /** `updateRanges` as canonical JSON (`[{"count":N,"start":M}, ...]`), three's array of records. */
-Value updateRangesJson(const BufferAttribute& attribute) {
+Value updateRangesJson(std::span<const UpdateRange> ranges) {
     std::string json = "[";
     bool first = true;
-    for (const UpdateRange& range : attribute.updateRanges()) {
+    for (const UpdateRange& range : ranges) {
         if (!first) json += ",";
         first = false;
         json += "{\"count\":" + std::to_string(range.count) + ",\"start\":" +
@@ -206,6 +219,8 @@ Value updateRangesJson(const BufferAttribute& attribute) {
     json += "]";
     return string(std::move(json));
 }
+
+namespace {
 
 Value attributeArray(const BufferGeometry& geometry, const char* name) {
     const std::shared_ptr<BufferAttribute> attribute = geometry.getAttribute(name);
@@ -360,10 +375,10 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
         static const std::vector<double> none;
         const bool list = !a.empty() && a.at(0).kind == Value::Kind::Numbers;
         const std::string_view bytes = list ? a.at(0).bytes : std::string_view();
-        // BufferAttribute( array, itemSize, normalized = false ); itemSize is a positive integer.
-        const double itemSize = optional(a, 1, 1);
+        const bool omitted = list && (a.size() == 1 || a[1].kind == Value::Kind::Undefined);
+        const double itemSize = omitted ? 1 : optional(a, 1, 1);
         if (!(itemSize >= 1 && itemSize <= 65536) || itemSize != std::floor(itemSize)) throw Unsupported{"itemSize must be a positive integer"};
-        const bool normalized = a.size() > 2 && flag(a.at(2));
+        const bool normalized = a.size() > 2 && a[2].kind != Value::Kind::Undefined && flag(a[2]);
         // The typed array it was given decides the storage, as three keeps the array it is handed.
         const std::string& array = a.empty() ? std::string() : a.at(0).text;
         // Uint8ClampedArray stores as U8: its clamping is a write-time rule, and the values it holds are bytes.
@@ -380,18 +395,28 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
         const double deferred = list && bytes.empty() && a.at(0).numbers.empty() ? a.at(0).number : 0;
         if (deferred > 0 && !same) throw Unsupported{"deferred contents need storage of the array's own type"};
         std::shared_ptr<BufferAttribute> attribute;
+        const bool clamped = array == "Uint8ClampedArray";
         if (deferred > 0) {
             attribute = std::make_shared<BufferAttribute>(scalar, static_cast<uint64_t>(deferred), static_cast<int>(itemSize), normalized);
         } else if (same && !bytes.empty()) {
             attribute = std::make_shared<BufferAttribute>(scalar, bytes.size() / typedArrayElementBytes(array),
                                                           static_cast<int>(itemSize), normalized);
             attribute->store->write(0, bytes.data(), bytes.size());
+        } else if (clamped && list) {
+            attribute = std::make_shared<BufferAttribute>(scalar, a.at(0).numbers.size(), static_cast<int>(itemSize), normalized);
         } else if (!bytes.empty()) {
             attribute = BufferAttribute::fromDoubles(scalar, typedArrayNumbers(array, bytes), static_cast<int>(itemSize), normalized);
         } else {
             attribute = BufferAttribute::fromDoubles(scalar, list ? a.at(0).numbers : none, static_cast<int>(itemSize), normalized);
         }
+        if (clamped) {
+            attribute->store->setClamped(true);
+            if (list && bytes.empty() && !a.at(0).numbers.empty()) attribute->set(a.at(0).numbers);
+        }
         attribute->perInstance = std::string_view(cls) == "InstancedBufferAttribute";
+        attribute->omittedItemSize = attribute->nanCount = omitted;
+        if (attribute->perInstance && a.size() > 3 && a[3].kind != Value::Kind::Undefined)
+            attribute->meshPerAttribute = number(a[3]);
         return std::static_pointer_cast<void>(attribute);
     };
     b.getters["array"] = [](void* self) { return numbers(as<BufferAttribute>(self)->toNumbers()); };
@@ -400,8 +425,11 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
     b.getters["array.length"] = [](void* self) {
         return Value::of(double(as<BufferAttribute>(self)->store->count()));
     };
-    b.getters["count"] = [](void* self) { return Value::of(double(as<BufferAttribute>(self)->count())); };
-    b.getters["itemSize"] = [](void* self) { return Value::of(double(as<BufferAttribute>(self)->itemSize)); };
+    b.getters["count"] = [](void* self) { return Value::of(publicCount(*as<BufferAttribute>(self))); };
+    b.getters["itemSize"] = [](void* self) {
+        const auto& attribute = *as<BufferAttribute>(self);
+        return attribute.omittedItemSize ? Value::undefined() : Value::of(double(attribute.itemSize));
+    };
     b.getters["normalized"] = [](void* self) { return Value::of(as<BufferAttribute>(self)->normalized); };
     // Plain fields in three. The array is the engine's, so `count` can only shrink what is drawn, and
     // `itemSize` regroups the elements (and resets `count`, which follows the array).
@@ -409,7 +437,9 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
         auto& attribute = *as<BufferAttribute>(self);
         const double items = number(v);
         if (!(items >= 0) || items != std::floor(items) ||
-            items > static_cast<double>(attribute.store->count() / static_cast<uint64_t>(attribute.itemSize)))
+            items > 9007199254740991.0 ||
+            (!attribute.omittedItemSize &&
+             items > static_cast<double>(attribute.store->count() / static_cast<uint64_t>(attribute.itemSize))))
             throw Unsupported{"count must be an integer from 0 to the items the array holds"};
         attribute.setCount(static_cast<uint64_t>(items));
     };
@@ -446,7 +476,7 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
             throw Unsupported{"version must be an integer from 0 to 4294967295"};
         as<BufferAttribute>(self)->store->setVersion(static_cast<uint32_t>(version));
     };
-    b.getters["updateRanges"] = [](void* self) { return updateRangesJson(*as<BufferAttribute>(self)); };
+    b.getters["updateRanges"] = [](void* self) { return updateRangesJson(as<BufferAttribute>(self)->updateRanges()); };
     b.getters["id"] = [](void* self) { return Value::of(double(as<BufferAttribute>(self)->id)); };
     b.getters["name"] = [](void* self) { return string(as<BufferAttribute>(self)->name); };
     b.setters["name"] = [](void* self, const Value& v) {
@@ -454,7 +484,7 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
         as<BufferAttribute>(self)->name = v.text;
     };
     b.setters["needsUpdate"] = [](void* self, const Value& v) {
-        if (flag(v)) as<BufferAttribute>(self)->setNeedsUpdate();
+        if (v.kind == Value::Kind::Bool && v.flag) as<BufferAttribute>(self)->setNeedsUpdate();
     };
 
     // three's copy(source): this attribute takes a copy of the source's array and settings.
@@ -490,11 +520,11 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
         if (start == UINT64_MAX || count == UINT64_MAX)
             throw Unsupported{"addUpdateRange takes a non-negative integer start and count"};
         as<BufferAttribute>(self)->addUpdateRange(start, count);
-        return chain();
+        return Value::undefined();
     };
     b.methods["clearUpdateRanges"] = [](void* self, const Args&, Store&) {
         as<BufferAttribute>(self)->clearUpdateRanges();
-        return chain();
+        return Value::undefined();
     };
     b.methods["setComponent"] = [](void* self, const Args& a, Store&) {
         as<BufferAttribute>(self)->setComponent(jsIndex(a.at(0)),
@@ -532,6 +562,23 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
                                            number(a.at(2)), number(a.at(3)), number(a.at(4)));
         return chain();
     };
+    for (const bool copy : {false, true}) {
+        b.methods[copy ? "copyArray" : "set"] = [copy](void* self, const Args& a, Store&) {
+            auto& attribute = *as<BufferAttribute>(self);
+            const Value& source = a.at(0);
+            if (source.kind != Value::Kind::Numbers) throw Unsupported{"expected an array of numbers"};
+            // TypedArray.set converts the offset to an integer, with NaN becoming zero.
+            const double start = copy ? 0 : std::trunc(optional(a, 1, 0));
+            if (start < 0 || start > double(attribute.store->count())) throw Unsupported{"offset outside attribute"};
+            const uint64_t offset = std::isnan(start) ? 0 : static_cast<uint64_t>(start);
+            const auto write = [&](std::span<const double> values) {
+                return copy ? attribute.copyArray(values) : attribute.set(values, offset);
+            };
+            if (!(source.bytes.empty() ? write(source.numbers) : write(typedArrayNumbers(source.text, source.bytes))))
+                throw Unsupported{"source exceeds attribute length"};
+            return chain();
+        };
+    }
     b.methods["copyAt"] = [](void* self, const Args& a, Store& store) {
         as<BufferAttribute>(self)->copyAt(jsIndex(a.at(0)),
                                           attributeArg(store, a.at(1)), jsIndex(a.at(2)));
@@ -557,6 +604,17 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
 
 // ----------------------------------------------------------------- BufferGeometry
 
+IndirectOffset indirectOffsetOf(const Value& value) {
+    if (value.kind == Value::Kind::Number) return value.number;
+    if (value.kind == Value::Kind::Numbers) return IndirectOffset(value.numbers);
+    if (value.kind == Value::Kind::Array) {
+        std::vector<double> offsets;
+        for (const auto& item : value.items) offsets.push_back(number(item));
+        return IndirectOffset(std::move(offsets));
+    }
+    throw Unsupported{"indirectOffset requires a number or an array of numbers"};
+}
+
 void registerBufferGeometry(ClassBinding& b) {
     b.ctor = [](const Args&, Store&) {
         return std::static_pointer_cast<void>(std::make_shared<BufferGeometry>());
@@ -569,12 +627,26 @@ void registerBufferGeometry(ClassBinding& b) {
     b.getters["revision"] = [](void* self) { return Value::of(double(as<BufferGeometry>(self)->revision())); };
     b.getters["drawRange.start"] = [](void* self) { return Value::of(as<BufferGeometry>(self)->drawRange.start); };
     b.getters["drawRange.count"] = [](void* self) { return Value::of(as<BufferGeometry>(self)->drawRange.count); };
+    // Flat triples preserve non-finite counts that the JSON fixture view cannot encode.
+    b.getters["__tnGroups"] = [](void* self) { return Value::list(as<BufferGeometry>(self)->groupValues()); };
+    b.setters["__tnGroups"] = [](void* self, const Value& value) {
+        if (value.kind != Value::Kind::Numbers || !value.bytes.empty() ||
+            !as<BufferGeometry>(self)->setGroupValues(value.numbers))
+            throw Unsupported{"__tnGroups requires numeric start, count, materialIndex triples"};
+    };
     b.getters["groups"] = [](void* self) { return string(as<BufferGeometry>(self)->groupsJson()); };
     // Every attribute name, one per line: the web surface lists `attributes` with one call.
     b.getters["__attributeNames"] = [](void* self) {
         std::string names;
         bool first = true;
-        for (const auto& [name, attribute] : as<BufferGeometry>(self)->attributes) {
+        const auto& order = as<BufferGeometry>(self)->attributeOrder;
+        for (const auto& name : order) {
+            // Empty and multiline keys cannot be represented by the compact wire format.
+            if (name.empty() || name.find('\n') != std::string::npos) {
+                std::vector<Value> keys;
+                for (const auto& key : order) keys.push_back(string(key));
+                return Value::array(std::move(keys));
+            }
             if (!first) names += '\n';
             names += name;
             first = false;
@@ -593,12 +665,18 @@ void registerBufferGeometry(ClassBinding& b) {
         if (v.kind != Value::Kind::Record) throw Unsupported{"geometry.attributes must be an object"};
         auto* geometry = as<BufferGeometry>(self);
         std::map<std::string, std::shared_ptr<BufferAttribute>> attributes;
-        for (const auto& [name, attribute] : v.fields) attributes[name] = sharedAttributeArg(store, attribute);
+        std::vector<std::string> order;
+        for (const auto& [name, attribute] : v.fields) {
+            if (!attributes.contains(name)) order.push_back(name);
+            attributes[name] = sharedAttributeArg(store, attribute);
+        }
         geometry->attributes = std::move(attributes);
+        geometry->attributeOrder = std::move(order);
         geometry->bumpRevision();
     };
     b.getters["parameters"] = [](void* self) {
         const std::string json = as<BufferGeometry>(self)->parametersJson();
+        if (json.empty() && as<BufferGeometry>(self)->type == "BufferGeometry") return Value::undefined();
         if (json.empty()) throw Unsupported{"this geometry has no parameters"};
         size_t at = 0;
         return parameterValue(json, at);
@@ -686,14 +764,16 @@ void registerBufferGeometry(ClassBinding& b) {
         BufferGeometry* geometry = as<BufferGeometry>(self);
         return shareAttribute(store, geometry->indirect);
     };
-    b.getters["indirectOffset"] = [](void* self) { return Value::of(as<BufferGeometry>(self)->indirectOffset); };
+    b.getters["indirectOffset"] = [](void* self) {
+        const auto& offset = as<BufferGeometry>(self)->indirectOffset;
+        return offset.list ? Value::list(*offset.list) : Value::of(offset.scalar);
+    };
     // three keeps both fields writable; a game that assigns either reaches the engine as setIndirect does.
     b.setters["indirect"] = [](void* self, const Value& value, Store& store) {
         as<BufferGeometry>(self)->indirect = value.kind == Value::Kind::Ref ? sharedAttributeArg(store, value) : nullptr;
     };
     b.setters["indirectOffset"] = [](void* self, const Value& value) {
-        if (value.kind != Value::Kind::Number) throw Unsupported{"indirectOffset is one number"};
-        as<BufferGeometry>(self)->indirectOffset = value.number;
+        as<BufferGeometry>(self)->indirectOffset = indirectOffsetOf(value);
     };
     b.members["boundingBox"] = [](void* self, const Args&, Store& store) {
         return store.share("Box3", as<BufferGeometry>(self)->boundingBox);
@@ -714,11 +794,7 @@ void registerBufferGeometry(ClassBinding& b) {
         if (!a.empty() && a.at(0).kind == Value::Kind::Ref) {
             geometry->setIndex(sharedAttributeArg(store, a.at(0)));
         } else if (!a.empty() && a.at(0).kind == Value::Kind::Numbers) {
-            // three: new (arrayNeedsUint32(index) ? Uint32 : Uint16)BufferAttribute(index, 1), deciding on the
-            // numbers as given and then converting each as the typed array does (ToUint16/32).
-            const std::vector<double>& values = a.at(0).numbers;
-            const bool wide = std::any_of(values.begin(), values.end(), [](double v) { return v >= 65535; });
-            geometry->setIndex(BufferAttribute::fromDoubles(wide ? Scalar::U32 : Scalar::U16, values, 1));
+            geometry->setIndex(BufferAttribute::fromIndexNumbers(a.at(0).numbers));
         } else if (!a.empty() && a.at(0).kind == Value::Kind::Null) {
             geometry->setIndex(nullptr);  // three: setIndex(null) removes the index
         } else {
@@ -783,7 +859,9 @@ void registerBufferGeometry(ClassBinding& b) {
         Object* found = store.find(a.at(0));
         if (found == nullptr || found->cls != "BufferGeometry") throw Unsupported{"argument is not a BufferGeometry"};
         auto* geometry = as<BufferGeometry>(self);
-        geometry->attributes = static_cast<BufferGeometry*>(found->ptr.get())->attributes;
+        const auto& source = *static_cast<BufferGeometry*>(found->ptr.get());
+        geometry->attributes = source.attributes;
+        geometry->attributeOrder = source.attributeOrder;
         geometry->bumpRevision();
         return Value::undefined();
     };
@@ -817,25 +895,21 @@ void registerBufferGeometry(ClassBinding& b) {
         // passes it through), and the numbers stay JS numbers.
         as<BufferGeometry>(self)->addGroup(number(a.at(0)), optional(a, 1, std::numeric_limits<double>::infinity()),
                                            optional(a, 2, 0));
-        return chain();
+        return Value::undefined();
     };
     b.methods["clearGroups"] = [](void* self, const Args&, Store&) {
         as<BufferGeometry>(self)->clearGroups();
-        return chain();
+        return Value::undefined();
     };
     b.methods["setDrawRange"] = [](void* self, const Args& a, Store&) {
         as<BufferGeometry>(self)->setDrawRange(number(a.at(0)), number(a.at(1)));
-        return chain();
+        return Value::undefined();
     };
     b.methods["setIndirect"] = [](void* self, const Args& a, Store& store) {
         BufferGeometry* geometry = as<BufferGeometry>(self);
         const Value& attribute = a.at(0);
-        const Value& offset = a.size() > 1 ? a.at(1) : Value{};
-        // three's offset is one number or one per record; the engine draws one record per geometry.
-        if (offset.kind == Value::Kind::Numbers || offset.kind == Value::Kind::Array)
-            throw Unsupported{"setIndirect: the engine draws one indirect record per geometry, not a list of offsets"};
         geometry->setIndirect(attribute.kind == Value::Kind::Ref ? sharedAttributeArg(store, attribute) : nullptr,
-                              offset.kind == Value::Kind::Number ? offset.number : 0);
+                              a.size() < 2 || a[1].kind == Value::Kind::Undefined ? IndirectOffset{} : indirectOffsetOf(a[1]));
         return chain();
     };
     b.methods["getIndirect"] = [](void* self, const Args&, Store& store) {
@@ -843,19 +917,27 @@ void registerBufferGeometry(ClassBinding& b) {
     };
     b.methods["computeBoundingBox"] = [](void* self, const Args&, Store&) {
         as<BufferGeometry>(self)->computeBoundingBox();
-        return chain();
+        return Value::undefined();
     };
     b.methods["computeBoundingSphere"] = [](void* self, const Args&, Store&) {
         as<BufferGeometry>(self)->computeBoundingSphere();
-        return chain();
+        return Value::undefined();
+    };
+    b.methods["computeTangents"] = [](void* self, const Args&, Store&) {
+        const auto result = as<BufferGeometry>(self)->computeTangents();
+        if (result == BufferGeometry::TangentResult::InvalidIndex)
+            throw Unsupported{"computeTangents needs complete triangles with valid vertex indices"};
+        // The public facade reports missing inputs on the host console, as three does.
+        if (result == BufferGeometry::TangentResult::MissingAttributes) return Value::of(false);
+        return Value::undefined();
     };
     b.methods["computeVertexNormals"] = [](void* self, const Args&, Store&) {
         as<BufferGeometry>(self)->computeVertexNormals();
-        return chain();
+        return Value::undefined();
     };
     b.methods["normalizeNormals"] = [](void* self, const Args&, Store&) {
         as<BufferGeometry>(self)->normalizeNormals();
-        return chain();
+        return Value::undefined();
     };
     b.methods["applyMatrix4"] = [](void* self, const Args& a, Store& store) {
         as<BufferGeometry>(self)->applyMatrix4(store.ref<Matrix4>(a.at(0), "Matrix4"));
@@ -883,6 +965,12 @@ void registerBufferGeometry(ClassBinding& b) {
         if (found == nullptr || !found->cls.ends_with("Geometry")) throw Unsupported{"copy takes a BufferGeometry"};
         const auto& source = *static_cast<const BufferGeometry*>(found->ptr.get());
         auto& geometry = *as<BufferGeometry>(self);
+        if (geometry.type == "WireframeGeometry") {
+            for (auto* input = source.wireSource.get(); input; input = input->wireSource.get())
+                if (input == &geometry) throw Unsupported{"cyclic WireframeGeometry parameters"};
+            geometry.wireSource = source.wireSource;
+        }
+        geometry.lathePoints = source.lathePoints;
         geometry.copy(source);
         geometry.parameters = source.parameters;  // a generator's copy() keeps its parameters
         geometry.shapeParameters = source.shapeParameters;
@@ -1039,7 +1127,14 @@ void registerGeometryGenerators(Registry& classes) {
             return std::static_pointer_cast<void>(makeWireframeGeometry(nullptr));
         const BufferGeometry& source = geometryArg(store, a.at(0));
         if (!source.getAttribute("position")) throw Unsupported{"WireframeGeometry needs a geometry with a position attribute"};
-        return std::static_pointer_cast<void>(makeWireframeGeometry(&source));
+        auto geometry = makeWireframeGeometry(&source);
+        geometry->wireSource = std::static_pointer_cast<BufferGeometry>(store.find(a.at(0))->ptr);
+        return std::static_pointer_cast<void>(geometry);
+    };
+    wireframe.getters.erase("parameters");
+    wireframe.members["parameters"] = [](void* self, const Args&, Store& store) {
+        const auto& source = as<BufferGeometry>(self)->wireSource;
+        return Value::record({{"geometry", source ? store.share(source->type, source) : Value{}}});
     };
     registerGenerator(classes, "TorusGeometry", [](const Args& a) {
         return makeTorusGeometry(optional(a, 0, 1), optional(a, 1, 0.4), optional(a, 2, 12),
@@ -1059,14 +1154,32 @@ void registerGeometryGenerators(Registry& classes) {
     ClassBinding& lathe = classes["LatheGeometry"];
     registerBufferGeometry(lathe);
     lathe.ctor = [](const Args& a, Store& store) {
-        std::vector<Vector2> points{{0, -0.5}, {0.5, 0}, {0, 0.5}};
-        if (!a.empty() && a.at(0).kind != Value::Kind::Undefined) {
-            points.clear();
-            for (const Value& ref : refsOf(a.at(0))) points.push_back(store.ref<Vector2>(ref, "Vector2"));
-            if (points.size() == 1) throw Unsupported{"LatheGeometry needs at least two points"};
+        auto refs = std::make_shared<std::vector<std::shared_ptr<Vector2>>>();
+        if (a.empty() || a.at(0).kind == Value::Kind::Undefined) {
+            for (Vector2 point : {Vector2{0, -0.5}, Vector2{0.5, 0}, Vector2{0, 0.5}})
+                refs->push_back(std::make_shared<Vector2>(point));
+        } else {
+            for (const Value& ref : refsOf(a.at(0))) refs->push_back(store.shared<Vector2>(ref, "Vector2"));
+            if (refs->size() == 1) throw Unsupported{"LatheGeometry needs at least two points"};
         }
-        return std::static_pointer_cast<void>(
-            makeLatheGeometry(points, optional(a, 1, 12), optional(a, 2, 0), optional(a, 3, 6.283185307179586)));
+        std::vector<Vector2> points;
+        for (const auto& point : *refs) points.push_back(*point);
+        auto geometry = makeLatheGeometry(points, optional(a, 1, 12), optional(a, 2, 0), optional(a, 3, 6.283185307179586));
+        geometry->lathePoints = refs;
+        return std::static_pointer_cast<void>(geometry);
+    };
+    lathe.getters.erase("parameters");
+    lathe.members["parameters"] = [](void* self, const Args&, Store& store) {
+        const auto& geometry = *as<BufferGeometry>(self);
+        if (!geometry.lathePoints) throw Unsupported{"missing LatheGeometry profile"};
+        std::vector<Value> points;
+        for (const auto& point : *geometry.lathePoints) points.push_back(store.share("Vector2", point));
+        auto params = Value::record({});
+        for (const auto& [key, text] : geometry.parameters) {
+            size_t at = 0;
+            params.fields.emplace_back(key, key == "points" ? Value::array(std::move(points)) : parameterValue(text, at));
+        }
+        return params;
     };
 }
 
@@ -1093,6 +1206,22 @@ std::string curveTypeArg(const Value& v) {
     return v.text;
 }
 
+template <typename C>
+void bindArcCache(ClassBinding& b) {
+    b.getters["__arcRevision"] = [](void* self) { return Value::of(double(as<C>(self)->arcRevision())); };
+    b.getters["cacheArcLengths"] = [](void* self) {
+        auto* curve = as<C>(self);
+        return curve->arcRevision() ? Value::list(curve->cachedArcLengths()) : Value{};
+    };
+    b.methods["__editArcLengths"] = [](void* self, const Args& args, Store&) {
+        const auto& v = args.at(0);
+        if (!as<C>(self)->arcRevision() || v.kind != Value::Kind::Numbers || !v.bytes.empty())
+            throw Unsupported{"expected a current arc-length cache and numeric array"};
+        as<C>(self)->editArcLengths(v.numbers);
+        return Value{};
+    };
+}
+
 template <typename CurveType>
 void registerCurve3(ClassBinding& b) {
     b.getters["type"] = [](void* self) { return string(as<CurveType>(self)->type); };
@@ -1102,11 +1231,7 @@ void registerCurve3(ClassBinding& b) {
     };
     b.getters["needsUpdate"] = [](void* self) { return Value::of(as<CurveType>(self)->needsUpdate); };
     b.setters["needsUpdate"] = [](void* self, const Value& v) { as<CurveType>(self)->needsUpdate = flag(v); };
-    // three's null until the first arc-length request, then the array it computed.
-    b.getters["cacheArcLengths"] = [](void* self) {
-        const auto& cache = as<CurveType>(self)->cachedArcLengths();
-        return cache.empty() ? Value{} : Value::list(cache);
-    };
+    bindArcCache<CurveType>(b);
     b.methods["getPoint"] = [](void* self, const Args& a, Store& store) {
         return vectorAnswer(as<CurveType>(self)->getPoint(number(a.at(0))), a, 1, store);
     };
@@ -1141,7 +1266,7 @@ void registerCurve3(ClassBinding& b) {
     };
     b.methods["updateArcLengths"] = [](void* self, const Args&, Store&) {
         as<CurveType>(self)->updateArcLengths();
-        return Value{};
+        return Value::undefined();
     };
     b.methods["getUtoTmapping"] = [](void* self, const Args& a, Store&) {
         const double distance = a.size() > 1 && a.at(1).kind == Value::Kind::Number ? a.at(1).number : 0;
@@ -1344,23 +1469,35 @@ void registerPath(ClassBinding& b) {
         as<P>(self)->setFromPoints(points);
         return chain();
     };
-    b.methods["arc"] = [](void* self, const Args& a, Store&) {
-        as<P>(self)->arc(number(a.at(0)), number(a.at(1)), number(a.at(2)), number(a.at(3)), number(a.at(4)), boolean(a, 5, false));
+    const auto supplied = [](const Args& a, size_t i) {
+        return i < a.size() && a.at(i).kind != Value::Kind::Undefined;
+    };
+    const auto scalar = [supplied](const Args& a, size_t i, double fallback) {
+        return supplied(a, i) ? number(a.at(i)) : fallback;
+    };
+    // Relative centers are added to currentPoint before EllipseCurve supplies defaults.
+    constexpr double missing = std::numeric_limits<double>::quiet_NaN();
+    constexpr double turn = 6.283185307179586;
+    b.methods["arc"] = [scalar, supplied](void* self, const Args& a, Store&) {
+        as<P>(self)->arc(scalar(a, 0, missing), scalar(a, 1, missing), scalar(a, 2, 1),
+                         scalar(a, 3, 0), scalar(a, 4, turn), supplied(a, 5) && flag(a.at(5)));
         return chain();
     };
-    b.methods["absarc"] = [](void* self, const Args& a, Store&) {
-        as<P>(self)->absarc(number(a.at(0)), number(a.at(1)), number(a.at(2)), number(a.at(3)), number(a.at(4)),
-                            boolean(a, 5, false));
+    b.methods["absarc"] = [scalar, supplied](void* self, const Args& a, Store&) {
+        as<P>(self)->absarc(scalar(a, 0, 0), scalar(a, 1, 0), scalar(a, 2, 1),
+                            scalar(a, 3, 0), scalar(a, 4, turn), supplied(a, 5) && flag(a.at(5)));
         return chain();
     };
-    b.methods["ellipse"] = [](void* self, const Args& a, Store&) {
-        as<P>(self)->ellipse(number(a.at(0)), number(a.at(1)), number(a.at(2)), number(a.at(3)), number(a.at(4)),
-                             number(a.at(5)), boolean(a, 6, false), optional(a, 7, 0));
+    b.methods["ellipse"] = [scalar, supplied](void* self, const Args& a, Store&) {
+        as<P>(self)->ellipse(scalar(a, 0, missing), scalar(a, 1, missing), scalar(a, 2, 1),
+                             scalar(a, 3, 1), scalar(a, 4, 0), scalar(a, 5, turn),
+                             supplied(a, 6) && flag(a.at(6)), scalar(a, 7, 0));
         return chain();
     };
-    b.methods["absellipse"] = [](void* self, const Args& a, Store&) {
-        as<P>(self)->absellipse(number(a.at(0)), number(a.at(1)), number(a.at(2)), number(a.at(3)), number(a.at(4)),
-                                number(a.at(5)), boolean(a, 6, false), optional(a, 7, 0));
+    b.methods["absellipse"] = [scalar, supplied](void* self, const Args& a, Store&) {
+        as<P>(self)->absellipse(scalar(a, 0, 0), scalar(a, 1, 0), scalar(a, 2, 1),
+                                scalar(a, 3, 1), scalar(a, 4, 0), scalar(a, 5, turn),
+                                supplied(a, 6) && flag(a.at(6)), scalar(a, 7, 0));
         return chain();
     };
     b.methods["closePath"] = [](void* self, const Args&, Store&) {
@@ -1368,13 +1505,6 @@ void registerPath(ClassBinding& b) {
         as<P>(self)->closePath();
         return chain();
     };
-    b.methods["getPoints"] = [](void* self, const Args& a, Store& store) {
-        std::vector<Value> out;
-        for (const Vector2& p : as<P>(self)->getPoints(optional(a, 0, 12)))
-            out.push_back(store.adopt("Vector2", std::make_shared<Vector2>(p)));
-        return Value::array(std::move(out));
-    };
-    b.methods["getLength"] = [](void* self, const Args&, Store&) { return Value::of(as<P>(self)->getLength()); };
     bindPointComponents<P>(b, "currentPoint", &P::currentPoint);
     fixedMember(b, "currentPoint", [](void* self, const Args&, Store& store) {
         return store.adoptAlias("Vector2", &as<P>(self)->currentPoint, self);
@@ -1421,11 +1551,7 @@ void registerCurve2(ClassBinding& b) {
     b.setters["arcLengthDivisions"] = [](void* self, const Value& v) { as<C>(self)->arcLengthDivisions = number(v); };
     b.getters["needsUpdate"] = [](void* self) { return Value::of(as<C>(self)->needsUpdate); };
     b.setters["needsUpdate"] = [](void* self, const Value& v) { as<C>(self)->needsUpdate = flag(v); };
-    // three's null until the first arc-length request, then the array it computed.
-    b.getters["cacheArcLengths"] = [](void* self) {
-        const auto& cache = as<C>(self)->cachedArcLengths();
-        return cache.empty() ? Value{} : Value::list(cache);
-    };
+    bindArcCache<C>(b);
     b.methods["getPoint"] = [](void* self, const Args& a, Store& store) {
         return vector2Answer(as<C>(self)->getPoint(number(a.at(0))), a, 1, store);
     };
@@ -1451,7 +1577,7 @@ void registerCurve2(ClassBinding& b) {
     };
     b.methods["updateArcLengths"] = [](void* self, const Args&, Store&) {
         as<C>(self)->updateArcLengths();
-        return Value{};
+        return Value::undefined();
     };
     b.methods["getUtoTmapping"] = [](void* self, const Args& a, Store&) {
         const double distance = a.size() > 1 && a.at(1).kind == Value::Kind::Number ? a.at(1).number : 0;
@@ -1660,7 +1786,12 @@ void bindCurvePath(ClassBinding& b) {
     };
     b.getters["cacheLengths"] = [](void* self) {
         const auto& cache = as<P>(self)->cachedCurveLengths();
-        return cache.empty() ? Value{} : Value::list(cache);
+        return cache ? Value::list(*cache) : Value{};
+    };
+    b.methods["getLength"] = [](void* self, const Args&, Store&) {
+        const auto* path = as<P>(self);
+        const double length = path->getLength();
+        return path->curves.empty() ? Value::undefined() : Value::of(length);
     };
     b.methods["add"] = [](void* self, const Args& a, Store& store) {
         as<P>(self)->curves.push_back(curve2Arg(store, a.at(0)));
@@ -1684,25 +1815,28 @@ void bindCurvePath(ClassBinding& b) {
     b.methods["getLengths"] = [](void* self, const Args& a, Store&) {
         const auto* path = as<P>(self);
         const double divisions = optional(a, 0, path->arcLengthDivisions);
-        if (path->curves.empty() && !(divisions >= 1)) return numbers(std::vector<double>{0});
+        if (path->curves.empty() && !(divisions >= 1)) (void)path->getCurveLengths();
         return numbers(path->getLengths(divisions));
     };
     b.methods["getPoints"] = [](void* self, const Args& a, Store& store) {
-        return vector2List(as<P>(self)->getPoints(optional(a, 0, 12)), store);
+        bool appendedFirst;
+        auto points = as<P>(self)->getPoints(optional(a, 0, 12), appendedFirst);
+        if (appendedFirst) points.pop_back();
+        auto result = vector2List(points, store);
+        if (appendedFirst) result.items.push_back(result.items.front());
+        return result;
     };
     b.methods["getSpacedPoints"] = [](void* self, const Args& a, Store& store) {
         // three pushes null for a point past the path, so an empty path answers nulls, not a refusal.
         const auto* path = as<P>(self);
-        const double divisions = optional(a, 0, 40);
+        std::vector<bool> missing;
+        const auto points = path->getSpacedPoints(optional(a, 0, 40), &missing);
         std::vector<Value> out;
-        for (double i = 0; i <= divisions; i += 1) {
-            try {
-                out.push_back(store.adopt("Vector2", std::make_shared<Vector2>(path->getPoint(i / divisions))));
-            } catch (const std::out_of_range&) {
-                out.push_back(Value{});
-            }
+        for (size_t i = 0; i < points.size(); ++i) {
+            if (path->autoClose && i + 1 == points.size()) out.push_back(out.front());
+            else if (missing[i]) out.push_back(Value{});
+            else out.push_back(store.adopt("Vector2", std::make_shared<Vector2>(points[i])));
         }
-        if (path->autoClose && !out.empty()) out.push_back(out.front());
         return Value::array(std::move(out));
     };
 }
@@ -1792,11 +1926,22 @@ void registerGeometryBindings(Registry& classes) {
         return chain();
     };
     registerBufferAttribute(classes["BufferAttribute"], "BufferAttribute");
+    classes["BufferAttribute"].getters["__indexClassBits"] = [](void* self) {
+        return Value::of(double(as<BufferAttribute>(self)->indexClassBits));
+    };
     // three's InstancedBufferAttribute: a BufferAttribute read once per instance (InstancedMesh's
-    // instanceMatrix and instanceColor). meshPerAttribute stays 1, the only value InstancedMesh uses.
+    // instanceMatrix and instanceColor). InstancedMesh uses a divisor of one.
     ClassBinding& instanced = classes["InstancedBufferAttribute"];
     registerBufferAttribute(instanced, "InstancedBufferAttribute");
-    instanced.getters["meshPerAttribute"] = [](void*) { return Value::of(1.0); };
+    instanced.getters["meshPerAttribute"] = [](void* self) {
+        const auto divisor = as<BufferAttribute>(self)->meshPerAttribute;
+        return divisor ? Value::of(*divisor) : Value::undefined();
+    };
+    instanced.setters["meshPerAttribute"] = [](void* self, const Value& v) {
+        auto& divisor = as<BufferAttribute>(self)->meshPerAttribute;
+        if (v.kind == Value::Kind::Undefined) divisor.reset();
+        else divisor = number(v);
+    };
     // PRD-879: one frame of core's world instance records (world-cell-records.ts) in one call, written to
     // the engine's own buffers: `__tnRecords(attributes, ops, payload)` answers each BOX op's seven numbers.
     instanced.methods["__tnRecords"] = [](void*, const Args& a, Store& store) {

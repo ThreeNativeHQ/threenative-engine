@@ -9,8 +9,8 @@
 //
 // Not ported, and why:
 //   - `clone`, `toJSON`: out of scope for the object model (PRD-508 phases 1-2).
-//   - `userData`, `animations`, `customDepthMaterial`, `customDistanceMaterial`, `static`:
-//     a bag, an animation list, renderer-only materials and a renderer fast-path flag.
+//   - `userData`, `animations`, `static`:
+//     a bag, an animation list and a renderer fast-path flag.
 //   - `onBeforeShadow`/`onAfterShadow`/`onBeforeRender`/`onAfterRender`: renderer callbacks that
 //     only a renderer calls (PRD-514).
 //   - `modelViewMatrix`, `normalMatrix`: the renderer's per-frame matrices (PRD-514).
@@ -34,6 +34,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #include "engine/scene/event.h"
@@ -319,6 +320,13 @@ public:
     Object3D* parent = nullptr;
     /** three's onBeforeRender: run before this object is drawn (RenderDatabase::render). */
     RenderCallback onBeforeRender;
+    // r188 Object3D.copy leaves these references on the destination. Clones start with both
+    // undefined. Keep the two optional slots off the common path until the first assignment.
+    struct ShadowMaterials {
+        using Slot = std::optional<std::shared_ptr<Material>>;  // empty = undefined, engaged null = null
+        Slot depth, distance;
+    };
+    std::unique_ptr<ShadowMaterials> shadowMaterials;
     std::vector<Object3D*> children;
 
     /** `Object3D.DEFAULT_UP`, the up direction a new object copies. */
@@ -432,6 +440,8 @@ public:
     void billboardFace(Object3D& camera, int lockAxis = 0);
 
     // ---- hierarchy
+    /** Direct children-array edits keep each child's parent pointer and dispatch no events. */
+    [[nodiscard]] bool setChildList(const std::vector<Object3D*>& next);
     Object3D& add(Object3D& object);
     Object3D& add(const std::vector<Object3D*>& objects);
     Object3D& remove(Object3D& object);
@@ -496,6 +506,9 @@ public:
     /** What a subclass derives from its world matrix (a camera's view, a skinned mesh's bind inverse), after a walk. */
     virtual void afterMatrixWorld() {}
 
+    /** Three's disposal notification leaves the object attached and reusable. */
+    void dispose();
+
     /** three's `copy` without its `recursive` branch: fields only, because `clone` is not ported. */
     Object3D& copy(const Object3D& source);
 
@@ -541,6 +554,10 @@ private:
     // The walk's step at this node: -1 when its subtree waits, else the force its children take.
     int visitMatrixWorldVisible(bool force, bool prune);
     void own(Object3D& child);
+    // A splice may restore these children. The links are borrowed until then.
+    std::unique_ptr<std::unordered_set<Object3D*>> detached_;
+    bool splicedOut() { return parent && parent->detached_ && parent->detached_->contains(this); }
+    void forgetSplice();
     void disown(Object3D& child);
 };
 

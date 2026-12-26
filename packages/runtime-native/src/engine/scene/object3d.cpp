@@ -4,6 +4,7 @@
 // its methods never re-enter. The one place this port could re-enter is a change callback, and the
 // two callbacks below use their own locals, so no temporary is shared across a re-entry.
 
+#include "engine/foundation/operation_trace.h"
 #include "engine/scene/object3d.h"
 #include "engine/foundation/flags.h"
 
@@ -312,6 +313,7 @@ bool Object3D::posesMeshElsewhere() {
 void Object3D::adjustSkinnedSubtree(int32_t delta) {
     for (Object3D* node = this; node != nullptr; node = node->parent) {
         node->skinnedSubtreeCount_ = uint32_t(int64_t(node->skinnedSubtreeCount_) + delta);
+        if (node->splicedOut()) break;
     }
 }
 void Object3D::markSkinnedNode() {
@@ -319,7 +321,7 @@ void Object3D::markSkinnedNode() {
     isSkinnedNode_ = true;
     adjustSkinnedSubtree(1);
     if (parent != nullptr) {
-        ++parent->directSkinnedChildren_;
+        if (!splicedOut()) ++parent->directSkinnedChildren_;
         markSkinnedHierarchy();
     }
 }
@@ -442,6 +444,7 @@ void Object3D::disableAllLayers() {
 // ------------------------------------------------------------------------------ transforms
 
 void Object3D::applyMatrix4(const Matrix4& m) {
+    TN_TRACE_OPERATION();
     prepareLocalTransformWrite();
     markLocalTransformDirty();
     if (matrixAutoUpdate) updateMatrix();
@@ -451,6 +454,7 @@ void Object3D::applyMatrix4(const Matrix4& m) {
 }
 
 Object3D& Object3D::applyQuaternion(const Quaternion& q) {
+    TN_TRACE_OPERATION();
     prepareLocalTransformWrite();
     quaternion.premultiply(q);
     bump();
@@ -458,30 +462,35 @@ Object3D& Object3D::applyQuaternion(const Quaternion& q) {
 }
 
 void Object3D::setRotationFromAxisAngle(const Vector3& axis, double angle) {
+    TN_TRACE_OPERATION();
     prepareLocalTransformWrite();
     quaternion.setFromAxisAngle(axis, angle);  // assumes the axis is normalized
     bump();
 }
 
 void Object3D::setRotationFromEuler(const Euler& euler) {
+    TN_TRACE_OPERATION();
     prepareLocalTransformWrite();
     quaternion.setFromEuler(euler, true);
     bump();
 }
 
 void Object3D::setRotationFromMatrix(const Matrix4& m) {
+    TN_TRACE_OPERATION();
     prepareLocalTransformWrite();
     quaternion.setFromRotationMatrix(m);  // assumes the upper 3x3 is a pure rotation
     bump();
 }
 
 void Object3D::setRotationFromQuaternion(const Quaternion& q) {
+    TN_TRACE_OPERATION();
     prepareLocalTransformWrite();
     quaternion.copy(q);  // assumes q is normalized
     bump();
 }
 
 Object3D& Object3D::rotateOnAxis(const Vector3& axis, double angle) {
+    TN_TRACE_OPERATION();
     prepareLocalTransformWrite();
     scratchQ1.setFromAxisAngle(axis, angle);
     quaternion.multiply(scratchQ1);
@@ -490,6 +499,7 @@ Object3D& Object3D::rotateOnAxis(const Vector3& axis, double angle) {
 }
 
 Object3D& Object3D::rotateOnWorldAxis(const Vector3& axis, double angle) {
+    TN_TRACE_OPERATION();
     prepareLocalTransformWrite();
     scratchQ1.setFromAxisAngle(axis, angle);
     quaternion.premultiply(scratchQ1);
@@ -497,13 +507,23 @@ Object3D& Object3D::rotateOnWorldAxis(const Vector3& axis, double angle) {
     return *this;
 }
 
-Object3D& Object3D::rotateX(double angle) { return rotateOnAxis(axisX, angle); }
+Object3D& Object3D::rotateX(double angle) {
+    TN_TRACE_OPERATION();
+    return rotateOnAxis(axisX, angle);
+}
 
-Object3D& Object3D::rotateY(double angle) { return rotateOnAxis(axisY, angle); }
+Object3D& Object3D::rotateY(double angle) {
+    TN_TRACE_OPERATION();
+    return rotateOnAxis(axisY, angle);
+}
 
-Object3D& Object3D::rotateZ(double angle) { return rotateOnAxis(axisZ, angle); }
+Object3D& Object3D::rotateZ(double angle) {
+    TN_TRACE_OPERATION();
+    return rotateOnAxis(axisZ, angle);
+}
 
 Object3D& Object3D::translateOnAxis(const Vector3& axis, double distance) {
+    TN_TRACE_OPERATION();
     prepareLocalTransformWrite();
     markLocalTransformDirty();
     scratchV1.copy(axis).applyQuaternion(quaternion);
@@ -512,23 +532,35 @@ Object3D& Object3D::translateOnAxis(const Vector3& axis, double distance) {
     return *this;
 }
 
-Object3D& Object3D::translateX(double distance) { return translateOnAxis(axisX, distance); }
+Object3D& Object3D::translateX(double distance) {
+    TN_TRACE_OPERATION();
+    return translateOnAxis(axisX, distance);
+}
 
-Object3D& Object3D::translateY(double distance) { return translateOnAxis(axisY, distance); }
+Object3D& Object3D::translateY(double distance) {
+    TN_TRACE_OPERATION();
+    return translateOnAxis(axisY, distance);
+}
 
-Object3D& Object3D::translateZ(double distance) { return translateOnAxis(axisZ, distance); }
+Object3D& Object3D::translateZ(double distance) {
+    TN_TRACE_OPERATION();
+    return translateOnAxis(axisZ, distance);
+}
 
 Vector3& Object3D::localToWorld(Vector3& vector) {
+    TN_TRACE_OPERATION();
     updateWorldMatrix(true, false);
     return vector.applyMatrix4(matrixWorld);
 }
 
 Vector3& Object3D::worldToLocal(Vector3& vector) {
+    TN_TRACE_OPERATION();
     updateWorldMatrix(true, false);
     return vector.applyMatrix4(scratchM1.copy(matrixWorld).invert());
 }
 
 void Object3D::lookAt(const Vector3& target) {
+    TN_TRACE_OPERATION();
     prepareLocalTransformWrite();
     // This method does not support objects having non-uniformly-scaled parent(s).
     scratchTarget.copy(target);  // three copies too, so a target that aliases a member survives
@@ -553,6 +585,7 @@ void Object3D::lookAt(const Vector3& target) {
 }
 
 void Object3D::lookAt(double x, double y, double z) {
+    TN_TRACE_OPERATION();
     scratchTarget.set(x, y, z);
     lookAt(scratchTarget);
 }
@@ -652,7 +685,8 @@ Object3D::~Object3D() {
     if (batchHidden_) batchHiddenRevision.fetch_add(1, std::memory_order_relaxed);  // its address may come back drawable
     // Only a linked object's death changes a children list. A scratch object (InstancedMesh::raycast
     // builds a Mesh per ray) left the counter alone, or every cache keyed on it dropped once per ray.
-    if (parent != nullptr || !children.empty()) markHierarchy(parent);
+    forgetSplice();  // a borrowed link was already excluded from the parent's skin counts
+    if (parent != nullptr || !children.empty() || detached_) markHierarchy(parent);
     const uint32_t selfContrib = (isSkinnedNode_ ? 1u : 0u) + (isBoneNode_ ? 1u : 0u);
     bool affectsSkin = !children.empty() && (skinnedSubtreeCount_ > selfContrib || isBoneNode_ || directSkinnedChildren_ > 0);
     if (parent != nullptr) {
@@ -660,6 +694,12 @@ Object3D::~Object3D() {
             affectsSkin = true;
         if (isSkinnedNode_ && parent->directSkinnedChildren_ > 0) --parent->directSkinnedChildren_;
         if (skinnedSubtreeCount_ > 0) parent->adjustSkinnedSubtree(-int32_t(skinnedSubtreeCount_));
+    }
+    if (detached_) {
+        for (Object3D* child : *detached_) {
+            if (isBoneNode_ || child->skinnedSubtreeCount_ > 0) affectsSkin = true;
+            child->parent = nullptr;
+        }
     }
     if (affectsSkin) markSkinnedHierarchy();
     for (Object3D* child : children) child->parent = nullptr;  // owned children die after this body
@@ -679,11 +719,78 @@ void Object3D::disown(Object3D& child) {
     if (found != owned_.end()) owned_.erase(found);
 }
 
+void Object3D::forgetSplice() {
+    if (!parent || !parent->detached_ || !parent->detached_->erase(this)) return;
+    if (parent->detached_->empty()) parent->detached_.reset();
+    parent = nullptr;
+}
+
+bool Object3D::setChildList(const std::vector<Object3D*>& next) {
+    TN_TRACE_OPERATION();
+    std::unordered_set<Object3D*> requested;
+    requested.reserve(next.size());
+    for (Object3D* child : next) {
+        if (!child || child == this || child->parent != this || !requested.insert(child).second) return false;
+    }
+    if (next == children) return true;
+
+    // Validate against both lists before changing either. A parent pointer alone
+    // cannot grant ownership of a node that was never attached.
+    std::unique_ptr<std::unordered_set<Object3D*>> omitted;
+    const auto account = [&](Object3D* child) {
+        if (requested.erase(child)) return;
+        if (!omitted) omitted = std::make_unique<std::unordered_set<Object3D*>>();
+        omitted->insert(child);
+    };
+    for (Object3D* child : children) account(child);
+    if (detached_) {
+        for (Object3D* child : *detached_) account(child);
+    }
+    if (!requested.empty()) return false;
+
+    std::vector<Object3D*> ordered(next);
+    std::vector<std::shared_ptr<Object3D>> owners;
+    owners.reserve(next.size());
+    uint32_t skinned = (isSkinnedNode_ ? 1u : 0u) + (isBoneNode_ ? 1u : 0u);
+    uint32_t direct = 0;
+    for (Object3D* child : ordered) {
+        if (auto keep = child->weak_from_this().lock()) owners.push_back(std::move(keep));
+        skinned += child->skinnedSubtreeCount_;
+        if (child->isSkinnedNode_) ++direct;
+    }
+    // Releasing an omitted child's last owner can synchronously call forgetSplice.
+    // Hold all old owners until the new lists and hierarchy counters are consistent.
+    children.swap(ordered);
+    detached_.swap(omitted);
+    owned_.swap(owners);
+    const bool affectsSkin = skinned > 0 || skinnedSubtreeCount_ > 0;
+    directSkinnedChildren_ = direct;
+    if (skinned != skinnedSubtreeCount_)
+        adjustSkinnedSubtree(int32_t(int64_t(skinned) - skinnedSubtreeCount_));
+    if (affectsSkin) markSkinnedHierarchy();
+    markHierarchy(this);
+    bump();
+    return true;
+}
+
+// A direct splice leaves the parent link intact, even outside the traversal list.
+static bool wouldCycle(Object3D* destination, Object3D& child) {
+    for (; destination; destination = destination->parent) {
+        if (destination == &child) return true;
+    }
+    return false;
+}
+
 Object3D& Object3D::add(Object3D& object) {
-    if (&object == this) return *this;  // three logs an error and returns; no exception crosses here
+    TN_TRACE_OPERATION();
+    if (wouldCycle(this, object)) return *this;  // three logs an error and returns; no exception crosses here
     // Re-parenting drops the old parent's hold: keep the object alive across it.
     const std::shared_ptr<Object3D> keep = object.weak_from_this().lock();
+    const bool linked = object.parent != nullptr;
     object.removeFromParent();
+    object.forgetSplice();
+    // A removal listener can have completed a different reparenting already.
+    if (linked && (object.parent || wouldCycle(this, object))) return *this;
     waste::debugAdd(waste::counters().sceneAdds);
     object.parent = this;
     children.push_back(&object);
@@ -709,6 +816,7 @@ Object3D& Object3D::add(const std::vector<Object3D*>& objects) {
 }
 
 Object3D& Object3D::remove(Object3D& object) {
+    TN_TRACE_OPERATION();
     const auto found = std::find(children.begin(), children.end(), &object);
     if (found == children.end()) return *this;
     const std::shared_ptr<Object3D> keep = object.weak_from_this().lock();  // alive until this returns
@@ -738,17 +846,21 @@ Object3D& Object3D::remove(const std::vector<Object3D*>& objects) {
 }
 
 Object3D& Object3D::removeFromParent() {
+    TN_TRACE_OPERATION();
     if (parent != nullptr) parent->remove(*this);
     return *this;
 }
 
 Object3D& Object3D::clear() {
+    TN_TRACE_OPERATION();
     // three splices the live array out of the spread; copying first is the same order, and the copy
     // matters: remove() erases from `children` while the loop walks it.
     return remove(std::vector<Object3D*>(children));
 }
 
 Object3D& Object3D::attach(Object3D& object) {
+    TN_TRACE_OPERATION();
+    if (wouldCycle(this, object)) return *this;
     // Adds object as a child of this, while maintaining the object's world transform.
     updateWorldMatrix(true, false);
     scratchM1.copy(matrixWorld).invert();
@@ -760,7 +872,11 @@ Object3D& Object3D::attach(Object3D& object) {
 
     object.applyMatrix4(scratchM1);
     const std::shared_ptr<Object3D> keep = object.weak_from_this().lock();
+    const bool linked = object.parent != nullptr;
     object.removeFromParent();
+    object.forgetSplice();
+    // A removal listener can have completed a different reparenting already.
+    if (linked && (object.parent || wouldCycle(this, object))) return *this;
     waste::debugAdd(waste::counters().sceneAdds);
     object.parent = this;
     children.push_back(&object);
@@ -784,6 +900,7 @@ Object3D& Object3D::attach(Object3D& object) {
 }
 
 Object3D* Object3D::getObjectById(uint64_t id) {
+    TN_TRACE_OPERATION();
     if (id_ == id) return this;
     for (Object3D* child : children) {
         if (Object3D* found = child->getObjectById(id)) return found;
@@ -791,7 +908,10 @@ Object3D* Object3D::getObjectById(uint64_t id) {
     return nullptr;
 }
 
-Object3D* Object3D::getObjectByName(std::string_view name) { return getObjectByProperty("name", name); }
+Object3D* Object3D::getObjectByName(std::string_view name) {
+    TN_TRACE_OPERATION();
+    return getObjectByProperty("name", name);
+}
 
 Object3D* Object3D::getObjectByProperty(std::string_view property, std::string_view value) {
     // three compares `this[property] === value`, so a property Object3D does not have matches nothing.
@@ -806,23 +926,27 @@ Object3D* Object3D::getObjectByProperty(std::string_view property, std::string_v
 // ------------------------------------------------------------------------------ world queries
 
 Vector3& Object3D::getWorldPosition(Vector3& target) {
+    TN_TRACE_OPERATION();
     updateWorldMatrix(true, false);
     return target.setFromMatrixPosition(matrixWorld);
 }
 
 Quaternion& Object3D::getWorldQuaternion(Quaternion& target) {
+    TN_TRACE_OPERATION();
     updateWorldMatrix(true, false);
     matrixWorld.decompose(scratchPosition, target, scratchScale);
     return target;
 }
 
 Vector3& Object3D::getWorldScale(Vector3& target) {
+    TN_TRACE_OPERATION();
     updateWorldMatrix(true, false);
     matrixWorld.decompose(scratchPosition, scratchQuaternion, target);
     return target;
 }
 
 Vector3& Object3D::getWorldDirection(Vector3& target) {
+    TN_TRACE_OPERATION();
     updateWorldMatrix(true, false);
     const double* e = matrixWorld.elements.data();
     return target.set(e[8], e[9], e[10]).normalize();
@@ -865,6 +989,7 @@ inline bool bitsDiffer(const std::array<double, 16>& a, const std::array<double,
 }  // namespace
 
 void Object3D::updateMatrix() {
+    TN_TRACE_OPERATION();
     materializeLocalTransform();
     Matrix4 composed;
     if (!pivot.has_value() && quaternion.x == 0.0 && quaternion.y == 0.0 && quaternion.z == 0.0 && quaternion.w == 1.0 &&
@@ -963,6 +1088,7 @@ bool Object3D::updateMatrixWorldSelf(bool force, bool identityParent, bool plain
 }
 
 void Object3D::updateMatrixWorld(bool force) {
+    TN_TRACE_OPERATION();
     if (skipsGpuJointSubtree()) { ++gpuBoundaryVisits_; return; }
     force = updateMatrixWorldSelf(force);
     for (Object3D* child : children) child->updateMatrixWorld(force);
@@ -1064,6 +1190,7 @@ uint32_t Object3D::updateMatrixWorldVisibleJobs(bool force, bool prune) {
 }
 
 bool Object3D::updateWorldMatrix(bool updateParents, bool updateChildren, bool force) {
+    TN_TRACE_OPERATION();
     lastWorldEvaluation_ = ++matrixEvaluations_;
     materializeLocalTransform();
     Object3D* const parent_ = parent;
@@ -1099,7 +1226,14 @@ bool Object3D::updateWorldMatrix(bool updateParents, bool updateChildren, bool f
     return force;
 }
 
+void Object3D::dispose() {
+    TN_TRACE_OPERATION();
+    Event event{"dispose"};
+    dispatchEvent(event);
+}
+
 Object3D& Object3D::copy(const Object3D& source) {
+    TN_TRACE_OPERATION();
     const_cast<Object3D&>(source).materializeLocalTransform();
     prepareLocalTransformWrite();
     markLocalTransformDirty();

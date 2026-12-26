@@ -148,6 +148,8 @@ readonly instanceCount: number;
 readonly maxInstanceCount: number;
 perObjectFrustumCulled: boolean;
 sortObjects: boolean;
+boundingBox: Box3 | null;
+boundingSphere: Sphere | null;
 
   addGeometry(geometry: BufferGeometry, reservedVertexRange?: number, reservedIndexRange?: number): number;
 
@@ -166,6 +168,16 @@ sortObjects: boolean;
   setMatrixAt(instanceId: number, matrix: Matrix4): this;
 
   setVisibleAt(instanceId: number, visible: boolean): this;
+
+  computeBoundingBox(): void;
+
+  computeBoundingSphere(): void;
+
+  deleteGeometry(geometryId: number): this;
+
+  getGeometryIdAt(instanceId: number): number;
+
+  optimize(): this;
 }
 
 /** Catalog partial (native-not-implemented): three/Blending. */
@@ -404,7 +416,7 @@ indirectOffset: number | number[];
 attributes: Record<string, BufferAttribute>;
 morphAttributes: { position?: Array<BufferAttribute | InterleavedBufferAttribute> | undefined; normal?: Array<BufferAttribute | InterleavedBufferAttribute> | undefined; color?: Array<BufferAttribute | InterleavedBufferAttribute> | undefined; };
 morphTargetsRelative: boolean;
-groups: string;
+groups: { start: number; count: number; materialIndex?: number }[];
 boundingBox: Box3 | null;
 boundingSphere: Sphere | null;
 drawRange: { start: number; count: number; };
@@ -482,6 +494,14 @@ readonly revision: number;
   toNonIndexed(): BufferGeometry;
 
   translate(x: number, y: number, z: number): this;
+}
+
+/** Catalog supported: three/webgpu/BundleGroup. */
+export declare class BundleGroup extends Group {
+constructor();
+readonly isBundleGroup: true;
+version: number;
+set needsUpdate(value: boolean);
 }
 
 /** Catalog partial (native-not-implemented): three/ByteType. */
@@ -754,6 +774,7 @@ export declare const DepthStencilFormat: 1027;
 /** Catalog supported: three/DepthTexture. */
 export declare class DepthTexture extends Texture {
 constructor(width?: number, height?: number, type?: number);
+compareFunction: number | null;
 
   dispose(): void;
 }
@@ -847,7 +868,7 @@ export type EulerTuple = [ x: number, y: number, z: number, order?: EulerOrder ]
 /** Catalog partial (native-not-implemented): three/Event. */
 export type Event = { type: string; target: unknown; };
 
-/** Catalog partial (native-not-implemented): three/EventDispatcher. */
+/** Catalog supported: three/EventDispatcher. */
 export declare class EventDispatcher {
 constructor();
   /** callback listener: EventListener */
@@ -1035,6 +1056,7 @@ export declare class LOD extends Object3D {
 constructor();
 autoUpdate: boolean;
 readonly levels: Array<{ object: Object3D; distance: number; hysteresis: number; }>;
+transition: boolean;
 
   addLevel(object: Object3D, distance?: number, hysteresis?: number): this;
 
@@ -1045,6 +1067,8 @@ readonly levels: Array<{ object: Object3D; distance: number; hysteresis: number;
   removeLevel(distance: number): boolean;
 
   update(camera: Camera): void;
+
+  getTransitionProgress(): number;
 }
 
 /** Catalog supported: three/LatheGeometry. */
@@ -1098,8 +1122,11 @@ constructor();
 morphTargetInfluences: number[] | undefined;
 geometry: BufferGeometry;
 material: Material;
+morphTargetDictionary: { [x: string]: number; } | undefined;
 
   updateMorphTargets(): void;
+
+  computeLineDistances(): this;
 }
 
 /** Catalog supported: three/Line3. */
@@ -1171,6 +1198,25 @@ visible: boolean;
 alphaToCoverage: boolean;
 version: number;
 depthPrepass: boolean;
+linecap: "butt" | "round" | "square";
+linejoin: "round" | "bevel" | "miter";
+clipIntersection: boolean;
+clipShadows: boolean;
+dithering: boolean;
+precision: ("highp" | "mediump" | "lowp") | null;
+allowOverride: boolean;
+blendAlpha: number;
+depthFunc: DepthModes;
+stencilFail: StencilOp;
+stencilFunc: StencilFunc;
+stencilFuncMask: number;
+stencilRef: number;
+stencilWrite: boolean;
+stencilWriteMask: number;
+stencilZFail: StencilOp;
+stencilZPass: StencilOp;
+blendColor: Color;
+clippingPlanes: Array<Plane> | null;
 
   clone(): this;
 
@@ -1616,6 +1662,146 @@ alphaToCoverage: boolean;
 version: number;
 aoMapIntensity: number;
 depthPrepass: boolean;
+wireframeLinecap: "round" | "bevel" | "miter";
+wireframeLinejoin: "round" | "bevel" | "miter";
+wireframeLinewidth: number;
+clipIntersection: boolean;
+clipShadows: boolean;
+dithering: boolean;
+precision: ("highp" | "mediump" | "lowp") | null;
+allowOverride: boolean;
+blendAlpha: number;
+depthFunc: DepthModes;
+stencilFail: StencilOp;
+stencilFunc: StencilFunc;
+stencilFuncMask: number;
+stencilRef: number;
+stencilWrite: boolean;
+stencilWriteMask: number;
+stencilZFail: StencilOp;
+stencilZPass: StencilOp;
+wireframe: boolean;
+blendColor: Color;
+clippingPlanes: Array<Plane> | null;
+
+  clone(): this;
+
+  copy(source: Material): this;
+
+  dispose(): void;
+
+  setValues(values?: MaterialParameters): void;
+}
+
+/** Catalog supported: three/webgpu/MeshLambertNodeMaterial. */
+export declare class MeshLambertNodeMaterial extends Material {
+constructor(parameters?: Partial<MeshLambertNodeMaterial>);
+allowOverride: boolean;
+alphaHash: boolean;
+alphaTest: number;
+alphaTestNode: Node | null;
+alphaToCoverage: boolean;
+aoMapIntensity: number;
+aoNode: Node | null;
+backdropAlphaNode: Node | null;
+backdropNode: Node | null;
+blendAlpha: number;
+blendDst: BlendingDstFactor;
+blendDstAlpha: BlendingDstFactor | null;
+blendEquation: BlendingEquation;
+blendEquationAlpha: BlendingEquation | null;
+blendSrc: BlendingSrcFactor;
+blendSrcAlpha: BlendingSrcFactor | null;
+blending: Blending;
+bumpScale: number;
+castShadowNode: Node | null;
+castShadowPositionNode: Node | null;
+clipIntersection: boolean;
+clipShadows: boolean;
+colorNode: Node<"float"> | Node<"vec2"> | Node<"vec3"> | Node<"vec4"> | Node<"color"> | null;
+colorWrite: boolean;
+combine: Combine;
+contextNode: Node | null;
+depthFunc: DepthModes;
+depthNode: Node | null;
+depthPrepass: boolean;
+depthTest: boolean;
+depthWrite: boolean;
+displacementBias: number;
+displacementScale: number;
+dithering: boolean;
+emissiveIntensity: number;
+emissiveNode: Node | null;
+envMapIntensity: number;
+envNode: Node | null;
+flatShading: boolean;
+fog: boolean;
+forceSinglePass: boolean;
+fragmentNode: Node | null;
+geometryNode: Node | null;
+readonly id: number;
+lightMapIntensity: number;
+lightMapNode: Node | null;
+lights: boolean;
+lightsNode: Node | null;
+maskNode: Node | null;
+maskShadowNode: Node | null;
+maxPositionOffset: number;
+mrtNode: MRTNode | null;
+name: string;
+normalMapType: NormalMapTypes;
+normalNode: Node | null;
+opacity: number;
+opacityNode: Node | null;
+outputNode: Node | null;
+polygonOffset: boolean;
+polygonOffsetFactor: number;
+polygonOffsetUnits: number;
+positionNode: Node | null;
+precision: ("highp" | "mediump" | "lowp") | null;
+premultipliedAlpha: boolean;
+receivedShadowNode: Node | null;
+receivedShadowPositionNode: Node | null;
+reflectivity: number;
+refractionRatio: number;
+side: Side;
+stencilFail: StencilOp;
+stencilFunc: StencilFunc;
+stencilFuncMask: number;
+stencilRef: number;
+stencilWrite: boolean;
+stencilWriteMask: number;
+stencilZFail: StencilOp;
+stencilZPass: StencilOp;
+toneMapped: boolean;
+transparent: boolean;
+twoSidedFoliage: boolean;
+readonly type: string;
+version: number;
+vertexColors: boolean;
+vertexNode: Node | null;
+visible: boolean;
+wireframe: boolean;
+wireframeLinecap: "round" | "bevel" | "miter";
+wireframeLinejoin: "round" | "bevel" | "miter";
+wireframeLinewidth: number;
+alphaMap: Texture | null;
+aoMap: Texture | null;
+blendColor: Color;
+bumpMap: Texture | null;
+clippingPlanes: Array<Plane> | null;
+color: Color;
+displacementMap: Texture | null;
+emissive: Color;
+emissiveMap: Texture | null;
+envMap: Texture | null;
+envMapRotation: Euler;
+lightMap: Texture | null;
+map: Texture | null;
+normalMap: Texture | null;
+normalScale: Vector2;
+specularMap: Texture | null;
+subsurfaceColor: Color | undefined;
 
   clone(): this;
 
@@ -1797,6 +1983,27 @@ maskShadowNode: Node | null;
 alphaToCoverage: boolean;
 version: number;
 depthPrepass: boolean;
+wireframeLinecap: "round" | "bevel" | "miter";
+wireframeLinejoin: "round" | "bevel" | "miter";
+wireframeLinewidth: number;
+clipIntersection: boolean;
+clipShadows: boolean;
+dithering: boolean;
+precision: ("highp" | "mediump" | "lowp") | null;
+allowOverride: boolean;
+blendAlpha: number;
+depthFunc: DepthModes;
+stencilFail: StencilOp;
+stencilFunc: StencilFunc;
+stencilFuncMask: number;
+stencilRef: number;
+stencilWrite: boolean;
+stencilWriteMask: number;
+stencilZFail: StencilOp;
+stencilZPass: StencilOp;
+wireframe: boolean;
+blendColor: Color;
+clippingPlanes: Array<Plane> | null;
 
   clone(): this;
 
@@ -1931,6 +2138,23 @@ maskShadowNode: Node | null;
 alphaToCoverage: boolean;
 version: number;
 depthPrepass: boolean;
+clipIntersection: boolean;
+clipShadows: boolean;
+dithering: boolean;
+precision: ("highp" | "mediump" | "lowp") | null;
+allowOverride: boolean;
+blendAlpha: number;
+depthFunc: DepthModes;
+stencilFail: StencilOp;
+stencilFunc: StencilFunc;
+stencilFuncMask: number;
+stencilRef: number;
+stencilWrite: boolean;
+stencilWriteMask: number;
+stencilZFail: StencilOp;
+stencilZPass: StencilOp;
+blendColor: Color;
+clippingPlanes: Array<Plane> | null;
 
   clone(): this;
 
@@ -2117,6 +2341,8 @@ readonly revision: number;
   removeEventListener(type: string, listener: EventListener): void;
 
   intersectsFrustum(frustum: Frustum): boolean;
+
+  dispose(): void;
 }
 
 /** Catalog partial (native-not-implemented): three/ObjectSpaceNormalMap. */
@@ -2301,6 +2527,7 @@ intensity: number;
 color: Color;
 readonly shadow: PointLightShadow;
 sourceRadius: number;
+power: number;
 }
 
 /** Catalog supported: three/Points. */
@@ -2309,6 +2536,7 @@ constructor();
 morphTargetInfluences: number[] | undefined;
 geometry: BufferGeometry;
 material: Material;
+morphTargetDictionary: { [x: string]: number; } | undefined;
 
   updateMorphTargets(): void;
 }
@@ -2351,6 +2579,23 @@ map: Texture | null;
 alphaToCoverage: boolean;
 version: number;
 depthPrepass: boolean;
+clipIntersection: boolean;
+clipShadows: boolean;
+dithering: boolean;
+precision: ("highp" | "mediump" | "lowp") | null;
+allowOverride: boolean;
+blendAlpha: number;
+depthFunc: DepthModes;
+stencilFail: StencilOp;
+stencilFunc: StencilFunc;
+stencilFuncMask: number;
+stencilRef: number;
+stencilWrite: boolean;
+stencilWriteMask: number;
+stencilZFail: StencilOp;
+stencilZPass: StencilOp;
+blendColor: Color;
+clippingPlanes: Array<Plane> | null;
 
   clone(): this;
 
@@ -2715,6 +2960,8 @@ constructor();
 readonly boneMatrices: Float32Array | null;
 readonly bones: Bone[];
 boneInverses: Matrix4[];
+boneTexture: DataTexture | null;
+previousBoneTexture: DataTexture | null;
 
   calculateInverses(): void;
 
@@ -2723,6 +2970,10 @@ boneInverses: Matrix4[];
   update(): void;
 
   getBoneByName(name: string): undefined | Bone;
+
+  init(): void;
+
+  dispose(): void;
 }
 
 /** Catalog supported: three/webgpu/SkinnedMesh. */
@@ -2822,6 +3073,7 @@ morphTargetInfluences: number[];
 geometry: BufferGeometry;
 material: SpriteMaterial;
 readonly center: Vector2;
+readonly modelViewMatrix: Matrix4;
 
   updateMorphTargets(): void;
 }
@@ -2864,6 +3116,23 @@ visible: boolean;
 alphaToCoverage: boolean;
 version: number;
 depthPrepass: boolean;
+clipIntersection: boolean;
+clipShadows: boolean;
+dithering: boolean;
+precision: ("highp" | "mediump" | "lowp") | null;
+allowOverride: boolean;
+blendAlpha: number;
+depthFunc: DepthModes;
+stencilFail: StencilOp;
+stencilFunc: StencilFunc;
+stencilFuncMask: number;
+stencilRef: number;
+stencilWrite: boolean;
+stencilWriteMask: number;
+stencilZFail: StencilOp;
+stencilZPass: StencilOp;
+blendColor: Color;
+clippingPlanes: Array<Plane> | null;
 
   clone(): this;
 
@@ -2987,6 +3256,7 @@ export declare const TangentSpaceNormalMap: 0;
 export declare class Texture extends EventDispatcher {
 constructor(image?: unknown, mapping?: number, wrapS?: Wrapping, wrapT?: Wrapping, magFilter?: MagnificationTextureFilter, minFilter?: MinificationTextureFilter, format?: number, type?: number, anisotropy?: number, colorSpace?: string);
 set needsUpdate(value: boolean);
+set needsPMREMUpdate(value: boolean);
 colorSpace: string;
 magFilter: MagnificationTextureFilter;
 minFilter: MinificationTextureFilter;
@@ -3005,6 +3275,18 @@ readonly source: Source;
 format: number;
 type: number;
 readonly center: Vector2;
+readonly matrix: Matrix3;
+readonly updateRanges: Array<{ start: number; count: number }>;
+pmremVersion: number;
+unpackAlignment: number;
+channel: number;
+internalFormat: string | null;
+matrixAutoUpdate: boolean;
+mipmapsAutoUpdate: boolean;
+normalized: boolean;
+isArrayTexture: boolean;
+isPMREMTexture: boolean;
+premultiplyAlpha: boolean;
   /** callback listener: EventListener */
   addEventListener(type: string, listener: EventListener): void;
 
@@ -3017,6 +3299,14 @@ readonly center: Vector2;
   hasEventListener(type: string, listener: EventListener): boolean;
   /** callback listener: EventListener */
   removeEventListener(type: string, listener: EventListener): void;
+
+  updateMatrix(): void;
+
+  addUpdateRange(start: number, count: number): void;
+
+  clearUpdateRanges(): void;
+
+  copy(source: Texture): this;
 }
 
 /** Catalog supported: three/ToneMapping. */
@@ -3650,6 +3940,46 @@ visible: boolean;
 alphaToCoverage: boolean;
 version: number;
 depthPrepass: boolean;
+wireframeLinecap: "round" | "bevel" | "miter";
+wireframeLinejoin: "round" | "bevel" | "miter";
+wireframeLinewidth: number;
+clipIntersection: boolean;
+clipShadows: boolean;
+dithering: boolean;
+precision: ("highp" | "mediump" | "lowp") | null;
+allowOverride: boolean;
+blendAlpha: number;
+depthFunc: DepthModes;
+stencilFail: StencilOp;
+stencilFunc: StencilFunc;
+stencilFuncMask: number;
+stencilRef: number;
+stencilWrite: boolean;
+stencilWriteMask: number;
+stencilZFail: StencilOp;
+stencilZPass: StencilOp;
+aoMapIntensity: number;
+bumpScale: number;
+combine: Combine;
+displacementBias: number;
+displacementScale: number;
+envMapIntensity: number;
+lightMapIntensity: number;
+normalMapType: NormalMapTypes;
+reflectivity: number;
+refractionRatio: number;
+wireframe: boolean;
+alphaMap: Texture | null;
+aoMap: Texture | null;
+blendColor: Color;
+bumpMap: Texture | null;
+clippingPlanes: Array<Plane> | null;
+displacementMap: Texture | null;
+emissiveMap: Texture | null;
+envMap: Texture | null;
+envMapRotation: Euler;
+lightMap: Texture | null;
+specularMap: Texture | null;
 
   clone(): this;
 
@@ -3705,6 +4035,46 @@ visible: boolean;
 alphaToCoverage: boolean;
 version: number;
 depthPrepass: boolean;
+wireframeLinecap: "round" | "bevel" | "miter";
+wireframeLinejoin: "round" | "bevel" | "miter";
+wireframeLinewidth: number;
+clipIntersection: boolean;
+clipShadows: boolean;
+dithering: boolean;
+precision: ("highp" | "mediump" | "lowp") | null;
+allowOverride: boolean;
+blendAlpha: number;
+depthFunc: DepthModes;
+stencilFail: StencilOp;
+stencilFunc: StencilFunc;
+stencilFuncMask: number;
+stencilRef: number;
+stencilWrite: boolean;
+stencilWriteMask: number;
+stencilZFail: StencilOp;
+stencilZPass: StencilOp;
+aoMapIntensity: number;
+bumpScale: number;
+combine: Combine;
+displacementBias: number;
+displacementScale: number;
+envMapIntensity: number;
+lightMapIntensity: number;
+normalMapType: NormalMapTypes;
+reflectivity: number;
+refractionRatio: number;
+wireframe: boolean;
+alphaMap: Texture | null;
+aoMap: Texture | null;
+blendColor: Color;
+bumpMap: Texture | null;
+clippingPlanes: Array<Plane> | null;
+displacementMap: Texture | null;
+emissiveMap: Texture | null;
+envMap: Texture | null;
+envMapRotation: Euler;
+lightMap: Texture | null;
+specularMap: Texture | null;
 
   clone(): this;
 
@@ -3736,6 +4106,8 @@ clearcoatNormalScale: Vector2;
 clearcoatRoughnessMap: Texture | null;
 anisotropyRotation: number;
 anisotropyMap: Texture | null;
+diffuseRoughness: number;
+retroreflectivity: number;
 }
 
 /** Catalog supported: three/Ray. */
@@ -3788,7 +4160,7 @@ readonly origin: Vector3;
 /** Catalog supported: three/InstancedBufferAttribute. */
 export declare class InstancedBufferAttribute extends BufferAttribute {
 constructor(array: TypedArray, itemSize: number, normalized?: boolean, meshPerAttribute?: number);
-readonly meshPerAttribute: number;
+meshPerAttribute: number;
 }
 
 /** Catalog supported: three/SpotLight. */
@@ -3803,6 +4175,8 @@ color: Color;
 target: Object3D;
 readonly shadow: SpotLightShadow;
 sourceRadius: number;
+power: number;
+map: Texture | null;
 }
 
 /** Catalog supported: three/AnimationAction. */
@@ -3870,7 +4244,7 @@ zeroSlopeAtStart: boolean;
 export type Face = { a: number; b: number; c: number; normal: Vector3; materialIndex: number };
 
 /** Catalog supported: three/Intersection. */
-export type Intersection = { distance: number; point: Vector3; object: Object3D; face: Face; faceIndex: number; uv?: Vector2; uv1?: Vector2; normal?: Vector3; barycoord: Vector3; instanceId?: number };
+export type Intersection = { distance: number; point: Vector3; object: Object3D; face: Face; faceIndex: number; uv?: Vector2; uv1?: Vector2; normal?: Vector3; barycoord: Vector3; instanceId?: number; batchId?: number };
 
 /** Catalog supported: three/DirectionalLightShadow. */
 export declare class DirectionalLightShadow {
@@ -3884,10 +4258,14 @@ readonly mapSize: Vector2;
 autoUpdate: boolean;
 needsUpdate: boolean;
 readonly matrix: Matrix4;
+map: RenderTarget | null;
+mapPass: RenderTarget | null;
 
   getFrustum(): Frustum;
 
   updateMatrices(light: Object3D): void;
+
+  dispose(): void;
 }
 
 /** Catalog supported: three/PointLightShadow. */
@@ -3902,10 +4280,14 @@ readonly mapSize: Vector2;
 autoUpdate: boolean;
 needsUpdate: boolean;
 readonly matrix: Matrix4;
+map: RenderTarget | null;
+mapPass: RenderTarget | null;
 
   getFrustum(): Frustum;
 
   updateMatrices(light: Object3D): void;
+
+  dispose(): void;
 }
 
 /** Catalog supported: three/Source. */
@@ -3929,10 +4311,14 @@ readonly mapSize: Vector2;
 autoUpdate: boolean;
 needsUpdate: boolean;
 readonly matrix: Matrix4;
+map: RenderTarget | null;
+mapPass: RenderTarget | null;
 
   getFrustum(): Frustum;
 
   updateMatrices(light: Object3D): void;
+
+  dispose(): void;
 }
 
 /** Catalog supported: three/PropertyBinding. */
@@ -3988,6 +4374,13 @@ export declare function modelWorldMatrix(): void;
 /** Catalog supported: three/DataArrayTexture. */
 export declare class DataArrayTexture extends Texture {
 constructor();
+wrapR: Wrapping;
+readonly isDataArrayTexture: true;
+layerUpdates: Set<number>;
+
+  addLayerUpdate(layerIndex: number): void;
+
+  clearLayerUpdates(): void;
 }
 
 /** Catalog supported: three/MeshPhysicalNodeMaterial. */
@@ -4011,6 +4404,8 @@ specularColorMap: Texture | null;
 specularIntensityMap: Texture | null;
 anisotropyRotation: number;
 anisotropyMap: Texture | null;
+diffuseRoughness: number;
+retroreflectivity: number;
 }
 
 /** Catalog partial (graph-authoring-only, constructor-not-bound): three/webgpu/MRTNode. */
@@ -4422,4 +4817,240 @@ constructor();
 /** Catalog supported: three/WireframeGeometry. */
 export declare class WireframeGeometry extends BufferGeometry {
 constructor();
+}
+
+/** Catalog supported: three/RectAreaLight. */
+export declare class RectAreaLight extends Object3D {
+constructor(color?: ColorRepresentation, intensity?: number, width?: number, height?: number);
+color: Color;
+intensity: number;
+width: number;
+height: number;
+power: number;
+}
+
+/** Catalog supported: three/webgpu/ClippingGroup. */
+export declare class ClippingGroup extends Group {
+constructor();
+clipIntersection: boolean;
+clipShadows: boolean;
+enabled: boolean;
+readonly isClippingGroup: true;
+clippingPlanes: Array<Plane>;
+}
+
+/** Catalog supported: three/LightShadow. */
+export declare class LightShadow {
+constructor(camera?: Camera | null);
+autoUpdate: boolean;
+bias: number;
+blurSamples: number;
+intensity: number;
+mapType: number;
+needsUpdate: boolean;
+normalBias: number;
+radius: number;
+camera: Camera | null | undefined;
+map: RenderTarget | null;
+mapPass: RenderTarget | null;
+readonly mapSize: Vector2;
+readonly matrix: Matrix4;
+biasNode: Node | null;
+filterNode: ((options: { depthTexture: Texture; shadowCoord: Node; shadow: LightShadow; depthLayer: number }) => Node) | null;
+shadowNode: Node | null;
+
+  clone(): this;
+
+  copy(source: LightShadow): this;
+
+  dispose(): void;
+
+  getCamera(viewportIndex?: number): Camera | null | undefined;
+
+  getFrameExtents(): Vector2;
+
+  getFrustum(): Frustum;
+
+  getViewport(viewportIndex: number): Vector4 | undefined;
+
+  getViewportCount(): number;
+}
+
+/** Catalog supported: three/webgpu/IESSpotLight. */
+export declare class IESSpotLight extends SpotLight {
+constructor(color?: ColorRepresentation, intensity?: number, distance?: number, angle?: number, penumbra?: number, decay?: number);
+iesMap: Texture | null;
+}
+
+/** Catalog supported: three/webgpu/ProjectorLight. */
+export declare class ProjectorLight extends SpotLight {
+constructor(color?: ColorRepresentation, intensity?: number, distance?: number, angle?: number, penumbra?: number, decay?: number);
+aspect: number | null;
+}
+
+/** Catalog supported: three/LightProbe. */
+export declare class LightProbe extends Object3D {
+constructor(sh?: SphericalHarmonics3, intensity?: number);
+readonly isLightProbe: true;
+readonly isLight: true;
+intensity: number;
+color: Color;
+sh: SphericalHarmonics3;
+}
+
+/** Catalog supported: three/SphericalHarmonics3. */
+export declare class SphericalHarmonics3 {
+constructor();
+static getBasisAt(normal: Vector3, shBasis: number[]): void;
+readonly isSphericalHarmonics3: true;
+readonly coefficients: Array<Vector3>;
+
+  add(sh: SphericalHarmonics3): SphericalHarmonics3;
+
+  addScaledSH(sh: SphericalHarmonics3, s: number): SphericalHarmonics3;
+
+  clone(): this;
+
+  copy(sh: SphericalHarmonics3): SphericalHarmonics3;
+
+  equals(sh: SphericalHarmonics3): boolean;
+
+  fromArray(array: number[] | ArrayLike<number>, offset?: number): this;
+
+  getAt(normal: Vector3, target: Vector3): Vector3;
+
+  getIrradianceAt(normal: Vector3, target: Vector3): Vector3;
+
+  lerp(sh: SphericalHarmonics3, alpha: number): SphericalHarmonics3;
+
+  scale(s: number): SphericalHarmonics3;
+
+  set(coefficients: Array<Vector3>): SphericalHarmonics3;
+
+  toArray(array?: number[], offset?: number): number[];
+
+  zero(): SphericalHarmonics3;
+}
+
+/** Catalog supported: three/webgpu/MeshPhongNodeMaterial. */
+export declare class MeshPhongNodeMaterial extends Material {
+constructor(parameters?: Partial<MeshPhongNodeMaterial>);
+allowOverride: boolean;
+alphaHash: boolean;
+alphaTest: number;
+alphaTestNode: Node | null;
+alphaToCoverage: boolean;
+aoMapIntensity: number;
+aoNode: Node | null;
+backdropAlphaNode: Node | null;
+backdropNode: Node | null;
+blendAlpha: number;
+blendDst: BlendingDstFactor;
+blendDstAlpha: BlendingDstFactor | null;
+blendEquation: BlendingEquation;
+blendEquationAlpha: BlendingEquation | null;
+blendSrc: BlendingSrcFactor;
+blendSrcAlpha: BlendingSrcFactor | null;
+blending: Blending;
+bumpScale: number;
+castShadowNode: Node | null;
+castShadowPositionNode: Node | null;
+clipIntersection: boolean;
+clipShadows: boolean;
+colorNode: Node<"float"> | Node<"vec2"> | Node<"vec3"> | Node<"vec4"> | Node<"color"> | null;
+colorWrite: boolean;
+combine: Combine;
+contextNode: Node | null;
+depthFunc: DepthModes;
+depthNode: Node | null;
+depthPrepass: boolean;
+depthTest: boolean;
+depthWrite: boolean;
+displacementBias: number;
+displacementScale: number;
+dithering: boolean;
+emissiveIntensity: number;
+emissiveNode: Node | null;
+envMapIntensity: number;
+envNode: Node | null;
+flatShading: boolean;
+fog: boolean;
+forceSinglePass: boolean;
+fragmentNode: Node | null;
+geometryNode: Node | null;
+readonly id: number;
+lightMapIntensity: number;
+lightMapNode: Node | null;
+lights: boolean;
+lightsNode: Node | null;
+maskNode: Node | null;
+maskShadowNode: Node | null;
+maxPositionOffset: number;
+mrtNode: MRTNode | null;
+name: string;
+normalMapType: NormalMapTypes;
+normalNode: Node | null;
+opacity: number;
+opacityNode: Node | null;
+outputNode: Node | null;
+polygonOffset: boolean;
+polygonOffsetFactor: number;
+polygonOffsetUnits: number;
+positionNode: Node | null;
+precision: ("highp" | "mediump" | "lowp") | null;
+premultipliedAlpha: boolean;
+receivedShadowNode: Node | null;
+receivedShadowPositionNode: Node | null;
+reflectivity: number;
+refractionRatio: number;
+shininess: number;
+shininessNode: Node | null;
+side: Side;
+specularNode: Node | null;
+stencilFail: StencilOp;
+stencilFunc: StencilFunc;
+stencilFuncMask: number;
+stencilRef: number;
+stencilWrite: boolean;
+stencilWriteMask: number;
+stencilZFail: StencilOp;
+stencilZPass: StencilOp;
+toneMapped: boolean;
+transparent: boolean;
+twoSidedFoliage: boolean;
+readonly type: string;
+version: number;
+vertexColors: boolean;
+vertexNode: Node | null;
+visible: boolean;
+wireframe: boolean;
+wireframeLinecap: "round" | "bevel" | "miter";
+wireframeLinejoin: "round" | "bevel" | "miter";
+wireframeLinewidth: number;
+alphaMap: Texture | null;
+aoMap: Texture | null;
+blendColor: Color;
+bumpMap: Texture | null;
+clippingPlanes: Array<Plane> | null;
+color: Color;
+displacementMap: Texture | null;
+emissive: Color;
+emissiveMap: Texture | null;
+envMap: Texture | null;
+envMapRotation: Euler;
+lightMap: Texture | null;
+map: Texture | null;
+normalMap: Texture | null;
+normalScale: Vector2;
+specular: Color;
+specularMap: Texture | null;
+subsurfaceColor: Color | undefined;
+
+  clone(): this;
+
+  copy(source: Material): this;
+
+  dispose(): void;
+
+  setValues(values?: MaterialParameters): void;
 }

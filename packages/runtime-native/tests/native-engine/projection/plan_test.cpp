@@ -211,6 +211,24 @@ int walkCounterCountsNodes() {
 } // namespace
 
 int main() {
+    for (auto type : {MaterialType::Lambert, MaterialType::Phong}) {
+        Material lit(type, true), unlit(type, true);
+        for (const auto field : {&Material::combine, &Material::reflectivity}) {
+            Material other(type, true);
+            other.*field = field == &Material::combine ? 1 : 0.5;
+            if (projection::detail::sameUniforms(lit, other) ||
+                projection::detail::uniformHash(lit) == projection::detail::uniformHash(other)) {
+                std::printf("FAIL: different environment parameters share a uniform batch\n");
+                return 1;
+            }
+        }
+        unlit.lights = false;
+        if (projection::detail::sameUniforms(lit, unlit) ||
+            projection::detail::uniformHash(lit) == projection::detail::uniformHash(unlit)) {
+            std::printf("FAIL: materials with different scene light switches share a uniform batch\n");
+            return 1;
+        }
+    }
     Material opaque(MaterialType::Standard), hashed(MaterialType::Standard);
     hashed.alphaHash = true;
     if (projection::detail::sameUniforms(opaque, hashed) ||

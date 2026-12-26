@@ -9,8 +9,8 @@
 // matrices come from the existing Matrix4, so the fold is the same product three computes.
 //
 // Not ported, and why:
-//   - `computeBoneTexture`, `dispose`, `boneTexture`: the GPU data texture is a renderer concern
-//     (PRD-514/519), not the object model.
+//   - `computeBoneTexture`: the renderer consumes a flat palette. Explicitly attached
+//     current and previous DataTextures still follow Skeleton's public lifetime.
 //   - `clone`, `fromJSON`, `toJSON`, `uuid`: serialization and cloning are out of scope, as in
 //     Object3D.
 //   - `warn` on a bone/inverse length mismatch: the native init rebuilds the identity list three's
@@ -28,6 +28,8 @@
 #include "engine/scene/object3d.h"
 
 namespace tn::engine {
+
+class DataTexture;
 
 /** three's Bone: an Object3D whose `type` is "Bone" and whose `isBone` flag is true. */
 class Bone : public Object3D {
@@ -97,6 +99,8 @@ class Bone : public Object3D {
 class Skeleton {
   public:
     Skeleton() = default;
+    std::shared_ptr<DataTexture> boneTexture, previousBoneTexture;
+    void dispose(bool (*listenerFailed)() = nullptr);
     std::weak_ptr<bool> gpuSkinValidity;
     void revokeGpuSkinning() { if (const auto valid = gpuSkinValidity.lock()) *valid = false; }
 

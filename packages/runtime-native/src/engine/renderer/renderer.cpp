@@ -1216,6 +1216,11 @@ void Renderer::encodeFrame(FrameJob& job) {
     passDesc.colorAttachmentCount = 1;
     passDesc.colorAttachments = &color;
     passDesc.depthStencilAttachment = &depth;
+    const auto drawCount = [](const auto& rows, std::size_t first, std::size_t end) {
+        uint32_t count = 0;
+        for (; first < end; ++first) count += rows[first].drawCount;
+        return count;
+    };
     // Encode: state changes only where they change; per draw, its dynamic offsets and the draw. The
     // shadow passes first, so the main pass samples this frame's maps.
     // What the open pass or bundle has set. WebGPU keeps buffers and groups across a pipeline change, so only a new
@@ -1233,6 +1238,7 @@ void Renderer::encodeFrame(FrameJob& job) {
     // of the one scene pass three counts once, so they tally nowhere.
     enum class Tally { Main, Shadow, Extra };
     auto encode = [&](auto pass, const Planned& p, Tally tally) {
+        if (!p.drawCount) return;
         const bool counted = tally == Tally::Main;
         // The same commands record a direct pass or a cached bundle.
 #define TN_ENCODE(name, ...) \
@@ -1298,31 +1304,35 @@ void Renderer::encodeFrame(FrameJob& job) {
             // The record's instance count is the GPU's; the tally below stays the CPU upper bound (capacity).
             if (p.gpuIndirect)
                 TN_ENCODE(DrawIndexedIndirect, p.gpuIndirect, p.gpuIndirectOffset);
-            else if (item.indirect)
-                TN_ENCODE(DrawIndexedIndirect, geometry_->gpu.buffer(geometry_->cache.resolved(*item.indirect).buffer), item.indirectOffset);
-            else TN_ENCODE(DrawIndexed, count, item.instanceCount, first, 0, 0);
+            else if (item.indirect) {
+                const auto buffer = geometry_->gpu.buffer(geometry_->cache.resolved(*item.indirect).buffer);
+                for (uint32_t i = 0; i < p.drawCount; ++i)
+                    TN_ENCODE(DrawIndexedIndirect, buffer, static_cast<uint64_t>(item.indirectOffset[i]));
+            } else TN_ENCODE(DrawIndexed, count, item.instanceCount, first, 0, 0);
             if (tally != Tally::Extra)
-                (counted ? lastFrame_.triangles : lastFrame_.shadowTriangles) += uint64_t{item.instanceCount} * (count / 3);  // three's Info.update
+                (counted ? lastFrame_.triangles : lastFrame_.shadowTriangles) += uint64_t{item.instanceCount} * (count / 3) * p.drawCount;  // three's Info.update
         } else {
             const auto [first, count] = elementSpan(item, uint32_t(geometry_->cache.resolved(*item.positions).bytes / 12));
             if (p.gpuIndirect)
                 TN_ENCODE(DrawIndirect, p.gpuIndirect, p.gpuIndirectOffset);
-            else if (item.indirect)
-                TN_ENCODE(DrawIndirect, geometry_->gpu.buffer(geometry_->cache.resolved(*item.indirect).buffer), item.indirectOffset);
-            else TN_ENCODE(Draw, count, item.instanceCount, first, 0);
+            else if (item.indirect) {
+                const auto buffer = geometry_->gpu.buffer(geometry_->cache.resolved(*item.indirect).buffer);
+                for (uint32_t i = 0; i < p.drawCount; ++i)
+                    TN_ENCODE(DrawIndirect, buffer, static_cast<uint64_t>(item.indirectOffset[i]));
+            } else TN_ENCODE(Draw, count, item.instanceCount, first, 0);
             if (tally != Tally::Extra)
-                (counted ? lastFrame_.triangles : lastFrame_.shadowTriangles) += uint64_t{item.instanceCount} * (count / 3);
+                (counted ? lastFrame_.triangles : lastFrame_.shadowTriangles) += uint64_t{item.instanceCount} * (count / 3) * p.drawCount;
         }
-        if (tally == Tally::Main) ++lastFrame_.draws;
-        else if (tally == Tally::Shadow) ++lastFrame_.shadowDraws;
+        if (tally == Tally::Main) lastFrame_.draws += p.drawCount;
+        else if (tally == Tally::Shadow) lastFrame_.shadowDraws += p.drawCount;
         if (item.boneMatrices && tally != Tally::Extra) {
             auto& stats = counted ? lastFrame_.mainSkinned : lastFrame_.shadowSkinned;
-            ++stats.draws;
+            stats.draws += p.drawCount;
             if (item.boneStride || item.shadowGroup) {
-                ++stats.batches;
-                stats.instances += item.instanceCount;
+                stats.batches += p.drawCount;
+                stats.instances += item.instanceCount * p.drawCount;
             } else {
-                ++stats.exactDraws;
+                stats.exactDraws += p.drawCount;
             }
         }
 #undef TN_ENCODE
@@ -1408,7 +1418,7 @@ void Renderer::encodeFrame(FrameJob& job) {
             shadowPlan.batchedVsm ? "vsmStatic"
                                   : shadowPlan.mover ? "vsmMover"
                                                      : shadowPlan.lamp ? "lampShadow" : "shadow",
-            0, 0, uint32_t(shadowPlan.draws.size())};
+            0, 0, drawCount(shadowPlan.draws, 0, shadowPlan.draws.size())};
         if (passTimer_->trace) {
             if (shadowPlan.batchedVsm) {
                 const uint32_t edge = uint32_t(virtualShadows_.at(shadowPlan.virtualLight).atlas.edge());
@@ -1430,7 +1440,7 @@ void Renderer::encodeFrame(FrameJob& job) {
         if (shadowPlan.lamp) {
             // A lamp's map is redrawn when its first face is: a cube's six passes are one redraw.
             lastFrame_.lampRedraws += &shadowPlan == shadowPasses.data() || (&shadowPlan - 1)->virtualLight != shadowPlan.virtualLight || !(&shadowPlan - 1)->lamp;
-            lastFrame_.lampShadowDraws += uint32_t(shadowPlan.draws.size());
+            lastFrame_.lampShadowDraws += drawCount(shadowPlan.draws, 0, shadowPlan.draws.size());
         }
         if (shadowPlan.batchedVsm) {
             if (!shadowPlan.vsmLevels.empty() && passTimer_->segments.size() > query)
@@ -1484,7 +1494,7 @@ void Renderer::encodeFrame(FrameJob& job) {
                 cached.bundle = wgpuRenderBundleEncoderFinish(recorder, &finish);
                 wgpuRenderBundleEncoderRelease(recorder);
                 cached.key = std::move(job.shadowKeys[index]);
-                lastFrame_.shadowRecorded += uint32_t(shadowPlan.draws.size());
+                lastFrame_.shadowRecorded += drawCount(shadowPlan.draws, 0, shadowPlan.draws.size());
                 lastFrame_.recordMs += (meterMs() - recordStarted);
             }
             lastFrame_.shadowDraws += cached.draws;
@@ -1542,7 +1552,7 @@ void Renderer::encodeFrame(FrameJob& job) {
                     Planned depthOnly = plan[k];
                     depthOnly.pipeline = plan[k].prepass;
                     encode(into, depthOnly, Tally::Extra);
-                    if (tally == Tally::Main) ++lastFrame_.prepassDraws;
+                    if (tally == Tally::Main) lastFrame_.prepassDraws += depthOnly.drawCount;
                 }
             }
         }
@@ -1562,6 +1572,7 @@ void Renderer::encodeFrame(FrameJob& job) {
         // PRD-888: the solid depth-only rows, the masked ones, then every row.
         for (const int part : {0, 1, 2}) for (std::size_t r = delta ? pass.sorted : 0; r < (delta ? rows.size() : pass.sorted); ++r) {
             const MainRow& row = rows[r];
+            if (!row.drawCount) continue;
             if (part < 2 && (!row.prepass || row.prepassSolid != (part == 0))) continue;
             if (const WGPURenderPipeline wanted = part < 2 ? row.prepass : row.pipeline; wanted != pipeline)
                 wgpuRenderBundleEncoderSetPipeline(bundle, pipeline = wanted);
@@ -1574,13 +1585,14 @@ void Renderer::encodeFrame(FrameJob& job) {
             wgpuRenderBundleEncoderSetBindGroup(bundle, 1, row.mapGroup, row.fragmentBlock ? 1 : 0, &row.fragmentOffset);
             if (row.viewGroup && (view != row.viewGroup || viewOffset != row.viewOffset))
                 wgpuRenderBundleEncoderSetBindGroup(bundle, 2, view = row.viewGroup, 1, &(viewOffset = row.viewOffset));
-            if (row.index) {
-                if (index != row.index) wgpuRenderBundleEncoderSetIndexBuffer(bundle, index = row.index, row.indexFormat, 0, row.indexSize);
-                wgpuRenderBundleEncoderDrawIndexedIndirect(bundle, row.indirect ? row.indirect : pass.indirect,
-                                                           row.indirect ? row.indirectOffset : r * 20);
-            } else {
-                wgpuRenderBundleEncoderDrawIndirect(bundle, row.indirect ? row.indirect : pass.indirect,
-                                                    row.indirect ? row.indirectOffset : r * 20);
+            if (row.index && index != row.index)
+                wgpuRenderBundleEncoderSetIndexBuffer(bundle, index = row.index, row.indexFormat, 0, row.indexSize);
+            const auto buffer = row.indirect ? row.indirect : pass.indirect;
+            for (uint32_t i = 0; i < row.drawCount; ++i) {
+                const uint64_t offset = row.indirectOffsets ? static_cast<uint64_t>((*row.indirectOffsets)[i])
+                    : row.indirect ? row.indirectOffset : r * 20;
+                if (row.index) wgpuRenderBundleEncoderDrawIndexedIndirect(bundle, buffer, offset);
+                else wgpuRenderBundleEncoderDrawIndirect(bundle, buffer, offset);
             }
         }
         WGPURenderBundleDescriptor finish{};
@@ -1602,7 +1614,7 @@ void Renderer::encodeFrame(FrameJob& job) {
         if (bundle) wgpuRenderBundleRelease(bundle);
         bundle = made;
         key = pass.deltaKey;
-        recorded += uint32_t(pass.rows->size() - pass.sorted);
+        recorded += drawCount(*pass.rows, pass.sorted, pass.rows->size());
         lastFrame_.recordMs += meterMs() - recordStarted;
     };
     // PRD-914 + PRD-978: the main pass's colour attachments — the scene colour first, then (unified base pass,
@@ -1683,7 +1695,7 @@ void Renderer::encodeFrame(FrameJob& job) {
             bundle = nullptr;
             key = std::move(now);
             if (from == to) return;
-            lastFrame_.mainRecorded += uint32_t(to - from);
+            lastFrame_.mainRecorded += drawCount(plan, from, to);
             if (direct) return;
             const double recordStarted = meterMs();
             const auto recorder = wgpuDeviceCreateRenderBundleEncoder(device_, &descriptor);
@@ -1702,7 +1714,7 @@ void Renderer::encodeFrame(FrameJob& job) {
             const WGPURenderBundle recorded = recordRows(descriptor, job.mainRows, false);
             if (mainBundle_) wgpuRenderBundleRelease(mainBundle_);  // after the record: the new bundle holds the rows' objects
             mainBundle_ = recorded;
-            lastFrame_.mainRecorded += uint32_t(job.mainRows.sorted);
+            lastFrame_.mainRecorded += drawCount(*job.mainRows.rows, 0, job.mainRows.sorted);
             ++lastFrame_.mainBundles;
             lastFrame_.recordCause = cause;
             lastFrame_.recordMs += meterMs() - recordStarted;
@@ -1758,7 +1770,8 @@ void Renderer::encodeFrame(FrameJob& job) {
             uint32_t recordedDraws = 0, made = 0;
             mainOpen_ = false;
             FrameStats total;
-            total.prepassDraws = uint32_t(commands[0].size() + commands[2].size());
+            for (const auto part : {0, 2})
+                for (const auto k : commands[part]) total.prepassDraws += plan[k].drawCount;
             std::vector<uint64_t> key;
             for (std::size_t pass = 0; pass < commands.size(); ++pass) {
                 const bool depthOnly = pass % 2 == 0;
@@ -1794,7 +1807,7 @@ void Renderer::encodeFrame(FrameJob& job) {
                         block.key = key;
                         block.rows.assign(rows.begin() + std::ptrdiff_t(from), rows.begin() + std::ptrdiff_t(to));
                         mainOpen_ = true;
-                        if (!depthOnly) recordedDraws += uint32_t(to - from);
+                        if (!depthOnly) recordedDraws += drawCount(plan, rows[from], rows[to - 1] + 1);
                         continue;  // the pass counts its draws when it encodes them
                     }
                     if (!block.bundle || !held) {
@@ -1815,7 +1828,7 @@ void Renderer::encodeFrame(FrameJob& job) {
                         block.key = key;
                         block.draws = lastFrame_.draws; block.triangles = lastFrame_.triangles; block.skinned = lastFrame_.mainSkinned;
                         ++made;
-                        if (!depthOnly) recordedDraws += uint32_t(to - from);
+                        if (!depthOnly) recordedDraws += drawCount(plan, rows[from], rows[to - 1] + 1);
                     }
                     total.draws += block.draws;
                     total.triangles += block.triangles;
@@ -1829,8 +1842,9 @@ void Renderer::encodeFrame(FrameJob& job) {
             lastFrame_.mainBundles = made;
             return recordedDraws;
         };
-        uint32_t mainRecorded = uint32_t(plan.size());
+        uint32_t mainRecorded;
         if (splitPrepass) {
+            mainRecorded = drawCount(plan, 0, plan.size());
             prepassBundle_ = record(0, viewportSplit, 1);
             mainBundle_ = record(0, viewportSplit, 2);
             if (viewportSplit < plan.size()) {
@@ -1982,7 +1996,7 @@ void Renderer::encodeFrame(FrameJob& job) {
             if (bundle) wgpuRenderBundleRelease(bundle);  // after the record: the new bundle holds the rows' objects
             bundle = recorded;
             key = std::move(planned);
-            lastFrame_.auxRecorded += uint32_t(rows.sorted);
+            lastFrame_.auxRecorded += drawCount(*rows.rows, 0, rows.sorted);
             lastFrame_.recordMs += (meterMs() - recordStarted);
         } else if (!bundle || planned != key) {
             const double recordStarted = meterMs();
@@ -1994,7 +2008,7 @@ void Renderer::encodeFrame(FrameJob& job) {
             bundle = wgpuRenderBundleEncoderFinish(recorder, &finish);
             wgpuRenderBundleEncoderRelease(recorder);
             key = std::move(planned);
-            lastFrame_.auxRecorded += uint32_t(draws.size());
+            lastFrame_.auxRecorded += drawCount(draws, 0, draws.size());
             lastFrame_.recordMs += (meterMs() - recordStarted);
         }
         delta(descriptor, rows, deltaBundle, deltaKey, lastFrame_.auxRecorded);
@@ -2011,7 +2025,7 @@ void Renderer::encodeFrame(FrameJob& job) {
             tailBundle = wgpuRenderBundleEncoderFinish(recorder, &finish);
             wgpuRenderBundleEncoderRelease(recorder);
             tailKey = rows.tailKey;
-            lastFrame_.auxRecorded += uint32_t(draws.size() - rows.tail);
+            lastFrame_.auxRecorded += drawCount(draws, rows.tail, draws.size());
             lastFrame_.recordMs += (meterMs() - recordStarted);
         }
         WGPURenderBundle bundles[3] = {bundle};
@@ -2081,7 +2095,7 @@ void Renderer::encodeFrame(FrameJob& job) {
         sheetDesc.colorAttachmentCount = 1; sheetDesc.colorAttachments = &sheet;
         sheetDesc.depthStencilAttachment = &sheetDepth;
         auto sheetPass = beginTimedRenderPass(encoder, &sheetDesc, 2,
-            {"translucent", inputWidth_, inputHeight_, uint32_t(job.translucentPlan.size())});
+            {"translucent", inputWidth_, inputHeight_, drawCount(job.translucentPlan, 0, job.translucentPlan.size())});
         bound = {};
         for (const Planned& p : job.translucentPlan) encode(sheetPass, p, Tally::Extra);
         wgpuRenderPassEncoderEnd(sheetPass); wgpuRenderPassEncoderRelease(sheetPass);
@@ -2089,7 +2103,7 @@ void Renderer::encodeFrame(FrameJob& job) {
     lastFrame_.velocityDraws = 0;
     if (traa_) {
         traa_->fillVelocity(encoder, depthView_);
-        lastFrame_.velocityDraws = uint32_t(velocityPlan.size());
+        lastFrame_.velocityDraws = drawCount(velocityPlan, 0, velocityPlan.size());
         if (job.traaSeedFrame) previousStorageValid_ = {false, false};
         const auto copyPrevious = [&] {
             for (std::size_t k = 0; k < kPreviousStorages.size(); ++k)

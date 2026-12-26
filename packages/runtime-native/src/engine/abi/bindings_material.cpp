@@ -9,6 +9,7 @@
 
 #include "engine/abi/bindings.h"
 #include "engine/abi/pooled_shared.h"
+#include "engine/animation/skinning/skeleton.h"
 #if TN_GLTF_MIP_STREAMING
 #include "engine/assets/gltf/image_decode.h"
 #endif
@@ -22,9 +23,16 @@
 #include "engine/shader/standard.h"
 
 #include <algorithm>
+#include <type_traits>
+#include <atomic>
+#include <cstdio>
+#ifdef __EMSCRIPTEN__
+#include <emscripten/console.h>
+#endif
 #include <cmath>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <string>
 
@@ -55,6 +63,14 @@ Color colorArg(const Value& v, Store& store) {
     return color;
 }
 
+template <typename Owner>
+Color& colorField(void* self, Color Owner::*field) {
+    return as<Owner>(self)->*field;
+}
+Color& colorField(void* self, Color MaterialColors::*field) {
+    return as<Material>(self)->colorStorage.get()->*field;
+}
+
 /** Registers `<prefix>.x`/`y`/`z` for a Color field, read and written; `update` bumps a material. */
 template <typename Owner>
 void nestedColor(ClassBinding& b, const char* prefix, Color Owner::*field, bool update) {
@@ -62,11 +78,11 @@ void nestedColor(ClassBinding& b, const char* prefix, Color Owner::*field, bool 
     for (int i = 0; i < 3; ++i) {
         const std::string path = std::string(prefix) + "." + names[i];
         b.getters[path] = [field, i](void* self) {
-            const Color& c = as<Owner>(self)->*field;
+            const Color& c = colorField(self, field);
             return Value::of(i == 0 ? c.r : (i == 1 ? c.g : c.b));
         };
         b.setters[path] = [field, i, update](void* self, const Value& v) {
-            Color& c = as<Owner>(self)->*field;
+            Color& c = colorField(self, field);
             (i == 0 ? c.r : (i == 1 ? c.g : c.b)) = number(v);
             if (update) as<Material>(self)->needsUpdate();
         };
@@ -85,7 +101,7 @@ Method memberAliasMethod(M Owner::*field, const char* cls) {
 template <typename Owner>
 Setter colorSetter(Color Owner::*field, bool update) {
     return [field, update](void* self, const Value& v, Store& store) {
-        setColorRepresentation(as<Owner>(self)->*field, v, store);
+        setColorRepresentation(colorField(self, field), v, store);
         if (update) as<Material>(self)->needsUpdate();
     };
 }
@@ -113,13 +129,80 @@ void materialNumber(ClassBinding& b, const char* name, double Material::*field) 
             else if (previous == next) ++diagnostic.unchanged;
             else ++diagnostic.changed;
         }
-        material.*field = next;
-        material.needsUpdate();
+        material.setNumber(field, next);
     };
 }
 
+void strokeString(ClassBinding& b, const char* name, std::string Material::Stroke::*field) {
+    b.getters[name] = [field](void* self) { return string(as<Material>(self)->stroke.*field); };
+    b.setters[name] = [field, name](void* self, const Value& v) {
+        if (v.kind != Value::Kind::String) throw Unsupported{std::string(name) + " must be a string"};
+        as<Material>(self)->stroke.*field = v.text;
+    };
+}
+
+// Bound slots bypass prototype warnings. Preserve PRD-961's once-per-field diagnostic.
+template <auto Field> void warnIgnoredOption(std::string_view type, const char* name) {
+    static std::atomic_flag warned{};
+    if (warned.test_and_set(std::memory_order_relaxed)) return;
+    const auto message = "TN_NATIVE_FIELD_UNSUPPORTED: " + std::string(type) + "." + name +
+        " is not rendered by the owned engine; the value is kept and has no effect. Set engine: \"threejs\" to render it.";
+#ifdef __EMSCRIPTEN__
+    emscripten_console_warn(message.c_str());
+#else
+    std::fprintf(stderr, "%s\n", message.c_str());
+#endif
+}
+
+template <bool Material::*Field, bool Default = false> void materialOption(ClassBinding& b, const char* name) {
+    b.getters[name] = [](void* self) { return Value::of(as<Material>(self)->*Field); };
+    b.setters[name] = [name](void* self, const Value& v) {
+        auto& material = *as<Material>(self);
+        if (v.kind == Value::Kind::Undefined || v.kind == Value::Kind::Null) return;
+        material.*Field = flag(v);
+        if (material.*Field != Default) warnIgnoredOption<Field>(material.typeName(), name);
+    };
+}
+
+template <double Material::*Field>
+void materialNumberOption(ClassBinding& b, const char* name, double initial) {
+    b.getters[name] = [](void* self) { return Value::of(as<Material>(self)->*Field); };
+    b.setters[name] = [name, initial](void* self, const Value& v) {
+        if (v.kind == Value::Kind::Undefined || v.kind == Value::Kind::Null) return;
+        auto& material = *as<Material>(self);
+        const double next = number(v);
+        if constexpr (Field == &Material::combine || Field == &Material::reflectivity) {
+            if (material.nodeMaterial) {
+                material.setNumber(Field, next);
+                if (Field == &Material::combine && shader::litCombine(next) == shader::LitCombine::Unsupported)
+                    warnIgnoredOption<Field>(material.typeName(), name);
+                return;
+            }
+        }
+        material.*Field = next;
+        if (material.*Field != initial) warnIgnoredOption<Field>(material.typeName(), name);
+    };
+}
+
+void checkBlendColor(const Material& material) {
+    const auto& color = *material.blendColor;
+    if (color.r != 0 || color.g != 0 || color.b != 0)
+        warnIgnoredOption<&Material::blendColor>(material.typeName(), "blendColor");
+}
+
 void registerMaterialBase(ClassBinding& b) {
+    b.members["blendColor"] = [](void* self, const Args&, Store& store) {
+        auto& material = *as<Material>(self);
+        checkBlendColor(material);
+        return store.share("Color", material.blendColor);
+    };
+    b.setters["blendColor"] = [](void* self, const Value& v, Store& store) {
+        auto& material = *as<Material>(self);
+        material.blendColor = store.shared<Color>(v, "Color");
+        checkBlendColor(material);
+    };
     b.methods["clone"] = [](void* self, const Args&, Store& store) {
+        checkBlendColor(*as<Material>(self));
         const std::shared_ptr<Material> copy = as<Material>(self)->clone();
         return store.adopt(std::string(copy->typeName()), std::static_pointer_cast<void>(copy));
     };
@@ -127,15 +210,16 @@ void registerMaterialBase(ClassBinding& b) {
     // engine frees a material's GPU state when the material itself is released, so there is nothing to
     // free early; the material stays usable, as three's does after dispose().
     registerEventBindings(b, [](void* self) -> EventDispatcher* { return &as<Material>(self)->events; }, {"dispose"});
-    b.methods["dispose"] = [](void* self, const Args&, Store&) { as<Material>(self)->dispose(); return Value{}; };
+    b.methods["dispose"] = [](void* self, const Args&, Store&) { as<Material>(self)->dispose(); return Value::undefined(); };
     b.methods["copy"] = [](void* self, const Args& a, Store& store) {
         as<Material>(self)->copy(*store.shared<Material>(a.at(0), "Material"));
+        checkBlendColor(*as<Material>(self));
         return chain();
     };
     b.getters["type"] = [](void* self) { return string(std::string(as<Material>(self)->typeName())); };
     b.getters["id"] = [](void* self) { return Value::of(double(as<Material>(self)->id)); };
     b.getters["uuid"] = [](void* self) { return string(as<Material>(self)->uuid); };
-    b.getters["version"] = [](void* self) { return Value::of(double(as<Material>(self)->version())); };
+    b.getters["version"] = [](void* self) { return Value::of(double(as<Material>(self)->publicVersion())); };
     b.setters["version"] = [](void* self, const Value& v) {
         const double version = number(v);
         if (!(version >= 0 && version <= 4294967295.0) || version != std::floor(version))
@@ -148,9 +232,42 @@ void registerMaterialBase(ClassBinding& b) {
         as<Material>(self)->name = v.text;
     };
     b.setters["needsUpdate"] = [](void* self, const Value& v) {
-        if (flag(v)) as<Material>(self)->needsUpdate();
+        if (v.kind == Value::Kind::Bool && v.flag) as<Material>(self)->requestUpdate();
     };
 
+    materialNumberOption<&Material::depthFunc>(b, "depthFunc", 3);
+    materialOption<&Material::allowOverride, true>(b, "allowOverride");
+    b.members["clippingPlanes"] = [](void* self, const Args&, Store& store) {
+        const auto& planes = as<Material>(self)->clippingPlanes;
+        return planes ? clippingPlaneRefs(store, *planes) : Value{};
+    };
+    b.setters["clippingPlanes"] = [](void* self, const Value& value, Store& store) {
+        auto& material = *as<Material>(self);
+        if (value.kind == Value::Kind::Null) {
+            material.clippingPlanes.reset();
+            return;
+        }
+        material.clippingPlanes = clippingPlaneList(value, store);
+        if (!material.clippingPlanes->empty())
+            warnIgnoredOption<&Material::clippingPlanes>(material.typeName(), "clippingPlanes");
+    };
+    materialOption<&Material::clipIntersection>(b, "clipIntersection");
+    materialOption<&Material::clipShadows>(b, "clipShadows");
+    materialOption<&Material::dithering>(b, "dithering");
+    b.getters["precision"] = [](void* self) {
+        const auto& precision = as<Material>(self)->precision;
+        return precision ? string(*precision) : Value{};
+    };
+    b.setters["precision"] = [](void* self, const Value& v) {
+        auto& material = *as<Material>(self);
+        if (v.kind == Value::Kind::Undefined) return;
+        if (v.kind == Value::Kind::Null) material.precision.reset();
+        else {
+            if (v.kind != Value::Kind::String) throw Unsupported{"precision must be a string or null"};
+            material.precision = v.text;
+            warnIgnoredOption<&Material::precision>(material.typeName(), "precision");
+        }
+    };
     materialBool(b, "transparent", &Material::transparent);
     materialBool(b, "depthTest", &Material::depthTest);
     materialBool(b, "depthWrite", &Material::depthWrite);
@@ -160,6 +277,14 @@ void registerMaterialBase(ClassBinding& b) {
     materialBool(b, "polygonOffset", &Material::polygonOffset);
     materialNumber(b, "polygonOffsetFactor", &Material::polygonOffsetFactor);
     materialNumber(b, "polygonOffsetUnits", &Material::polygonOffsetUnits);
+    materialNumberOption<&Material::stencilWriteMask>(b, "stencilWriteMask", 0xff);
+    materialNumberOption<&Material::stencilFunc>(b, "stencilFunc", 519);
+    materialNumberOption<&Material::stencilRef>(b, "stencilRef", 0);
+    materialNumberOption<&Material::stencilFuncMask>(b, "stencilFuncMask", 0xff);
+    materialNumberOption<&Material::stencilFail>(b, "stencilFail", 7680);
+    materialNumberOption<&Material::stencilZFail>(b, "stencilZFail", 7680);
+    materialNumberOption<&Material::stencilZPass>(b, "stencilZPass", 7680);
+    materialOption<&Material::stencilWrite>(b, "stencilWrite");
     materialBool(b, "visible", &Material::visible);
     materialBool(b, "toneMapped", &Material::toneMapped);
     materialBool(b, "fog", &Material::fog);
@@ -206,6 +331,7 @@ void registerMaterialBase(ClassBinding& b) {
         as<Material>(self)->blending = static_cast<Blending>(static_cast<int>(blending));
         as<Material>(self)->needsUpdate();
     };
+    materialNumberOption<&Material::blendAlpha>(b, "blendAlpha", 0);
     materialBool(b, "premultipliedAlpha", &Material::premultipliedAlpha);
     // three's CustomBlending factors (ZeroFactor 200 ... OneMinusConstantAlphaFactor 214) and equations (AddEquation 100
     // ... MaxEquation 104); the alpha ones also take null, which uses the colour one.
@@ -236,9 +362,12 @@ void registerMaterialBase(ClassBinding& b) {
 }
 
 /** A Color field read by component, as the member alias, and written whole. */
-void materialColor(ClassBinding& b, const char* name, Color Material::*field) {
+void materialColor(ClassBinding& b, const char* name, Color MaterialColors::*field) {
     nestedColor(b, name, field, true);
-    fixedMember(b, name, memberAliasMethod(field, "Color"));
+    fixedMember(b, name, [field](void* self, const Args&, Store& store) {
+        const auto& storage = as<Material>(self)->colorStorage;
+        return store.share("Color", std::shared_ptr<Color>(storage, &(storage.get()->*field)));
+    });
     b.setters[name] = colorSetter(field, true);
 }
 
@@ -266,7 +395,7 @@ void materialMapSlot(ClassBinding& b, const std::string& slot = "map") {
 
 /** Exactly the fields three declares on each class, so a class publishes no sibling's surface. */
 void registerTypeFields(ClassBinding& b, MaterialType type) {
-    materialColor(b, "color", &Material::color);
+    materialColor(b, "color", &MaterialColors::color);
     materialMapSlot(b);
     if (type == MaterialType::Basic) return;
     materialBool(b, "flatShading", &Material::flatShading);
@@ -275,7 +404,7 @@ void registerTypeFields(ClassBinding& b, MaterialType type) {
     // Its Subsurface Color (PRD-643), another engine field: undefined until set, as three reads an unset one.
     b.members["subsurfaceColor"] = [](void* self, const Args&, Store& store) -> Value {
         Material& material = *as<Material>(self);
-        return material.hasSubsurfaceColor ? memberAlias(store, self, material.subsurfaceColor, "Color") : Value::undefined();
+        return material.hasSubsurfaceColor ? store.share("Color", std::shared_ptr<Color>(material.colorStorage, &material.subsurfaceColor)) : Value::undefined();
     };
     b.setters["subsurfaceColor"] = [](void* self, const Value& v, Store& store) {
         Material& material = *as<Material>(self);
@@ -304,11 +433,33 @@ void registerTypeFields(ClassBinding& b, MaterialType type) {
         as<Material>(self)->normalScale.copy(store.ref<Vector2>(v, "Vector2"));
         as<Material>(self)->needsUpdate();
     };
-    materialColor(b, "emissive", &Material::emissive);
+    materialColor(b, "emissive", &MaterialColors::emissive);
     materialNumber(b, "emissiveIntensity", &Material::emissiveIntensity);
+    if (type == MaterialType::Lambert || type == MaterialType::Phong) {
+        // Texture ownership is shared with Standard. RenderDatabase diagnoses unsupported maps.
+        for (const char* slot : {"lightMap", "aoMap", "emissiveMap", "bumpMap", "displacementMap",
+                                "specularMap", "alphaMap", "envMap"})
+            materialMapSlot(b, slot);
+        materialNumberOption<&Material::lightMapIntensity>(b, "lightMapIntensity", 1);
+        materialNumberOption<&Material::aoMapIntensity>(b, "aoMapIntensity", 1);
+        materialNumberOption<&Material::bumpScale>(b, "bumpScale", 1);
+        materialNumberOption<&Material::normalMapType>(b, "normalMapType", 0);
+        materialNumberOption<&Material::displacementScale>(b, "displacementScale", 1);
+        materialNumberOption<&Material::displacementBias>(b, "displacementBias", 0);
+        materialNumberOption<&Material::combine>(b, "combine", 0);
+        materialNumberOption<&Material::reflectivity>(b, "reflectivity", 1);
+        materialNumberOption<&Material::refractionRatio>(b, "refractionRatio", 0.98);
+        materialNumberOption<&Material::envMapIntensity>(b, "envMapIntensity", 1);
+        fixedMember(b, "envMapRotation", memberAliasMethod(&Material::envMapRotation, "Euler"));
+        b.setters["envMapRotation"] = [](void* self, const Value& value, Store& store) {
+            auto& m = *as<Material>(self);
+            m.envMapRotation.copy(store.ref<Euler>(value, "Euler"));
+            warnIgnoredOption<&Material::envMapRotation>(m.typeName(), "envMapRotation");
+        };
+    }
     if (type == MaterialType::Lambert) return;
     if (type == MaterialType::Phong) {
-        materialColor(b, "specular", &Material::specular);
+        materialColor(b, "specular", &MaterialColors::specular);
         materialNumber(b, "shininess", &Material::shininess);
         return;
     }
@@ -325,7 +476,7 @@ void registerTypeFields(ClassBinding& b, MaterialType type) {
     if (type == MaterialType::Standard) return;
     materialNumber(b, "ior", &Material::ior);
     materialNumber(b, "specularIntensity", &Material::specularIntensity);
-    materialColor(b, "specularColor", &Material::specularColor);
+    materialColor(b, "specularColor", &MaterialColors::specularColor);
     // The physical program's own PbrMaps: specularColorMap, specularIntensityMap and the clearcoat maps.
     for (int k = shader::kStandardPbrMapCount; k < shader::kPbrMapCount; ++k) materialMapSlot(b, shader::kPbrMapNames[k]);
     materialNumber(b, "clearcoat", &Material::clearcoat);
@@ -354,6 +505,8 @@ void registerTypeFields(ClassBinding& b, MaterialType type) {
     materialNumber(b, "anisotropy", &Material::anisotropy);
     materialNumber(b, "anisotropyRotation", &Material::anisotropyRotation);
     materialNumber(b, "dispersion", &Material::dispersion);
+    materialNumber(b, "diffuseRoughness", &Material::diffuseRoughness);
+    materialNumber(b, "retroreflectivity", &Material::retroreflectivity);
 }
 
 void registerMeshMaterial(ClassBinding& b, MaterialType type, bool node = false, bool raw = false) {
@@ -369,6 +522,8 @@ void registerMeshMaterial(ClassBinding& b, MaterialType type, bool node = false,
     if (!raw)
         registerTypeFields(b, type);
     if (!node) return;
+    const bool phongLighting = type == MaterialType::Lambert || type == MaterialType::Phong;
+    if (phongLighting) materialBool(b, "lights", &Material::lights);
     using Nodes = shader::MaterialNodes;
     for (const auto& [name, field] : std::initializer_list<std::pair<const char*, shader::graph::Node Nodes::*>>{
              {"fragmentNode", &Nodes::fragmentNode},
@@ -377,19 +532,37 @@ void registerMeshMaterial(ClassBinding& b, MaterialType type, bool node = false,
              {"normalNode", &Nodes::normalNode},
              {"opacityNode", &Nodes::opacityNode},
              {"emissiveNode", &Nodes::emissiveNode},
+             {"backdropNode", &Nodes::backdropNode},
+             {"backdropAlphaNode", &Nodes::backdropAlphaNode},
+             {"outputNode", &Nodes::outputNode},
+             {"shininessNode", &Nodes::shininessNode},
+             {"specularNode", &Nodes::specularNode},
              {"roughnessNode", &Nodes::roughnessNode},
              {"metalnessNode", &Nodes::metalnessNode},
              {"vertexNode", &Nodes::vertexNode},
              {"aoNode", &Nodes::aoNode},
+             {"lightMapNode", &Nodes::lightMapNode},
              {"irradianceNode", &Nodes::irradianceNode},
              {"envNode", &Nodes::envNode},
              {"depthNode", &Nodes::depthNode},
+             {"receivedShadowPositionNode", &Nodes::receivedShadowPositionNode},
              {"castShadowPositionNode", &Nodes::castShadowPositionNode},
              {"maskNode", &Nodes::maskNode},
              {"maskShadowNode", &Nodes::maskShadowNode},
              {"alphaTestNode", &Nodes::alphaTestNode}}) {
         if (raw && (std::string_view(name) == "emissiveNode" || std::string_view(name) == "roughnessNode" ||
                     std::string_view(name) == "metalnessNode"))
+            continue;
+        if (!phongLighting && (field == &Nodes::backdropNode || field == &Nodes::backdropAlphaNode ||
+                               field == &Nodes::outputNode || field == &Nodes::receivedShadowPositionNode))
+            continue;
+        if (type != MaterialType::Phong && (field == &Nodes::shininessNode || field == &Nodes::specularNode))
+            continue;
+        if (!phongLighting && field == &Nodes::lightMapNode) continue;
+        // buildLit only lowers the slots it consumes. Keep the PBR-only and
+        // unimplemented overrides off the Lambert and Phong binding surfaces.
+        if (phongLighting && (field == &Nodes::roughnessNode || field == &Nodes::metalnessNode ||
+                              field == &Nodes::irradianceNode))
             continue;
         b.getters[name] = [field](void* self) { return Value::shaderNode(as<Material>(self)->nodes.*field); };
         b.setters[name] = [field, name](void* self, const Value& v) {
@@ -398,6 +571,22 @@ void registerMeshMaterial(ClassBinding& b, MaterialType type, bool node = false,
             as<Material>(self)->nodes.*field = v.node;
             as<Material>(self)->needsUpdate();
         };
+    }
+    if (phongLighting) {
+        for (const std::string slot : {"geometryNode", "contextNode", "castShadowNode", "receivedShadowNode"}) {
+            b.getters[slot] = [slot](void* self) {
+                const auto& graphs = as<Material>(self)->unsupportedGraphs;
+                const auto it = graphs.find(slot);
+                return Value::shaderNode(it == graphs.end() ? nullptr : it->second);
+            };
+            b.setters[slot] = [slot](void* self, const Value& value) {
+                auto& m = *as<Material>(self);
+                if (value.kind == Value::Kind::Null) m.unsupportedGraphs.erase(slot);
+                else if (value.kind == Value::Kind::ShaderNode && value.node) m.unsupportedGraphs[slot] = value.node;
+                else throw Unsupported{slot + " must be a shader node or null"};
+                m.needsUpdate();
+            };
+        }
     }
     // three's mrtNode: the material's custom colour attachments by slot name, as a record of shader nodes. The V8 and
     // browser facades set one slot at a time through the "mrtNode.<name>" setter path (abi.cpp); this record form
@@ -448,6 +637,24 @@ void registerLightBase(ClassBinding& b) {
     b.setters["color"] = colorSetter(&Light::color, false);
 }
 
+void registerLightProbe(ClassBinding& b) {
+    registerObject3DBindings(b);
+    registerLightBase(b);
+    b.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
+        auto sh = a.empty() || a[0].kind == Value::Kind::Undefined
+            ? std::make_shared<SphericalHarmonics3>()
+            : store.shared<SphericalHarmonics3>(a[0], "SphericalHarmonics3");
+        const double intensity = a.size() < 2 || a[1].kind == Value::Kind::Undefined ? 1 : number(a[1]);
+        return std::make_shared<LightProbe>(std::move(sh), intensity);
+    };
+    b.members["sh"] = [](void* self, const Args&, Store& store) {
+        return store.share("SphericalHarmonics3", as<LightProbe>(self)->sh);
+    };
+    b.setters["sh"] = [](void* self, const Value& value, Store& store) {
+        as<LightProbe>(self)->sh = store.shared<SphericalHarmonics3>(value, "SphericalHarmonics3");
+    };
+}
+
 void registerAmbientLight(ClassBinding& b) {
     registerObject3DBindings(b);
     b.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
@@ -473,29 +680,45 @@ void shadowMapSize(ClassBinding& b, const std::string& prefix, Size sizeOf) {
     }
 }
 
+template <typename L>
+LightShadow& shadowRecord(void* self) {
+    if constexpr (std::is_same_v<L, SpotLight>) return *as<L>(self)->shadow;
+    else return as<L>(self)->shadow;
+}
+
 // `light.shadow` by path: its numbers, the map size and the shadow camera's own numbers, which the
 // renderer re-projects every frame it draws the map (the spot camera's fov, aspect and far are
 // SpotLightShadow.updateMatrices' to set, so only near and far are bound there).
 template <typename L, typename C>
 void shadowBindings(ClassBinding& b, const char* shadowClass, std::vector<const char*> cameraNames,
                     std::vector<double C::*> cameraFields) {
-    // `light.shadow` as an object: the light's own shadow record, the same one for its life.
-    fixedMember(b, "shadow", [shadowClass](void* self, const Args&, Store& store) {
-        return store.adoptAlias(shadowClass, &as<L>(self)->shadow, self);
-    });
+    b.methods["dispose"] = [](void* self, const Args&, Store&) {
+        as<L>(self)->dispose([] { return !pendingListenerError().empty(); });
+        return Value::undefined();
+    };
+    if constexpr (std::is_same_v<L, SpotLight>) {
+        // SpotLight.copy replaces its shadow. A retained wrapper must keep the old one alive.
+        b.members["shadow"] = [shadowClass](void* self, const Args&, Store& store) {
+            return store.share(shadowClass, as<L>(self)->shadow);
+        };
+    } else {
+        fixedMember(b, "shadow", [shadowClass](void* self, const Args&, Store& store) {
+            return store.adoptAlias(shadowClass, &as<L>(self)->shadow, self);
+        });
+    }
     const auto number = [&b](const std::string& path, double LightShadow::*field) {
-        b.getters[path] = [field](void* self) { return Value::of(as<L>(self)->shadow.*field); };
-        b.setters[path] = [field](void* self, const Value& v) { as<L>(self)->shadow.*field = tn::binding::number(v); };
+        b.getters[path] = [field](void* self) { return Value::of(shadowRecord<L>(self).*field); };
+        b.setters[path] = [field](void* self, const Value& v) { shadowRecord<L>(self).*field = tn::binding::number(v); };
     };
     for (const auto& [name, field] : std::initializer_list<std::pair<const char*, double LightShadow::*>>{
              {"bias", &LightShadow::bias}, {"normalBias", &LightShadow::normalBias}, {"radius", &LightShadow::radius},
              {"intensity", &LightShadow::intensity}, {"focus", &LightShadow::focus}})
         number(std::string("shadow.") + name, field);
-    shadowMapSize(b, "shadow.mapSize.", [](void* self) -> Vector2& { return as<L>(self)->shadow.mapSize; });
+    shadowMapSize(b, "shadow.mapSize.", [](void* self) -> Vector2& { return shadowRecord<L>(self).mapSize; });
     for (std::size_t i = 0; i < cameraNames.size(); ++i) {
         const std::string path = std::string("shadow.camera.") + cameraNames[i];
         double C::*field = cameraFields[i];
-        auto camera = [](void* self) { return static_cast<C*>(as<L>(self)->shadow.camera.get()); };
+        auto camera = [](void* self) { return static_cast<C*>(shadowRecord<L>(self).camera.get()); };
         b.getters[path] = [field, camera](void* self) { return Value::of(camera(self)->*field); };
         b.setters[path] = [field, camera](void* self, const Value& v) { camera(self)->*field = tn::binding::number(v); };
     }
@@ -504,8 +727,31 @@ void shadowBindings(ClassBinding& b, const char* shadowClass, std::vector<const 
 // three's DirectionalLightShadow, SpotLightShadow and PointLightShadow, reached through `light.shadow`:
 // its numbers, `mapSize`, and `camera`, which is the shadow camera itself (orthographic for a
 // directional light, perspective otherwise). Only a spot shadow has `focus`.
-void registerLightShadow(ClassBinding& b, bool spot) {
-    b.setters["shadowNode"] = [](void* self, const Value& value, Store& store) {
+void registerLightShadow(ClassBinding& b, bool spot, bool standaloneOnly = false) {
+    using Targets = LightShadow::Targets;
+    for (const auto& [name, field] : std::initializer_list<std::pair<const char*, std::shared_ptr<RenderTarget> Targets::*>>{
+             {"map", &Targets::map}, {"mapPass", &Targets::mapPass}}) {
+        b.members[name] = [field](void* self, const Args&, Store& store) {
+            const auto& slots = as<LightShadow>(self)->targets;
+            return slots && (*slots).*field ? store.share("RenderTarget", (*slots).*field) : Value{};
+        };
+        b.setters[name] = [field](void* self, const Value& value, Store& store) {
+            auto& slots = as<LightShadow>(self)->targets;
+            if (value.kind == Value::Kind::Null) {
+                if (slots) ((*slots).*field).reset();
+                return;
+            }
+            const auto* object = store.find(value);
+            if (!object || object->cls != "RenderTarget") throw Unsupported{"LightShadow map needs a RenderTarget"};
+            if (!slots) slots = std::make_shared<Targets>();
+            (*slots).*field = std::static_pointer_cast<RenderTarget>(object->ptr);
+        };
+    }
+    b.methods["dispose"] = [](void* self, const Args&, Store&) {
+        as<LightShadow>(self)->dispose([] { return !pendingListenerError().empty(); });
+        return Value::undefined();
+    };
+    if (!standaloneOnly) b.setters["shadowNode"] = [](void* self, const Value& value, Store& store) {
         auto& shadow = *as<LightShadow>(self);
         if (value.kind == Value::Kind::Null) { shadow.virtualShadow.reset(); return; }
         if (value.kind != Value::Kind::Record || !dynamic_cast<OrthographicCamera*>(shadow.camera.get()))
@@ -647,7 +893,7 @@ void registerLightShadow(ClassBinding& b, bool spot) {
         if (!shadows::PageAtlas::create(options, error)) throw Unsupported{error};
         shadow.virtualShadow = std::make_shared<const shadows::AtlasOptions>(std::move(options));
     };
-    b.setters["filterNode"] = [](void* self, const Value& value) {
+    if (!standaloneOnly) b.setters["filterNode"] = [](void* self, const Value& value) {
         auto& shadow = *as<LightShadow>(self);
         if (value.kind == Value::Kind::Null) {
             shadow.sourceAngleFilter.reset();
@@ -705,11 +951,11 @@ void registerLightShadow(ClassBinding& b, bool spot) {
     fixedMember(b, "mapSize", [](void* self, const Args&, Store& store) {
         return memberAlias(store, self, as<LightShadow>(self)->mapSize, "Vector2");
     });
-    fixedMember(b, "camera", [](void* self, const Args&, Store& store) {
+    if (!standaloneOnly) fixedMember(b, "camera", [](void* self, const Args&, Store& store) {
         const std::shared_ptr<Object3D> camera = as<LightShadow>(self)->camera;
         return store.share(std::string(camera->type()), camera);
     });
-    b.methods["updateMatrices"] = [](void* self, const Args& args, Store& store) {
+    if (!standaloneOnly) b.methods["updateMatrices"] = [](void* self, const Args& args, Store& store) {
         auto& shadow = *as<LightShadow>(self);
         if (args.empty()) throw Unsupported{"updateMatrices requires a light"};
         Object* object = store.find(args.at(0));
@@ -780,6 +1026,115 @@ void registerLightShadow(ClassBinding& b, bool spot) {
     };
 }
 
+// Only the standalone base has one mutable viewport and accepts an omitted camera.
+// Do not install a light-specific projection update or virtual-shadow hooks here.
+struct StandaloneShadow final : LightShadow {
+    StandaloneShadow() : LightShadow(nullptr) {}
+    bool nullCamera = false;
+    Vector2 frameExtents{1, 1};
+    std::array<Vector4, 1> viewports{Vector4(0, 0, 1, 1)};
+    double blurSamples = 8;
+    double mapType = kTextureUnsignedByteType;
+    // Opaque identities for host shader objects and callbacks, retained by the wrapper.
+    double biasNode = 0, filterNode = 0, shadowNode = 0;
+
+    void copy(const StandaloneShadow& source) {
+        if (!source.camera) throw Unsupported{"LightShadow.copy needs a source camera"};
+        std::string error;
+        auto next = std::dynamic_pointer_cast<Camera>(cloneObject(*source.camera, true, error));
+        if (!next) throw Unsupported{error};
+        camera = std::move(next);
+        nullCamera = false;
+        intensity = source.intensity;
+        bias = source.bias;
+        radius = source.radius;
+        autoUpdate = source.autoUpdate;
+        needsUpdate = source.needsUpdate;
+        normalBias = source.normalBias;
+        blurSamples = source.blurSamples;
+        mapSize.copy(source.mapSize);
+        mapType = source.mapType;
+        biasNode = source.biasNode;
+        filterNode = source.filterNode;
+        // shadowNode is bound to the destination light.
+        // Maps, matrix, frustum, viewport and extents belong to the destination.
+    }
+
+    void setCamera(const Value& value, Store& store) {
+        if (value.kind == Value::Kind::Null || value.kind == Value::Kind::Undefined) {
+            camera.reset();
+            nullCamera = value.kind == Value::Kind::Null;
+            return;
+        }
+        auto* next = dynamic_cast<Camera*>(&objectArg(store, value));
+        if (!next) throw Unsupported{"LightShadow needs a Camera"};
+        camera = std::shared_ptr<Camera>(store.find(value)->ptr, next);
+    }
+};
+
+StandaloneShadow& standalone(void* self) {
+    return *static_cast<StandaloneShadow*>(as<LightShadow>(self));
+}
+
+void registerStandaloneShadow(ClassBinding& b) {
+    registerLightShadow(b, false, true);
+    b.ctor = [](const Args& args, Store& store) -> std::shared_ptr<void> {
+        auto shadow = std::make_shared<StandaloneShadow>();
+        if (!args.empty()) shadow->setCamera(args[0], store);
+        return std::static_pointer_cast<LightShadow>(shadow);
+    };
+    b.members["camera"] = [](void* self, const Args&, Store& store) {
+        auto& shadow = standalone(self);
+        if (!shadow.camera) return shadow.nullCamera ? Value{} : Value::undefined();
+        return store.share(std::string(shadow.camera->type()), shadow.camera);
+    };
+    b.setters["camera"] = [](void* self, const Value& v, Store& store) { standalone(self).setCamera(v, store); };
+    b.methods["copy"] = [](void* self, const Args& args, Store& store) {
+        const auto* source = args.empty() ? nullptr : store.find(args[0]);
+        if (!source || source->cls != "LightShadow") throw Unsupported{"LightShadow.copy needs a LightShadow"};
+        standalone(self).copy(standalone(source->ptr.get()));
+        return chain();
+    };
+    b.methods["clone"] = [](void* self, const Args&, Store& store) {
+        auto clone = std::make_shared<StandaloneShadow>();
+        clone->copy(standalone(self));
+        return store.adopt("LightShadow", std::static_pointer_cast<LightShadow>(clone));
+    };
+    for (const auto& [name, field] : std::initializer_list<std::pair<const char*, double StandaloneShadow::*>>{
+             {"biasNode", &StandaloneShadow::biasNode}, {"filterNode", &StandaloneShadow::filterNode},
+             {"shadowNode", &StandaloneShadow::shadowNode}}) {
+        b.getters[name] = [field](void* self) {
+            const double token = standalone(self).*field;
+            return token ? Value::of(token) : Value{};
+        };
+        b.setters[name] = [field](void* self, const Value& value) {
+            if (value.kind == Value::Kind::Null) { standalone(self).*field = 0; return; }
+            const double token = number(value);
+            if (!std::isfinite(token) || token <= 0 || std::floor(token) != token || token > 9007199254740991.)
+                throw Unsupported{"LightShadow needs a valid node reference"};
+            standalone(self).*field = token;
+        };
+    }
+    b.methods["getCamera"] = b.members.at("camera");
+    b.methods["getFrameExtents"] = [](void* self, const Args&, Store& store) {
+        return memberAlias(store, self, standalone(self).frameExtents, "Vector2");
+    };
+    b.methods["getViewportCount"] = [](void* self, const Args&, Store&) {
+        return Value::of(static_cast<double>(standalone(self).viewports.size()));
+    };
+    b.methods["getViewport"] = [](void* self, const Args& args, Store& store) {
+        if (args.empty() || !((args[0].kind == Value::Kind::Number && args[0].number == 0) ||
+                              (args[0].kind == Value::Kind::String && args[0].text == "0")))
+            return Value::undefined();
+        return memberAlias(store, self, standalone(self).viewports.front(), "Vector4");
+    };
+    for (const auto& [name, field] : std::initializer_list<std::pair<const char*, double StandaloneShadow::*>>{
+             {"blurSamples", &StandaloneShadow::blurSamples}, {"mapType", &StandaloneShadow::mapType}}) {
+        b.getters[name] = [field](void* self) { return Value::of(standalone(self).*field); };
+        b.setters[name] = [field](void* self, const Value& value) { standalone(self).*field = number(value); };
+    }
+}
+
 void registerDirectionalLight(ClassBinding& b) {
     registerObject3DBindings(b);
     b.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
@@ -791,7 +1146,7 @@ void registerDirectionalLight(ClassBinding& b) {
     b.members["target"] = [](void* self, const Args&, Store& store) -> Value {
         DirectionalLight* light = as<DirectionalLight>(self);
         if (light->target == nullptr) return Value{};
-        return store.share(std::string(light->target->type()), light->target);
+        return store.share(std::string(bindingType(*light->target)), light->target);
     };
     b.setters["target"] = [](void* self, const Value& value, Store& store) {
         Object3D& target = objectArg(store, value);
@@ -803,10 +1158,32 @@ void registerDirectionalLight(ClassBinding& b) {
                                                           &OrthographicCamera::near, &OrthographicCamera::far});
 }
 
-// A number field of a light class: getter and setter over one member.
+// A plain number field with no version or upload side effects.
 template <typename L> void numberField(ClassBinding& b, const char* name, double L::* member) {
     b.getters[name] = [member](void* self) { return Value::of(as<L>(self)->*member); };
     b.setters[name] = [member](void* self, const Value& v) { as<L>(self)->*member = number(v); };
+}
+
+// Power is derived from intensity in candela. Three uses pi for a spot and 4*pi for a point.
+template <typename L> void lightPower(ClassBinding& b, double factor) {
+    b.getters["power"] = [factor](void* self) { return Value::of(as<L>(self)->intensity * factor); };
+    b.setters["power"] = [factor](void* self, const Value& v) { as<L>(self)->intensity = number(v) / factor; };
+}
+
+void registerRectAreaLight(ClassBinding& b) {
+    registerObject3DBindings(b);
+    b.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
+        const Color color = a.empty() ? Color(1, 1, 1) : colorArg(a.at(0), store);
+        const auto value = [&](size_t index, double fallback) {
+            return index >= a.size() || a[index].kind == Value::Kind::Undefined ? fallback : number(a[index]);
+        };
+        return std::make_shared<RectAreaLight>(color, value(1, 1), value(2, 10), value(3, 10));
+    };
+    registerLightBase(b);
+    numberField(b, "width", &RectAreaLight::width);
+    numberField(b, "height", &RectAreaLight::height);
+    b.getters["power"] = [](void* self) { return Value::of(as<RectAreaLight>(self)->power()); };
+    b.setters["power"] = [](void* self, const Value& value) { as<RectAreaLight>(self)->setPower(number(value)); };
 }
 
 // three's PointLight(color, intensity, distance = 0, decay = 2).
@@ -818,6 +1195,7 @@ void registerPointLight(ClassBinding& b) {
             std::make_shared<PointLight>(color, optional(a, 1, 1), optional(a, 2, 0), optional(a, 3, 2)));
     };
     registerLightBase(b);
+    lightPower<PointLight>(b, 4 * std::numbers::pi);
     numberField<PointLight>(b, "distance", &PointLight::distance);
     numberField<PointLight>(b, "decay", &PointLight::decay);
     // An engine field three does not declare: Unreal's Source Radius (PRD-653).
@@ -825,16 +1203,43 @@ void registerPointLight(ClassBinding& b) {
     shadowBindings<PointLight, PerspectiveCamera>(b, "PointLightShadow", {"near", "far"}, {&PerspectiveCamera::near, &PerspectiveCamera::far});
 }
 
+template <class L, SpotLight::MapSlot L::*Field>
+void lightMap(ClassBinding& b, const char* name) {
+    b.members[name] = [](void* self, const Args&, Store& store) {
+        const auto& slot = as<L>(self)->*Field;
+        if (slot.texture) return store.share(slot.className, slot.texture);
+        return slot.undefined ? Value::undefined() : Value{};
+    };
+    b.setters[name] = [name](void* self, const Value& value, Store& store) {
+        auto& light = *as<L>(self);
+        auto& slot = light.*Field;
+        if (value.kind == Value::Kind::Null || value.kind == Value::Kind::Undefined) {
+            slot = {nullptr, {}, value.kind == Value::Kind::Undefined};
+            return;
+        }
+        const Object* texture = store.find(value);
+        if (!texture || (!isGpuTextureClass(texture->cls) && texture->cls != "Storage3DTexture"))
+            throw Unsupported{std::string(name) + " must be a Texture or null"};
+        slot = {std::static_pointer_cast<Texture>(texture->ptr), texture->cls, false};
+        warnIgnoredOption<Field>(bindingType(light), name);
+    };
+}
+
 // three's SpotLight(color, intensity, distance = 0, angle = PI / 3, penumbra = 0, decay = 2).
-void registerSpotLight(ClassBinding& b) {
+template <typename L> void registerSpotLight(ClassBinding& b) {
     registerObject3DBindings(b);
     b.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
         Color color = a.empty() ? Color(1, 1, 1) : colorArg(a.at(0), store);
-        return std::static_pointer_cast<void>(std::make_shared<SpotLight>(
-            color, optional(a, 1, 1), optional(a, 2, 0), optional(a, 3, 1.0471975511965976), optional(a, 4, 0),
-            optional(a, 5, 2)));
+        const auto arg = [&](size_t index, double fallback) {
+            return index >= a.size() || a[index].kind == Value::Kind::Undefined ? fallback : number(a[index]);
+        };
+        if constexpr (std::is_same_v<L, ProjectorLight>)
+            warnIgnoredOption<&ProjectorLight::aspect>("ProjectorLight", "rectangular projection");
+        return std::make_shared<L>(color, arg(1, 1), arg(2, 0), arg(3, std::numbers::pi / 3), arg(4, 0), arg(5, 2));
     };
     registerLightBase(b);
+    lightMap<SpotLight, &SpotLight::map>(b, "map");
+    lightPower<SpotLight>(b, std::numbers::pi);
     numberField<SpotLight>(b, "distance", &SpotLight::distance);
     numberField<SpotLight>(b, "angle", &SpotLight::angle);
     numberField<SpotLight>(b, "penumbra", &SpotLight::penumbra);
@@ -843,7 +1248,7 @@ void registerSpotLight(ClassBinding& b) {
     b.members["target"] = [](void* self, const Args&, Store& store) -> Value {
         SpotLight* light = as<SpotLight>(self);
         if (light->target == nullptr) return Value{};
-        return store.share(std::string(light->target->type()), light->target);
+        return store.share(std::string(bindingType(*light->target)), light->target);
     };
     b.setters["target"] = [](void* self, const Value& value, Store& store) {
         Object3D& target = objectArg(store, value);
@@ -905,21 +1310,75 @@ void textureVector2(ClassBinding& b, const char* field, Vector2 Owner::*member) 
     });
 }
 
-void registerTextureFields(ClassBinding& b, const char* cls) {
-    b.methods["clone"] = [cls](void* self, const Args&, Store& store) {
-        const auto* texture = as<Texture>(self);
-        std::shared_ptr<Texture> clone;
-        if (const auto* data = dynamic_cast<const DataTexture*>(texture))
-            clone = std::make_shared<DataTexture>(*data);
-        else
-            clone = std::make_shared<Texture>(*texture);
-        clone->needsUpdate();
-        return store.share(cls, std::move(clone));
+template <bool Texture::*Field>
+void textureOption(ClassBinding& b, const std::string& cls, const char* name, bool initial) {
+    b.getters[name] = [](void* self) { return Value::of(as<Texture>(self)->*Field); };
+    b.setters[name] = [cls, name, initial](void* self, const Value& v) {
+        if (v.kind == Value::Kind::Undefined) return;
+        const bool next = flag(v);
+        as<Texture>(self)->*Field = next;
+        if (next != initial) warnIgnoredOption<Field>(cls, name);
     };
-    b.getters["image.width"] = [](void* self) { return Value::of(double(as<Texture>(self)->width)); };
-    b.getters["image.height"] = [](void* self) { return Value::of(double(as<Texture>(self)->height)); };
+}
+
+void bindWrapR(ClassBinding& b, bool sampler) {
+    b.getters["wrapR"] = [](void* self) {
+        const auto* t = as<Texture>(self);
+        return t->missingWrapR ? Value::undefined() : Value::of(double(t->wrapR));
+    };
+    b.setters["wrapR"] = [sampler](void* self, const Value& v) {
+        const double mode = number(v);
+        if (!(mode >= 0 && mode <= 65535 && mode == std::floor(mode)))
+            throw Unsupported{"wrapR must be an unsigned 16-bit integer"};
+        auto* t = as<Texture>(self);
+        if (sampler && t->wrapR != mode) t->needsUpdate();
+        t->wrapR = static_cast<uint16_t>(mode);
+        t->missingWrapR = false;
+    };
+}
+
+void registerTextureOptions(ClassBinding& b, const std::string& cls) {
+    // Storage mipmap options were already bound, with a separate default on Storage3DTexture.
+    const bool storage = cls == "StorageTexture" || cls == "Storage3DTexture";
+    textureOption<&Texture::matrixAutoUpdate>(b, cls, "matrixAutoUpdate", true);
+    textureOption<&Texture::isArrayTexture>(b, cls, "isArrayTexture", false);
+    textureOption<&Texture::isPMREMTexture>(b, cls, "isPMREMTexture", false);
+    b.getters["premultiplyAlpha"] = [](void* self) { return Value::of(as<Texture>(self)->premultiplyAlpha); };
+    b.setters["premultiplyAlpha"] = [](void* self, const Value& v) { as<Texture>(self)->premultiplyAlpha = flag(v); };
+    textureOption<&Texture::normalized>(b, cls, "normalized", false);
+    if (!storage) textureOption<&Texture::mipmapsAutoUpdate>(b, cls, "mipmapsAutoUpdate", true);
+    b.getters["channel"] = [](void* self) { return Value::of(as<Texture>(self)->channel); };
+    b.setters["channel"] = [cls](void* self, const Value& v) {
+        if (v.kind == Value::Kind::Undefined) return;
+        const double channel = number(v);
+        as<Texture>(self)->channel = channel;
+        if (channel != 0) warnIgnoredOption<&Texture::channel>(cls, "channel");
+    };
+    b.getters["internalFormat"] = [](void* self) {
+        const auto& format = as<Texture>(self)->internalFormat;
+        return format ? string(*format) : Value{};
+    };
+    b.setters["internalFormat"] = [cls](void* self, const Value& v) {
+        auto& format = as<Texture>(self)->internalFormat;
+        if (v.kind == Value::Kind::Undefined) return;
+        if (v.kind == Value::Kind::Null) format.reset();
+        else {
+            if (v.kind != Value::Kind::String) throw Unsupported{"internalFormat must be a string or null"};
+            format = v.text;
+            warnIgnoredOption<&Texture::internalFormat>(cls, "internalFormat");
+        }
+    };
+}
+
+void registerTextureFields(ClassBinding& b, std::string cls) {
+    registerTextureOptions(b, cls);
+    b.methods["clone"] = [cls](void* self, const Args&, Store& store) {
+        return store.share(cls, as<Texture>(self)->clone());
+    };
+    b.getters["image.width"] = [](void* self) { return as<Texture>(self)->imageSource->omittedWidth ? Value::undefined() : Value::of(double(as<Texture>(self)->width())); };
+    b.getters["image.height"] = [](void* self) { return as<Texture>(self)->imageSource->omittedHeight ? Value::undefined() : Value::of(double(as<Texture>(self)->height())); };
     b.getters["image.data"] = [](void* self) {
-        const auto& bytes = as<Texture>(self)->data;
+        const auto& bytes = as<Texture>(self)->data();
         return Value::list({bytes.begin(), bytes.end()});
     };
     b.methods["__tnTrimStreamedMipTail"] = [](void* self, const Args& args, Store&) {
@@ -933,20 +1392,44 @@ void registerTextureFields(ClassBinding& b, const char* cls) {
         if (v.kind != Value::Kind::String) throw Unsupported{"name must be a string"};
         as<Texture>(self)->name = v.text;
     };
-    b.getters["version"] = [](void* self) { return Value::of(double(as<Texture>(self)->version())); };
+    b.getters["version"] = [](void* self) { return Value::of(double(as<Texture>(self)->uploadVersion())); };
     b.setters["version"] = [](void* self, const Value& v) {
         const double version = number(v);
         if (!(version >= 0 && version <= 4294967295.0) || version != std::floor(version))
             throw Unsupported{"version must be an integer from 0 to 4294967295"};
         as<Texture>(self)->setVersion(static_cast<uint32_t>(version));
     };
+    b.getters["updateRanges"] = [](void* self) { return updateRangesJson(as<Texture>(self)->updateRanges()); };
+    b.getters["__tnRangeGeneration"] = [](void* self) { return Value::of(double(as<Texture>(self)->rangeGeneration())); };
+    b.methods["addUpdateRange"] = [](void* self, const Args& a, Store&) {
+        const auto index = [](double n) { return n >= 0 && n <= 9007199254740991.0 && n == std::floor(n); };
+        const double start = optional(a, 0, -1), count = optional(a, 1, -1);
+        if (!index(start) || !index(count))
+            throw Unsupported{"addUpdateRange takes a non-negative integer start and count"};
+        as<Texture>(self)->addUpdateRange(uint64_t(start), uint64_t(count));
+        return Value::undefined();
+    };
+    b.methods["clearUpdateRanges"] = [](void* self, const Args&, Store&) {
+        as<Texture>(self)->clearUpdateRanges();
+        return Value::undefined();
+    };
     // three's Texture.dispose(): the renderer frees the GPU copy; the texture stays usable and uploads again.
-    b.methods["dispose"] = [](void* self, const Args&, Store&) { as<Texture>(self)->dispose(); return Value{}; };
+    b.methods["dispose"] = [](void* self, const Args&, Store&) { as<Texture>(self)->dispose(); return Value::undefined(); };
     // three's Texture extends EventDispatcher and dispatches `dispose`.
     registerEventBindings(b, [](void* self) -> EventDispatcher* { return static_cast<EventDispatcher*>(as<Texture>(self)); },
                           {"dispose"});
     b.setters["needsUpdate"] = [](void* self, const Value& v) {
-        if (flag(v)) as<Texture>(self)->needsUpdate();
+        as<Texture>(self)->needsUpdate(v.kind == Value::Kind::Bool && v.flag);
+    };
+    b.getters["pmremVersion"] = [](void* self) { return Value::of(double(as<Texture>(self)->pmremVersion())); };
+    b.setters["needsPMREMUpdate"] = [](void* self, const Value& v) {
+        as<Texture>(self)->needsPMREMUpdate(v.kind == Value::Kind::Bool && v.flag);
+    };
+    b.setters["pmremVersion"] = [](void* self, const Value& v) {
+        const double next = number(v);
+        if (!(next >= 0 && next <= 4294967295.0) || next != std::floor(next))
+            throw Unsupported{"pmremVersion must be an integer from 0 to 4294967295"};
+        as<Texture>(self)->setPmremVersion(static_cast<uint32_t>(next));
     };
     b.getters["generateMipmaps"] = [](void* self) { return Value::of(as<Texture>(self)->generateMipmaps); };
     b.setters["generateMipmaps"] = [](void* self, const Value& v) { as<Texture>(self)->generateMipmaps = flag(v); };
@@ -956,6 +1439,7 @@ void registerTextureFields(ClassBinding& b, const char* cls) {
         if (!(anisotropy >= 1) || !std::isfinite(anisotropy)) throw Unsupported{"anisotropy must be a finite number of at least 1"};
         as<Texture>(self)->anisotropy = anisotropy;
     };
+    numberField(b, "unpackAlignment", &Texture::unpackAlignment);
     b.getters["flipY"] = [](void* self) { return Value::of(as<Texture>(self)->flipY); };
     b.setters["flipY"] = [](void* self, const Value& v) {
         if (as<Texture>(self)->flipY == flag(v)) return;
@@ -980,9 +1464,24 @@ void registerTextureFields(ClassBinding& b, const char* cls) {
     textureNumber<Texture>(b, "minFilter", &Texture::minFilter);
     textureNumber<Texture>(b, "rotation", &Texture::rotation);
     // three's `texture.source`: the texture's own image record, whose version moves with needsUpdate.
-    fixedMember(b, "source", [](void* self, const Args&, Store& store) {
+    const auto sourceOf = [](void* self, const Args&, Store& store) {
         return store.share("Source", as<Texture>(self)->imageSource);
+    };
+    b.members["source"] = sourceOf;
+    b.methods["copy"] = [](void* self, const Args& args, Store& store) {
+        Object* input = store.find(args.at(0));
+        if (!input || !isGpuTextureClass(input->cls)) throw Unsupported{"Texture.copy requires a Texture"};
+        const bool defer = args.size() > 1 && args[1].kind == Value::Kind::Bool && args[1].flag;
+        as<Texture>(self)->copy(*as<Texture>(input->ptr.get()), defer);
+        return chain();
+    };
+    fixedMember(b, "matrix", [](void* self, const Args&, Store& store) {
+        return memberAlias(store, self, as<Texture>(self)->matrix, "Matrix3");
     });
+    b.methods["updateMatrix"] = [](void* self, const Args&, Store&) {
+        as<Texture>(self)->updateMatrix();
+        return Value::undefined();
+    };
     textureVector2<Texture>(b, "repeat", &Texture::repeat);
     textureVector2<Texture>(b, "offset", &Texture::offset);
     textureVector2<Texture>(b, "center", &Texture::center);
@@ -1019,37 +1518,58 @@ std::vector<double> widenChannels(const std::vector<double>& lanes, uint8_t chan
     return rgba;
 }
 
+double textureArgument(const Args& a, std::size_t i, const char* name, double fallback) {
+    if (a.size() <= i || a[i].kind == Value::Kind::Null || a[i].kind == Value::Kind::Undefined) return fallback;
+    return number(a[i], name);
+}
+
+uint32_t textureExtent(const Args& a, std::size_t i, const char* name) {
+    const double n = textureArgument(a, i, name, 1);
+    if (!(n >= 1 && n <= UINT32_MAX && n == std::floor(n)))
+        throw Unsupported{std::string(name) + " must be a positive 32-bit integer"};
+    return uint32_t(n);
+}
+
+// Leave room for an RGBA float upload, including on 32-bit Wasm. Also check
+// the setter path since a copied Source can come from a different class.
+std::size_t textureTexels(uint32_t width, uint32_t height, uint32_t depth = 1) {
+    constexpr auto limit = SIZE_MAX / (4 * sizeof(float));
+    if (!width || !height || !depth || width > UINT32_MAX / (4 * sizeof(float)) || width > limit / height / depth)
+        throw Unsupported{"texture dimensions exceed the upload size limit"};
+    return std::size_t(width) * height * depth;
+}
+
 void registerTextureClass(ClassBinding& b, bool data, const char* cls) {
     b.ctor = [data](const Args& a, Store&) -> std::shared_ptr<void> {
         if (!data) return std::static_pointer_cast<void>(std::make_shared<Texture>());
         auto texture = std::make_shared<DataTexture>();
-        if (!a.empty() && a[0].kind == Value::Kind::Numbers) {
-            // Named as three's own signature names them, so the refusal says which argument is wrong.
-            // A missing or undefined argument takes three's default (the ABI sends undefined as null).
-            const auto arg = [&a](std::size_t i, const char* name, double fallback) {
-                const bool empty = a.size() <= i || a[i].kind == Value::Kind::Null || a[i].kind == Value::Kind::Undefined;
-                return empty ? fallback : number(a[i], name);
-            };
-            const auto width = static_cast<uint32_t>(arg(1, "width", 1));
-            const auto height = static_cast<uint32_t>(arg(2, "height", 1));
-            const auto format = static_cast<uint16_t>(arg(3, "format", kTextureRGBAFormat));
-            const auto type = static_cast<uint16_t>(arg(4, "type", kTextureUnsignedByteType));
-            if (format != kTextureRGBAFormat && format != kTextureRedFormat && format != kTextureRGFormat)
-                throw Unsupported{"DataTexture format must be RGBAFormat, RGFormat or RedFormat"};
-            if (type != kTextureUnsignedByteType && type != kTextureFloatType && type != kTextureHalfFloatType)
-                throw Unsupported{"DataTexture type must be UnsignedByteType, FloatType or HalfFloatType"};
-            // The C ABI hands DataTexture its typed array's bytes (ctorTakesBytes); V8 hands numbers.
-            if (a[0].bytes.empty() && a[0].number != 0)
-                throw Unsupported{"DataTexture data must arrive with its contents, not deferred"};
-            texture->sourceLanes = format == kTextureRedFormat ? 1 : format == kTextureRGFormat ? 2 : 4;
-            if (!a[0].bytes.empty() && texture->setImageBytes(a[0].bytes, a[0].text, width, height, kTextureRGBAFormat, type,
-                                                              true, texture->sourceLanes))
-                return std::static_pointer_cast<void>(texture);
-            std::vector<double> values = a[0].bytes.empty() ? a[0].numbers : typedArrayNumbers(a[0].text, a[0].bytes);
-            if (type == kTextureHalfFloatType) checkHalfFloatBits(values);
-            if (texture->sourceLanes != 4) values = widenChannels(values, texture->sourceLanes, type);
-            texture->setImage(values, a[0].text, width, height, kTextureRGBAFormat, type);
-        }
+        const auto width = textureExtent(a, 1, "width"), height = textureExtent(a, 2, "height");
+        const auto texels = textureTexels(width, height);
+        const auto format = textureArgument(a, 3, "format", kTextureRGBAFormat);
+        const auto type = textureArgument(a, 4, "type", kTextureUnsignedByteType);
+        if (format != kTextureRGBAFormat && format != kTextureRedFormat && format != kTextureRGFormat)
+            throw Unsupported{"DataTexture format must be RGBAFormat, RGFormat or RedFormat"};
+        if (type != kTextureUnsignedByteType && type != kTextureFloatType && type != kTextureHalfFloatType)
+            throw Unsupported{"DataTexture type must be UnsignedByteType, FloatType or HalfFloatType"};
+        texture->sourceLanes = format == kTextureRedFormat ? 1 : format == kTextureRGFormat ? 2 : 4;
+        texture->type = uint16_t(type);
+        texture->width() = width;
+        texture->height() = height;
+        if (a.empty() || a[0].kind == Value::Kind::Null || a[0].kind == Value::Kind::Undefined)
+            return std::static_pointer_cast<void>(texture);
+        // The C ABI hands DataTexture its typed array's bytes (ctorTakesBytes); V8 hands numbers.
+        if (a[0].bytes.empty() && a[0].number != 0)
+            throw Unsupported{"DataTexture data must arrive with its contents, not deferred"};
+        const auto count = a[0].bytes.empty() ? a[0].numbers.size() : a[0].bytes.size() / typedArrayElementBytes(a[0].text);
+        if (a[0].kind != Value::Kind::Numbers || count != texels * texture->sourceLanes)
+            throw Unsupported{"DataTexture data length must match width, height and format"};
+        if (!a[0].bytes.empty() && texture->setImageBytes(a[0].bytes, a[0].text, width, height, kTextureRGBAFormat,
+                                                          texture->type, false, texture->sourceLanes))
+            return std::static_pointer_cast<void>(texture);
+        auto values = a[0].bytes.empty() ? a[0].numbers : typedArrayNumbers(a[0].text, a[0].bytes);
+        if (type == kTextureHalfFloatType) checkHalfFloatBits(values);
+        if (texture->sourceLanes != 4) values = widenChannels(values, texture->sourceLanes, texture->type);
+        texture->setImage(values, a[0].text, width, height, kTextureRGBAFormat, texture->type, false);
         return std::static_pointer_cast<void>(texture);
     };
     registerTextureFields(b, cls);
@@ -1059,20 +1579,20 @@ void registerTextureClass(ClassBinding& b, bool data, const char* cls) {
     // edits its typed array in place re-sends it this way before it sets needsUpdate.
     b.setters["image.data"] = [](void* self, const Value& v) {
         auto* texture = as<DataTexture>(self);
-        const std::size_t texels = std::size_t(texture->width) * texture->height;
+        const auto texels = textureTexels(texture->width(), texture->height());
         // The C ABI hands DataTexture its typed array's bytes (settersTakeBytes); V8 hands numbers.
         const std::size_t count = v.bytes.empty() ? v.numbers.size() : v.bytes.size() / typedArrayElementBytes(v.text);
         const std::size_t lanes = texture->sourceLanes;
         if (v.kind != Value::Kind::Numbers || texels == 0 || count != texels * lanes)
             throw Unsupported{"image.data must be a typed array of width * height * " + std::to_string(lanes) + " values"};
         // three moves `version` on needsUpdate only, so the new texels wait for it.
-        if (!v.bytes.empty() && texture->setImageBytes(v.bytes, v.text, texture->width, texture->height, texture->format,
+        if (!v.bytes.empty() && texture->setImageBytes(v.bytes, v.text, texture->width(), texture->height(), texture->format,
                                                        texture->type, false, texture->sourceLanes))
             return;
         const std::vector<double> values = v.bytes.empty() ? v.numbers : typedArrayNumbers(v.text, v.bytes);
         if (texture->isHalfFloat()) checkHalfFloatBits(values);
-        texture->setImage(widenChannels(values, texture->sourceLanes, texture->type), v.text, texture->width,
-                          texture->height, texture->format, texture->type, false);
+        texture->setImage(widenChannels(values, texture->sourceLanes, texture->type), v.text, texture->width(),
+                          texture->height(), texture->format, texture->type, false);
     };
 }
 
@@ -1114,6 +1634,8 @@ void registerMaterialBindings(Registry& classes) {
     {
         auto& line = classes["LineBasicMaterial"];
         registerMeshMaterial(line, MaterialType::Basic);
+        strokeString(line, "linecap", &Material::Stroke::cap);
+        strokeString(line, "linejoin", &Material::Stroke::join);
         const auto ctor = line.ctor;
         line.ctor = [ctor](const Args& a, Store& store) {
             auto value = ctor(a, store);
@@ -1144,13 +1666,28 @@ void registerMaterialBindings(Registry& classes) {
     registerMeshMaterial(classes["NodeMaterial"], MaterialType::Basic, true, true);
     registerMeshMaterial(classes["MeshBasicNodeMaterial"], MaterialType::Basic, true);
     materialNumber(classes["MeshBasicNodeMaterial"], "aoMapIntensity", &Material::aoMapIntensity);
+    registerMeshMaterial(classes["MeshLambertNodeMaterial"], MaterialType::Lambert, true);
+    registerMeshMaterial(classes["MeshPhongNodeMaterial"], MaterialType::Phong, true);
     registerMeshMaterial(classes["MeshStandardNodeMaterial"], MaterialType::Standard, true);
     registerMeshMaterial(classes["MeshPhysicalNodeMaterial"], MaterialType::Physical, true);
     registerMeshMaterial(classes["MeshLambertMaterial"], MaterialType::Lambert);
     registerMeshMaterial(classes["MeshPhongMaterial"], MaterialType::Phong);
     registerMeshMaterial(classes["MeshStandardMaterial"], MaterialType::Standard);
     registerMeshMaterial(classes["MeshPhysicalMaterial"], MaterialType::Physical);
+    for (const char* cls : {"MeshBasicMaterial", "MeshBasicNodeMaterial", "MeshLambertMaterial",
+                            "MeshLambertNodeMaterial", "MeshPhongNodeMaterial",
+                            "MeshPhongMaterial", "MeshStandardMaterial", "MeshStandardNodeMaterial",
+                            "MeshPhysicalMaterial", "MeshPhysicalNodeMaterial"}) {
+        auto& b = classes[cls];
+        materialOption<&Material::wireframe>(b, "wireframe");
+        strokeString(b, "wireframeLinecap", &Material::Stroke::cap);
+        strokeString(b, "wireframeLinejoin", &Material::Stroke::join);
+        b.getters["wireframeLinewidth"] = [](void* self) { return Value::of(as<Material>(self)->stroke.width); };
+        b.setters["wireframeLinewidth"] = [](void* self, const Value& v) { as<Material>(self)->stroke.width = number(v); };
+    }
     registerAmbientLight(classes["AmbientLight"]);
+    registerLightProbe(classes["LightProbe"]);
+    registerStandaloneShadow(classes["LightShadow"]);
     registerLightShadow(classes["DirectionalLightShadow"], false);
     classes["DirectionalLightShadow"].ctor = [](const Args&, Store&) -> std::shared_ptr<void> {
         return std::static_pointer_cast<void>(
@@ -1168,7 +1705,23 @@ void registerMaterialBindings(Registry& classes) {
     };
     registerDirectionalLight(classes["DirectionalLight"]);
     registerPointLight(classes["PointLight"]);
-    registerSpotLight(classes["SpotLight"]);
+    registerRectAreaLight(classes["RectAreaLight"]);
+    registerSpotLight<SpotLight>(classes["SpotLight"]);
+    auto& projector = classes["ProjectorLight"];
+    registerSpotLight<ProjectorLight>(projector);
+    projector.getters["aspect"] = [](void* self) {
+        const auto& aspect = as<ProjectorLight>(self)->aspect;
+        if (aspect.value) return Value::of(*aspect.value);
+        return aspect.undefined ? Value::undefined() : Value{};
+    };
+    projector.setters["aspect"] = [](void* self, const Value& v) {
+        auto& aspect = as<ProjectorLight>(self)->aspect;
+        if (v.kind == Value::Kind::Null || v.kind == Value::Kind::Undefined)
+            aspect = {std::nullopt, v.kind == Value::Kind::Undefined};
+        else aspect = {number(v), false};
+    };
+    registerSpotLight<IESSpotLight>(classes["IESSpotLight"]);
+    lightMap<IESSpotLight, &IESSpotLight::iesMap>(classes["IESSpotLight"], "iesMap");
     registerHemisphereLight(classes["HemisphereLight"]);
     // three's setValues(values): each defined key is written through the setter an assignment would use, so a
     // Color takes `set(value)` and a Vector2 member copies. A key the class does not bind is refused by name,
@@ -1183,7 +1736,11 @@ void registerMaterialBindings(Registry& classes) {
                 const auto setter = setters.find(key);
                 if (setter == setters.end())
                     throw Unsupported{"TN_NATIVE_MATERIAL_PARAMETER: " + className + "." + key + " is not a bound material property"};
-                setter->second(self, value, store);
+                if (key == "blendColor") {
+                    auto& material = *as<Material>(self);
+                    setColorRepresentation(*material.blendColor, value, store);
+                    checkBlendColor(material);
+                } else setter->second(self, value, store);
             }
             return Value{Value::Kind::Undefined};
         };
@@ -1195,15 +1752,27 @@ void (*registerHostCanvas)(Registry&) = nullptr;
 
 void registerTextureBindings(Registry& classes) {
     ClassBinding& source = classes["Source"];
+    source.getters["__storageSize"] = [](void* self) {
+        const auto& data = *as<TextureSource>(self);
+        if (!data.storageDimensions) return Value::undefined();
+        if (data.omittedWidth || data.omittedHeight)
+            return Value::array({data.omittedWidth ? Value::undefined() : Value::of(double(data.width)),
+                                 data.omittedHeight ? Value::undefined() : Value::of(double(data.height)),
+                                 Value::of(double(data.depth))});
+        if (data.storageDimensions == 2) return Value::list({double(data.width), double(data.height)});
+        return Value::list({double(data.width), double(data.height), double(data.depth)});
+    };
     source.getters["version"] = [](void* self) { return Value::of(double(as<TextureSource>(self)->version)); };
     source.setters["needsUpdate"] = [](void* self, const Value& v) {
-        if (flag(v)) ++as<TextureSource>(self)->version;
+        if (v.kind == Value::Kind::Bool && v.flag) ++as<TextureSource>(self)->version;
     };
     source.getters["dataReady"] = [](void* self) { return Value::of(as<TextureSource>(self)->dataReady); };
     source.setters["dataReady"] = [](void* self, const Value& v) { as<TextureSource>(self)->dataReady = flag(v); };
     auto& baseTexture = classes["Texture"];
     registerTextureClass(baseTexture, false, "Texture");
     registerTextureClass(classes["DataTexture"], true, "DataTexture");
+    // The browser also uses a DataTexture to carry a decoded Texture(image) fallback.
+    classes["DataTexture"].setters["__tnImagePixels"] = [](void* self, const Value& v) { as<Texture>(self)->imagePixels = flag(v); };
     classes["DataTexture"].ctorTakesBytes = true;
     classes["DataTexture"].settersTakeBytes = {"image.data"};
     // The web glTF facade matches the source index to the retained external KTX2 reader.
@@ -1211,7 +1780,7 @@ void registerTextureBindings(Registry& classes) {
     streamed.getters["__tnGltfImageIndex"] = [](void* self) { return Value::of(double(as<Texture>(self)->source)); };
     streamed.getters["__tnResidentMipCount"] = [](void* self) {
         const auto* texture = as<Texture>(self);
-        return Value::of(double(texture->mipmaps.size() - texture->residentLevel()));
+        return Value::of(double(texture->mipmaps().size() - texture->residentLevel()));
     };
     streamed.methods["__tnPrepareStreamedMips"] = [](void* self, const Args& args, Store&) {
 #if TN_GLTF_MIP_STREAMING
@@ -1237,7 +1806,7 @@ void registerTextureBindings(Registry& classes) {
             value.bytes.size() < 2 || typedArrayElementBytes(value.text) != 1)
             throw Unsupported{"__tnStreamKtx2Mip needs a byte array of the mip index followed by a single-level KTX2"};
         const uint32_t level = value.bytes.front();
-        if (level >= texture->mipmaps.size()) throw Unsupported{"Streamed mip index is out of bounds"};
+        if (level >= texture->mipmaps().size()) throw Unsupported{"Streamed mip index is out of bounds"};
         if (level >= texture->residentLevel()) return; // A second texture alias already wrote this level.
         if (level + 1 != texture->residentLevel()) throw Unsupported{"Streamed mips must arrive coarse first"};
         TextureSource decoded;
@@ -1245,7 +1814,7 @@ void registerTextureBindings(Registry& classes) {
         if (!gltf::decodeImage(reinterpret_cast<const uint8_t*>(value.bytes.data() + 1), value.bytes.size() - 1,
                                decoded, format) ||
             decoded.mipmapFormat != format || decoded.mipmaps.size() != 1 ||
-            decoded.width != texture->mipmaps[level].width || decoded.height != texture->mipmaps[level].height)
+            decoded.width != texture->mipmaps()[level].width || decoded.height != texture->mipmaps()[level].height)
             throw Unsupported{"TN_ASSETS_STREAM_FAILED: invalid KTX2 level for the resident texture"};
         try {
             texture->writeMipLevel(level, std::move(decoded.mipmaps[0].data));
@@ -1269,8 +1838,8 @@ void registerTextureBindings(Registry& classes) {
             if (a.size() < 4 || a[0].kind != Value::Kind::Number)
                 throw Unsupported{"CompressedTexture takes (levelCount, width, height, format) on the engine ABI"};
             auto texture = std::make_shared<Texture>();
-            texture->width = static_cast<uint32_t>(number(a[1]));
-            texture->height = static_cast<uint32_t>(number(a[2]));
+            texture->width() = static_cast<uint32_t>(number(a[1]));
+            texture->height() = static_cast<uint32_t>(number(a[2]));
             texture->flipY = false;  // three's CompressedTexture: blocks cannot be flipped
             texture->generateMipmaps = false;
             try {
@@ -1308,24 +1877,21 @@ void registerTextureBindings(Registry& classes) {
     for (const bool volume : {false, true}) {
         const std::string name = volume ? "Storage3DTexture" : "StorageTexture";
         const double limit = volume ? 2048 : 16384;  // WebGPU's default maxTextureDimension3D and maxTextureDimension2D
-        const std::string extents = name + " needs integer extents in [1, " + (volume ? "2048" : "16384") + "]";
-        const auto whole = [limit](double n) { return n >= 1 && n <= limit && n == std::floor(n); };
+        const std::string extents = name + " needs integer extents in [0, " + (volume ? "2048" : "16384") + "]";
+        const auto whole = [limit](double n) { return n >= 0 && n <= limit && n == std::floor(n); };
         auto& storage = classes[name];
-        registerTextureFields(storage, name.c_str());
+        registerTextureFields(storage, name);
         storage.ctor = [volume, extents, whole](const Args& a, Store&) -> std::shared_ptr<void> {
             const double width = optional(a, 0, 1), height = optional(a, 1, 1), depth = volume ? optional(a, 2, 1) : 1;
             if (a.size() > (volume ? 3u : 2u) || !whole(width) || !whole(height) || !whole(depth)) throw Unsupported{extents};
             auto texture = std::make_shared<Texture>();
-            texture->storageTexture = true;
-            texture->volume = volume;
-            texture->width = uint32_t(width); texture->height = uint32_t(height); texture->depth = uint32_t(depth);
-            texture->minFilter = texture->magFilter = uint16_t(TextureFilter::Linear);
+            texture->initStorage(uint32_t(width), uint32_t(height), uint32_t(depth), volume);
             return texture;
         };
         storage.getters["isStorageTexture"] = [](void*) { return Value::of(true); };
         if (volume) {
             storage.getters["is3DTexture"] = [](void*) { return Value::of(true); };
-            textureNumber<Texture>(storage, "wrapR", &Texture::wrapR);
+            bindWrapR(storage, true);
         }
         storage.getters["mipmapsAutoUpdate"] = [](void* self) { return Value::of(as<Texture>(self)->mipmapsAutoUpdate); };
         storage.setters["mipmapsAutoUpdate"] = [](void* self, const Value& v) { as<Texture>(self)->mipmapsAutoUpdate = flag(v); };
@@ -1344,25 +1910,37 @@ void registerTextureBindings(Registry& classes) {
                 throw Unsupported{name + (volume ? ".setSize needs width, height and depth" : ".setSize needs width and height")};
             const double w = number(a[0]), h = number(a[1]), d = volume ? number(a[2]) : 1;
             if (!whole(w) || !whole(h) || !whole(d)) throw Unsupported{extents};
-            auto* texture = as<Texture>(self);
-            if (texture->width != w || texture->height != h || texture->depth != d) {
-                texture->width = uint32_t(w); texture->height = uint32_t(h); texture->depth = uint32_t(d); texture->needsUpdate();
-            }
-            return Value{};
+            as<Texture>(self)->setSize(uint32_t(w), uint32_t(h), uint32_t(d));
+            return Value::undefined();
         };
     }
     auto& depth = classes["DepthTexture"];
     registerTextureFields(depth, "DepthTexture");
+    depth.getters["compareFunction"] = [](void* self) {
+        if (as<Texture>(self)->missingCompareFunction) return Value::undefined();
+        const auto compare = as<Texture>(self)->compareFunction;
+        return compare ? Value::of(double(compare)) : Value{};
+    };
+    depth.setters["compareFunction"] = [](void* self, const Value& v) {
+        auto& compare = as<Texture>(self)->compareFunction;
+        const auto code = v.kind == Value::Kind::Null ? 0 : number(v);
+        if (v.kind != Value::Kind::Null && (code < 512 || code > 519 || code != std::floor(code)))
+            throw Unsupported{"DepthTexture.compareFunction expects null or a comparison constant"};
+        compare = uint16_t(code);
+        as<Texture>(self)->missingCompareFunction = false;
+    };
+    depth.getters["type"] = [](void* self) { return Value::of(as<Texture>(self)->depthType()); };
+    depth.setters["type"] = [](void* self, const Value& v) {
+        if (number(v) != as<Texture>(self)->depthType()) throw Unsupported{"texture.type is fixed by the texture's data"};
+    };
     depth.ctor = [](const Args& a, Store&) -> std::shared_ptr<void> {
-        const double width = optional(a, 0, 1), height = optional(a, 1, 1), type = optional(a, 2, 1014);
-        if (a.size() > 3 || width < 1 || height < 1 || width > 16384 || height > 16384 ||
-            width != std::floor(width) || height != std::floor(height) || (type != 1014 && type != 1015))
-            throw Unsupported{"DepthTexture needs integer extents in [1, 16384] and UnsignedIntType or FloatType"};
+        const auto omitted = [&](size_t i) { return i >= a.size() || a[i].kind == Value::Kind::Undefined; };
+        const double width = omitted(0) ? 0 : number(a[0]), height = omitted(1) ? 0 : number(a[1]);
+        if (a.size() > 3 || width < 0 || height < 0 || width > 16384 || height > 16384 ||
+            width != std::floor(width) || height != std::floor(height))
+            throw Unsupported{"DepthTexture needs integer extents in [0, 16384]"};
         auto texture = std::make_shared<Texture>();
-        texture->depthTexture = true; texture->width = uint32_t(width); texture->height = uint32_t(height);
-        texture->type = uint16_t(type); texture->format = 1026;
-        texture->flipY = false; texture->generateMipmaps = false;
-        texture->minFilter = texture->magFilter = uint16_t(TextureFilter::Nearest);
+        texture->initDepth(uint32_t(width), uint32_t(height), omitted(2) ? 1014 : number(a[2]), omitted(0), omitted(1));
         return texture;
     };
     // three's RenderTarget (PRD-551): its size, type and colour texture. The renderer facades draw into it
@@ -1370,7 +1948,51 @@ void registerTextureBindings(Registry& classes) {
     // ponytail: the colour is RGBA16Float whatever the type, so a FloatType target reads back at half
     // precision; depth testing is always on (depthBuffer: false is accepted and not modelled).
     ClassBinding& target = classes["RenderTarget"];
-    target.ctor = [](const Args& a, Store&) -> std::shared_ptr<void> {
+    // Layered targets expose the same settings to both adapters. Keep the existing
+    // unsupported-field warning for options that the single-sample pass cannot render.
+    using Settings = RenderTarget::LayerSettings;
+    const auto layerField = [&target]<auto Field>(const char* name) {
+        const auto key = std::string("__tnLayer_") + name;
+        target.getters[key] = [](void* self) { return Value::of(as<RenderTarget>(self)->layerSettings.*Field); };
+        target.setters[key] = [name](void* self, const Value& value) {
+            auto& t = *as<RenderTarget>(self);
+            if (!t.layerTexture) throw Unsupported{"expected a layered target"};
+            if constexpr (std::is_same_v<decltype(Field), double Settings::*>)
+                t.layerSettings.*Field = number(value);
+            else
+                t.layerSettings.*Field = flag(value);
+            if (t.layerSettings.*Field != Settings{}.*Field)
+                warnIgnoredOption<Field>(t.layerTexture->cube ? "CubeRenderTarget" : "RenderTarget3D", name);
+        };
+    };
+    layerField.template operator()<&Settings::depthBuffer>("depthBuffer");
+    layerField.template operator()<&Settings::stencilBuffer>("stencilBuffer");
+    layerField.template operator()<&Settings::resolveColorBuffer>("resolveColorBuffer");
+    layerField.template operator()<&Settings::resolveDepthBuffer>("resolveDepthBuffer");
+    layerField.template operator()<&Settings::resolveStencilBuffer>("resolveStencilBuffer");
+    layerField.template operator()<&Settings::storeMultisampledColorBuffer>("storeMultisampledColorBuffer");
+    layerField.template operator()<&Settings::storeMultisampledDepthBuffer>("storeMultisampledDepthBuffer");
+    layerField.template operator()<&Settings::storeMultisampledStencilBuffer>("storeMultisampledStencilBuffer");
+    layerField.template operator()<&Settings::multiview>("multiview");
+    layerField.template operator()<&Settings::useArrayDepthTexture>("useArrayDepthTexture");
+    layerField.template operator()<&Settings::samples>("samples");
+    target.members["__tnLayerTextures"] = [](void* self, const Args&, Store& store) {
+        const auto& t = *as<RenderTarget>(self);
+        if (!t.layerTexture) throw Unsupported{"expected a layered target"};
+        Args textures{store.share(t.layerTexture->cube ? "CubeTexture" : "Data3DTexture", t.layerTexture)};
+        for (const auto& extra : t.more)
+            textures.push_back(extra->layerTexture ? store.share("Data3DTexture", extra->layerTexture)
+                                                   : store.share("Texture", extra->texture));
+        return Value::array(std::move(textures));
+    };
+    target.methods["__tnCopyLayer"] = [](void* self, const Args& args, Store& store) {
+        auto& t = *as<RenderTarget>(self);
+        const auto& src = store.ref<RenderTarget>(args.at(0), "RenderTarget");
+        if (&t == &src) throw Unsupported{"cannot clone a layer onto itself"};
+        t.copyLayer(src);
+        return Value::undefined();
+    };
+    target.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
         const double width = a.size() > 0 ? number(a[0]) : 1, height = a.size() > 1 ? number(a[1]) : 1;
         if (!(width >= 1) || !(height >= 1) || width > 16384 || height > 16384)
             throw Unsupported{"RenderTarget size must be 1 to 16384"};
@@ -1378,6 +2000,7 @@ void registerTextureBindings(Registry& classes) {
         std::optional<uint16_t> minFilter, magFilter, wrapS, wrapT;
         uint16_t format = kTextureRGBAFormat;
         uint32_t count = 1, layers = 1;
+        std::shared_ptr<Texture> layerTexture;
         bool generateMipmaps = false;
         const Value options = constructorOptions(a, 2);
         if (options.kind == Value::Kind::Record)
@@ -1416,6 +2039,14 @@ void registerTextureBindings(Registry& classes) {
                     const double n = number(value);
                     if (!(n >= 1 && n <= 8) || n != std::floor(n)) throw Unsupported{"RenderTarget count must be 1 to 8"};
                     count = static_cast<uint32_t>(n);
+                } else if (key == "__tnLayerTexture") {
+                    const auto* object = store.find(value);
+                    if (!object || (object->cls != "CubeTexture" && object->cls != "Data3DTexture"))
+                        throw Unsupported{"expected a cube or volume render destination"};
+                    layerTexture = std::static_pointer_cast<Texture>(object->ptr);
+                    if ((!layerTexture->cube && !layerTexture->volume) || !layerTexture->data().empty() ||
+                        layerTexture->width() != width || layerTexture->height() != height)
+                        throw Unsupported{"layer destination must be empty and match the target size"};
                 } else if (key != "depthBuffer" && key != "stencilBuffer") {
                     throw Unsupported{"RenderTarget option " + key + " is not supported natively"};
                 }
@@ -1425,13 +2056,19 @@ void registerTextureBindings(Registry& classes) {
         if (layers == 1 && mipFilter && !generateMipmaps)
             throw Unsupported{"RenderTarget mip filters need generateMipmaps or an array target (depth > 1) natively"};
         auto target = RenderTarget::make(static_cast<uint32_t>(width), static_cast<uint32_t>(height), type, count);
+        if (layerTexture) {
+            target->imageDepth = layerTexture->cube ? 1 : layerTexture->depth();
+            target->layerTexture = std::move(layerTexture);
+            target->attachLayerTextures();
+        }
         target->layers = layers;
         for (const auto& attachment : target->more) attachment->layers = layers;
         for (const auto& texture : RenderTarget::texturesOf(*target)) {
             texture->generateMipmaps = generateMipmaps;
             // The texture a material samples is the layer array, read with depth(layer) like a DataArrayTexture.
             texture->array = layers > 1;
-            texture->depth = layers;
+            texture->isArrayTexture = layers > 1;
+            texture->depth() = layers;
             if (minFilter) texture->minFilter = *minFilter;
             if (magFilter) texture->magFilter = *magFilter;
             if (wrapS) texture->wrapS = *wrapS;
@@ -1463,15 +2100,31 @@ void registerTextureBindings(Registry& classes) {
         target.depthTexture = std::move(texture);
         target.setSize(target.width, target.height);
     };
-    target.getters["width"] = [](void* self) { return Value::of(double(as<RenderTarget>(self)->width)); };
-    target.getters["height"] = [](void* self) { return Value::of(double(as<RenderTarget>(self)->height)); };
+    target.getters["width"] = [](void* self) {
+        const auto& t = *as<RenderTarget>(self);
+        return Value::of(double(t.layerTexture ? t.layerTexture->width() : t.width));
+    };
+    target.getters["height"] = [](void* self) {
+        const auto& t = *as<RenderTarget>(self);
+        return Value::of(double(t.layerTexture ? t.layerTexture->height() : t.height));
+    };
     target.methods["setSize"] = [](void* self, const Args& a, Store&) {
-        as<RenderTarget>(self)->setSize(static_cast<uint32_t>(number(a.at(0))), static_cast<uint32_t>(number(a.at(1))));
+        auto& target = *as<RenderTarget>(self);
+        if (target.layerTexture) {
+            const auto extent = [](double value) {
+                if (!(value >= 0 && value <= 16384) || value != std::floor(value))
+                    throw Unsupported{"layered target needs integer extents in [0, 16384]"};
+                return uint32_t(value);
+            };
+            if (!target.layerTexture->data().empty()) throw Unsupported{"expected an empty layer destination"};
+            return Value::of(target.setSize(extent(number(a.at(0))), extent(number(a.at(1))), extent(optional(a, 2, 1))));
+        }
+        target.setSize(static_cast<uint32_t>(number(a.at(0))), static_cast<uint32_t>(number(a.at(1))));
         return chain();
     };
     target.methods["dispose"] = [](void* self, const Args&, Store&) {
         as<RenderTarget>(self)->dispose();
-        return Value{};
+        return Value::undefined();
     };
     // three's RenderTarget extends EventDispatcher and dispatches `dispose`.
     registerEventBindings(
@@ -1492,11 +2145,13 @@ void registerTextureBindings(Registry& classes) {
             throw Unsupported{"CanvasTexture pixels must be width * height * 4 bytes"};
         auto texture = std::make_shared<DataTexture>();
         if (hosted) {
-            texture->width = width;
-            texture->height = height;
+            texture->width() = width;
+            texture->height() = height;
         } else {
             texture->setImage(a[0].numbers, a[0].text, width, height, kTextureRGBAFormat, kTextureUnsignedByteType);
         }
+        texture->imagePixels = true;
+        texture->unpackAlignment = 4;  // CanvasTexture uses Texture defaults over DataTexture pixels.
         texture->flipY = true;
         texture->generateMipmaps = true;
         texture->magFilter = static_cast<uint16_t>(TextureFilter::Linear);
@@ -1515,12 +2170,25 @@ void registerTextureBindings(Registry& classes) {
                               "format", "type", "anisotropy", "colorSpace"})
         sampler.push_back(baseTexture.setters.at(field));
     baseTexture.ctor = [make = baseTexture.ctor, sampler](const Args& a, Store& store) {
-        if (a.size() != sampler.size() + 1) return make(a, store);
-        if (a[0].kind != Value::Kind::Undefined && a[0].kind != Value::Kind::Null &&
+        const bool dimensions = !a.empty() && a[0].kind == Value::Kind::Record;
+        if (!dimensions && a.size() != sampler.size() + 1) return make(a, store);
+        if (!dimensions && a[0].kind != Value::Kind::Undefined && a[0].kind != Value::Kind::Null &&
             !(registerHostCanvas && a[0].kind == Value::Kind::Ref))
             throw Unsupported{"Texture image needs an image host"};
         auto texture = std::static_pointer_cast<Texture>(make(a, store));
-        for (std::size_t i = 0; i < sampler.size(); ++i)
+        if (dimensions) {
+            // A dimensions-only image carries no pixel data or GPU allocation.
+            for (const auto& [key, value] : a[0].fields) {
+                if (key != "width" && key != "height" && key != "depth")
+                    throw Unsupported{"Texture image needs an image host"};
+                const double n = number(value);
+                if (!(n >= 0 && n <= UINT32_MAX && n == std::floor(n)))
+                    throw Unsupported{"Texture dimensions must be unsigned integers"};
+                (key == "width" ? texture->width() : key == "height" ? texture->height() : texture->depth()) = uint32_t(n);
+            }
+            texture->isArrayTexture = texture->depth() > 1;
+        }
+        for (std::size_t i = 0; i < sampler.size() && i + 1 < a.size(); ++i)
             if (a[i + 1].kind != Value::Kind::Undefined) sampler[i](texture.get(), a[i + 1], store);
         // Initial sampler choices are not later writes to a live texture.
         texture->setVersion(0);
@@ -1535,26 +2203,31 @@ void registerTextureBindings(Registry& classes) {
         auto texture = std::make_shared<DataTexture>();
         texture->volume = true;
         const auto size = [&](std::size_t i) { return a.size() > i ? static_cast<uint32_t>(number(a[i])) : 1u; };
-        // three's RenderTarget3D makes `new Data3DTexture(null, width, height, depth)`: a sized volume with no texels,
-        // which the engine holds as texels written on the GPU (`dataReady` false) until `image.data` brings some.
-        if (a.size() > 1 && (a[0].kind == Value::Kind::Null || a[0].kind == Value::Kind::Undefined)) {
-            texture->width = size(1); texture->height = size(2); texture->depth = size(3);
-            if (texture->width == 0 || texture->height == 0 || texture->depth == 0)
-                throw Unsupported{"Data3DTexture width, height and depth must be at least 1"};
-            texture->dataReady = false;
+        if (a.empty()) {
+            texture->width() = texture->height() = 1;
             return std::static_pointer_cast<void>(texture);
         }
-        if (a.empty() || a[0].kind != Value::Kind::Numbers) return std::static_pointer_cast<void>(texture);
+        // A raw null reserves GPU-only storage. Both public facades pass undefined for
+        // missing pixels, preserving three's source.dataReady until the caller changes it.
+        if (a.size() > 1 && (a[0].kind == Value::Kind::Null || a[0].kind == Value::Kind::Undefined)) {
+            texture->width() = size(1); texture->height() = size(2); texture->depth() = size(3);
+            if (texture->width() == 0 || texture->height() == 0 || texture->depth() == 0)
+                throw Unsupported{"Data3DTexture width, height and depth must be at least 1"};
+            texture->dataReady() = a[0].kind == Value::Kind::Undefined;
+            return std::static_pointer_cast<void>(texture);
+        }
+        if (a[0].kind != Value::Kind::Numbers) return std::static_pointer_cast<void>(texture);
         const uint32_t width = size(1), height = size(2), depth = size(3);
         if (width == 0 || height == 0 || depth == 0 || a[0].numbers.size() != std::size_t(width) * height * depth * 4)
             throw Unsupported{"Data3DTexture data must be width * height * depth * 4 RGBA values"};
         if (a[0].text == "Uint16Array") throw Unsupported{"Data3DTexture data must be bytes or floats"};
         const uint16_t type = a[0].text == "Float32Array" ? kTextureFloatType : kTextureUnsignedByteType;
-        texture->setImage(a[0].numbers, a[0].text, width, height, kTextureRGBAFormat, type);
-        texture->depth = depth;
+        texture->setImage(a[0].numbers, a[0].text, width, height, kTextureRGBAFormat, type, false);
+        texture->depth() = depth;
         return std::static_pointer_cast<void>(texture);
     };
-    textureNumber<Texture>(volume, "wrapR", &Texture::wrapR);
+    volume.getters["image.depth"] = [](void* self) { return Value::of(double(as<Texture>(self)->depth())); };
+    bindWrapR(volume, true);
     volume.setters["type"] = [](void* self, const Value& v) {
         const auto type = number(v);
         if (type != kTextureFloatType && type != kTextureHalfFloatType && type != kTextureUnsignedByteType)
@@ -1564,14 +2237,16 @@ void registerTextureBindings(Registry& classes) {
     // three's `texture.image.data = array` for a volume: width * height * depth texels.
     volume.setters["image.data"] = [](void* self, const Value& v) {
         auto* texture = as<DataTexture>(self);
-        const std::size_t texels = std::size_t(texture->width) * texture->height * texture->depth;
+        // V8 re-sends the volume image on needsUpdate. An empty render destination has no pixels to send.
+        if (v.kind == Value::Kind::Null && texture->data().empty() && !texture->dataReady()) return;
+        const std::size_t texels = std::size_t(texture->width()) * texture->height() * texture->depth();
         if (v.kind != Value::Kind::Numbers || texels == 0 || v.numbers.size() != texels * 4)
             throw Unsupported{"image.data must be a typed array of width * height * depth * 4 values"};
         if (texture->isHalfFloat()) checkHalfFloatBits(v.numbers);
-        const uint32_t depth = texture->depth;
-        texture->setImage(v.numbers, v.text, texture->width, texture->height, texture->format, texture->type, false);
-        texture->depth = depth;
-        texture->dataReady = true;  // a volume made with null data uploads the texels it is given
+        const uint32_t depth = texture->depth();
+        texture->setImage(v.numbers, v.text, texture->width(), texture->height(), texture->format, texture->type, false);
+        texture->depth() = depth;
+        texture->dataReady() = true;  // a volume made with null data uploads the texels it is given
     };
     // three's CubeTexture(images, mapping, wrapS, wrapT, magFilter, minFilter, format, type): six faces sampled along a
     // direction. Natively only a render target's faces are bound (CubeRenderTarget's six `{ width, height }` records),
@@ -1581,12 +2256,12 @@ void registerTextureBindings(Registry& classes) {
     cube.ctor = [](const Args& a, Store&) -> std::shared_ptr<void> {
         auto texture = std::make_shared<Texture>();
         texture->array = texture->cube = true;
-        texture->depth = 6;
+        texture->depth() = 6;
         texture->flipY = false;
         texture->mapping = 301;  // CubeReflectionMapping
         if (a.empty() || a[0].kind == Value::Kind::Null || a[0].kind == Value::Kind::Undefined ||
             (a[0].kind == Value::Kind::Array && a[0].items.empty())) {
-            texture->width = texture->height = 0;  // an empty cube, as three's `new CubeTexture()`
+            texture->width() = texture->height() = 0;  // an empty cube, as three's `new CubeTexture()`
         } else {
             const auto faceSize = [](const Value& face, const char* key) -> uint32_t {
                 if (face.kind != Value::Kind::Record) return 0;
@@ -1599,14 +2274,14 @@ void registerTextureBindings(Registry& classes) {
             };
             if (a[0].kind != Value::Kind::Array || a[0].items.size() != 6)
                 throw Unsupported{"CubeTexture images must be six render-target faces"};
-            texture->width = faceSize(a[0].items[0], "width");
-            texture->height = faceSize(a[0].items[0], "height");
+            texture->width() = faceSize(a[0].items[0], "width");
+            texture->height() = faceSize(a[0].items[0], "height");
             for (const auto& face : a[0].items)
-                if (texture->width == 0 || texture->height != texture->width || faceSize(face, "width") != texture->width ||
-                    faceSize(face, "height") != texture->height)
+                if (texture->width() == 0 || texture->height() != texture->width() || faceSize(face, "width") != texture->width() ||
+                    faceSize(face, "height") != texture->height())
                     throw Unsupported{"CubeTexture images must be six square render-target faces of one size, with no pixels"};
         }
-        texture->dataReady = false;  // the GPU writes the faces (copyTextureToTexture, a CubeCamera render)
+        texture->dataReady() = false;  // the GPU writes the faces (copyTextureToTexture, a CubeCamera render)
         uint16_t* const optional[] = {&texture->mapping, &texture->wrapS, &texture->wrapT, &texture->magFilter,
                                       &texture->minFilter};
         for (std::size_t i = 1; i < a.size() && i - 1 < std::size(optional); ++i)
@@ -1628,42 +2303,67 @@ void registerTextureBindings(Registry& classes) {
     // DataTexture's does: a splat array is megabytes, and a double per byte would be eight times that.
     ClassBinding& layers = classes["DataArrayTexture"];
     registerTextureClass(layers, true, "DataArrayTexture");
+    layers.getters["image.depth"] = volume.getters.at("image.depth");
+    layers.getters["isDataArrayTexture"] = [](void*) { return Value::of(true); };
+    layers.getters["layerUpdates"] = [](void* self) { return Value::list(as<Texture>(self)->layerUpdates()); };
+    layers.setters["layerUpdates"] = [](void* self, const Value& v) {
+        if (v.kind != Value::Kind::Numbers) throw Unsupported{"layerUpdates requires numeric layer indices"};
+        auto* texture = as<Texture>(self);
+        texture->clearLayerUpdates();
+        for (double index : v.numbers) texture->addLayerUpdate(index);
+    };
+    layers.methods["addLayerUpdate"] = [](void* self, const Args& a, Store&) {
+        as<Texture>(self)->addLayerUpdate(number(a.at(0)));
+        return Value::undefined();
+    };
+    layers.methods["clearLayerUpdates"] = [](void* self, const Args&, Store&) {
+        as<Texture>(self)->clearLayerUpdates();
+        return Value::undefined();
+    };
+    // Array layers have a wrapR property in three, but no third sampler coordinate.
+    bindWrapR(layers, false);
     layers.ctorTakesBytes = true;
     layers.settersTakeBytes = {"image.data"};
     layers.ctor = [](const Args& a, Store&) -> std::shared_ptr<void> {
         auto texture = std::make_shared<DataTexture>();
         texture->array = true;
-        if (a.empty() || a[0].kind != Value::Kind::Numbers) return std::static_pointer_cast<void>(texture);
-        const auto size = [&](std::size_t i) { return a.size() > i ? static_cast<uint32_t>(number(a[i])) : 1u; };
-        const uint32_t width = size(1), height = size(2), depth = size(3);
+        const auto width = textureExtent(a, 1, "width"), height = textureExtent(a, 2, "height");
+        const auto depth = textureExtent(a, 3, "depth");
+        const auto texels = textureTexels(width, height, depth);
+        if (a.empty() || a[0].kind == Value::Kind::Null || a[0].kind == Value::Kind::Undefined) {
+            texture->width() = width;
+            texture->height() = height;
+            texture->depth() = depth;
+            return std::static_pointer_cast<void>(texture);
+        }
         const std::size_t count = a[0].bytes.empty() ? a[0].numbers.size() : a[0].bytes.size() / typedArrayElementBytes(a[0].text);
-        if (width == 0 || height == 0 || depth == 0 || count != std::size_t(width) * height * depth * 4)
+        if (a[0].kind != Value::Kind::Numbers || count != texels * 4)
             throw Unsupported{"DataArrayTexture data must be width * height * depth * 4 RGBA values"};
         if (a[0].text == "Uint16Array") throw Unsupported{"DataArrayTexture data must be bytes or floats"};
         const uint16_t type = a[0].text == "Float32Array" ? kTextureFloatType : kTextureUnsignedByteType;
-        if (a[0].bytes.empty() || !texture->setImageBytes(a[0].bytes, a[0].text, width, height, kTextureRGBAFormat, type))
+        if (a[0].bytes.empty() || !texture->setImageBytes(a[0].bytes, a[0].text, width, height, kTextureRGBAFormat, type, false))
             texture->setImage(a[0].bytes.empty() ? a[0].numbers : typedArrayNumbers(a[0].text, a[0].bytes), a[0].text,
-                              width, height, kTextureRGBAFormat, type);
-        texture->depth = depth;
+                              width, height, kTextureRGBAFormat, type, false);
+        texture->depth() = depth;
         return std::static_pointer_cast<void>(texture);
     };
     // three's `texture.image.data = array` for an array texture: width * height * depth texels, uploaded on needsUpdate.
     layers.setters["image.data"] = [](void* self, const Value& v) {
         auto* texture = as<DataTexture>(self);
-        const std::size_t texels = std::size_t(texture->width) * texture->height * texture->depth;
+        const auto texels = textureTexels(texture->width(), texture->height(), texture->depth());
         const std::size_t count = v.bytes.empty() ? v.numbers.size() : v.bytes.size() / typedArrayElementBytes(v.text);
         // An empty array releases the CPU copy of texels the GPU holds (`source.dataReady = false`), as in three.
-        if (v.kind == Value::Kind::Numbers && count == 0 && !texture->dataReady) return std::vector<uint8_t>().swap(texture->data);
+        if (v.kind == Value::Kind::Numbers && count == 0 && !texture->dataReady()) return std::vector<uint8_t>().swap(texture->data());
         if (v.kind != Value::Kind::Numbers || texels == 0 || count != texels * 4)
             throw Unsupported{"image.data must be a typed array of width * height * depth * 4 values"};
-        const uint32_t depth = texture->depth;
-        if (v.bytes.empty() || !texture->setImageBytes(v.bytes, v.text, texture->width, texture->height, texture->format,
+        const uint32_t depth = texture->depth();
+        if (v.bytes.empty() || !texture->setImageBytes(v.bytes, v.text, texture->width(), texture->height(), texture->format,
                                                        texture->type, false)) {
             const std::vector<double> values = v.bytes.empty() ? v.numbers : typedArrayNumbers(v.text, v.bytes);
             if (texture->isHalfFloat()) checkHalfFloatBits(values);
-            texture->setImage(values, v.text, texture->width, texture->height, texture->format, texture->type, false);
+            texture->setImage(values, v.text, texture->width(), texture->height(), texture->format, texture->type, false);
         }
-        texture->depth = depth;
+        texture->depth() = depth;
     };
 }
 

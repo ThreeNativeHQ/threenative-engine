@@ -35,10 +35,12 @@ namespace {
 
 // three's geometry.setIndirect (PRD-857), read every frame: a GPU world scene points a geometry at its key's
 // record after the mesh is built, and points it at a grown buffer when the scene resizes.
-void indirectOf(const Mesh& mesh, DrawItem& d) {
+void indirectOf(const Mesh& mesh, DrawItem& d, std::shared_ptr<BufferStore>& keep) {
     const BufferGeometry* geometry = mesh.geometry.get();
-    d.indirect = geometry && geometry->indirect ? geometry->indirect->store.get() : nullptr;
-    d.indirectOffset = d.indirect ? static_cast<uint64_t>(geometry->indirectOffset) : 0;
+    if (geometry && geometry->indirect) keep = geometry->indirect->store;
+    else keep.reset();
+    d.indirect = keep.get();
+    d.indirectOffset = d.indirect ? geometry->indirectOffset : IndirectOffset{};
 }
 
 uint64_t matrixWorldHash(const std::array<double, 16>& m) {
@@ -310,6 +312,7 @@ shader::StandardMaterial paramsOf(const Material& m) {
     p.alphaTest = float(m.alphaTest);
     p.maxPositionOffset = m.maxPositionOffset;
     p.alphaHash = m.alphaHash;
+    p.lights = m.lights;
     p.alphaToCoverage = m.alphaToCoverage;
     p.depthPrepass = m.depthPrepass;
     p.roughness = float(m.roughness);
@@ -319,6 +322,8 @@ shader::StandardMaterial paramsOf(const Material& m) {
     p.emissiveIntensity = float(m.emissiveIntensity);
     p.specular = {float(m.specular.r), float(m.specular.g), float(m.specular.b)};
     p.shininess = float(m.shininess);
+    p.combine = shader::litCombine(m.combine);
+    p.reflectivity = float(m.reflectivity);
     p.ior = float(m.ior);
     p.specularIntensity = float(m.specularIntensity);
     p.specularColor = {float(m.specularColor.r), float(m.specularColor.g), float(m.specularColor.b)};
@@ -620,6 +625,11 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
         r.materialVersion = materialVersion;
         if (!effectiveGeom || !material)
             return r;
+        if (!material->unsupportedGraphs.empty()) {
+            diagnostics_.push_back("TN_NATIVE_MATERIAL_UNSUPPORTED " + std::string(material->typeName()) +
+                                   ": " + material->unsupportedGraphs.begin()->first);
+            return r;
+        }
         // An unported physical layer (sheen, transmission, iridescence, dispersion) is drawn as the plain PBR surface
         // under it, and named: the programs never read those fields. Skipping the mesh hid about 1 in 10
         // asset-library models, and a game whose subject was one showed only its background (2026-12-02).
@@ -662,10 +672,14 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
         // Flat shading instead derives its normals from position derivatives.
         if (!r.buffers[1] && r.buffers[0] && !material->flatShading && !material->nodes.fragmentNode &&
             kindOf(material->type) != MaterialKind::Basic) {
-            r.zeroNormals = std::make_shared<BufferStore>(Scalar::F32, r.buffers[0]->count());
-            std::vector<float> normals(r.buffers[0]->count(), 0);
-            for (uint64_t i = 1; i < normals.size(); i += 3) normals[i] = 1;
-            r.zeroNormals->write(0, normals.data(), normals.size() * sizeof(float));
+            r.zeroNormals = lastFallbackNormals_.lock();
+            if (!r.zeroNormals || r.zeroNormals->count() != r.buffers[0]->count()) {
+                r.zeroNormals = std::make_shared<BufferStore>(Scalar::F32, r.buffers[0]->count());
+                std::vector<float> normals(r.buffers[0]->count(), 0);
+                for (uint64_t i = 1; i < normals.size(); i += 3) normals[i] = 1;
+                r.zeroNormals->write(0, normals.data(), normals.size() * sizeof(float));
+                lastFallbackNormals_ = r.zeroNormals;
+            }
             r.buffers[1] = r.zeroNormals.get();
         }
         r.drawable = r.buffers[0] != nullptr;
@@ -677,7 +691,7 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
         r.draw->item.renderOrder = mesh.renderOrder();
         // A game moves an InstancedBufferGeometry's instanceCount every frame (Midway's particles).
         if (effectiveGeom && effectiveGeom->instanced) geometryInputsOf(*effectiveGeom, r.draw->item, mesh.type() == "SkinnedMesh");
-        indirectOf(mesh, r.draw->item);
+        indirectOf(mesh, r.draw->item, r.draw->indirectStore);
         return r;
     }
     r.draw = std::make_unique<Record::Draw>();
@@ -691,7 +705,7 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
     d.normals = r.buffers[1];
     d.uvs = r.buffers[2];
     d.indices = r.buffers[3];
-    indirectOf(mesh, d);
+    indirectOf(mesh, d, r.draw->indirectStore);
     // The diffuse map is sampled only when its image is decoded and the geometry carries uv; an
     // image-less glTF placeholder (source only) keeps drawing its flat colour as before.
     if (d.uvs != nullptr) {
@@ -1091,8 +1105,9 @@ DirectLight::Shadow RenderDatabase::shadowOnPolicy(const Light& light, LightShad
     static std::atomic<uint64_t> requests{0};
     auto [held, first] = requestedShadows_.try_emplace(light.id());
     RequestedShadow& kept = held->second;
-    if (first || shadow.needsUpdate) {
+    if (first || kept.cameraId != shadow.camera->id() || shadow.needsUpdate) {
         kept.shadow = build(&kept.frustum);
+        kept.cameraId = shadow.camera->id();
         kept.shadow.request = ++requests;
         if (!compiling_) shadow.needsUpdate = false;  // a warm-up draws no map: the request is the frame's
     }
@@ -1159,14 +1174,14 @@ void RenderDatabase::collectShadowFrustums(Object3D& root, const Camera& mainCam
             auto& l = static_cast<SpotLight&>(obj);
             if (l.castShadow()) {
                 constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
-                auto& shadowCamera = static_cast<PerspectiveCamera&>(*l.shadow.camera);
-                shadowCamera.fov = kRadToDeg * 2 * l.angle * l.shadow.focus;
-                shadowCamera.aspect = (l.shadow.mapSize.x / l.shadow.mapSize.y) * l.shadow.aspect;
+                auto& shadowCamera = static_cast<PerspectiveCamera&>(*l.shadow->camera);
+                shadowCamera.fov = kRadToDeg * 2 * l.angle * l.shadow->focus;
+                shadowCamera.aspect = (l.shadow->mapSize.x / l.shadow->mapSize.y) * l.shadow->aspect;
                 shadowCamera.far = l.distance != 0 ? l.distance : shadowCamera.far;
                 const auto from = worldPosition(l), to = worldPosition(*l.target);
                 Frustum f;
                 const uint32_t mask = effectiveShadowLayersMask(shadowCamera, mainCamera);
-                shadowByLight_[&l] = shadowOnPolicy(l, l.shadow, mask, &f, [&](Frustum* out) { return shadowOf(l.shadow, from, to, mask, out); });
+                shadowByLight_[&l] = shadowOnPolicy(l, *l.shadow, mask, &f, [&](Frustum* out) { return shadowOf(*l.shadow, from, to, mask, out); });
                 shadowFrustums_.push_back({f, mask});
             }
         } else if (type == "PointLight") {
@@ -1193,7 +1208,8 @@ void RenderDatabase::projectGroups(const Mesh& mesh, const Camera& camera, std::
             continue;
         std::shared_ptr<Mesh>& part = mesh.groupMeshes[i];
         if (!part) part = std::make_shared<Mesh>();
-        part->geometry = views[i];
+        // Indirect records address the original vertex or index buffer, not the group slice.
+        part->geometry = mesh.geometry->indirect ? mesh.geometry : views[i];
         part->material = mesh.materials[static_cast<std::size_t>(slot)];
         part->matrixWorld.copy(mesh.matrixWorld);
         part->frustumCulled = mesh.frustumCulled;
@@ -1264,12 +1280,12 @@ void RenderDatabase::collectLight(Object3D& object, const Camera& camera, LightS
             } else {
                 // SpotLightShadow.updateMatrices: the camera's fov covers the cone (times focus), its
                 // aspect is the map's, and its far is the light's distance when it has one.
-                auto& shadowCamera = static_cast<PerspectiveCamera&>(*l.shadow.camera);
-                shadowCamera.fov = kRadToDeg * 2 * l.angle * l.shadow.focus;
-                shadowCamera.aspect = (l.shadow.mapSize.x / l.shadow.mapSize.y) * l.shadow.aspect;
+                auto& shadowCamera = static_cast<PerspectiveCamera&>(*l.shadow->camera);
+                shadowCamera.fov = kRadToDeg * 2 * l.angle * l.shadow->focus;
+                shadowCamera.aspect = (l.shadow->mapSize.x / l.shadow->mapSize.y) * l.shadow->aspect;
                 shadowCamera.far = l.distance != 0 ? l.distance : shadowCamera.far;
-                d.shadow = shadowOnPolicy(l, l.shadow, effectiveShadowLayersMask(*l.shadow.camera, camera), nullptr, [&](Frustum* out) {
-                    return shadowOf(l.shadow, d.position, to, effectiveShadowLayersMask(*l.shadow.camera, camera), out);
+                d.shadow = shadowOnPolicy(l, *l.shadow, effectiveShadowLayersMask(*l.shadow->camera, camera), nullptr, [&](Frustum* out) {
+                    return shadowOf(*l.shadow, d.position, to, effectiveShadowLayersMask(*l.shadow->camera, camera), out);
                 });
             }
         }
@@ -1422,7 +1438,7 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
                 const bool compact = batching && type == "Mesh" && mesh.geometry && mesh.material && !mesh.onBeforeRender &&
                                      !mesh.material->transparent && !mesh.material->vertexColors && !mesh.material->positionNode &&
                                      !mesh.material->nodes.positionNode && !mesh.material->nodes.vertexNode &&
-                                     !mesh.geometry->instanced && mesh.geometry->drawRange.full() &&
+                                     !mesh.geometry->indirect && !mesh.geometry->instanced && mesh.geometry->drawRange.full() &&
                                      (mesh.geometry->morphPositions.empty() || mesh.morphTargetInfluences.empty()) &&
                                      positiveDet;
                 // A virtual shadow culls and detects movers per caster: an unsettled caster keeps its own
@@ -1617,8 +1633,9 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
             // three's BatchedMesh: each geometry's visible instances, drawn as one instanced mesh.
             // ponytail: never culled; three culls the whole batch and then each instance. Add when a
             // BatchedMesh scene draws mostly off screen.
+            const auto& draws = static_cast<BatchedMesh&>(object).drawBatches(true);
             cullExempt_ = true;
-            for (const auto& batch : static_cast<BatchedMesh&>(object).drawBatches())
+            for (const auto& batch : draws)
                 project(*batch, camera, items, lights, false, false, nullptr, false);
             cullExempt_ = false;
         } else if (mainPass) {
@@ -2654,8 +2671,14 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
         // refreshes in full. The draw list's copies of the record were made before the callbacks ran, so they move
         // with it.
         const uint64_t stamp = p.record->draw->item.variantStamp = ++variantStamps_;
-        for (DrawItem& item : items)
-            if (item.cache == &p.record->cache) item.variantStamp = stamp;
+        auto& draw = *p.record->draw;
+        indirectOf(*p.mesh, draw.item, draw.indirectStore);
+        for (DrawItem& item : items) {
+            if (item.cache != &p.record->cache) continue;
+            item.variantStamp = stamp;
+            item.indirect = draw.item.indirect;
+            item.indirectOffset = draw.item.indirectOffset;
+        }
         p.record->materialResolved = false;
     }
     ranCallbacks_ = !callbacks_.empty();

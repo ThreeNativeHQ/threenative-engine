@@ -219,6 +219,28 @@ public:
     [[nodiscard]] Triangle clone() const { return *this; }
 };
 
+/** Three bands of RGB lighting coefficients, in r188 SphericalHarmonics3 order. */
+class SphericalHarmonics3 {
+public:
+    std::array<Vector3, 9> coefficients{};
+    SphericalHarmonics3& set(const std::array<const Vector3*, 9>& vectors, unsigned sourceMissing = 0);
+    SphericalHarmonics3& zero();
+    Vector3& getAt(const Vector3& normal, Vector3& target) const;
+    Vector3& getIrradianceAt(const Vector3& normal, Vector3& target) const;
+    SphericalHarmonics3& add(const SphericalHarmonics3& other);
+    SphericalHarmonics3& addScaledSH(const SphericalHarmonics3& other, double scale);
+    SphericalHarmonics3& scale(double factor);
+    SphericalHarmonics3& lerp(const SphericalHarmonics3& other, double alpha);
+    [[nodiscard]] bool equals(const SphericalHarmonics3& other) const;
+    SphericalHarmonics3& copy(const SphericalHarmonics3& other);
+    [[nodiscard]] SphericalHarmonics3 clone() const;
+    // A short input stores undefined lanes. Arithmetic converts them to numeric NaN.
+    unsigned missing = 0;
+    SphericalHarmonics3& fromArray(const double* values, size_t count, double offset);
+    [[nodiscard]] std::array<double, 27> toArray() const;
+    [[nodiscard]] static std::array<double, 9> getBasisAt(const Vector3& normal);
+};
+
 /** three's Spherical: `phi` from the +y pole, `theta` around it. */
 class Spherical {
 public:
@@ -232,9 +254,9 @@ public:
     Spherical& set(double radius, double phi, double theta);
     Spherical& copy(const Spherical& other);
     Spherical& makeSafe();
-    Spherical& setFromVector3(const Vector3& v) { return setFromCartesianCoords(v.x, v.y, v.z); }
+    Spherical& setFromVector3(const Vector3& v);
     Spherical& setFromCartesianCoords(double x, double y, double z);
-    [[nodiscard]] Spherical clone() const { return *this; }
+    [[nodiscard]] Spherical clone() const;
 };
 
 class Cylindrical {
@@ -248,9 +270,9 @@ public:
 
     Cylindrical& set(double radius, double theta, double y);
     Cylindrical& copy(const Cylindrical& other);
-    Cylindrical& setFromVector3(const Vector3& v) { return setFromCartesianCoords(v.x, v.y, v.z); }
+    Cylindrical& setFromVector3(const Vector3& v);
     Cylindrical& setFromCartesianCoords(double x, double y, double z);
-    [[nodiscard]] Cylindrical clone() const { return *this; }
+    [[nodiscard]] Cylindrical clone() const;
 };
 
 /** Six planes, left, right, bottom, top, near, far, in three's order. */

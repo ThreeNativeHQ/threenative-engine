@@ -1,6 +1,7 @@
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import {
+  BatchedMesh,
   BufferAttribute,
   BufferGeometry,
   Frustum,
@@ -221,6 +222,22 @@ function dynamicMesh(
 }
 
 describe("render camera cull", () => {
+  it("keeps translated batch instances without an instance-aware sphere", () => {
+    const shape = sphere(0.1);
+    const batch = new BatchedMesh(1, 128, 512, new MeshBasicMaterial());
+    const id = batch.addInstance(batch.addGeometry(shape));
+    batch.setMatrixAt(id, new Matrix4().makeTranslation(0, 0, 999));
+    batch.position.z = -1000;
+    const scene = sceneWith(batch);
+    const cull = new RenderCameraCull();
+    cull.apply(scene, camera(), 720);
+    expect(batch.visible).toBe(true);
+    batch.setMatrixAt(id, new Matrix4());
+    batch.computeBoundingSphere();
+    cull.apply(scene, camera(), 720);
+    expect(batch.visible).toBe(false);
+  });
+
   it("does not submit an object below the threshold and submits one above it", () => {
     const tiny = ball(0.1, -1_000);
     const large = ball(1, -100);

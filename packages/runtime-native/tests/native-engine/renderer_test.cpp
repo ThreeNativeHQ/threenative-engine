@@ -502,11 +502,11 @@ void traaValidation() {
         PerspectiveCamera camera(55, 4.0 / 3, 0.1, 100);
         camera.position.set(0.7, 0, 6); camera.lookAt(0, 0, 0);
         auto sky = std::make_shared<DataTexture>();
-        sky->width = 128; sky->height = 64; sky->mapping = 303;
+        sky->width() = 128; sky->height() = 64; sky->mapping = 303;
         sky->colorSpace = TextureColorSpace::SRGB;
         sky->minFilter = static_cast<uint16_t>(TextureFilter::LinearMipmapLinear);
         sky->magFilter = static_cast<uint16_t>(TextureFilter::Linear);
-        sky->data.resize(128 * 64 * 4, 255); sky->needsUpdate();
+        sky->data().resize(128 * 64 * 4, 255); sky->needsUpdate();
         scene.backgroundTexture = scene.environment = sky;
         scene.backgroundIntensity = scene.environmentIntensity = 2.5;
         scene.backgroundRotation.set(0.1, 0.4, 0); scene.environmentRotation.set(0.1, 0.4, 0);
@@ -546,8 +546,8 @@ void traaValidation() {
         // A sky narrower than 64 texels bakes and draws, as in three (PMREMGenerator floors the cube size).
         // The engine used to refuse it with TN_NATIVE_ENVIRONMENT_INVALID, which stopped the whole renderer.
         auto small = std::make_shared<DataTexture>();
-        small->width = 32; small->height = 16; small->mapping = 303;
-        small->data.resize(32 * 16 * 4, 200); small->needsUpdate();
+        small->width() = 32; small->height() = 16; small->mapping = 303;
+        small->data().resize(32 * 16 * 4, 200); small->needsUpdate();
         scene.backgroundTexture = scene.environment = small;
         CHECK(pumpUntilDrawn());
         CHECK(database.diagnostics().empty());
@@ -2642,9 +2642,9 @@ void traaResponsiveTransparent() {
     BufferStore uvs(Scalar::F32, ball->positions.count() / 3 * 2);
     overlay.uvs = &uvs;
     auto map = std::make_shared<DataTexture>();
-    map->width = map->height = 1;
+    map->width() = map->height() = 1;
     map->generateMipmaps = false;
-    map->data = {255, 255, 255, 255};
+    map->data() = {255, 255, 255, 255};
     map->needsUpdate();
     overlay.map = map.get();
     const std::array<DrawItem, 2> items{bars, overlay};
@@ -3217,12 +3217,12 @@ void alphaToCoveragePrepass() {
     const float uvData[8] = {0, 1, 1, 1, 0, 0, 1, 0};
     uvs.write(0, uvData, sizeof uvData);
     auto map = std::make_shared<Texture>();
-    map->width = 4;
-    map->height = 1;
+    map->width() = 4;
+    map->height() = 1;
     map->generateMipmaps = false;
     map->minFilter = static_cast<uint16_t>(TextureFilter::Linear);
     map->magFilter = static_cast<uint16_t>(TextureFilter::Linear);
-    map->data = {
+    map->data() = {
         255, 255, 255, 20,
         255, 255, 255, 90,
         255, 255, 255, 130,
@@ -3347,10 +3347,10 @@ void alphaHashCoverage() {
     materials[1].opacity = 1;
     for (const auto [alpha, expected] : {std::pair{uint8_t(0), 0}, std::pair{uint8_t(128), 1}, std::pair{uint8_t(255), 2}}) {
         auto map = std::make_shared<DataTexture>();
-        map->width = map->height = 1;
+        map->width() = map->height() = 1;
         map->generateMipmaps = false;
         map->minFilter = map->magFilter = static_cast<uint16_t>(TextureFilter::Nearest);
-        map->data = {255, 255, 255, alpha};
+        map->data() = {255, 255, 255, alpha};
         map->needsUpdate();
         items[1].map = map.get();
         renderer.render(items, wideOrtho(), LightState{}, {0, 0, 0, 1});
@@ -3392,10 +3392,10 @@ void lateShadowTextureKeepsGroups() {
     renderer.setPresentationRevealed(true);  // a revealed scene spreads its uploads, and publishes each one late
     const auto texel = [](std::vector<uint8_t> rgba) {
         auto map = std::make_shared<DataTexture>();
-        map->width = map->height = 1;
+        map->width() = map->height() = 1;
         map->generateMipmaps = false;
         map->minFilter = map->magFilter = static_cast<uint16_t>(TextureFilter::Nearest);
-        map->data = std::move(rgba);
+        map->data() = std::move(rgba);
         map->needsUpdate();
         return map;
     };
@@ -3515,10 +3515,10 @@ void alphaHashShadowCoverage() {
     std::vector<uint8_t> mapNone, mapHalf, mapFull;
     for (const auto [alpha, slot] : {std::pair{uint8_t(0), 0}, std::pair{uint8_t(128), 1}, std::pair{uint8_t(255), 2}}) {
         auto map = std::make_shared<DataTexture>();
-        map->width = map->height = 1;
+        map->width() = map->height() = 1;
         map->generateMipmaps = false;
         map->minFilter = map->magFilter = static_cast<uint16_t>(TextureFilter::Nearest);
-        map->data = {255, 255, 255, alpha};
+        map->data() = {255, 255, 255, alpha};
         map->needsUpdate();
         casterMaterial->maps["map"] = map;
         casterMaterial->opacity = 1;
@@ -3599,10 +3599,10 @@ void mipmapsShareOneSubmit() {
         std::vector<DrawItem> items(textureCount);
         for (int k = 0; k < textureCount; ++k) {
             auto texture = std::make_shared<DataTexture>();
-            texture->width = texture->height = 32;
+            texture->width() = texture->height() = 32;
             texture->generateMipmaps = true;
             texture->minFilter = static_cast<uint16_t>(TextureFilter::LinearMipmapLinear);
-            texture->data.assign(32 * 32 * 4, static_cast<uint8_t>(40 * k + 20));
+            texture->data().assign(32 * 32 * 4, static_cast<uint8_t>(40 * k + 20));
             texture->needsUpdate();
             textures.push_back(texture);
             DrawItem& d = items[k];
@@ -4048,10 +4048,12 @@ void indirectRecord() {
         renderer.setOutput(OutputState{shader::ToneMapping::Linear, 1, false});
         renderer.setStablePasses(stable);
         renderer.setStableRows(stable);
+        uint32_t recorded = 0;
         const auto frame = [&]() {
             std::vector<uint8_t> px;
             for (int i = 0; i < 3; ++i) {  // a stable pass retains its rows from the second frame on
                 renderer.render({&item, 1}, camera(double(width) / height), LightState{}, {0, 0, 0, 1});
+                if (!i) recorded = renderer.lastFrame().mainRecorded;
                 px = read(renderer, events);
             }
             return halves(px);
@@ -4061,6 +4063,37 @@ void indirectRecord() {
         const auto one = frame();
         setInstances(2);
         const auto two = frame();
+        // Only the second record draws. Reuse the bundle and then change just its offsets.
+        const auto scalarDraws = renderer.lastFrame().draws;
+        CHECK(scalarDraws >= 1);
+        const auto multi = [&](std::vector<double> offsets, uint32_t draws, const auto& expected) {
+            item.indirectOffset = IndirectOffset(std::move(offsets));
+            CHECK(frame() == expected);
+            CHECK(renderer.lastFrame().draws + 1 == scalarDraws + draws);
+        };
+        const std::array<int, 2> dark{};
+        multi({0, 20, 0}, 3, two);
+        CHECK(recorded == 3);
+        multi({0, 0, 0}, 3, dark);
+        multi({20, 20}, 2, two);
+        multi({}, 0, dark);
+        multi({20, 24}, 0, dark); // indexed record past the end invalidates the entire list
+        multi({20, 2}, 0, dark);  // unaligned
+        multi({-4}, 0, dark);
+        multi({std::numeric_limits<double>::quiet_NaN()}, 0, dark);
+        item.indirectOffset = 24;
+        CHECK(frame() == dark);
+        CHECK(renderer.lastFrame().draws + 1 == scalarDraws);
+        item.indices = nullptr;
+        // Four words fit at byte 24. Zero vertices in these non-indexed records.
+        const uint32_t cleared[10]{};
+        records.write(0, cleared, sizeof cleared);
+        records.needsUpdate();
+        multi({0, 24}, 2, dark);
+        multi({0, 28}, 0, dark);
+        item.indices = &ball->indices;
+        item.indirectOffset = 20;
+        setInstances(2);
         // The GPU copy is what an indirect draw reads (PRD-857): core's cull kernel writes the instance buffer on the
         // GPU and the CPU bytes never change. A CPU write with no needsUpdate leaves the GPU copy as it was, so the
         // GPU copy and the CPU bytes now disagree the same way: both instances on the right in the CPU bytes only.
@@ -4082,6 +4115,23 @@ void indirectRecord() {
         CHECK(two[0] > 20 && two[1] > 20);  // a rewritten record draws what it now says
         CHECK(gpuCopy[0] > 20 && gpuCopy[1] > 20);  // the GPU's instances, not the CPU bytes
         CHECK(direct[0] > 20 && direct[1] > 20);
+
+        // The translucent pass has a separate plan, drawn without a bundle.
+        namespace g = shader::graph;
+        item.transparent = true;
+        item.indirect = &records;
+        // A graph without a pass bypasses postEffects_ and cannot exercise the sheet.
+        const auto contact = g::gtaoEffect(g::texture("depth", g::uv()), g::texture("normal", g::uv()));
+        renderer.setPostGraph(g::add(g::texture("translucent", g::uv()),
+                                     g::mul(g::swizzle(g::effectNode(contact), "x"), g::float_(0))));
+        item.indirectOffset = 20;
+        const auto sheet = frame();
+        CHECK(sheet[0] > 20 && sheet[1] > 20);
+        item.indirectOffset = IndirectOffset(std::vector<double>{0, 20});
+        CHECK(frame() == sheet);
+        item.indirectOffset = IndirectOffset(std::vector<double>{});
+        CHECK(frame() == dark);
+        item.transparent = false;
     }
 }
 

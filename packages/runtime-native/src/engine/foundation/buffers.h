@@ -91,6 +91,9 @@ public:
     }
 
     Scalar scalar() const { return scalar_; }
+    // Uint8ClampedArray shares the U8 byte layout but converts numeric writes differently.
+    bool clamped() const { return clamped_; }
+    void setClamped(bool value) { clamped_ = scalar_ == Scalar::U8 && value; }
     uint64_t count() const { return bytes_.size() / scalarSize(scalar_); }
     uint64_t byteLength() const { return bytes_.size(); }
     /** Changes whenever the storage reallocates; a view compares it to know it must re-resolve. */
@@ -165,6 +168,7 @@ private:
 
     const uint64_t id_ = nextId_.fetch_add(1, std::memory_order_relaxed) + 1;
     Scalar scalar_;
+    bool clamped_ = false;
     std::vector<std::byte, Uninitialized<std::byte>> bytes_;
     mutable bool unfilled_ = true;
     uint64_t epoch_ = 0;

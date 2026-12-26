@@ -124,7 +124,7 @@ class PropertyBinding {
     std::size_t morphIndex_ = 0;
     std::shared_ptr<Material> material_; // the material bound, held until unbind like three's targetObject
     double Material::* materialNumber_ = nullptr;
-    Color Material::* materialColor_ = nullptr;
+    Color MaterialColors::* materialColor_ = nullptr;
     double PerspectiveCamera::* cameraNumber_ = nullptr;
 };
 
