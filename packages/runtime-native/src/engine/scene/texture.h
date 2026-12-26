@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "engine/scene/event.h"
+#include "engine/foundation/buffers.h"
 #include "engine/foundation/math/Vector.h"
 #include "engine/foundation/math/Matrix.h"
 
@@ -229,6 +230,11 @@ public:
     /** The host's decoded image, uploaded in place of `data` (empty then); width and height are its size. */
     std::shared_ptr<const ExternalImage>& external = imageSource->external;
 
+    void addUpdateRange(uint64_t start, uint64_t count);
+    void clearUpdateRanges() const;
+    [[nodiscard]] uint32_t rangeGeneration() const { return pending_.generation; }
+    [[nodiscard]] std::span<const UpdateRange> updateRanges() const { return pending_.ranges; }
+
     /** three.js `texture.needsUpdate`: a GPU record rebuilds when its counter moves. */
     void needsUpdate() { ++version_; ++revision_; ++imageSource->version; }
 
@@ -369,6 +375,14 @@ public:
     [[nodiscard]] bool sampleable() const { return ((depthTexture || storageTexture) && width > 0 && height > 0) || hasImage() || !renderTarget.expired(); }
 
 private:
+    // Texture.copy leaves the receiver's pending ranges alone. A clone starts empty.
+    struct PendingRanges {
+        PendingRanges() = default;
+        PendingRanges(const PendingRanges&) {}
+        PendingRanges& operator=(const PendingRanges&) { return *this; }
+        mutable std::vector<UpdateRange> ranges;
+        mutable uint32_t generation = 0;
+    } pending_;
     uint32_t version_ = 0, revision_ = 0;
 };
 

@@ -1697,29 +1697,51 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
         prototype.As<v8::Object>()->DefineOwnProperty(context, str(isolate_, "__syncSource"), method(&attributeSyncSource), v8::DontEnum).Check();
     }
     // Keep array mutations and the renderer's range clearing on the same native store.
-    const char* rangesSource = R"JS((prototype) => {
+    const char* rangesSource = R"JS((prototype, texture) => {
         const read = Object.getOwnPropertyDescriptor(prototype, "updateRanges").get;
         const add = prototype.addUpdateRange, clear = prototype.clearUpdateRanges;
         const states = new WeakMap();
+
         Object.defineProperty(prototype, "updateRanges", { configurable: true, get() {
             if (states.has(this)) return states.get(this);
             const owner = this, target = [];
             let snapshot;
+            // Clearing then re-adding identical values must still detach the old records.
+            let generation = texture && owner.__tnRangeGeneration;
             const refresh = () => {
+                const epoch = texture && owner.__tnRangeGeneration;
+                if (epoch !== generation) {
+                    generation = epoch;
+                    snapshot = undefined;
+                }
                 const current = read.call(owner);
                 if (current !== snapshot) {
-                    target.splice(0, target.length, ...JSON.parse(current));
+                    const next = JSON.parse(current);
+                    // A texture append preserves earlier entries and edits waiting for needsUpdate.
+                    if (texture && snapshot !== undefined) {
+                        const previous = JSON.parse(snapshot);
+                        for (const [index, record] of next.entries()) {
+                            const old = previous[index];
+                            if (old && old.start === record.start && old.count === record.count)
+                                next[index] = target[index];
+                        }
+                    }
+                    target.splice(0, target.length, ...next);
                     snapshot = current;
                 }
             };
-            const write = () => {
-                for (const range of target) {
+            const validate = (ranges) => {
+                for (const range of ranges) {
                     if (!range || !Number.isSafeInteger(range.start) || range.start < 0 ||
                         !Number.isSafeInteger(range.count) || range.count < 0)
                         throw new TypeError("TN_NATIVE_UNSUPPORTED updateRanges: expected nonnegative integer start and count");
                 }
+            };
+            const write = () => {
+                validate(target);
                 clear.call(owner);
                 for (const range of target) add.call(owner, range.start, range.count);
+                generation = texture && owner.__tnRangeGeneration;
                 snapshot = read.call(owner);
             };
             const mutators = new Set(["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin"]);
@@ -1730,6 +1752,12 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                         "use strict";
                         if (this !== proxy) return Array.prototype[key].apply(this, arguments);
                         refresh();
+                        if (texture && key === "push") {
+                            validate(arguments);
+                            for (const range of arguments) add.call(owner, range.start, range.count);
+                            snapshot = JSON.stringify([...JSON.parse(snapshot), ...arguments], ["count", "start"]);
+                            return array.push(...arguments);
+                        }
                         const previous = array.slice();
                         try {
                             const result = Array.prototype[key].apply(array, arguments);
@@ -1745,18 +1773,24 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                     try { Reflect.set(array, key, value); write(); return true; }
                     catch (error) { array.splice(0, array.length, ...previous); throw error; }
                 },
+                has(array, key) { refresh(); return Reflect.has(array, key); },
                 ownKeys(array) { refresh(); return Reflect.ownKeys(array); },
                 getOwnPropertyDescriptor(array, key) { refresh(); return Reflect.getOwnPropertyDescriptor(array, key); }
             });
             // A range record is an ordinary JS object; copy edits before needsUpdate publishes it.
             const update = Object.getOwnPropertyDescriptor(prototype, "needsUpdate").set;
             Object.defineProperty(owner, "needsUpdate", { configurable: true, set(value) {
-                if (value) { refresh(); write(); }
+                if (value) {
+                    refresh();
+                    if (!texture || JSON.stringify(target, ["count", "start"]) !== snapshot) write();
+                }
                 update.call(owner, value);
             } });
             states.set(owner, proxy);
             return proxy;
         } });
+        // Each texture method enters its native implementation once, without replaying earlier adds.
+        if (texture) return;
         prototype.addUpdateRange = function(start, count) {
             this.updateRanges.push({ start, count });
         };
@@ -1765,15 +1799,17 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
     if (!v8::Script::Compile(context, str(isolate_, rangesSource)).ToLocalChecked()->Run(context).ToLocal(&rangesFactory))
         throw std::runtime_error("TN_NATIVE_UPDATE_RANGES: cannot install array binding");
     for (const auto& [name, binding] : registry()) {
-        if (!isAttributeClass(name)) continue;
+        const bool texture = name.ends_with("Texture") && binding.getters.count("updateRanges") != 0;
+        if (!texture && !isAttributeClass(name)) continue;
         const auto cls = classes_.find(tn_type_id(name.c_str()));
         if (cls == classes_.end()) continue;
         v8::Local<v8::Value> prototype;
         if (!cls->second.Get(isolate_)->GetFunction(context).ToLocalChecked()->Get(context, str(isolate_, "prototype")).ToLocal(&prototype))
-            throw std::runtime_error("TN_NATIVE_UPDATE_RANGES: attribute prototype missing");
+            throw std::runtime_error("TN_NATIVE_UPDATE_RANGES: prototype missing for " + name);
+        v8::Local<v8::Value> args[] = {prototype, v8::Boolean::New(isolate_, texture)};
         v8::Local<v8::Value> installed;
-        if (!rangesFactory.As<v8::Function>()->Call(context, target, 1, &prototype).ToLocal(&installed))
-            throw std::runtime_error("TN_NATIVE_UPDATE_RANGES: cannot bind attribute array");
+        if (!rangesFactory.As<v8::Function>()->Call(context, target, 2, args).ToLocal(&installed))
+            throw std::runtime_error("TN_NATIVE_UPDATE_RANGES: cannot bind array for " + name);
     }
     // three's Object3D.raycast(raycaster, intersects): push this object's own hits (no recursion) onto the
     // caller's array. The engine answers them through Raycaster.intersectObject, which runs the object's

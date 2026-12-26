@@ -2090,6 +2090,8 @@ export function defineBrowserClasses(
         });
     }
     if (name === "Frustum") keepPlanes(prototype);
+    if (name.endsWith("Texture") && binding.getters.includes("updateRanges"))
+      withUpdateRanges(prototype, "texture");
     classes[name] = cls;
     byType.set(runtime.typeId(name), { prototype: accessors, ...(materialClass ? { own } : {}) });
     typeNames.set(runtime.typeId(name), name);

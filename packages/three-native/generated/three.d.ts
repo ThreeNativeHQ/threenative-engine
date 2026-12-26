@@ -3016,6 +3016,7 @@ format: number;
 type: number;
 readonly center: Vector2;
 readonly matrix: Matrix3;
+readonly updateRanges: Array<{ start: number; count: number }>;
   /** callback listener: EventListener */
   addEventListener(type: string, listener: EventListener): void;
 
@@ -3030,6 +3031,10 @@ readonly matrix: Matrix3;
   removeEventListener(type: string, listener: EventListener): void;
 
   updateMatrix(): void;
+
+  addUpdateRange(start: number, count: number): void;
+
+  clearUpdateRanges(): void;
 }
 
 /** Catalog supported: three/ToneMapping. */

@@ -1171,6 +1171,38 @@ it("rejects a matching void return when normal values, identity or version diffe
   });
 });
 
+it("detects clearing a stale texture range array or triggering an upload", () => {
+  class NoOp extends Texture {
+    override clearUpdateRanges() {}
+  }
+  class Replaced extends Texture {
+    override clearUpdateRanges() {
+      Object.defineProperty(this, "updateRanges", { value: [] });
+    }
+  }
+  class IgnoreAdd extends Texture {
+    override addUpdateRange() {}
+  }
+  class Upload extends Texture {
+    override clearUpdateRanges() {
+      this.updateRanges.length = 0;
+      this.needsUpdate = true;
+    }
+  }
+  const upstream = { Texture };
+  const { cases } = buildCases(upstream, new Map());
+  const id = "Texture.clearUpdateRanges()";
+  const clear = cases.filter((one) => one.id === id);
+  for (const candidate of [NoOp, Replaced, Upload])
+    expect(runCases(clear, upstream, () => ({ Texture: candidate })).outcomes[id]).toBe("mismatch");
+  expect(runCases(clear, upstream, () => upstream).outcomes[id]).toBe("pass");
+  const add = cases.filter((one) => one.id === "Texture.addUpdateRange(3, 7)");
+  expect(Object.values(runCases(add, upstream, () => ({ Texture: IgnoreAdd })).outcomes)).toEqual([
+    "mismatch",
+  ]);
+  expect(Object.values(runCases(add, upstream, () => upstream).outcomes)).toEqual(["pass"]);
+});
+
 it("distinguishes a cleared update range from a no-op or a replacement array", () => {
   class NoOp extends Float32BufferAttribute {
     override clearUpdateRanges() {}

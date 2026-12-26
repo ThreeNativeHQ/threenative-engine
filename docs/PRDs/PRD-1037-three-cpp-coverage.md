@@ -219,6 +219,12 @@ The Wasm facade now uses the registered C++ ID lookup. Tests cover the receiver,
 
 Typecheck, 817 Debian tests and 219 local tests passed with three and two optional ScriptW skips respectively. The local generator ran. Native scene, geometry_shapes and V8 scene and raycaster_lod passed. Fixtures retained 96 passes and 111 blocked. The registry matched. Paired passes rose by 254 to 9,936 of 19,781 with no prior pass lost. Ordered C++ matches rose to 5,307 across 66 sampled method IDs. 7,018 inventory IDs still lack samples and 781 gaps remain on each target. Both acceptance conditions stay open.
 
+### Texture update ranges
+
+Replaying the expanded signatures on the previous binaries found 49 missing methods and seven field mismatches. All 56 now pass on both targets. The 49 method cases have ordered C++ matches. Other classes still block 49 method cases. Review reproduced stale membership after adding or clearing a range. Tests cover membership before a length read, held records, clone isolation and invalid indices. The ABI requires nonnegative safe integers. A separate native probe found Texture.copy unavailable, which remains open.
+
+Both renderer translation units compiled with the WebGPU headers for their platforms. The native compile used the installed Dawn include path and backend define because the isolated V8 build omits them. Post-upload clearing remains unverified on GPU. Typecheck, 219 package tests, four ABI checks, both V8 texture tests and six native range assertions passed. Fixtures retained 96 passes and 111 blocked. Direct core bindings rose to 1,294 of 2,727. Paired passes reached 9,992 of 19,865 with 767 gaps on each target. Of the original 1,728 Wasm gaps, 976 pass on both. Ordered C++ matches reached 5,356 across 68 sampled method IDs, leaving 7,016 without samples. Both acceptance checks remain open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

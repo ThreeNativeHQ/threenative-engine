@@ -129,4 +129,15 @@ void Texture::updateMatrix() {
     matrix.setUvTransform(offset.x, offset.y, repeat.x, repeat.y, rotation, center.x, center.y);
 }
 
+void Texture::addUpdateRange(uint64_t start, uint64_t count) {
+    TN_TRACE_OPERATION();
+    pending_.ranges.push_back({start, count});
+}
+
+void Texture::clearUpdateRanges() const {
+    TN_TRACE_OPERATION();
+    if (!pending_.ranges.empty()) ++pending_.generation;
+    pending_.ranges.clear();
+}
+
 }  // namespace tn::engine

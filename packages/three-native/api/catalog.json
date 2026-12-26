@@ -23717,6 +23717,15 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "updateRanges",
+          "type": "Array<{ start: number; count: number }>",
+          "mutable": false,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -23842,6 +23851,43 @@
         },
         {
           "name": "updateMatrix",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "addUpdateRange",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "start",
+                  "type": "number",
+                  "optional": false
+                },
+                {
+                  "name": "count",
+                  "type": "number",
+                  "optional": false
+                }
+              ],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "clearUpdateRanges",
           "async": false,
           "overloads": [
             {

@@ -1510,18 +1510,24 @@ function methodCase(
         ]);
       }
       if (
-        sample.isBufferAttribute &&
+        (sample.isBufferAttribute || sample.isTexture) &&
         (method === "addUpdateRange" || method === "clearUpdateRanges")
       ) {
         const attribute = target as {
+          version: number;
           updateRanges: { start: number; count: number }[];
           addUpdateRange(start: number, count: number): void;
         };
         const ranges = attribute.updateRanges;
         attribute.addUpdateRange(5, 2);
-        const answer = invoke();
+        const first = ranges[0];
+        const version = attribute.version;
+        const answer = measure(() => (fn as Fn).apply(target, args), target, "version");
         if (answer !== undefined) return answer;
         return new ObservedEffect([
+          attribute.version - version,
+          ranges.length,
+          Number(!sample.isTexture || ranges[0] === first),
           Number(ranges === attribute.updateRanges),
           ranges.length,
           ...ranges.flatMap(({ start, count }) => [start, count]),
@@ -1784,6 +1790,11 @@ function methodCases(
         true,
       );
       cases.set(sized.id, sized);
+    }
+    // Include a nontrivial range even when the previous catalog lacks the typed method.
+    if (sample.isTexture && method === "addUpdateRange") {
+      const test = methodCase(className, method, { label: "3, 7", make: () => [3, 7] }, sample);
+      cases.set(test.id, test);
     }
     // No typed overload: a method upstream declares with no parameters is still called bare.
     const overloads =
@@ -2153,6 +2164,25 @@ function fieldCases(
       run: (ns, measure) => {
         const target = receiver(ns, className);
         const result = measure(() => target[field]);
+        if (sample.isTexture && field === "updateRanges" && Array.isArray(result)) {
+          const texture = target as unknown as import("three").Texture;
+          const other = receiver(ns, className);
+          const initial = result.length;
+          texture.addUpdateRange(4, 9);
+          const present = 0 in result;
+          const record = result[0];
+          texture.clearUpdateRanges();
+          return new ObservedEffect([
+            initial,
+            Number(present),
+            record?.start ?? -1,
+            record?.count ?? -1,
+            Number(0 in result),
+            result.length,
+            Number(result === texture.updateRanges),
+            Number(result !== other[field]),
+          ]);
+        }
         if (field === "userData" && result && typeof result === "object") {
           const other = receiver(ns, className);
           const initial = Object.keys(result).length;

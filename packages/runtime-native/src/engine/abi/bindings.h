@@ -3,11 +3,13 @@
 #include "engine/abi/binding.h"
 
 #include <memory>
+#include <span>
 #include <initializer_list>
 #include <string>
 
 namespace tn::engine {
 class BufferAttribute;
+struct UpdateRange;
 class Color;
 class EventDispatcher;
 class Frustum;
@@ -15,6 +17,8 @@ class Sprite;
 }
 
 namespace tn::binding {
+
+Value updateRangesJson(std::span<const engine::UpdateRange> ranges);
 
 /** The math classes (PRD-501): Vector2/3/4, Matrix3/4, Quaternion, Euler, Color and primitives. */
 void registerMathBindings(Registry& classes);

@@ -2753,6 +2753,45 @@ void compressed_texture_levels() {
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
+void texture_update_ranges() {
+    const tn_version_info_t own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    for (const char* cls : {"Texture", "DataTexture"}) {
+        tn_handle_t texture{};
+        CHECK(tn_construct(ctx, cls, nullptr, 0, &texture, &d.value) == TN_OK);
+        tn_value_t result{}, clone{}, source{}, shared{};
+        CHECK(tn_get(texture, "updateRanges", &result, &d.value) == TN_OK && text(result) == "[]");
+        const tn_value_t first[] = {num(5), num(2)}, second[] = {num(3), num(7)};
+        CHECK(tn_invoke(texture, "addUpdateRange", first, 2, &result, &d.value) == TN_OK);
+        CHECK(result.kind == TN_VALUE_UNDEFINED);
+        CHECK(tn_invoke(texture, "addUpdateRange", second, 2, &result, &d.value) == TN_OK);
+        CHECK(result.kind == TN_VALUE_UNDEFINED);
+        for (double invalid : {-1.0, 1.5, std::numeric_limits<double>::infinity(),
+                               std::numeric_limits<double>::quiet_NaN(), 9007199254740992.0}) {
+            const tn_value_t badStart[] = {num(invalid), num(2)}, badCount[] = {num(1), num(invalid)};
+            CHECK(tn_invoke(texture, "addUpdateRange", badStart, 2, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+            CHECK(tn_invoke(texture, "addUpdateRange", badCount, 2, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+        }
+        CHECK(tn_get(texture, "__tnRangeGeneration", &result, &d.value) == TN_OK && result.number == 0);
+        CHECK(tn_get(texture, "version", &result, &d.value) == TN_OK && result.number == 0);
+        CHECK(tn_get(texture, "source", &source, &d.value) == TN_OK);
+        CHECK(tn_get(source.handle, "version", &result, &d.value) == TN_OK && result.number == 0);
+        CHECK(tn_invoke(texture, "clone", nullptr, 0, &clone, &d.value) == TN_OK);
+        CHECK(tn_get(clone.handle, "source", &shared, &d.value) == TN_OK && same(source.handle, shared.handle));
+        CHECK(tn_get(clone.handle, "updateRanges", &result, &d.value) == TN_OK && text(result) == "[]");
+        CHECK(tn_get(texture, "updateRanges", &result, &d.value) == TN_OK);
+        CHECK(text(result) == R"([{"count":2,"start":5},{"count":7,"start":3}])");
+        CHECK(tn_invoke(texture, "clearUpdateRanges", nullptr, 0, &result, &d.value) == TN_OK);
+        CHECK(result.kind == TN_VALUE_UNDEFINED);
+        CHECK(tn_get(texture, "updateRanges", &result, &d.value) == TN_OK && text(result) == "[]");
+        CHECK(tn_get(texture, "version", &result, &d.value) == TN_OK && result.number == 0);
+        CHECK(tn_get(source.handle, "version", &result, &d.value) == TN_OK && result.number == 1);
+    }
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
 // A DataTexture keeps a typed array's bytes when they are already its stored layout, as three
 // uploads them: a Float32Array's bits (a signalling NaN included), a Uint16Array's binary16 bits, a
 // Uint8Array's bytes. Any other array still converts value by value, and half floats still check.
@@ -6994,7 +7033,7 @@ void dotted_bindings_roundtrip() {
 
 TN_TEST_MAIN({"handle_records", handleRecords}, {"named_read_allocates_nothing", named_read_allocates_nothing}, {"scriptw", scriptw}, {"tsl_texture_level_argument", tsl_texture_level_argument}, {"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_field_keeps_one_lane}, {"post_copy_unwrap_and_smaa_direct_input", post_copy_unwrap_and_smaa_direct_input}, {"sphere_bounds_build_keeps_gpu_skin_eligible", sphere_bounds_build_keeps_gpu_skin_eligible}, {"binding_fn", binding_fn}, {"tsl_ssr_parameters", tsl_ssr_parameters}, {"tsl_texture_store", tsl_texture_store}, {"tsl_mat4_element", tsl_mat4_element}, {"body_result_lowers_once", body_result_lowers_once}, {"body_result_in_a_branch", body_result_in_a_branch}, {"join_converts_integer_parts", join_converts_integer_parts}, {"join_truncates_overflow", join_truncates_overflow}, {"struct_function_return", struct_function_return}, {"authored_output", authored_output}, {"fragment_node_vec3_is_opaque", fragment_node_vec3_is_opaque}, {"rtt_quad_depth_has_a_vertex_output", rtt_quad_depth_has_a_vertex_output}, {"post_output_depth_has_a_vertex_output", post_output_depth_has_a_vertex_output}, {"skinned_bounds_before_the_first_frame", skinned_bounds_before_the_first_frame}, {"tsl_mat2_scalar_order", tsl_mat2_scalar_order}, {"tsl_bump_map", tsl_bump_map}, {"tsl_normal_map", tsl_normal_map}, {"tsl_flat_varying", tsl_flat_varying}, {"vertex_position_world", vertex_position_world}, {"starter_post_bindings", starter_post_bindings}, {"gpu_bind_escape", gpu_bind_escape}, {"version", version}, {"handles", handles}, {"generic", generic}, {"argument_position", argument_position}, {"scene", scene}, {"frustum_intersects_object", frustum_intersects_object}, {"frustum_intersects_boxes", frustum_intersects_boxes}, {"material_witness", material_witness}, {"rig_lane_follows_morph_set", rig_lane_follows_morph_set}, {"world_records", world_records}, {"world_stale_entries", world_stale_entries}, {"tsl_storage_texture_read", tsl_storage_texture_read}, {"tsl_storage_texture_3d", tsl_storage_texture_3d}, {"tsl_cube_texture", tsl_cube_texture}, {"tsl_mixed_operands", tsl_mixed_operands}, {"compressed_texture_levels", compressed_texture_levels},
              {"unsupported_member", unsupported_member}, {"material", material}, {"light", light}, {"spot_target_in_scene", spot_target_in_scene}, {"hierarchy_revision", hierarchy_revision}, {"matrix_evaluations", matrix_evaluations}, {"source_guard", source_guard}, {"shadow_camera_in_scene", shadow_camera_in_scene}, {"lifetime", lifetime},
-             {"callbacks", callbacks}, {"color_set", color_set}, {"children", children}, {"tsl_call", tsl_call}, {"tsl_uniform_value", tsl_uniform_value}, {"tsl_set_uniforms", tsl_set_uniforms}, {"tsl_reads", tsl_reads}, {"tsl_matrix_columns", tsl_matrix_columns}, {"tsl_statements", tsl_statements}, {"tsl_assign_expression_target", tsl_assign_expression_target}, {"tsl_loop_nested", tsl_loop_nested}, {"tsl_effect_parameter", tsl_effect_parameter}, {"mixer_time_field", mixer_time_field}, {"visible_field", visible_field}, {"layers_field", layers_field}, {"walk_parents", walk_parents}, {"property_bind", property_bind}, {"euler_order_field", euler_order_field}, {"object_addresses", object_addresses}, {"geometry_shapes", geometry_shapes}, {"typed_bytes", typed_bytes}, {"attribute_fields_copy", attribute_fields_copy}, {"array_offset", array_offset}, {"data_texture_bytes", data_texture_bytes}, {"material_events", material_events}, {"attribute_view_writes", attribute_view_writes},
+             {"callbacks", callbacks}, {"color_set", color_set}, {"children", children}, {"tsl_call", tsl_call}, {"tsl_uniform_value", tsl_uniform_value}, {"tsl_set_uniforms", tsl_set_uniforms}, {"tsl_reads", tsl_reads}, {"tsl_matrix_columns", tsl_matrix_columns}, {"tsl_statements", tsl_statements}, {"tsl_assign_expression_target", tsl_assign_expression_target}, {"tsl_loop_nested", tsl_loop_nested}, {"tsl_effect_parameter", tsl_effect_parameter}, {"mixer_time_field", mixer_time_field}, {"visible_field", visible_field}, {"layers_field", layers_field}, {"walk_parents", walk_parents}, {"property_bind", property_bind}, {"euler_order_field", euler_order_field}, {"object_addresses", object_addresses}, {"geometry_shapes", geometry_shapes}, {"typed_bytes", typed_bytes}, {"attribute_fields_copy", attribute_fields_copy}, {"array_offset", array_offset}, {"texture_update_ranges", texture_update_ranges}, {"data_texture_bytes", data_texture_bytes}, {"material_events", material_events}, {"attribute_view_writes", attribute_view_writes},
              {"attribute_defer", attribute_defer}, {"material_uuid", material_uuid}, {"material_alpha_hash", material_alpha_hash}, {"matrix_walk_count", matrix_walk_count}, {"hidden_rig_waits", hidden_rig_waits}, {"sphere_bounds", sphere_bounds}, {"instanced_matrix_read", instanced_matrix_read}, {"static_watch", static_watch}, {"geometry_index_null", geometry_index_null}, {"world_space_conversions", world_space_conversions},
              {"projected_cull_list", projected_cull_list}, {"projected_cull_ranged_bound", projected_cull_ranged_bound}, {"projected_cull_bands", projected_cull_bands}, {"tsl_varying_from_variable", tsl_varying_from_variable},
              {"projected_cull_band_animation", projected_cull_band_animation},

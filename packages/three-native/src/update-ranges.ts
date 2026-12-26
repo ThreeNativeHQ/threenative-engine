@@ -1,5 +1,5 @@
 /**
- * `BufferAttribute.updateRanges` as three's live array of `{ start, count }` records, on the web facade.
+ * Texture and BufferAttribute `updateRanges` as three's live array of `{ start, count }` records, on the web facade.
  * The engine hands the getter canonical JSON and takes ranges through `addUpdateRange` and
  * `clearUpdateRanges`. Push appends validated records directly; other mutations replay the array.
  * An explicit clear supplies the next empty snapshot; other reads still observe native upload clears.
@@ -61,7 +61,12 @@ export function forgetUploadRanges(attribute: object): void {
   emptied.delete(attribute);
 }
 
-export function withUpdateRanges(prototype: object): void {
+export function withUpdateRanges(
+  prototype: object,
+  kind: "attribute" | "texture" = "attribute",
+): void {
+  const texture = kind === "texture";
+  const generation = Object.getOwnPropertyDescriptor(prototype, "__tnRangeGeneration")?.get;
   const read = Object.getOwnPropertyDescriptor(prototype, "updateRanges")?.get;
   const proto = prototype as {
     addUpdateRange?: (start: number, count: number) => unknown;
@@ -84,11 +89,13 @@ export function withUpdateRanges(prototype: object): void {
   };
   const proxies = new WeakMap<object, IRange[]>();
   proto.clearUpdateRanges = function (this: object) {
+    if (texture) return engineClear.call(this);
     const result = clear.call(this);
     emptied.add(this);
     return result;
   };
   proto.addUpdateRange = function (this: object, start: number, count: number) {
+    if (texture) return engineAdd.call(this, start, count);
     const result = add.call(this, start, count);
     emptied.delete(this);
     return result;
@@ -112,12 +119,33 @@ export function withUpdateRanges(prototype: object): void {
       let snapshot: unknown;
       // The records as the engine last had them: a record edited in place differs from it.
       let mirror = "[]";
+      const serialize = (ranges: IRange[]) =>
+        texture ? JSON.stringify(ranges, ["count", "start"]) : JSON.stringify(ranges);
+      let seen = generation?.call(this);
       const refresh = () => {
+        const epoch = generation?.call(this);
+        if (seen !== epoch) {
+          seen = epoch;
+          mirror = "[]";
+          snapshot = undefined;
+        }
         const current = emptied.delete(this) ? "[]" : (read.call(this) as unknown);
         if (current === snapshot) return;
-        target.splice(0, target.length, ...(JSON.parse(String(current)) as IRange[]));
+        const next = JSON.parse(String(current)) as IRange[];
+        // A texture append leaves earlier records live, including edits awaiting needsUpdate.
+        if (texture) {
+          const previous = JSON.parse(mirror) as IRange[];
+          mirror = serialize(next);
+          for (const [index, record] of next.entries()) {
+            const held = target[index];
+            const old = previous[index];
+            if (held && old && old.start === record.start && old.count === record.count) {
+              next[index] = held;
+            }
+          }
+        } else mirror = JSON.stringify(next);
+        target.splice(0, target.length, ...next);
         snapshot = current;
-        mirror = JSON.stringify(target);
       };
       const validate = (ranges: readonly IRange[]) => {
         for (const range of ranges)
@@ -135,9 +163,10 @@ export function withUpdateRanges(prototype: object): void {
       const write = () => {
         validate(target);
         clear.call(this);
+        seen = generation?.call(this);
         for (const range of target) add.call(this, range.start, range.count);
         snapshot = undefined;
-        mirror = JSON.stringify(target);
+        mirror = serialize(target);
       };
       const guarded = <T>(change: () => T): T => {
         refresh();
@@ -159,7 +188,9 @@ export function withUpdateRanges(prototype: object): void {
               for (const range of ranges) add.call(owner, range.start, range.count);
               snapshot = undefined;
               const length = target.push(...ranges);
-              mirror = JSON.stringify(target);
+              mirror = texture
+                ? serialize([...(JSON.parse(mirror) as IRange[]), ...ranges])
+                : JSON.stringify(target);
               return length;
             };
           if (typeof key === "string" && MUTATORS.has(key))
@@ -182,6 +213,10 @@ export function withUpdateRanges(prototype: object): void {
             write();
             return true;
           });
+        },
+        has(array, key) {
+          refresh();
+          return Reflect.has(array, key);
         },
         ownKeys(array) {
           refresh();
@@ -207,7 +242,11 @@ export function withUpdateRanges(prototype: object): void {
           configurable: true,
           ...(get === undefined ? {} : { get: () => get.call(owner) }),
           set(value: unknown) {
-            if (value && JSON.stringify(target) !== mirror) write();
+            if (value && serialize(target) !== mirror) {
+              // Keep any ranges appended through the native method since the last array read.
+              if (texture) refresh();
+              write();
+            }
             set.call(owner, value);
           },
         });

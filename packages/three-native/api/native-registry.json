@@ -1494,6 +1494,8 @@
       "methods": [
         "__tnTrimStreamedMipTail",
         "addEventListener",
+        "addUpdateRange",
+        "clearUpdateRanges",
         "clone",
         "dispatchEvent",
         "dispose",
@@ -1502,6 +1504,7 @@
         "updateMatrix"
       ],
       "getters": [
+        "__tnRangeGeneration",
         "anisotropy",
         "center.x",
         "center.y",
@@ -1522,6 +1525,7 @@
         "repeat.y",
         "rotation",
         "type",
+        "updateRanges",
         "version",
         "wrapS",
         "wrapT"
@@ -1885,6 +1889,8 @@
       "methods": [
         "__tnTrimStreamedMipTail",
         "addEventListener",
+        "addUpdateRange",
+        "clearUpdateRanges",
         "clone",
         "dispatchEvent",
         "dispose",
@@ -1893,6 +1899,7 @@
         "updateMatrix"
       ],
       "getters": [
+        "__tnRangeGeneration",
         "anisotropy",
         "center.x",
         "center.y",
@@ -1913,6 +1920,7 @@
         "repeat.y",
         "rotation",
         "type",
+        "updateRanges",
         "version",
         "wrapS",
         "wrapT"
@@ -2091,6 +2099,8 @@
       "methods": [
         "__tnTrimStreamedMipTail",
         "addEventListener",
+        "addUpdateRange",
+        "clearUpdateRanges",
         "clone",
         "dispatchEvent",
         "dispose",
@@ -2099,6 +2109,7 @@
         "updateMatrix"
       ],
       "getters": [
+        "__tnRangeGeneration",
         "anisotropy",
         "center.x",
         "center.y",
@@ -2119,6 +2130,7 @@
         "repeat.y",
         "rotation",
         "type",
+        "updateRanges",
         "version",
         "wrapS",
         "wrapT"
@@ -2438,6 +2450,8 @@
       "methods": [
         "__tnTrimStreamedMipTail",
         "addEventListener",
+        "addUpdateRange",
+        "clearUpdateRanges",
         "clone",
         "dispatchEvent",
         "dispose",
@@ -2446,6 +2460,7 @@
         "updateMatrix"
       ],
       "getters": [
+        "__tnRangeGeneration",
         "anisotropy",
         "center.x",
         "center.y",
@@ -2467,6 +2482,7 @@
         "repeat.y",
         "rotation",
         "type",
+        "updateRanges",
         "version",
         "wrapR",
         "wrapS",
@@ -2508,6 +2524,8 @@
       "methods": [
         "__tnTrimStreamedMipTail",
         "addEventListener",
+        "addUpdateRange",
+        "clearUpdateRanges",
         "clone",
         "dispatchEvent",
         "dispose",
@@ -2516,6 +2534,7 @@
         "updateMatrix"
       ],
       "getters": [
+        "__tnRangeGeneration",
         "anisotropy",
         "center.x",
         "center.y",
@@ -2536,6 +2555,7 @@
         "repeat.y",
         "rotation",
         "type",
+        "updateRanges",
         "version",
         "wrapR",
         "wrapS",
@@ -2577,6 +2597,8 @@
       "methods": [
         "__tnTrimStreamedMipTail",
         "addEventListener",
+        "addUpdateRange",
+        "clearUpdateRanges",
         "clone",
         "dispatchEvent",
         "dispose",
@@ -2585,6 +2607,7 @@
         "updateMatrix"
       ],
       "getters": [
+        "__tnRangeGeneration",
         "anisotropy",
         "center.x",
         "center.y",
@@ -2605,6 +2628,7 @@
         "repeat.y",
         "rotation",
         "type",
+        "updateRanges",
         "version",
         "wrapS",
         "wrapT"
@@ -2644,6 +2668,8 @@
       "methods": [
         "__tnTrimStreamedMipTail",
         "addEventListener",
+        "addUpdateRange",
+        "clearUpdateRanges",
         "clone",
         "dispatchEvent",
         "dispose",
@@ -2652,6 +2678,7 @@
         "updateMatrix"
       ],
       "getters": [
+        "__tnRangeGeneration",
         "anisotropy",
         "center.x",
         "center.y",
@@ -2672,6 +2699,7 @@
         "repeat.y",
         "rotation",
         "type",
+        "updateRanges",
         "version",
         "wrapS",
         "wrapT"
@@ -12124,6 +12152,8 @@
       "methods": [
         "__tnTrimStreamedMipTail",
         "addEventListener",
+        "addUpdateRange",
+        "clearUpdateRanges",
         "clone",
         "dispatchEvent",
         "dispose",
@@ -12133,6 +12163,7 @@
         "updateMatrix"
       ],
       "getters": [
+        "__tnRangeGeneration",
         "anisotropy",
         "center.x",
         "center.y",
@@ -12156,6 +12187,7 @@
         "repeat.y",
         "rotation",
         "type",
+        "updateRanges",
         "version",
         "wrapR",
         "wrapS",
@@ -12197,6 +12229,8 @@
       "methods": [
         "__tnTrimStreamedMipTail",
         "addEventListener",
+        "addUpdateRange",
+        "clearUpdateRanges",
         "clone",
         "dispatchEvent",
         "dispose",
@@ -12206,6 +12240,7 @@
         "updateMatrix"
       ],
       "getters": [
+        "__tnRangeGeneration",
         "anisotropy",
         "center.x",
         "center.y",
@@ -12228,6 +12263,7 @@
         "repeat.y",
         "rotation",
         "type",
+        "updateRanges",
         "version",
         "wrapS",
         "wrapT"
@@ -12392,6 +12428,8 @@
         "__tnPrepareStreamedMips",
         "__tnTrimStreamedMipTail",
         "addEventListener",
+        "addUpdateRange",
+        "clearUpdateRanges",
         "clone",
         "dispatchEvent",
         "dispose",
@@ -12401,6 +12439,7 @@
       ],
       "getters": [
         "__tnGltfImageIndex",
+        "__tnRangeGeneration",
         "__tnResidentMipCount",
         "anisotropy",
         "center.x",
@@ -12422,6 +12461,7 @@
         "repeat.y",
         "rotation",
         "type",
+        "updateRanges",
         "version",
         "wrapS",
         "wrapT"

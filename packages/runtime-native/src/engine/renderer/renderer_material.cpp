@@ -912,6 +912,11 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
         textures_->pendingUploads.erase(id);
         throw;
     }
+    // WebGPU uploads full images. Drop the hints only after the last successful upload slice.
+    if (!record.uploadPending && texture.version() > 0 && texture.dataReady && !texture.updateRanges().empty() &&
+        (key.kind == MaterialTexture::kImage || key.kind == MaterialTexture::kExternal ||
+         (key.kind == MaterialTexture::kVolume && !texture.data.empty())))
+        texture.clearUpdateRanges();
     if (record.uploadPending)
         textures_->pendingUploads.insert(id);
     else

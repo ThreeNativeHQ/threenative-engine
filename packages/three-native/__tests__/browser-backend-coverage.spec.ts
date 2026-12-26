@@ -301,6 +301,86 @@ describe("the browser-JS back end", () => {
     expect(JSON.stringify(first)).toContain('"total":2');
   });
 
+  it("keeps texture range records live and exposes a missed engine mutation", () => {
+    type Range = { count: number; start: number };
+    const entries: Range[] = [];
+    const calls: string[] = [];
+    let generation = 0;
+    let ignore = false;
+    const runtime: IBrowserRuntime = {
+      ...surfaceOnly(),
+      construct: (name) => ({ key: name, type: runtime.typeId(name) }),
+      get: (_self, property) => {
+        if (property === "__tnRangeGeneration") return generation;
+        expect(property).toBe("updateRanges");
+        return JSON.stringify(entries);
+      },
+      invoke: (_self, method, args) => {
+        calls.push(method);
+        if (ignore) return undefined;
+        if (method === "addUpdateRange")
+          entries.push({ count: Number(args[1]), start: Number(args[0]) });
+        else if (method === "clearUpdateRanges") {
+          generation++;
+          entries.length = 0;
+        } else throw new Error(method);
+        return undefined;
+      },
+      set: (_self, property) => {
+        expect(property).toBe("needsUpdate");
+      },
+    };
+    const { classes } = defineBrowserClasses(registry, runtime);
+    const textures = Object.keys(classes).filter((key) => key.endsWith("Texture"));
+    expect(textures).toContain("Texture");
+    for (const name of textures) {
+      const Texture = classes[name] as new () => {
+        updateRanges: Range[];
+        addUpdateRange(start: number, count: number): void;
+        clearUpdateRanges(): void;
+        needsUpdate: boolean;
+      };
+      const texture = new Texture();
+      const ranges = texture.updateRanges;
+      expect(ranges).toEqual([]);
+      expect(texture.addUpdateRange(5, 2)).toBeUndefined();
+      const first = ranges[0] as Range;
+      first.count = 9;
+      texture.addUpdateRange(3, 7);
+      expect(texture.updateRanges).toBe(ranges);
+      expect(ranges[0]).toBe(first);
+      expect(ranges[1]).toEqual({ start: 3, count: 7 });
+      expect(calls.splice(0)).toEqual(["addUpdateRange", "addUpdateRange"]);
+      const pushed = { start: 0, count: 2 };
+      ranges.push(pushed);
+      expect(ranges[2]).toBe(pushed);
+      expect(ranges[0]).toBe(first);
+      texture.needsUpdate = true;
+      expect(entries[0]?.count).toBe(9);
+      first.count = 11;
+      texture.addUpdateRange(7, 1);
+      texture.needsUpdate = true;
+      expect(entries[0]?.count).toBe(11);
+      expect(entries[3]).toEqual({ start: 7, count: 1 });
+      expect(texture.clearUpdateRanges()).toBeUndefined();
+      texture.addUpdateRange(5, 11);
+      expect(ranges[0]).not.toBe(first);
+      // A renderer upload consumed the old records and an identical range was added.
+      const detached = ranges[0];
+      generation++;
+      expect(ranges[0]).not.toBe(detached);
+      ignore = true;
+      texture.addUpdateRange(6, 4);
+      expect(ranges).toHaveLength(1);
+      texture.clearUpdateRanges();
+      expect(ranges).toEqual([{ start: 5, count: 11 }]);
+      ignore = false;
+      texture.clearUpdateRanges();
+      expect(ranges).toEqual([]);
+      calls.length = 0;
+    }
+  });
+
   it("sends a write-only setter to the engine instead of keeping a JS property", () => {
     const writes: unknown[][] = [];
     const runtime: IBrowserRuntime = {

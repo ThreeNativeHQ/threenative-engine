@@ -933,6 +933,20 @@ void registerTextureFields(ClassBinding& b, std::string cls) {
             throw Unsupported{"version must be an integer from 0 to 4294967295"};
         as<Texture>(self)->setVersion(static_cast<uint32_t>(version));
     };
+    b.getters["updateRanges"] = [](void* self) { return updateRangesJson(as<Texture>(self)->updateRanges()); };
+    b.getters["__tnRangeGeneration"] = [](void* self) { return Value::of(double(as<Texture>(self)->rangeGeneration())); };
+    b.methods["addUpdateRange"] = [](void* self, const Args& a, Store&) {
+        const auto index = [](double n) { return n >= 0 && n <= 9007199254740991.0 && n == std::floor(n); };
+        const double start = optional(a, 0, -1), count = optional(a, 1, -1);
+        if (!index(start) || !index(count))
+            throw Unsupported{"addUpdateRange takes a non-negative integer start and count"};
+        as<Texture>(self)->addUpdateRange(uint64_t(start), uint64_t(count));
+        return Value::undefined();
+    };
+    b.methods["clearUpdateRanges"] = [](void* self, const Args&, Store&) {
+        as<Texture>(self)->clearUpdateRanges();
+        return Value::undefined();
+    };
     // three's Texture.dispose(): the renderer frees the GPU copy; the texture stays usable and uploads again.
     b.methods["dispose"] = [](void* self, const Args&, Store&) { as<Texture>(self)->dispose(); return Value::undefined(); };
     // three's Texture extends EventDispatcher and dispatches `dispose`.

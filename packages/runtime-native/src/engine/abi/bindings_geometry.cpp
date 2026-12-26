@@ -193,11 +193,13 @@ Value shapeOf(const BufferAttribute& attribute) {
                     double(attribute.gpuType)});
 }
 
+}  // namespace
+
 /** `updateRanges` as canonical JSON (`[{"count":N,"start":M}, ...]`), three's array of records. */
-Value updateRangesJson(const BufferAttribute& attribute) {
+Value updateRangesJson(std::span<const UpdateRange> ranges) {
     std::string json = "[";
     bool first = true;
-    for (const UpdateRange& range : attribute.updateRanges()) {
+    for (const UpdateRange& range : ranges) {
         if (!first) json += ",";
         first = false;
         json += "{\"count\":" + std::to_string(range.count) + ",\"start\":" +
@@ -206,6 +208,8 @@ Value updateRangesJson(const BufferAttribute& attribute) {
     json += "]";
     return string(std::move(json));
 }
+
+namespace {
 
 Value attributeArray(const BufferGeometry& geometry, const char* name) {
     const std::shared_ptr<BufferAttribute> attribute = geometry.getAttribute(name);
@@ -453,7 +457,7 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
             throw Unsupported{"version must be an integer from 0 to 4294967295"};
         as<BufferAttribute>(self)->store->setVersion(static_cast<uint32_t>(version));
     };
-    b.getters["updateRanges"] = [](void* self) { return updateRangesJson(*as<BufferAttribute>(self)); };
+    b.getters["updateRanges"] = [](void* self) { return updateRangesJson(as<BufferAttribute>(self)->updateRanges()); };
     b.getters["id"] = [](void* self) { return Value::of(double(as<BufferAttribute>(self)->id)); };
     b.getters["name"] = [](void* self) { return string(as<BufferAttribute>(self)->name); };
     b.setters["name"] = [](void* self, const Value& v) {
