@@ -879,6 +879,14 @@ public:
     using ExternalImageCopy = std::function<bool(uint32_t image, WGPUTexture texture, bool flipY)>;
     void setExternalImageCopy(ExternalImageCopy copy) { textures_->copyExternal = std::move(copy); }
     /**
+     * Called before each texture upload, new geometry buffer and program build, on the thread that does it: the work
+     * of a render that can take most of a second when a world first shows. The last finished frame is still whole there.
+     */
+    void setBetweenUploads(std::function<void()> call) {
+        geometry_->cache.betweenUploads = call;
+        textures_->betweenUploads = std::move(call);
+    }
+    /**
      * The next render() draws its output pass straight into `target`, a view of `format`, in place
      * of the intermediate RGBA8 frame and the blitTo that copies it: a presented frame costs one
      * pass, one encoder and one submission fewer. The pixels are the same bytes. That frame is not
@@ -1656,6 +1664,7 @@ private:
         bool limitUpload = false;
         bool allocatedUploadSlot = false;
         ExternalImageCopy copyExternal;
+        std::function<void()> betweenUploads;
         ~MaterialTextureStore();
     };
     std::shared_ptr<MaterialTextureStore> textures_ = std::make_shared<MaterialTextureStore>();

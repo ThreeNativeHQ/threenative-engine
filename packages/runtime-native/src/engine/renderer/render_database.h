@@ -158,6 +158,8 @@ class RenderDatabase {
     [[nodiscard]] uint64_t paletteBuilds() const { return paletteBuilds_; }
     /** Shadow LOD chains built so far on this thread, by every database. */
     [[nodiscard]] uint64_t autoShadowLodBuilds() const { return autoShadowLods_->builds; }
+    /** As Renderer::setBetweenUploads, before each automatic shadow mesh is built. */
+    std::function<void()> betweenBuilds;
 
     /** Refreshed texture(object) bindings when `material` has no reflectors, storages, or PMREM source. */
     const std::vector<std::pair<std::string, const Texture*>>* simpleMaterialTextures(const Material& material) {

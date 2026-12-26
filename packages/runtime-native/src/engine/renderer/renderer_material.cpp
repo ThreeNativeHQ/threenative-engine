@@ -774,6 +774,7 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
                          uint32_t((byteLimit - textures_->frameUploadBytes) / rowBytes)});
     };
     const auto account = [&](auto upload) {
+        if (textures_->betweenUploads) textures_->betweenUploads();
         const auto started = std::chrono::steady_clock::now();
         const uint64_t before = textures_->uploadBytes;
         upload();
