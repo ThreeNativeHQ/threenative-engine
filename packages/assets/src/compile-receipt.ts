@@ -28,6 +28,7 @@ import {
 } from "./native-package.js";
 import type { IPassTiming } from "./pass-chain.js";
 import { decodeImageBytes } from "./passes/decode-image.js";
+import { globMatch } from "./passes/glob.js";
 import { unpackGlb } from "./passes/shared-images.js";
 import { parsePng } from "./png.js";
 import type { IPassCostAssetRow, IPassCostRow, PassCostStatus } from "./report.js";
@@ -488,6 +489,7 @@ export async function nativePackageEntries(
   outputRoot: string,
   entries: Readonly<Record<string, IAssetManifestEntry>>,
   cookOutputs: ReadonlySet<string>,
+  exclude: readonly string[] = [],
 ): Promise<{ entries: INativePackageEntry[]; skipped: number }> {
   const specs: INativePackageEntry[] = [];
   const shared = new Set<string>();
@@ -537,6 +539,7 @@ export async function nativePackageEntries(
   ]);
   for (const relative of (await walkOutputFiles(outputRoot)).sort()) {
     if (bookkeeping.has(relative) || cookOutputs.has(relative) || isLeftover(relative)) continue;
+    if (exclude.some((glob) => globMatch(glob, relative))) continue;
     const data = await readFile(path.join(outputRoot, relative));
     const name = `/${relative}`;
     // An empty web-root file stays: the web serves it as 0 bytes and the game fetches it (a world with no placements).
@@ -563,8 +566,9 @@ export async function writeNativePackageOutput(
   outputRoot: string,
   entries: Readonly<Record<string, IAssetManifestEntry>>,
   cookOutputs: ReadonlySet<string>,
+  exclude: readonly string[] = [],
 ): Promise<IBakeReceiptOutput | undefined> {
-  const native = await nativePackageEntries(outputRoot, entries, cookOutputs);
+  const native = await nativePackageEntries(outputRoot, entries, cookOutputs, exclude);
   const nativeAbsolute = path.join(outputRoot, NATIVE_PACKAGE_NAME);
   if (native.entries.length === 0) {
     // The bake owns this fixed path whenever the option is on. A package left by an earlier
