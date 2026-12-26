@@ -625,9 +625,9 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
         r.materialVersion = materialVersion;
         if (!effectiveGeom || !material)
             return r;
-        if (!material->unsupportedGraphs.empty()) {
+        if (const auto* slot = material->unsupportedGraph()) {
             diagnostics_.push_back("TN_NATIVE_MATERIAL_UNSUPPORTED " + std::string(material->typeName()) +
-                                   ": " + material->unsupportedGraphs.begin()->first);
+                                   ": " + slot);
             return r;
         }
         // An unported physical layer (sheen, transmission, iridescence, dispersion) is drawn as the plain PBR surface

@@ -131,7 +131,7 @@ HolderKind holderKind(const tn::binding::Object& object) {
         object.holderKind = kOther;
         if (object.cls == "AnimationMixer") object.holderKind = kMixer;
         else if (object.cls == "RenderTarget") object.holderKind = kTarget;
-        else if (object.cls == "Texture" || object.cls == "Data3DTexture" || object.cls == "CubeTexture")
+        else if (object.cls == "Texture" || object.cls == "DepthTexture" || object.cls == "Data3DTexture" || object.cls == "CubeTexture")
             object.holderKind = kTexture;
         else if (tn::binding::isObject3DClass(object.cls))
             object.holderKind = dynamic_cast<tn::engine::Mesh*>(static_cast<tn::engine::Object3D*>(object.ptr.get())) != nullptr ? kMesh : kNode;
@@ -943,8 +943,8 @@ bool holdsAlone(tn_handle_t holder, tn_handle_t handle) {
     if (holderKind(*by) == kTarget && holderKind(*kept) == kTexture) {
         const auto& pass = *static_cast<const engine::RenderTarget*>(by->ptr.get());
         // Check membership as well as the weak hint. A texture cloned separately may carry a stale hint.
-        if (!pass.layerTexture) return false;
-        if (pass.layerTexture.get() == kept->ptr.get()) return true;
+        if (pass.depthTexture.get() == kept->ptr.get() || pass.texture.get() == kept->ptr.get() ||
+            pass.layerTexture.get() == kept->ptr.get()) return true;
         for (const auto& extra : pass.more)
             if ((extra->layerTexture ? extra->layerTexture : extra->texture).get() == kept->ptr.get()) return true;
         return false;
@@ -971,12 +971,16 @@ tn_handle_t soleHolder(tn_handle_t handle, tn_handle_t candidate) {
             candidate = known->second.primary;
         }
     // The layer destination comes through a nested option, outside the adapter's direct argument list.
-    if (object && holderKind(*object) == kTexture)
-        if (auto pass = static_cast<const engine::Texture*>(object->ptr.get())->layerOwner.lock()) {
+    if (object && holderKind(*object) == kTexture) {
+        const auto& texture = *static_cast<const engine::Texture*>(object->ptr.get());
+        auto pass = texture.layerOwner.lock();
+        if (!pass) pass = texture.publicTarget.lock();
+        if (pass) {
             const tn_context* context = contextFor(handle.context);
             const auto known = context->records_.find(pass.get());
             if (known != context->records_.end()) candidate = known->second.primary;
         }
+    }
     return holdsAlone(candidate, handle) ? candidate : tn_handle_t{};
 }
 
@@ -1744,7 +1748,25 @@ extern "C" tn_status_t tn_tsl_compile(tn_handle_t material, const char* wgsl_pat
         const auto* object = tn::abi::objectOf(material);
         const bool lambert = object && object->cls == "MeshLambertNodeMaterial";
         const bool phong = object && object->cls == "MeshPhongNodeMaterial";
-        if (lambert || phong) {
+        if (object && object->cls == "LineBasicNodeMaterial") {
+            const auto& surface = *static_cast<const tn::engine::Material*>(object->ptr.get());
+            if (const auto* slot = surface.unsupportedGraph())
+                return report(diagnostic, TN_ERROR_UNSUPPORTED, 0, slot);
+            const auto& nodes = surface.nodes;
+            auto& pass = variant.nodes;
+            pass.positionNode = nodes.positionNode;
+            pass.vertexNode = nodes.vertexNode;
+            pass.fragmentNode = nodes.fragmentNode;
+            pass.depthNode = nodes.depthNode;
+            pass.mrt = nodes.mrt;
+            // buildBasic calls nodeDiffuseColor even when the final fragment is overridden.
+            pass.colorNode = nodes.colorNode;
+            pass.opacityNode = nodes.opacityNode;
+            if (!pass.fragmentNode) {
+                pass.maskNode = nodes.maskNode;
+                pass.alphaTestNode = nodes.alphaTestNode;
+            }
+        } else if (lambert || phong) {
             // Compile only graph inputs consumed by this pass. Shadow overrides,
             // light selection and slots inherited from a PBR copy are not color graphs.
             const auto& surface = *static_cast<const tn::engine::Material*>(object->ptr.get());

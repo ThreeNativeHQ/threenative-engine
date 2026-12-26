@@ -10,7 +10,9 @@ import {
   type TnAbiModule,
   createWasmRuntime,
   defineBrowserClasses,
+  engineRef,
 } from "../src/browser-backend.js";
+import { defineLayeredTargets } from "../src/render-target.js";
 import type { ICatalog } from "../src/catalog.js";
 
 const modulePath = process.argv[2];
@@ -128,6 +130,49 @@ const { LOD, SkeletonUtils, DirectionalLight, RenderTarget, Texture } = classes 
   RenderTarget: new (width: number, height: number) => { texture: Node3D };
   Texture: new () => { source: object; clone(): { source: Node3D } };
 };
+// Only the texture survives a frame. Its public owner must stay reachable, but
+// once both go the attachment and its target must not keep each other rooted.
+Object.assign(classes, defineLayeredTargets(classes as never, (texture, pass) => {
+  const ref = engineRef(texture);
+  if (ref) ref.taker = new WeakRef(pass);
+}));
+await (async () => {
+  type Image = { renderTarget: object | null; clone(): Image; copy(source: Image): Image };
+  const { RenderTarget: Target, Texture: Image, DepthTexture: Depth } = classes as unknown as {
+    RenderTarget: new (w: number, h: number, options?: object) => {
+      texture: Image; textures: Image[]; depthTexture: Image | null;
+    };
+    Texture: new () => Image;
+    DepthTexture: new (w: number, h: number) => Image;
+  };
+  const retained = ["first", "second", "clone", "copy", "assigned", "depth", "option"].map((name) => {
+    const depth = new Depth(2, 3);
+    const owner = new Target(2, 3, name === "option" ? { depthTexture: depth } : { count: 2 });
+    const texture = (() => {
+      switch (name) {
+        case "first": return owner.texture;
+        case "second": return owner.textures[1] as Image;
+        case "clone": return owner.texture.clone();
+        case "copy": return new Image().copy(owner.texture);
+        case "assigned": return Object.assign(new Image(), {renderTarget: owner});
+        case "depth": owner.depthTexture = depth; return depth;
+        default: return depth;
+      }
+    })();
+    return { name, owner: new WeakRef(owner), texture: texture as Image | null, weak: new WeakRef(texture) };
+  });
+  await safePoints();
+  retained.forEach((entry) => {
+    const owner = entry.owner.deref();
+    check(!!owner && entry.texture?.renderTarget === owner, "lost render target: " + entry.name);
+    entry.texture = null;
+  });
+  await safePoints();
+  await safePoints();
+  for (const entry of retained)
+    check(!entry.weak.deref() && !entry.owner.deref(), "render target leak: " + entry.name);
+})();
+
 const playing = (root: Node3D) => {
   const mixer = new AnimationMixer(root) as unknown as {
     clipAction(clip: object): { play(): object };

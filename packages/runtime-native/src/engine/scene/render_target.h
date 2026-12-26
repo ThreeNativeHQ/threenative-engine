@@ -26,12 +26,17 @@ public:
         target->texture->generateMipmaps = false;
         target->setSize(width, height);
         target->texture->renderTarget = std::weak_ptr<void>(target);
+        target->texture->publicTarget = target;
+        target->texture->isRenderTargetTexture = true;
         return target;
     }
     /** three's `new RenderTarget(w, h, { count })`: textures[0] is `texture`, textures[i] is more[i - 1]'s. */
     static std::shared_ptr<RenderTarget> make(uint32_t width, uint32_t height, uint16_t type, uint32_t count) {
         auto target = make(width, height, type);
-        for (uint32_t i = 1; i < count; ++i) target->more.push_back(make(width, height, type));
+        for (uint32_t i = 1; i < count; ++i) {
+            target->more.push_back(make(width, height, type));
+            target->more.back()->texture->publicTarget = target;
+        }
         return target;
     }
 
@@ -63,10 +68,7 @@ public:
         texture->width() = width;
         texture->height() = height;
         for (const auto& attachment : more) attachment->setSize(w, h);
-        if (depthTexture && (depthTexture->width() != width || depthTexture->height() != height)) {
-            depthTexture->imageSource->omittedWidth = depthTexture->imageSource->omittedHeight = false;
-            depthTexture->width() = width; depthTexture->height() = height; depthTexture->needsUpdate();
-        }
+        // These targets have colour attachments. Only the owning render pass fits a shared depth image.
     }
     /** r188 RenderTarget.js:508 dispatches only on the target. Its textures remain reusable. */
     void dispose();

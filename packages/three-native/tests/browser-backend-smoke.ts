@@ -52,8 +52,10 @@ const {
   Matrix4,
   Mesh,
   MeshBasicNodeMaterial,
+  LineBasicNodeMaterial,
   MeshLambertNodeMaterial,
   MeshPhongNodeMaterial,
+  MeshStandardNodeMaterial,
   MeshStandardMaterial,
   PerspectiveCamera,
   Quaternion,
@@ -1908,7 +1910,7 @@ if (runtime.tsl !== undefined) {
     const mrtMaterial = new MeshBasicNodeMaterial() as unknown as Record<string, unknown>;
     mrtMaterial.mrtNode = outputs;
     check(mrtMaterial.mrtNode === outputs, "material.mrtNode takes an mrt() of named outputs");
-    for (const Type of [MeshLambertNodeMaterial, MeshPhongNodeMaterial]) {
+    for (const Type of [LineBasicNodeMaterial, MeshLambertNodeMaterial, MeshPhongNodeMaterial]) {
       interface ILit {
         opacity: number;
         colorNode: unknown;
@@ -1932,6 +1934,21 @@ if (runtime.tsl !== undefined) {
       check(
         lit.colorNode === null && lit.mrtNode === null && duplicate.mrtNode === outputs,
         `${Type.name} node copy clears slots`,
+      );
+    }
+    {
+      const source = new MeshStandardNodeMaterial();
+      const line = new LineBasicNodeMaterial();
+      const other = new MeshStandardNodeMaterial();
+      Reflect.set(source, "colorNode", sample);
+      Reflect.set(source, "emissiveNode", sample);
+      line.copy(source as never);
+      other.copy(line as never);
+      check(Reflect.get(other, "colorNode") === sample, "line copies the shared color graph");
+      check(Reflect.get(other, "emissiveNode") === null, "line drops mesh-only emissive graph");
+      check(
+        Reflect.get(source, "emissiveNode") === sample,
+        "line copy preserves the original graph",
       );
     }
     interface IPhongSlots {

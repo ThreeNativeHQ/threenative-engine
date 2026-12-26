@@ -70,12 +70,13 @@ Material& Material::copy(const Material& source) {
         (keepPhysical ? uint32_t((alphaTest > 0) != (source.alphaTest > 0)) : changedSwitches(&source));
     // NodeMaterial.copy leaves a field alone when the source does not define it.
     std::optional<Stroke> keptStroke;
-    if (nodeMaterial && typeName().starts_with("Mesh") && !source.typeName().starts_with("Mesh"))
+    if (nodeMaterial && ((lineMaterial && !source.lineMaterial) ||
+                         (typeName().starts_with("Mesh") && !source.typeName().starts_with("Mesh"))))
         keptStroke = stroke;
     const std::string keptUuid = uuid;
     // A classic material has no node slots. NodeMaterial.copy leaves those on the receiver.
     const bool litNode = nodeMaterial && (type == MaterialType::Lambert || type == MaterialType::Phong);
-    const bool keepNodes = !nodeMaterial || (litNode && !source.nodeMaterial);
+    const bool keepNodes = !nodeMaterial || ((litNode || lineMaterial) && !source.nodeMaterial);
     const bool keptLights = lights;
     std::optional<shader::MaterialNodes> keptNodes;
     // Other node classes lack the two Phong-specific slots. Preserve those
@@ -97,7 +98,17 @@ Material& Material::copy(const Material& source) {
         nodes.shininessNode = std::move(shininessSlot);
         nodes.specularNode = std::move(specularSlot);
     }
-    if (!litNode) unsupportedGraphs.clear();
+    // r188 NodeMaterial.copy enumerates the destination. A line lacks the mesh
+    // and sprite overrides, including the emissive term buildBasic would add.
+    if (keptNode && keptLine) {
+        nodes.emissiveNode.reset();
+        nodes.roughnessNode.reset();
+        nodes.metalnessNode.reset();
+        nodes.irradianceNode.reset();
+        nodes.scaleNode.reset();
+        nodes.rotationNode.reset();
+    }
+    if (!litNode && !(keptNode && keptLine)) unsupportedGraphs.clear();
     if (keptStroke) stroke = std::move(*keptStroke);
     if (keepPhysical) {
         for (size_t i = 0; i < std::size(switches_); ++i)
@@ -117,12 +128,29 @@ Material& Material::copy(const Material& source) {
     return *this;
 }
 
+const char* Material::unsupportedGraph() const {
+    if (!unsupportedGraphs.empty()) return unsupportedGraphs.begin()->first.c_str();
+    if (!lineMaterial || !nodeMaterial) return nullptr;
+    // Retain inherited state across copies, but refuse a draw that would silently omit it.
+    if (nodes.lightMapNode) return "lightMapNode";
+    if (nodes.backdropNode) return "backdropNode";
+    if (nodes.backdropAlphaNode) return "backdropAlphaNode";
+    if (nodes.outputNode) return "outputNode";
+    if (nodes.receivedShadowPositionNode) return "receivedShadowPositionNode";
+    if (nodes.normalNode) return "normalNode";
+    if (nodes.aoNode) return "aoNode";
+    if (nodes.envNode) return "envNode";
+    if (nodes.maskShadowNode) return "maskShadowNode";
+    if (nodes.castShadowPositionNode) return "castShadowPositionNode";
+    return nullptr;
+}
+
 std::string_view Material::typeName() const {
     if (rawNodeMaterial)
         return "NodeMaterial";
     if (spriteMaterial) return nodeMaterial ? "SpriteNodeMaterial" : "SpriteMaterial";
     if (pointsMaterial) return nodeMaterial ? "PointsNodeMaterial" : "PointsMaterial";
-    if (lineMaterial) return "LineBasicMaterial";
+    if (lineMaterial) return nodeMaterial ? "LineBasicNodeMaterial" : "LineBasicMaterial";
     if (nodeMaterial) {
         switch (type) {
             case MaterialType::Basic: return "MeshBasicNodeMaterial";
@@ -153,6 +181,14 @@ void Texture::copyOptions(const Texture& other) {
     minFilter = other.minFilter;
     format = other.format;
     type = other.type;
+    if (framebufferTexture) {
+        const auto& from = other.framebufferTexture;
+        framebufferTexture->type = from ? from->type : other.type;
+        framebufferTexture->format = from ? from->format : other.format;
+        if (from) framebufferTexture->mipmapRefs = from->mipmapRefs;
+        else framebufferTexture->mipmapRefs.clear();
+        // onUpdate belongs to the receiver. Texture.copy preserves it.
+    }
     channel = other.channel;
     internalFormat = other.internalFormat;
     matrixAutoUpdate = other.matrixAutoUpdate;
@@ -172,6 +208,8 @@ void Texture::copyOptions(const Texture& other) {
     center = other.center;
     matrix = other.matrix;
     renderTarget = other.renderTarget;
+    publicTarget = other.publicTarget;
+    isRenderTargetTexture = other.isRenderTargetTexture;
 }
 
 // Both full uploads and budgeted slices stage transformed rows. Clones can request different
@@ -211,19 +249,22 @@ Texture& Texture::copy(const Texture& other, bool deferUpload) {
     if (auto* data = dynamic_cast<DataTexture*>(this))
         if (const auto* input = dynamic_cast<const DataTexture*>(&other)) data->sourceLanes = input->sourceLanes;
     // The facade copies JSON metadata before setting needsUpdate. A cycle aborts the upload.
-    if (!deferUpload) needsUpdate();
-    if (depthTexture) {
-        // DepthTexture.copy marks the incoming source, then keeps a private image.
+    if (!deferUpload || framebufferTexture) needsUpdate();
+    if (depthTexture || framebufferTexture) {
+        // Both classes mark the incoming source, then keep a private image.
         auto fresh = std::make_shared<TextureSource>();
-        fresh->storageDimensions = 3;
+        fresh->framebufferImage = bool(framebufferTexture);
+        fresh->storageDimensions = framebufferTexture ? 2 : 3;
         fresh->omittedWidth = imageSource->omittedWidth;
         fresh->omittedHeight = imageSource->omittedHeight;
         fresh->width = width();
         fresh->height = height();
         fresh->depth = depth();
         imageSource = std::move(fresh);
-        compareFunction = other.compareFunction;
-        otherDepthType = other.otherDepthType;
+        if (depthTexture) {
+            compareFunction = other.compareFunction;
+            otherDepthType = other.otherDepthType;
+        }
         version_ = uploads + 1;
         revision_ = revision + 1;
     }
@@ -232,6 +273,12 @@ Texture& Texture::copy(const Texture& other, bool deferUpload) {
 
 std::shared_ptr<Texture> Texture::clone() const {
     TN_TRACE_OPERATION();
+    if (framebufferTexture) {
+        auto next = std::make_shared<Texture>();
+        next->initFramebuffer(0, 0, true, true);
+        next->copy(*this);
+        return next;
+    }
     if (depthTexture) {
         // DepthTexture.copy in r188 replaces the shared source after Texture.copy marks it dirty.
         auto copy = std::make_shared<Texture>();
@@ -266,6 +313,29 @@ void Texture::needsUpdate(bool dirty) {
 void Texture::needsPMREMUpdate(bool dirty) {
     TN_TRACE_OPERATION();
     if (dirty) setPmremVersion(pmremVersion_ + 1);
+}
+
+void Texture::setFramebufferFormat(bool isType, double value) {
+    TN_TRACE_OPERATION();
+    (isType ? framebufferTexture->type : framebufferTexture->format) = value;
+    // Only an exact enum can be used by internal consumers. Assigning metadata
+    // does not schedule an upload or change either version.
+    (isType ? type : format) = value >= 0 && value <= UINT16_MAX && value == std::floor(value)
+        ? uint16_t(value) : 0;
+}
+
+void Texture::initFramebuffer(uint32_t w, uint32_t h, bool omitWidth, bool omitHeight) {
+    TN_TRACE_OPERATION();
+    framebufferTexture = std::make_shared<Framebuffer>();
+    imageSource->framebufferImage = true;
+    imageSource->storageDimensions = 2;
+    imageSource->omittedWidth = omitWidth;
+    imageSource->omittedHeight = omitHeight;
+    width() = w;
+    height() = h;
+    minFilter = magFilter = uint16_t(TextureFilter::Nearest);
+    generateMipmaps = false;
+    needsUpdate();
 }
 
 void Texture::initDepth(uint32_t w, uint32_t h, double publicType, bool omitWidth, bool omitHeight) {
@@ -322,6 +392,8 @@ void RenderTarget::releaseGpuState() {
 void RenderTarget::attachLayerTextures(const RenderTarget* source) {
     const auto owner = weak_from_this();
     layerTexture->layerOwner = owner;
+    layerTexture->publicTarget = owner;
+    layerTexture->isRenderTargetTexture = true;
     // Constructing an empty layer registers its image without a public upload.
     // Cloning also starts a fresh Source, with only the texture itself marked dirty.
     layerTexture->imageSource->version = 0;
@@ -341,6 +413,8 @@ void RenderTarget::attachLayerTextures(const RenderTarget* source) {
         }
         auto& texture = attachment.layerTexture ? *attachment.layerTexture : *attachment.texture;
         texture.layerOwner = owner;
+        texture.publicTarget = owner;
+        texture.isRenderTargetTexture = true;
         if (source) {
             const auto& original = *source->more[i];
             ++(original.layerTexture ? original.layerTexture : original.texture)->imageSource->version;

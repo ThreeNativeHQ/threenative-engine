@@ -429,7 +429,6 @@ function setTextureOptions(texture: ITargetTexture, options: ITargetOptions): vo
   texture.minFilter = options.minFilter ?? LINEAR_FILTER;
   if (options.magFilter !== undefined) texture.magFilter = options.magFilter;
   texture.generateMipmaps = options.generateMipmaps ?? false;
-  texture.isRenderTargetTexture = true;
 }
 
 /**
@@ -452,6 +451,60 @@ export function defineLayeredTargets(
   >,
   markLayerOwner?: (texture: object, pass: object) => void,
 ) {
+  // C++ stores the engine pass. Translate only its identity, including on a standalone
+  // texture copied from a layered attachment, without shadowing the engine property.
+  const publicLayers = new WeakMap<object, object>();
+  // A texture keeps the owner's wrapper alive, while C++ owns the attachment.
+  // The collector can then see the cycle and free both after the last JS reference.
+  const owners = new WeakMap<object, object | null>();
+  function attach(texture: object, pass: object) {
+    if (!owners.has(texture)) owners.set(texture, pass);
+    markLayerOwner?.(texture, pass);
+  }
+  for (const name of [
+    "Texture",
+    "DataTexture",
+    "CubeTexture",
+    "Data3DTexture",
+    "DataArrayTexture",
+    "DepthTexture",
+    "CanvasTexture",
+    "CompressedTexture",
+    "StorageTexture",
+    "Storage3DTexture",
+    "FramebufferTexture",
+  ]) {
+    const prototype = (classes as Record<string, Constructor>)[name]?.prototype;
+    if (!prototype) continue;
+    const field = Object.getOwnPropertyDescriptor(prototype, "renderTarget");
+    if (!field?.get || !field.set) continue;
+    const { get, set } = field;
+    Object.defineProperty(prototype, "renderTarget", {
+      ...field,
+      get(this: object) {
+        const pass = get.call(this);
+        return publicLayers.get(pass) ?? pass;
+      },
+      set(this: object, owner: object | null) {
+        const pass = owner ? (layered.get(owner)?.layer ?? owner) : owner;
+        set.call(this, pass);
+        owners.set(this, pass);
+      },
+    });
+    for (const method of ["clone", "copy"]) {
+      const field = Object.getOwnPropertyDescriptor(prototype, method);
+      if (!field?.value) continue;
+      Object.defineProperty(prototype, method, {
+        ...field,
+        value(this: object, ...args: object[]) {
+          const result = field.value.apply(this, args);
+          const source = method === "clone" ? this : args[0];
+          if (source) owners.set(result, owners.get(source) ?? null);
+          return result;
+        },
+      });
+    }
+  }
   const Vector4 = classes.Vector4 as new (
     x: number,
     y: number,
@@ -579,19 +632,10 @@ export function defineLayeredTargets(
       });
       for (const field of layerFields)
         if (options[field] !== undefined) Reflect.set(this, field, options[field]);
-      // The public owner is the layered wrapper. Its hidden pass owns the native attachment.
-      this.#attach(this.texture);
+      publicLayers.set(this.#layer, this);
+      attach(this.texture, this.#layer);
       if (Number(options.count) > 1) void this.textures;
       layered.set(this, { layer: this.#layer, layers: cube ? 6 : depth });
-    }
-
-    #attach(texture: ITargetTexture) {
-      Object.defineProperty(texture, "renderTarget", {
-        configurable: true,
-        writable: true,
-        value: this,
-      });
-      markLayerOwner?.(texture, this.#layer);
     }
 
     get textures(): ITargetTexture[] {
@@ -600,7 +644,6 @@ export function defineLayeredTargets(
       for (const texture of textures.slice(1)) {
         const image = { ...this.#image };
         if (!this.#cube) texture.image = image;
-        texture.isRenderTargetTexture = true;
         Object.defineProperty(texture, "image", { configurable: true, value: image });
         if (texture.source)
           Object.defineProperty(texture.source, "data", { configurable: true, value: image });
@@ -608,7 +651,7 @@ export function defineLayeredTargets(
           configurable: true,
           get: () => this.#cube && this.#depth > 1,
         });
-        this.#attach(texture);
+        attach(texture, this.#layer);
       }
       this.#textures = textures;
       return textures;
@@ -820,5 +863,42 @@ export function defineLayeredTargets(
     }
   }
 
-  return { CubeRenderTarget, RenderTarget3D, CubeCamera };
+  for (const name of ["texture", "textures", "depthTexture"]) {
+    const field = Object.getOwnPropertyDescriptor(RenderTarget.prototype, name);
+    if (!field?.get) continue;
+    const {get, set} = field;
+    const depth = name === "depthTexture";
+    Object.defineProperty(RenderTarget.prototype, name, {
+      ...field,
+      get(this: object) {
+        const value = get.call(this);
+        if (name === "textures") {
+          for (const texture of value) if (!owners.has(texture)) attach(texture, this);
+        } else if (value && !owners.has(value)) attach(value, this);
+        if (name === "texture" && value && !Object.hasOwn(this, name))
+          Object.defineProperty(this, name, {value});
+        return value;
+      },
+      set: !depth || !set ? set : function(this: object, texture: object | null) {
+        const previous = get.call(this);
+        set.call(this, texture);
+        if (previous && owners.get(previous) === this) owners.delete(previous);
+        if (texture) {
+          owners.set(texture, Reflect.get(texture, "renderTarget"));
+          markLayerOwner?.(texture, this);
+        }
+      },
+    });
+  }
+  const Target = new Proxy(RenderTarget, {
+    construct(base, args, type) {
+      const target = Reflect.construct(base, args, type);
+      if (args[2] && Object.hasOwn(args[2], "depthTexture")) {
+        const depth = target.depthTexture;
+        if (depth) owners.set(depth, depth.renderTarget);
+      }
+      return target;
+    },
+  });
+  return { RenderTarget: Target, CubeRenderTarget, RenderTarget3D, CubeCamera };
 }

@@ -235,7 +235,11 @@ export async function bindWebEngine(
       ...(classes.Skeleton === undefined ? {} : { skeleton: classes.Skeleton }),
       materials: extending("Material"),
     });
-  for (const Type of [classes.MeshLambertNodeMaterial, classes.MeshPhongNodeMaterial]) {
+  for (const Type of [
+    classes.LineBasicNodeMaterial,
+    classes.MeshLambertNodeMaterial,
+    classes.MeshPhongNodeMaterial,
+  ]) {
     if (Type && classes.NodeMaterial)
       Object.setPrototypeOf(Type.prototype, classes.NodeMaterial.prototype);
   }

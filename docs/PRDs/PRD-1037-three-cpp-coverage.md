@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1037 — Track Three.js C++ coverage and close parity gaps
 
-**Status:** PARTIAL — differential evidence and transform fixes in progress
+**Status:** PARTIAL — both acceptance criteria remain open.
 **Priority:** P1 — shared Three.js API gaps send games back through JS and obscure native correctness.
 **Owner:** João
 **Depends on:** PRD-960 (completed)
@@ -551,6 +551,10 @@ Added a failing positive control and negative controls for stale body lines, ali
 
 All 130 sweep tests passed. Debian typecheck passed with 929 package tests passing and three skipped. Compared with 0904430f10 on both targets the same 22,003 outcomes, probes, bodies, receiver identities, dispatches, sites and crossings were retained. Added 53 ordered observations across nine more routes. Now 7,995 ordered, 193 sampled, 6,891 routes without samples and 14,008 signatures without ordered evidence. No behavior change, 16,827 paired passes and 264 gaps including probes. Baseline check still exits 1.
 
+### Unfinished work after PR #1037
+
+These changes aim to support `LineBasicNodeMaterial` and `FramebufferTexture` on both targets and preserve render-target attachment identity, depth sizing and texture lifetime across copy and resize operations.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.
@@ -559,6 +563,10 @@ All 130 sweep tests passed. Debian typecheck passed with 929 package tests passi
 4. On a repeated unchanged set, stop retrying that cause, record the blocker and select another independent group. Stop the worker if nothing actionable remains. Missing tools, stale evidence and stalled work are incomplete outcomes. Resume from the last verified report.
 
 ## Acceptance criteria
+
+Last paired measurement at `cee2cff881` on 2026-12-26 (before the unfinished changes) recorded 7,995 ordered observations across 193 of 7,084 route IDs. The other 6,891 routes have no samples. Full C++ ownership remains unverified.
+
+Native and Wasm passed the same 16,827 of 22,003 generated cases (76.48%). Each had 195 mismatches, 10 throws, two missing cases, 922 unsupported cases, 3,134 blocked by class availability and 913 refused by upstream. The 264 gaps include constructor probes. The unfinished changes have no fresh paired result.
 
 - [ ] Every runtime route has current C++ execution proof on both targets, including shared paths. proof: full ownership report with zero unknown, stub or JS implementation IDs
 - [ ] All supported signatures agree with upstream on a clean rebuild. proof: fresh native and Wasm differential runs with zero mismatches and zero skipped shapes

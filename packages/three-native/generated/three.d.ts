@@ -1217,6 +1217,7 @@ stencilZFail: StencilOp;
 stencilZPass: StencilOp;
 blendColor: Color;
 clippingPlanes: Array<Plane> | null;
+linewidth: number;
 
   clone(): this;
 
@@ -3287,6 +3288,8 @@ normalized: boolean;
 isArrayTexture: boolean;
 isPMREMTexture: boolean;
 premultiplyAlpha: boolean;
+isRenderTargetTexture: boolean;
+renderTarget: RenderTarget | null;
   /** callback listener: EventListener */
   addEventListener(type: string, listener: EventListener): void;
 
@@ -5053,4 +5056,87 @@ subsurfaceColor: Color | undefined;
   dispose(): void;
 
   setValues(values?: MaterialParameters): void;
+}
+
+/** Catalog supported: three/webgpu/LineBasicNodeMaterial. */
+export declare class LineBasicNodeMaterial extends Material {
+constructor(parameters?: Partial<LineBasicNodeMaterial>);
+allowOverride: boolean;
+alphaHash: boolean;
+alphaTest: number;
+alphaTestNode: Node | null;
+alphaToCoverage: boolean;
+blendAlpha: number;
+blendDst: BlendingDstFactor;
+blendDstAlpha: BlendingDstFactor | null;
+blendEquation: BlendingEquation;
+blendEquationAlpha: BlendingEquation | null;
+blendSrc: BlendingSrcFactor;
+blendSrcAlpha: BlendingSrcFactor | null;
+blending: Blending;
+clipIntersection: boolean;
+clipShadows: boolean;
+colorNode: Node<"float"> | Node<"vec2"> | Node<"vec3"> | Node<"vec4"> | Node<"color"> | null;
+colorWrite: boolean;
+depthFunc: DepthModes;
+depthNode: Node | null;
+depthPrepass: boolean;
+depthTest: boolean;
+depthWrite: boolean;
+dithering: boolean;
+fog: boolean;
+forceSinglePass: boolean;
+fragmentNode: Node | null;
+readonly id: number;
+lights: boolean;
+lightsNode: Node | null;
+linecap: "butt" | "round" | "square";
+linejoin: "round" | "bevel" | "miter";
+linewidth: number;
+maskNode: Node | null;
+maxPositionOffset: number;
+mrtNode: MRTNode | null;
+name: string;
+opacity: number;
+opacityNode: Node | null;
+polygonOffset: boolean;
+polygonOffsetFactor: number;
+polygonOffsetUnits: number;
+positionNode: Node | null;
+precision: ("highp" | "mediump" | "lowp") | null;
+premultipliedAlpha: boolean;
+side: Side;
+stencilFail: StencilOp;
+stencilFunc: StencilFunc;
+stencilFuncMask: number;
+stencilRef: number;
+stencilWrite: boolean;
+stencilWriteMask: number;
+stencilZFail: StencilOp;
+stencilZPass: StencilOp;
+toneMapped: boolean;
+transparent: boolean;
+readonly type: string;
+version: number;
+vertexColors: boolean;
+vertexNode: Node | null;
+visible: boolean;
+blendColor: Color;
+clippingPlanes: Array<Plane> | null;
+color: Color;
+map: Texture | null;
+
+  clone(): this;
+
+  copy(source: Material): this;
+
+  dispose(): void;
+
+  setValues(values?: MaterialParameters): void;
+}
+
+/** Catalog supported: three/FramebufferTexture. */
+export declare class FramebufferTexture extends Texture {
+constructor(width?: number, height?: number);
+readonly isFramebufferTexture: true;
 }

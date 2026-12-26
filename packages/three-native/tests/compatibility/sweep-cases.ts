@@ -175,6 +175,7 @@ const SHAPES: Record<string, readonly IVariant[]> = {
   Material: [of("MeshStandardMaterial"), of("MeshBasicMaterial"), of("MeshPhysicalMaterial")],
   BufferGeometry: [of("BoxGeometry"), of("BufferGeometry")],
   BufferAttribute: [variant("BufferAttribute", (ns) => receiver(ns, "BufferAttribute"))],
+  FramebufferTexture: [of("FramebufferTexture")],
   Texture: [of("Texture"), variant("DataTexture", (ns) => receiver(ns, "DataTexture"))],
   EventListener: [variant("fn", () => () => {})],
   ArrayBufferView: [shortView],
@@ -185,6 +186,14 @@ const SHAPES: Record<string, readonly IVariant[]> = {
     variant("Float32Array", () => new Float32Array(16)),
   ],
 };
+SHAPES["Partial<LineBasicNodeMaterial>"] = [
+  variant("{ linewidth: 2.5, linecap: butt, linejoin: bevel, fog: false }", () => ({
+    linewidth: 2.5,
+    linecap: "butt",
+    linejoin: "bevel",
+    fog: false,
+  })),
+];
 const litNodeClasses = new Set(["MeshLambertNodeMaterial", "MeshPhongNodeMaterial"]);
 for (const name of litNodeClasses)
   SHAPES[`Partial<${name}>`] = [
@@ -765,6 +774,34 @@ function storageAttributeCases(name: string): ICase[] {
   return cases;
 }
 
+function lineNodeState(ns: Ns, value: Obj) {
+  const color = value.color as import("three").Color;
+  return [
+    Number(value instanceof (ns.LineBasicNodeMaterial as Ctor)),
+    Number(value instanceof (ns.NodeMaterial as Ctor)),
+    Number(value instanceof (ns.LineBasicMaterial as Ctor)),
+    Number(value.type === "LineBasicNodeMaterial"),
+    Number(value.isNodeMaterial === true),
+    Number(value.isLineBasicNodeMaterial === true),
+    Number(value.isLineBasicMaterial === true),
+    Number(value.lights === false),
+    Number(value.fog === true),
+    Number(value.map === null),
+    Number(value.positionNode === null),
+    Number(value.colorNode === null),
+    Number(value.linewidth),
+    Number(value.linecap === "round"),
+    Number(value.linecap === "butt"),
+    Number(value.linejoin === "round"),
+    Number(value.linejoin === "bevel"),
+    color.r,
+    color.g,
+    color.b,
+    Number(value.opacity),
+    Number(value.version),
+  ];
+}
+
 function litState(ns: Ns, name: string, value: Obj) {
   return [
     Number(value instanceof (ns[name] as Ctor)),
@@ -817,6 +854,8 @@ function constructorCases(
       },
     );
   }
+  if (className === "FramebufferTexture")
+    lists.push({ label: "undefined, 5", make: () => [undefined, 5] });
   if (className === "DepthTexture") {
     // Keep every numeric variant, and exercise the two supported depth attachment types as well.
     lists.push(
@@ -829,6 +868,8 @@ function constructorCases(
     run: (ns: Ns, measure: Measure) => {
       const args = list.make(ns);
       const result = measure(() => neu(ns, className, ...args));
+      if (className === "LineBasicNodeMaterial")
+        return new ObservedEffect(lineNodeState(ns, result as Obj));
       if (litNodeClasses.has(className))
         return new ObservedEffect(litState(ns, className, result as Obj));
       if (className === "Vector2" || className === "Spherical" || className === "Cylindrical") {
@@ -1011,6 +1052,8 @@ function constructorCases(
           result as Obj,
           neu(ns, className, ...args) as unknown as import("three").BufferGeometry,
         );
+      if (className === "FramebufferTexture")
+        return new ObservedEffect(framebufferState(result as FrameProbe));
       if (className === "DepthTexture") {
         const texture = result as import("three").DepthTexture &
           StorageProbe & {
@@ -1091,6 +1134,37 @@ type StorageProbe = {
     listener: (event: { type: string; target: unknown }) => void,
   ): void;
 };
+
+type FrameProbe = StorageProbe & import("three").FramebufferTexture & { isTexture: boolean };
+
+function framebufferState(texture: FrameProbe) {
+  const { source, image } = texture;
+  return [
+    Number(texture.isTexture === true),
+    Number(texture.isFramebufferTexture === true),
+    Number(texture.isArrayTexture === false),
+    Number(texture.image === image),
+    Number(texture.source === source),
+    Number(source.data === image),
+    Number(Object.hasOwn(image, "width")),
+    Number(Object.hasOwn(image, "height")),
+    Number(image.width === undefined),
+    Number(image.height === undefined),
+    image.width ?? 0,
+    image.height ?? 0,
+    Number("depth" in image),
+    texture.width,
+    texture.height,
+    texture.depth,
+    texture.minFilter,
+    texture.magFilter,
+    Number(texture.generateMipmaps === false),
+    Number(texture.flipY === true),
+    texture.version,
+    source.version,
+    Number(source.dataReady === true),
+  ];
+}
 
 // An earlier image reference must stay live. Texture.depth reads zero on 2D while image.depth is absent.
 function storageSize(
@@ -4395,6 +4469,8 @@ function layeredCloneEffect(target: Obj, cube: boolean, clone: () => unknown) {
     first.source.version,
     src.texture.source.version - sourceVersion,
     Number(Reflect.get(first, "renderTarget") === copy),
+    Number(Reflect.get(first, "isRenderTargetTexture") === true),
+    Number(Reflect.get(first.clone(), "renderTarget") === copy),
   ];
   copy.viewport.x = -1;
   copy.scissor.y = -2;
@@ -5163,6 +5239,15 @@ function methodCase(
           2,
           3,
         );
+      if (className === "LineBasicNodeMaterial" && method === "setValues") {
+        const before = lineNodeState(ns, target);
+        const result = measure(() => (fn as Fn).apply(target, args), target, "version");
+        return new ObservedEffect([
+          ...before,
+          Number(result === undefined),
+          ...lineNodeState(ns, target),
+        ]);
+      }
       if (litNodeClasses.has(className) && method === "setValues") {
         const before = litState(ns, className, target);
         const result = measure(() => (fn as Fn).apply(target, args), target, "version");
@@ -5937,6 +6022,56 @@ function methodCases(
         );
         cases.set(test.id, test);
       }
+    }
+    if (className === "FramebufferTexture" && (method === "copy" || method === "clone")) {
+      const clone = method === "clone";
+      const id = clone
+        ? "FramebufferTexture.clone() [sized]"
+        : "FramebufferTexture.copy(FramebufferTexture) [sized]";
+      cases.set(id, {
+        id,
+        owner: className,
+        run(ns, measure) {
+          const src = neu(ns, className, 7, 5) as unknown as FrameProbe;
+          const dst = clone ? src : (neu(ns, className, 3, 2) as unknown as FrameProbe);
+          const previous = dst.source;
+          const incoming = src.source;
+          const original = src.image;
+          incoming.dataReady = false;
+          src.offset.x = 0.25;
+          original.height = 6;
+          const before = incoming.version;
+          const result = measure(
+            () => (clone ? src.clone() : dst.copy(src)),
+            dst as unknown as Obj,
+            "version",
+          ) as FrameProbe;
+          const image = result.image;
+          const values = [
+            ...framebufferState(result),
+            Number(result !== src),
+            Number(result === dst),
+            Number(result.constructor === src.constructor),
+            Number(result.source !== previous),
+            Number(result.source !== incoming),
+            Number(image !== original),
+            Number(incoming === src.source),
+            Number(incoming.data === original),
+            incoming.version - before,
+            Number(incoming.dataReady === false),
+            Number(result.offset !== src.offset),
+            result.offset.x,
+          ];
+          image.width = 11;
+          original.height = 13;
+          return new ObservedEffect([
+            ...values,
+            ...framebufferState(result),
+            ...framebufferState(src),
+            Number(result.image === image),
+          ]);
+        },
+      });
     }
     if (className === "Data3DTexture" && method === "clone") {
       const sized = methodCase(
@@ -7369,11 +7504,11 @@ function fieldCases(
         }
         if (
           sample.isMaterial &&
-          /^(wireframeLine(width|cap|join)|linecap|linejoin)$/u.test(field)
+          /^(wireframeLine(width|cap|join)|linewidth|linecap|linejoin)$/u.test(field)
         ) {
           const initial = measure(() => target[field], target);
           const [override, edited] =
-            field === "wireframeLinewidth"
+            field === "wireframeLinewidth" || field === "linewidth"
               ? [2.5, 4.25]
               : field.endsWith("cap")
                 ? ["butt", "square"]
@@ -7537,6 +7672,86 @@ function fieldCases(
           values.push(...layerState(target, held));
           held.clear();
           return new ObservedEffect([...values, ...layerState(target, held)]);
+        }
+        if (sample.isTexture && (field === "renderTarget" || field === "isRenderTargetTexture")) {
+          const initial = measure(() => target[field], target);
+          const owner = neu(ns, "RenderTarget", 2, 3);
+          const other = neu(ns, "RenderTarget", 4, 5);
+          const before = Number(target.version);
+          target.renderTarget = owner;
+          const values = [
+            Number(initial === value),
+            Number(target.renderTarget === owner),
+            Number(target.isRenderTargetTexture === false),
+          ];
+          target.isRenderTargetTexture = true;
+          const clone = (target.clone as Fn).call(target) as Obj;
+          const dst = receiver(ns, className);
+          const returned = (dst.copy as Fn).call(dst, target);
+          target.renderTarget = other;
+          target.isRenderTargetTexture = false;
+          (owner.dispose as Fn).call(owner);
+          (clone.dispose as Fn).call(clone);
+          values.push(
+            Number(target.renderTarget === other),
+            Number(target.isRenderTargetTexture === false),
+            Number(clone !== target),
+            Number(clone.renderTarget === owner),
+            Number(clone.isRenderTargetTexture === true),
+            Number(returned === dst),
+            Number(dst.renderTarget === owner),
+            Number(dst.isRenderTargetTexture === true),
+            Number(target.version) - before,
+          );
+          clone.renderTarget = null;
+          values.push(
+            Number(clone.renderTarget === null),
+            Number(clone.isRenderTargetTexture === true),
+            Number(dst.renderTarget === owner),
+          );
+          if (className === "DepthTexture") {
+            target.renderTarget = null;
+            const image = target.image as Obj;
+            const { width, height, depth } = image;
+            const version = Number(target.version);
+            const sourceVersion = Number((target.source as Obj).version);
+            const observeDepth = () => {
+              values.push(
+                Number(target.image === image),
+                Number(image.width === width),
+                Number(image.height === height),
+                Number(image.depth === depth),
+                Number(target.version) - version,
+                Number((target.source as Obj).version) - sourceVersion,
+              );
+            };
+            owner.depthTexture = target;
+            observeDepth();
+            other.depthTexture = target;
+            observeDepth();
+            (other.setSize as Fn).call(other, 6, 7);
+            observeDepth();
+            (owner.setSize as Fn).call(owner, 8, 9);
+            observeDepth();
+            values.push(
+              Number(target.renderTarget === owner),
+              Number(target.isRenderTargetTexture === false),
+            );
+            other.depthTexture = null;
+            values.push(Number(target.renderTarget === owner));
+            owner.depthTexture = null;
+            values.push(Number(target.renderTarget === null));
+            observeDepth();
+            const configured = neu(ns, "RenderTarget", 10, 11, { depthTexture: target });
+            values.push(
+              Number(configured.depthTexture === target),
+              Number(target.renderTarget === configured),
+            );
+            observeDepth();
+            configured.depthTexture = null;
+            values.push(Number(target.renderTarget === null));
+          }
+          return new ObservedEffect(values);
         }
         if (sample.isTexture && field === "source") {
           const texture = target as unknown as import("three").Texture;
@@ -7733,6 +7948,57 @@ function fieldCases(
             Number(clone.version) - clonedVersion,
           );
           return new ObservedEffect(values);
+        }
+        if (className === "FramebufferTexture" && field === "mipmaps") {
+          const held = measure(() => target.mipmaps, target) as object[];
+          if (!Array.isArray(held)) return held;
+          const peer = receiver(ns, className);
+          const level = { width: 2, height: 1, data: new Uint8Array(8) };
+          const second = { width: 1, height: 1, data: new Uint8Array(4) };
+          const initial = held.length;
+          held.push(level, second, level);
+          const clone = (target.clone as Fn).call(target) as Obj;
+          const prior = peer.mipmaps;
+          (peer.copy as Fn).call(peer, target);
+          const copied = peer.mipmaps as object[];
+          const cloned = clone.mipmaps as object[];
+          held.length = 0;
+          const replacement = [second];
+          target.mipmaps = replacement;
+          return new ObservedEffect([
+            initial,
+            Number(target.mipmaps === replacement),
+            Number(prior !== copied),
+            Number(copied !== cloned),
+            Number(copied === peer.mipmaps),
+            Number(cloned === clone.mipmaps),
+            ...[copied, cloned].flatMap((list) => [
+              list.length,
+              Number(list[0] === level),
+              Number(list[1] === second),
+              Number(list[2] === level),
+            ]),
+          ]);
+        }
+        if (className === "FramebufferTexture" && field === "onUpdate") {
+          const first = measure(() => target.onUpdate, target);
+          const peer = receiver(ns, className);
+          let calls = 0;
+          const callback = () => ++calls;
+          const retained = () => ++calls;
+          target.onUpdate = callback;
+          peer.onUpdate = retained;
+          target.needsUpdate = true;
+          const clone = (target.clone as Fn).call(target) as Obj;
+          (peer.copy as Fn).call(peer, target);
+          const values = [
+            Number(first === null),
+            Number(target.onUpdate === callback),
+            Number(peer.onUpdate === retained),
+            Number(clone.onUpdate === null),
+          ];
+          target.onUpdate = null;
+          return new ObservedEffect([...values, Number(target.onUpdate === null), calls]);
         }
         if (sample.isTexture && field === "unpackAlignment") {
           const texture = target as unknown as import("three").Texture;
@@ -7960,6 +8226,21 @@ function fieldCases(
         measure(() => {
           target[field] = kind === "number" ? (value === 1 ? 2 : 1) : !value;
         });
+        if (className === "FramebufferTexture" && (field === "type" || field === "format")) {
+          const values = [Number(target[field]), Number(target.version), Number((target.source as Obj).version)];
+          target[field] = field === "type" ? 1016 : 1028;
+          const clone = (target.clone as Fn).call(target) as Obj;
+          const peer = receiver(ns, className);
+          (peer.copy as Fn).call(peer, target);
+          target[field] = value;
+          return new ObservedEffect([
+            ...values,
+            Number(target[field]),
+            Number(clone[field]),
+            Number(peer[field]),
+            Number(target.version),
+          ]);
+        }
         return target[field];
       },
     });
@@ -8310,6 +8591,11 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
             Number(rt.texture === first),
             Number(rt.textures[0] === first),
             Number(rt.textures[1] === second),
+            Number(Reflect.get(first, "renderTarget") === rt),
+            Number(Reflect.get(second, "renderTarget") === rt),
+            Number(Reflect.get(first, "isRenderTargetTexture") === true),
+            Number(Reflect.get(second, "isRenderTargetTexture") === true),
+            Number(Reflect.get(second.clone(), "renderTarget") === rt),
             count,
             again,
             events.length,

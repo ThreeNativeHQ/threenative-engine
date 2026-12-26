@@ -386,6 +386,8 @@ void materialMapSlot(ClassBinding& b, const std::string& slot = "map") {
             return;
         }
         Object* object = store.find(v);
+        if (object && object->cls == "FramebufferTexture")
+            throw Unsupported{"FramebufferTexture sampling requires unsupported copyFramebufferToTexture"};
         if (object == nullptr || !isTextureClass(object->cls))
             throw Unsupported{slot + " must be a Texture"};
         material.maps[slot] = std::static_pointer_cast<const Texture>(object->ptr);
@@ -509,7 +511,7 @@ void registerTypeFields(ClassBinding& b, MaterialType type) {
     materialNumber(b, "retroreflectivity", &Material::retroreflectivity);
 }
 
-void registerMeshMaterial(ClassBinding& b, MaterialType type, bool node = false, bool raw = false) {
+void registerMeshMaterial(ClassBinding& b, MaterialType type, bool node = false, bool raw = false, bool line = false) {
     // A parameters object is applied by the language adapter (V8's setValues) after construction.
     b.ctor = [type, node, raw](const Args& a, Store&) -> std::shared_ptr<void> {
         if (!a.empty())
@@ -553,12 +555,12 @@ void registerMeshMaterial(ClassBinding& b, MaterialType type, bool node = false,
         if (raw && (std::string_view(name) == "emissiveNode" || std::string_view(name) == "roughnessNode" ||
                     std::string_view(name) == "metalnessNode"))
             continue;
-        if (!phongLighting && (field == &Nodes::backdropNode || field == &Nodes::backdropAlphaNode ||
+        if (!phongLighting && !line && (field == &Nodes::backdropNode || field == &Nodes::backdropAlphaNode ||
                                field == &Nodes::outputNode || field == &Nodes::receivedShadowPositionNode))
             continue;
         if (type != MaterialType::Phong && (field == &Nodes::shininessNode || field == &Nodes::specularNode))
             continue;
-        if (!phongLighting && field == &Nodes::lightMapNode) continue;
+        if (!phongLighting && !line && field == &Nodes::lightMapNode) continue;
         // buildLit only lowers the slots it consumes. Keep the PBR-only and
         // unimplemented overrides off the Lambert and Phong binding surfaces.
         if (phongLighting && (field == &Nodes::roughnessNode || field == &Nodes::metalnessNode ||
@@ -572,7 +574,7 @@ void registerMeshMaterial(ClassBinding& b, MaterialType type, bool node = false,
             as<Material>(self)->needsUpdate();
         };
     }
-    if (phongLighting) {
+    if (phongLighting || line) {
         for (const std::string slot : {"geometryNode", "contextNode", "castShadowNode", "receivedShadowNode"}) {
             b.getters[slot] = [slot](void* self) {
                 const auto& graphs = as<Material>(self)->unsupportedGraphs;
@@ -1342,6 +1344,28 @@ void registerTextureOptions(ClassBinding& b, const std::string& cls) {
     const bool storage = cls == "StorageTexture" || cls == "Storage3DTexture";
     textureOption<&Texture::matrixAutoUpdate>(b, cls, "matrixAutoUpdate", true);
     textureOption<&Texture::isArrayTexture>(b, cls, "isArrayTexture", false);
+    b.getters["isRenderTargetTexture"] = [](void* self) { return Value::of(as<Texture>(self)->isRenderTargetTexture); };
+    b.setters["isRenderTargetTexture"] = [cls](void* self, const Value& v) {
+        auto& current = as<Texture>(self)->isRenderTargetTexture;
+        const bool next = flag(v);
+        if (current != next) warnIgnoredOption<&Texture::isRenderTargetTexture>(cls, "isRenderTargetTexture");
+        current = next;
+    };
+    b.members["renderTarget"] = [](void* self, const Args&, Store& store) {
+        const auto owner = as<Texture>(self)->publicTarget.lock();
+        return owner ? store.share("RenderTarget", owner) : Value{};
+    };
+    b.setters["renderTarget"] = [cls](void* self, const Value& v, Store& store) {
+        std::shared_ptr<RenderTarget> next;
+        if (v.kind != Value::Kind::Null) {
+            const auto* object = store.find(v);
+            if (!object || object->cls != "RenderTarget") throw Unsupported{"Texture.renderTarget requires a RenderTarget or null"};
+            next = std::static_pointer_cast<RenderTarget>(object->ptr);
+        }
+        auto& owner = as<Texture>(self)->publicTarget;
+        if (next && next != owner.lock()) warnIgnoredOption<&Texture::publicTarget>(cls, "renderTarget");
+        owner = next;
+    };
     textureOption<&Texture::isPMREMTexture>(b, cls, "isPMREMTexture", false);
     b.getters["premultiplyAlpha"] = [](void* self) { return Value::of(as<Texture>(self)->premultiplyAlpha); };
     b.setters["premultiplyAlpha"] = [](void* self, const Value& v) { as<Texture>(self)->premultiplyAlpha = flag(v); };
@@ -1470,7 +1494,9 @@ void registerTextureFields(ClassBinding& b, std::string cls) {
     b.members["source"] = sourceOf;
     b.methods["copy"] = [](void* self, const Args& args, Store& store) {
         Object* input = store.find(args.at(0));
-        if (!input || !isGpuTextureClass(input->cls)) throw Unsupported{"Texture.copy requires a Texture"};
+        if (!input || (!isGpuTextureClass(input->cls) && input->cls != "FramebufferTexture" &&
+                        input->cls != "Storage3DTexture"))
+            throw Unsupported{"Texture.copy requires a Texture"};
         const bool defer = args.size() > 1 && args[1].kind == Value::Kind::Bool && args[1].flag;
         as<Texture>(self)->copy(*as<Texture>(input->ptr.get()), defer);
         return chain();
@@ -1631,15 +1657,28 @@ void registerMaterialBindings(Registry& classes) {
         b.getters["sizeAttenuation"] = [](void* self) { return Value::of(as<Material>(self)->sizeAttenuation); };
         b.setters["sizeAttenuation"] = [](void* self, const Value& v) { as<Material>(self)->sizeAttenuation = flag(v); };
     }
-    {
-        auto& line = classes["LineBasicMaterial"];
-        registerMeshMaterial(line, MaterialType::Basic);
+    for (const auto& [name, node] : {std::pair{"LineBasicMaterial", false}, std::pair{"LineBasicNodeMaterial", true}}) {
+        auto& line = classes[name];
+        registerMeshMaterial(line, MaterialType::Basic, node, false, node);
+        if (node) {
+            // LineBasicNodeMaterial inherits NodeMaterial, without the mesh-specific overrides.
+            for (const auto* slot : {"emissiveNode", "roughnessNode", "metalnessNode", "irradianceNode"}) {
+                line.getters.erase(slot);
+                line.setters.erase(slot);
+            }
+            materialOption<&Material::lights>(line, "lights");
+        }
+        // WebGPU line primitives stay one pixel wide, including in three.
+        line.getters["linewidth"] = [](void* self) { return Value::of(as<Material>(self)->stroke.width); };
+        line.setters["linewidth"] = [](void* self, const Value& v) { as<Material>(self)->stroke.width = number(v); };
         strokeString(line, "linecap", &Material::Stroke::cap);
         strokeString(line, "linejoin", &Material::Stroke::join);
         const auto ctor = line.ctor;
         line.ctor = [ctor](const Args& a, Store& store) {
             auto value = ctor(a, store);
-            static_cast<Material*>(value.get())->lineMaterial = true;
+            auto& material = *static_cast<Material*>(value.get());
+            material.lineMaterial = true;
+            material.lights = false;
             return value;
         };
     }
@@ -1755,6 +1794,9 @@ void registerTextureBindings(Registry& classes) {
     source.getters["__storageSize"] = [](void* self) {
         const auto& data = *as<TextureSource>(self);
         if (!data.storageDimensions) return Value::undefined();
+        if (data.storageDimensions == 2 && (data.omittedWidth || data.omittedHeight))
+            return Value::array({data.omittedWidth ? Value::undefined() : Value::of(double(data.width)),
+                                 data.omittedHeight ? Value::undefined() : Value::of(double(data.height))});
         if (data.omittedWidth || data.omittedHeight)
             return Value::array({data.omittedWidth ? Value::undefined() : Value::of(double(data.width)),
                                  data.omittedHeight ? Value::undefined() : Value::of(double(data.height)),
@@ -1914,6 +1956,52 @@ void registerTextureBindings(Registry& classes) {
             return Value::undefined();
         };
     }
+    // Dimension metadata only. Keep this out of the GPU copy classes until framebuffer capture exists.
+    const auto frameExtent = [](const Value& value) {
+        const double n = number(value);
+        if (!(n >= 0 && n <= UINT32_MAX) || std::floor(n) != n)
+            throw Unsupported{"FramebufferTexture dimensions must be non-negative 32-bit integers"};
+        return uint32_t(n);
+    };
+    for (bool width : {true, false}) {
+        source.setters[width ? "__tnFrameWidth" : "__tnFrameHeight"] = [width, frameExtent](void* self, const Value& v) {
+            auto& data = *as<TextureSource>(self);
+            if (!data.framebufferImage) throw Unsupported{"Expected a FramebufferTexture image"};
+            (width ? data.width : data.height) = frameExtent(v);
+            (width ? data.omittedWidth : data.omittedHeight) = false;
+        };
+    }
+    auto& frame = classes["FramebufferTexture"];
+    registerTextureFields(frame, "FramebufferTexture");
+    frame.getters["isFramebufferTexture"] = [](void* self) { return Value::of(bool(as<Texture>(self)->framebufferTexture)); };
+    for (bool isType : {false, true}) {
+        const char* key = isType ? "type" : "format";
+        frame.getters[key] = [isType](void* self) {
+            const auto& state = *as<Texture>(self)->framebufferTexture;
+            return Value::of(isType ? state.type : state.format);
+        };
+        frame.setters[key] = [isType](void* self, const Value& v) {
+            as<Texture>(self)->setFramebufferFormat(isType, number(v));
+        };
+    }
+    frame.callbacks["onUpdate"] = [](void* self, RenderCallback callback) {
+        as<Texture>(self)->framebufferTexture->onUpdate = std::move(callback);
+    };
+    frame.getters["mipmaps"] = [](void* self) { return Value::list(as<Texture>(self)->framebufferTexture->mipmapRefs); };
+    frame.setters["mipmaps"] = [](void* self, const Value& v) {
+        if (v.kind != Value::Kind::Numbers) throw Unsupported{"Expected framebuffer mipmap references"};
+        for (double id : v.numbers)
+            if (!(id >= 1 && id <= 9007199254740991.0) || id != std::floor(id))
+                throw Unsupported{"Invalid framebuffer mipmap reference"};
+        as<Texture>(self)->framebufferTexture->mipmapRefs = v.numbers;
+    };
+    frame.ctor = [frameExtent](const Args& a, Store&) -> std::shared_ptr<void> {
+        const auto omitted = [&](size_t i) { return i >= a.size() || a[i].kind == Value::Kind::Undefined; };
+        auto texture = std::make_shared<Texture>();
+        texture->initFramebuffer(omitted(0) ? 0 : frameExtent(a[0]), omitted(1) ? 0 : frameExtent(a[1]),
+                                 omitted(0), omitted(1));
+        return texture;
+    };
     auto& depth = classes["DepthTexture"];
     registerTextureFields(depth, "DepthTexture");
     depth.getters["compareFunction"] = [](void* self) {
@@ -1992,7 +2080,21 @@ void registerTextureBindings(Registry& classes) {
         t.copyLayer(src);
         return Value::undefined();
     };
-    target.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
+    const auto attachDepth = [](RenderTarget& target, const Value& v, Store& store) {
+        std::shared_ptr<Texture> texture;
+        if (v.kind != Value::Kind::Null) {
+            const auto* object = store.find(v);
+            if (!object || object->cls != "DepthTexture") throw Unsupported{"RenderTarget depthTexture needs a DepthTexture"};
+            texture = std::static_pointer_cast<Texture>(object->ptr);
+            if (!texture->depthTexture) throw Unsupported{"RenderTarget depthTexture needs a DepthTexture"};
+        }
+        // r188 allows sharing: only the current owner may detach a depth texture.
+        if (target.depthTexture && target.depthTexture->publicTarget.lock().get() == &target)
+            target.depthTexture->publicTarget.reset();
+        if (texture && texture->publicTarget.expired()) texture->publicTarget = target.weak_from_this();
+        target.depthTexture = std::move(texture);
+    };
+    target.ctor = [attachDepth](const Args& a, Store& store) -> std::shared_ptr<void> {
         const double width = a.size() > 0 ? number(a[0]) : 1, height = a.size() > 1 ? number(a[1]) : 1;
         if (!(width >= 1) || !(height >= 1) || width > 16384 || height > 16384)
             throw Unsupported{"RenderTarget size must be 1 to 16384"};
@@ -2001,6 +2103,7 @@ void registerTextureBindings(Registry& classes) {
         uint16_t format = kTextureRGBAFormat;
         uint32_t count = 1, layers = 1;
         std::shared_ptr<Texture> layerTexture;
+        const Value* depthAttachment = nullptr;
         bool generateMipmaps = false;
         const Value options = constructorOptions(a, 2);
         if (options.kind == Value::Kind::Record)
@@ -2039,6 +2142,8 @@ void registerTextureBindings(Registry& classes) {
                     const double n = number(value);
                     if (!(n >= 1 && n <= 8) || n != std::floor(n)) throw Unsupported{"RenderTarget count must be 1 to 8"};
                     count = static_cast<uint32_t>(n);
+                } else if (key == "depthTexture") {
+                    depthAttachment = &value;
                 } else if (key == "__tnLayerTexture") {
                     const auto* object = store.find(value);
                     if (!object || (object->cls != "CubeTexture" && object->cls != "Data3DTexture"))
@@ -2056,6 +2161,11 @@ void registerTextureBindings(Registry& classes) {
         if (layers == 1 && mipFilter && !generateMipmaps)
             throw Unsupported{"RenderTarget mip filters need generateMipmaps or an array target (depth > 1) natively"};
         auto target = RenderTarget::make(static_cast<uint32_t>(width), static_cast<uint32_t>(height), type, count);
+        if (depthAttachment) {
+            if (layerTexture && depthAttachment->kind != Value::Kind::Null)
+                throw Unsupported{"layered render targets do not support depthTexture"};
+            attachDepth(*target, *depthAttachment, store);
+        }
         if (layerTexture) {
             target->imageDepth = layerTexture->cube ? 1 : layerTexture->depth();
             target->layerTexture = std::move(layerTexture);
@@ -2083,22 +2193,16 @@ void registerTextureBindings(Registry& classes) {
         for (const auto& texture : RenderTarget::texturesOf(*as<RenderTarget>(self))) textures.push_back(store.share("Texture", texture));
         return Value::array(std::move(textures));
     };
-    fixedMember(target, "texture", [](void* self, const Args&, Store& store) {
+    // An attachment can gain another owner (a material map), unlike a fixed subobject.
+    target.members["texture"] = [](void* self, const Args&, Store& store) {
         return store.share("Texture", as<RenderTarget>(self)->texture);
-    });
+    };
     target.members["depthTexture"] = [](void* self, const Args&, Store& store) -> Value {
         const auto& texture = as<RenderTarget>(self)->depthTexture;
         return texture ? store.share("DepthTexture", texture) : Value{};
     };
-    target.setters["depthTexture"] = [](void* self, const Value& v, Store& store) {
-        auto& target = *as<RenderTarget>(self);
-        if (v.kind == Value::Kind::Null) { target.depthTexture.reset(); return; }
-        const auto* object = store.find(v);
-        if (!object || object->cls != "DepthTexture") throw Unsupported{"RenderTarget depthTexture needs a DepthTexture"};
-        auto texture = std::static_pointer_cast<Texture>(object->ptr);
-        if (!texture->depthTexture) throw Unsupported{"RenderTarget depthTexture needs a DepthTexture"};
-        target.depthTexture = std::move(texture);
-        target.setSize(target.width, target.height);
+    target.setters["depthTexture"] = [attachDepth](void* self, const Value& v, Store& store) {
+        attachDepth(*as<RenderTarget>(self), v, store);
     };
     target.getters["width"] = [](void* self) {
         const auto& t = *as<RenderTarget>(self);

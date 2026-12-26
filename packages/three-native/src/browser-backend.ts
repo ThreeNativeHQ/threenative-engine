@@ -1147,6 +1147,7 @@ export function defineBrowserClasses(
       name === "BufferAttribute" ||
       name === "InstancedBufferAttribute" ||
       name === "LightShadow" ||
+      name === "FramebufferTexture" ||
       name === "DepthTexture" ||
       name === "RectAreaLight" ||
       name === "Data3DTexture" ||
@@ -1445,11 +1446,13 @@ export function defineBrowserClasses(
             const [from, to] = method === "clone" ? [this, result] : [args[0], this];
             const source = refOf(from);
             const target = refOf(to);
-            // Mirror Material::copy. A classic source leaves these lit graphs intact,
+            // Mirror Material::copy. A classic source leaves these graphs intact,
             // while a node source with null slots must still clear the receiver's nodes.
             const retainNodes =
               method === "copy" &&
-              (name === "MeshLambertNodeMaterial" || name === "MeshPhongNodeMaterial") &&
+              (name === "LineBasicNodeMaterial" ||
+                name === "MeshLambertNodeMaterial" ||
+                name === "MeshPhongNodeMaterial") &&
               !typeNames.get(source.type)?.endsWith("NodeMaterial");
             if (!retainNodes) {
               const slots = shaderNodes.get(source.key);
@@ -1461,7 +1464,23 @@ export function defineBrowserClasses(
                   if (previous.has(key)) merged.set(key, previous.get(key));
                 shaderNodes.set(target.key, merged);
               } else if (slots === undefined) shaderNodes.delete(target.key);
-              else shaderNodes.set(target.key, new Map(slots));
+              else {
+                const copied = new Map(slots);
+                // Mirror Material::copy so another copy cannot revive a mesh or sprite override.
+                if (name === "LineBasicNodeMaterial")
+                  for (const key of [
+                    "emissiveNode",
+                    "roughnessNode",
+                    "metalnessNode",
+                    "irradianceNode",
+                    "shininessNode",
+                    "specularNode",
+                    "scaleNode",
+                    "rotationNode",
+                  ])
+                    copied.delete(key);
+                shaderNodes.set(target.key, copied);
+              }
             }
             if (method === "copy") {
               const host = globalThis as Record<symbol, unknown>;

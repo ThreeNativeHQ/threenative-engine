@@ -70,6 +70,7 @@ export const {
   FloatType,
   Fog,
   FogExp2,
+  FramebufferTexture,
   FrontSide,
   Frustum,
   Group,
@@ -148,7 +149,6 @@ export const {
   Ray,
   Raycaster,
   RectAreaLight,
-  RenderTarget,
   RepeatWrapping,
   ReverseSubtractEquation,
   RingGeometry,
@@ -544,7 +544,7 @@ export const CompressedArrayTexture = unsupportedExport("CompressedArrayTexture"
 export const InstancedInterleavedBuffer = unsupportedExport("InstancedInterleavedBuffer");
 export const TextureUtils = unsupportedExport("TextureUtils");
 // three's CubeRenderTarget, RenderTarget3D and CubeCamera (shared with the Wasm back end).
-export const { CubeRenderTarget, RenderTarget3D, CubeCamera } = defineLayeredTargets(globalThis);
+export const { RenderTarget, CubeRenderTarget, RenderTarget3D, CubeCamera } = defineLayeredTargets(globalThis);
 export const { AudioContext, AudioListener, Audio, PositionalAudio, AudioLoader } = audio;
 
 // Native traversal and child enumeration are host callbacks, not a second JS scene graph.
@@ -690,7 +690,7 @@ for (const [base, names] of [
   [Mesh, [SkinnedMesh, InstancedMesh]],
   [BufferGeometry, geometries],
   [BufferAttribute, [Float32BufferAttribute, InstancedBufferAttribute]],
-  [Texture, [DepthTexture, DataTexture, DataArrayTexture, globalThis.CanvasTexture]],
+  [Texture, [DepthTexture, DataTexture, DataArrayTexture, globalThis.CanvasTexture, FramebufferTexture].filter(Boolean)],
   [Path, [Shape]],
 ]) {
   for (const derived of names) Object.setPrototypeOf(derived.prototype, base.prototype);

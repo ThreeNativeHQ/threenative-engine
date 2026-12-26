@@ -1608,6 +1608,62 @@ export function createTextureImages() {
   };
 }
 
+// The engine copies the ordered image references. Keep canvas and typed-array
+// wrappers alive only through the texture's public array, including repeated levels.
+function retainFrameMipmaps(prototype: object) {
+  const descriptor = Object.getOwnPropertyDescriptor(prototype, "mipmaps");
+  if (!descriptor?.get || !descriptor.set) return;
+  const { get, set } = descriptor;
+  const views = new WeakMap<object, object[]>();
+  const ids = new WeakMap<object, number>();
+  let sequence = 0;
+  function id(image: object) {
+    if (!ids.has(image)) ids.set(image, ++sequence);
+    return ids.get(image) as number;
+  }
+  function publish(texture: object, images: object[]) {
+    set.call(texture, images.map(id));
+    views.set(texture, images);
+  }
+  function read(texture: object, images: object[]) {
+    const entries = new Map(images.map((image) => [id(image), image] as const));
+    const result = Array.from(get.call(texture) as number[], (key) => {
+      const image = entries.get(key);
+      if (!image) throw new Error("TN_FRAMEBUFFER_MIPMAP: missing image reference");
+      return image;
+    });
+    views.set(texture, result);
+    return result;
+  }
+  Object.defineProperty(prototype, "mipmaps", {
+    ...descriptor,
+    get(this: object) {
+      const held = views.get(this);
+      if (!held) return read(this, []);
+      publish(this, held);
+      return held;
+    },
+    set(this: object, images: object[]) {
+      publish(this, images);
+    },
+  });
+  for (const method of ["copy", "clone"]) {
+    const field = Object.getOwnPropertyDescriptor(prototype, method);
+    if (!field?.value) continue;
+    Object.defineProperty(prototype, method, {
+      ...field,
+      value(this: object, ...args: object[]) {
+        const source = method === "clone" ? this : args[0];
+        const images = source && views.get(source);
+        if (source && images) publish(source, images);
+        const result = field.value.apply(this, args);
+        read(result, images ?? []);
+        return result;
+      },
+    });
+  }
+}
+
 // Clones share the Source and its live dimensions, even when a caller first reads source.data.
 export function defineStorageImages(classes: Readonly<Record<string, unknown>>) {
   type Source = { readonly __storageSize?: (number | undefined)[] };
@@ -1615,7 +1671,7 @@ export function defineStorageImages(classes: Readonly<Record<string, unknown>>) 
   const ctor = classes.Source as Constructor | undefined;
   if (!ctor || !Object.hasOwn(ctor.prototype, "__storageSize")) return;
   const images = new WeakMap<Source, object>();
-  function image(source: Source) {
+  function image(source: Source, framebuffer: boolean) {
     const prior = images.get(source);
     if (prior) return prior;
     const size = source.__storageSize;
@@ -1625,13 +1681,21 @@ export function defineStorageImages(classes: Readonly<Record<string, unknown>>) 
       Object.defineProperty(view, key, {
         enumerable: true,
         get: () => source.__storageSize?.[index],
+        ...(framebuffer
+          ? {
+              set: (value: number) =>
+                Reflect.set(source, index === 0 ? "__tnFrameWidth" : "__tnFrameHeight", value),
+            }
+          : {}),
       });
     images.set(source, view);
     return view;
   }
-  for (const name of ["StorageTexture", "Storage3DTexture", "DepthTexture"]) {
+  for (const name of ["StorageTexture", "Storage3DTexture", "DepthTexture", "FramebufferTexture"]) {
+    const framebuffer = name === "FramebufferTexture";
     const cls = classes[name] as Constructor | undefined;
     if (!cls) continue;
+    if (framebuffer) retainFrameMipmaps(cls.prototype);
     const field = Object.getOwnPropertyDescriptor(cls.prototype, "source");
     if (!field?.get) continue;
     const read = field.get;
@@ -1644,7 +1708,7 @@ export function defineStorageImages(classes: Readonly<Record<string, unknown>>) 
             Object.defineProperty(source, "data", {
               configurable: true,
               enumerable: true,
-              get: () => image(source),
+              get: () => image(source, framebuffer),
             });
           return source;
         },
@@ -1652,7 +1716,7 @@ export function defineStorageImages(classes: Readonly<Record<string, unknown>>) 
       image: {
         configurable: true,
         get(this: Storage) {
-          return image(this.source);
+          return image(this.source, framebuffer);
         },
       },
       width: {
@@ -1819,6 +1883,7 @@ export function defineObjectSurface(classes: ISurfaceClasses): void {
 // type-flags.spec.ts fails when a bound class lacks a flag three's own instance reads true.
 const FLAGGED_CLASSES = [
   "NodeMaterial",
+  "LineBasicNodeMaterial",
   "MeshBasicNodeMaterial",
   "MeshLambertNodeMaterial",
   "MeshPhongNodeMaterial",

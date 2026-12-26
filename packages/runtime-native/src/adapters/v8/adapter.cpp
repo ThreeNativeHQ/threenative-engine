@@ -29,7 +29,8 @@ namespace tn::adapters::v8adapter {
 // A node source with an unassigned MRT instead clears the previous wrapper.
 static bool retainsMrtOnCopy(tn_handle_t receiver, const tn_value_t& source) {
     const auto* dst = tn::abi::objectOf(receiver);
-    if (!dst || (dst->cls != "MeshLambertNodeMaterial" && dst->cls != "MeshPhongNodeMaterial")) return false;
+    if (!dst || (dst->cls != "LineBasicNodeMaterial" && dst->cls != "MeshLambertNodeMaterial" &&
+                 dst->cls != "MeshPhongNodeMaterial")) return false;
     const auto* src = source.kind == TN_VALUE_HANDLE ? tn::abi::objectOf(source.handle) : nullptr;
     return src && !src->cls.ends_with("NodeMaterial");
 }

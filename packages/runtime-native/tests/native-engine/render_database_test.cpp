@@ -15184,6 +15184,27 @@ void nodeTexturesLeaveTheDatabase() {
     Scene scene;
     LightState lights;
     RenderDatabase database;
+    {
+        Scene lines;
+        auto geometry = std::make_shared<BufferGeometry>();
+        geometry->setAttribute("position", BufferAttribute::fromFloats({-1, 0, 0, 1, 0, 0}, 3));
+        auto surface = std::make_shared<Material>(MaterialType::Basic, true);
+        surface->lineMaterial = true;
+        surface->lights = false;
+        surface->nodes.positionNode = shader::graph::positionLocal();
+        surface->nodes.colorNode = shader::graph::vec3({shader::graph::float_(0.25)});
+        CHECK(surface->typeName() == "LineBasicNodeMaterial");
+        LineSegments line(geometry, surface);
+        lines.add(line);
+        RenderDatabase lineDatabase;
+        const auto& items = lineDatabase.prepare(lines, camera, lights);
+        CHECK(items.size() == 1);
+        if (items.size() == 1) {
+            CHECK(items[0].topology == WGPUPrimitiveTopology_LineList && items[0].nodes);
+            CHECK(items[0].nodes && items[0].nodes->positionNode == surface->nodes.positionNode &&
+                  items[0].nodes->colorNode == surface->nodes.colorNode);
+        }
+    }
     std::weak_ptr<Texture> gone, kept;
     auto dropped = nodeTexturedMesh(gone);
     const auto staying = nodeTexturedMesh(kept);

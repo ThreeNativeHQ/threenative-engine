@@ -73,6 +73,8 @@ const FIELD_TYPE_OVERRIDE: Record<string, string> = {
   "LightShadow.shadowNode": "Node | null",
   "LightShadow.filterNode":
     "((options: { depthTexture: Texture; shadowCoord: Node; shadow: LightShadow; depthLayer: number }) => Node) | null",
+  "FramebufferTexture.mipmaps": "object[]",
+  "FramebufferTexture.onUpdate": "((texture: Texture) => void) | null",
   "DepthTexture.compareFunction": "number | null",
   // @types/three's RenderTarget<TTexture> is generic; the engine's target colour is a Texture.
   "RenderTarget.texture": "Texture",
@@ -120,6 +122,7 @@ const dispatcherMethods = (owner: string) => ({
 });
 
 const meshNodeMaterials = new Set([
+  "LineBasicNodeMaterial",
   "MeshBasicNodeMaterial",
   "MeshLambertNodeMaterial",
   "MeshPhongNodeMaterial",
@@ -402,10 +405,13 @@ const UNDECLARED_FIELDS: Record<string, string> = {
   "BufferGeometry.parameters": "Record<string, unknown>",
   // Basic stores these authored slots too; upstream only evaluates emissiveNode.
   // The graph bridge accepts authored nodes. Callback-based shadow functions remain unbound.
+  "LineBasicNodeMaterial.receivedShadowNode": "Node | null",
   "MeshLambertNodeMaterial.receivedShadowNode": "Node | null",
   "MeshPhongNodeMaterial.receivedShadowNode": "Node | null",
+  "LineBasicNodeMaterial.contextNode": "Node | null",
   "MeshLambertNodeMaterial.contextNode": "Node | null",
   "MeshPhongNodeMaterial.contextNode": "Node | null",
+  "LineBasicNodeMaterial.lightsNode": "Node | null",
   "MeshLambertNodeMaterial.lightsNode": "Node | null",
   "MeshPhongNodeMaterial.lightsNode": "Node | null",
   "MeshBasicNodeMaterial.emissiveNode": "Node | null",
@@ -820,6 +826,13 @@ function ensureSupportedClasses(
         { name: "sh", type: "SphericalHarmonics3", optional: true },
         { name: "intensity", type: "number", optional: true },
       ];
+    } else if (name === "FramebufferTexture") {
+      entry.extends = "Texture";
+      entry.constructor = ["width", "height"].map((name) => ({
+        name,
+        type: "number",
+        optional: true,
+      }));
     } else if (name === "LightShadow") {
       entry.constructor = [{ name: "camera", type: "Camera | null", optional: true }];
     } else if (parent === "LightShadow") {
@@ -827,7 +840,11 @@ function ensureSupportedClasses(
       entry.extends = null;
     } else if (meshNodeMaterials.has(name)) {
       // Publish the bound Material surface; the full upstream NodeMaterial base remains unbound.
-      if (name === "MeshLambertNodeMaterial" || name === "MeshPhongNodeMaterial") {
+      if (
+        name === "LineBasicNodeMaterial" ||
+        name === "MeshLambertNodeMaterial" ||
+        name === "MeshPhongNodeMaterial"
+      ) {
         entry.constructor = [{ name: "parameters", type: `Partial<${name}>`, optional: true }];
       }
       entry.extends = "Material";
@@ -890,12 +907,17 @@ function addMissingMembers(dump: IRegistryDump, byName: Map<string, MutableClass
       covered.add(member);
     }
     const getters = [
+      ...binding.callbacks.filter((callback) => callback === "onUpdate"),
       ...binding.getters.filter((member) => !member.includes(".") && published(member)),
       ...binding.members.filter((member) => !member.includes(".") && published(member)),
     ];
     for (const member of getters) {
       if (covered.has(member) || binding.methods.includes(member)) continue;
-      const field = fieldFor(name, member, binding.setters.includes(member));
+      const field = fieldFor(
+        name,
+        member,
+        binding.setters.includes(member) || binding.callbacks.includes(member),
+      );
       if (field === null) continue;
       entry.fields.push(field);
       covered.add(member);

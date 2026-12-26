@@ -74,7 +74,7 @@ await writeFile(entry, `
 import ${JSON.stringify(resolve(native, "src/engine/player/core-host.mjs"))};
 import { ${names.join(", ")} } from "three";
 const THREE = { ${names.join(", ")} };
-import { NodeMaterial, MeshStandardNodeMaterial, MeshBasicNodeMaterial, MeshLambertNodeMaterial, MeshPhongNodeMaterial, Vector3, NodeUpdateType, WebGPURenderer, StorageBufferAttribute, BlendMode } from "three/webgpu";
+import { NodeMaterial, LineBasicNodeMaterial, MeshStandardNodeMaterial, MeshBasicNodeMaterial, MeshLambertNodeMaterial, MeshPhongNodeMaterial, Vector3, NodeUpdateType, WebGPURenderer, StorageBufferAttribute, BlendMode } from "three/webgpu";
 import { mrt, screenCoordinate, positionGeometry, normalGeometry, tangentGeometry, positionViewDirection } from "three/tsl";
 import { atan, mod, fwidth, saturation, mat2, hash, time } from "three/tsl";
 import { AudioBus } from "@threenative/core";
@@ -358,7 +358,7 @@ check(material instanceof THREE.MeshStandardMaterial && material.isNodeMaterial,
 material.colorNode = vec3(1, 0.5, 0).normalize().mul(0.5).clamp(0, 1).rgb;
 const basic = new MeshBasicNodeMaterial();
 check(basic instanceof THREE.MeshBasicMaterial, "basic node material inheritance");
-for (const Type of [MeshLambertNodeMaterial, MeshPhongNodeMaterial]) {
+for (const Type of [LineBasicNodeMaterial, MeshLambertNodeMaterial, MeshPhongNodeMaterial]) {
   const lit = new Type({ opacity: 0.5 });
   check(lit.isNodeMaterial && lit["is" + Type.name] && lit.opacity === 0.5, Type.name + " constructor");
   check(lit instanceof NodeMaterial && !(lit instanceof THREE[Type.name.replace("Node", "")]), Type.name + " prototype");

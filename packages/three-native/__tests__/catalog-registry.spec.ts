@@ -117,6 +117,8 @@ describe("the catalog and the binding registry", () => {
       OffscreenCanvas: 167,
       CanvasRenderingContext2D: 168,
       MeshPhongNodeMaterial: 169,
+      LineBasicNodeMaterial: 170,
+      FramebufferTexture: 171,
     })) {
       expect(table).toContain(`TN_CATALOG_TYPE("${name}", ${id})`);
     }

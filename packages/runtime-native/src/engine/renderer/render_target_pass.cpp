@@ -21,6 +21,7 @@ namespace {
 struct TargetGpu {
     std::unique_ptr<Renderer> renderer;
     std::unique_ptr<RenderDatabase> database;
+    bool depthStateCurrent = false;
     bool rendered = false;  // the target's colour holds a render (else it is drawn empty before a read)
     // The texture a material samples in place of the drawn colour (sampledCopy): an array target's layers, or a
     // plain target's one image with its mip chain.
@@ -95,6 +96,7 @@ TargetGpu& gpuOf(Renderer& main, RenderTarget& target) {
     if (target.width != gpu.renderer->targetWidth() || target.height != gpu.renderer->targetHeight()) {
         gpu.renderer->flushTargetEncoder();
         gpu.renderer->setSize(target.width, target.height);
+        gpu.depthStateCurrent = false;
     }
     if (sampledCopy(target) && (!gpu.array || gpu.arrayWidth != target.width || gpu.arrayHeight != target.height)) {
         gpu.renderer->flushTargetEncoder();
@@ -142,8 +144,25 @@ std::vector<std::string> renderToTarget(Renderer& main, RenderTarget& target, Ob
     if (sampledCopy(target)) deferred = false;  // the copy reads this draw's colour now
     if (deferred && target.depthTexture)
         return {"TN_NATIVE_DEFERRED_TARGET_DEPTH: a deferred render target cannot carry a depth texture"};
+    // Pin this draw's attachment across callbacks. A borrower cannot resize the owner's depth image.
+    const auto depth = target.depthTexture;
+    const bool ownsDepth = depth && depth->publicTarget.lock().get() == &target;
+    const bool wrongSize = depth && (depth->imageSource->omittedWidth || depth->imageSource->omittedHeight ||
+                                     depth->width() != target.width || depth->height() != target.height);
+    if (depth && (!depth->depthTexture || (!ownsDepth && wrongSize)))
+        return {"TN_NATIVE_DEPTH_EXTENT: attachment must match its render target"};
     main.flushDeferred(&target);  // an earlier plan for this target is recorded first, never dropped or drawn twice
     TargetGpu& gpu = gpuOf(main, target);
+    // r188 Textures.updateRenderTarget invalidates image size and sample count independently on allocation.
+    if (ownsDepth && (!gpu.depthStateCurrent || wrongSize)) {
+        depth->imageSource->omittedWidth = depth->imageSource->omittedHeight = false;
+        depth->width() = target.width;
+        depth->height() = target.height;
+        depth->depth() = 1;
+        depth->needsUpdate();
+        if (!gpu.depthStateCurrent) depth->needsUpdate();
+    }
+    gpu.depthStateCurrent = true;
     // three's MRT: each attachment draws the scene with the material outputs named after its texture (resolveMrt).
     if (gpu.database->mrtName != target.texture->name || gpu.database->mrtPrimary != primary) {
         gpu.database = std::make_unique<RenderDatabase>(main.features());
@@ -262,7 +281,7 @@ std::vector<std::string> renderToTarget(Renderer& main, RenderTarget& target, Ob
     gpu.rendered = true;
     if (sampledCopy(target))
         gpu.renderer->copySceneColorToLayer(gpu.array, layer, target.layers, gpu.levels, target.texture->generateMipmaps);
-    if (target.depthTexture) gpu.renderer->copyDepthToTexture(*target.depthTexture);
+    if (depth) gpu.renderer->copyDepthToTexture(*depth);
     if (gpu.database->diagnostics().empty() && gpu.renderer->diagnostics().empty() && target.more.empty()) return {};
     std::vector<std::string> diagnostics = gpu.database->diagnostics();
     for (const std::string& message : gpu.renderer->diagnostics()) diagnostics.push_back(message);

@@ -28,6 +28,7 @@
 namespace tn::engine {
 
 class RetiredTextures;
+class RenderTarget;
 
 /** three's wrapping constants (three/src/constants.js), the values a fixture passes. */
 enum class TextureWrap : uint16_t { Repeat = 1000, ClampToEdge = 1001, MirroredRepeat = 1002 };
@@ -163,6 +164,7 @@ struct TextureMipmap {
 
 struct TextureSource {
     uint8_t storageDimensions = 0;
+    bool framebufferImage = false;
     bool omittedWidth = false, omittedHeight = false;
     uint32_t storageRevision = 0;
     std::vector<uint8_t> data;
@@ -236,6 +238,16 @@ public:
     uint32_t& width() const noexcept { return imageSource->width; }
     uint32_t& height() const noexcept { return imageSource->height; }
     uint32_t& depth() const noexcept { return imageSource->depth; }   // slices of a Data3DTexture, stored one after another
+    // A framebuffer has no CPU texel format to constrain these public values.
+    // References name host images (including canvases), not compressed GPU levels.
+    struct Framebuffer {
+        double type = kTextureUnsignedByteType, format = kTextureRGBAFormat;
+        std::vector<double> mipmapRefs;
+        std::shared_ptr<const void> onUpdate; // retained until replaced, no upload callback without capture
+    };
+    std::shared_ptr<Framebuffer> framebufferTexture;
+    void setFramebufferFormat(bool isType, double value);
+    void initFramebuffer(uint32_t w, uint32_t h, bool omitWidth, bool omitHeight);
     bool depthTexture = false;
     uint16_t compareFunction = 0;  // No comparison (three's null).
     double otherDepthType = 0;
@@ -251,6 +263,10 @@ public:
      * `data`. Type-erased, so this layer does not depend on the target.
      */
     std::weak_ptr<void> renderTarget;
+    // r188 public metadata. Reassigning the public owner does not redirect the GPU view above.
+    // The owning target already holds its attachments, so back references must be non-owning.
+    std::weak_ptr<RenderTarget> publicTarget;
+    bool isRenderTargetTexture = false;
     // Wrapper ownership only. A layered destination is sampled independently of its hidden pass.
     std::weak_ptr<void> layerOwner;
     /** The host's decoded image, uploaded in place of `data` (empty then); width and height are its size. */

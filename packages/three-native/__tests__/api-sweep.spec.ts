@@ -23,6 +23,7 @@ import {
   Float32BufferAttribute,
   Fog,
   FogExp2,
+  FramebufferTexture,
   Frustum,
   Group,
   HemisphereLight,
@@ -80,6 +81,7 @@ import {
   CubeRenderTarget,
   IESSpotLight,
   IndirectStorageBufferAttribute,
+  LineBasicNodeMaterial,
   MeshBasicNodeMaterial,
   MeshLambertNodeMaterial,
   MeshPhongNodeMaterial,
@@ -1412,6 +1414,84 @@ it("distinguishes an omitted storage width from a default stride and an empty co
   }
 });
 
+it("observes framebuffer dimensions, upload history and independent copied images", () => {
+  const upstream = { FramebufferTexture };
+  const parameters = ["width", "height"].map((name) => ({ name, type: "number", optional: true }));
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "FramebufferTexture",
+        { name: "FramebufferTexture", kind: "class", constructor: parameters },
+      ],
+    ]),
+  );
+  const copy = "FramebufferTexture.copy(FramebufferTexture) [sized]";
+  const clone = "FramebufferTexture.clone() [sized]";
+  const omitted = "new FramebufferTexture(undefined, 5)";
+  const initial = "new FramebufferTexture(1, 1)";
+  const ids = [copy, clone, omitted, initial];
+  const selected = cases.filter((c) => ids.includes(c.id));
+  const run = (candidate: typeof FramebufferTexture) =>
+    runCases(selected, upstream, () => ({ FramebufferTexture: candidate })).outcomes;
+  const pass = run(FramebufferTexture);
+  for (const id of ids) expect(pass[id]).toBe("pass");
+  class Shared extends FramebufferTexture {
+    override copy(source: FramebufferTexture) {
+      super.copy(source);
+      Object.assign(this, { source: source.source });
+      return this;
+    }
+  }
+  class Zero extends FramebufferTexture {
+    constructor(width = 0, height = 0) {
+      super(width, height);
+    }
+  }
+  class DoubleUpdate extends FramebufferTexture {
+    constructor(width?: number, height?: number) {
+      super(width, height);
+      this.needsUpdate = true;
+    }
+  }
+  const shared = run(Shared);
+  expect(shared[copy]).toBe("mismatch");
+  expect(shared[clone]).toBe("mismatch");
+  expect(run(Zero)[omitted]).toBe("mismatch");
+  expect(run(DoubleUpdate)[initial]).toBe("mismatch");
+});
+
+it("detects framebuffer copies carrying callbacks, sharing lists or losing format", () => {
+  class Wrong extends FramebufferTexture {
+    override copy(source: FramebufferTexture) {
+      super.copy(source);
+      Object.assign(this, {
+        onUpdate: source.onUpdate,
+        mipmaps: source.mipmaps,
+        format: 1023,
+        type: 1009,
+      });
+      return this;
+    }
+  }
+  const upstream = { FramebufferTexture };
+  const fields = ["type", "format"].map((name) => ({ name, type: "number" }));
+  const { cases } = buildCases(
+    upstream,
+    new Map([["FramebufferTexture", { name: "FramebufferTexture", kind: "class", constructor: [], fields }]]),
+  );
+  const ids = ["onUpdate (read)", "mipmaps (read)", "type = number", "format = number"].map(
+    (field) => `FramebufferTexture.${field}`,
+  );
+  const selected = cases.filter((c) => ids.includes(c.id));
+  const first = runCases(selected, upstream, () => upstream);
+  const wrong = runCases(selected, upstream, () => ({ FramebufferTexture: Wrong }));
+  for (const id of ids) {
+    expect(first.outcomes[id]).toBe("pass");
+    expect(wrong.outcomes[id]).toBe("mismatch");
+  }
+});
+
 it("checks depth construction before GPU use, including omitted extents and exact types", () => {
   const upstream = { DepthTexture };
   const parameters = ["width", "height", "type"].map((name) => ({
@@ -2290,6 +2370,54 @@ it("observes retained layer sets, ordering, external mutations and copy isolatio
     const result = runCases(cases, upstream, () => ({ DataArrayTexture: impl }));
     expect(result.outcomes[id], id).toBe("mismatch");
   }
+});
+
+it("checks texture owners independently of the color attachment flag across disposal, copy and clone", () => {
+  const upstream = {
+    Texture,
+    DataTexture,
+    Data3DTexture,
+    DataArrayTexture,
+    DepthTexture,
+    StorageTexture,
+    Storage3DTexture,
+    RenderTarget,
+  };
+  const cases = buildCases(upstream, new Map()).cases.filter(({ id }) =>
+    /Texture\.(renderTarget|isRenderTargetTexture) \(read\)$/u.test(id),
+  );
+  expect(cases).toHaveLength(14);
+  expect(Object.values(runCases(cases, upstream, () => upstream).outcomes)).toEqual(
+    cases.map(() => "pass"),
+  );
+  class Lost extends Texture {
+    override clone() {
+      const copy = super.clone();
+      Object.assign(copy, { renderTarget: null });
+      return copy;
+    }
+  }
+  class Cleared extends Storage3DTexture {
+    override dispose() {
+      super.dispose();
+      Object.assign(this, { isRenderTargetTexture: false });
+    }
+  }
+  class Eager extends RenderTarget {
+    override setSize(width: number, height: number, depth = 1) {
+      super.setSize(width, height, depth);
+      if (this.depthTexture) this.depthTexture.needsUpdate = true;
+    }
+  }
+  const broken = runCases(cases, upstream, () => ({
+    ...upstream,
+    RenderTarget: Eager,
+    Texture: Lost,
+    Storage3DTexture: Cleared,
+  }));
+  expect(broken.outcomes["Texture.renderTarget (read)"]).toBe("mismatch");
+  expect(broken.outcomes["DepthTexture.renderTarget (read)"]).toBe("mismatch");
+  expect(broken.outcomes["Storage3DTexture.isRenderTargetTexture (read)"]).toBe("mismatch");
 });
 
 it("checks texture array and PMREM flags across constructors, mutations and clones", () => {
@@ -6504,6 +6632,45 @@ it("requires independent morph attributes, raw arrays and groups after deindexin
   }
   for (const ctor of [Lost, Same])
     expect(outcome(ctor)["BufferGeometry.toNonIndexed() [relative]"]).toBe("mismatch");
+});
+
+it("observes the unlit line node hierarchy, stroke parameters and clone isolation", () => {
+  const upstream = { LineBasicNodeMaterial, NodeMaterial, LineBasicMaterial, Color, Texture };
+  const name = "LineBasicNodeMaterial";
+  const cases = buildCases(
+    upstream,
+    new Map([
+      [
+        name,
+        {
+          name,
+          kind: "class",
+          constructor: [
+            { name: "parameters", type: "Partial<LineBasicNodeMaterial>", optional: true },
+          ],
+          methods: [{ name: "setValues", overloads: [{ parameters: [] }] }],
+        },
+      ],
+    ]),
+  ).cases.filter(
+    ({ id }) =>
+      id.startsWith(`new ${name}(`) ||
+      id === `${name}.setValues()` ||
+      id === `${name}.linewidth (read)`,
+  );
+  expect(cases).toHaveLength(4);
+  expect(Object.values(runCases(cases, upstream, () => upstream).outcomes)).toEqual(
+    cases.map(() => "pass"),
+  );
+  const Broken = new Proxy(LineBasicNodeMaterial, {
+    construct(target, args) {
+      const material = Reflect.construct(target, args);
+      material.linewidth = 9;
+      return material;
+    },
+  });
+  const wrong = runCases(cases, upstream, () => ({ ...upstream, LineBasicNodeMaterial: Broken }));
+  expect(Object.values(wrong.outcomes)).toEqual(cases.map(() => "mismatch"));
 });
 
 it("observes lit node constructors, setValues and independent environment rotations", () => {

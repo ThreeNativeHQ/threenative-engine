@@ -114,6 +114,7 @@ public:
     shader::MaterialNodes nodes;
     // Retain authoring graphs across copies. The renderer explicitly refuses unlowered passes.
     std::map<std::string, shader::graph::Node> unsupportedGraphs;
+    [[nodiscard]] const char* unsupportedGraph() const;
     uint32_t id;  // three's material id counter; a clone takes the next one
     std::string name;
     std::string uuid = generateUuid();  // three's: unique per material, new for a clone
