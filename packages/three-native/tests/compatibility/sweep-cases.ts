@@ -1940,6 +1940,63 @@ function batchQueries(): ICase[] {
   }));
 }
 
+// Read the retained lanes before another getter can refresh a stale matrix view.
+function objectMatrixEffect(
+  ns: Ns,
+  target: Obj,
+  field: "matrix" | "matrixWorld",
+  measure: Measure,
+) {
+  const { Object3D, Matrix4 } = ns as typeof import("three");
+  const node = target as unknown as import("three").Object3D;
+  const held = measure(() => node[field], target) as typeof node.matrix;
+  const lanes = held.elements;
+  const parent = new Object3D();
+  const child = new Object3D();
+  const values = [
+    Number(held instanceof Matrix4),
+    Number("isMatrix4" in held && held.isMatrix4 === true),
+    Number(held === node.matrix),
+    Number(held === node.matrixWorld),
+    Number(held !== parent[field]),
+    Number(lanes !== parent[field].elements),
+    ...lanes,
+  ];
+  const snapshot = () => {
+    values.push(
+      ...lanes,
+      Number(held === node[field]),
+      Number(lanes === held.elements),
+      ...node.matrix.elements,
+      ...node.matrixWorld.elements,
+      ...child.matrixWorld.elements,
+    );
+  };
+  parent.add(node);
+  node.add(child);
+  parent.position.set(-3, 4, 7);
+  parent.rotation.set(0.25, -0.35, 0.5);
+  node.position.set(5, 2, -1);
+  node.scale.set(2, 3, 4);
+  node.rotation.set(-0.25, 0.5, 0.75);
+  child.position.set(1, -2, 3);
+  parent.updateMatrixWorld(true);
+  snapshot();
+  parent.position.z = 12;
+  node.position.x = -7;
+  parent.updateMatrixWorld(true);
+  snapshot();
+  // Manual matrices must also drive the descendant's world transform.
+  if (field === "matrix") node.matrixAutoUpdate = false;
+  else node.matrixWorldAutoUpdate = false;
+  values.push(Number(held.makeTranslation(11, -13, 17) === held));
+  lanes[12] = 19;
+  node[field].elements[13] = -23;
+  parent.updateMatrixWorld(true);
+  snapshot();
+  return new ObservedEffect(values);
+}
+
 // Trace only the inherited field read. Edits through both references, composition and
 // cloning then distinguish the live Vector3 from a snapshot with the same initial values.
 function objectVectorEffect(
@@ -4769,6 +4826,68 @@ function methodCases(
   return [...cases.values()];
 }
 
+// Three maintains one live Euler and Quaternion per node, synchronized in both directions.
+function objectOrientationEffect(
+  ns: Ns,
+  className: string,
+  target: Obj,
+  field: "rotation" | "quaternion",
+  measure: Measure,
+) {
+  const { Euler, Quaternion } = ns as typeof import("three");
+  const node = target as unknown as import("three").Object3D;
+  const held = measure(() => node[field], target);
+  const e = field === "rotation" ? (held as typeof node.rotation) : node.rotation;
+  const q = field === "quaternion" ? (held as typeof node.quaternion) : node.quaternion;
+  const peer = receiver(ns, className) as unknown as typeof node;
+  const orders = ["XYZ", "YXZ", "ZXY", "ZYX", "YZX", "XZY"] as const;
+  const lanes = (rotation: typeof e, quaternion: typeof q) => [
+    rotation.x,
+    rotation.y,
+    rotation.z,
+    orders.indexOf(rotation.order),
+    quaternion.x,
+    quaternion.y,
+    quaternion.z,
+    quaternion.w,
+  ];
+  const values = [
+    Number(e instanceof Euler && e.isEuler === true),
+    Number(q instanceof Quaternion && q.isQuaternion === true),
+    Number(peer.rotation !== e && peer.quaternion !== q),
+    ...lanes(peer.rotation, peer.quaternion),
+  ];
+  const observe = () =>
+    values.push(Number(e === node.rotation), Number(q === node.quaternion), ...lanes(e, q));
+  observe();
+  for (const order of orders) {
+    values.push(Number(e.set(0.37, -0.41, 0.29, order) === e));
+    observe();
+    values.push(Number(q.set(0.2, -0.4, 0.4, 0.8) === q));
+    observe();
+  }
+  node.rotation.y = -0.62;
+  observe();
+  e.order = "ZYX";
+  observe();
+  node.quaternion.w = -q.w;
+  observe();
+  const clone = node.clone();
+  const copyE = clone.rotation;
+  const copyQ = clone.quaternion;
+  values.push(Number(clone !== node && copyE !== e && copyQ !== q), ...lanes(copyE, copyQ));
+  copyE.x = -0.73;
+  observe();
+  q.x = -q.x;
+  observe();
+  return new ObservedEffect([
+    ...values,
+    Number(copyE === clone.rotation && copyQ === clone.quaternion),
+    ...lanes(copyE, copyQ),
+    ...lanes(peer.rotation, peer.quaternion),
+  ]);
+}
+
 /** Every own field upstream exposes must read back; one typed plain number or boolean must take a write. */
 function fieldCases(
   classes: Map<string, ICatalogClass>,
@@ -4869,6 +4988,8 @@ function fieldCases(
           }
           return new ObservedEffect([...values, Number(held === target[field])]);
         }
+        if (sample.isObject3D && (field === "rotation" || field === "quaternion"))
+          return objectOrientationEffect(ns, className, target, field, measure);
         if (className === "ClippingGroup" && field === "clippingPlanes") {
           const { Frustum, Plane } = ns as typeof import("three/webgpu");
           const group = target as unknown as import("three/webgpu").ClippingGroup;
@@ -5277,6 +5398,8 @@ function fieldCases(
           matrix.identity();
           return new ObservedEffect([...values, Number(held === matrix.elements), ...held]);
         }
+        if (sample.isObject3D && (field === "matrix" || field === "matrixWorld"))
+          return objectMatrixEffect(ns, target, field, measure);
         if (sample.isObject3D && (field === "position" || field === "scale" || field === "up"))
           return objectVectorEffect(ns, className, target, field, measure);
         const result = measure(() => target[field]);

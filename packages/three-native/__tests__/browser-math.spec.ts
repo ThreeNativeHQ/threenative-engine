@@ -490,6 +490,14 @@ describe("three's math values on the browser back end", () => {
     for (let i = 0; i < 100; i++) void matrix.elements;
     expect(copies).toBe(0);
     expect([...matrix.elements]).toEqual(values);
+    const held = matrix.elements;
+    for (let i = 0; i < 16; i++) {
+      heap[(64 + offset) / 8 + i] = i + 19;
+      expect(held[i]).toBe(i + 19);
+      expect(Object.getOwnPropertyDescriptor(held, String(i))?.value).toBe(i + 19);
+    }
+    expect(held).toBe(matrix.elements);
+    expect(copies).toBe(0);
     heap[(64 + offset) / 8 + 12] = 7; // the engine moved it: the next read sees it
     expect(matrix.elements[12]).toBe(7);
   });

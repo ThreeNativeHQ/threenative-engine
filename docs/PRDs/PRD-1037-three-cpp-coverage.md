@@ -409,6 +409,12 @@ Twelve new comparisons failed on each target before the C++ geometry operations 
 - Per-attribute synchronization initially displaced 750 ordered traces. Both adapters now read the current attribute records in bulk. All prior ordered cases remain. Three more methods have receiver-matched C++ evidence across 69 cases. Both targets gained 170 passes, reaching 13,984/20,926 with 421 gaps including probes, 1,411 unsupported, 4,431 blocked and 745 refused. Ordered matches reached 6,576 across 140 sampled IDs, 6,944 unsampled. No baseline change.
 - TypeScript, 372 focused tests, ten V8 groups, focused ABI checks and Wasm smoke passed. Native fixtures retained 96 passes and 111 blocks. The shadow LOD object compiled. The test build lacked WebGPU headers. With the installed WGPU and glTF headers the render database test and loader passed C++ syntax checks only. No GPU run or final clean-build claim.
 
+### Retained matrices and orientation reads
+
+- The nonshared heap test read 0.25 after C++ memory changed to 19. All 52 matrix and matrixWorld observations disagreed on Wasm. Native passed. Both targets matched the 52 rotation and quaternion observations. Negative controls check detached matrices, delayed refresh, stale transforms, disconnected rotations and clone aliasing.
+- The Wasm wrapper now reads the current lane when accessing retained Matrix4 elements or their descriptors, matching Matrix3. The shared-memory fast path stays unchanged. All 16 lanes updated without a readDoubles call on the heap-backed path. TypeScript, 396 focused tests, Wasm smoke and GC passed.
+- The paired sweep gained 104 passes without new gaps or lost matches. Both targets pass 14,088/20,926 with 421 gaps including probes, 1,307 unsupported, 4,431 blocked and 745 refused. Ordered C++ matches remain 6,576 across 140 sampled IDs. The JS orientation calculations still need C++ execution proof. Neither acceptance condition is met.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

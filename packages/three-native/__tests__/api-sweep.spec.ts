@@ -15,6 +15,7 @@ import {
   DataArrayTexture,
   DataTexture,
   DepthTexture,
+  Euler,
   Float32BufferAttribute,
   Frustum,
   InstancedMesh,
@@ -1840,6 +1841,68 @@ it("observes Object3D copy state, recursion, independent descendants and metadat
   }
 });
 
+it("checks retained local and world matrices before rereading their arrays", () => {
+  const upstream = { Object3D, Matrix4 };
+  const { cases } = buildCases(upstream, new Map());
+  for (const field of ["matrix", "matrixWorld"] as const) {
+    const id = `Object3D.${field} (read)`;
+    const selected = cases.filter((one) => one.id === id);
+    const outcome = (candidate: typeof Object3D) =>
+      runCases(selected, upstream, () => ({ ...upstream, Object3D: candidate })).outcomes[id];
+    class Detached extends Object3D {
+      constructor() {
+        super();
+        const original = this[field];
+        Object.defineProperty(this, field, { get: () => original.clone() });
+      }
+    }
+    class Replaced extends Object3D {
+      override updateMatrixWorld(force?: boolean) {
+        super.updateMatrixWorld(force);
+        const matrix = this[field];
+        matrix.elements = matrix.elements.slice() as typeof matrix.elements;
+      }
+    }
+    class RepairedOnRead extends Object3D {
+      override updateMatrixWorld(force?: boolean) {
+        super.updateMatrixWorld(force);
+        const matrix = this[field];
+        const lanes = matrix.elements;
+        const x = lanes[12];
+        lanes[12] = 41;
+        Object.defineProperty(matrix, "elements", {
+          configurable: true,
+          get() {
+            lanes[12] = x;
+            Object.defineProperty(matrix, "elements", {
+              value: lanes,
+              configurable: true,
+              writable: true,
+            });
+            return lanes;
+          },
+        });
+      }
+    }
+    class WrongLane extends Object3D {
+      override updateMatrixWorld(force?: boolean) {
+        super.updateMatrixWorld(force);
+        this[field].elements[14] = 43;
+      }
+    }
+    class IgnoreManual extends Object3D {
+      override updateMatrixWorld(force?: boolean) {
+        this.matrixAutoUpdate = true;
+        this.matrixWorldAutoUpdate = true;
+        super.updateMatrixWorld(force);
+      }
+    }
+    expect(outcome(Object3D)).toBe("pass");
+    for (const wrong of [Detached, Replaced, RepairedOnRead, WrongLane, IgnoreManual])
+      expect(outcome(wrong)).toBe("mismatch");
+  }
+});
+
 it("checks live Object3D vectors, clone isolation and local and world matrix effects", () => {
   const upstream = { Object3D, Vector3 };
   const { cases } = buildCases(upstream, new Map());
@@ -2767,6 +2830,43 @@ it("requires local-axis displacement and in-place coordinate conversion", () => 
       "mismatch",
     );
     expect(runCases(group, upstream, () => upstream).outcomes[id]).toBe("pass");
+  }
+});
+
+it("checks retained orientation members, bidirectional updates and independent clone callbacks", () => {
+  const upstream = { Object3D, Euler, Quaternion };
+  const selected = buildCases(upstream, new Map()).cases.filter(({ id }) =>
+    /^Object3D\.(rotation|quaternion) \(read\)$/u.test(id),
+  );
+  expect(selected).toHaveLength(2);
+  const outcomes = (candidate: typeof Object3D) =>
+    Object.values(
+      runCases(selected, upstream, () => ({ ...upstream, Object3D: candidate })).outcomes,
+    );
+  expect(outcomes(Object3D)).toEqual(["pass", "pass"]);
+  for (const key of ["rotation", "quaternion"] as const) {
+    class Snapshot extends Object3D {
+      constructor() {
+        super();
+        const member = this[key];
+        Object.defineProperty(this, key, { get: () => member.clone() });
+      }
+    }
+    class Disconnected extends Object3D {
+      constructor() {
+        super();
+        Object.defineProperty(this, key, { value: this[key].clone() });
+      }
+    }
+    class Aliased extends Object3D {
+      override clone(recursive = true): this {
+        const copy = super.clone(recursive);
+        Object.defineProperty(copy, key, { value: this[key] });
+        return copy;
+      }
+    }
+    for (const wrong of [Snapshot, Disconnected, Aliased])
+      expect(outcomes(wrong)).toEqual(["mismatch", "mismatch"]);
   }
 });
 
