@@ -144,7 +144,15 @@ test("a mesh that was added, shown or changed needs a new warm-up, also with a k
       () => Object.assign(mesh, { instanceColor: null }),
     ),
   ).toBe(false);
-  // Hiding something costs no pipeline.
+  // Lit materials are built for the lights that shine, so a light that goes counts too.
+  expect(sets(light, { visible: false }, { visible: true })).toBe(false);
+  expect(
+    during(
+      () => scene.remove(light),
+      () => scene.add(light),
+    ),
+  ).toBe(false);
+  // Hiding a mesh costs no pipeline.
   expect(sets(mesh, { visible: false }, { visible: true })).toBe(true);
 });
 

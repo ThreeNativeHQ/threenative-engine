@@ -315,12 +315,12 @@ public:
             }
             exception = nullptr;
 
-            // Try to get TypedArray data
-            data = JSObjectGetTypedArrayBytesPtr(context_, obj, &exception);
+            // JSObjectGetTypedArrayBytesPtr gives the start of the backing buffer, not of the view.
+            JSObjectRef buffer = JSObjectGetTypedArrayBuffer(context_, obj, &exception);
+            data = !exception && buffer ? JSObjectGetArrayBufferBytesPtr(context_, buffer, &exception) : nullptr;
             if (!exception && data) {
-                size_t len = JSObjectGetTypedArrayByteLength(context_, obj, &exception);
-                if (size) *size = len;
-                return data;
+                if (size) *size = JSObjectGetTypedArrayByteLength(context_, obj, &exception);
+                return static_cast<uint8_t*>(data) + JSObjectGetTypedArrayByteOffset(context_, obj, &exception);
             }
         }
 
