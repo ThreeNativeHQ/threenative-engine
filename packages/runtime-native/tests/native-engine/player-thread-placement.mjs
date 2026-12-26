@@ -45,10 +45,16 @@ globalThis.tn.camera = new PerspectiveCamera();
 for (let i = 0; i < 1100; i++) { const node = new Object3D(); node.position.x = i * 0.01; globalThis.tn.scene.add(node); }
 globalThis.tn.scene.__tnUpdateMatrixWorld(true, false);
 globalThis.tn.scene.__tnUpdateMatrixWorld(true, false);
-// PRD-986: the audio decode worker names itself tn-bg-audio; invalid bytes still start its thread.
-try { void new AudioContext().decodeAudioData(new ArrayBuffer(8)).catch(() => {}); } catch {}
 let frames = 0;
-const frame = () => { if (++frames === 90) globalThis.tn.log("PLACEMENT_READY"); requestAnimationFrame(frame); };
+// PRD-986: the audio decode worker names itself tn-bg-audio; invalid bytes still start its thread. It starts inside
+// one long frame, as the shader workers of a big scene do: no sweep runs until that frame ends.
+const longFrame = () => {
+  try { void new AudioContext().decodeAudioData(new ArrayBuffer(8)).catch(() => {}); } catch {}
+  globalThis.tn.log("PLACEMENT_LONG_FRAME");
+  for (const end = performance.now() + 1500; performance.now() < end;);
+  globalThis.tn.log("PLACEMENT_LONG_FRAME_END");
+};
+const frame = () => { if (++frames === 30) longFrame(); if (frames === 90) globalThis.tn.log("PLACEMENT_READY"); requestAnimationFrame(frame); };
 requestAnimationFrame(frame);
 `);
 await bundleNativeEngine({ entry, outfile, boot: false, host: true });
@@ -73,10 +79,21 @@ async function placement(setting, { env: extra = {}, wrap = [] } = {}) {
   // The player inherits this process's nice value (a renice daemon such as ananicy-cpp may have moved it off 0).
   const startNice = niceOf(process.pid, process.pid);
   const child = spawn(command[0], command.slice(1), { env });
-  let output = "";
+  let output = "", inLongFrame;
   const closed = new Promise((done) => child.once("close", done));
   const ready = new Promise((done) => {
-    const read = (chunk) => { output += chunk; if (output.includes("PLACEMENT_READY")) done(true); };
+    const read = (chunk) => {
+      output += chunk;
+      if (!inLongFrame && output.includes("PLACEMENT_LONG_FRAME") && !output.includes("PLACEMENT_LONG_FRAME_END")) {
+        // A few looks at a fresh thread, all of them inside the long frame.
+        inLongFrame = [];
+        const look = setInterval(() => {
+          if (output.includes("PLACEMENT_LONG_FRAME_END") || child.exitCode !== null) return clearInterval(look);
+          try { inLongFrame = tasksOf(child.pid).filter((t) => t.comm.startsWith("tn-bg")); } catch {}
+        }, 100);
+      }
+      if (output.includes("PLACEMENT_READY")) done(true);
+    };
     child.stdout.on("data", read); child.stderr.on("data", read);
     closed.then(() => done(false));
   });
@@ -94,7 +111,7 @@ async function placement(setting, { env: extra = {}, wrap = [] } = {}) {
   // SDL raises its own audio device threads; the player leaves them as SDL set them.
   const sdlAudio = (t) => t.pid === child.pid && t.comm.startsWith("SDLAudio");
   const reports = [...output.matchAll(/^TN_PROCESS_PRIORITY (.*)$/gm)].map((m) => m[1]);
-  return { output, main: game.cpus, helpers: threads.filter((t) => t !== game), game, critical: threads.filter(critical),
+  return { output, inLongFrame, main: game.cpus, helpers: threads.filter((t) => t !== game), game, critical: threads.filter(critical),
     background: threads.filter(background), others: threads.filter((t) => !critical(t) && !background(t) && !sdlAudio(t)),
     report: reports.at(-1) ?? "", startNice, cgroup, pid: child.pid };
 }
@@ -108,6 +125,11 @@ for (const setting of [undefined, "off"]) {
   assert(placed.helpers.length > 0, "the player has helper threads");
   for (const helper of placed.helpers)
     assert(!helper.cpus.some((cpu) => main.includes(cpu)), `helper ${helper.tid} may run on the game core: ${helper.cpus}`);
+  assert(placed.inLongFrame?.some((t) => t.comm === "tn-bg-audio"), "a worker started inside the long frame");
+  for (const worker of placed.inLongFrame) {
+    assert(!worker.cpus.some((cpu) => main.includes(cpu)), `${worker.comm} started inside a long frame and shares the game core: ${worker.cpus}`);
+    assert(worker.cpus.every((cpu) => allowed.includes(cpu)), `${worker.comm} left the CPUs the player was started with: ${worker.cpus}`);
+  }
   console.log(`PASS ${removed} ${setting ?? "unset"} is ignored: the game thread holds ${main.join(",")}`);
 }
 
