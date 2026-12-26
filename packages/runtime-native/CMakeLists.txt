@@ -2642,6 +2642,9 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     target_link_libraries(threenative-js-engine-contract-test PRIVATE mystral-runtime)
     if(V8_INCLUDE_DIR)  # it starts a V8 heap marking through the isolate
         target_include_directories(threenative-js-engine-contract-test SYSTEM PRIVATE ${V8_INCLUDE_DIR})
+        if(MSVC)  # v8config.h refuses the build when MSVC reports the old __cplusplus value
+            target_compile_options(threenative-js-engine-contract-test PRIVATE /Zc:__cplusplus)
+        endif()
     endif()
     add_executable(threenative-command-encoder-class-table-test EXCLUDE_FROM_ALL
         tests/command_encoder_class_table_test.cpp)
@@ -2886,6 +2889,12 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     elseif(TARGET SDL3::SDL3-static)
         target_link_libraries(threenative-lifecycle-policy-test PRIVATE SDL3::SDL3-static)
     endif()
+    # Same direct include, same reason.
+    if(SDL3_STATIC_TARGET)
+        target_link_libraries(threenative-dom-dispatch-lifetime-test PRIVATE ${SDL3_STATIC_TARGET})
+    elseif(TARGET SDL3::SDL3-static)
+        target_link_libraries(threenative-dom-dispatch-lifetime-test PRIVATE SDL3::SDL3-static)
+    endif()
     if(MYSTRAL_USE_DAWN)
         target_include_directories(threenative-lifecycle-policy-test PRIVATE
             ${DAWN_INCLUDE_DIR})
@@ -3022,6 +3031,11 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
             -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer)
         set(TN_SANITIZER_LINK_OPTIONS -fsanitize=address,undefined -fno-sanitize=vptr)
         target_compile_options(mystral-runtime PRIVATE ${TN_SANITIZER_COMPILE_OPTIONS})
+        # A source-built libuv walks our handles, so it must be instrumented too: without this a
+        # use-after-free on its handle queues is invisible (PRD-184).
+        if(TARGET uv_a)
+            target_compile_options(uv_a PRIVATE ${TN_SANITIZER_COMPILE_OPTIONS})
+        endif()
         foreach(target IN LISTS TN_NATIVE_SANITIZER_TARGETS)
             target_compile_options(${target} PRIVATE ${TN_SANITIZER_COMPILE_OPTIONS})
             target_link_options(${target} PRIVATE ${TN_SANITIZER_LINK_OPTIONS})

@@ -62,6 +62,8 @@ describe.skipIf(process.platform !== "linux")("local runner physical core alloca
       lscpu: `cat <<'DATA'\n${topology.join("\n")}\nDATA`,
       nproc: "echo 24",
       docker: "exit 0",
+      // `up` refuses a host under its 20 GB floor, so the real disk must not decide this test.
+      df: `printf 'Filesystem 1024-blocks Used Available Capacity Mounted\\n/dev/fake 1000 0 ${350 * 1024 * 1024} 1%% /fake\\n'`,
       gh: 'case "$*" in *"repos/{owner}/{repo}"*) echo test/repo;; *offline*) ;; *runners*) echo 3;; esac',
       setsid: `printf '%s\n' "\${9:-balancer}" >> '${shapes}'`,
     };
@@ -79,7 +81,7 @@ describe.skipIf(process.platform !== "linux")("local runner physical core alloca
         XDG_STATE_HOME: fixture,
       },
     });
-    expect(result.status).toBe(0);
+    expect(result.status, result.stderr).toBe(0);
     await vi.waitFor(() => {
       expect(readFileSync(shapes, "utf8").trim().split("\n")).toHaveLength(7);
     });
