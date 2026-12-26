@@ -25,6 +25,7 @@ const outfile = resolve(work, "game.js");
 await writeFile(entry, `
 import { canvas } from ${JSON.stringify(resolve(native, "src/engine/player/core-host.mjs"))};
 import { Scene, PerspectiveCamera } from "three";
+import { InputMap } from ${JSON.stringify(resolve(native, "../core/src/input.ts"))};
 globalThis.tn.scene = new Scene();
 globalThis.tn.camera = new PerspectiveCamera();
 const log = (line) => globalThis.tn.log("REAL_INPUT " + line);
@@ -33,12 +34,24 @@ for (const type of ["pointerdown", "pointerup"])
   canvas.addEventListener(type, (e) => log(type + " button=" + e.button + " buttons=" + e.buttons));
 canvas.addEventListener("mousemove", (e) => log("mousemove " + Math.round(e.clientX) + "," + Math.round(e.clientY)));
 canvas.addEventListener("wheel", (e) => log("wheel " + Math.sign(e.deltaY)));
-let ticks = 0, sinceFrame = 0, without = 0, moved = false, told = false;
+let ticks = 0, sinceFrame = 0, without = 0, moved = false, told = false, sum = 0;
+// Core's own map, read once a frame as a game on the frame clock reads it.
+const input = new InputMap({
+  tap: { keys: ["KeyG"] }, start: { keys: ["KeyM"] }, end: { keys: ["KeyN"] },
+  look: { pointerRelative: true, captureOnClick: false },
+}, canvas);
 globalThis.tn.onUpdate(() => { sinceFrame++; if (++ticks === 30) log("ready"); });
 // A screen faster than 60 Hz draws frames without a tick. Those get the input too, as a page's frame does.
 canvas.addEventListener("mousemove", () => { moved = true; });
 globalThis.tn.onFrame(() => {
-  if (sinceFrame === 0 && ++without === 100) log("frames without a tick");
+  if (sinceFrame === 0 && ++without === 10) log("frames without a tick");
+  input.tick();
+  const between = sinceFrame === 0 ? " between ticks" : "";
+  if (input.justPressed("tap")) log("tap pressed" + between);
+  if (input.justReleased("tap")) log("tap released" + between);
+  sum += input.vector("look").x;
+  if (input.justPressed("start")) sum = 0;
+  if (input.justPressed("end")) log("moved by " + sum);
   if (sinceFrame === 0 && moved && !told) { told = true; log("input in a frame without a tick"); }
   sinceFrame = 0; moved = false;
 });
@@ -66,7 +79,14 @@ xdotool mousemove 220 160
 sleep 0.2
 xdotool mousedown 3; sleep 0.2; xdotool mouseup 3
 xdotool click 4
+xdotool mousemove 200 150
+sleep 0.2
+xdotool key m
+sleep 0.2
 for i in $(seq 1 100); do xdotool mousemove $((200 + i)) 150; sleep 0.01; done
+sleep 0.2
+xdotool key n
+for i in $(seq 1 40); do xdotool keydown g; sleep 0.037; xdotool keyup g; sleep 0.041; done
 sleep 0.5
 kill $PLAYER_PID
 wait $PLAYER_PID
@@ -86,8 +106,13 @@ const context = `${seen.join("\n")}\n--- player output tail ---\n${log.slice(-15
 for (const want of [
   "keydown KeyW w", "keyup KeyW w", "keydown ArrowDown ArrowDown", "keyup ArrowDown ArrowDown", "keydown F1 F1",
   "pointerdown button=2 buttons=2", "pointerup button=2 buttons=0", "wheel -1",
-  "frames without a tick", "input in a frame without a tick",
+  "frames without a tick", "input in a frame without a tick", "moved by 100",
 ])
   assert(seen.includes(want), `the game never saw "${want}":\n${context}`);
+// Each of the 40 taps is one press and then one release, also when a frame between two ticks saw them.
+const taps = seen.filter((line) => line.startsWith("tap "));
+assert.deepEqual(taps.map((line) => line.split(" ")[1]), Array.from({ length: 80 }, (_, i) => (i % 2 ? "released" : "pressed")), context);
+for (const edge of ["tap pressed between ticks", "tap released between ticks"])
+  assert(taps.includes(edge), `no "${edge}":\n${context}`);
 assert(seen.some((line) => line.startsWith("mousemove ")), `the game never saw a mousemove:\n${context}`);
 console.log(`PASS real window keys, mouse and wheel reach the game's listeners${withUi ? " with the HUD overlay attached" : ""}`);

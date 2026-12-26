@@ -43,6 +43,7 @@ try {
       ? [
           "a_page_whose_pictures_cannot_be_shared_is_shown_and_does_not_grow",
           "a_css_animation_draws_no_more_than_the_page_clock",
+          "a_state_of_the_game_is_in_the_pages_next_picture_at_once",
           "text_is_as_wide_in_both_pages",
           "a_system_without_the_sandbox_keeps_the_webkitgtk_page",
         ]

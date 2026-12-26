@@ -385,6 +385,9 @@ impl Shared {
     /// Queue a command, and wake the web thread for it. Its timer alone let a state of the game wait up
     /// to `SERVICE_INTERVAL` before the page heard of it, half a picture at 60 Hz.
     pub fn send(self: &Arc<Self>, command: Command) {
+        if matches!(command, Command::Post(_)) {
+            crate::wpe::POSTED.fetch_add(1, Ordering::Release);
+        }
         self.push_command(command);
         if self.woken.swap(true, Ordering::AcqRel) {
             return;
@@ -2247,8 +2250,8 @@ requestAnimationFrame(next);
 <div id="state" style="left:0;top:0;background:#000"></div><div id="marker" style="top:64px;background:#a22"></div>
 <script>
 let frame = 0;
-window.__tnUiReceive = (on) => { state.style.background = on === "on" ? "white" : "black"; };
-const next = () => { marker.style.left = `${frame++ % 100}px`; requestAnimationFrame(next); };
+window.__tnUiReceive = (on) => { if (on === "still") frame = -1e9; else state.style.background = on === "on" ? "white" : "black"; };
+const next = () => { if (frame >= 0) { marker.style.left = `${frame++ % 100}px`; requestAnimationFrame(next); } };
 requestAnimationFrame(next);
 window.webkit.messageHandlers.tnHost.postMessage("ready");
 </script>"#).unwrap();
@@ -2258,6 +2261,7 @@ window.webkit.messageHandlers.tnHost.postMessage("ready");
             assert!(start.elapsed() < Duration::from_secs(15), "the page must talk");
             std::thread::sleep(Duration::from_millis(5));
         }
+        overlay.shared.send(Command::Post("off".to_string())); // nothing waits before the first state
         std::thread::sleep(Duration::from_millis(500));
         let mut waits: Vec<_> = (0..40u64).map(|round| {
             // Every phase of a 16 ms clock.
@@ -2265,11 +2269,17 @@ window.webkit.messageHandlers.tnHost.postMessage("ready");
             let on = round % 2 == 0;
             let posted = Instant::now();
             overlay.shared.send(Command::Post(if on { "on" } else { "off" }.to_string()));
+            assert!(!crate::wpe::state_drawn(), "state {round} is not on the page yet");
             loop {
                 if let Some(view) = overlay.shared.frames.acquire() {
                     // SAFETY: the held frame lives until the next acquire, and it is BGRA.
                     let green = unsafe { *view.pixels.add(16 * view.stride as usize + 16 * 4 + 1) };
                     if (green > 128) == on {
+                        // The present behind this state stops its wait.
+                        while !crate::wpe::state_drawn() {
+                            assert!(posted.elapsed() < Duration::from_secs(5), "state {round} must count as drawn");
+                            std::thread::sleep(Duration::from_micros(200));
+                        }
                         break posted.elapsed();
                     }
                 }
@@ -2280,6 +2290,21 @@ window.webkit.messageHandlers.tnHost.postMessage("ready");
         waits.sort();
         println!("a state is in the picture after {:?}, the slowest of 40 {:?}", waits[20], waits[39]);
         assert!(waits[20] < Duration::from_millis(8), "{waits:?}");
+        // A hidden HUD gets states and draws nothing. After a few of them no present waits for it.
+        let post = |state: &str| {
+            overlay.shared.send(Command::Post(state.to_string()));
+            let drawn = crate::wpe::state_drawn();
+            std::thread::sleep(Duration::from_millis(100));
+            drawn
+        };
+        post("still");
+        assert!((0..6).map(|_| post("off")).last().unwrap(), "a page that draws nothing holds no present");
+        // It draws again, and the present waits for it again.
+        post("on");
+        assert!(!post("off"), "a page that draws is waited for");
+        // SAFETY: the function reads no pointer.
+        unsafe { crate::wpe::terminated(std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) };
+        assert!(crate::wpe::state_drawn(), "a page that died holds no present");
         overlay.detach();
         std::fs::remove_dir_all(directory).unwrap();
     }

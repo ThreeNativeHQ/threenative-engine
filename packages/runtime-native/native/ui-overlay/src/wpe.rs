@@ -235,10 +235,12 @@ static SERVED: AtomicU64 = AtomicU64::new(0);
 static BEAT_HAS: AtomicU64 = AtomicU64::new(0);
 static DRAWN: AtomicU64 = AtomicU64::new(0);
 
-/// The newest picture shows the newest state.
+/// The newest picture shows the newest state, or no picture of it is expected: this is another page (0), or the page
+/// drew nothing for the last few states, as a hidden HUD does.
 pub fn state_drawn() -> bool {
     let drawn = DRAWN.load(Ordering::Acquire);
-    drawn == 0 || drawn >= POSTED.load(Ordering::Acquire) // 0: another page, or no picture yet
+    let behind = POSTED.load(Ordering::Acquire).saturating_sub(drawn);
+    drawn == 0 || behind == 0 || behind > 3
 }
 
 /// What `done` gets for a picture that this graphics card cannot copy.
@@ -568,8 +570,10 @@ pub fn service() {
                 Command::Resize { width, height } => {
                     if (width, height) != page.size && width > 0 && height > 0 {
                         page.size = (width, height);
-                        // SAFETY: the view keeps its toplevel.
+                        // SAFETY: the view keeps its toplevel, and the screen lives until the process ends.
                         unsafe {
+                            let screen = SCREEN.with(|screen| screen.get());
+                            (page.api.wpe_screen_set_size)(screen, width as c_int, height as c_int);
                             let toplevel = (page.api.wpe_view_get_toplevel)(page.wpe);
                             (page.api.wpe_toplevel_resize)(
                                 toplevel,
@@ -841,7 +845,8 @@ unsafe extern "C" fn message(_manager: Ptr, value: Ptr, focus: Ptr) {
 }
 
 /// The page's process is gone, and the page with it. `reason` is a number in the place of the pointer.
-unsafe extern "C" fn terminated(_view: Ptr, reason: Ptr, _: Ptr) {
+pub(crate) unsafe extern "C" fn terminated(_view: Ptr, reason: Ptr, _: Ptr) {
+    DRAWN.store(0, Ordering::Release); // no present waits for it
     eprintln!(
         "TN_UI_WPE_PAGE_DIED: {}",
         ["crashed", "used too much memory", "was ended"]

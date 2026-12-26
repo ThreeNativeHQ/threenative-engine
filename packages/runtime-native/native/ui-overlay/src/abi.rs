@@ -101,7 +101,6 @@ pub extern "C" fn tn_ui_overlay_post(frame: *const c_char) -> c_int {
     };
     OVERLAY.with(|slot| match slot.borrow().as_ref() {
         Some(overlay) => {
-            crate::wpe::POSTED.fetch_add(1, std::sync::atomic::Ordering::Release);
             overlay.shared.send(Command::Post(frame.to_string()));
             0
         }
