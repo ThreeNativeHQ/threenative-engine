@@ -65,18 +65,6 @@ function defineGeometrySurface(
   const attributeViews = new WeakMap<object, object>();
   // An index created from numbers has a typed subclass. Preserve the prototype of a supplied attribute.
   const viewed = new WeakSet<object>();
-  if (indexClasses && bufferAttribute) {
-    const clone = bufferAttribute.prototype.clone;
-    for (const typed of Object.values(indexClasses)) {
-      Object.defineProperty(typed.prototype, "clone", {
-        configurable: true,
-        writable: true,
-        value(this: object, ...args: unknown[]) {
-          return Object.setPrototypeOf(clone.apply(this, args), typed.prototype);
-        },
-      });
-    }
-  }
   function indexView(index: { readonly __indexClassBits?: number } | null) {
     if (
       index &&

@@ -917,6 +917,7 @@ void BufferGeometry::normalizeNormals() {
 }
 
 std::shared_ptr<BufferAttribute> BufferAttribute::clone() const {
+    TN_TRACE_OPERATION();
     auto copy = std::make_shared<BufferAttribute>(store->scalar(), store->count(), itemSize, normalized);
     copy->store->setClamped(store->clamped());
     copy->store->write(0, std::as_const(*store).data(), store->byteLength());
@@ -924,6 +925,7 @@ std::shared_ptr<BufferAttribute> BufferAttribute::clone() const {
     copy->usage = usage;
     copy->gpuType = gpuType;
     copy->perInstance = perInstance;
+    copy->countLimit = countLimit;
     copy->indexClassBits = indexClassBits;
     return copy;
 }
@@ -937,6 +939,7 @@ void BufferAttribute::setItemSize(int size) {
 }
 
 BufferAttribute& BufferAttribute::copy(const BufferAttribute& source) {
+    TN_TRACE_OPERATION();
     if (&source == this) return *this;
     // A new store, as three's `new source.array.constructor(source.array)`: a GPU copy keyed to the old one is not reused.
     auto next = std::make_shared<BufferStore>(source.store->scalar(), source.store->count());
@@ -960,6 +963,7 @@ std::shared_ptr<BufferAttribute> cloneAttribute(const BufferAttribute& source) {
 }  // namespace
 
 std::shared_ptr<BufferGeometry> BufferGeometry::clone() const {
+    TN_TRACE_OPERATION();
     auto geometry = std::make_shared<BufferGeometry>();
     geometry->type = type;
     geometry->parameters = parameters;
@@ -971,6 +975,7 @@ std::shared_ptr<BufferGeometry> BufferGeometry::clone() const {
 }
 
 BufferGeometry& BufferGeometry::copy(const BufferGeometry& source) {
+    TN_TRACE_OPERATION();
     index = source.index ? source.index->clone() : nullptr;
     attributes.clear();
     for (const auto& [name, attribute] : source.attributes) setAttribute(name, attribute->clone());

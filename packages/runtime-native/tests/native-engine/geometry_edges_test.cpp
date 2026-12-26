@@ -107,6 +107,9 @@ void floatsMatchComponents() {
         const std::vector<double> samples = {0.0, -0.0, -1, 0.5, 65535, 4294967295.0, std::nan(""), INFINITY, -INFINITY};
         auto attribute = BufferAttribute::fromDoubles(scalar, samples, 3, true);
         attribute->setCount(1);
+        const auto clone = attribute->clone();
+        CHECK(clone->count() == 1 && clone->store != attribute->store);
+        CHECK(clone->store->count() == samples.size());
         const auto before = attribute->store->writes();
         const auto numbers = attribute->toNumbers();
         CHECK(numbers.size() == samples.size());

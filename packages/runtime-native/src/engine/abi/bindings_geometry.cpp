@@ -627,6 +627,7 @@ void registerBufferGeometry(ClassBinding& b) {
     };
     b.getters["parameters"] = [](void* self) {
         const std::string json = as<BufferGeometry>(self)->parametersJson();
+        if (json.empty() && as<BufferGeometry>(self)->type == "BufferGeometry") return Value::undefined();
         if (json.empty()) throw Unsupported{"this geometry has no parameters"};
         size_t at = 0;
         return parameterValue(json, at);

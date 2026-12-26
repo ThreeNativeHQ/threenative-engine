@@ -678,10 +678,13 @@ function skeletonCase(method: string, populated: boolean): ICase {
       const held = rig.boneMatrices;
       if (!held) throw Error("missing initial palette");
       const initial = Array.from(held);
-      const answer = measure(() =>
-        method === "boneMatrices"
-          ? rig.boneMatrices
-          : ((rig as unknown as Obj)[method] as Fn).call(rig),
+      const answer = measure(
+        () =>
+          method === "boneMatrices"
+            ? rig.boneMatrices
+            : ((rig as unknown as Obj)[method] as Fn).call(rig),
+        rig as unknown as Obj,
+        "bones",
       );
       if (method !== "boneMatrices" && answer !== undefined) return answer;
       const heldAfterCall = Array.from(held);
@@ -801,6 +804,99 @@ function cameraEffect(target: Obj, held: unknown): ObservedEffect {
             : [0, v],
     ),
   );
+}
+
+function bufferCopyEffect(
+  ns: Ns,
+  geometry: boolean,
+  target: Obj,
+  source: Obj,
+  invoke: () => unknown,
+) {
+  const { Float32BufferAttribute } = ns as typeof import("three");
+  type Attribute = import("three").BufferAttribute;
+  const attribute = (owner: Obj) =>
+    (geometry ? (owner.getAttribute as Fn).call(owner, "limited") : owner) as Attribute;
+  if (geometry)
+    (source.setAttribute as Fn).call(
+      source,
+      "limited",
+      new Float32BufferAttribute(new Float32Array(9), 3),
+    );
+  const original = source as unknown as import("three").BufferGeometry;
+  if (geometry && !original.getAttribute("position"))
+    original.setAttribute(
+      "position",
+      new Float32BufferAttribute(new Float32Array([1, 2, 3, 4, 5, 6, 7, 8, 9]), 3),
+    );
+  if (geometry && !original.getIndex()) original.setIndex([0, 1, 2]);
+  const input = attribute(source);
+  // A reduced draw count must survive without truncating the underlying typed array.
+  input.set(Array.from({ length: input.array.length }, (_, i) => i + 3));
+  input.name = "limited";
+  Object.assign(input, { count: 2 });
+  const held = input.array;
+  const result = invoke() as Obj;
+  const output = attribute(result);
+  const array = output.array;
+  const values = [
+    Number(result === target),
+    Number(result === source),
+    Number(Object.getPrototypeOf(result) === Object.getPrototypeOf(target)),
+    Number(input === output),
+    Number(attribute(source) === input),
+    Number(attribute(result) === output),
+    Number(input.array === held),
+    Number(held === array),
+    Number(held.buffer === array.buffer),
+    Number(array.constructor === held.constructor),
+    Number(output.name === "limited"),
+    input.count,
+    output.count,
+    output.itemSize,
+    Number(output.normalized),
+    held.length,
+    ...held,
+    array.length,
+    ...array,
+  ];
+  if (geometry) {
+    if (target.type === "EdgesGeometry") {
+      const parameters = result.parameters as Obj;
+      values.push(
+        Number(parameters !== source.parameters),
+        Number(parameters.width ?? 0),
+        Number(parameters.height ?? 0),
+        Number(parameters.depth ?? 0),
+        Number(parameters.thresholdAngle ?? 0),
+        Object.keys(parameters).length,
+      );
+    }
+    const copy = result as unknown as import("three").BufferGeometry;
+    for (const key of ["position", "normal", "uv", "index"]) {
+      const get = (g: typeof original) => (key === "index" ? g.getIndex() : g.getAttribute(key));
+      const a = get(original);
+      const b = get(copy);
+      const data = b?.array;
+      values.push(
+        Number(!!a === !!b),
+        Number(
+          !a ||
+            (!!b &&
+              a !== b &&
+              a.array.buffer !== data?.buffer &&
+              a.itemSize === b.itemSize &&
+              a.count === b.count &&
+              a.array.length === data?.length &&
+              Array.from(a.array).every((v, i) => Object.is(v, data[i]))),
+        ),
+      );
+    }
+  } else values.push(Number(result.isFloat16BufferAttribute === true));
+  array[0] = 77;
+  held[held.length - 1] = 81;
+  values.push(...attribute(source).array, ...attribute(result).array);
+  return new ObservedEffect(values);
 }
 
 function expandGeometry(ns: Ns, target: Obj, mode: string, invoke: () => unknown) {
@@ -1076,7 +1172,7 @@ function batchQueries(): ICase[] {
       batch.position.x = query === "frustum near" ? -6 : 10;
       batch.updateMatrixWorld();
       if (precision) {
-        const answer = measure(() => batch.computeBoundingBox());
+        const answer = measure(() => batch.computeBoundingBox(), batch as unknown as Obj, "type");
         if (answer !== undefined) return answer;
         const box = batch.boundingBox;
         if (!box) throw Error("missing boundingBox");
@@ -1910,6 +2006,22 @@ function methodCase(
             (args[0] === undefined || args[1] === undefined),
           () => measure(() => (fn as Fn).apply(target, args), target, "type"),
         );
+      if (
+        (sample.isBufferGeometry || sample.isBufferAttribute) &&
+        (method === "copy" || method === "clone")
+      )
+        return bufferCopyEffect(
+          ns,
+          sample.isBufferGeometry === true,
+          target,
+          method === "copy" ? (args[0] as Obj) : target,
+          () =>
+            measure(
+              () => (fn as Fn).apply(target, args),
+              target,
+              sample.isBufferGeometry ? "id" : "version",
+            ),
+        );
       if (sample.isBufferGeometry && method === "toNonIndexed")
         return expandGeometry(ns, target, list.label, invoke);
       if (sample.isBufferGeometry && method === "setIndex") {
@@ -2576,7 +2688,7 @@ function methodCases(
             ]);
           }
           entry.distance = 8;
-          const selected = measure(() => lod.getObjectForDistance(6));
+          const selected = measure(() => lod.getObjectForDistance(6), lod as unknown as Obj);
           entry.hysteresis = 0.5;
           const after = lod.getObjectForDistance(6);
           const replacement = new Object3D();
@@ -2731,6 +2843,21 @@ function methodCases(
         );
         cases.set(test.id, test);
       }
+    }
+    if (
+      (className === "Float16BufferAttribute" || className === "BufferAttribute") &&
+      method === "copy"
+    ) {
+      const half = methodCase(
+        className,
+        method,
+        {
+          label: "Float16BufferAttribute",
+          make: (ns) => [receiver(ns, "Float16BufferAttribute")],
+        },
+        sample,
+      );
+      cases.set(half.id, half);
     }
     for (const parameters of signatures)
       for (const list of typedLists(`${className}.${method}`, parameters, ungenerated)) {

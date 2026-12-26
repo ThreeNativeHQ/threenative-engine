@@ -291,6 +291,12 @@ All 18 constructor probes failed on each target before the fix, including two ad
 
 Paired passes reached 11,472/20,330 with all earlier passes retained. Both targets pass the 18 constructors and the stronger clone check. Each still has 715 gaps, 2,506 unsupported and 4,992 class-blocked cases. Ordered matches remain 5,786 across 89 sampled method IDs. Raw core is 1,303/2,727. Type checking, 233 focused tests, Wasm smoke, five ABI and eight V8 groups passed. Debian ran 831 passes and three skips. Native fixtures retained 96 passes and 111 blocked. Both renderer objects compiled. The depth shader emitted a raw load without a comparison sampler. GPU execution and comparison sampling remain unverified. Both acceptance checks stay open.
 
+### Shortened attribute counts and geometry copies
+
+The old builds lost a reduced item count on clone for all eight tested scalar formats. Of 91 previously opaque comparisons, 80 failed on each backend. C++ now preserves the count independently of the full backing store. The public wrappers retain typed prototypes and edge parameters, and Wasm preserves half precision through both copy and clone. Review added two half-source cases and checks for independent index and populated attribute arrays. The final matched comparison fixed 82 Wasm and 80 native failures. All 93 comparisons pass with no prior passes lost. Six further cases remain class-blocked.
+
+Paired passes reached 11,565/20,332. Ordered matches reached 5,846 across 99 method IDs, including receiver checks for the skeleton, batch and LOD calls. Of 6,985 inventory IDs without method samples, 2,567 are methods and the rest are other kinds. Raw core remains 1,303/2,727. The focused geometry edge test, four ABI groups, eight V8 groups, Wasm smoke, type checking and 237 focused tests passed. Native fixtures retained 96 passes and 111 blocked. Each target still has 715 gaps, 2,415 unsupported and 4,992 class-blocked cases. Both acceptance checks stay open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

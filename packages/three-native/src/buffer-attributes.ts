@@ -6,11 +6,15 @@ type Attribute = new (array: ArrayLike<number>, itemSize: number, normalized?: b
 type Storage = new (array: ArrayLike<number>) => ArrayLike<number>;
 
 /** `Uint16BufferAttribute` is `defineTypedBufferAttribute(BufferAttribute, Uint16Array)`. */
-export function defineTypedBufferAttribute(base: Attribute, storage: Storage) {
+export function defineTypedBufferAttribute(base: Attribute, storage: Storage): Attribute {
   return class extends base {
     constructor(array: ArrayLike<number>, itemSize: number, normalized = false) {
       // three's default, explicit: the engine constructor refuses an undefined `normalized`.
       super(new storage(array), itemSize, normalized);
+    }
+    clone() {
+      // C++ owns the storage copy. Its base wrapper lacks the public typed subclass.
+      return Object.setPrototypeOf(base.prototype.clone.call(this), Object.getPrototypeOf(this));
     }
   };
 }
@@ -21,7 +25,9 @@ export function defineTypedBufferAttribute(base: Attribute, storage: Storage) {
  */
 export function defineFloat16BufferAttribute(base: Attribute, storage: Storage = Float32Array) {
   return class Float16BufferAttribute extends defineTypedBufferAttribute(base, storage) {
-    readonly isFloat16BufferAttribute = true;
+    get isFloat16BufferAttribute() {
+      return true;
+    }
   };
 }
 

@@ -1331,6 +1331,14 @@ export function defineBrowserClasses(
           }
           if (method === "__tnInstancedLodAttach")
             for (const level of args[0] as object[]) engineCounted.add(level);
+          const origin = method === "clone" ? this : args[0];
+          const halfCopy =
+            attributeClass &&
+            (method === "clone" || method === "copy") &&
+            HalfArray &&
+            typeof origin === "object" &&
+            origin !== null &&
+            arrays.get(origin)?.array instanceof HalfArray;
           if (method === "copy") {
             // A childadded listener can read the destination before its resources are copied.
             labels.delete(this);
@@ -1345,6 +1353,18 @@ export function defineBrowserClasses(
               forgetUploadRanges(this);
               firstSends.delete(this);
             }
+          }
+          if (
+            halfCopy &&
+            HalfArray &&
+            attributeArray &&
+            typeof result === "object" &&
+            result !== null
+          ) {
+            // A Wasm float32 store backs three's public half-precision array.
+            arrays.set(result, {
+              array: new HalfArray(attributeArray.call(runtime, refOf(result))) as TypedArray,
+            });
           } else if (instanceWrite !== undefined) {
             const known = shapes.get(this);
             // The engine creates `instanceColor` on the first setColorAt: a cached null is stale.

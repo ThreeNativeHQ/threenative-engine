@@ -2061,6 +2061,71 @@ it("checks indirect record and offset identity, replacement, reset and return va
   }
 });
 
+it("keeps shortened attribute counts, independent full arrays and hidden tail values on copy and clone", () => {
+  const upstream = { BufferGeometry, BufferAttribute, Float32BufferAttribute };
+  const { cases } = buildCases(
+    upstream,
+    new Map(
+      ["BufferGeometry", "BufferAttribute"].map((name) => [
+        name,
+        {
+          name,
+          kind: "class",
+          constructor: [],
+          methods: [
+            { name: "clone", overloads: [{ parameters: [] }] },
+            {
+              name: "copy",
+              overloads: [{ parameters: [{ name: "source", type: name, optional: false }] }],
+            },
+          ],
+        },
+      ]),
+    ),
+  );
+  class Full extends BufferAttribute {
+    override clone() {
+      const output = super.clone();
+      Object.assign(output, { count: output.array.length / output.itemSize });
+      return output;
+    }
+  }
+  class Truncated extends BufferAttribute {
+    override copy(source: BufferAttribute) {
+      super.copy(source);
+      this.array = this.array.slice(0, this.count * this.itemSize);
+      return this;
+    }
+  }
+  class Dropped extends BufferGeometry {
+    override copy(source: BufferGeometry) {
+      super.copy(source);
+      return this.deleteAttribute("position");
+    }
+  }
+  class Shared extends BufferGeometry {
+    override copy(source: BufferGeometry) {
+      super.copy(source);
+      const attribute = source.getAttribute("limited");
+      if (!attribute) throw Error("missing source attribute");
+      return this.setAttribute("limited", attribute);
+    }
+  }
+  for (const [id, wrong] of [
+    ["BufferAttribute.clone()", { BufferAttribute: Full }],
+    ["BufferAttribute.copy(BufferAttribute)", { BufferAttribute: Truncated }],
+    ["BufferGeometry.clone()", { BufferGeometry: Shared }],
+    ["BufferGeometry.clone()", { BufferGeometry: Dropped }],
+    ["BufferGeometry.copy(BufferGeometry)", { BufferGeometry: Shared }],
+  ] as const) {
+    const selected = cases.filter((one) => one.id === id);
+    expect(runCases(selected, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(runCases(selected, upstream, () => ({ ...upstream, ...wrong })).outcomes[id]).toBe(
+      "mismatch",
+    );
+  }
+});
+
 it("observes typed subviews, bulk offsets, caller storage and partial copies", () => {
   class NoOpSet extends Float32BufferAttribute {
     override set() {

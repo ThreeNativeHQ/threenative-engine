@@ -694,6 +694,7 @@ bool LOD::removeLevel(double distance) {
     return false;
 }
 Object3D* LOD::getObjectForDistance(double distance) const {
+    TN_TRACE_OPERATION();
     if (levels.empty()) return nullptr;
     size_t i = 1;
     for (; i < levels.size(); ++i) {
