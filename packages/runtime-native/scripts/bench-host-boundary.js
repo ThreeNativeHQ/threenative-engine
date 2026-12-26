@@ -52,7 +52,7 @@ function main() {
     console.log(
       'TN_HOST_BOUNDARY:{"error":"__tnPresentedCount is not installed, so no crossing was measured"}',
     );
-    return;
+    return 1;
   }
   const bridge = host.__tnPresentedCount;
 
@@ -80,4 +80,6 @@ function main() {
   );
 }
 
-main();
+const status = main() ?? 0;
+// The CLI enters its frame loop after evaluating this script.
+setTimeout(() => process.exit(status), 0);
