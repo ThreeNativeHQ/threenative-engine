@@ -24,8 +24,11 @@ const LIBRARIES = /lib(?:vpx|mpg123)\.so\.\d+/u;
 // system's library and stop the system's plugins that need the newer one, such as H.264 (gst-libav).
 const ownName = (library) => library.replace(/^lib/u, "tn_");
 /** An ELF file that names `library` with the package's own name. The name keeps its length, so no offset moves. */
-function renamed(contents, library) {
-  return Buffer.from(contents.toString("latin1").replaceAll(`\0${library}\0`, `\0${ownName(library)}\0`), "latin1");
+function renamed(contents, library, file) {
+  const text = contents.toString("latin1").replaceAll(`\0${library}\0`, `\0${ownName(library)}\0`);
+  // A linker may keep the name as the end of a longer one. Then the file would load the system's library again.
+  if (text.includes(`${library}\0`)) throw new Error(`TN_GSTREAMER_RENAME_FAILED: ${file} still names ${library}`);
+  return Buffer.from(text, "latin1");
 }
 // The Debian packages those files come from, for the notices.
 const PACKAGES = ["gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good", "libvpx", "libmpg123"];
@@ -88,8 +91,8 @@ export function collectGstreamer(output, source, root = "/") {
     for (const line of execFileSync("ldd", [file], { encoding: "utf8", env, stdio: ["ignore", "pipe", "ignore"] }).split("\n")) {
       const [, library, path] = /^\s*(\S+) => (\/\S+)/u.exec(line) ?? [];
       if (!library || !LIBRARIES.test(library)) continue;
-      plugin = renamed(plugin, library);
-      writeFileSync(join(out, ownName(library)), renamed(readFileSync(path), library));
+      plugin = renamed(plugin, library, basename(file));
+      writeFileSync(join(out, ownName(library)), renamed(readFileSync(path), library, library));
     }
     writeFileSync(join(out, basename(file)), plugin);
   }

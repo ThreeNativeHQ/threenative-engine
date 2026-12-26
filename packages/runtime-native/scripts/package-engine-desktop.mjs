@@ -104,6 +104,7 @@ async function releasedPlugins() {
     archive = await ensureNativeBinary({ gstreamer: true });
   } catch (unpublished) {
     // ponytail: 4 MB for each build of an unpublished version, a cache if that matters.
+    console.warn(`The release has no media plugins for this version, so Ubuntu's files are taken: ${unpublished.message}`);
     const { downloadGstreamer } = await import("./collect-gstreamer.mjs");
     return downloadGstreamer(staging).catch((error) => { throw new Error(`${unpublished.message}; ${error.message}`); });
   }
