@@ -42,6 +42,106 @@ interface IGeometry {
 
 const undefinedOnMissing = new WeakSet<object>();
 
+// A caller may change the same array between draws without touching the geometry again.
+const offsetOwners = new Set<WeakRef<object>>();
+const offsetLists = new WeakMap<
+  object,
+  {
+    owner: WeakRef<object>;
+    values: number[];
+    sent: number[];
+    write: (this: object, values: number[]) => void;
+  }
+>();
+
+function syncOffsetsOf(geometry: object) {
+  const entry = offsetLists.get(geometry);
+  if (!entry) return false;
+  const { values, sent } = entry;
+  let changed = values.length !== sent.length;
+  for (let i = 0; i < values.length; i++) {
+    if (typeof values[i] !== "number")
+      throw new TypeError("indirectOffset requires numeric entries");
+    if (!Object.is(values[i], sent[i])) changed = true;
+  }
+  if (!changed) return true;
+  entry.write.call(geometry, values);
+  entry.sent = values.slice();
+  return true;
+}
+
+export function syncIndirectOffsets(): void {
+  for (const ref of offsetOwners) {
+    const geometry = ref.deref();
+    if (!geometry || !syncOffsetsOf(geometry)) offsetOwners.delete(ref);
+  }
+}
+
+// The engine supplies the geometry in argument 4. Flush its retained list after the hook,
+// before C++ records this draw, even if the next mesh uses the same geometry.
+function syncAfterRenderHook(proto: object) {
+  const hook = Object.getOwnPropertyDescriptor(proto, "onBeforeRender");
+  if (!hook?.get || !hook.set || !hook.configurable) return;
+  const { get, set } = hook;
+  const originals = new WeakMap<object, unknown>();
+  Object.defineProperty(proto, "onBeforeRender", {
+    ...hook,
+    get(this: object) {
+      const bound = get.call(this);
+      return originals.get(bound) ?? bound;
+    },
+    set(this: object, fn: unknown) {
+      if (typeof fn !== "function") return set.call(this, fn);
+      const wrapped = function (this: object, ...args: unknown[]) {
+        const result = Reflect.apply(fn, this, args);
+        const geometry = args[3];
+        if (geometry && typeof geometry === "object") syncOffsetsOf(geometry);
+        return result;
+      };
+      originals.set(wrapped, fn);
+      set.call(this, wrapped);
+    },
+  });
+}
+
+function retainIndirectOffsets(prototype: Prototype) {
+  const field = Object.getOwnPropertyDescriptor(prototype, "indirectOffset");
+  const method = Object.getOwnPropertyDescriptor(prototype, "setIndirect");
+  if (!field?.get || !field.set || !method?.value) return;
+  const { get, set } = field;
+  function retain(geometry: object, offsets: unknown) {
+    const previous = offsetLists.get(geometry);
+    if (Array.isArray(offsets)) {
+      const owner = previous?.owner ?? new WeakRef(geometry);
+      offsetOwners.add(owner);
+      offsetLists.set(geometry, { owner, values: offsets, sent: offsets.slice(), write: set });
+    } else if (previous) {
+      offsetOwners.delete(previous.owner);
+      offsetLists.delete(geometry);
+    }
+  }
+  Object.defineProperties(prototype, {
+    indirectOffset: {
+      ...field,
+      get() {
+        return offsetLists.get(this)?.values ?? get.call(this);
+      },
+      set(value: unknown) {
+        set.call(this, value);
+        retain(this, value);
+      },
+    },
+    setIndirect: {
+      ...method,
+      value(...args: unknown[]) {
+        const result = method.value.apply(this, args);
+        retain(this, args[1]);
+        return result;
+      },
+    },
+  });
+}
+
 function defineGeometrySurface(
   BufferGeometry: Constructor,
   geometries: readonly Constructor[],
@@ -68,6 +168,7 @@ function defineGeometrySurface(
   }
   for (const geometry of [BufferGeometry, ...geometries]) {
     const prototype = geometry.prototype as Prototype & IGeometry;
+    retainIndirectOffsets(prototype);
     // The engine supplies constructor values. Three exposes one mutable record and
     // shallow-copies that record (including user edits) without rebuilding vertices.
     const descriptor = Object.getOwnPropertyDescriptor(prototype, "parameters");
@@ -825,6 +926,7 @@ function defineRenderableViews(meshes: readonly Constructor[], sprite?: Construc
   const generations = new WeakMap<object, object>();
   for (const ctor of sprite ? [...meshes, sprite] : meshes) {
     const proto = ctor.prototype;
+    syncAfterRenderHook(proto);
     const slots = Object.getOwnPropertyDescriptor(proto, "material");
     const copy = Object.getOwnPropertyDescriptor(proto, "copy");
     if (!slots?.get || !slots.set || !copy?.value) continue;

@@ -604,6 +604,17 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
 
 // ----------------------------------------------------------------- BufferGeometry
 
+IndirectOffset indirectOffsetOf(const Value& value) {
+    if (value.kind == Value::Kind::Number) return value.number;
+    if (value.kind == Value::Kind::Numbers) return IndirectOffset(value.numbers);
+    if (value.kind == Value::Kind::Array) {
+        std::vector<double> offsets;
+        for (const auto& item : value.items) offsets.push_back(number(item));
+        return IndirectOffset(std::move(offsets));
+    }
+    throw Unsupported{"indirectOffset requires a number or an array of numbers"};
+}
+
 void registerBufferGeometry(ClassBinding& b) {
     b.ctor = [](const Args&, Store&) {
         return std::static_pointer_cast<void>(std::make_shared<BufferGeometry>());
@@ -746,14 +757,16 @@ void registerBufferGeometry(ClassBinding& b) {
         BufferGeometry* geometry = as<BufferGeometry>(self);
         return shareAttribute(store, geometry->indirect);
     };
-    b.getters["indirectOffset"] = [](void* self) { return Value::of(as<BufferGeometry>(self)->indirectOffset); };
+    b.getters["indirectOffset"] = [](void* self) {
+        const auto& offset = as<BufferGeometry>(self)->indirectOffset;
+        return offset.list ? Value::list(*offset.list) : Value::of(offset.scalar);
+    };
     // three keeps both fields writable; a game that assigns either reaches the engine as setIndirect does.
     b.setters["indirect"] = [](void* self, const Value& value, Store& store) {
         as<BufferGeometry>(self)->indirect = value.kind == Value::Kind::Ref ? sharedAttributeArg(store, value) : nullptr;
     };
     b.setters["indirectOffset"] = [](void* self, const Value& value) {
-        if (value.kind != Value::Kind::Number) throw Unsupported{"indirectOffset is one number"};
-        as<BufferGeometry>(self)->indirectOffset = value.number;
+        as<BufferGeometry>(self)->indirectOffset = indirectOffsetOf(value);
     };
     b.members["boundingBox"] = [](void* self, const Args&, Store& store) {
         return store.share("Box3", as<BufferGeometry>(self)->boundingBox);
@@ -888,12 +901,8 @@ void registerBufferGeometry(ClassBinding& b) {
     b.methods["setIndirect"] = [](void* self, const Args& a, Store& store) {
         BufferGeometry* geometry = as<BufferGeometry>(self);
         const Value& attribute = a.at(0);
-        const Value& offset = a.size() > 1 ? a.at(1) : Value{};
-        // three's offset is one number or one per record; the engine draws one record per geometry.
-        if (offset.kind == Value::Kind::Numbers || offset.kind == Value::Kind::Array)
-            throw Unsupported{"setIndirect: the engine draws one indirect record per geometry, not a list of offsets"};
         geometry->setIndirect(attribute.kind == Value::Kind::Ref ? sharedAttributeArg(store, attribute) : nullptr,
-                              offset.kind == Value::Kind::Number ? offset.number : 0);
+                              a.size() < 2 || a[1].kind == Value::Kind::Undefined ? IndirectOffset{} : indirectOffsetOf(a[1]));
         return chain();
     };
     b.methods["getIndirect"] = [](void* self, const Args&, Store& store) {

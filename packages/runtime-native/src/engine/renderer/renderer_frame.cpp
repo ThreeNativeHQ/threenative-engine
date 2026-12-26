@@ -494,7 +494,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     // storage(attribute) reads: each attribute's data is the storage buffer its name binds, synced
     // like a vertex buffer. A new or regrown buffer rebinds the programs' groups before any draw.
     bool storagesMoved = false;
+    indirectCasters_.clear();
     for (const DrawItem& item : items) {
+        if (item.indirect && item.castShadow && !virtualShadows_.empty())
+            indirectCasters_.push_back(std::size_t(&item - items.data()));
         if (!item.nodeStorages) continue;
         for (const auto& [name, attribute] : *item.nodeStorages) {
             const Handle buffer = geometry_->cache.sync(*attribute->store, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
@@ -787,6 +790,24 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         // A caster that left the scene with its chain is invalidated by updateCasters' removal pass.
         for (const Box3& bounds : rungChanged) shadow.atlas.invalidate(bounds);
         control.lodChanged.clear();
+        // GPU-written indirect arguments can change even when the caster and its bounds stay
+        // still. Invalidate the old footprint once more on removal or a return to direct draws.
+        auto& previous = shadow.indirectBounds;
+        for (const Box3& bounds : previous) shadow.atlas.invalidate(bounds);
+        std::size_t count = 0;
+        for (const std::size_t index : indirectCasters_) {
+            if (index >= record.size() || !record[index].casts) continue;
+            const auto& bounds = record[index].bounds;
+            if (count == previous.size()) {
+                previous.push_back(bounds);
+                shadow.atlas.invalidate(bounds);
+            } else if (!previous[count].equals(bounds)) {
+                previous[count] = bounds;
+                shadow.atlas.invalidate(bounds);
+            }
+            ++count;
+        }
+        previous.resize(count);
         {
             std::lock_guard lock(shadow.costs->mutex);
             for (const auto& [level, reading] : shadow.costs->levels) {
@@ -3947,7 +3968,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                         if (b) { mixDraw(b->version()); mixDraw(b->epoch()); }
                     };
                     const auto mixItem = [&](const DrawItem& item) {
-                        animated |= item.positionNode || item.nodes->shadowPositionNode() ||
+                        animated |= item.indirect || item.positionNode || item.nodes->shadowPositionNode() ||
                                     item.boneMatrices || item.morphGeometry || item.gpuJoints;
                         mixDraw(item.key); mixDrawMatrix(item.matrixWorld); mixDraw(item.instanceCount);
                         mixDraw(std::bit_cast<uint64_t>(item.drawRange.start));
@@ -5615,21 +5636,36 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     // handles from the cache and never reads a store, which JavaScript may write meanwhile (PRD-613).
     // When stablePasses is on, bundleKeyOf below syncs every attribute, index and indirect store for
     // both main and shadow passes; only unstable shadow passes need the upfront sync here.
+    // Validate every authored record before encoding any. An invalid list emits no GPU commands.
+    const auto checkIndirect = [&](Planned& p) {
+        if (p.gpuIndirect) return;
+        const auto& item = *p.item;
+        const auto bytes = geometry_->cache.resolved(*item.indirect).bytes;
+        if (item.indirectOffset.valid(bytes, item.indices != nullptr)) {
+            p.drawCount = static_cast<uint32_t>(item.indirectOffset.size());
+        } else {
+            p.drawCount = 0;
+            std::fprintf(stderr, "TN_NATIVE_INDIRECT_OFFSET_INVALID: unaligned or out-of-bounds record\n");
+        }
+    };
     if (!features().stablePasses) {
         const auto syncSix = [&](const DrawItem& item) {
             for (BufferStore* store : {item.positions, item.normals, item.uvs, item.indices, item.skinIndices, item.skinWeights})
                 if (store) geometry_->cache.sync(*store, store == item.indices ? WGPUBufferUsage_Index : WGPUBufferUsage_Vertex);
         };
-        const auto syncNamed = [&](const Planned& p) {
+        const auto syncNamed = [&](Planned& p) {
             const DrawItem& item = *p.item;
             // A GPU-filled indirect record (PRD-857) is a storage buffer the draw also reads as indirect args.
-            if (item.indirect) geometry_->cache.sync(*item.indirect, WGPUBufferUsage_Indirect);
+            if (item.indirect) {
+                geometry_->cache.sync(*item.indirect, WGPUBufferUsage_Indirect);
+                checkIndirect(p);
+            }
             if (!item.colors && !item.instanceMatrices && !item.instanceColors && item.attributes->empty()) return;
             for (const shader::VertexAttribute& a : p.program->vertex.attributes)
                 if (BufferStore* source = vertexSourceOf(item, a)) geometry_->cache.sync(*source, WGPUBufferUsage_Vertex);
         };
-        for (const ShadowPass& pass : shadowPasses)
-            for (const Planned& p : pass.draws) {
+        for (ShadowPass& pass : shadowPasses)
+            for (Planned& p : pass.draws) {
                 syncSix(*p.item);
                 syncNamed(p);
             }
@@ -5637,7 +5673,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     // A bundle references buffers and offsets, not their contents. Matrix, colour, camera and
     // light writes therefore leave it valid; changed draw order, resources or counts rebuild it.
     // The aux and velocity passes replay their draws the same way, each from its own key.
-    const auto bundleKeyOf = [&](const std::vector<Planned>& draws, std::vector<uint64_t>& key,
+    const auto bundleKeyOf = [&](std::vector<Planned>& draws, std::vector<uint64_t>& key,
                                  std::vector<uint32_t>* rows = nullptr, bool syncStores = true) {
         key.clear();
         key.reserve(draws.size() * 48);
@@ -5645,7 +5681,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             rows->clear();
             rows->reserve(draws.size());
         }
-        for (const Planned& p : draws) {
+        for (Planned& p : draws) {
             if (rows) rows->push_back(static_cast<uint32_t>(key.size()));
             const DrawItem& item = *p.item;
             key.push_back(reinterpret_cast<uintptr_t>(p.pipeline));
@@ -5683,7 +5719,12 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 key.push_back(handle.context);
                 key.push_back(handle.index);
                 key.push_back(handle.generation);
-                key.push_back(item.indirectOffset);
+                if (!p.gpuIndirect) {
+                    checkIndirect(p);
+                    key.push_back(p.drawCount);
+                    for (uint32_t i = 0; i < p.drawCount; ++i)
+                        key.push_back(static_cast<uint64_t>(item.indirectOffset[i]));
+                }
             }
             // PRD-914 Phase 3: a GPU-culled draw records the cull's own record; a new buffer or offset is a new row.
             if (p.gpuIndirect) {
@@ -5693,6 +5734,9 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         }
     };
     bundleKeyOf(plan, job.bundleKey, &job.bundleRows, true);
+    // The translucent pass copied its draws before the main plan validated the records.
+    for (auto& sheet : job.translucentPlan)
+        if (sheet.item->indirect) checkIndirect(sheet);
     const bool trackAuxRows = !job.auxPlan.empty() || (auxRows_ && !auxRows_->rows.empty());
     if (trackAuxRows) bundleKeyOf(job.auxPlan, job.auxKey, &auxKeyRows_, false);
     else { job.auxKey.clear(); auxKeyRows_.clear(); }
@@ -5784,8 +5828,11 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             }
             row.indirect = p.gpuIndirect ? p.gpuIndirect
                 : item.indirect ? geometry_->gpu.buffer(geometry_->cache.resolved(*item.indirect).buffer) : nullptr;
-            row.indirectOffset = p.gpuIndirect ? p.gpuIndirectOffset : item.indirectOffset;
             row.authored = item.indirect && !p.gpuIndirect;
+            row.drawCount = p.drawCount;
+            row.indirectOffsets = row.authored ? item.indirectOffset.list : nullptr;
+            row.indirectOffset = row.authored && p.drawCount && !row.indirectOffsets
+                ? static_cast<uint64_t>(item.indirectOffset.scalar) : p.gpuIndirectOffset;
             row.index = nullptr;
             if (item.indices) {
                 const auto indices = geometry_->cache.resolved(*item.indices);
@@ -5818,13 +5865,16 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             MainRow& row = retained.at(retained.planSource[k]);
             row.instances = item.instanceCount;
             row.seen = retained.frame;
-            ++out.draws;
-            out.prepassDraws += draws[k].prepass != nullptr;
-            out.triangles += uint64_t{item.instanceCount} * (row.count / 3);
+            out.draws += draws[k].drawCount;
+            if (draws[k].prepass) out.prepassDraws += draws[k].drawCount;
+            out.triangles += uint64_t{item.instanceCount} * (row.count / 3) * draws[k].drawCount;
             if (item.boneMatrices) {
-                ++out.skinned.draws;
-                if (item.boneStride) { ++out.skinned.batches; out.skinned.instances += item.instanceCount; }
-                else ++out.skinned.exactDraws;
+                const auto count = draws[k].drawCount;
+                out.skinned.draws += count;
+                if (item.boneStride) {
+                    out.skinned.batches += count;
+                    out.skinned.instances += item.instanceCount * count;
+                } else out.skinned.exactDraws += count;
             }
         }
         if (!quiet) {
@@ -5880,13 +5930,16 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             row->instances = item.instanceCount;
             row->seen = retained.frame;
             // three's Info.update, as encode counts a recorded draw
-            ++out.draws;
-            out.prepassDraws += draws[k].prepass != nullptr;
-            out.triangles += uint64_t{item.instanceCount} * (row->count / 3);
+            out.draws += draws[k].drawCount;
+            if (draws[k].prepass) out.prepassDraws += draws[k].drawCount;
+            out.triangles += uint64_t{item.instanceCount} * (row->count / 3) * draws[k].drawCount;
             if (item.boneMatrices) {
-                ++out.skinned.draws;
-                if (item.boneStride) { ++out.skinned.batches; out.skinned.instances += item.instanceCount; }
-                else ++out.skinned.exactDraws;
+                const auto count = draws[k].drawCount;
+                out.skinned.draws += count;
+                if (item.boneStride) {
+                    out.skinned.batches += count;
+                    out.skinned.instances += item.instanceCount * count;
+                } else out.skinned.exactDraws += count;
             }
         }
         if (!quiet) {

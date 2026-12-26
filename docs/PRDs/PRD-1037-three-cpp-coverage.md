@@ -465,6 +465,14 @@ The new inputs exposed 319 shadow-material mismatches per target. C++ now retain
 
 All 354 targeted cases passed on both engines. The pair reached 15,731 of 21,525 (73.08%), up 354 over the preceding checkpoint. All earlier IDs, passes and ordered traces remain. There are 7,277 ordered matches and 156 sampled IDs. The two new ABI regressions, V8 and browser smoke checks passed. Debian passed 891 tests with three skips before the final QuadMesh wrapper and observer. Native fixtures remain 96 passed and 111 blocked. The unchanged strict gate remains red with 412 gaps including probes, 1,233 unsupported, 3,297 blocked and 911 upstream refusals. Both acceptance conditions remain open.
 
+### Indirect geometry and draw submission
+
+The old pair rejected 75 offset-list cases including 23 existing cases. C++ keeps ordered offsets, validates all records before submission and issues one draw per record. An empty list issues none. Both wrappers retain the caller's array. Mutations reach C++ at scene sync and after a mesh callback. The callback regression also caught two draws losing their separate stores when sharing a geometry. Independent review found stale virtual shadows and cached quads, unvalidated translucent copies, incorrect counters and sparse list edits. The regressions cover those cases. Recorded draw counts describe commands. Triangle counts remain estimates for GPU-written arguments.
+
+All 236 indirect cases passed on both targets. The paired result reached 15,806 of 21,577 (73.25%), up 75, with all earlier IDs, passes and ordered matches retained. Ordered matches reached 7,329 and sampled IDs remain 156. ABI, V8 and Wasm smoke checks passed. Debian passed type checking and 893 tests with three skips. Native fixtures remain 96 passed and 111 blocked. The unchanged strict gate is red with 389 gaps including probes, 1,233 unsupported, 3,297 blocked and 911 upstream refusals. Neither acceptance condition is complete.
+
+I mistakenly ran four render database cases without the capture lock. They selected the RTX 2080 during another lane's measurement. I flagged the overlap and excluded those results. The subsequent indirect record, quad, virtual shadow and callback checks passed under the lock with CPU-only Vulkan (llvmpipe). Headed hardware visual review remains open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

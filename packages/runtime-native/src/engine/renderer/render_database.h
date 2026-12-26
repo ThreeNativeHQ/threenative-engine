@@ -327,6 +327,8 @@ class RenderDatabase {
             shader::MaterialNodes nodes;
             std::vector<DrawItem::CustomAttribute> attributes;
             shadows::ShadowLodChain lodShadowChain;
+            // Another callback can replace the geometry's record before this draw is submitted.
+            std::shared_ptr<BufferStore> indirectStore;
             DrawItem item;
         };
         std::unique_ptr<Draw> draw; // materialize only actual draws, not every batched member

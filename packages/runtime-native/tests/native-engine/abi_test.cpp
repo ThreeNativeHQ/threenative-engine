@@ -3393,6 +3393,32 @@ void attribute_fields_copy() {
         return result.number;
     };
     {
+        tn_handle_t geometry{}, source{};
+        CHECK(tn_construct(ctx, "BufferGeometry", nullptr, 0, &geometry, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "BufferGeometry", nullptr, 0, &source, &d.value) == TN_OK);
+        const double offsets[]{20, 0, 20};
+        const tn_value_t indirect[]{ref(attribute), numberList(offsets, 3)};
+        CHECK(tn_invoke(geometry, "setIndirect", indirect, 2, &result, &d.value) == TN_OK && same(geometry, result.handle));
+        CHECK(tn_invoke(geometry, "getIndirect", nullptr, 0, &result, &d.value) == TN_OK && same(attribute, result.handle));
+        CHECK(numbersOf(geometry, "indirectOffset", d) == (std::vector<double>{20, 0, 20}));
+        const auto from = ref(source);
+        CHECK(tn_invoke(geometry, "copy", &from, 1, &result, &d.value) == TN_OK);
+        CHECK(tn_get(geometry, "indirect", &result, &d.value) == TN_OK && same(attribute, result.handle));
+        CHECK(numbersOf(geometry, "indirectOffset", d) == (std::vector<double>{20, 0, 20}));
+        CHECK(tn_invoke(geometry, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto clone = result.handle;
+        CHECK(tn_get(clone, "indirect", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+        CHECK(read(clone, "indirectOffset") == 0 && result.kind == TN_VALUE_NUMBER);
+        const auto empty = numberList(nullptr, 0);
+        CHECK(tn_set(geometry, "indirectOffset", &empty, &d.value) == TN_OK);
+        CHECK(tn_get(geometry, "indirectOffset", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NUMBERS && !result.count);
+        CHECK(tn_invoke(geometry, "setIndirect", indirect, 1, &result, &d.value) == TN_OK);
+        CHECK(read(geometry, "indirectOffset") == 0 && result.kind == TN_VALUE_NUMBER);
+        const auto scalar = num(20);
+        CHECK(tn_set(geometry, "indirectOffset", &scalar, &d.value) == TN_OK);
+        CHECK(read(geometry, "indirectOffset") == 20);
+    }
+    {
         tn_value_t missing{};
         missing.kind = TN_VALUE_UNDEFINED;
         const tn_value_t custom[] = {args[0], num(2), missing, num(3)};

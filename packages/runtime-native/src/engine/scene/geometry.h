@@ -31,6 +31,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tn::engine {
@@ -198,6 +199,18 @@ struct TubeGeometryData {
 
 struct SkinReach;
 
+// A frame can outlive the next assignment on the JS thread. Keep each offset list immutable.
+struct IndirectOffset {
+    double scalar = 0;
+    std::shared_ptr<const std::vector<double>> list;
+    IndirectOffset(double offset = 0) : scalar(offset) {}
+    explicit IndirectOffset(std::vector<double> offsets)
+        : list(std::make_shared<const std::vector<double>>(std::move(offsets))) {}
+    size_t size() const { return list ? list->size() : 1; }
+    double operator[](size_t i) const { return list ? (*list)[i] : scalar; }
+    bool valid(uint64_t bytes, bool indexed) const;
+};
+
 /** three's BufferGeometry: attributes, index, groups, bounds and the mutation methods on them. */
 class BufferGeometry : public EventDispatcher {
 public:
@@ -209,11 +222,10 @@ public:
     std::shared_ptr<BufferAttribute> index;
     /**
      * three's `setIndirect(attribute, offset)`: the storage attribute holding this geometry's indirect
-     * draw records, and the byte offset of the record that draws it. three also takes one offset per
-     * record; the engine draws one record per geometry, which is what a GPU scene submits.
+     * draw records, and either one byte offset or an ordered list including repeats.
      */
     std::shared_ptr<BufferAttribute> indirect;
-    double indirectOffset = 0;
+    IndirectOffset indirectOffset{};
     // three's morphAttributes.position / .normal (one attribute per target) and morphTargetsRelative.
     std::vector<std::shared_ptr<BufferAttribute>> morphPositions;
     std::vector<std::shared_ptr<BufferAttribute>> morphNormals;
@@ -258,7 +270,7 @@ public:
     void setIndex(const std::shared_ptr<BufferAttribute>& attribute);
     void setIndexFromArray(const std::vector<uint32_t>& values);
     [[nodiscard]] std::shared_ptr<BufferAttribute> getIndirect() const { return indirect; }
-    void setIndirect(const std::shared_ptr<BufferAttribute>& attribute, double offset = 0);
+    void setIndirect(const std::shared_ptr<BufferAttribute>& attribute, IndirectOffset offset = {});
 
     void setAttribute(const std::string& name, std::shared_ptr<BufferAttribute> attribute);
     [[nodiscard]] std::shared_ptr<BufferAttribute> getAttribute(const std::string& name) const;

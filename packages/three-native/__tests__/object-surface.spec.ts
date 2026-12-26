@@ -6,6 +6,7 @@ import {
   defineObjectSurface,
   defineStorageImages,
   defineTypeFlags,
+  syncIndirectOffsets,
 } from "../src/object-surface.js";
 
 class BufferGeometry {
@@ -196,6 +197,76 @@ describe("defineObjectSurface", () => {
     expect(geometry.drawRange).toBe(held);
     expect(held).toEqual(geometry.state);
     expect(new Ranged().drawRange).not.toBe(held);
+  });
+
+  it("publishes edits through the retained indirect offsets and stops on scalar replacement", () => {
+    class Indirect extends BufferGeometry {
+      writes = 0;
+      storedOffsets: number | number[] = 0;
+      get indirectOffset() {
+        return this.storedOffsets;
+      }
+      set indirectOffset(value: number | number[]) {
+        this.writes++;
+        this.storedOffsets = Array.isArray(value) ? value.slice() : value;
+      }
+      setIndirect(_attribute: unknown, offsets: number | number[] = 0) {
+        this.indirectOffset = offsets;
+        return this;
+      }
+    }
+    class Hook {
+      installed: ((...args: unknown[]) => void) | null = null;
+      get onBeforeRender() {
+        return this.installed;
+      }
+      set onBeforeRender(fn: ((...args: unknown[]) => void) | null) {
+        this.installed = fn;
+      }
+    }
+    defineObjectSurface({
+      bufferGeometry: Indirect,
+      geometries: [],
+      materials: [],
+      meshes: [Hook],
+    });
+    const geo = new Indirect();
+    const offsets = [20, 0, 20];
+    expect(geo.setIndirect({}, offsets)).toBe(geo);
+    expect(geo.indirectOffset).toBe(offsets);
+    syncIndirectOffsets();
+    expect(geo.writes).toBe(1);
+    offsets[1] = 40;
+    syncIndirectOffsets();
+    expect(geo.storedOffsets).toEqual([20, 40, 20]);
+    Reflect.deleteProperty(offsets, "1");
+    expect(syncIndirectOffsets).toThrow(TypeError);
+    const next: number[] = [];
+    geo.indirectOffset = next;
+    offsets.push(60);
+    next.push(80);
+    syncIndirectOffsets();
+    expect(geo.storedOffsets).toEqual([80]);
+    geo.setIndirect(null);
+    next.push(20);
+    syncIndirectOffsets();
+    expect(geo.storedOffsets).toBe(0);
+    expect(geo.writes).toBe(5);
+    const hook = new Hook();
+    const live = [0];
+    geo.setIndirect({}, live);
+    function edit(this: Hook, ...args: unknown[]) {
+      expect(this).toBe(hook);
+      expect(args[3]).toBe(geo);
+      live.push(20);
+    }
+    hook.onBeforeRender = edit;
+    expect(hook.onBeforeRender).toBe(edit);
+    hook.installed?.(null, null, null, geo);
+    expect(geo.storedOffsets).toEqual([0, 20]);
+    hook.onBeforeRender = null;
+    expect(hook.installed).toBeNull();
+    geo.setIndirect(null);
   });
 
   it("enumerates geometry.attributes, so Object.entries works on an engine geometry", () => {

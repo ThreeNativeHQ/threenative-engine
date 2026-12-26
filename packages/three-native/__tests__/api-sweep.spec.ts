@@ -4359,6 +4359,53 @@ it("observes index clearing, caller aliases, unsigned width and the returned rec
   }
 });
 
+it("observes live indirect draw offsets and the independent copy and clone defaults", () => {
+  const upstream = { BufferGeometry, IndirectStorageBufferAttribute };
+  const cases = buildCases(upstream, new Map()).cases.filter(
+    (one) => one.owner === "BufferGeometry" && one.id.endsWith(" [indirect]"),
+  );
+  expect(cases).toHaveLength(8);
+  expect(Object.values(runCases(cases, upstream, () => upstream).outcomes)).toEqual(
+    cases.map(() => "pass"),
+  );
+  class CopySlots extends BufferGeometry {
+    override copy(source: BufferGeometry) {
+      super.copy(source);
+      this.indirect = source.indirect;
+      this.indirectOffset = source.indirectOffset;
+      return this;
+    }
+  }
+  class CopyOffsets extends BufferGeometry {
+    override setIndirect(input: BufferAttribute | null, offset?: number | number[]) {
+      return super.setIndirect(input, Array.isArray(offset) ? offset.slice() : offset);
+    }
+  }
+  class WrongGetter extends BufferGeometry {
+    override getIndirect() {
+      return null;
+    }
+  }
+  class MissedReset extends BufferGeometry {
+    override setIndirect(input: BufferAttribute | null, offset?: number | number[]) {
+      return input === null ? this : super.setIndirect(input, offset);
+    }
+  }
+  for (const [method, impl] of [
+    ["copy(BufferGeometry)", CopySlots],
+    ["clone()", CopySlots],
+    ["getIndirect()", WrongGetter],
+    ["setIndirect(IndirectStorageBufferAttribute, [20, 0, 20])", CopyOffsets],
+    ["setIndirect(IndirectStorageBufferAttribute, [])", CopyOffsets],
+    ["setIndirect(IndirectStorageBufferAttribute, 20)", MissedReset],
+    ["setIndirect(IndirectStorageBufferAttribute)", MissedReset],
+  ] as const) {
+    const id = `BufferGeometry.${method} [indirect]`;
+    const result = runCases(cases, upstream, () => ({ ...upstream, BufferGeometry: impl }));
+    expect(result.outcomes[id], id).toBe("mismatch");
+  }
+});
+
 it("checks indirect record and offset identity, replacement, reset and return value", () => {
   class NoOp extends BufferGeometry {
     override setIndirect() {

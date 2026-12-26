@@ -560,10 +560,21 @@ uint64_t BufferGeometry::nextId() {
     return id++;
 }
 
-void BufferGeometry::setIndirect(const std::shared_ptr<BufferAttribute>& attribute, double offset) {
+bool IndirectOffset::valid(uint64_t bytes, bool indexed) const {
+    const uint64_t record = indexed ? 20 : 16;
+    if (size() > UINT32_MAX) return false;
+    for (size_t i = 0; i < size(); ++i) {
+        const double offset = (*this)[i];
+        if (!(offset >= 0 && offset < 0x1p64 && std::fmod(offset, 4) == 0)) return false;
+        if (bytes < record || static_cast<uint64_t>(offset) > bytes - record) return false;
+    }
+    return true;
+}
+
+void BufferGeometry::setIndirect(const std::shared_ptr<BufferAttribute>& attribute, IndirectOffset offset) {
     TN_TRACE_OPERATION();
     indirect = attribute;
-    indirectOffset = offset;
+    indirectOffset = std::move(offset);
 }
 
 void BufferGeometry::setIndex(const std::shared_ptr<BufferAttribute>& attribute) {

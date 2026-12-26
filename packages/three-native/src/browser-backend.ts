@@ -1376,7 +1376,7 @@ export function defineBrowserClasses(
             const raw = runtime.invoke(
               refOf(this),
               flatHits ?? method,
-              pathArc
+              pathArc || method === "setIndirect"
                 ? args.map(preserveUndefined)
                 : toEngineArgs(intersections ? args.slice(0, 2) : args, intersections),
             );

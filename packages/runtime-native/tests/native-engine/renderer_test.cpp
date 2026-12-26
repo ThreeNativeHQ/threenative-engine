@@ -4048,10 +4048,12 @@ void indirectRecord() {
         renderer.setOutput(OutputState{shader::ToneMapping::Linear, 1, false});
         renderer.setStablePasses(stable);
         renderer.setStableRows(stable);
+        uint32_t recorded = 0;
         const auto frame = [&]() {
             std::vector<uint8_t> px;
             for (int i = 0; i < 3; ++i) {  // a stable pass retains its rows from the second frame on
                 renderer.render({&item, 1}, camera(double(width) / height), LightState{}, {0, 0, 0, 1});
+                if (!i) recorded = renderer.lastFrame().mainRecorded;
                 px = read(renderer, events);
             }
             return halves(px);
@@ -4061,6 +4063,37 @@ void indirectRecord() {
         const auto one = frame();
         setInstances(2);
         const auto two = frame();
+        // Only the second record draws. Reuse the bundle and then change just its offsets.
+        const auto scalarDraws = renderer.lastFrame().draws;
+        CHECK(scalarDraws >= 1);
+        const auto multi = [&](std::vector<double> offsets, uint32_t draws, const auto& expected) {
+            item.indirectOffset = IndirectOffset(std::move(offsets));
+            CHECK(frame() == expected);
+            CHECK(renderer.lastFrame().draws + 1 == scalarDraws + draws);
+        };
+        const std::array<int, 2> dark{};
+        multi({0, 20, 0}, 3, two);
+        CHECK(recorded == 3);
+        multi({0, 0, 0}, 3, dark);
+        multi({20, 20}, 2, two);
+        multi({}, 0, dark);
+        multi({20, 24}, 0, dark); // indexed record past the end invalidates the entire list
+        multi({20, 2}, 0, dark);  // unaligned
+        multi({-4}, 0, dark);
+        multi({std::numeric_limits<double>::quiet_NaN()}, 0, dark);
+        item.indirectOffset = 24;
+        CHECK(frame() == dark);
+        CHECK(renderer.lastFrame().draws + 1 == scalarDraws);
+        item.indices = nullptr;
+        // Four words fit at byte 24. Zero vertices in these non-indexed records.
+        const uint32_t cleared[10]{};
+        records.write(0, cleared, sizeof cleared);
+        records.needsUpdate();
+        multi({0, 24}, 2, dark);
+        multi({0, 28}, 0, dark);
+        item.indices = &ball->indices;
+        item.indirectOffset = 20;
+        setInstances(2);
         // The GPU copy is what an indirect draw reads (PRD-857): core's cull kernel writes the instance buffer on the
         // GPU and the CPU bytes never change. A CPU write with no needsUpdate leaves the GPU copy as it was, so the
         // GPU copy and the CPU bytes now disagree the same way: both instances on the right in the CPU bytes only.
@@ -4082,6 +4115,23 @@ void indirectRecord() {
         CHECK(two[0] > 20 && two[1] > 20);  // a rewritten record draws what it now says
         CHECK(gpuCopy[0] > 20 && gpuCopy[1] > 20);  // the GPU's instances, not the CPU bytes
         CHECK(direct[0] > 20 && direct[1] > 20);
+
+        // The translucent pass has a separate plan, drawn without a bundle.
+        namespace g = shader::graph;
+        item.transparent = true;
+        item.indirect = &records;
+        // A graph without a pass bypasses postEffects_ and cannot exercise the sheet.
+        const auto contact = g::gtaoEffect(g::texture("depth", g::uv()), g::texture("normal", g::uv()));
+        renderer.setPostGraph(g::add(g::texture("translucent", g::uv()),
+                                     g::mul(g::swizzle(g::effectNode(contact), "x"), g::float_(0))));
+        item.indirectOffset = 20;
+        const auto sheet = frame();
+        CHECK(sheet[0] > 20 && sheet[1] > 20);
+        item.indirectOffset = IndirectOffset(std::vector<double>{0, 20});
+        CHECK(frame() == sheet);
+        item.indirectOffset = IndirectOffset(std::vector<double>{});
+        CHECK(frame() == dark);
+        item.transparent = false;
     }
 }
 

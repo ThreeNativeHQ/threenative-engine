@@ -329,7 +329,7 @@ struct DrawItem {
     // three's geometry.setIndirect (PRD-857): the record a GPU kernel fills, read by the draw in place of
     // instanceCount; the byte offset of this geometry's record in it. Null draws direct.
     BufferStore* indirect = nullptr;
-    uint64_t indirectOffset = 0;
+    IndirectOffset indirectOffset{};
     bool sprite = false, spriteSizeAttenuation = true;
     std::array<double, 2> spriteCenter{0.5, 0.5};
     double spriteRotation = 0;
@@ -1601,7 +1601,7 @@ private:
         std::vector<std::size_t> candidateIndices;
         std::vector<shadows::CasterState> changedStatesScratch, statesScratch;
         std::vector<uint64_t> emptiedScratch, removedScratch;
-        std::vector<Box3> rungChangedScratch;
+        std::vector<Box3> rungChangedScratch, indirectBounds;
         std::vector<std::size_t> dynamicIndices;  // re-evaluated every frame: deformed, tracked or pinned casters
         std::vector<std::size_t> depthSlots, receiverSlots;
         std::vector<uint32_t> incrementalMarks;
@@ -1619,6 +1619,7 @@ private:
     };
     std::map<std::size_t, VirtualShadow> virtualShadows_;
     /** FS11: `virtualShadows_`' caster bookkeeping, indexed by the draw's position in `items`. */
+    std::vector<std::size_t> indirectCasters_;
     std::map<std::size_t, std::vector<CasterRecord>> casterRecords_;
     /** Each shadow light's caster records kept across frames: a caster whose inputs did not move is not rebuilt (PRD-872). */
     std::map<std::size_t, shadows::CasterPlan> casterPlan_;

@@ -1576,6 +1576,130 @@ function divisorState(attribute: Obj) {
   ];
 }
 
+function indirectCases(owner: string): ICase[] {
+  type Geometry = import("three").BufferGeometry;
+  // Two indexed draw records, five uint32 words each. Offsets are byte addresses.
+  function records(ns: Ns) {
+    return neu(
+      ns,
+      "IndirectStorageBufferAttribute",
+      new Uint32Array([3, 1, 0, 0, 0, 6, 2, 3, 0, 0]),
+      5,
+    ) as unknown as import("three").BufferAttribute;
+  }
+  function state(geo: Geometry, input: Geometry["indirect"], expected: number | number[]) {
+    const offset = geo.indirectOffset;
+    return [
+      Number(geo.indirect === input),
+      Number(geo.getIndirect() === input),
+      Number(offset === expected),
+      Number(Array.isArray(offset)),
+      ...(Array.isArray(offset) ? [offset.length, ...offset] : [offset]),
+    ];
+  }
+  const cases: ICase[] = [
+    {
+      owner,
+      id: `${owner}.getIndirect() [indirect]`,
+      run(ns, measure) {
+        const raw = receiver(ns, owner);
+        const geo = raw as unknown as Geometry;
+        const input = records(ns);
+        const offsets = [20, 0];
+        geo.indirect = input;
+        geo.indirectOffset = offsets;
+        const result = measure(() => geo.getIndirect(), raw);
+        return new ObservedEffect([Number(result === input), ...state(geo, input, offsets)]);
+      },
+    },
+  ];
+  for (const shape of owner === "BufferGeometry"
+    ? ["[20, 0, 20]", "[]", "20", "default", "undefined"]
+    : ["[20, 0, 20]"]) {
+    const args = shape === "default" ? "" : `, ${shape}`;
+    cases.push({
+      owner,
+      id: `${owner}.setIndirect(IndirectStorageBufferAttribute${args}) [indirect]`,
+      run(ns, measure) {
+        const raw = receiver(ns, owner);
+        const geo = raw as unknown as Geometry;
+        const prior = records(ns);
+        const old = [0, 20];
+        geo.indirect = prior;
+        geo.indirectOffset = old;
+        const input = records(ns);
+        const held = input.array;
+        const offset =
+          shape === "default" || shape === "undefined"
+            ? 0
+            : shape === "20"
+              ? 20
+              : shape === "[]"
+                ? []
+                : [20, 0, 20];
+        const result = measure(
+          () =>
+            shape === "default"
+              ? geo.setIndirect(input)
+              : geo.setIndirect(input, shape === "undefined" ? undefined : offset),
+          raw,
+        );
+        const values = [
+          Number(result === geo),
+          ...state(geo, input, offset),
+          Number(input.array === held),
+          input.version,
+          ...Array.from(held),
+        ];
+        if (Array.isArray(offset)) {
+          offset.push(0);
+          values.push(...state(geo, input, offset));
+          const live = geo.indirectOffset;
+          if (Array.isArray(live)) live[0] = 0;
+          values.push(offset.length, ...offset);
+        }
+        geo.setIndirect(null);
+        values.push(...state(geo, null, 0), old.length, ...old);
+        if (Array.isArray(offset)) values.push(offset.length, ...offset);
+        return new ObservedEffect(values);
+      },
+    });
+  }
+  if (owner === "BufferGeometry")
+    for (const operation of ["copy(BufferGeometry)", "clone()"])
+      cases.push({
+        owner,
+        id: `${owner}.${operation} [indirect]`,
+        run(ns, measure) {
+          const raw = receiver(ns, owner);
+          const geo = raw as unknown as Geometry;
+          const input = records(ns);
+          const offsets = [20, 0];
+          geo.indirect = input;
+          geo.indirectOffset = offsets;
+          if (operation === "clone()") {
+            const clone = measure(() => geo.clone(), raw) as Geometry;
+            return new ObservedEffect([
+              Number(clone !== geo),
+              ...state(clone, null, 0),
+              ...state(geo, input, offsets),
+            ]);
+          }
+          const source = receiver(ns, owner) as unknown as Geometry;
+          const other = records(ns);
+          source.indirect = other;
+          source.indirectOffset = 20;
+          const result = measure(() => geo.copy(source), raw);
+          return new ObservedEffect([
+            Number(result === geo),
+            ...state(geo, input, offsets),
+            ...state(source, other, 20),
+          ]);
+        },
+      });
+  return cases;
+}
+
 function divisorCases(name: string): ICase[] {
   const cases: ICase[] = [];
   const values = () => new Float32Array([2, 3, 5, 7, 11, 13]);
@@ -7494,6 +7618,8 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
       cases.push(...storageAttributeCases(className));
     if (className === "InstancedBufferAttribute" || className === "StorageInstancedBufferAttribute")
       cases.push(...divisorCases(className));
+    if (sample.isBufferGeometry && typeof upstream.IndirectStorageBufferAttribute === "function")
+      cases.push(...indirectCases(className));
     if (className === "BatchedMesh") cases.push(...batchQueries());
     if (className === "Skeleton") cases.push(skeletonCase("boneMatrices", true));
     if (className === "PerspectiveCamera" || className === "OrthographicCamera")

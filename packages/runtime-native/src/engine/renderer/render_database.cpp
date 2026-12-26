@@ -35,10 +35,12 @@ namespace {
 
 // three's geometry.setIndirect (PRD-857), read every frame: a GPU world scene points a geometry at its key's
 // record after the mesh is built, and points it at a grown buffer when the scene resizes.
-void indirectOf(const Mesh& mesh, DrawItem& d) {
+void indirectOf(const Mesh& mesh, DrawItem& d, std::shared_ptr<BufferStore>& keep) {
     const BufferGeometry* geometry = mesh.geometry.get();
-    d.indirect = geometry && geometry->indirect ? geometry->indirect->store.get() : nullptr;
-    d.indirectOffset = d.indirect ? static_cast<uint64_t>(geometry->indirectOffset) : 0;
+    if (geometry && geometry->indirect) keep = geometry->indirect->store;
+    else keep.reset();
+    d.indirect = keep.get();
+    d.indirectOffset = d.indirect ? geometry->indirectOffset : IndirectOffset{};
 }
 
 uint64_t matrixWorldHash(const std::array<double, 16>& m) {
@@ -677,7 +679,7 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
         r.draw->item.renderOrder = mesh.renderOrder();
         // A game moves an InstancedBufferGeometry's instanceCount every frame (Midway's particles).
         if (effectiveGeom && effectiveGeom->instanced) geometryInputsOf(*effectiveGeom, r.draw->item, mesh.type() == "SkinnedMesh");
-        indirectOf(mesh, r.draw->item);
+        indirectOf(mesh, r.draw->item, r.draw->indirectStore);
         return r;
     }
     r.draw = std::make_unique<Record::Draw>();
@@ -691,7 +693,7 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
     d.normals = r.buffers[1];
     d.uvs = r.buffers[2];
     d.indices = r.buffers[3];
-    indirectOf(mesh, d);
+    indirectOf(mesh, d, r.draw->indirectStore);
     // The diffuse map is sampled only when its image is decoded and the geometry carries uv; an
     // image-less glTF placeholder (source only) keeps drawing its flat colour as before.
     if (d.uvs != nullptr) {
@@ -1194,7 +1196,8 @@ void RenderDatabase::projectGroups(const Mesh& mesh, const Camera& camera, std::
             continue;
         std::shared_ptr<Mesh>& part = mesh.groupMeshes[i];
         if (!part) part = std::make_shared<Mesh>();
-        part->geometry = views[i];
+        // Indirect records address the original vertex or index buffer, not the group slice.
+        part->geometry = mesh.geometry->indirect ? mesh.geometry : views[i];
         part->material = mesh.materials[static_cast<std::size_t>(slot)];
         part->matrixWorld.copy(mesh.matrixWorld);
         part->frustumCulled = mesh.frustumCulled;
@@ -1423,7 +1426,7 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
                 const bool compact = batching && type == "Mesh" && mesh.geometry && mesh.material && !mesh.onBeforeRender &&
                                      !mesh.material->transparent && !mesh.material->vertexColors && !mesh.material->positionNode &&
                                      !mesh.material->nodes.positionNode && !mesh.material->nodes.vertexNode &&
-                                     !mesh.geometry->instanced && mesh.geometry->drawRange.full() &&
+                                     !mesh.geometry->indirect && !mesh.geometry->instanced && mesh.geometry->drawRange.full() &&
                                      (mesh.geometry->morphPositions.empty() || mesh.morphTargetInfluences.empty()) &&
                                      positiveDet;
                 // A virtual shadow culls and detects movers per caster: an unsettled caster keeps its own
@@ -2655,8 +2658,14 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
         // refreshes in full. The draw list's copies of the record were made before the callbacks ran, so they move
         // with it.
         const uint64_t stamp = p.record->draw->item.variantStamp = ++variantStamps_;
-        for (DrawItem& item : items)
-            if (item.cache == &p.record->cache) item.variantStamp = stamp;
+        auto& draw = *p.record->draw;
+        indirectOf(*p.mesh, draw.item, draw.indirectStore);
+        for (DrawItem& item : items) {
+            if (item.cache != &p.record->cache) continue;
+            item.variantStamp = stamp;
+            item.indirect = draw.item.indirect;
+            item.indirectOffset = draw.item.indirectOffset;
+        }
         p.record->materialResolved = false;
     }
     ranCallbacks_ = !callbacks_.empty();
