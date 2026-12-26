@@ -54,7 +54,7 @@ A marker of 64 x 64 pixels pays for the full 1920 x 1080 picture three times. Th
 - [ ] AC-3: Omaha Beach native: the HUD adds no more to the frame time (p50 and p99) than it adds on web.
 - [ ] AC-4: Click to answer: native is not slower than web.
 - [ ] AC-5: `player-ui-rate`, `player-ui-latency`, `player-ui-overlay`, `player-ui-bridge` and `late_pipelines` pass.
-- [ ] AC-6: A visual judge that did not write the change returns NEUTRAL or IMPROVEMENT on HUD frames before and after.
+- [x] AC-6: A visual judge that did not write the change returns NEUTRAL or IMPROVEMENT on HUD frames before and after. Proof: NEUTRAL on both pairs, RTX 2080, a still HUD over a 3D scene after a marker crossed it, 0 different pixels (2026-12-25). Stills do not show motion. Images: branch `prd-1034-screenshots`.
 
 ## The 60 Hz limit
 
