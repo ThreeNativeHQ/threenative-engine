@@ -900,6 +900,59 @@ function batchBounds(method: string, populated: boolean): ICase {
   };
 }
 
+function objectBoundsEffect(
+  ns: Ns,
+  target: Obj,
+  args: unknown[],
+  label: string,
+  invoke: () => unknown,
+) {
+  const three = ns as typeof import("three");
+  const { Mesh, BufferGeometry, Float32BufferAttribute, MeshBasicMaterial } = three;
+  const root = args[0] as import("three").Object3D;
+  const box = target as unknown as import("three").Box3;
+  const { min, max } = box;
+  min.set(-40, -3, -2);
+  max.set(-35, 1, 1);
+  root.position.set(5, 2, 3);
+  root.rotation.z = 0.4;
+  const triangle = () =>
+    new BufferGeometry().setAttribute(
+      "position",
+      new Float32BufferAttribute(new Float32Array([0, 0, 0, 3, 0, 1, 0, 2, -1]), 3),
+    );
+  const child = new Mesh(triangle(), new MeshBasicMaterial());
+  child.position.set(-12, 4, 2);
+  root.add(child);
+  // Precise Mesh queries include morphs. Lines and Points use raw positions.
+  // The conservative path instead includes the entire morph envelope.
+  const shaped = /^(Mesh|Points|Line|LineSegments)(,|$)/u.test(label);
+  const model = root as import("three").Mesh;
+  if (shaped) {
+    model.geometry = triangle();
+    model.geometry.morphAttributes.position = [
+      new Float32BufferAttribute(new Float32Array([8, 0, 3, 11, 0, 4, 8, 2, 2]), 3),
+    ];
+    model.morphTargetInfluences = [0.5];
+  }
+  const answer = invoke();
+  return new ObservedEffect([
+    Number(answer === box),
+    Number(box.min === min),
+    Number(box.max === max),
+    box.min.x,
+    box.min.y,
+    box.min.z,
+    box.max.x,
+    box.max.y,
+    box.max.z,
+    Number(child.geometry.boundingBox === null),
+    Number(shaped && model.geometry.boundingBox === null),
+    ...root.matrixWorld.elements,
+    ...child.matrixWorld.elements,
+  ]);
+}
+
 function batchQueries(): ICase[] {
   return ["world box", "frustum near", "frustum far", "matrix precision"].map((query) => ({
     id:
@@ -1146,6 +1199,13 @@ function renderableCopyEffect(
       Number((source.material as unknown[])[0] === slots[0]),
       Number(target.material === slots),
       Number((target.material as unknown[])?.[0] === slots[0]),
+    );
+    slots.length = 0;
+    const cloned = neu(ns, "Mesh");
+    (cloned.copy as Fn).call(cloned, target, false);
+    values.push(
+      Number(Array.isArray(cloned.material)),
+      (cloned.material as unknown[])?.length ?? -1,
     );
   } else values.push(Number(source.material === material));
   if (counted)
@@ -1731,6 +1791,10 @@ function methodCase(
             ? target
             : undefined,
         );
+      if (className === "Box3" && (method === "setFromObject" || method === "expandByObject"))
+        return objectBoundsEffect(ns, target, args, list.label, () =>
+          measure(() => (fn as Fn).apply(target, args), target, "min"),
+        );
       if (
         (className === "Path" || className === "Shape") &&
         /^(moveTo|lineTo|quadraticCurveTo|bezierCurveTo|arc|absarc|ellipse|absellipse)$/u.test(
@@ -2260,6 +2324,56 @@ function methodCases(
 ): ICase[] {
   const cases = new Map<string, ICase>();
   for (const method of prototypeMethods(sample)) {
+    if (method === "updateMorphTargets" && (sample.isMesh || sample.isPoints || sample.isLine)) {
+      const id = `${className}.updateMorphTargets()`;
+      cases.set(id, {
+        id,
+        owner: className,
+        run(ns, measure) {
+          const target = receiver(ns, className);
+          const mesh = target as unknown as import("three").Mesh;
+          const { Float32BufferAttribute, BufferGeometry } = ns as typeof import("three");
+          mesh.geometry = new BufferGeometry();
+          mesh.geometry.morphAttributes.position = [
+            new Float32BufferAttribute(new Float32Array([0, 1, 2]), 3),
+            new Float32BufferAttribute(new Float32Array([1, 0, 3]), 3),
+          ];
+          const initial: number[] = [];
+          if (className === "InstancedMesh") {
+            const { MeshBasicMaterial } = ns as typeof import("three");
+            const instance = neu(ns, "InstancedMesh", mesh.geometry, new MeshBasicMaterial(), 1);
+            initial.push(
+              Number(instance.morphTargetInfluences === undefined),
+              Number(instance.morphTargetDictionary === undefined),
+            );
+            (instance.updateMorphTargets as Fn).call(instance);
+            initial.push(
+              Number(instance.morphTargetInfluences === undefined),
+              Number(instance.morphTargetDictionary === undefined),
+            );
+          }
+          mesh.morphTargetInfluences = [0.5];
+          mesh.morphTargetDictionary = { prior: 0 };
+          const weights = mesh.morphTargetInfluences;
+          const names = mesh.morphTargetDictionary;
+          const result = measure(() => mesh.updateMorphTargets(), target, "type");
+          weights[0] = 0.25;
+          names.prior = 7;
+          const current = mesh.morphTargetDictionary;
+          return new ObservedEffect([
+            Number(result === undefined),
+            ...initial,
+            mesh.morphTargetInfluences.length,
+            ...mesh.morphTargetInfluences,
+            Number(current === names),
+            current.prior ?? -1,
+            current["0"] ?? -1,
+            current["1"] ?? -1,
+          ]);
+        },
+      });
+      continue;
+    }
     if (SKIP_METHOD.test(method) && !(className === "Skeleton" && method === "init")) {
       ungenerated.push(`method ${className}.${method}`);
       continue;

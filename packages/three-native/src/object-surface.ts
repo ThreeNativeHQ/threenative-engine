@@ -734,6 +734,18 @@ function defineRenderableViews(meshes: readonly Constructor[], sprite?: Construc
         materials.delete(this);
       },
     });
+    const update = Object.getOwnPropertyDescriptor(proto, "updateMorphTargets");
+    if (update?.value && ctor !== sprite) {
+      Object.defineProperty(proto, "updateMorphTargets", {
+        ...update,
+        value(this: { __dictionaryRevision: number }) {
+          const prior = this.__dictionaryRevision;
+          const result = update.value.call(this);
+          if (prior !== this.__dictionaryRevision) generations.set(this, {});
+          return result;
+        },
+      });
+    }
     const weights = Object.getOwnPropertyDescriptor(proto, "morphTargetInfluences");
     if (weights?.get && weights.set) {
       const read = weights.get;

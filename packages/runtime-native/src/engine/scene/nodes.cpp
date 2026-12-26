@@ -16,11 +16,13 @@
 namespace tn::engine {
 
 Box3& Box3::setFromObject(Object3D& object, bool precise) {
+    TN_TRACE_OPERATION();
     makeEmpty();
     return expandByObject(object, precise);
 }
 
 Box3& Box3::expandByObject(Object3D& object, bool precise) {
+    TN_TRACE_OPERATION();
     object.updateWorldMatrix(false, false);
     if (auto* batch = dynamic_cast<BatchedMesh*>(&object)) {
         if (!batch->boundingBox) batch->computeBoundingBox();
@@ -28,9 +30,11 @@ Box3& Box3::expandByObject(Object3D& object, bool precise) {
     } else if (auto* mesh = dynamic_cast<Mesh*>(&object); mesh && mesh->geometry) {
         const auto position = mesh->geometry->getAttribute("position");
         if (precise && position && dynamic_cast<InstancedMesh*>(mesh) == nullptr) {
+            const bool raw = dynamic_cast<Line*>(mesh) || dynamic_cast<Points*>(mesh) || dynamic_cast<Sprite*>(mesh);
             Vector3 vertex;
             for (uint64_t i = 0; i < position->count(); ++i) {
-                mesh->getVertexPosition(i, vertex);
+                if (raw) position->getXYZ(i, vertex);
+                else mesh->getVertexPosition(i, vertex);
                 expandByPoint(vertex.applyMatrix4(object.matrixWorld));
             }
         } else {
@@ -80,6 +84,24 @@ LineSegments& LineSegments::computeLineDistances() {
     lineDistances(*geometry, true);
     return *this;
 }
+
+void Mesh::updateMorphTargets() {
+    TN_TRACE_OPERATION();
+    if (!geometry) return;
+    const auto& attributes = geometry->morphPositions.empty() ? geometry->morphNormals : geometry->morphPositions;
+    if (attributes.empty()) return;
+    morphTargetInfluences.assign(attributes.size(), 0.0);
+    hasInfluences = true;
+    auto& names = morphTargetDictionary.emplace();
+    for (size_t i = 0; i < attributes.size(); ++i) {
+        const auto& attr = attributes[i];
+        names[attr && !attr->name.empty() ? attr->name : std::to_string(i)] = i;
+    }
+    ++dictionaryRevision;
+}
+
+// InstancedMesh holds morphs per instance. The public update is a no-op in r188.
+void InstancedMesh::updateMorphTargets() {}
 
 const Box3& Mesh::cachedBounds() {
     if (!geometry->boundingBox) geometry->computeBoundingBox();
@@ -141,8 +163,10 @@ Sprite::Sprite(std::shared_ptr<Material> m) : Mesh(makePlaneGeometry(), std::mov
 }
 
 InstancedMesh::InstancedMesh(std::shared_ptr<BufferGeometry> g, std::shared_ptr<Material> m, uint32_t instances)
-    : Mesh(std::move(g), std::move(m)),
-      instanceMatrix(std::make_shared<BufferAttribute>(Scalar::F32, uint64_t{instances} * 16, 16)), count(instances) {
+    : instanceMatrix(std::make_shared<BufferAttribute>(Scalar::F32, uint64_t{instances} * 16, 16)), count(instances) {
+    // Mesh's constructor cannot dispatch to the per-instance override.
+    geometry = std::move(g);
+    material = std::move(m);
     const Matrix4 identity;
     for (uint32_t i = 0; i < instances; ++i)
         setMatrixAt(i, identity);

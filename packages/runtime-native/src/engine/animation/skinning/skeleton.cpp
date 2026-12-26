@@ -710,6 +710,7 @@ bool copyObject(Object3D& target, const Object3D& source, bool recursive, std::s
         const auto* instances = dynamic_cast<const InstancedMesh*>(from);
         mesh->missingMaterial = !from || from->missingMaterial;
         mesh->material = from ? from->material : nullptr;
+        mesh->materialArray = from && from->materialArray;
         if (from) mesh->materials = from->materials;
         else mesh->materials.clear();
         mesh->missingCount = !from || from->missingCount || dynamic_cast<const Line*>(from) ||

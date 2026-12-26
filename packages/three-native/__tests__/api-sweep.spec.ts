@@ -2,6 +2,7 @@
 // `native_engine_wasm_api_sweep` ctest over the Wasm ABI module; this spec pins how it expands types.
 import {
   AnimationClip,
+  Box3,
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
@@ -10,6 +11,8 @@ import {
   DepthTexture,
   Float32BufferAttribute,
   LOD,
+  Line,
+  LineBasicMaterial,
   LineCurve,
   Mesh,
   MeshBasicMaterial,
@@ -1082,6 +1085,87 @@ it("detects postmultiplication where applyQuaternion premultiplies", () => {
   const { outcomes } = runCases(group, upstream, () => ({ ...upstream, Object3D: Wrong }));
   expect(outcomes["Object3D.applyQuaternion(Quaternion)"]).toBe("pass");
   expect(outcomes["Object3D.applyQuaternion(rotated Quaternion)"]).toBe("mismatch");
+});
+
+it("observes precise Box3 vertices, retained bounds and return identity", () => {
+  const upstream = {
+    Box3,
+    Mesh,
+    BoxGeometry,
+    MeshStandardMaterial,
+    MeshBasicMaterial,
+    Line,
+    LineBasicMaterial,
+    BufferGeometry,
+    Float32BufferAttribute,
+    Object3D,
+  };
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "Box3",
+        {
+          name: "Box3",
+          kind: "class",
+          constructor: [],
+          methods: ["expandByObject", "setFromObject"].map((name) => ({
+            name,
+            overloads: [
+              {
+                parameters: [
+                  { name: "object", type: "Object3D", optional: false },
+                  { name: "precise", type: "boolean", optional: true },
+                ],
+              },
+            ],
+          })),
+        },
+      ],
+    ]),
+  );
+  class Conservative extends Box3 {
+    override setFromObject(object: Object3D) {
+      return super.setFromObject(object, false);
+    }
+  }
+  class Reset extends Box3 {
+    override expandByObject(object: Object3D, precise?: boolean) {
+      this.makeEmpty();
+      return super.expandByObject(object, precise);
+    }
+  }
+  class Detached extends Box3 {
+    override setFromObject(object: Object3D, precise?: boolean): this {
+      super.setFromObject(object, precise);
+      return new Box3().copy(this) as this;
+    }
+  }
+  class MorphedLine extends Box3 {
+    override setFromObject(object: Object3D, precise?: boolean) {
+      if (object instanceof Line) {
+        const mesh = new Mesh(object.geometry, new MeshBasicMaterial());
+        mesh.morphTargetInfluences = object.morphTargetInfluences;
+        Object.assign(object, {
+          isMesh: true,
+          getVertexPosition: mesh.getVertexPosition.bind(mesh),
+        });
+      }
+      return super.setFromObject(object, precise);
+    }
+  }
+  for (const [id, wrong] of [
+    ["Box3.setFromObject(Mesh, true)", Conservative],
+    ["Box3.expandByObject(Object3D, false)", Reset],
+    ["Box3.setFromObject(Object3D)", Detached],
+    ["Box3.setFromObject(Line, true)", MorphedLine],
+  ] as const) {
+    const group = cases.filter((one) => one.id === id);
+    expect(runCases(group, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(runCases(group, upstream, () => ({ ...upstream, Box3: wrong })).outcomes[id]).toBe(
+      "mismatch",
+    );
+  }
 });
 
 it("detects geometry transforms that return the receiver but leave stale positions or bounds", () => {

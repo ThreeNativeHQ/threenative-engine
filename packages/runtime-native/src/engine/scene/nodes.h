@@ -82,19 +82,8 @@ class Mesh : public Object3D {
     }
 
     /** three's updateMorphTargets: one zero influence per morph target the geometry carries. */
-    void updateMorphTargets() {
-        if (!geometry) return;
-        const auto& attributes = geometry->morphPositions.empty() ? geometry->morphNormals : geometry->morphPositions;
-        if (attributes.empty()) return;
-        morphTargetInfluences.assign(attributes.size(), 0.0);
-        hasInfluences = true;
-        auto& names = morphTargetDictionary.emplace();
-        for (size_t i = 0; i < attributes.size(); ++i) {
-            const auto& attr = attributes[i];
-            names[attr && !attr->name.empty() ? attr->name : std::to_string(i)] = i;
-        }
-        ++dictionaryRevision;
-    }
+    virtual void updateMorphTargets();
+    bool materialArray = false;
     // A plain Object3D source lacks these fields. Preserve undefined separately from explicit null.
     bool missingGeometry = false, missingMaterial = false, missingCount = false, hasInfluences = false;
     std::optional<std::map<std::string, size_t>> morphTargetDictionary;
@@ -206,6 +195,7 @@ public:
  */
 class InstancedMesh : public Mesh {
   public:
+    void updateMorphTargets() override;
     InstancedMesh(std::shared_ptr<BufferGeometry> geometry, std::shared_ptr<Material> material, uint32_t count);
 
     [[nodiscard]] std::string_view type() const override { return "InstancedMesh"; }

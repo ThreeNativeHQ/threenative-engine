@@ -2538,7 +2538,10 @@ std::shared_ptr<Material> materialArg(Store& store, const Value& arg) {
     return store.shared<Material>(arg, "Material");
 }
 
-bool isMaterialArray(const Value& arg) { return arg.kind == Value::Kind::Refs || arg.kind == Value::Kind::Array; }
+bool isMaterialArray(const Value& arg) {
+    return arg.kind == Value::Kind::Refs || arg.kind == Value::Kind::Array ||
+           (arg.kind == Value::Kind::Numbers && arg.numbers.empty() && arg.bytes.empty() && arg.text.empty());
+}
 
 std::vector<std::shared_ptr<Material>> materialsArg(Store& store, const Value& arg) {
     std::vector<std::shared_ptr<Material>> materials;
@@ -2769,7 +2772,10 @@ void registerMesh(ClassBinding& b) {
         if (!a.empty() && a.at(0).kind == Value::Kind::Ref) geometry = geometryArg(store, a.at(0));
         if (a.size() >= 2 && a.at(1).kind == Value::Kind::Ref) material = materialArg(store, a.at(1));
         auto mesh = detail::makeShared<Mesh>(geometry, material);
-        if (a.size() >= 2 && isMaterialArray(a.at(1))) mesh->materials = materialsArg(store, a.at(1));
+        if (a.size() >= 2 && isMaterialArray(a.at(1))) {
+            mesh->materials = materialsArg(store, a.at(1));
+            mesh->materialArray = true;
+        }
         return std::static_pointer_cast<void>(mesh);
     };
     // three's getVertexPosition(index, target): the vertex with morphs (and, on a SkinnedMesh, bones) applied.
@@ -2794,7 +2800,7 @@ void registerMesh(ClassBinding& b) {
     b.setters["count"] = [](void* self, const Value& v) { as<Mesh>(self)->count = number(v); as<Mesh>(self)->missingCount = false; };
     b.methods["updateMorphTargets"] = [](void* self, const Args&, Store&) {
         as<Mesh>(self)->updateMorphTargets();
-        return Value{};
+        return Value::undefined();
     };
     b.getters["__dictionaryRevision"] = [](void* self) { return Value::of(double(as<Mesh>(self)->dictionaryRevision)); };
     b.getters["morphTargetDictionary"] = [](void* self) {
@@ -2862,7 +2868,7 @@ void registerMesh(ClassBinding& b) {
     b.members["material"] = [](void* self, const Args&, Store& store) -> Value {
         const Mesh& mesh = *as<Mesh>(self);
         if (mesh.missingMaterial) return Value::undefined();
-        if (!mesh.materials.empty()) {
+        if (mesh.materialArray || !mesh.materials.empty()) {
             std::vector<Value> slots;
             for (const auto& material : mesh.materials)
                 slots.push_back(material ? store.share(std::string(material->typeName()), material) : Value{});
@@ -2880,6 +2886,7 @@ void registerMesh(ClassBinding& b) {
             mesh.materials.clear();
             mesh.material = materialArg(store, value);
         }
+        mesh.materialArray = isMaterialArray(value);
         mesh.missingMaterial = false;
     };
 }

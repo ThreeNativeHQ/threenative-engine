@@ -267,6 +267,12 @@ The strengthened observer exposed 273 copy mismatches and 18 morph-field mismatc
 
 All 291 cases passed on both targets with no lost prior passes. Paired passes reached 11,324/20,319 and each target retains 756 gaps. Raw core reached 1,302/2,727. Ordered C++ matches stayed at 5,782 across 88 sampled method IDs. The new parity results do not establish end-to-end ownership. The focused run passed 228 tests, type checking, Wasm smoke, three ABI groups and eight V8 groups. Native fixtures passed 96 with 111 blocked. Both acceptance checks stay open.
 
+### Precise object bounds and retained morph views
+
+After integrating develop through 25688614f0, the expanded tests on the previous binaries exposed six precise line and point bounds mismatches, seven failures copying cleared material arrays and nine morph reset mismatches per target. Both rebuilt targets now pass these 22 cases. Precise bounds use raw line, point and sprite attributes. Mesh still uses posed vertices. C++ preserves empty material arrays, resets the morph table and leaves instance morphs alone, including at construction. Retained writes are tested across the reset.
+
+Paired passes reached 11,407/20,328. Each target still has 756 gaps. There are 5,786 ordered matches across 89 method IDs with 6,995 unsampled. Raw core remains 1,302/2,727. Debian passed 827 package tests with three skipped and passed type checking. Wasm smoke, three native ABI groups and eight V8 groups passed. Native fixtures passed 96 with 111 blocked. Independent review also flagged explicit empty versus absent morph attributes, insertion order for multiple channels, SkeletonUtils material slots and array rendering as unverified. Both acceptance checks remain open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.
