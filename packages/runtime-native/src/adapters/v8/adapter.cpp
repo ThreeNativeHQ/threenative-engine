@@ -787,6 +787,9 @@ Adapter::Wrapper* Adapter::holderOf(Wrapper* w) {
 void Adapter::keepBy(Wrapper* w, Wrapper* holder) {
     if (w->holder == holder) return;
     v8::HandleScope scope(isolate_);
+    // A list write below can collect, and nothing else may hold either of these.
+    const v8::Local<v8::Object> kept = w->object.Get(isolate_);
+    const v8::Local<v8::Object> keeper = holder ? holder->object.Get(isolate_) : v8::Local<v8::Object>();
     v8::Local<v8::Context> ctx = context_v8_.Get(isolate_);
     v8::Context::Scope contextScope(ctx);  // a safe point of the player runs outside any context
     if (Wrapper* from = w->holder) {
@@ -796,13 +799,12 @@ void Adapter::keepBy(Wrapper* w, Wrapper* holder) {
         list->Set(ctx, static_cast<uint32_t>(from->keeps.size()), v8::Undefined(isolate_)).Check();
     }
     if (holder == nullptr) return;
-    v8::Local<v8::Object> keeper = holder->object.Get(isolate_);
     v8::Local<v8::Value> field = keeper->GetInternalField(kKeepsField).As<v8::Value>();
     if (!field->IsArray()) {
         field = v8::Array::New(isolate_);
         keeper->SetInternalField(kKeepsField, field);
     }
-    field.As<v8::Array>()->Set(ctx, static_cast<uint32_t>(holder->keeps.size()), w->object.Get(isolate_)).Check();
+    field.As<v8::Array>()->Set(ctx, static_cast<uint32_t>(holder->keeps.size()), kept).Check();
     w->holder = holder;
     w->heldAt = holder->keeps.size();
     holder->keeps.push_back(w);
@@ -831,9 +833,6 @@ void Adapter::visit(Wrapper* w) {
     if (references == 1 && w->holder != nullptr && !w->held) return;  // a call that moved it made it a root (recheck)
     Wrapper* holder = references == 1 ? holderOf(w) : nullptr;
     const bool root = references > 0 && holder == nullptr;
-    // keepBy writes a JS list, which can collect: neither of these may go before the end.
-    v8::HandleScope scope(isolate_);
-    [[maybe_unused]] const v8::Local<v8::Object> kept = w->object.Get(isolate_), keeper = holder ? holder->object.Get(isolate_) : v8::Local<v8::Object>();
     if (root) strong(w);
     keepBy(w, holder);
     if (!root && w->held) weak(w);
@@ -903,7 +902,7 @@ void Adapter::promote(v8::Isolate*, v8::GCType, v8::GCCallbackFlags, void* data)
     // One that its holder keeps is not asked: recheck() ran in the call that could change it. To ask 50,000 of them
     // here cost 12 to 20 ms in each young collection.
     for (Wrapper* w : a->order_) {
-        if (!w->held && !w->part && w->holder == nullptr && tn::abi::engineReferences(w->handle) > 0) a->strong(w);
+        if (!w->held && w->holder == nullptr && !w->part && tn::abi::engineReferences(w->handle) > 0) a->strong(w);
     }
 }
 
