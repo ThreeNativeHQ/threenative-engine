@@ -26,20 +26,63 @@ use std::time::{Duration, Instant};
 type Ptr = *mut c_void;
 
 const AR24: u32 = 0x3432_5241;
-/// What Dawn imports on NVIDIA, best first, then linear.
-const LAYOUTS: [u64; 7] = [
-    0x0300_0000_0060_6015,
-    0x0300_0000_0060_6014,
-    0x0300_0000_0060_6013,
-    0x0300_0000_0060_6012,
-    0x0300_0000_0060_6011,
-    0x0300_0000_0060_6010,
-    0,
-];
+/// What the game's device and screen are, told before the page starts: the picture layouts that the device imports,
+/// best first and none when it imports no picture, and the refresh rate in mHz.
+static SCREEN_FACTS: Mutex<(Vec<u64>, u32)> = Mutex::new((Vec::new(), 60_000));
+
+pub fn set_screen(layouts: Vec<u64>, refresh_mhz: u32) {
+    *SCREEN_FACTS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = (layouts, refresh_mhz);
+}
+
+fn screen_facts() -> (Vec<u64>, u32) {
+    SCREEN_FACTS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone()
+}
+
+/// The driver of each graphics card that a page can draw on.
+fn card_drivers() -> Vec<String> {
+    let nodes = std::fs::read_dir("/dev/dri")
+        .into_iter()
+        .flatten()
+        .flatten();
+    nodes
+        .filter_map(|node| node.file_name().into_string().ok())
+        .filter(|name| name.starts_with("renderD"))
+        .map(|name| {
+            let driver = std::fs::read_link(format!("/sys/class/drm/{name}/device/driver"));
+            let driver = driver
+                .ok()
+                .and_then(|path| Some(path.file_name()?.to_str()?.to_owned()));
+            driver.unwrap_or_default()
+        })
+        .collect()
+}
+
+/// Why the page is not WPE's, or `None` when it is to be. It is where the graphics device imports its pictures: through
+/// memory it has no advantage over the WebKitGTK page, and with the NVIDIA driver nothing can read them there. WebKit
+/// draws on the first card it finds, so beside a second card the game may refuse them. `TN_UI_WPE=1` tries that, and
+/// on a PC without a card it takes the pictures through memory.
+fn refusal(flag: Option<&str>, layouts: &[u64], drivers: &[String]) -> Option<&'static str> {
+    match flag {
+        Some("0") => Some("TN_UI_WPE=0"),
+        Some("1") if drivers.is_empty() => None,
+        _ if layouts.is_empty() => Some("the graphics device imports no pictures"),
+        Some("1") => None,
+        _ if drivers.len() > 1 && drivers.iter().any(|driver| driver == "nvidia") => {
+            Some("this PC has two graphics cards, one of them with the NVIDIA driver")
+        }
+        _ => None,
+    }
+}
 
 extern "C" {
     fn dlopen(name: *const c_char, flags: c_int) -> Ptr;
     fn dlsym(library: Ptr, name: *const c_char) -> Ptr;
+    fn dlerror() -> *const c_char;
 }
 const RTLD_NOW: c_int = 2;
 const RTLD_DEEPBIND: c_int = 8;
@@ -69,17 +112,20 @@ macro_rules! api {
         #[allow(non_snake_case)]
         struct Api { $($name: unsafe extern "C" fn($($arg),*) $(-> $ret)?,)* }
         impl Api {
-            fn load() -> Option<Self> {
+            fn load() -> Result<Self, String> {
                 // SAFETY: the signatures are those of the headers of WPE WebKit 2.54, API version 2.0.
                 unsafe {
                     let library = dlopen(c"libWPEWebKit-2.0.so.1".as_ptr(), RTLD_NOW | RTLD_DEEPBIND);
-                    if library.is_null() { return None; }
+                    if library.is_null() {
+                        let why = dlerror();
+                        let why = if why.is_null() { "it does not load".into() } else { std::ffi::CStr::from_ptr(why).to_string_lossy() };
+                        return Err(format!("WPE WebKit is not here ({why})"));
+                    }
                     share_environment(library);
-                    Some(Self { $($name: {
+                    Ok(Self { $($name: {
                         let symbol = dlsym(library, concat!(stringify!($name), "\0").as_ptr().cast());
                         if symbol.is_null() {
-                            eprintln!("TN_UI_WPE_REFUSED: {} is missing", stringify!($name));
-                            return None;
+                            return Err(format!("WPE WebKit has no {}", stringify!($name)));
                         }
                         std::mem::transmute::<Ptr, unsafe extern "C" fn($($arg),*) $(-> $ret)?>(symbol)
                     },)* })
@@ -97,6 +143,7 @@ api! {
     wpe_display_connect: fn(Ptr, *mut *mut g::GError) -> c_int;
     wpe_display_get_drm_device: fn(Ptr) -> Ptr;
     wpe_display_get_settings: fn(Ptr) -> Ptr;
+    wpe_display_set_available_input_devices: fn(Ptr, c_uint);
     wpe_settings_set_value: fn(Ptr, *const c_char, *mut g::GVariant, c_int, *mut *mut g::GError) -> c_int;
     wpe_buffer_formats_builder_new: fn(Ptr) -> Ptr;
     wpe_buffer_formats_builder_append_group: fn(Ptr, Ptr, c_int);
@@ -116,6 +163,7 @@ api! {
     wpe_screen_sync_observer_get_type: fn() -> usize;
     wpe_view_buffer_released: fn(Ptr, Ptr);
     wpe_view_event: fn(Ptr, Ptr);
+    wpe_view_compute_press_count: fn(Ptr, c_double, c_double, c_uint, u32) -> c_uint;
     wpe_event_pointer_button_new: fn(c_int, Ptr, c_int, u32, c_uint, c_uint, c_double, c_double, c_uint) -> Ptr;
     wpe_event_pointer_move_new: fn(c_int, Ptr, c_int, u32, c_uint, c_double, c_double, c_double, c_double) -> Ptr;
     wpe_event_keyboard_new: fn(c_int, Ptr, c_int, u32, c_uint, c_uint, c_uint) -> Ptr;
@@ -133,6 +181,7 @@ api! {
     wpe_buffer_import_to_pixels: fn(Ptr, *mut *mut g::GError) -> *mut g::GBytes;
     webkit_web_view_get_type: fn() -> usize;
     webkit_web_context_new: fn() -> Ptr;
+    webkit_web_context_set_preferred_languages: fn(Ptr, *const *const c_char);
     webkit_web_context_register_uri_scheme: fn(Ptr, *const c_char, unsafe extern "C" fn(Ptr, Ptr), Ptr, Ptr);
     webkit_user_content_manager_new: fn() -> Ptr;
     webkit_user_content_manager_register_script_message_handler: fn(Ptr, *const c_char, *const c_char) -> c_int;
@@ -287,6 +336,7 @@ struct Page {
     read: u64,
     /// Set for good by the first picture that the graphics card cannot share.
     in_memory: Option<WholePictures>,
+    revival: offscreen::Revival,
     main_loop: glib::MainLoop,
 }
 
@@ -339,6 +389,12 @@ impl Page {
                 fd: (api.wpe_buffer_dma_buf_get_fd)(buffer, 0),
                 fence: (api.wpe_buffer_take_rendering_fence)(buffer),
             };
+            if self.counter == 1 {
+                println!(
+                    "TN_UI_WPE:{{\"pictures\":\"shared\",\"layout\":\"{:#x}\"}}",
+                    frame.modifier
+                );
+            }
             self.shared.pictures.drawn.fetch_add(1, Ordering::Relaxed);
             let missed = self
                 .shared
@@ -404,7 +460,10 @@ impl Page {
             let bytes = (api.wpe_buffer_import_to_pixels)(buffer, &mut error);
             if bytes.is_null() {
                 let reason = CStr::from_ptr((*error).message).to_string_lossy();
-                eprintln!("TN_UI_WPE_REFUSED: a picture cannot be read: {reason}");
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| {
+                    eprintln!("TN_UI_WPE_REFUSED: the page's pictures cannot be read, so the game has no HUD: {reason}. TN_UI_WPE=0 starts it with the WebKitGTK page.")
+                });
                 return g::g_error_free(error);
             }
             let mut length = 0;
@@ -438,6 +497,14 @@ impl Page {
                 .pop_front();
             let Some((buffer, fence)) = next else { return };
             if fence == NOT_COPIED {
+                if self.in_memory.is_none() {
+                    // SAFETY: `rendered` took a reference, so the buffer is live.
+                    let layout =
+                        unsafe { (self.api.wpe_buffer_dma_buf_get_modifier)(buffer as Ptr) };
+                    eprintln!(
+                        "Warning: TN_UI_WPE_REFUSED: the game's graphics device cannot read the page's picture (layout {layout:#x}). Another graphics card draws the page, or the driver has no import. The pictures go through memory."
+                    );
+                }
                 self.read(buffer as Ptr);
             }
             self.release(buffer, fence);
@@ -511,6 +578,11 @@ impl Page {
                     let kind = if next & mask != 0 { DOWN } else { UP };
                     // WPE wants the buttons as they are after this one.
                     self.buttons ^= mask;
+                    let presses = if kind == DOWN {
+                        (self.api.wpe_view_compute_press_count)(self.wpe, x, y, button, time)
+                    } else {
+                        0
+                    };
                     let event = (self.api.wpe_event_pointer_button_new)(
                         kind,
                         self.wpe,
@@ -520,7 +592,7 @@ impl Page {
                         button,
                         x,
                         y,
-                        c_uint::from(kind == DOWN),
+                        presses,
                     );
                     (self.api.wpe_view_event)(self.wpe, event);
                     (self.api.wpe_event_unref)(event);
@@ -677,50 +749,63 @@ thread_local! {
     static SYNC: std::cell::Cell<Ptr> = const { std::cell::Cell::new(null_mut()) };
     /// The page asked for beats: something on it changes or animates.
     static BEATING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static CLOCK: RefCell<Clock> = const { RefCell::new(Clock::new()) };
-    /// A picture was answered since the last beat.
-    static SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static CLOCK: RefCell<Clock> = const { RefCell::new(Clock::new(60_000)) };
+    /// The pictures since the last beat, and how many beats in a row had two.
+    static SHOWN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static DOUBLE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// For how many beats the page counts as one with a CSS animation. Then second pictures must show it again.
+    static ANIMATES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// The view and the picture that WebKit waits to hear about, and the number of the timer that will answer.
     static WAITING: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
     static TIMER: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// When the page gets its next beat: at once after news from the game, otherwise 60 times a second. The beat drives the
+/// When the page gets its next beat: at once after news from the game, otherwise once for each refresh of the
+/// screen. The beat drives the
 /// page's own drawing, and the answer that a picture was shown, which is the only clock of a CSS animation: with an
 /// answer at once, a page with one drew 190 pictures a second, and none but the newest reached the game.
 struct Clock {
     last: Option<Instant>,
-    /// How much earlier than `INTERVAL` the next beat may come, saved up by the later ones.
+    /// How much earlier than `interval` the next beat may come, saved up by the later ones.
     early: Duration,
     /// News started the last beat, so the next ones are expected with the game's frames.
     follows: bool,
     due: Option<Instant>,
+    /// One refresh of the screen.
+    period: Duration,
 }
 
 impl Clock {
-    /// The mean over time is not shorter than this, however often the game sends news.
-    const INTERVAL: Duration = Duration::from_millis(15);
-    /// For a page that follows the game: longer than a frame at 60 a second, so the frame's news comes first.
-    const FOLLOWING: Duration = Duration::from_millis(20);
-    /// Longer than `INTERVAL`, so that a page on its own saves up what the next news needs.
-    const FREE: Duration = Duration::from_micros(16_700);
-    const EARLY: Duration = Duration::from_millis(12);
-
-    const fn new() -> Self {
+    const fn new(refresh_mhz: u32) -> Self {
+        let period = Duration::from_micros(1_000_000_000 / refresh_mhz as u64);
         Self {
             last: None,
-            early: Self::EARLY,
+            early: Self::part(period, 72),
             follows: false,
             due: None,
+            period,
         }
+    }
+
+    const fn part(period: Duration, percent: u64) -> Duration {
+        Duration::from_micros(period.as_micros() as u64 * percent / 100)
+    }
+    /// The mean over time is not shorter than this, however often the game sends news. Shorter than a refresh, so
+    /// that a page on its own saves up what the next news needs.
+    fn interval(&self) -> Duration {
+        Self::part(self.period, 90)
+    }
+    fn early_limit(&self) -> Duration {
+        Self::part(self.period, 72)
     }
 
     /// A beat went out, or WebKit drew a picture without one.
     fn drawn(&mut self, now: Instant) {
+        // A page that follows the game waits longer than a frame, so the frame's news comes first.
         let interval = if self.follows {
-            Self::FOLLOWING
+            Self::part(self.period, 120)
         } else {
-            Self::FREE
+            self.period
         };
         self.due = Some(self.last.map_or(now, |last| (last + interval).max(now)));
         self.follows = false;
@@ -730,15 +815,15 @@ impl Clock {
     fn news(&mut self, now: Instant) {
         self.follows = true;
         if let (Some(due), Some(last)) = (self.due, self.last) {
-            self.due = Some(due.min((last + Self::INTERVAL - self.early).max(now)));
+            self.due = Some(due.min((last + self.interval() - self.early).max(now)));
         }
     }
 
     fn answered(&mut self, now: Instant) {
         if let Some(last) = self.last {
             self.early = (self.early + (now - last))
-                .saturating_sub(Self::INTERVAL)
-                .min(Self::EARLY);
+                .saturating_sub(self.interval())
+                .min(self.early_limit());
         }
         self.last = Some(now);
         self.due = None;
@@ -769,8 +854,27 @@ fn answer_when_due() {
 /// One beat: the last picture is shown, and the page may draw the next one.
 fn beat() {
     CLOCK.with(|clock| clock.borrow_mut().answered(Instant::now()));
-    answer();
-    SHOWN.with(|shown| shown.set(false));
+    // WebKit draws a CSS animation again at once after the answer, without the page's news, and then a second time
+    // with it. So the page gets a head start, and one picture shows both. A page that is late shows its news one
+    // refresh later.
+    if ANIMATES.with(|beats| beats.replace(beats.get().saturating_sub(1))) > 0 {
+        glib::source::timeout_add_local_full(
+            Duration::from_millis(3),
+            glib::Priority::HIGH,
+            || {
+                answer();
+                glib::ControlFlow::Break
+            },
+        );
+    } else {
+        answer();
+    }
+    // Three in a row, because one late picture also makes two in a beat.
+    let double = SHOWN.with(|shown| shown.replace(0)) > 1;
+    let row = DOUBLE.with(|row| row.replace(if double { row.get() + 1 } else { 0 }));
+    if double && row == 2 {
+        ANIMATES.with(|beats| beats.set(60));
+    }
     BEAT_HAS.store(SERVED.load(Ordering::Relaxed), Ordering::Relaxed);
     if BEATING.with(|beating| beating.get()) {
         let sync = SYNC.with(|sync| sync.get());
@@ -817,13 +921,16 @@ unsafe extern "C" fn render_buffer(
         }
     });
     answer_when_due();
-    // The beat already sets the rate, so the picture it started does not wait for the next beat. Only one: a CSS
-    // animation draws again after each answer.
-    if BEATING.with(|beating| beating.get()) && !SHOWN.with(|shown| shown.replace(true)) {
-        glib::source::idle_add_local_full(glib::Priority::HIGH, || {
-            answer();
-            glib::ControlFlow::Break
-        });
+    // The beat already sets the rate, so the picture it started does not wait for the next beat. A second picture in
+    // one beat is a CSS animation, which draws again after each answer.
+    if BEATING.with(|beating| beating.get()) {
+        let first = SHOWN.with(|shown| shown.replace(shown.get() + 1)) == 0;
+        if first && ANIMATES.with(|beats| beats.get()) == 0 {
+            glib::source::idle_add_local_full(glib::Priority::HIGH, || {
+                answer();
+                glib::ControlFlow::Break
+            });
+        }
     }
     1
 }
@@ -847,12 +954,33 @@ unsafe extern "C" fn message(_manager: Ptr, value: Ptr, focus: Ptr) {
 /// The page's process is gone, and the page with it. `reason` is a number in the place of the pointer.
 pub(crate) unsafe extern "C" fn terminated(_view: Ptr, reason: Ptr, _: Ptr) {
     DRAWN.store(0, Ordering::Release); // no present waits for it
-    eprintln!(
-        "TN_UI_WPE_PAGE_DIED: {}",
-        ["crashed", "used too much memory", "was ended"]
-            .get(reason as usize)
-            .unwrap_or(&"?")
-    );
+    let reason = reason as usize;
+    let shared = Page::with(|page| {
+        page.shared.page_is_gone();
+        page.buttons = 0;
+        Arc::clone(&page.shared)
+    });
+    let Some(shared) = shared else { return };
+    shared.when_the_game_goes_on(move || {
+        eprintln!(
+            "TN_UI_WPE_PAGE_DIED: {}",
+            ["crashed", "used too much memory", "was ended"]
+                .get(reason)
+                .unwrap_or(&"?")
+        );
+        let next = Page::with(|page| {
+            Some((
+                page.api.webkit_web_view_load_uri,
+                page.view,
+                page.revival.next(Instant::now())?,
+            ))
+        });
+        // Outside the borrow: it calls back into the page.
+        if let Some((load, view, uri)) = next.flatten() {
+            // SAFETY: the view lives as long as the page, and the loop that runs this ends before both.
+            unsafe { load(view, CString::new(uri).unwrap_or_default().as_ptr()) };
+        }
+    });
 }
 
 unsafe extern "C" fn serve(request: Ptr, _: Ptr) {
@@ -925,6 +1053,36 @@ fn is_newest(newest: &mut u64, picture: u64) -> bool {
     newer
 }
 
+/// WPEAvailableInputDevices.
+const MOUSE_AND_KEYBOARD: c_uint = 1 | 2;
+
+/// The player gives the page mouse events only, on a touchscreen too. WPE offers touch events whatever the devices are,
+/// and a page then shows its touch controls: the usual question is `"ontouchstart" in window`. WebKit has no setting.
+const NO_TOUCH: &CStr = c"for (const owner of [window, Document.prototype, Element.prototype, HTMLElement.prototype])
+  for (const name of ['ontouchstart', 'ontouchmove', 'ontouchend', 'ontouchcancel']) delete owner[name];";
+
+/// The font of a form control that the page does not style. WPE gives it the text font at 16 px, a browser and the
+/// WebKitGTK page the desktop's own. `font` is GTK's ("Noto Sans 10") and `dpi` its `gtk-xft-dpi`, in 1/1024.
+fn control_style(font: &str, dpi: i32) -> Option<String> {
+    let font = gtk::pango::FontDescription::from_string(font);
+    let family = font.family()?.replace(['"', '\\', ';', '}'], "");
+    let dpi = if dpi > 0 {
+        f64::from(dpi) / 1024.0
+    } else {
+        96.0
+    };
+    let size = (f64::from(font.size()) / f64::from(gtk::pango::SCALE) * dpi / 72.0).floor();
+    (size >= 1.0).then(|| format!("button,input,select,textarea{{font:{size}px \"{family}\"}}"))
+}
+
+/// The page's language from a locale's name: "pt_BR.UTF-8" is "pt-BR", and the C locale is American English.
+fn page_language(locale: &str) -> String {
+    match locale.split(['.', '@']).next().unwrap_or_default() {
+        "" | "C" | "POSIX" => "en-US".into(),
+        name => name.replace('_', "-"),
+    }
+}
+
 /// Whether WebKit's sandbox starts here. WPE has no page without it, and ends the whole game when it fails.
 fn sandbox_starts(bwrap: &str) -> bool {
     // The namespaces of WebKit's page process and of its bus proxy.
@@ -966,19 +1124,23 @@ fn sandbox_starts(bwrap: &str) -> bool {
     false
 }
 
-/// Whether this system can show the page this way. Nothing of WPE is started when it answers no.
-pub fn wanted() -> bool {
-    std::env::var("TN_UI_WPE").is_ok_and(|value| value == "1")
+/// `refusal` for this process. Nothing of WPE is started when there is a reason.
+pub fn refused() -> Option<&'static str> {
+    refusal(
+        std::env::var("TN_UI_WPE").ok().as_deref(),
+        &screen_facts().0,
+        &card_drivers(),
+    )
 }
 
-/// The web thread of a WPE page: `None` when WPE cannot start here, and then none of its types exist yet.
+/// The web thread of a WPE page. The error says why WPE cannot start here, and then none of its types exist yet.
 pub fn web_thread(
     root: PathBuf,
     width: u32,
     height: u32,
     shared: Arc<Shared>,
     ready: &Sender<bool>,
-) -> Option<()> {
+) -> Result<(), String> {
     let api = Api::load()?;
     // SAFETY: two getters without state.
     let version = unsafe {
@@ -989,33 +1151,36 @@ pub fn web_thread(
     };
     if version < (2, 54) {
         // The classes below have another layout there.
-        eprintln!(
-            "TN_UI_WPE_REFUSED: WPE WebKit {}.{} is older than 2.54",
+        return Err(format!(
+            "WPE WebKit {}.{} is older than 2.54",
             version.0, version.1
-        );
-        return None;
+        ));
     }
     if !sandbox_starts("/usr/bin/bwrap") {
-        eprintln!(
-            "TN_UI_WPE_REFUSED: WebKit's sandbox (bwrap, xdg-dbus-proxy) does not start here"
-        );
-        return None;
+        return Err("WebKit's sandbox (bubblewrap, xdg-dbus-proxy) does not start here".into());
     }
-    gtk::init().ok()?; // the display and its keyboard layout, no widget
+    // At most 120 pictures a second: on a 240 Hz screen 240 of them took 0.7 ms of each frame of a large game, 120 none.
+    let (mut layouts, refresh) = screen_facts();
+    let refresh = refresh.clamp(60_000, 120_000);
+    // Every device reads a linear picture, and so does the memory path.
+    if !layouts.contains(&0) {
+        layouts.push(0);
+    }
+    CLOCK.with(|clock| *clock.borrow_mut() = Clock::new(refresh));
+    gtk::init().map_err(|error| error.to_string())?; // the display and its keyboard layout, no widget
     let main_loop = glib::MainLoop::new(None, false);
     // SAFETY: every object here is created, used and released on this thread.
     unsafe {
         let display = (api.wpe_display_headless_new)();
         let mut error: *mut g::GError = null_mut();
         if display.is_null() || (api.wpe_display_connect)(display, &mut error) == 0 {
-            eprintln!("TN_UI_WPE_REFUSED: no headless display");
-            return None;
+            return Err("WPE WebKit has no headless display here".into());
         }
         (api.wpe_display_set_primary)(display);
         let device = (api.wpe_display_get_drm_device)(display);
         let builder = (api.wpe_buffer_formats_builder_new)(device);
         (api.wpe_buffer_formats_builder_append_group)(builder, device, 0);
-        for layout in LAYOUTS {
+        for layout in layouts {
             (api.wpe_buffer_formats_builder_append_format)(builder, AR24, layout);
         }
         let formats = (api.wpe_buffer_formats_builder_end)(builder);
@@ -1040,7 +1205,7 @@ pub fn web_thread(
             (width * 254 / 960) as c_int,
             (height * 254 / 960) as c_int,
         );
-        (api.wpe_screen_set_refresh_rate)(screen, 60_000);
+        (api.wpe_screen_set_refresh_rate)(screen, refresh as c_int);
         SCREEN.with(|slot| slot.set(screen));
         SYNC.with(|slot| {
             slot.set(
@@ -1062,9 +1227,21 @@ pub fn web_thread(
             .cast::<ToplevelClass>();
         (*toplevel).get_screen = window_screen;
 
+        // A headless display names no device, and the page then has no mouse: `@media (hover:hover)` is false, where
+        // Tailwind puts each `hover:` class.
+        (api.wpe_display_set_available_input_devices)(display, MOUSE_AND_KEYBOARD);
+
         // What the WebKitGTK page reads from GTK itself: the desktop's font, its hinting (it decides the width of
-        // small text, and WPE's own default is another one), and whether motion is reduced.
+        // small text, and WPE's own default is another one), whether motion is reduced and whether it is dark.
+        let mut controls = None;
         if let Some(desktop) = gtk::Settings::default() {
+            let dark = desktop.is_gtk_application_prefer_dark_theme()
+                || desktop
+                    .gtk_theme_name()
+                    .is_some_and(|name| name.to_lowercase().ends_with("-dark"));
+            controls = desktop
+                .gtk_font_name()
+                .and_then(|name| control_style(&name, desktop.gtk_xft_dpi()));
             let settings = (api.wpe_display_get_settings)(display);
             let still = std::env::var("TN_UI_REDUCED_MOTION")
                 .map_or(!desktop.is_gtk_enable_animations(), |pin| pin == "1");
@@ -1086,6 +1263,7 @@ pub fn web_thread(
                 ),
                 (c"/wpe-platform/font-name", font),
                 (c"/wpe-platform/reduced-motion", Some(still.to_variant())),
+                (c"/wpe-platform/dark-mode", Some(dark.to_variant())),
             ] {
                 if let Some(value) = value {
                     (api.wpe_settings_set_value)(
@@ -1100,6 +1278,11 @@ pub fn web_thread(
         }
 
         let context = (api.webkit_web_context_new)();
+        let language = CString::new(page_language(&glib::language_names()[0])).unwrap_or_default();
+        (api.webkit_web_context_set_preferred_languages)(
+            context,
+            [language.as_ptr(), null()].as_ptr(),
+        );
         (api.webkit_web_context_register_uri_scheme)(
             context,
             c"threenative".as_ptr(),
@@ -1136,11 +1319,21 @@ pub fn web_thread(
             manager,
             (api.webkit_user_script_new)(select.as_ptr(), 1, 0, null_mut(), null_mut()),
         );
+        (api.webkit_user_content_manager_add_script)(
+            manager,
+            (api.webkit_user_script_new)(NO_TOUCH.as_ptr(), 0, 0, null_mut(), null_mut()),
+        );
         let order = CString::new(offscreen::LAYER_ORDER_STYLE).expect("the style has no zero byte");
         (api.webkit_user_content_manager_add_style_sheet)(
             manager,
             (api.webkit_user_style_sheet_new)(order.as_ptr(), 0, 0, null_mut(), null_mut()),
         );
+        if let Some(style) = controls.and_then(|style| CString::new(style).ok()) {
+            (api.webkit_user_content_manager_add_style_sheet)(
+                manager,
+                (api.webkit_user_style_sheet_new)(style.as_ptr(), 0, 0, null_mut(), null_mut()),
+            );
+        }
         // Without an audio sink the page's process dies on the first media element that loads, so on such a
         // system none does: each one fails as it does for a film that a browser cannot decode.
         let mut policy = null::<c_char>();
@@ -1197,6 +1390,7 @@ pub fn web_thread(
                 counter: 0,
                 read: 0,
                 in_memory: None,
+                revival: Default::default(),
                 main_loop: main_loop.clone(),
             });
         });
@@ -1210,13 +1404,25 @@ pub fn web_thread(
                 api.wpe_toplevel_resize,
                 api.webkit_web_view_load_uri,
             )
-        })?;
+        })
+        .ok_or("the page is in use")?;
         visible(wpe, 1);
         map(wpe);
         resize(toplevel(wpe), width as c_int, height as c_int);
-        load(view, c"threenative://localhost/index.html".as_ptr());
+        load(
+            view,
+            CString::new(offscreen::PAGE).unwrap_or_default().as_ptr(),
+        );
     }
-    println!("TN_UI_WPE:{{\"attached\":true}}");
+    // WebKitGTK cannot take over from here: both libraries have types of the same names, and a process holds one set.
+    glib::source::timeout_add_local_once(Duration::from_secs(10), || {
+        if Page::with(|page| page.counter) == Some(0) {
+            eprintln!(
+                "TN_UI_WPE_NO_PICTURE: the page drew nothing in 10 s, so the game has no HUD yet. TN_UI_WPE=0 starts it with the WebKitGTK page."
+            );
+        }
+    });
+    println!("TN_UI_PAGE:{{\"engine\":\"wpe\"}}");
     glib::source::timeout_add_local(Duration::from_secs(1), || {
         Page::with(|page| page.report());
         glib::ControlFlow::Continue
@@ -1228,7 +1434,7 @@ pub fn web_thread(
         // SAFETY: the view is live until the process ends.
         unsafe { (page.api.webkit_web_view_stop_loading)(page.view) }
     });
-    Some(())
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1242,11 +1448,11 @@ mod tests {
     }
 
     /// Runs the clock of a page that always animates for one second, with news every `news` ms. A picture takes 3 ms.
-    fn answers(news: Option<u64>) -> (usize, Vec<u64>) {
+    fn answers(refresh_mhz: u32, news: Option<u64>) -> (usize, Vec<u64>) {
         use std::time::Duration;
         let ms = Duration::from_millis;
         let start = std::time::Instant::now();
-        let mut clock = super::Clock::new();
+        let mut clock = super::Clock::new(refresh_mhz);
         let (mut drawn_at, mut count, mut waiting_news, mut waits) = (3, 0, None, Vec::new());
         for at in 0..1000 {
             let now = start + ms(at);
@@ -1269,21 +1475,91 @@ mod tests {
     #[test]
     fn a_page_draws_news_at_once_and_keeps_its_rate() {
         // On its own 60 a second, and with news far more often than the page may draw no more than 67.
-        assert!((58..=61).contains(&answers(None).0), "{:?}", answers(None));
         assert!(
-            (64..=68).contains(&answers(Some(4)).0),
+            (58..=61).contains(&answers(60_000, None).0),
             "{:?}",
-            answers(Some(4))
+            answers(60_000, None)
+        );
+        assert!(
+            (64..=68).contains(&answers(60_000, Some(4)).0),
+            "{:?}",
+            answers(60_000, Some(4))
         );
         // A game at 60 frames a second: after the first few, each picture starts with the frame's news.
-        let (count, waits) = answers(Some(17));
+        let (count, waits) = answers(60_000, Some(17));
         assert!(
             (57..=61).contains(&count) && waits[5..].iter().all(|wait| *wait <= 1),
             "{count} {waits:?}"
         );
         // A key now and then: at most 7 ms, where the page's own clock took up to 15.
-        let (_, waits) = answers(Some(149));
+        let (_, waits) = answers(60_000, Some(149));
         assert!(waits.iter().all(|wait| *wait <= 7), "{waits:?}");
+    }
+
+    #[test]
+    fn a_page_on_a_faster_screen_draws_as_often_as_the_screen_shows() {
+        let (count, _) = answers(144_000, None);
+        assert!((120..=146).contains(&count), "{count}"); // the test's clock has steps of 1 ms
+        let (count, _) = answers(144_000, Some(7));
+        assert!((130..=161).contains(&count), "{count}");
+    }
+
+    #[test]
+    fn the_page_is_wpes_where_the_device_takes_its_pictures() {
+        let cards = |drivers: &[&str]| {
+            drivers
+                .iter()
+                .map(|driver| driver.to_string())
+                .collect::<Vec<_>>()
+        };
+        let refusal =
+            |flag, layouts: &[u64], drivers| super::refusal(flag, layouts, &cards(drivers));
+        assert_eq!(refusal(None, &[9, 0], &["nvidia"]), None);
+        assert_eq!(refusal(None, &[9, 0], &["i915"]), None);
+        assert_eq!(refusal(None, &[9, 0], &["i915", "amdgpu"]), None);
+        assert!(refusal(None, &[9, 0], &["i915", "nvidia"])
+            .unwrap()
+            .contains("two graphics cards"));
+        assert!(refusal(None, &[9, 0], &["nvidia", "amdgpu"]).is_some());
+        assert_eq!(refusal(Some("1"), &[9, 0], &["i915", "nvidia"]), None);
+        assert!(refusal(None, &[], &["i915"]).is_some());
+        assert!(refusal(Some("1"), &[], &["nvidia"]).is_some());
+        assert_eq!(refusal(Some("1"), &[], &[]), None);
+        assert!(refusal(Some("0"), &[9, 0], &[]).is_some());
+    }
+
+    #[test]
+    fn a_page_that_died_comes_back_until_it_dies_too_often() {
+        let (start, mut revival) = (
+            std::time::Instant::now(),
+            super::offscreen::Revival::default(),
+        );
+        let mut at = |second| revival.next(start + std::time::Duration::from_secs(second));
+        let page = Some(super::offscreen::PAGE);
+        assert_eq!(
+            [at(0), at(1), at(2), at(3), at(4)],
+            [page, page, page, Some("about:blank"), None]
+        );
+        assert_eq!(
+            at(100),
+            page,
+            "an hour of play may lose its page more than 3 times"
+        );
+    }
+
+    #[test]
+    fn the_page_gets_the_desktops_language_and_control_font() {
+        for (locale, language) in [
+            ("pt_BR.UTF-8", "pt-BR"),
+            ("sr_RS@latin", "sr-RS"),
+            ("de", "de"),
+            ("C.UTF-8", "en-US"),
+        ] {
+            assert_eq!(super::page_language(locale), language);
+        }
+        let style = |font, dpi| super::control_style(font, dpi).unwrap();
+        assert!(style("Noto Sans 10", 96 * 1024).ends_with("{font:13px \"Noto Sans\"}"));
+        assert!(style("Noto Sans 10", 192 * 1024).ends_with("{font:26px \"Noto Sans\"}"));
     }
 
     #[test]

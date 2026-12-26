@@ -436,10 +436,8 @@ public:
     AudioVector3 listenerPosition() const;
     AudioVector3 listenerRight() const;
 
-    bool hasOutput() const {
-        std::lock_guard<std::mutex> lock(lifecycleMutex_);
-        return audioStream_ != nullptr;
-    }
+    /** Whether the output is open. On Linux it opens a moment after the context exists. */
+    bool hasOutput() const;
 
     // Lifecycle
     void resume();
@@ -512,8 +510,8 @@ private:
     std::atomic<float> listenerUpZ_{0.0f};
 
     // SDL audio
-    uint32_t audioDevice_ = 0;
-    SDL_AudioStream* audioStream_ = nullptr;
+    class Output;
+    std::shared_ptr<Output> output_;
     std::atomic<bool> shuttingDown_{false};
 };
 

@@ -152,6 +152,14 @@ globalThis.fetch = async (input, init) => {
   return new Response(globalThis.tn.loadAsset("buffer", path).value, { url });
 };
 
+// V8 leaves the streaming calls to its embedder, so without these only a browser has them. The package is
+// already here: read the whole response, then compile it.
+if (typeof WebAssembly === "object" && !WebAssembly.instantiateStreaming) {
+  const bytes = async (source) => (await source).arrayBuffer();
+  WebAssembly.compileStreaming = async (source) => WebAssembly.compile(await bytes(source));
+  WebAssembly.instantiateStreaming = async (source, imports) => WebAssembly.instantiate(await bytes(source), imports);
+}
+
 // The host supplies a POST-only primitive on dev launches. It owns the destination and TLS.
 const postTelemetry = globalThis.__tnPostTelemetry;
 delete globalThis.__tnPostTelemetry;

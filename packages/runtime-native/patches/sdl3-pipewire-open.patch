@@ -1,0 +1,47 @@
+--- a/SDL_pipewire.c
++++ b/SDL_pipewire.c
+@@ -71,6 +71,7 @@
+ static void (*PIPEWIRE_pw_thread_loop_unlock)(struct pw_thread_loop *);
+ static void (*PIPEWIRE_pw_thread_loop_signal)(struct pw_thread_loop *, bool);
+ static void (*PIPEWIRE_pw_thread_loop_wait)(struct pw_thread_loop *);
++static int (*PIPEWIRE_pw_thread_loop_timed_wait)(struct pw_thread_loop *, int);
+ static int (*PIPEWIRE_pw_thread_loop_start)(struct pw_thread_loop *);
+ static struct pw_context *(*PIPEWIRE_pw_context_new)(struct pw_loop *, struct pw_properties *, size_t);
+ static void (*PIPEWIRE_pw_context_destroy)(struct pw_context *);
+@@ -159,6 +160,7 @@
+     SDL_PIPEWIRE_SYM(pw_thread_loop_unlock);
+     SDL_PIPEWIRE_SYM(pw_thread_loop_signal);
+     SDL_PIPEWIRE_SYM(pw_thread_loop_wait);
++    SDL_PIPEWIRE_SYM(pw_thread_loop_timed_wait);
+     SDL_PIPEWIRE_SYM(pw_thread_loop_start);
+     SDL_PIPEWIRE_SYM(pw_context_new);
+     SDL_PIPEWIRE_SYM(pw_context_destroy);
+@@ -981,7 +983,9 @@
+         if (buf && bufsize) {
+             SDL_memset(buf, device->silence_value, bufsize);
+         }
+-        PIPEWIRE_PlayDevice(device, buf, bufsize);
++        if (buf) {
++            PIPEWIRE_PlayDevice(device, buf, bufsize);
++        }
+         return;
+     }
+ 
+@@ -1227,11 +1231,15 @@
+         return SDL_SetError("Pipewire: Failed to start stream loop");
+     }
+ 
+-    // Wait until all pre-open init flags are set or the stream has failed.
++    // Wait until all pre-open init flags are set or the stream has failed. An output that is slow or gone
++    // (a headset that dropped) does not start the stream: the device then stays open, silent, and plays as
++    // soon as its output starts. The caller holds the device lock, so this wait must end.
+     PIPEWIRE_pw_thread_loop_lock(priv->loop);
+     while (priv->stream_init_status != PW_READY_FLAG_ALL_PREOPEN_BITS &&
+            PIPEWIRE_pw_stream_get_state(priv->stream, NULL) != PW_STREAM_STATE_ERROR) {
+-        PIPEWIRE_pw_thread_loop_wait(priv->loop);
++        if (PIPEWIRE_pw_thread_loop_timed_wait(priv->loop, 1) != 0) {
++            break;
++        }
+     }
+     priv->stream_init_status |= PW_READY_FLAG_OPEN_COMPLETE;
+     PIPEWIRE_pw_thread_loop_unlock(priv->loop);

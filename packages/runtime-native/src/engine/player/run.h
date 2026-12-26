@@ -68,14 +68,14 @@ struct Game {
     /**
      * PRD-554: a UI the game runtime shows over the frame (the V8 player's overlay seam). Every hook is
      * optional; a game with no UI sets none, and this loop links no UI code.
-     * - uiAttach: once the window exists (null when headless); false stops the player by name.
+     * - uiAttach: once the window exists (null when headless), on Linux also the graphics device; false stops the player by name.
      * - uiFrame: at the top of each loop pass, the page's queued frames to the game.
      * - uiDraw: before each present, the page's newest frame handed to the renderer (Renderer::setOverlay).
      * - uiAwait: before a uiDraw that comes right after the game's script, waits for the page's picture of a new state.
      * - uiPointer: a window mouse event in 0..1, true when the UI took it.
      * - uiResize, uiDetach: the window's new size, and teardown.
      */
-    std::function<bool(SDL_Window* window)> uiAttach;
+    std::function<bool(SDL_Window* window, const std::vector<uint64_t>& pictureLayouts)> uiAttach;
     std::function<void()> uiFrame;
     std::function<void(Renderer& renderer)> uiDraw;
     std::function<void(std::chrono::steady_clock::time_point until)> uiAwait;

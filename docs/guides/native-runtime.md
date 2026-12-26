@@ -127,7 +127,7 @@ The container does not ship the web view or windowing stack. The player's machin
 
 | OS | Player prerequisite |
 | --- | --- |
-| Linux | WebKitGTK 4.1 and GTK 3 |
+| Linux | WebKitGTK 4.1 and GTK 3. With WPE WebKit 2.54 or later installed too (`wpewebkit` on Arch), the HUD stays on the graphics card and costs the game about 5 ms less a frame. `TN_UI_WPE=0` turns that off. Games on `engine: "threejs"` keep WebKitGTK |
 | Windows | WebView2 Evergreen Runtime, when WebUI is selected. The installer adds it if missing. |
 | macOS | System WebKit, included with macOS |
 

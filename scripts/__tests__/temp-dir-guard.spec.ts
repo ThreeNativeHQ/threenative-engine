@@ -103,6 +103,18 @@ const allowedProductionCreators = new Map<string, string>([
     "the process exit handler removes the test page's private directory",
   ],
   [
+    "packages/runtime-native/tests/native-engine/player-ui-quit.mjs",
+    "the process exit handler removes the test page's private directory",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-ui-resize.mjs",
+    "the process exit handler removes the test page's private directory",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-ui-select.mjs",
+    "the process exit handler removes the test page's private directory",
+  ],
+  [
     "packages/runtime-native/tests/core-assets-exports.test.mjs",
     "The test removes its import directory in the finally block after bundling each name.",
   ],
@@ -414,6 +426,10 @@ const allowedProductionCreators = new Map<string, string>([
   [
     "scripts/unreal-look/giLocks.ts",
     "The offline compare root links a capture folder into a scratch root removed in finally.",
+  ],
+  [
+    "packages/three-native/scripts/cpp-coverage.test.mjs",
+    "the test's after hook removes its private directory",
   ],
   [
     "packages/three-native/tests/compatibility/run-native.ts",
