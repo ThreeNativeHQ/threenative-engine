@@ -273,7 +273,7 @@ PRD-1032 owns these rows.
 ## Not covered
 
 - **Phones:** no physical phone and no iOS run. The Android emulator ran both arms of the phone rows.
-- **Memory:** heap samples exist for one web kit (open-world, 30 minutes, S-8), the stress lab (web 10 minutes: engine 115 MB flat, JS 47.6 to 48.4 MB from minute 2; native 10 minutes: 694 MB flat) and one private game (flat at 1,290 MB of engine memory). S-11 is a known leak that stays open.
+- **Memory:** heap samples exist for one web kit (open-world, 30 minutes, S-8), the stress lab (web 10 minutes: engine 115 MB flat, JS 47.6 to 48.4 MB from minute 2; native 10 minutes on the final code: 685 to 689 MB) and one private game (flat at 1,290 MB of engine memory). S-11 is a known leak that stays open, and the JS part of S-8 misses its bar (both PRD-1036).
 - **GPU time:** no GPU timing. X032 and X088 depend on it.
 - **Play profiles:** only shooter, collectathon, rts and open-world. MetaHuman and the other kits have none.
 
