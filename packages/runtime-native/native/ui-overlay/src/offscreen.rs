@@ -535,9 +535,12 @@ fn web_thread(
     shared: Arc<Shared>,
     ready: Sender<bool>,
 ) -> bool {
-    if crate::wpe::wanted() && crate::wpe::web_thread(ui_root.clone(), width, height, Arc::clone(&shared), &ready).is_some() {
-        return true;
-    }
+    let why = match crate::wpe::refused() {
+        Some(why) => why,
+        None if crate::wpe::web_thread(ui_root.clone(), width, height, Arc::clone(&shared), &ready).is_some() => return true,
+        None => "WPE WebKit 2.54 or later does not start here",
+    };
+    println!("TN_UI_PAGE:{{\"engine\":\"webkitgtk\",\"why\":\"{why}\"}}");
     if gtk::init().is_err() {
         shared.failed.store(true, Ordering::Release);
         let _ = ready.send(false);

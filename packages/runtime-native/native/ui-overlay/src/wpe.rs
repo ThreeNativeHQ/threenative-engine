@@ -43,13 +43,14 @@ fn screen_facts() -> (Vec<u64>, u32) {
         .clone()
 }
 
-/// `TN_UI_WPE=1` and `0` decide. Unset, the page is WPE's where the graphics device imports its pictures: through
-/// memory it has no advantage over the WebKitGTK page.
-fn chosen(flag: Option<&str>, layouts: &[u64]) -> bool {
+/// Why the page is not WPE's, or `None` when it is to be. `TN_UI_WPE=1` and `0` decide. Unset, the page is WPE's where
+/// the graphics device imports its pictures: through memory it has no advantage over the WebKitGTK page.
+fn refusal(flag: Option<&str>, layouts: &[u64]) -> Option<&'static str> {
     match flag {
-        Some("1") => true,
-        Some("0") => false,
-        _ => !layouts.is_empty(),
+        Some("1") => None,
+        Some("0") => Some("TN_UI_WPE=0"),
+        _ if layouts.is_empty() => Some("the graphics device imports no pictures"),
+        _ => None,
     }
 }
 
@@ -998,9 +999,9 @@ fn sandbox_starts(bwrap: &str) -> bool {
     false
 }
 
-/// Whether this system can show the page this way. Nothing of WPE is started when it answers no.
-pub fn wanted() -> bool {
-    chosen(
+/// `refusal` for this process. Nothing of WPE is started when there is a reason.
+pub fn refused() -> Option<&'static str> {
+    refusal(
         std::env::var("TN_UI_WPE").ok().as_deref(),
         &screen_facts().0,
     )
@@ -1259,7 +1260,7 @@ pub fn web_thread(
         resize(toplevel(wpe), width as c_int, height as c_int);
         load(view, c"threenative://localhost/index.html".as_ptr());
     }
-    println!("TN_UI_WPE:{{\"attached\":true}}");
+    println!("TN_UI_PAGE:{{\"engine\":\"wpe\"}}");
     glib::source::timeout_add_local(Duration::from_secs(1), || {
         Page::with(|page| page.report());
         glib::ControlFlow::Continue
@@ -1343,10 +1344,10 @@ mod tests {
 
     #[test]
     fn the_page_is_wpes_where_the_device_takes_its_pictures() {
-        assert!(super::chosen(None, &[9, 0]));
-        assert!(!super::chosen(None, &[]));
-        assert!(super::chosen(Some("1"), &[]));
-        assert!(!super::chosen(Some("0"), &[9, 0]));
+        assert_eq!(super::refusal(None, &[9, 0]), None);
+        assert!(super::refusal(None, &[]).is_some());
+        assert_eq!(super::refusal(Some("1"), &[]), None);
+        assert!(super::refusal(Some("0"), &[9, 0]).is_some());
     }
 
     #[test]
