@@ -7,6 +7,8 @@
 // expose them as three's single background property.
 
 #include <memory>
+#include <optional>
+#include <map>
 #include <vector>
 #include <string_view>
 
@@ -81,12 +83,22 @@ class Mesh : public Object3D {
 
     /** three's updateMorphTargets: one zero influence per morph target the geometry carries. */
     void updateMorphTargets() {
-        morphTargetInfluences.clear();
         if (!geometry) return;
-        const std::size_t count = !geometry->morphPositions.empty() ? geometry->morphPositions.size()
-                                                                     : geometry->morphNormals.size();
-        morphTargetInfluences.assign(count, 0.0);
+        const auto& attributes = geometry->morphPositions.empty() ? geometry->morphNormals : geometry->morphPositions;
+        if (attributes.empty()) return;
+        morphTargetInfluences.assign(attributes.size(), 0.0);
+        hasInfluences = true;
+        auto& names = morphTargetDictionary.emplace();
+        for (size_t i = 0; i < attributes.size(); ++i) {
+            const auto& attr = attributes[i];
+            names[attr && !attr->name.empty() ? attr->name : std::to_string(i)] = i;
+        }
+        ++dictionaryRevision;
     }
+    // A plain Object3D source lacks these fields. Preserve undefined separately from explicit null.
+    bool missingGeometry = false, missingMaterial = false, missingCount = false, hasInfluences = false;
+    std::optional<std::map<std::string, size_t>> morphTargetDictionary;
+    uint64_t dictionaryRevision = 0;
     /** three r185's Mesh.count: one draw for a plain mesh, overridden by InstancedMesh/Sprite instance counts. */
     double count = 1;
     std::vector<double> morphTargetInfluences;

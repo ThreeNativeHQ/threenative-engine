@@ -602,14 +602,6 @@ bool copyObject(Object3D& target, const Object3D& source, bool recursive, std::s
         target.copy(source);
     }
 
-    if (auto* dstMesh = dynamic_cast<Mesh*>(&target)) {
-        if (const auto* srcMesh = dynamic_cast<const Mesh*>(&source)) {
-            dstMesh->geometry = srcMesh->geometry;
-            dstMesh->material = srcMesh->material;
-            dstMesh->materials = srcMesh->materials;
-            dstMesh->morphTargetInfluences = srcMesh->morphTargetInfluences;
-        }
-    }
     if (auto* dstInst = dynamic_cast<InstancedMesh*>(&target)) {
         if (const auto* srcInst = dynamic_cast<const InstancedMesh*>(&source)) {
             dstInst->count = srcInst->count;
@@ -710,6 +702,36 @@ bool copyObject(Object3D& target, const Object3D& source, bool recursive, std::s
             Event copied{"__tnCopyChild", nullptr, next.get()};
             target.dispatchEvent(copied);
             target.add(*next);
+        }
+    }
+    if (auto* mesh = dynamic_cast<Mesh*>(&target)) {
+        const auto* from = dynamic_cast<const Mesh*>(&source);
+        const auto* sprite = dynamic_cast<const Sprite*>(from);
+        const auto* instances = dynamic_cast<const InstancedMesh*>(from);
+        mesh->missingMaterial = !from || from->missingMaterial;
+        mesh->material = from ? from->material : nullptr;
+        if (from) mesh->materials = from->materials;
+        else mesh->materials.clear();
+        mesh->missingCount = !from || from->missingCount || dynamic_cast<const Line*>(from) ||
+                             dynamic_cast<const Points*>(from);
+        if (!mesh->missingCount) {
+            const double count = sprite ? sprite->count : instances ? instances->count : from->count;
+            if (auto* dst = dynamic_cast<Sprite*>(mesh)) {
+                if (!(count >= 0 && count <= UINT32_MAX && std::floor(count) == count)) {
+                    error = "Sprite count must be a whole number of instances";
+                    return false;
+                }
+                dst->count = static_cast<uint32_t>(count);
+            } else mesh->count = count;
+        }
+        if (!dynamic_cast<Sprite*>(mesh)) {
+            mesh->missingGeometry = !from || from->missingGeometry;
+            mesh->geometry = from ? from->geometry : nullptr;
+            mesh->hasInfluences = from && from->hasInfluences;
+            if (from) mesh->morphTargetInfluences = from->morphTargetInfluences;
+            else mesh->morphTargetInfluences.clear();
+            mesh->morphTargetDictionary = from ? from->morphTargetDictionary : std::nullopt;
+            ++mesh->dictionaryRevision;
         }
     }
     return true;

@@ -1326,6 +1326,9 @@ export function defineBrowserClasses(
           if (method === "__tnInstancedLodAttach")
             for (const level of args[0] as object[]) engineCounted.add(level);
           if (method === "copy") {
+            // A childadded listener can read the destination before its resources are copied.
+            labels.delete(this);
+            assignedGeometries.delete(this);
             shapes.delete(this);
             itemSizes.delete(this);
             // An attribute copy replaces the engine's array: the game's shadow of the old one is stale.

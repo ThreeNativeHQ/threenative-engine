@@ -8312,6 +8312,15 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "morphTargetDictionary",
+          "type": "{ [x: string]: number; } | undefined",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -11632,8 +11641,7 @@
           "lifetime": "owned",
           "default": "undefined, _but rebuilt by .updateMorphTargets()._",
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -18878,6 +18886,15 @@
         {
           "name": "material",
           "type": "Material",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "morphTargetDictionary",
+          "type": "{ [x: string]: number; } | undefined",
           "mutable": true,
           "lifetime": "owned",
           "status": {

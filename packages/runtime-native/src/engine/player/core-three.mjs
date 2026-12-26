@@ -672,6 +672,8 @@ defineObjectSurface({
   indexClasses: { 16: Uint16BufferAttribute, 32: Uint32BufferAttribute },
   bufferAttribute: BufferAttribute,
   geometries,
+  sprite: Sprite,
+  meshes: [Mesh, SkinnedMesh, InstancedMesh, BatchedMesh, Points, Line, LineSegments, LineLoop],
   curves: [ArcCurve, CatmullRomCurve3, CubicBezierCurve, CubicBezierCurve3, CurvePath, EllipseCurve,
     LineCurve, LineCurve3, Path, QuadraticBezierCurve, QuadraticBezierCurve3, Shape, SplineCurve],
   shape: Shape,

@@ -1079,6 +1079,116 @@ function objectCopyEffect(ns: Ns, target: Obj, args: unknown[], invoke: () => un
   ]);
 }
 
+function renderableCopyEffect(
+  ns: Ns,
+  name: string,
+  target: Obj,
+  label: string,
+  args: unknown[],
+  invoke: () => unknown,
+) {
+  const source = args[0] as Obj;
+  const sprite = name === "Sprite";
+  const counted = sprite || name === "Mesh" || name === "QuadMesh";
+  const heldGeometry = target.geometry;
+  const heldCamera = target.camera;
+  const center = target.center as import("three").Vector2 | undefined;
+  if (sprite) center?.set(0.1, 0.9);
+  if (counted) target.count = 6;
+  if (/^(Mesh|InstancedMesh|SkinnedMesh|Sprite)(,|$)/u.test(label)) source.count = 3;
+  if (/^Sprite(,|$)/u.test(label)) {
+    // Sprites normally share a geometry, which hides an accidental geometry assignment.
+    source.geometry = neu(ns, "BoxGeometry");
+    (source.center as import("three").Vector2).set(0.25, 0.75);
+  }
+  if (!sprite) {
+    target.morphTargetInfluences = [0.875];
+    target.morphTargetDictionary = { stale: 0 };
+    if (/^(Mesh|SkinnedMesh|Line|LineSegments|Points)(,|$)/u.test(label)) {
+      source.morphTargetInfluences = [0.25, 0.5];
+      source.morphTargetDictionary = { left: 0, right: 1 };
+    }
+  }
+  // Keep the omitted Mesh overload single-material and exercise a material array on the explicit call.
+  if (label === "Mesh, true") source.material = [source.material, neu(ns, "MeshBasicMaterial")];
+  const geometry = source.geometry;
+  const material = source.material;
+  const count = source.count;
+  const oldWeights = target.morphTargetInfluences as number[] | undefined;
+  const oldNames = target.morphTargetDictionary as Record<string, number> | undefined;
+  const heldMaterial = target.material;
+  const during: number[] = [];
+  const observe = () => {
+    during.push(Number(heldGeometry === target.geometry), Number(heldMaterial === target.material));
+  };
+  const node = target as unknown as import("three").Object3D;
+  node.addEventListener("childadded", observe);
+  const base = objectCopyEffect(ns, target, args, invoke);
+  node.removeEventListener("childadded", observe);
+  if (oldWeights) oldWeights[0] = -7;
+  if (oldNames) oldNames.left = 9;
+  const copied = target.material;
+  const values = [
+    ...base.values,
+    ...during,
+    Number(target.geometry === heldGeometry),
+    Number(target.geometry === geometry),
+    Number(target.geometry === undefined),
+    Number(source.geometry === geometry),
+    Number(copied === material),
+    Number(copied === undefined),
+  ];
+  if (Array.isArray(material)) {
+    const slots = Array.isArray(copied) ? copied : [];
+    values.push(slots.length, Number(slots[0] === material[0]), Number(slots[1] === material[1]));
+    slots.reverse();
+    values.push(
+      Number((source.material as unknown[])[0] === slots[0]),
+      Number(target.material === slots),
+      Number((target.material as unknown[])?.[0] === slots[0]),
+    );
+  } else values.push(Number(source.material === material));
+  if (counted)
+    values.push(
+      Number(target.count === count),
+      Number(source.count === count),
+      Number(count === undefined),
+    );
+  if (name === "QuadMesh") values.push(Number(target.camera === heldCamera && !!heldCamera));
+  if (sprite) {
+    const current = target.center as import("three").Vector2;
+    const from = source.center as import("three").Vector2 | undefined;
+    values.push(Number(current === center), Number(current !== from), current.x, current.y);
+    current.x = 0.875;
+    values.push(from?.x ?? -1);
+  } else {
+    const mesh = target as unknown as import("three").Mesh;
+    const from = source as unknown as Partial<import("three").Mesh>;
+    const weights = mesh.morphTargetInfluences;
+    const names = mesh.morphTargetDictionary;
+    values.push(
+      Number(weights === undefined),
+      Number(names === undefined),
+      Number(weights === from.morphTargetInfluences),
+      Number(names === from.morphTargetDictionary),
+      weights?.length ?? -1,
+      ...(weights ?? []),
+      Object.keys(names ?? {}).length,
+      names?.left ?? -1,
+      names?.right ?? -1,
+    );
+    if (weights?.length) weights[0] = 0.625;
+    if (names) names.left = 1;
+    values.push(
+      mesh.morphTargetInfluences?.[0] ?? -1,
+      mesh.morphTargetDictionary?.left ?? -1,
+      from.morphTargetInfluences?.[0] ?? -1,
+      from.morphTargetDictionary?.left ?? -1,
+    );
+  }
+  return new ObservedEffect(values);
+}
+
 function lookupEffect(ns: Ns, target: Obj, label: string, args: unknown[], invoke: () => unknown) {
   const { Object3D } = ns as typeof import("three");
   const node = target as unknown as import("three").Object3D;
@@ -1787,6 +1897,11 @@ function methodCase(
       }
       if (method === "copy" && /^(Object3D|Group|Bone)$/u.test(className))
         return objectCopyEffect(ns, target, args, invoke);
+      if (
+        method === "copy" &&
+        /^(Mesh|Line|LineLoop|LineSegments|Points|QuadMesh|Sprite)$/u.test(className)
+      )
+        return renderableCopyEffect(ns, className, target, list.label, args, invoke);
       if (object3D && method === "getObjectById")
         // The fixture reads id before measurement. Probe a fresh property on the same receiver.
         return lookupEffect(ns, target, list.label, args, () =>
@@ -2704,6 +2819,16 @@ function fieldCases(
       run: (ns, measure) => {
         const target = receiver(ns, className);
         const result = measure(() => target[field]);
+        if (field === "morphTargetInfluences" || field === "morphTargetDictionary") {
+          const values = [Number(field in target), Number(result === undefined)];
+          const entry = field === "morphTargetInfluences" ? "0" : "first";
+          target[field] = field === "morphTargetInfluences" ? [0.5] : { first: 1 };
+          const current = target[field] as Record<string, number>;
+          values.push(current[entry] ?? -1);
+          current[entry] = 2;
+          values.push((target[field] as Record<string, number>)[entry] ?? -1);
+          return new ObservedEffect(values);
+        }
         if (sample.isTexture && field === "updateRanges" && Array.isArray(result)) {
           const texture = target as unknown as import("three").Texture;
           const other = receiver(ns, className);

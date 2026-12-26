@@ -1107,6 +1107,7 @@ constructor();
 morphTargetInfluences: number[] | undefined;
 geometry: BufferGeometry;
 material: Material;
+morphTargetDictionary: { [x: string]: number; } | undefined;
 
   updateMorphTargets(): void;
 
@@ -2320,6 +2321,7 @@ constructor();
 morphTargetInfluences: number[] | undefined;
 geometry: BufferGeometry;
 material: Material;
+morphTargetDictionary: { [x: string]: number; } | undefined;
 
   updateMorphTargets(): void;
 }

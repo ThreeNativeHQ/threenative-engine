@@ -261,6 +261,12 @@ With the expanded observer, the previous build failed 52 length-cache and three 
 
 The same 20,319 cases now give 11,033 paired passes, up 58 against that RED. All prior passing IDs remain. Of 611 curve sampling cases, 506 passed and 105 upstream refusals remain visible. Wasm smoke, three native ABI groups, eight V8 groups and 227 focused tests passed. Native fixtures retained 96 passes and 111 blocked. Each target still has 765 gaps. The 5,782 ordered matches sample 88 method IDs with 6,996 unsampled. Raw core remains 1,299/2,727. Both acceptance checks stay open.
 
+### Renderable copy and morph state
+
+The strengthened observer exposed 273 copy mismatches and 18 morph-field mismatches on each backend. A preliminary result that changed nine mismatches to unsupported was rejected. The observer now checks actual dictionary and influence edits. Review also added retained-array writes, material slot reversal and child listener reads. The shared C++ engine copies resource references, counts and morph state after children. Facade views preserve material slot aliasing and isolate stale morph writes.
+
+All 291 cases passed on both targets with no lost prior passes. Paired passes reached 11,324/20,319 and each target retains 756 gaps. Raw core reached 1,302/2,727. Ordered C++ matches stayed at 5,782 across 88 sampled method IDs. The new parity results do not establish end-to-end ownership. The focused run passed 228 tests, type checking, Wasm smoke, three ABI groups and eight V8 groups. Native fixtures passed 96 with 111 blocked. Both acceptance checks stay open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

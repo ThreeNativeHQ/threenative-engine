@@ -2781,32 +2781,65 @@ void registerMesh(ClassBinding& b) {
         return a.at(1);
     };
     b.members["geometry"] = [](void* self, const Args&, Store& store) -> Value {
+        if (as<Mesh>(self)->missingGeometry) return Value::undefined();
         return store.share("BufferGeometry", as<Mesh>(self)->geometry);
     };
     // three's Mesh.geometry is a plain property: a game swaps it (Midway's LOD and merged hulls).
     b.setters["geometry"] = [](void* self, const Value& value, Store& store) {
         as<Mesh>(self)->geometry = geometryArg(store, value);
+        as<Mesh>(self)->missingGeometry = false;
     };
     // morphTargetInfluences: a plain array three sizes from the geometry's morph targets.
-    b.getters["count"] = [](void* self) { return Value::of(as<Mesh>(self)->count); };
-    b.setters["count"] = [](void* self, const Value& v) { as<Mesh>(self)->count = number(v); };
+    b.getters["count"] = [](void* self) { return as<Mesh>(self)->missingCount ? Value::undefined() : Value::of(as<Mesh>(self)->count); };
+    b.setters["count"] = [](void* self, const Value& v) { as<Mesh>(self)->count = number(v); as<Mesh>(self)->missingCount = false; };
     b.methods["updateMorphTargets"] = [](void* self, const Args&, Store&) {
         as<Mesh>(self)->updateMorphTargets();
         return Value{};
     };
-    b.getters["morphTargetInfluences"] = [](void* self) { return Value::list(as<Mesh>(self)->morphTargetInfluences); };
+    b.getters["__dictionaryRevision"] = [](void* self) { return Value::of(double(as<Mesh>(self)->dictionaryRevision)); };
+    b.getters["morphTargetDictionary"] = [](void* self) {
+        const auto& names = as<Mesh>(self)->morphTargetDictionary;
+        if (!names) return Value::undefined();
+        std::vector<std::pair<std::string, Value>> fields;
+        for (const auto& [name, index] : *names) fields.emplace_back(name, Value::of(double(index)));
+        return Value::record(std::move(fields));
+    };
+    b.setters["morphTargetDictionary"] = [](void* self, const Value& v) {
+        auto& names = as<Mesh>(self)->morphTargetDictionary;
+        if (v.kind == Value::Kind::Undefined) names.reset();
+        else {
+            if (v.kind != Value::Kind::Record) throw Unsupported{"expected morph target dictionary"};
+            std::map<std::string, size_t> next;
+            for (const auto& [key, value] : v.fields) {
+                const double index = number(value);
+                if (!(index >= 0 && index <= UINT32_MAX && index == std::floor(index)))
+                    throw Unsupported{"invalid morph target index"};
+                next[key] = static_cast<size_t>(index);
+            }
+            names = std::move(next);
+        }
+        ++as<Mesh>(self)->dictionaryRevision;
+    };
+    b.getters["morphTargetInfluences"] = [](void* self) {
+        const auto& mesh = *as<Mesh>(self);
+        return mesh.hasInfluences || !mesh.morphTargetInfluences.empty()
+            ? Value::list(mesh.morphTargetInfluences) : Value::undefined();
+    };
     b.setters["morphTargetInfluences"] = [](void* self, const Value& v) {
         auto& influences = as<Mesh>(self)->morphTargetInfluences;
         if (v.kind == Value::Kind::Null || v.kind == Value::Kind::Undefined) {
             influences.clear();
+            as<Mesh>(self)->hasInfluences = false;
             return;
         }
         if (v.kind == Value::Kind::Numbers) {
+            as<Mesh>(self)->hasInfluences = true;
             influences = v.numbers;
             return;
         }
         if (v.kind == Value::Kind::Array) {
             influences.clear();
+            as<Mesh>(self)->hasInfluences = true;
             influences.reserve(v.items.size());
             for (const auto& item : v.items) influences.push_back(number(item));
             return;
@@ -2823,10 +2856,12 @@ void registerMesh(ClassBinding& b) {
             auto& influences = as<Mesh>(self)->morphTargetInfluences;
             if (std::size_t(i) >= influences.size()) influences.resize(i + 1, 0.0); // a JS array grows
             influences[i] = number(v);
+            as<Mesh>(self)->hasInfluences = true;
         };
     }
     b.members["material"] = [](void* self, const Args&, Store& store) -> Value {
         const Mesh& mesh = *as<Mesh>(self);
+        if (mesh.missingMaterial) return Value::undefined();
         if (!mesh.materials.empty()) {
             std::vector<Value> slots;
             for (const auto& material : mesh.materials)
@@ -2845,6 +2880,7 @@ void registerMesh(ClassBinding& b) {
             mesh.materials.clear();
             mesh.material = materialArg(store, value);
         }
+        mesh.missingMaterial = false;
     };
 }
 
@@ -3921,15 +3957,19 @@ void registerSceneBindings(Registry& classes) {
     }
     auto& sprite = classes["Sprite"];
     registerMesh(sprite);
+    sprite.getters.erase("morphTargetDictionary");
+    sprite.setters.erase("morphTargetDictionary");
+    sprite.getters.erase("__dictionaryRevision");
     sprite.methods.erase("getVertexPosition");  // three's Sprite is no Mesh: it has no vertex reader
     sprite.ctor = [](const Args& a, Store& store) {
         return std::static_pointer_cast<void>(std::make_shared<Sprite>(a.empty() ? nullptr : materialArg(store, a.at(0))));
     };
-    sprite.getters["count"] = [](void* self) { return Value::of(double(as<Sprite>(self)->count)); };
+    sprite.getters["count"] = [](void* self) { return as<Sprite>(self)->missingCount ? Value::undefined() : Value::of(double(as<Sprite>(self)->count)); };
     sprite.setters["count"] = [](void* self, const Value& v) {
         const double n = number(v);
         if (!std::isfinite(n) || n < 0 || n != std::floor(n) || n > UINT32_MAX) throw Unsupported{"Sprite count must be a whole number of instances"};
         as<Sprite>(self)->count = static_cast<uint32_t>(n);
+        as<Sprite>(self)->missingCount = false;
     };
     fixedMember(sprite, "center", memberAliasMethod(&Sprite::center, "Vector2"));
     for (int i = 0; i < 2; ++i) {

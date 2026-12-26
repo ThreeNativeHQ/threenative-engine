@@ -2,6 +2,7 @@
 // `native_engine_wasm_api_sweep` ctest over the Wasm ABI module; this spec pins how it expands types.
 import {
   AnimationClip,
+  BoxGeometry,
   BufferAttribute,
   BufferGeometry,
   CurvePath,
@@ -10,12 +11,16 @@ import {
   Float32BufferAttribute,
   LOD,
   LineCurve,
+  Mesh,
   MeshBasicMaterial,
+  MeshStandardMaterial,
   Object3D,
   Path,
   PerspectiveCamera,
   Quaternion,
   Shape,
+  Sprite,
+  SpriteMaterial,
   Texture,
   Vector2,
   Vector3,
@@ -520,6 +525,85 @@ it("detects shared or transient scene metadata and animation lists", () => {
         runCases(selected, upstream, () => ({ ...upstream, Object3D: candidate })).outcomes[id],
       ).toBe("mismatch");
   }
+});
+
+it("distinguishes shared render resources, copied morph state and Sprite geometry", () => {
+  const upstream = {
+    Object3D,
+    Vector3,
+    Mesh,
+    BoxGeometry,
+    MeshStandardMaterial,
+    MeshBasicMaterial,
+    Sprite,
+    SpriteMaterial,
+  };
+  const parameters = [
+    { name: "source", type: "Object3D", optional: false },
+    { name: "recursive", type: "boolean", optional: true },
+  ];
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "Object3D",
+        {
+          name: "Object3D",
+          kind: "class",
+          constructor: [],
+          methods: [{ name: "copy", overloads: [{ parameters }] }],
+        },
+      ],
+    ]),
+  );
+  const check = (id: string, replacement: Record<string, unknown>) => {
+    const selected = cases.filter((one) => one.id === id);
+    expect(runCases(selected, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(runCases(selected, upstream, () => ({ ...upstream, ...replacement })).outcomes[id]).toBe(
+      "mismatch",
+    );
+  };
+  for (const change of [
+    (to: Mesh, from: Mesh) => {
+      to.material = from.material;
+    },
+    (to: Mesh, from: Mesh) => {
+      to.morphTargetInfluences = from.morphTargetInfluences;
+    },
+    (to: Mesh, from: Mesh) => {
+      to.morphTargetDictionary = from.morphTargetDictionary;
+    },
+    (to: Mesh) => {
+      to.count = 1;
+    },
+  ]) {
+    class Wrong extends Mesh {
+      override copy(source: Mesh, recursive?: boolean) {
+        super.copy(source, recursive);
+        change(this, source);
+        return this;
+      }
+    }
+    check("Mesh.copy(Mesh, true)", { Mesh: Wrong });
+  }
+  class Stale extends Mesh {
+    override copy(source: Mesh, recursive?: boolean) {
+      const held = this.geometry;
+      super.copy(source, recursive);
+      this.geometry = held;
+      return this;
+    }
+  }
+  check("Mesh.copy(Mesh)", { Mesh: Stale });
+  check("Mesh.copy(Object3D, false)", { Mesh: Stale });
+  class Replaced extends Sprite {
+    override copy(source: Sprite, recursive?: boolean) {
+      super.copy(source, recursive);
+      this.geometry = source.geometry;
+      return this;
+    }
+  }
+  check("Sprite.copy(Sprite)", { Sprite: Replaced });
 });
 
 it("observes Object3D copy state, recursion, independent descendants and metadata", () => {

@@ -12,6 +12,8 @@ export interface ISurfaceClasses {
   readonly bufferGeometry: Constructor;
   readonly indexClasses?: Readonly<Record<16 | 32, Constructor>>;
   readonly geometries: readonly Constructor[];
+  readonly sprite?: Constructor;
+  readonly meshes?: readonly Constructor[];
   readonly curves?: readonly Constructor[];
   readonly shape?: Constructor;
   readonly lod?: Constructor;
@@ -689,6 +691,132 @@ function defineLevelView(lod: Constructor) {
   }
 }
 
+// The ABI returns material slots by value. A Sprite shares the source array on copy,
+// while a Mesh gets an independent array referencing the same material objects.
+function defineRenderableViews(meshes: readonly Constructor[], sprite?: Constructor) {
+  type Slots = { view: unknown[]; owners: Map<WeakRef<object>, (value: unknown[]) => void> };
+  const materials = new WeakMap<object, Slots>();
+  const generations = new WeakMap<object, object>();
+  for (const ctor of sprite ? [...meshes, sprite] : meshes) {
+    const proto = ctor.prototype;
+    const slots = Object.getOwnPropertyDescriptor(proto, "material");
+    const copy = Object.getOwnPropertyDescriptor(proto, "copy");
+    if (!slots?.get || !slots.set || !copy?.value) continue;
+    const { get, set } = slots;
+    function attach(owner: object, group: Slots) {
+      materials.set(owner, group);
+      group.owners.set(new WeakRef(owner), set);
+    }
+    Object.defineProperty(proto, "material", {
+      ...slots,
+      get(this: object) {
+        const prior = materials.get(this);
+        if (prior) return prior.view;
+        const array = get.call(this);
+        if (!Array.isArray(array)) return array;
+        const owners: Slots["owners"] = new Map();
+        const view = new Proxy(array, {
+          set(target, key, value) {
+            if (!Reflect.set(target, key, value)) return false;
+            for (const [ref, write] of owners) {
+              const owner = ref.deref();
+              if (!owner || materials.get(owner)?.view !== view) owners.delete(ref);
+              else write.call(owner, target);
+            }
+            return true;
+          },
+        });
+        attach(this, { view, owners });
+        return view;
+      },
+      set(this: object, value: unknown) {
+        set.call(this, value);
+        materials.delete(this);
+      },
+    });
+    const weights = Object.getOwnPropertyDescriptor(proto, "morphTargetInfluences");
+    if (weights?.get && weights.set) {
+      const read = weights.get;
+      Object.defineProperty(proto, "morphTargetInfluences", {
+        ...weights,
+        get(this: object) {
+          const live = read.call(this);
+          if (!Array.isArray(live)) return live;
+          const generation = generations.get(this);
+          return new Proxy(live.slice(), {
+            set: (target, key, value) => {
+              if (generations.get(this) === generation && !Reflect.set(live, key, value))
+                return false;
+              return Reflect.set(target, key, value);
+            },
+          });
+        },
+        set(this: object, value: unknown) {
+          weights.set?.call(this, value);
+          generations.set(this, {});
+        },
+      });
+    }
+    Object.defineProperty(proto, "copy", {
+      ...copy,
+      value(this: object, source: object, ...args: unknown[]) {
+        const result = copy.value.call(this, source, ...args);
+        generations.set(this, {});
+        if (ctor === sprite) {
+          const value = (source as { material?: unknown }).material;
+          const group = Array.isArray(value) && materials.get(source);
+          if (group) {
+            if (group !== materials.get(this)) attach(this, group);
+            return result;
+          }
+        }
+        materials.delete(this);
+        return result;
+      },
+    });
+  }
+}
+
+// A copied dictionary is a new record. Retained views from before a copy no longer write through.
+function defineMorphDictionary(ctor: Constructor) {
+  const prototype = ctor.prototype;
+  const field = Object.getOwnPropertyDescriptor(prototype, "morphTargetDictionary");
+  if (!field?.get || !field.set) return;
+  const { get, set } = field;
+  type Mesh = { readonly __dictionaryRevision: number };
+  const held = new WeakMap<Mesh, { revision: number; view: object }>();
+  Object.defineProperty(prototype, "morphTargetDictionary", {
+    ...field,
+    get(this: Mesh) {
+      let revision = this.__dictionaryRevision;
+      const cached = held.get(this);
+      if (cached && cached.revision === revision) return cached.view;
+      const names = get.call(this);
+      if (names === undefined) return undefined;
+      const sync = () => {
+        if (this.__dictionaryRevision !== revision) return;
+        set.call(this, names);
+        revision = this.__dictionaryRevision;
+        held.set(this, { revision, view });
+      };
+      const view: object = new Proxy(names, {
+        defineProperty(target, key, descriptor) {
+          const changed = Reflect.defineProperty(target, key, descriptor);
+          if (changed) sync();
+          return changed;
+        },
+        deleteProperty(target, key) {
+          const changed = Reflect.deleteProperty(target, key);
+          if (changed) sync();
+          return changed;
+        },
+      });
+      held.set(this, { revision, view });
+      return view;
+    },
+  });
+}
+
 // The ABI copies numeric arrays. Both reads must expose one JS array until C++ rebuilds the cache.
 function defineCurveCache(ctor: Constructor) {
   const prototype = ctor.prototype;
@@ -747,6 +875,8 @@ export function defineObjectSurface(classes: ISurfaceClasses): void {
     classes.bufferAttribute,
     classes.indexClasses,
   );
+  defineRenderableViews(classes.meshes ?? [], classes.sprite);
+  for (const mesh of classes.meshes ?? []) defineMorphDictionary(mesh);
   for (const curve of classes.curves ?? []) defineCurveCache(curve);
   if (classes.lod !== undefined) defineLevelView(classes.lod);
   if (classes.shape !== undefined) defineShapeHoles(classes.shape);
