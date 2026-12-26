@@ -16,6 +16,7 @@ export interface ISurfaceClasses {
   readonly shape?: Constructor;
   readonly raycaster?: Constructor;
   readonly cameras?: readonly Constructor[];
+  readonly skeleton?: Constructor;
   /** The back end's BufferAttribute, which `computeTangents` builds the tangent attribute from. */
   readonly bufferAttribute?: new (
     array: Float32Array,
@@ -395,10 +396,48 @@ function defineCameraView(camera: Constructor): void {
   }
 }
 
+// The ABI transfers a numeric snapshot. Three keeps a Float32Array alive until Skeleton.init.
+function defineSkeletonPalette(skeleton: Constructor): void {
+  const proto = skeleton.prototype as Prototype;
+  const read = Object.getOwnPropertyDescriptor(proto, "boneMatrices")?.get;
+  if (!read) return;
+  const palettes = new WeakMap<object, { version: number; array: Float32Array }>();
+  const palette = function (this: object) {
+    const version = (this as { __paletteVersion: number }).__paletteVersion;
+    const held = palettes.get(this);
+    if (held && held.version === version) return held.array;
+    const values = read.call(this) as ArrayLike<number>;
+    if (held && held.array.length === values.length) {
+      held.array.set(values);
+      held.version = version;
+      return held.array;
+    }
+    const array = new Float32Array(values);
+    palettes.set(this, { version, array });
+    return array;
+  };
+  Object.defineProperty(proto, "boneMatrices", { configurable: true, get: palette });
+  for (const name of ["update", "init"]) {
+    const call = proto[name];
+    if (typeof call !== "function") continue;
+    Object.defineProperty(proto, name, {
+      configurable: true,
+      writable: true,
+      value(this: object, ...args: unknown[]) {
+        const result = Reflect.apply(call, this, args);
+        if (name === "init") palettes.delete(this);
+        else if (palettes.has(this)) palette.call(this);
+        return result;
+      },
+    });
+  }
+}
+
 /** Attaches the shared views to a back end's engine classes. */
 export function defineObjectSurface(classes: ISurfaceClasses): void {
   defineGeometrySurface(classes.bufferGeometry, classes.geometries, classes.bufferAttribute);
   if (classes.shape !== undefined) defineShapeHoles(classes.shape);
+  if (classes.skeleton !== undefined) defineSkeletonPalette(classes.skeleton);
   for (const camera of classes.cameras ?? []) defineCameraView(camera);
   if (classes.raycaster !== undefined) defineRaycasterParams(classes.raycaster);
   for (const material of classes.materials) {

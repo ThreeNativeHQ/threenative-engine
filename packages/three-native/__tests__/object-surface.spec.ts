@@ -268,3 +268,44 @@ it("retains a camera view through clear and forwards projection edits to its own
   expect(camera.view).toBe(view);
   expect(new Camera().view).toBeNull();
 });
+
+it("keeps a held skeleton palette live on update and replaces it only on init", () => {
+  class Rig {
+    value = 0;
+    __paletteVersion = 0;
+    get boneMatrices() {
+      return [this.value];
+    }
+    update() {
+      this.__paletteVersion++;
+      this.value = 0.1;
+    }
+    init() {
+      this.__paletteVersion++;
+      this.value = 0;
+    }
+  }
+  defineObjectSurface({
+    bufferGeometry: BufferGeometry,
+    geometries: [],
+    materials: [],
+    skeleton: Rig,
+  });
+  const rig = new Rig();
+  const initial = rig.boneMatrices;
+  expect(initial).toBeInstanceOf(Float32Array);
+  initial[0] = 7;
+  expect(rig.boneMatrices[0]).toBe(7);
+  rig.update();
+  expect(initial[0]).toBe(Math.fround(0.1));
+  expect(rig.boneMatrices).toBe(initial);
+  rig.value = 8;
+  rig.__paletteVersion++;
+  expect(rig.boneMatrices).toBe(initial);
+  expect(initial[0]).toBe(8);
+  rig.update();
+  rig.init();
+  expect(rig.boneMatrices).not.toBe(initial);
+  expect(rig.boneMatrices[0]).toBe(0);
+  expect(initial[0]).toBe(Math.fround(0.1));
+});

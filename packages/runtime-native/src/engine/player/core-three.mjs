@@ -669,6 +669,7 @@ defineObjectSurface({
   shape: Shape,
   raycaster: Raycaster,
   cameras: [PerspectiveCamera, OrthographicCamera],
+  skeleton: Skeleton,
   materials: [
     LineBasicMaterial,
     MeshBasicMaterial,

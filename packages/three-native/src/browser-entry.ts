@@ -217,6 +217,7 @@ export async function bindWebEngine(
         ? {}
         : { bufferAttribute: classes.BufferAttribute as never }),
       cameras: extending("Camera"),
+      ...(classes.Skeleton === undefined ? {} : { skeleton: classes.Skeleton }),
       materials: extending("Material"),
     });
   // TSL through the engine's shared name table (tn_tsl_call), when the module carries it.

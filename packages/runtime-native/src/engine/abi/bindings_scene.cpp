@@ -2849,15 +2849,25 @@ void registerSkeleton(ClassBinding& b) {
             for (const Value& ref : refsOf(a.at(1))) inverses.push_back(store.ref<Matrix4>(ref, "Matrix4"));
         return std::static_pointer_cast<void>(std::make_shared<Skeleton>(std::move(bones), std::move(inverses)));
     };
-    b.methods["update"] = [](void* self, const Args&, Store&) { as<Skeleton>(self)->update(); return Value{}; };
-    b.methods["pose"] = [](void* self, const Args&, Store&) { as<Skeleton>(self)->pose(); return Value{}; };
+    b.methods["init"] = [](void* self, const Args&, Store&) { as<Skeleton>(self)->init(); return Value::undefined(); };
+    b.methods["update"] = [](void* self, const Args&, Store&) { as<Skeleton>(self)->update(); return Value::undefined(); };
+    b.methods["pose"] = [](void* self, const Args&, Store&) { as<Skeleton>(self)->pose(); return Value::undefined(); };
     b.methods["calculateInverses"] = [](void* self, const Args&, Store&) {
         as<Skeleton>(self)->calculateInverses();
-        return Value{};
+        return Value::undefined();
+    };
+    b.getters["__paletteVersion"] = [](void* self) {
+        auto& skeleton = *as<Skeleton>(self);
+        skeleton.revokeGpuSkinning();
+        skeleton.ensureWorldPalette();
+        return Value::of(double(skeleton.boneMatricesVersion()));
     };
     b.getters["boneMatrices"] = [](void* self) {
-        as<Skeleton>(self)->update();
-        const std::vector<float>& m = as<Skeleton>(self)->boneMatrices;
+        // A read exposes a deferred renderer palette but does not perform an authored update.
+        auto& skeleton = *as<Skeleton>(self);
+        skeleton.revokeGpuSkinning();
+        skeleton.ensureWorldPalette();
+        const auto& m = skeleton.boneMatrices;
         return Value::list(std::vector<double>(m.begin(), m.end()));
     };
     b.members["bones"] = [](void* self, const Args&, Store& store) {

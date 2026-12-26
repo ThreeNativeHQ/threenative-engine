@@ -411,6 +411,75 @@ function observedEffect(
   return undefined;
 }
 
+function skeletonCase(method: string, populated: boolean): ICase {
+  return {
+    id: `Skeleton.${method === "boneMatrices" ? "boneMatrices (read)" : `${method}()`}${populated ? " [two bones]" : ""}`,
+    owner: "Skeleton",
+    run(ns, measure) {
+      const { Bone, Skeleton } = ns as typeof import("three");
+      const bones = populated ? ([new Bone(), new Bone()] as const) : ([] as const);
+      if (bones.length) {
+        const [root, child] = bones;
+        root.add(child);
+        root.position.set(1, 2, 3);
+        child.position.set(0, 1, 0);
+        root.updateMatrixWorld(true);
+      }
+      const rig = neu(ns, "Skeleton", [...bones]) as unknown as InstanceType<typeof Skeleton>;
+      if (bones.length) {
+        const [root, child] = bones;
+        root.position.x = 7;
+        child.position.y = 4;
+        if (method === "pose") {
+          child.quaternion.set(0, 0, 0.6, 0.8);
+          child.scale.set(2, 3, 4);
+        }
+        root.updateMatrixWorld(true);
+      }
+      if (method === "init") rig.update();
+      const held = rig.boneMatrices;
+      if (!held) throw Error("missing initial palette");
+      const initial = Array.from(held);
+      const answer = measure(() =>
+        method === "boneMatrices"
+          ? rig.boneMatrices
+          : ((rig as unknown as Obj)[method] as Fn).call(rig),
+      );
+      if (method !== "boneMatrices" && answer !== undefined) return answer;
+      const heldAfterCall = Array.from(held);
+      const palette = method === "boneMatrices" ? (answer as ArrayLike<number>) : rig.boneMatrices;
+      if (!palette) throw Error("missing bone matrices");
+      return new ObservedEffect([
+        rig.bones.length,
+        rig.boneInverses.length,
+        Number(palette instanceof Float32Array),
+        Number(held === palette),
+        ...initial,
+        ...heldAfterCall,
+        ...Array.from(held),
+        palette.length,
+        ...Array.from(palette),
+        ...rig.boneInverses.flatMap((matrix) => Array.from(matrix.elements)),
+        ...bones.flatMap((bone, i) => [
+          Number(rig.bones[i] === bone),
+          bone.position.x,
+          bone.position.y,
+          bone.position.z,
+          bone.quaternion.x,
+          bone.quaternion.y,
+          bone.quaternion.z,
+          bone.quaternion.w,
+          bone.scale.x,
+          bone.scale.y,
+          bone.scale.z,
+          ...bone.matrix.elements,
+          ...bone.matrixWorld.elements,
+        ]),
+      ]);
+    },
+  };
+}
+
 function cameraReplacement(owner: string, copy: boolean, clear: boolean): ICase {
   return {
     id: `${owner}.${copy ? "copy" : "view = "}${clear ? " [null view]" : " [new view]"}`,
@@ -771,7 +840,7 @@ function methodCases(
 ): ICase[] {
   const cases = new Map<string, ICase>();
   for (const method of prototypeMethods(sample)) {
-    if (SKIP_METHOD.test(method)) {
+    if (SKIP_METHOD.test(method) && !(className === "Skeleton" && method === "init")) {
       ungenerated.push(`method ${className}.${method}`);
       continue;
     }
@@ -827,6 +896,17 @@ function methodCases(
         ) {
           const seeded = methodCase(className, method, list, sample, false, true);
           cases.set(seeded.id, seeded);
+        }
+        if (
+          className === "Skeleton" &&
+          /^(init|pose|calculateInverses|update)$/u.test(method) &&
+          !list.label
+        ) {
+          for (const populated of [false, true]) {
+            const test = skeletonCase(method, populated);
+            cases.set(test.id, test);
+          }
+          continue;
         }
         const one = methodCase(className, method, list, sample);
         if (!cases.has(one.id)) cases.set(one.id, one);
@@ -906,6 +986,7 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
       continue;
     }
     if (className === "BatchedMesh") cases.push(...batchQueries());
+    if (className === "Skeleton") cases.push(skeletonCase("boneMatrices", true));
     if (className === "PerspectiveCamera" || className === "OrthographicCamera")
       for (const copy of [false, true])
         for (const clear of [false, true]) cases.push(cameraReplacement(className, copy, clear));

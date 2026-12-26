@@ -2729,6 +2729,8 @@ boneInverses: Matrix4[];
   update(): void;
 
   getBoneByName(name: string): undefined | Bone;
+
+  init(): void;
 }
 
 /** Catalog supported: three/webgpu/SkinnedMesh. */

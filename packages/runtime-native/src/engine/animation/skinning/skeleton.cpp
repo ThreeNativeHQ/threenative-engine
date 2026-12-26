@@ -126,6 +126,7 @@ void Skeleton::refreshBoneLiveness() const {
 
 void Skeleton::init() {
     revokeGpuSkinning();
+    paletteDue_ = false;
     markPoseChanged();
     ++boneMatricesVersion_;
     lastBoneEvaluations_.clear();

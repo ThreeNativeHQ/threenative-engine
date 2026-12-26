@@ -93,6 +93,12 @@ PerspectiveCamera and OrthographicCamera expose the C++ view fields through the 
 
 All 71 focused tests and the package typecheck passed on Debian. Native camera culling, orthographic projection, scene and geometry_shapes passed. The registry matched and the inventory retained 7,084 IDs. Native fixtures retained 96 passes and 111 blocks. The 18,399-case sweep has 4,325 paired passes, 859 Wasm gaps and 875 native gaps. It remains red. Unsupported, class-blocked and upstream-refused shapes remain open.
 
+### Skeleton poses and palette reads
+
+The C++ binding now exposes init and returns undefined for pose, update and calculateInverses. A palette read resolves pending renderer work without computing a new pose. The facade keeps the same Float32Array through updates and replaces it on init. Review caught a pending update overwriting the initialized palette, a getter erasing local edits and an observer reading the array too late. The regression tests failed before the corrections and passed afterward. The two-bone cases now check held values immediately, local and world matrices, inverse matrices, quaternion and scale.
+
+On 18,405 identical IDs, seven mismatches and two throws became passes on each target. No other verdict changed. The 4,334 paired passes include 887 of the original 1,728 Wasm failures. The check remains red with 856 Wasm and 872 native gaps. Skeleton clone, bone textures and disposal are still open. The fresh registry matched at 1,284 of 2,727 direct core IDs. All seven native skeleton and GPU bind checks passed. Native fixtures retained 96 passes and 111 blocks. The 75 focused tests and package typecheck passed on Debian before the final internal registry snapshot refresh.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

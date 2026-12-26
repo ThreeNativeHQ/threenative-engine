@@ -10650,8 +10650,8 @@
     },
     "Skeleton": {
       "constructor": true,
-      "methods": ["calculateInverses", "getBoneByName", "pose", "update"],
-      "getters": ["__boneInverses", "boneMatrices", "bones.length"],
+      "methods": ["calculateInverses", "getBoneByName", "init", "pose", "update"],
+      "getters": ["__boneInverses", "__paletteVersion", "boneMatrices", "bones.length"],
       "setters": ["boneInverses"],
       "members": ["boneInverses", "bones"],
       "callbacks": [],

@@ -21543,6 +21543,19 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "init",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
         }
       ]
     },
