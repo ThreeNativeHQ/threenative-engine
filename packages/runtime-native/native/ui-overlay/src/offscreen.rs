@@ -2233,6 +2233,57 @@ requestAnimationFrame(next);
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+    /// The page drew on a 16 ms timer of its own, so a state of the game waited for it, and on 0 to 16 ms more. The
+    /// marker keeps the page drawing, as a HUD in a fight does.
+    #[test]
+    #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]
+    fn a_state_of_the_game_is_in_the_pages_next_picture_at_once() {
+        use std::time::{Duration, Instant};
+        std::env::set_var("TN_UI_WPE", "1");
+        std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+        let directory = std::env::temp_dir().join(format!("tn-ui-state-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("index.html"), r#"<!doctype html><style>div { position: fixed; width: 32px; height: 32px }</style>
+<div id="state" style="left:0;top:0;background:#000"></div><div id="marker" style="top:64px;background:#a22"></div>
+<script>
+let frame = 0;
+window.__tnUiReceive = (on) => { state.style.background = on === "on" ? "white" : "black"; };
+const next = () => { marker.style.left = `${frame++ % 100}px`; requestAnimationFrame(next); };
+requestAnimationFrame(next);
+window.webkit.messageHandlers.tnHost.postMessage("ready");
+</script>"#).unwrap();
+        let mut overlay = super::spawn(directory.clone(), 160, 120).expect("WPE WebKit must start");
+        let start = Instant::now();
+        while overlay.shared.take_inbound().is_none() {
+            assert!(start.elapsed() < Duration::from_secs(15), "the page must talk");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        let mut waits: Vec<_> = (0..40u64).map(|round| {
+            // Every phase of a 16 ms clock.
+            std::thread::sleep(Duration::from_millis(100 + round * 7 % 16));
+            let on = round % 2 == 0;
+            let posted = Instant::now();
+            overlay.shared.send(Command::Post(if on { "on" } else { "off" }.to_string()));
+            loop {
+                if let Some(view) = overlay.shared.frames.acquire() {
+                    // SAFETY: the held frame lives until the next acquire, and it is BGRA.
+                    let green = unsafe { *view.pixels.add(16 * view.stride as usize + 16 * 4 + 1) };
+                    if (green > 128) == on {
+                        break posted.elapsed();
+                    }
+                }
+                assert!(posted.elapsed() < Duration::from_secs(5), "state {round} must be drawn");
+                std::thread::sleep(Duration::from_micros(200));
+            }
+        }).collect();
+        waits.sort();
+        println!("a state is in the picture after {:?}, the slowest of 40 {:?}", waits[20], waits[39]);
+        assert!(waits[20] < Duration::from_millis(8), "{waits:?}");
+        overlay.detach();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     /// WebKit ends the whole process when its sandbox does not start, so such a system keeps the WebKitGTK page.
     #[test]
     #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]

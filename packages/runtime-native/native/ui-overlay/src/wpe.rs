@@ -108,6 +108,12 @@ api! {
     wpe_view_get_toplevel: fn(Ptr) -> Ptr;
     wpe_toplevel_resize: fn(Ptr, c_int, c_int) -> c_int;
     wpe_view_buffer_rendered: fn(Ptr, Ptr);
+    wpe_toplevel_headless_get_type: fn() -> usize;
+    wpe_screen_get_type: fn() -> usize;
+    wpe_screen_set_size: fn(Ptr, c_int, c_int);
+    wpe_screen_set_physical_size: fn(Ptr, c_int, c_int);
+    wpe_screen_set_refresh_rate: fn(Ptr, c_int);
+    wpe_screen_sync_observer_get_type: fn() -> usize;
     wpe_view_buffer_released: fn(Ptr, Ptr);
     wpe_view_event: fn(Ptr, Ptr);
     wpe_event_pointer_button_new: fn(c_int, Ptr, c_int, u32, c_uint, c_uint, c_double, c_double, c_uint) -> Ptr;
@@ -159,8 +165,29 @@ struct DisplayClass {
     parent: gobject::GObjectClass,
     before: [Ptr; 5],
     get_preferred_buffer_formats: unsafe extern "C" fn(Ptr) -> Ptr,
-    between: [Ptr; 3],
+    get_n_screens: unsafe extern "C" fn(Ptr) -> c_uint,
+    get_screen: unsafe extern "C" fn(Ptr, c_uint) -> Ptr,
+    get_drm_device: Ptr,
     use_explicit_sync: unsafe extern "C" fn(Ptr) -> c_int,
+}
+#[repr(C)]
+struct ToplevelClass {
+    parent: gobject::GObjectClass,
+    set_title: Ptr,
+    get_screen: unsafe extern "C" fn(Ptr) -> Ptr,
+}
+#[repr(C)]
+struct ScreenClass {
+    parent: gobject::GObjectClass,
+    invalidate: Ptr,
+    get_sync_observer: unsafe extern "C" fn(Ptr) -> Ptr,
+}
+#[repr(C)]
+struct SyncClass {
+    parent: gobject::GObjectClass,
+    start: unsafe extern "C" fn(Ptr),
+    stop: unsafe extern "C" fn(Ptr),
+    sync: unsafe extern "C" fn(Ptr),
 }
 #[repr(C)]
 struct ViewClass {
@@ -200,6 +227,19 @@ pub struct SharedFrames {
 
 /// The buffers whose copy is submitted, each with the fence of that copy.
 static DONE: Mutex<VecDeque<(u64, c_int)>> = Mutex::new(VecDeque::new());
+
+/// How many states the game sent, how many the page had at its last beat, and how many its newest picture shows. On
+/// a page with a CSS animation the first picture after a beat can still be the animation's, one step before the state.
+pub static POSTED: AtomicU64 = AtomicU64::new(0);
+static SERVED: AtomicU64 = AtomicU64::new(0);
+static BEAT_HAS: AtomicU64 = AtomicU64::new(0);
+static DRAWN: AtomicU64 = AtomicU64::new(0);
+
+/// The newest picture shows the newest state.
+pub fn state_drawn() -> bool {
+    let drawn = DRAWN.load(Ordering::Acquire);
+    drawn == 0 || drawn >= POSTED.load(Ordering::Acquire) // 0: another page, or no picture yet
+}
 
 /// What `done` gets for a picture that this graphics card cannot copy.
 const NOT_COPIED: c_int = -2;
@@ -335,7 +375,8 @@ impl Page {
     /// Publish a picture as the WebKitGTK page does, through memory.
     fn read(&mut self, buffer: Ptr) {
         // SAFETY: the buffer is live, and `rendered` set its number.
-        let picture = unsafe { gobject::g_object_get_data(buffer.cast(), c"tn-picture".as_ptr()) } as u64;
+        let picture =
+            unsafe { gobject::g_object_get_data(buffer.cast(), c"tn-picture".as_ptr()) } as u64;
         if !is_newest(&mut self.read, picture) {
             return;
         }
@@ -349,7 +390,11 @@ impl Page {
             let fence = (api.wpe_buffer_take_rendering_fence)(buffer);
             if fence >= 0 {
                 // Nothing else orders the read below after the page's drawing.
-                let mut drawn = g::GPollFD { fd: fence, events: g::G_IO_IN as u16, revents: 0 };
+                let mut drawn = g::GPollFD {
+                    fd: fence,
+                    events: g::G_IO_IN as u16,
+                    revents: 0,
+                };
                 g::g_poll(&mut drawn, 1, 100);
                 drop(OwnedFd::from_raw_fd(fence));
             }
@@ -514,8 +559,10 @@ impl Page {
 
 /// Runs the commands the game queued. Called on the web thread.
 pub fn service() {
+    let mut news = false;
     Page::with(|page| {
         while let Some(command) = page.shared.take_command() {
+            news |= !matches!(command, Command::Stop | Command::Resize { .. });
             match command {
                 Command::Stop => return page.main_loop.quit(),
                 Command::Resize { width, height } => {
@@ -532,10 +579,13 @@ pub fn service() {
                         }
                     }
                 }
-                Command::Post(frame) => page.evaluate(&format!(
-                    "window.__tnUiReceive && window.__tnUiReceive({})",
-                    offscreen::serde_frame(&frame)
-                )),
+                Command::Post(frame) => {
+                    SERVED.fetch_add(1, Ordering::Relaxed);
+                    page.evaluate(&format!(
+                        "window.__tnUiReceive && window.__tnUiReceive({})",
+                        offscreen::serde_frame(&frame)
+                    ))
+                }
                 Command::Pointer {
                     kind,
                     nx,
@@ -553,21 +603,196 @@ pub fn service() {
             }
         }
     });
+    // After the news itself, so the picture that this starts shows it.
+    if news {
+        CLOCK.with(|clock| clock.borrow_mut().news(Instant::now()));
+        answer_when_due();
+    }
 }
 
 unsafe extern "C" fn preferred_formats(_display: Ptr) -> Ptr {
     FORMATS.with(|formats| formats.get())
+}
+/// A new class, `name`, which is `parent` with the changes that `init` makes.
+unsafe fn derived(parent: usize, name: &CStr, init: unsafe extern "C" fn(Ptr, Ptr)) -> usize {
+    let mut query = std::mem::zeroed::<gobject::GTypeQuery>();
+    gobject::g_type_query(parent, &mut query);
+    gobject::g_type_register_static_simple(
+        parent,
+        name.as_ptr(),
+        query.class_size,
+        Some(init),
+        query.instance_size,
+        None,
+        0,
+    )
+}
+unsafe extern "C" fn screen_class(class: Ptr, _: Ptr) {
+    (*class.cast::<ScreenClass>()).get_sync_observer = screen_sync;
+}
+unsafe extern "C" fn sync_class(class: Ptr, _: Ptr) {
+    (*class.cast::<SyncClass>()).start = start_beats;
+    (*class.cast::<SyncClass>()).stop = stop_beats;
+}
+unsafe extern "C" fn one_screen(_display: Ptr) -> c_uint {
+    1
+}
+unsafe extern "C" fn the_screen(_display: Ptr, index: c_uint) -> Ptr {
+    if index == 0 {
+        SCREEN.with(|screen| screen.get())
+    } else {
+        null_mut()
+    }
+}
+unsafe extern "C" fn window_screen(_toplevel: Ptr) -> Ptr {
+    SCREEN.with(|screen| screen.get())
+}
+unsafe extern "C" fn screen_sync(_screen: Ptr) -> Ptr {
+    SYNC.with(|sync| sync.get())
+}
+/// The page wants beats. The first one comes from the loop, because WebKit holds its lock here.
+unsafe extern "C" fn start_beats(_sync: Ptr) {
+    BEATING.with(|beating| beating.set(true));
+    CLOCK.with(|clock| {
+        let mut clock = clock.borrow_mut();
+        if clock.due.is_none() {
+            clock.drawn(Instant::now());
+        }
+    });
+    answer_when_due();
+}
+unsafe extern "C" fn stop_beats(_sync: Ptr) {
+    BEATING.with(|beating| beating.set(false));
 }
 unsafe extern "C" fn explicit_sync(_display: Ptr) -> c_int {
     1
 }
 thread_local! {
     static FORMATS: std::cell::Cell<Ptr> = const { std::cell::Cell::new(null_mut()) };
-    /// When the last picture was, or will be, answered as shown.
-    static SHOWN: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+    static SCREEN: std::cell::Cell<Ptr> = const { std::cell::Cell::new(null_mut()) };
+    static SYNC: std::cell::Cell<Ptr> = const { std::cell::Cell::new(null_mut()) };
+    /// The page asked for beats: something on it changes or animates.
+    static BEATING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static CLOCK: RefCell<Clock> = const { RefCell::new(Clock::new()) };
+    /// A picture was answered since the last beat.
+    static SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The view and the picture that WebKit waits to hear about, and the number of the timer that will answer.
+    static WAITING: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
+    static TIMER: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
-/// A little below the page's own clock of 60 a second, so a page that draws on that clock is not held back.
-const PICTURE_INTERVAL: Duration = Duration::from_millis(15);
+
+/// When the page gets its next beat: at once after news from the game, otherwise 60 times a second. The beat drives the
+/// page's own drawing, and the answer that a picture was shown, which is the only clock of a CSS animation: with an
+/// answer at once, a page with one drew 190 pictures a second, and none but the newest reached the game.
+struct Clock {
+    last: Option<Instant>,
+    /// How much earlier than `INTERVAL` the next beat may come, saved up by the later ones.
+    early: Duration,
+    /// News started the last beat, so the next ones are expected with the game's frames.
+    follows: bool,
+    due: Option<Instant>,
+}
+
+impl Clock {
+    /// The mean over time is not shorter than this, however often the game sends news.
+    const INTERVAL: Duration = Duration::from_millis(15);
+    /// For a page that follows the game: longer than a frame at 60 a second, so the frame's news comes first.
+    const FOLLOWING: Duration = Duration::from_millis(20);
+    /// Longer than `INTERVAL`, so that a page on its own saves up what the next news needs.
+    const FREE: Duration = Duration::from_micros(16_700);
+    const EARLY: Duration = Duration::from_millis(12);
+
+    const fn new() -> Self {
+        Self {
+            last: None,
+            early: Self::EARLY,
+            follows: false,
+            due: None,
+        }
+    }
+
+    /// A beat went out, or WebKit drew a picture without one.
+    fn drawn(&mut self, now: Instant) {
+        let interval = if self.follows {
+            Self::FOLLOWING
+        } else {
+            Self::FREE
+        };
+        self.due = Some(self.last.map_or(now, |last| (last + interval).max(now)));
+        self.follows = false;
+    }
+
+    /// The page got a state or an input. Its next picture starts now, if the rate allows.
+    fn news(&mut self, now: Instant) {
+        self.follows = true;
+        if let (Some(due), Some(last)) = (self.due, self.last) {
+            self.due = Some(due.min((last + Self::INTERVAL - self.early).max(now)));
+        }
+    }
+
+    fn answered(&mut self, now: Instant) {
+        if let Some(last) = self.last {
+            self.early = (self.early + (now - last))
+                .saturating_sub(Self::INTERVAL)
+                .min(Self::EARLY);
+        }
+        self.last = Some(now);
+        self.due = None;
+    }
+}
+
+/// Answers the waiting picture at the time that the clock says. A later call replaces the time.
+fn answer_when_due() {
+    let Some(due) = CLOCK.with(|clock| clock.borrow().due) else {
+        return;
+    };
+    let timer = TIMER.with(|timer| {
+        timer.set(timer.get() + 1);
+        timer.get()
+    });
+    glib::source::timeout_add_local_full(
+        due.saturating_duration_since(Instant::now()),
+        glib::Priority::HIGH,
+        move || {
+            if TIMER.with(|newest| newest.get()) == timer {
+                beat();
+            }
+            glib::ControlFlow::Break
+        },
+    );
+}
+
+/// One beat: the last picture is shown, and the page may draw the next one.
+fn beat() {
+    CLOCK.with(|clock| clock.borrow_mut().answered(Instant::now()));
+    answer();
+    SHOWN.with(|shown| shown.set(false));
+    BEAT_HAS.store(SERVED.load(Ordering::Relaxed), Ordering::Relaxed);
+    if BEATING.with(|beating| beating.get()) {
+        let sync = SYNC.with(|sync| sync.get());
+        // SAFETY: the object lives until the process ends, and `sync` is the parent's own function.
+        unsafe {
+            let class = (*sync.cast::<gobject::GTypeInstance>())
+                .g_class
+                .cast::<SyncClass>();
+            ((*class).sync)(sync);
+        }
+        CLOCK.with(|clock| clock.borrow_mut().drawn(Instant::now()));
+        answer_when_due();
+    }
+}
+
+fn answer() {
+    let Some((view, buffer)) = WAITING.with(|waiting| waiting.take()) else {
+        return;
+    };
+    Page::with(|page| {
+        // SAFETY: the view lives as long as the page, and `render_buffer` took a reference to the buffer.
+        unsafe { (page.api.wpe_view_buffer_rendered)(view as Ptr, buffer as Ptr) }
+    });
+    // SAFETY: the reference of `render_buffer`.
+    unsafe { gobject::g_object_unref(buffer as *mut gobject::GObject) };
+}
 
 unsafe extern "C" fn render_buffer(
     view: Ptr,
@@ -577,20 +802,25 @@ unsafe extern "C" fn render_buffer(
     _: *mut *mut g::GError,
 ) -> c_int {
     Page::with(|page| page.rendered(buffer));
-    // This answer starts the next picture of a CSS animation, which has no other clock: at once, a page with one
-    // drew 190 pictures a second, and none but the newest reached the game. A change after a pause waits for nothing.
-    let now = Instant::now();
-    let due = SHOWN.with(|shown| {
-        let due = shown.get().map_or(now, |last| (last + PICTURE_INTERVAL).max(now));
-        shown.set(Some(due));
-        due
+    DRAWN.store(BEAT_HAS.load(Ordering::Relaxed), Ordering::Release);
+    answer(); // WebKit waits for one picture at a time
+    let buffer = gobject::g_object_ref(buffer.cast()) as usize;
+    WAITING.with(|waiting| waiting.set(Some((view as usize, buffer))));
+    CLOCK.with(|clock| {
+        let mut clock = clock.borrow_mut();
+        if clock.due.is_none() {
+            clock.drawn(Instant::now());
+        }
     });
-    let (view, buffer) = (view as usize, gobject::g_object_ref(buffer.cast()) as usize);
-    glib::source::timeout_add_local_full(due - now, glib::Priority::HIGH, move || {
-        Page::with(|page| (page.api.wpe_view_buffer_rendered)(view as Ptr, buffer as Ptr));
-        gobject::g_object_unref(buffer as *mut gobject::GObject);
-        glib::ControlFlow::Break
-    });
+    answer_when_due();
+    // The beat already sets the rate, so the picture it started does not wait for the next beat. Only one: a CSS
+    // animation draws again after each answer.
+    if BEATING.with(|beating| beating.get()) && !SHOWN.with(|shown| shown.replace(true)) {
+        glib::source::idle_add_local_full(glib::Priority::HIGH, || {
+            answer();
+            glib::ControlFlow::Break
+        });
+    }
     1
 }
 
@@ -694,8 +924,24 @@ fn is_newest(newest: &mut u64, picture: u64) -> bool {
 fn sandbox_starts(bwrap: &str) -> bool {
     // The namespaces of WebKit's page process and of its bus proxy.
     let probe = std::process::Command::new(bwrap)
-        .args(["--unshare-uts", "--unshare-pid", "--unshare-ipc", "--unshare-net", "--new-session"])
-        .args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"])
+        .args([
+            "--unshare-uts",
+            "--unshare-pid",
+            "--unshare-ipc",
+            "--unshare-net",
+            "--new-session",
+        ])
+        .args([
+            "--ro-bind",
+            "/",
+            "/",
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
+            "--tmpfs",
+            "/tmp",
+        ])
         .args(["--", "/usr/bin/xdg-dbus-proxy", "--version"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -745,7 +991,9 @@ pub fn web_thread(
         return None;
     }
     if !sandbox_starts("/usr/bin/bwrap") {
-        eprintln!("TN_UI_WPE_REFUSED: WebKit's sandbox (bwrap, xdg-dbus-proxy) does not start here");
+        eprintln!(
+            "TN_UI_WPE_REFUSED: WebKit's sandbox (bwrap, xdg-dbus-proxy) does not start here"
+        );
         return None;
     }
     gtk::init().ok()?; // the display and its keyboard layout, no widget
@@ -773,6 +1021,41 @@ pub fn web_thread(
             .cast::<DisplayClass>();
         (*class).get_preferred_buffer_formats = preferred_formats;
         (*class).use_explicit_sync = explicit_sync;
+        // Without a screen WebKit draws on a timer of its own, 16 ms apart and in step with nothing.
+        let screen = gobject::g_object_new(
+            derived((api.wpe_screen_get_type)(), c"TnUiScreen", screen_class),
+            c"id".as_ptr(),
+            1 as c_uint,
+            null::<c_char>(),
+        )
+        .cast::<c_void>();
+        (api.wpe_screen_set_size)(screen, width as c_int, height as c_int);
+        (api.wpe_screen_set_physical_size)(
+            screen,
+            (width * 254 / 960) as c_int,
+            (height * 254 / 960) as c_int,
+        );
+        (api.wpe_screen_set_refresh_rate)(screen, 60_000);
+        SCREEN.with(|slot| slot.set(screen));
+        SYNC.with(|slot| {
+            slot.set(
+                gobject::g_object_new(
+                    derived(
+                        (api.wpe_screen_sync_observer_get_type)(),
+                        c"TnUiScreenSync",
+                        sync_class,
+                    ),
+                    null::<c_char>(),
+                )
+                .cast(),
+            )
+        });
+        (*class).get_n_screens = one_screen;
+        (*class).get_screen = the_screen;
+        // The page asks its window for the screen. A headless window has none, and the page then gets the timer.
+        let toplevel = gobject::g_type_class_ref((api.wpe_toplevel_headless_get_type)())
+            .cast::<ToplevelClass>();
+        (*toplevel).get_screen = window_screen;
 
         // What the WebKitGTK page reads from GTK itself: the desktop's font, its hinting (it decides the width of
         // small text, and WPE's own default is another one), and whether motion is reduced.
@@ -781,7 +1064,10 @@ pub fn web_thread(
             let still = std::env::var("TN_UI_REDUCED_MOTION")
                 .map_or(!desktop.is_gtk_enable_animations(), |pin| pin == "1");
             let font = desktop.gtk_font_name().map(|name| name.to_variant());
-            let hinting = match desktop.property::<Option<String>>("gtk-xft-hintstyle").as_deref() {
+            let hinting = match desktop
+                .property::<Option<String>>("gtk-xft-hintstyle")
+                .as_deref()
+            {
                 _ if desktop.property::<i32>("gtk-xft-hinting") == 0 => 0u8,
                 Some("hintnone") => 0,
                 Some("hintslight") => 1,
@@ -789,12 +1075,21 @@ pub fn web_thread(
                 _ => 2,
             };
             for (key, value) in [
-                (c"/wpe-platform/font-hinting-style", Some(hinting.to_variant())),
+                (
+                    c"/wpe-platform/font-hinting-style",
+                    Some(hinting.to_variant()),
+                ),
                 (c"/wpe-platform/font-name", font),
                 (c"/wpe-platform/reduced-motion", Some(still.to_variant())),
             ] {
                 if let Some(value) = value {
-                    (api.wpe_settings_set_value)(settings, key.as_ptr(), value.to_glib_none().0, 1, null_mut());
+                    (api.wpe_settings_set_value)(
+                        settings,
+                        key.as_ptr(),
+                        value.to_glib_none().0,
+                        1,
+                        null_mut(),
+                    );
                 }
             }
         }
@@ -836,8 +1131,7 @@ pub fn web_thread(
             manager,
             (api.webkit_user_script_new)(select.as_ptr(), 1, 0, null_mut(), null_mut()),
         );
-        let order =
-            CString::new(offscreen::LAYER_ORDER_STYLE).expect("the style has no zero byte");
+        let order = CString::new(offscreen::LAYER_ORDER_STYLE).expect("the style has no zero byte");
         (api.webkit_user_content_manager_add_style_sheet)(
             manager,
             (api.webkit_user_style_sheet_new)(order.as_ptr(), 0, 0, null_mut(), null_mut()),
@@ -942,6 +1236,51 @@ mod tests {
         assert_eq!(shown, [true, true, false, true]);
     }
 
+    /// Runs the clock of a page that always animates for one second, with news every `news` ms. A picture takes 3 ms.
+    fn answers(news: Option<u64>) -> (usize, Vec<u64>) {
+        use std::time::Duration;
+        let ms = Duration::from_millis;
+        let start = std::time::Instant::now();
+        let mut clock = super::Clock::new();
+        let (mut drawn_at, mut count, mut waiting_news, mut waits) = (3, 0, None, Vec::new());
+        for at in 0..1000 {
+            let now = start + ms(at);
+            if at == drawn_at {
+                clock.drawn(now);
+            }
+            if news.is_some_and(|news| at % news == news / 2) {
+                clock.news(now);
+                waiting_news.get_or_insert(at);
+            }
+            if clock.due.is_some_and(|due| due <= now) {
+                clock.answered(now);
+                (drawn_at, count) = (at + 3, count + 1);
+                waits.extend(waiting_news.take().map(|since| at - since));
+            }
+        }
+        (count, waits)
+    }
+
+    #[test]
+    fn a_page_draws_news_at_once_and_keeps_its_rate() {
+        // On its own 60 a second, and with news far more often than the page may draw no more than 67.
+        assert!((58..=61).contains(&answers(None).0), "{:?}", answers(None));
+        assert!(
+            (64..=68).contains(&answers(Some(4)).0),
+            "{:?}",
+            answers(Some(4))
+        );
+        // A game at 60 frames a second: after the first few, each picture starts with the frame's news.
+        let (count, waits) = answers(Some(17));
+        assert!(
+            (57..=61).contains(&count) && waits[5..].iter().all(|wait| *wait <= 1),
+            "{count} {waits:?}"
+        );
+        // A key now and then: at most 7 ms, where the page's own clock took up to 15.
+        let (_, waits) = answers(Some(149));
+        assert!(waits.iter().all(|wait| *wait <= 7), "{waits:?}");
+    }
+
     #[test]
     fn a_system_without_the_sandbox_is_seen_before_wpe_starts() {
         assert!(!super::sandbox_starts("/nonexistent/bwrap"));
@@ -949,7 +1288,8 @@ mod tests {
         // One that hangs.
         let hang = std::env::temp_dir().join(format!("tn-ui-hang-{}", std::process::id()));
         std::fs::write(&hang, "#!/bin/sh\nexec sleep 30\n").unwrap();
-        std::fs::set_permissions(&hang, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&hang, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
         let start = std::time::Instant::now();
         assert!(!super::sandbox_starts(hang.to_str().unwrap()));
         assert!(start.elapsed() < std::time::Duration::from_secs(5));

@@ -18,6 +18,8 @@
 #include <mutex>
 #include <sstream>
 #include <string_view>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include <cstdio>
@@ -79,7 +81,9 @@ int tn_ui_overlay_frame(TnUiFrameLayout* out);
 uint64_t tn_ui_overlay_frames_published();
 int tn_ui_overlay_shared_frame(mystral::platform::UiSharedFrame* out);
 void tn_ui_overlay_shared_done(uint64_t buffer, int fence);
+int tn_ui_overlay_state_drawn();
 }
+static bool g_statePosted = false;  // since the last awaitUiState, on the game's thread
 #endif
 #include "mystral/platform/window.h"
 #include <SDL3/SDL.h>
@@ -898,6 +902,18 @@ bool uiOverlayFrame(UiOverlayFrame& frame) {
 #endif
 }
 
+void awaitUiState(std::chrono::steady_clock::time_point until) {
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (!std::exchange(g_statePosted, false)) return;
+    // A state that changes nothing on the page gets no picture.
+    until = std::min(until, std::chrono::steady_clock::now() + std::chrono::milliseconds(5));
+    while (tn_ui_overlay_state_drawn() == 0 && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+#else
+    (void)until;
+#endif
+}
+
 bool uiOverlaySharedFrame(UiSharedFrame& frame) {
 #if defined(__linux__) && !defined(__ANDROID__)
 #if TN_ENABLE_CSS_UI
@@ -1092,6 +1108,7 @@ bool uiOverlayFrame(UiOverlayFrame& frame) {
 #endif
 }
 bool uiOverlaySharedFrame(UiSharedFrame&) { return false; }
+void awaitUiState(std::chrono::steady_clock::time_point) {}
 void uiOverlaySharedDone(uint64_t, int) {}
 uint64_t uiOverlayFramesPublished() {
 #if TN_ENABLE_CSS_UI
@@ -1405,6 +1422,9 @@ bool postUiMessage(const std::string& frame) {
     if (uiOverlayAttached()) {
         static unsigned long long posted = 0;
         traceUiLatency("post", ++posted, "");
+#if defined(__linux__)
+        g_statePosted = true;
+#endif
         return tn_ui_overlay_post(frame.c_str()) == 0;
     }
 #endif

@@ -2499,6 +2499,8 @@ void V8Game::presentFrame() {
     // Decodes settle on the page's event loop, not on simulation ticks: a game held by a runner
     // (no ticks yet) still finishes loading its audio, as Midway's boot does before describe().
     settleLoads();
+    // A frame between two ticks gets the input too, as a page's does before each requestAnimationFrame.
+    deliverWindowInput(ctx);
     frameStartedAt_ = std::chrono::steady_clock::now();
     v8::Local<v8::Value> argument = v8::Number::New(isolate_, frameClockMs_);
     v8::Local<v8::Value> ignored;
