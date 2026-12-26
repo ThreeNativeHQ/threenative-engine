@@ -693,6 +693,28 @@ function makeRaycasterParams(
 // three's `raycaster.params` (`{ Mesh, Line: { threshold }, LOD, Points: { threshold }, Sprite }`),
 // live-bound to the engine's line and points thresholds on both Wasm and V8.
 function defineRaycasterParams(Raycaster: Constructor): void {
+  // A ray can visit any descendant, including meshes linked entirely in C++.
+  for (const method of ["intersectObject", "intersectObjects"]) {
+    const original = Object.getOwnPropertyDescriptor(Raycaster.prototype, method);
+    if (!original?.value) continue;
+    Object.defineProperty(Raycaster.prototype, method, {
+      ...original,
+      value(this: object, ...args: unknown[]) {
+        if (geometryOwners.size || materialOwners.size) {
+          const selected = args[0] as { geometry?: object; isLOD?: boolean } | undefined;
+          if (method === "intersectObject" && args[1] === false && !selected?.isLOD) {
+            if (selected) syncSlots(selected);
+            const geometry = geometryOwners.size ? selected?.geometry : undefined;
+            if (geometry) syncGeometryViews(geometry);
+          } else {
+            syncMaterialLists();
+            syncGeometryViews();
+          }
+        }
+        return original.value.apply(this, args);
+      },
+    });
+  }
   const views = new WeakMap<object, Record<string, unknown>>();
   Object.defineProperty(Raycaster.prototype, "params", {
     configurable: true,
@@ -1210,6 +1232,43 @@ function defineLevelView(lod: Constructor) {
   }
 }
 
+// A caller can replace a slot through its original array, bypassing the mesh setter.
+const materialOwners = new Set<WeakRef<object>>();
+const suppliedMaterials = new WeakMap<
+  object,
+  {
+    ref: WeakRef<object>;
+    list: unknown[];
+    sent: unknown[];
+    write: (this: object, value: unknown[]) => void;
+  }
+>();
+
+function syncSlots(owner: object) {
+  const entry = suppliedMaterials.get(owner);
+  if (!entry) return;
+  const { list, sent, write } = entry;
+  if (list.length === sent.length && sent.every((item, i) => list[i] === item)) return;
+  write.call(owner, list);
+  entry.sent = list.slice();
+}
+
+export function syncMaterialLists() {
+  for (const ref of materialOwners) {
+    const owner = ref.deref();
+    if (owner) syncSlots(owner);
+    else materialOwners.delete(ref);
+  }
+}
+
+function forgetSlots(owner: object) {
+  const entry = suppliedMaterials.get(owner);
+  if (entry) {
+    materialOwners.delete(entry.ref);
+    suppliedMaterials.delete(owner);
+  }
+}
+
 // The ABI returns material slots by value. A Sprite shares the source array on copy,
 // while a Mesh gets an independent array referencing the same material objects.
 function defineRenderableViews(meshes: readonly Constructor[], sprite?: Constructor) {
@@ -1223,6 +1282,19 @@ function defineRenderableViews(meshes: readonly Constructor[], sprite?: Construc
     const copy = Object.getOwnPropertyDescriptor(proto, "copy");
     if (!slots?.get || !slots.set || !copy?.value) continue;
     const { get, set } = slots;
+    function retain(this: object, list: unknown[]) {
+      forgetSlots(this);
+      materials.delete(this);
+      const ref = new WeakRef(this);
+      suppliedMaterials.set(this, {
+        ref,
+        list,
+        sent: list.slice(),
+        write: set as (value: unknown[]) => void,
+      });
+      materialOwners.add(ref);
+    }
+    Object.defineProperty(proto, "__tnRetainMaterials", { value: retain, configurable: true });
     function attach(owner: object, group: Slots) {
       materials.set(owner, group);
       group.owners.set(new WeakRef(owner), set);
@@ -1230,6 +1302,8 @@ function defineRenderableViews(meshes: readonly Constructor[], sprite?: Construc
     Object.defineProperty(proto, "material", {
       ...slots,
       get(this: object) {
+        const supplied = suppliedMaterials.get(this);
+        if (supplied) return supplied.list;
         const prior = materials.get(this);
         if (prior) return prior.view;
         const array = get.call(this);
@@ -1251,9 +1325,32 @@ function defineRenderableViews(meshes: readonly Constructor[], sprite?: Construc
       },
       set(this: object, value: unknown) {
         set.call(this, value);
-        materials.delete(this);
+        if (Array.isArray(value)) retain.call(this, value);
+        else {
+          forgetSlots(this);
+          materials.delete(this);
+        }
       },
     });
+    const clone = Object.getOwnPropertyDescriptor(proto, "clone");
+    if (clone?.value)
+      Object.defineProperty(proto, "clone", {
+        ...clone,
+        value(this: object, ...args: unknown[]) {
+          syncSlots(this);
+          return clone.value.apply(this, args);
+        },
+      });
+    const vertex = Object.getOwnPropertyDescriptor(proto, "getVertexPosition");
+    if (vertex?.value) {
+      Object.defineProperty(proto, "getVertexPosition", {
+        ...vertex,
+        value(this: { geometry?: object }, ...args: unknown[]) {
+          if (geometryOwners.size && this.geometry) syncGeometryViews(this.geometry);
+          return vertex.value.apply(this, args);
+        },
+      });
+    }
     const update = Object.getOwnPropertyDescriptor(proto, "updateMorphTargets");
     if (update?.value && ctor !== sprite) {
       Object.defineProperty(proto, "updateMorphTargets", {
@@ -1293,10 +1390,16 @@ function defineRenderableViews(meshes: readonly Constructor[], sprite?: Construc
     Object.defineProperty(proto, "copy", {
       ...copy,
       value(this: object, source: object, ...args: unknown[]) {
+        syncSlots(source);
         const result = copy.value.call(this, source, ...args);
+        forgetSlots(this);
         generations.set(this, {});
         if (ctor === sprite) {
           const value = (source as { material?: unknown }).material;
+          if (Array.isArray(value) && suppliedMaterials.has(source)) {
+            retain.call(this, value);
+            return result;
+          }
           const group = Array.isArray(value) && materials.get(source);
           if (group) {
             if (group !== materials.get(this)) attach(this, group);

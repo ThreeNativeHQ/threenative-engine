@@ -2816,6 +2816,12 @@ void registerLOD(ClassBinding& b) {
     };
 }
 
+void setMaterialSlots(Mesh& mesh, const Args& args, Store& store) {
+    if (args.size() < 2 || !isMaterialArray(args[1])) return;
+    mesh.materials = materialsArg(store, args[1]);
+    mesh.materialArray = true;
+}
+
 void registerMesh(ClassBinding& b) {
     registerObject3D(b);
     // Omitted and explicit undefined arguments get fresh resources. An explicit null material stays null.
@@ -2828,10 +2834,7 @@ void registerMesh(ClassBinding& b) {
         else if (!geometry) throw Unsupported{"Mesh needs a geometry"};
         if (a.size() < 2 || a.at(1).kind == Value::Kind::Undefined) material = std::make_shared<Material>(MaterialType::Basic);
         auto mesh = detail::makeShared<Mesh>(geometry, material);
-        if (a.size() >= 2 && isMaterialArray(a.at(1))) {
-            mesh->materials = materialsArg(store, a.at(1));
-            mesh->materialArray = true;
-        }
+        setMaterialSlots(*mesh, a, store);
         return std::static_pointer_cast<void>(mesh);
     };
     // three's getVertexPosition(index, target): the vertex with morphs (and, on a SkinnedMesh, bones) applied.
@@ -3066,7 +3069,9 @@ void registerSkinnedMesh(ClassBinding& b) {
         std::shared_ptr<Material> material;
         if (!a.empty() && a.at(0).kind == Value::Kind::Ref) geometry = geometryArg(store, a.at(0));
         if (a.size() >= 2 && a.at(1).kind == Value::Kind::Ref) material = materialArg(store, a.at(1));
-        return std::static_pointer_cast<void>(std::make_shared<SkinnedMesh>(geometry, material));
+        auto mesh = std::make_shared<SkinnedMesh>(geometry, material);
+        setMaterialSlots(*mesh, a, store);
+        return std::static_pointer_cast<void>(mesh);
     };
     b.methods["bind"] = [](void* self, const Args& a, Store& store) {
         if (a.empty() || a.at(0).kind != Value::Kind::Ref) throw Unsupported{"bind needs a Skeleton"};
@@ -3799,8 +3804,9 @@ void registerInstancedMesh(ClassBinding& b) {
         const double count = a.size() >= 3 ? number(a.at(2)) : 0;
         if (!(count >= 0 && count <= 16777216.0) || count != std::floor(count))
             throw Unsupported{"InstancedMesh count must be a whole number of instances"};
-        return std::static_pointer_cast<void>(
-            std::make_shared<InstancedMesh>(geometry, material, static_cast<uint32_t>(count)));
+        auto mesh = std::make_shared<InstancedMesh>(geometry, material, static_cast<uint32_t>(count));
+        setMaterialSlots(*mesh, a, store);
+        return std::static_pointer_cast<void>(mesh);
     };
     b.getters["count"] = [](void* self) { return Value::of(double(as<InstancedMesh>(self)->count)); };
     b.setters["count"] = [](void* self, const Value& v) {

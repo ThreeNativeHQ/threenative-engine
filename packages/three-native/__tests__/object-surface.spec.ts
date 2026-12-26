@@ -590,6 +590,41 @@ describe("defineObjectSurface", () => {
     expect(geo.groups).toEqual([{ start: 0, count: 3, materialIndex: 2 }]);
   });
 
+  it("only publishes the selected geometry for a direct raycast", () => {
+    class Geometry extends BufferGeometry {
+      get groups() {
+        return "[]";
+      }
+      writes = 0;
+      get __tnGroups() {
+        return [0, 3, 0];
+      }
+      set __tnGroups(_values: number[]) {
+        this.writes++;
+      }
+    }
+    class Raycaster {
+      intersectObject(mesh: { geometry: Geometry }, _recursive: boolean) {
+        return mesh.geometry.writes;
+      }
+    }
+    defineObjectSurface({
+      bufferGeometry: Geometry,
+      geometries: [],
+      materials: [],
+      raycaster: Raycaster,
+    });
+    const a = new Geometry();
+    const b = new Geometry();
+    for (const item of [a, b]) {
+      const list = Reflect.get(item, "groups") as unknown as { count: number }[];
+      if (!list[0]) throw Error("Missing group");
+      list[0].count = 6;
+    }
+    expect(new Raycaster().intersectObject({ geometry: a }, false)).toBe(1);
+    expect(b.writes).toBe(0);
+  });
+
   it("publishes retained morph lists before consumers and detaches obsolete dictionaries", () => {
     class Morph extends BufferGeometry {
       holder = { position: [] as object[], normal: [] as object[] };

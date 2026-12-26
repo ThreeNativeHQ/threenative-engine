@@ -740,7 +740,65 @@ void spriteRaycast() {
     uv(0.75, 0.25, "sprite faces rotated camera");
 }
 
+// Mesh.js r188 walks groups in declaration order for material arrays, ignoring
+// them altogether for a scalar material. Identical triangles expose tie order.
+void groupedRaycast() {
+    for (bool indexed : {false, true}) {
+        auto g = std::make_shared<BufferGeometry>();
+        g->setAttribute("position", BufferAttribute::fromFloats({-1,-1,0, 1,-1,0, 0,1,0}, 3));
+        g->setIndexFromArray({0,1,2,0,1,2});
+        if (!indexed) g = g->toNonIndexed();
+        auto back = std::make_shared<Material>(MaterialType::Basic);
+        auto front = std::make_shared<Material>(MaterialType::Basic);
+        back->side = Side::Back;
+        front->side = Side::Front;
+        Mesh mesh(g, nullptr);
+        mesh.materialArray = true;
+        mesh.materials = {back, front};
+        Raycaster above({0,0,1}, {0,0,-1}), below({0,0,-1}, {0,0,1});
+        check(above.intersectObject(mesh, false).empty(), "no groups means no array hits");
+        check(bool(g->boundingSphere), "empty group array still initializes raycast bounds");
+        g->addGroup(3, std::numeric_limits<double>::infinity(), 1);
+        g->addGroup(0, 3, 0);
+        auto hits = above.intersectObject(mesh, false);
+        check(hits.size() == 1 && hits[0].object == &mesh && hits[0].faceIndex == 1 &&
+              hits[0].face.materialIndex == 1 && hits[0].face.a == (indexed ? 0u : 3u), "group front side and index");
+        hits = below.intersectObject(mesh, false);
+        check(hits.size() == 1 && hits[0].faceIndex == 0 && hits[0].face.materialIndex == 0, "group back side");
+        back->side = Side::Double;
+        hits = above.intersectObject(mesh, false);
+        check(hits.size() == 2 && hits[0].faceIndex == 1 && hits[1].faceIndex == 0, "group tie order");
+        g->addGroup(0, 6, 0);
+        g->setDrawRange(3, 1);
+        hits = above.intersectObject(mesh, false);
+        check(hits.size() == 2 && hits[0].faceIndex == 1 && hits[1].faceIndex == 1 &&
+              hits[0].face.materialIndex == 1 && hits[1].face.materialIndex == 0, "group overlap and clipped start");
+        g->setDrawRange(0, 3);
+        hits = above.intersectObject(mesh, false);
+        check(hits.size() == 2 && hits[0].faceIndex == 0 && hits[1].faceIndex == 0, "group clipped end");
+        g->clearGroups();
+        g->addGroup(0, 3, 1);
+        g->addGroup(3, 3, 9);
+        InstancedMesh instances(g, nullptr, 1);
+        instances.materialArray = true;
+        instances.materials = mesh.materials;
+        hits = above.intersectObject(instances, false);
+        check(hits.size() == 1 && hits[0].object == &instances && hits[0].instanceId == 0 &&
+              hits[0].face.materialIndex == 1, "instance uses groups and ignores clipped missing slot");
+        g->setDrawRange(0, 6);
+        bool refused = false;
+        try { (void)above.intersectObject(mesh, false); }
+        catch (const std::invalid_argument&) { refused = true; }
+        check(refused, "an active group must resolve a material");
+        Mesh scalar(g, front);
+        hits = above.intersectObject(scalar, false);
+        check(hits.size() == 2 && hits[0].faceIndex == 0 && hits[1].faceIndex == 1 &&
+              hits[1].face.materialIndex == 0 && g->raycastBVH, "scalar material keeps BVH and ignores groups");
+    }
+}
+
 int raycaster() {
+    groupedRaycast();
     spriteRaycast();
     const auto table=read(TN_RAYCASTER_REFERENCE); auto scene=build(field(table,"scene")); scene->updateMatrixWorld(true);
     int count=0, observations=0;

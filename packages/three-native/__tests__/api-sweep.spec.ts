@@ -2857,6 +2857,121 @@ it("checks world output identity and lanes, depth-first names and independent gr
   }
 });
 
+it("checks mesh material input identity and late slot replacement from both sides", () => {
+  const upstream = {
+    Bone,
+    BufferAttribute,
+    BufferGeometry,
+    BoxGeometry,
+    Mesh,
+    MeshBasicMaterial,
+    MeshStandardMaterial,
+    InstancedMesh,
+    Raycaster,
+    Skeleton,
+    SkinnedMesh,
+    Vector3,
+  };
+  class Stale {
+    private hits?: import("three").Intersection[];
+    private ray: Raycaster;
+    constructor(origin: Vector3, direction: Vector3) {
+      this.ray = new Raycaster(origin, direction);
+    }
+    intersectObject(
+      object: Object3D,
+      recursive?: boolean,
+      target?: import("three").Intersection[],
+    ) {
+      this.hits ??= this.ray.intersectObject(object, recursive, target);
+      return this.hits;
+    }
+  }
+  const { cases } = buildCases(upstream, new Map());
+  for (const name of ["Mesh", "InstancedMesh", "SkinnedMesh"] as const) {
+    const id = `new ${name}(BufferGeometry, Material[]${name === "InstancedMesh" ? ", 1" : ""}) [retained groups]`;
+    const selected = cases.filter((test) => test.id === id);
+    expect(selected).toHaveLength(1);
+    expect(runCases(selected, upstream, () => upstream).outcomes[id]).toBe("pass");
+    const stale = runCases(selected, upstream, () => ({ ...upstream, Raycaster: Stale }));
+    expect(stale.outcomes[id], id).toBe("mismatch");
+    for (const mode of ["drop", "reverse", "snapshot"]) {
+      const Candidate = new Proxy(upstream[name], {
+        construct(target, args) {
+          const slots = args[1];
+          if (Array.isArray(slots)) {
+            if (mode === "drop") args[1] = slots[0];
+            else args[1] = mode === "reverse" ? slots.slice().reverse() : slots.slice();
+          }
+          return Reflect.construct(target, args);
+        },
+      });
+      const report = runCases(selected, upstream, () => ({ ...upstream, [name]: Candidate }));
+      expect(report.outcomes[id], id).toBe("mismatch");
+    }
+  }
+});
+
+it("observes retained morph and group edits on construction, vertex reads and raycasts", () => {
+  const upstream = {
+    BufferGeometry,
+    BufferAttribute,
+    BoxGeometry,
+    Mesh,
+    MeshBasicMaterial,
+    MeshStandardMaterial,
+    Vector3,
+    Raycaster,
+  };
+  const cases = buildCases(upstream, new Map()).cases.filter(({ id }) =>
+    /^(Mesh\.getVertexPosition|Raycaster\.intersectObject).*\[retained /u.test(id),
+  );
+  expect(cases).toHaveLength(5);
+  expect(Object.values(runCases(cases, upstream, () => upstream).outcomes)).toEqual(
+    cases.map(() => "pass"),
+  );
+  class FirstOnly extends Mesh {
+    override updateMorphTargets() {
+      super.updateMorphTargets();
+      this.morphTargetInfluences?.splice(1);
+    }
+  }
+  class Snapshot extends Mesh {
+    override updateMorphTargets() {
+      super.updateMorphTargets();
+      const morphs = this.geometry.morphAttributes.position;
+      if (morphs) this.geometry.morphAttributes.position = morphs.slice();
+    }
+  }
+  class WrongFace extends Raycaster {
+    override intersectObject(
+      object: Object3D,
+      recursive?: boolean,
+      target?: import("three").Intersection[],
+    ) {
+      const hits = super.intersectObject(object, recursive, target);
+      for (const hit of hits) if (hit.face) hit.face.materialIndex = 0;
+      return hits;
+    }
+  }
+  for (const [id, replacement] of [
+    [
+      "Mesh.getVertexPosition(0, Vector3) [retained morph push before construction]",
+      { Mesh: FirstOnly },
+    ],
+    ["Mesh.getVertexPosition(0, Vector3) [retained morph replacement]", { Mesh: Snapshot }],
+    ["Raycaster.intersectObject(Mesh, false) [retained morph replacement]", { Mesh: Snapshot }],
+    ["Raycaster.intersectObject(Mesh, false) [retained indexed groups]", { Raycaster: WrongFace }],
+    [
+      "Raycaster.intersectObject(Mesh, false) [retained nonindexed groups]",
+      { Raycaster: WrongFace },
+    ],
+  ] as const) {
+    const report = runCases(cases, upstream, () => ({ ...upstream, ...replacement }));
+    expect(report.outcomes[id], id).toBe("mismatch");
+  }
+});
+
 it("rejects missing, reordered, rewrapped or geometrically wrong ray hits and ignored recursion", () => {
   const upstream = { Raycaster, Object3D, Vector2, Vector3, Mesh, BoxGeometry, MeshBasicMaterial };
   const methods = ["intersectObject", "intersectObjects"].map((name) => ({

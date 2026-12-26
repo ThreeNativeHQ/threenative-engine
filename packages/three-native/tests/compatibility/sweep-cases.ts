@@ -2074,6 +2074,183 @@ function batchBounds(method: string, populated: boolean): ICase {
   };
 }
 
+function retainedMaterialCase(owner: "Mesh" | "InstancedMesh" | "SkinnedMesh"): ICase {
+  const instanced = owner === "InstancedMesh";
+  return {
+    id: `new ${owner}(BufferGeometry, Material[]${instanced ? ", 1" : ""}) [retained groups]`,
+    run(ns, measure) {
+      const {
+        BufferGeometry,
+        BufferAttribute,
+        MeshBasicMaterial,
+        Raycaster,
+        Vector3,
+        Bone,
+        Skeleton,
+      } = ns as typeof import("three");
+      const geometry = new BufferGeometry();
+      geometry.setAttribute(
+        "position",
+        new BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 0, 1, 0]), 3),
+      );
+      geometry.addGroup(0, 3, 0);
+      if (owner === "SkinnedMesh") {
+        geometry.setAttribute("skinIndex", new BufferAttribute(new Uint16Array(12), 4));
+        const weights = new Float32Array(12);
+        for (let i = 0; i < 3; i++) weights[4 * i] = 1;
+        geometry.setAttribute("skinWeight", new BufferAttribute(weights, 4));
+      }
+      const first = new MeshBasicMaterial();
+      const second = new MeshBasicMaterial();
+      second.side = 1; // BackSide
+      const input = [first, second];
+      const args = [geometry, input, ...(instanced ? [1] : [])];
+      const mesh = measure(() => neu(ns, owner, ...args)) as Obj;
+      const slots = mesh.material;
+      const values = [
+        Number(mesh instanceof (ns[owner] as Ctor)),
+        Number(mesh.geometry === geometry),
+        Number(mesh.material === slots),
+        Number(slots === input),
+        Number(Array.isArray(slots)),
+        Array.isArray(slots) ? slots.length : -1,
+        Number(Array.isArray(slots) && slots[0] === first),
+        Number(Array.isArray(slots) && slots[1] === second),
+        ...(instanced ? [mesh.count as number] : []),
+      ];
+      if (owner === "SkinnedMesh") {
+        const skinned = mesh as unknown as import("three").SkinnedMesh;
+        skinned.bind(
+          new (Skeleton as new (bones: import("three").Bone[]) => import("three").Skeleton)([
+            new Bone(),
+          ]),
+        );
+      }
+      const above = new Raycaster(new Vector3(0, 0, 2), new Vector3(0, 0, -1));
+      const below = new Raycaster(new Vector3(0, 0, -3), new Vector3(0, 0, 1));
+      const object = mesh as unknown as import("three").Mesh;
+      const observe = () => {
+        // Keep the input live without a mesh.material getter to trigger synchronization.
+        for (const ray of [above, below]) {
+          const hits = ray.intersectObject(object, false);
+          values.push(hits.length);
+          for (const hit of hits) {
+            values.push(
+              Number(hit.object === object),
+              hit.distance,
+              hit.faceIndex ?? -1,
+              hit.face?.materialIndex ?? -1,
+              hit.instanceId ?? -1,
+            );
+          }
+        }
+        values.push(
+          Number(mesh.material === input),
+          Number(Array.isArray(slots) && slots[0] === input[0] && slots[1] === second),
+        );
+      };
+      observe();
+      input[0] = second;
+      observe();
+      input[0] = first;
+      observe();
+      geometry.clearGroups();
+      geometry.addGroup(0, 3, 9);
+      try {
+        above.intersectObject(object, false);
+        values.push(0);
+      } catch (error) {
+        values.push(error instanceof TypeError ? 1 : -1);
+      }
+      return new ObservedEffect(values);
+    },
+  };
+}
+
+function retainedGeometryCases(owner: "Mesh" | "Raycaster"): ICase[] {
+  const shapes =
+    owner === "Mesh"
+      ? ["morph push before construction", "morph replacement"]
+      : ["morph replacement", "indexed groups", "nonindexed groups"];
+  return shapes.map((shape) => ({
+    owner,
+    id: `${owner === "Mesh" ? "Mesh.getVertexPosition(0, Vector3)" : "Raycaster.intersectObject(Mesh, false)"} [retained ${shape}]`,
+    run(ns, measure) {
+      const { BufferGeometry, BufferAttribute, MeshBasicMaterial, Raycaster, Vector3 } =
+        ns as typeof import("three");
+      const geometry = new BufferGeometry();
+      const triangle = (z: number) => [-1, -1, z, 1, -1, z, 0, 1, z];
+      const attribute = (...depths: number[]) =>
+        new BufferAttribute(new Float32Array(depths.flatMap(triangle)), 3);
+      const grouped = shape.endsWith("groups");
+      geometry.setAttribute("position", grouped ? attribute(1, 0) : attribute(0));
+      const morphs = [attribute(0.5)];
+      if (grouped) {
+        if (shape === "indexed groups") geometry.setIndex([0, 1, 2, 3, 4, 5]);
+        geometry.addGroup(0, 3, 0);
+        geometry.addGroup(3, 3, 1);
+      } else {
+        geometry.morphAttributes.position = morphs;
+        if (shape === "morph push before construction") morphs.push(attribute(2));
+      }
+      // No geometry getter between editing the caller's list and the constructor.
+      const mesh = neu(
+        ns,
+        "Mesh",
+        geometry,
+        grouped ? [new MeshBasicMaterial(), new MeshBasicMaterial()] : new MeshBasicMaterial(),
+      ) as unknown as import("three").Mesh;
+      const values: number[] = [];
+      if (grouped) {
+        const [first, second] = geometry.groups;
+        if (!first || !second) throw Error("Missing draw groups");
+        first.materialIndex = 1;
+        second.materialIndex = 0;
+      } else {
+        const weights = mesh.morphTargetInfluences;
+        values.push(weights?.length ?? -1, ...(weights ?? []));
+        if (shape === "morph push before construction") mesh.morphTargetInfluences = [0.25, 0.5];
+        else {
+          mesh.morphTargetInfluences = [1];
+          morphs[0] = attribute(2);
+        }
+      }
+      if (owner === "Mesh") {
+        const out = new Vector3(7, 8, 9);
+        const result = measure(
+          () => mesh.getVertexPosition(0, out),
+          mesh as unknown as Obj,
+          "type",
+        );
+        return new ObservedEffect([...values, Number(result === out), out.x, out.y, out.z]);
+      }
+      // The origin projects strictly inside both front-facing triangles.
+      const ray = new Raycaster(new Vector3(0, 0, 4), new Vector3(0, 0, -1));
+      const hits = measure(
+        () => ray.intersectObject(mesh, false),
+        ray as unknown as Obj,
+        "near",
+      ) as import("three").Intersection[];
+      values.push(hits.length);
+      for (const hit of hits) {
+        values.push(
+          Number(hit.object === mesh),
+          hit.distance,
+          hit.point.x,
+          hit.point.y,
+          hit.point.z,
+          hit.faceIndex ?? -1,
+          hit.face?.materialIndex ?? -1,
+          hit.face?.a ?? -1,
+          hit.face?.b ?? -1,
+          hit.face?.c ?? -1,
+        );
+      }
+      return new ObservedEffect(values);
+    },
+  }));
+}
+
 // A nearer grandchild is visited after its parent. Correct hits must be distance-sorted
 // and point back to the original objects, including a renderable root when it is hit.
 function rayHits(ns: Ns, target: Obj, args: unknown[], label: string, invoke: () => unknown) {
@@ -8167,6 +8344,26 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
           },
         });
       }
+    if (
+      (className === "Mesh" || className === "Raycaster") &&
+      typeof upstream.BufferGeometry === "function" &&
+      typeof upstream.BufferAttribute === "function" &&
+      typeof upstream.Mesh === "function" &&
+      typeof upstream.MeshBasicMaterial === "function" &&
+      typeof upstream.Vector3 === "function"
+    )
+      cases.push(...retainedGeometryCases(className));
+    if (
+      (className === "Mesh" || className === "InstancedMesh" || className === "SkinnedMesh") &&
+      typeof upstream.BufferGeometry === "function" &&
+      typeof upstream.BufferAttribute === "function" &&
+      typeof upstream.MeshBasicMaterial === "function" &&
+      typeof upstream.Vector3 === "function" &&
+      typeof upstream.Raycaster === "function" &&
+      (className !== "SkinnedMesh" ||
+        (typeof upstream.Bone === "function" && typeof upstream.Skeleton === "function"))
+    )
+      cases.push(retainedMaterialCase(className));
     if (className === "BatchedMesh") cases.push(...batchQueries());
     if (className === "Skeleton") cases.push(skeletonCase("boneMatrices", true));
     if (className === "PerspectiveCamera" || className === "OrthographicCamera")

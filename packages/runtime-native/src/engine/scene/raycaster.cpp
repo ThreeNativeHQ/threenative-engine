@@ -425,6 +425,7 @@ static Vector3& morphedVertex(const Mesh& mesh, const BufferAttribute& stored,
     return target.add(morph);
 }
 Vector3& Mesh::getVertexPosition(uint64_t index, Vector3& target) const {
+    TN_TRACE_OPERATION();
     return morphedVertex(*this, *geometry->attributes.at("position"), geometry->morphPositions, index, target);
 }
 Vector3& Mesh::getVertexNormal(uint64_t index, Vector3& target) const {
@@ -432,8 +433,10 @@ Vector3& Mesh::getVertexNormal(uint64_t index, Vector3& target) const {
 }
 bool Mesh::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
     ++meshesTested;
-    if (!material || !geometry) return true;
+    const bool grouped = materialArray || !materials.empty();
+    if (!geometry || (!grouped && !material)) return true;
     if (!geometry->boundingSphere) geometry->computeBoundingSphere();
+    if (grouped && geometry->groups.empty()) return true;
     const Sphere& localSphere = *geometry->boundingSphere;
     const bool sameWorld = raycastSphereValid_ && raycastWorld_ == matrixWorld.elements;
     if (!sameWorld) {
@@ -474,7 +477,9 @@ bool Mesh::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
     const auto index = geometry->index;
     const double start = jsMax(0, geometry->drawRange.start);
     const double end = jsMin(double(index ? index->count() : position->count()), geometry->drawRange.start + geometry->drawRange.count);
-    const bool accelerated = !caster.meshBruteForceForTesting && !posesVertices() &&
+    // A group can start on a different triangle boundary, overlap another group
+    // or reorder equal-distance hits. Only scalar materials use the draw-range BVH.
+    const bool accelerated = !grouped && !caster.meshBruteForceForTesting && !posesVertices() &&
         std::none_of(morphTargetInfluences.begin(), morphTargetInfluences.end(), [](double v) { return v != 0; });
     static thread_local std::vector<double> candidates;
     candidates.clear();
@@ -507,7 +512,6 @@ bool Mesh::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
     }
     std::shared_ptr<BufferAttribute> uv, uv1, normal;
     bool fetchedHitAttrs = false;
-    size_t candidate = 0;
     const DirectReader indexAt(index.get()), positionAt(accelerated ? position.get() : nullptr);
     // getVertexPosition with no morph influence and no pose (what `accelerated` admits): the stored position plus the
     // zero morph it adds, which reads -0 as +0.
@@ -515,22 +519,21 @@ bool Mesh::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
         if (!accelerated) { getVertexPosition(at, v); return; }
         v.set(positionAt(at, 0) + 0.0, positionAt(at, 1) + 0.0, positionAt(at, 2) + 0.0);
     };
-    for (double i = accelerated ? (candidates.empty() ? end : candidates[0]) : start; i < end;
-         i = accelerated ? (++candidate < candidates.size() ? candidates[candidate] : end) : i + 3) {
+    const auto triangle = [&](double i, Side side, double slot) {
         ++trianglesTested;
         const auto a = uint64_t(index ? indexAt(uint64_t(i), 0) : i);
         const auto b = uint64_t(index ? indexAt(uint64_t(i + 1), 0) : i + 1);
         const auto c = uint64_t(index ? indexAt(uint64_t(i + 2), 0) : i + 2);
         Vector3 vA, vB, vC, point;
         vertex(a, vA); vertex(b, vB); vertex(c, vC);
-        const bool found = material->side == Side::Back
+        const bool found = side == Side::Back
             ? local.intersectTriangle(vC, vB, vA, true, point)
-            : local.intersectTriangle(vA, vB, vC, material->side == Side::Front, point);
-        if (!found) continue;
+            : local.intersectTriangle(vA, vB, vC, side == Side::Front, point);
+        if (!found) return;
         Intersection hit;
         hit.point.copy(point).applyMatrix4(matrixWorld);
         hit.distance = caster.ray.origin.distanceTo(hit.point);
-        if (hit.distance < caster.near || hit.distance > caster.far) continue;
+        if (hit.distance < caster.near || hit.distance > caster.far) return;
         if (!fetchedHitAttrs) {
             uv = geometry->getAttribute("uv");
             uv1 = geometry->getAttribute("uv1");
@@ -549,7 +552,7 @@ bool Mesh::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
                                   .addScaledVector(nC, hit.barycoord.z);
             if (hit.normal->dot(local.direction) > 0) hit.normal->multiplyScalar(-1);
         }
-        hit.face = {a, b, c, {}, 0};
+        hit.face = {a, b, c, {}, slot};
         Vector3 v0;
         hit.face.normal.subVectors(vC, vB); v0.subVectors(vA, vB); hit.face.normal.cross(v0);
         const double lengthSq = hit.face.normal.lengthSq();
@@ -557,6 +560,26 @@ bool Mesh::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
         else hit.face.normal.set(0, 0, 0);
         hit.faceIndex = uint64_t(std::floor(i / 3));
         hits.push_back(hit);
+    };
+    if (grouped) {
+        const double available = double(index ? index->count() : position->count());
+        for (const auto& group : geometry->groups) {
+            const double first = jsMax(group.start, geometry->drawRange.start);
+            const double limit = jsMin(end, group.start + group.count);
+            if (!(first < limit)) continue;
+            const double slot = group.materialIndex;
+            if (!(slot >= 0 && slot < double(materials.size()) && slot == std::floor(slot)) || !materials[size_t(slot)])
+                throw std::invalid_argument("TN_TYPE_ERROR: Mesh.raycast group needs a material");
+            if (!(first >= 0 && first == std::floor(first)))
+                throw std::invalid_argument("Mesh.raycast group needs a nonnegative integer start");
+            // Mesh.js clips triangle starts, not ends. Never read past the attribute.
+            for (double i = first; i < limit && i + 2 < available; i += 3)
+                triangle(i, materials[size_t(slot)]->side, slot);
+        }
+    } else if (accelerated) {
+        for (double i : candidates) triangle(i, material->side, 0);
+    } else {
+        for (double i = start; i < end; i += 3) triangle(i, material->side, 0);
     }
     return true;
 }
@@ -707,12 +730,14 @@ bool Points::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
 }
 
 bool InstancedMesh::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
-    if (!material || !geometry) return true;
+    if (!geometry || (!material && !materialArray && materials.empty())) return true;
     if (!boundingSphere) computeBoundingSphere();
     Sphere sphere;
     sphere.copy(*boundingSphere).applyMatrix4(matrixWorld);
     if (!caster.ray.intersectsSphere(sphere)) return true;
     Mesh mesh(geometry, material);
+    mesh.materialArray = materialArray;
+    mesh.materials = materials;
     Matrix4 instance;
     for (uint32_t id = 0; id < count; ++id) {
         getMatrixAt(id, instance);

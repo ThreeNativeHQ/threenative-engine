@@ -139,7 +139,11 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
     const message = view().getUint32(diag, true);
     const text = message === 0 ? "" : abi.UTF8ToString(message);
     abi._tn_diagnostic_release(diag);
-    if (text.startsWith("TN_NATIVE_UNSUPPORTED TN_TYPE_ERROR:")) throw new TypeError(text);
+    if (
+      text.startsWith("TN_NATIVE_UNSUPPORTED TN_TYPE_ERROR:") ||
+      text.startsWith("TN_ABI_ARGUMENT TN_TYPE_ERROR:")
+    )
+      throw new TypeError(text);
     throw new Error(`TN_ABI_${status}: ${what}${text ? `: ${text}` : ""}`);
   };
   // A handle is three words in memory: type and context as two halves of the first, then index and

@@ -8,7 +8,7 @@
 
 import { callerOf } from "./bridge-meter.js";
 import { debugRequested, recordDebug } from "./debug-telemetry.js";
-import { syncGeometryViews, syncIndirectOffsets } from "./object-surface.js";
+import { syncGeometryViews, syncIndirectOffsets, syncMaterialLists } from "./object-surface.js";
 
 /** three's update `frame`: the rendering camera and scene, with the frame counter. */
 export interface IUpdateFrame {
@@ -546,6 +546,7 @@ export function liveUniforms<TNode extends object>(
         if (extra?.scene) {
           syncIndirectOffsets();
           syncGeometryViews();
+          syncMaterialLists();
         }
         // Deleted only once written: a sink that throws leaves the rest to retry at the next sync.
         for (const ref of dirty) {

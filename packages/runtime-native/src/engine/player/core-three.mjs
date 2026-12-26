@@ -13,6 +13,7 @@ import {
   defineObjectDispose,
   defineStorageImages,
   defineTypeFlags,
+  syncGeometryViews,
 } from "../../../../three-native/src/object-surface.ts";
 import { definePropertyBinding } from "../../../../three-native/src/property-binding.ts";
 import { defineGridHelper } from "../../../../three-native/src/grid-helper.ts";
@@ -769,6 +770,11 @@ for (const { prototype } of new Set([BufferGeometry, ...geometries])) {
     });
   }
 }
+// V8 constructs the mesh before returning its wrapper. Its constructor already reads morph targets.
+Object.defineProperty(BufferGeometry.prototype, "__tnSyncGeometryViews", {
+  configurable: true,
+  value() { syncGeometryViews(this); },
+});
 // attributes/groups, shape.holes and the abstract Material: shared with the Wasm back end.
 defineObjectSurface({
   bufferGeometry: BufferGeometry,

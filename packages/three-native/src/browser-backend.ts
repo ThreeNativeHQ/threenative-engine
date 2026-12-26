@@ -1151,6 +1151,8 @@ export function defineBrowserClasses(
         const engineArgs = parameters === undefined ? args : args.slice(0, -1);
         if (takes && args[0] && typeof args[0] === "object") syncGeometryViews(args[0]);
         adopt(this, runtime.construct(name, engineArgs.map(constructorArgument)));
+        if (takes && Array.isArray(args[1]))
+          (this as { __tnRetainMaterials?(list: unknown[]): void }).__tnRetainMaterials?.(args[1]);
         if (takes) for (const arg of engineArgs) take(arg, this);
         if (
           debug !== undefined &&

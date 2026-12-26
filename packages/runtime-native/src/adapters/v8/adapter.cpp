@@ -1179,6 +1179,17 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                     isolate->ThrowException(v8::Exception::TypeError(str(isolate, "TN_ABI_VALUE: unsupported argument")));
                     return;
                 }
+                // Mesh constructors read morph lists, which may have changed through a retained JS array.
+                if (!args.empty() && args.front().kind == TN_VALUE_HANDLE) {
+                    const std::string_view name(*cls);
+                    if (name == "Mesh" || name == "SkinnedMesh" || name == "InstancedMesh" || name == "Line" ||
+                        name == "LineSegments" || name == "LineLoop" || name == "Points") {
+                        auto ctx = isolate->GetCurrentContext();
+                        v8::Local<v8::Value> sync;
+                        if (!info[0].As<v8::Object>()->Get(ctx, str(isolate, "__tnSyncGeometryViews")).ToLocal(&sync)) return;
+                        if (sync->IsFunction() && sync.As<v8::Function>()->Call(ctx, info[0], 0, nullptr).IsEmpty()) return;
+                    }
+                }
                 tn_handle_t h{};
                 tn_diagnostic_t diagnostic{nullptr, 0};
                 const OwnershipNote note(a, info, false);
@@ -1195,6 +1206,12 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                 auto* w = new Wrapper{&a, h, {}};
                 a.track(w, object);
                 for (int i = 0; i < info.Length(); ++i) a.tookBy(info[i], h);
+                if (info.Length() > 1 && info[1]->IsArray() && tn::binding::isObject3DClass(*cls)) {
+                    auto ctx = isolate->GetCurrentContext();
+                    v8::Local<v8::Value> retain, list = info[1];
+                    if (!object->Get(ctx, str(isolate, "__tnRetainMaterials")).ToLocal(&retain)) return;
+                    if (retain->IsFunction() && retain.As<v8::Function>()->Call(ctx, object, 1, &list).IsEmpty()) return;
+                }
                 if (parameters) setValues(a, isolate, *cls, object, info[0].As<v8::Object>());
             },
             self);
