@@ -1141,6 +1141,8 @@ export function defineBrowserClasses(
         bookkeeping ||
         query ||
         (graphNode && transformOnly.test(method)) ||
+        (graphNode &&
+          /^(getWorld(Position|Quaternion|Scale|Direction)|__tnVisibleInWorld)$/u.test(method)) ||
         name.startsWith("Animation") ||
         (plainMath.has(name) && !/Object|Sprite|Attribute/u.test(method));
       const schedule =
@@ -1151,8 +1153,11 @@ export function defineBrowserClasses(
             : drives && !/^(update|setTime|clipAction|existingAction)$/u.test(method)
               ? "all"
               : undefined;
-      // An action's clip and root are its construction arguments: kept like a geometry's attributes.
-      const lifelong = name === "AnimationAction" && (method === "getClip" || method === "getRoot");
+      // An action's clip and root are fixed at construction. Weight changes invalidate other labels.
+      const lifelong =
+        name === "AnimationAction" && (method === "getClip" || method === "getRoot")
+          ? new WeakMap<object, unknown>()
+          : undefined;
       const flatName =
         method === "intersectObject"
           ? "__tnIntersectObject"
@@ -1183,9 +1188,9 @@ export function defineBrowserClasses(
             return target;
           }
           const intersections = method === "intersectObject" || method === "intersectObjects";
-          const kept = query || (lifelong && caching);
-          const key = kept ? `${method} ${String(args[0])}` : "";
-          if (kept && labels.get(this)?.has(key)) return labels.get(this)?.get(key);
+          if (lifelong && caching && lifelong.has(this)) return lifelong.get(this);
+          const key = query ? `${method} ${String(args[0])}` : "";
+          if (query && labels.get(this)?.has(key)) return labels.get(this)?.get(key);
           if (schedule === "read" && caching && scheduling.has(this)) return scheduling.get(this);
           if (schedule === "own") {
             scheduling.delete(this);
@@ -1335,7 +1340,8 @@ export function defineBrowserClasses(
             args[2].sort((a, b) => a.distance - b.distance);
             return args[2];
           }
-          if (kept)
+          if (lifelong && caching) lifelong.set(this, result);
+          if (query)
             labels.get(this)?.set(key, result) ?? labels.set(this, new Map([[key, result]]));
           if (schedule === "read" && caching) scheduling.set(this, result);
           return result;

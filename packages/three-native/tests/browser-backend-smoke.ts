@@ -79,6 +79,54 @@ check(v.x === 7, "a setter reaches the engine");
 
 const material = new MeshStandardMaterial();
 const mesh = new Mesh(new BoxGeometry(1, 1, 1), material);
+// A world query needs current transforms, but must leave unrelated vertex edits for the next consumer.
+{
+  const { AnimationClip, AnimationMixer, Bone, NumberKeyframeTrack, Raycaster } =
+    engine.classes as unknown as typeof THREE;
+  const bone = new Bone();
+  const parent = new Group();
+  parent.add(bone);
+  const Track = NumberKeyframeTrack as unknown as new (
+    name: string,
+    times: number[],
+    values: number[],
+  ) => THREE.NumberKeyframeTrack;
+  const clip = new AnimationClip("slide", 2, [new Track(".position[x]", [0, 2], [0, 20])]);
+  const mixer = new AnimationMixer(bone);
+  const action = mixer.clipAction(clip);
+  action.play();
+  check(action.getClip() === clip && action.getRoot() === bone, "initial action references");
+  const out = new Vector3();
+  bone.getWorldPosition(out);
+  mixer.update(0.5);
+  parent.position.x = 3;
+  check(bone.getWorldPosition(out).x === 8, "bone sees this tick's animation and moved parent");
+  mixer.stopAllAction();
+  mixer.uncacheClip(clip);
+  const next = mixer.clipAction(clip);
+  check(
+    next !== action && next.getClip() === clip && next.getRoot() === bone,
+    "fresh action after uncache",
+  );
+  const box = new Mesh(new BoxGeometry(1, 1, 1), material);
+  const position = box.geometry.getAttribute("position");
+  if (position === null) throw new Error("box is missing its position attribute");
+  const ref = engineRef(position) as IEngineRef;
+  const first = position.array[0] as number;
+  const ray = new Raycaster(new Vector3(0, 0, 3), new Vector3(0, 0, -1));
+  engine.flush();
+  for (const consumer of ["draw", "raycast"]) {
+    const before = runtime.attributeArray?.(ref)[0];
+    const after = consumer === "draw" ? first + 1 : first;
+    position.array[0] = after;
+    bone.getWorldPosition(out);
+    check(runtime.attributeArray?.(ref)[0] === before, "bone query defers vertex upload");
+    if (consumer === "draw") engine.flush();
+    else ray.intersectObject(box);
+    check(runtime.attributeArray?.(ref)[0] === after, `vertex upload reaches ${consumer}`);
+  }
+}
+
 // A dotted getter with no setter is still a holder (rain's lightning reads geometry.drawRange.count).
 // three's CustomBlending state and premultipliedAlpha reach the engine (PRD-777: the spell port's OIT accumulation).
 {
