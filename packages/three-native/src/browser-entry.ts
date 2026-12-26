@@ -203,9 +203,13 @@ export async function bindWebEngine(
           entry.kind === "class" && entry.extends === base && classes[entry.name] !== undefined,
       )
       .map((entry) => classes[entry.name] as new (...args: never[]) => object);
+  const attribute = classes.BufferAttribute as Parameters<typeof defineTypedBufferAttribute>[0];
+  const index16 = defineTypedBufferAttribute(attribute, Uint16Array);
+  const index32 = defineTypedBufferAttribute(attribute, Uint32Array);
   if (classes.BufferGeometry !== undefined)
     defineObjectSurface({
       bufferGeometry: classes.BufferGeometry,
+      indexClasses: { 16: index16, 32: index32 },
       // Every geometry class that binds its own setAttribute, not only BufferGeometry's children.
       geometries: Object.values(classes).filter(
         (cls) => cls !== classes.BufferGeometry && Object.hasOwn(cls.prototype, "setAttribute"),
@@ -258,7 +262,6 @@ export async function bindWebEngine(
   // three's EdgesGeometry, Box2, typed BufferAttributes and AnimationUtils: JS ports shared with V8.
   bound.EdgesGeometry = defineEdgesGeometry(classes as never);
   bound.Box2 = defineBox2(classes as never);
-  const attribute = classes.BufferAttribute as Parameters<typeof defineTypedBufferAttribute>[0];
   defineUploadCallbacks([
     classes.BufferAttribute,
     classes.Float32BufferAttribute,
@@ -268,9 +271,9 @@ export async function bindWebEngine(
   bound.Uint8BufferAttribute = defineTypedBufferAttribute(attribute, Uint8Array);
   bound.Uint8ClampedBufferAttribute = defineTypedBufferAttribute(attribute, Uint8ClampedArray);
   bound.Int16BufferAttribute = defineTypedBufferAttribute(attribute, Int16Array);
-  bound.Uint16BufferAttribute = defineTypedBufferAttribute(attribute, Uint16Array);
+  bound.Uint16BufferAttribute = index16;
   bound.Int32BufferAttribute = defineTypedBufferAttribute(attribute, Int32Array);
-  bound.Uint32BufferAttribute = defineTypedBufferAttribute(attribute, Uint32Array);
+  bound.Uint32BufferAttribute = index32;
   // Keep the public half-precision view where available. The ABI receives its numeric values.
   bound.Float16BufferAttribute = defineFloat16BufferAttribute(attribute, HalfArray);
   bound.AnimationUtils = AnimationUtils;

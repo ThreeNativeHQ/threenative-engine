@@ -231,6 +231,12 @@ The same 19,989 signatures went from 9,998 to 10,234 paired passes. Both targets
 
 Local checks passed for eight V8 cases, three ABI cases, TypeScript and 221 focused tests. Native fixtures still have 96 passes and 111 blocked. The global sweep stays red with 767 gaps on each target, 4,992 class-blocked cases, 3,351 unsupported and 715 upstream refusals. Raw core is 1,296/2,727. Ordered C++ evidence remains 5,356 signatures across 68 sampled method IDs. Both acceptance checks remain open.
 
+### Geometry index identity
+
+All 184 setIndex cases pass on both targets. The initial run and the stronger clone check each reproduced 92 mismatches on each target, all on the same numeric-array shapes. C++ now preserves the constructor width chosen before conversion. Both facades keep supplied attributes intact and restore typed prototypes for generated indices and their clones. The ABI test releases the handle and reads back 16-bit, 32-bit and plain attributes. Explicit JS subclass identity after wrapper collection is still unverified.
+
+The paired pass count is 10,418/20,104. All previous IDs and passes remain. Matching ordered C++ signatures increased by 184 to 5,540 across 69 sampled method IDs. There are still 7,015 unsampled IDs. TypeScript, 222 focused tests, eight V8 checks and three ABI checks passed. Native fixtures stayed at 96 passes and 111 blocked. The sweep remains red with 767 gaps per target. Raw core stayed at 1,296/2,727.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

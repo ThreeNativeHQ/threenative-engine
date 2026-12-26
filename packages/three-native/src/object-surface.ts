@@ -12,6 +12,7 @@ type Prototype = Record<string, unknown> & object;
 /** The engine classes the views attach to; a missing one is skipped. */
 export interface ISurfaceClasses {
   readonly bufferGeometry: Constructor;
+  readonly indexClasses?: Readonly<Record<16 | 32, Constructor>>;
   readonly geometries: readonly Constructor[];
   readonly shape?: Constructor;
   readonly lod?: Constructor;
@@ -58,12 +59,57 @@ function defineGeometrySurface(
   BufferGeometry: Constructor,
   geometries: readonly Constructor[],
   bufferAttribute?: ISurfaceClasses["bufferAttribute"],
+  indexClasses?: ISurfaceClasses["indexClasses"],
 ): void {
   const computeTangents =
     bufferAttribute === undefined ? undefined : makeComputeTangents(bufferAttribute);
   const attributeViews = new WeakMap<object, object>();
+  // An index created from numbers has a typed subclass. Preserve the prototype of a supplied attribute.
+  const viewed = new WeakSet<object>();
+  if (indexClasses && bufferAttribute) {
+    const clone = bufferAttribute.prototype.clone;
+    for (const typed of Object.values(indexClasses)) {
+      Object.defineProperty(typed.prototype, "clone", {
+        configurable: true,
+        writable: true,
+        value(this: object, ...args: unknown[]) {
+          return Object.setPrototypeOf(clone.apply(this, args), typed.prototype);
+        },
+      });
+    }
+  }
+  function indexView(index: { readonly __indexClassBits?: number } | null) {
+    if (
+      index &&
+      indexClasses &&
+      !viewed.has(index) &&
+      Object.getPrototypeOf(index) === bufferAttribute?.prototype
+    ) {
+      const bits = index.__indexClassBits;
+      if (bits === 16 || bits === 32) Object.setPrototypeOf(index, indexClasses[bits].prototype);
+      viewed.add(index);
+    }
+    return index;
+  }
   for (const geometry of [BufferGeometry, ...geometries]) {
     const prototype = geometry.prototype as Prototype & IGeometry;
+    const index = Object.getOwnPropertyDescriptor(prototype, "index");
+    const getIndex = Object.getOwnPropertyDescriptor(prototype, "getIndex");
+    if (indexClasses && index?.get && getIndex?.value) {
+      const read = index.get;
+      Object.defineProperty(prototype, "index", {
+        ...index,
+        get() {
+          return indexView(read.call(this));
+        },
+      });
+      Object.defineProperty(prototype, "getIndex", {
+        ...getIndex,
+        value() {
+          return indexView(getIndex.value.call(this));
+        },
+      });
+    }
     // three's morphAttributes is a plain object a game replaces whole (core's merge clears it with
     // {}): the engine's holder takes its position and normal arrays, an absent one as none, and
     // any other key is refused by name.
@@ -644,7 +690,12 @@ function defineLevelView(lod: Constructor) {
 
 /** Attaches the shared views to a back end's engine classes. */
 export function defineObjectSurface(classes: ISurfaceClasses): void {
-  defineGeometrySurface(classes.bufferGeometry, classes.geometries, classes.bufferAttribute);
+  defineGeometrySurface(
+    classes.bufferGeometry,
+    classes.geometries,
+    classes.bufferAttribute,
+    classes.indexClasses,
+  );
   if (classes.lod !== undefined) defineLevelView(classes.lod);
   if (classes.shape !== undefined) defineShapeHoles(classes.shape);
   if (classes.skeleton !== undefined) defineSkeletonPalette(classes.skeleton);

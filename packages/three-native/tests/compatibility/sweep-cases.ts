@@ -1302,6 +1302,64 @@ function methodCase(
             (args[0] === undefined || args[1] === undefined),
           () => measure(() => (fn as Fn).apply(target, args), target, "type"),
         );
+      if (sample.isBufferGeometry && method === "setIndex") {
+        const buffer = target as unknown as import("three").BufferGeometry;
+        const input = args[0] as import("three").BufferAttribute | number[] | null;
+        // A bare geometry already has a null index. Prove the call replaced a real one.
+        buffer.setIndex([2, 0, 1]);
+        const prior = buffer.getIndex();
+        const detached = prior?.array;
+        const held = Array.isArray(input) ? input : input?.array;
+        if (input && !Array.isArray(input) && input.itemSize === 3)
+          for (let i = 0; i < input.array.length; i++) input.array[i] = i + 11;
+        const result = invoke();
+        const supplied = held ? Array.from(held) : [];
+        const index = buffer.index;
+        const values = [
+          Number(result === target),
+          Number(prior !== null),
+          Number(prior?.array === detached),
+          ...(detached ?? []),
+          Number(index !== prior),
+          Number(index === input),
+          Number(buffer.getIndex() === index),
+          Number(buffer.index === index),
+          Number(index === null),
+          supplied.length,
+          ...supplied,
+        ];
+        if (index !== null) {
+          const array = index.array;
+          values.push(
+            Number(index.isBufferAttribute === true),
+            Number(index.constructor === ns.Uint16BufferAttribute),
+            Number(index.constructor === ns.Uint32BufferAttribute),
+            Number(array instanceof Uint16Array),
+            Number(array instanceof Uint32Array),
+            Number(array instanceof Float32Array),
+            Number(array === held),
+            Number(array === index.array),
+            index.itemSize,
+            index.count,
+            index.version,
+            Number(index.normalized),
+            array.length,
+            ...array,
+          );
+          if (Array.isArray(input)) {
+            const clone = index.clone();
+            const ctor = clone.constructor;
+            values.push(
+              Number(ctor === index.constructor),
+              Number(clone.array !== array),
+              ...clone.array,
+            );
+            buffer.setIndex(clone);
+            values.push(Number(buffer.getIndex() === clone), Number(clone.constructor === ctor));
+          }
+        }
+        return new ObservedEffect(values);
+      }
       if (sample.isBufferGeometry && method === "setIndirect") {
         // Seed both fields so a missed clear or an omitted offset kept from an earlier call fails.
         const buffer = target as unknown as import("three").BufferGeometry;
@@ -1872,6 +1930,30 @@ function methodCases(
     if (sample.isTexture && method === "addUpdateRange") {
       const test = methodCase(className, method, { label: "3, 7", make: () => [3, 7] }, sample);
       cases.set(test.id, test);
+    }
+    if (sample.isBufferGeometry && method === "setIndex") {
+      // The fixed primitive restart index 65535 requires a wider attribute in r188.
+      for (const values of [[], [1, 65534, 2], [1, 65535, 2]]) {
+        const list = { label: `[${values.join(", ")}]`, make: () => [values.slice()] };
+        const test = methodCase(className, method, list, sample);
+        cases.set(test.id, test);
+      }
+      // Typed views are valid through BufferAttribute. Bare typed arrays are outside the signature.
+      for (const Type of [Uint16Array, Uint32Array]) {
+        const test = methodCase(
+          className,
+          method,
+          {
+            label: `BufferAttribute(${Type.name}.subarray)`,
+            make(ns) {
+              const view = new Type([99, 0, 2, 1, 88]).subarray(1, 4);
+              return [neu(ns, "BufferAttribute", view, 1)];
+            },
+          },
+          sample,
+        );
+        cases.set(test.id, test);
+      }
     }
     // No typed overload: a method upstream declares with no parameters is still called bare.
     const overloads =

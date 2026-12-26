@@ -669,6 +669,7 @@ for (const { prototype } of new Set([BufferGeometry, ...geometries])) {
 // attributes/groups, shape.holes and the abstract Material: shared with the Wasm back end.
 defineObjectSurface({
   bufferGeometry: BufferGeometry,
+  indexClasses: { 16: Uint16BufferAttribute, 32: Uint32BufferAttribute },
   bufferAttribute: BufferAttribute,
   geometries,
   shape: Shape,

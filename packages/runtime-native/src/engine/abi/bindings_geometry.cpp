@@ -742,11 +742,7 @@ void registerBufferGeometry(ClassBinding& b) {
         if (!a.empty() && a.at(0).kind == Value::Kind::Ref) {
             geometry->setIndex(sharedAttributeArg(store, a.at(0)));
         } else if (!a.empty() && a.at(0).kind == Value::Kind::Numbers) {
-            // three: new (arrayNeedsUint32(index) ? Uint32 : Uint16)BufferAttribute(index, 1), deciding on the
-            // numbers as given and then converting each as the typed array does (ToUint16/32).
-            const std::vector<double>& values = a.at(0).numbers;
-            const bool wide = std::any_of(values.begin(), values.end(), [](double v) { return v >= 65535; });
-            geometry->setIndex(BufferAttribute::fromDoubles(wide ? Scalar::U32 : Scalar::U16, values, 1));
+            geometry->setIndex(BufferAttribute::fromIndexNumbers(a.at(0).numbers));
         } else if (!a.empty() && a.at(0).kind == Value::Kind::Null) {
             geometry->setIndex(nullptr);  // three: setIndex(null) removes the index
         } else {
@@ -1836,6 +1832,9 @@ void registerGeometryBindings(Registry& classes) {
         return chain();
     };
     registerBufferAttribute(classes["BufferAttribute"], "BufferAttribute");
+    classes["BufferAttribute"].getters["__indexClassBits"] = [](void* self) {
+        return Value::of(double(as<BufferAttribute>(self)->indexClassBits));
+    };
     // three's InstancedBufferAttribute: a BufferAttribute read once per instance (InstancedMesh's
     // instanceMatrix and instanceColor). meshPerAttribute stays 1, the only value InstancedMesh uses.
     ClassBinding& instanced = classes["InstancedBufferAttribute"];

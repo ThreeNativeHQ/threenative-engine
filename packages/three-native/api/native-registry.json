@@ -1128,6 +1128,7 @@
       ],
       "getters": [
         "__arrayWrites",
+        "__indexClassBits",
         "__shape",
         "array",
         "array.length",

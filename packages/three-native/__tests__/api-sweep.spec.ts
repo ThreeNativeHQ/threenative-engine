@@ -18,6 +18,7 @@ import {
   Texture,
   Vector3,
 } from "three";
+import { Uint16BufferAttribute, Uint32BufferAttribute } from "three/webgpu";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -1358,6 +1359,96 @@ it("rejects stale arc lengths and empty paths that return a numeric length", () 
       runCases(selected, upstream, () => ({ LineCurve: Stale, CurvePath: Empty })).outcomes,
     ),
   ).toEqual(Array(3).fill("mismatch"));
+});
+
+it("observes index clearing, caller aliases, unsigned width and the returned receiver", () => {
+  type Index = BufferAttribute | number[] | null;
+  class DamageOld extends BufferGeometry {
+    override setIndex(input: Index) {
+      if (this.index) this.index.array[0] = 99;
+      return super.setIndex(input);
+    }
+  }
+  class IgnoreClear extends BufferGeometry {
+    override setIndex(input: Index) {
+      return input === null ? this : super.setIndex(input);
+    }
+  }
+  class Clone extends BufferGeometry {
+    override setIndex(input: Index) {
+      return super.setIndex(input && !Array.isArray(input) ? input.clone() : input);
+    }
+  }
+  class Narrow extends BufferGeometry {
+    override setIndex(input: Index) {
+      super.setIndex(input);
+      if (Array.isArray(input) && this.index) this.index.array = new Uint16Array(input);
+      return this;
+    }
+  }
+  class WrongClass extends BufferGeometry {
+    override setIndex(input: Index) {
+      if (Array.isArray(input))
+        return super.setIndex(new BufferAttribute(new Uint16Array(input), 1));
+      return super.setIndex(input);
+    }
+  }
+  class Corrupt extends BufferGeometry {
+    override setIndex(input: Index) {
+      super.setIndex(input);
+      if (Array.isArray(input)) input.reverse();
+      return this;
+    }
+  }
+  class Stale extends BufferGeometry {
+    override getIndex() {
+      return null;
+    }
+  }
+  class WrongReturn extends BufferGeometry {
+    override setIndex(input: Index) {
+      super.setIndex(input);
+      return Object.create(this) as this;
+    }
+  }
+  const upstream = {
+    BufferGeometry,
+    BufferAttribute,
+    Uint16BufferAttribute,
+    Uint32BufferAttribute,
+  };
+  const parameters = [
+    { name: "index", type: "BufferAttribute | number[] | null", optional: false },
+  ];
+  const methods = [{ name: "setIndex", overloads: [{ parameters }] }];
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      ["BufferGeometry", { name: "BufferGeometry", kind: "class", constructor: [], methods }],
+    ]),
+  );
+  const selected = cases.filter((one) => one.id.startsWith("BufferGeometry.setIndex("));
+  expect(selected).toHaveLength(8);
+  expect(Object.values(runCases(selected, upstream, () => upstream).outcomes)).toEqual(
+    selected.map(() => "pass"),
+  );
+  for (const [args, impl] of [
+    ["null", IgnoreClear],
+    ["null", DamageOld],
+    ["BufferAttribute", Clone],
+    ["BufferAttribute(Uint16Array.subarray)", Clone],
+    ["BufferAttribute(Uint32Array.subarray)", Clone],
+    ["[1, 65535, 2]", Narrow],
+    ["[1, 65534, 2]", WrongClass],
+    ["number[16]", Corrupt],
+    ["[]", Stale],
+    ["number[16]", WrongReturn],
+  ] as const) {
+    const id = `BufferGeometry.setIndex(${args})`;
+    expect(
+      runCases(selected, upstream, () => ({ ...upstream, BufferGeometry: impl })).outcomes[id],
+    ).toBe("mismatch");
+  }
 });
 
 it("checks indirect record and offset identity, replacement, reset and return value", () => {

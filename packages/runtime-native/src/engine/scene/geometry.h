@@ -52,6 +52,7 @@ public:
                                                        bool normalized = false);
     /** A `Uint16BufferAttribute` or `Uint32BufferAttribute`, chosen by three's arrayNeedsUint32. */
     static std::shared_ptr<BufferAttribute> fromIndices(const std::vector<uint32_t>& values);
+    static std::shared_ptr<BufferAttribute> fromIndexNumbers(const std::vector<double>& values);
 
     std::shared_ptr<BufferStore> store;
     int itemSize = 1;
@@ -62,6 +63,8 @@ public:
     uint64_t id = 0;
     /** three's InstancedBufferAttribute: read once per instance (meshPerAttribute 1), not per vertex. */
     bool perInstance = false;
+    // Constructor identity survives clone and array replacement. A plain BufferAttribute can also store U16/U32.
+    uint8_t indexClassBits = 0;
     uint64_t countLimit = std::numeric_limits<uint64_t>::max();
     /** A live compute queue owns ordered release; other attributes invalidate their store directly. */
     std::weak_ptr<void> gpuReleaseOwner;

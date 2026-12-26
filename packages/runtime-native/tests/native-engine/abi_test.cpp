@@ -3101,6 +3101,27 @@ void geometry_index_null() {
     tn_value_t out{};
     CHECK(tn_invoke(geometry, "setIndex", &list, 1, &out, &d.value) == TN_OK);
     CHECK(tn_invoke(geometry, "getIndex", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+    // Dropping the wrapper must not lose the constructor chosen by setIndex.
+    auto checkRewrapped = [&](int bits) {
+        CHECK(tn_object_release(out.handle, &d.value) == TN_OK);
+        CHECK(tn_get(geometry, "index", &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+        CHECK(tn_get(out.handle, "__indexClassBits", &out, &d.value) == TN_OK &&
+              out.kind == TN_VALUE_NUMBER && out.number == bits);
+    };
+    checkRewrapped(16);
+    const double wide[] = {0, 1, 65535};
+    list.numbers = wide;
+    CHECK(tn_invoke(geometry, "setIndex", &list, 1, &out, &d.value) == TN_OK);
+    CHECK(tn_invoke(geometry, "getIndex", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+    checkRewrapped(32);
+    const uint16_t raw[] = {0, 1, 2};
+    const tn_value_t args[] = {bytes("Uint16Array", raw, 3), num(1)};
+    tn_handle_t base{};
+    CHECK(tn_construct(ctx, "BufferAttribute", args, 2, &base, &d.value) == TN_OK);
+    const auto supplied = ref(base);
+    CHECK(tn_invoke(geometry, "setIndex", &supplied, 1, &out, &d.value) == TN_OK);
+    out = supplied;
+    checkRewrapped(0);
     const tn_value_t none{};  // TN_VALUE_NULL
     CHECK(none.kind == TN_VALUE_NULL);
     CHECK(tn_invoke(geometry, "setIndex", &none, 1, &out, &d.value) == TN_OK);

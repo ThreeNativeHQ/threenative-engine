@@ -208,9 +208,18 @@ std::shared_ptr<BufferAttribute> BufferAttribute::fromDoubles(Scalar scalar,
 std::shared_ptr<BufferAttribute> BufferAttribute::fromIndices(const std::vector<uint32_t>& values) {
     const Scalar scalar = arrayNeedsUint32(values) ? Scalar::U32 : Scalar::U16;
     auto attribute = std::make_shared<BufferAttribute>(scalar, values.size(), 1);
+    attribute->indexClassBits = scalar == Scalar::U32 ? 32 : 16;
     BufferStore& store = *attribute->store;
     if (scalar == Scalar::U32) fillStore<uint32_t>(store, values, [](uint32_t v) { return v; });
     else fillStore<uint16_t>(store, values, [](uint32_t v) { return static_cast<uint16_t>(v); });
+    return attribute;
+}
+
+std::shared_ptr<BufferAttribute> BufferAttribute::fromIndexNumbers(const std::vector<double>& values) {
+    // Choose the width before typed-array conversion. 65535 is reserved for primitive restart.
+    const bool wide = std::any_of(values.begin(), values.end(), [](double v) { return v >= 65535; });
+    auto attribute = fromDoubles(wide ? Scalar::U32 : Scalar::U16, values, 1);
+    attribute->indexClassBits = wide ? 32 : 16;
     return attribute;
 }
 
@@ -550,6 +559,7 @@ void BufferGeometry::setIndirect(const std::shared_ptr<BufferAttribute>& attribu
 }
 
 void BufferGeometry::setIndex(const std::shared_ptr<BufferAttribute>& attribute) {
+    TN_TRACE_OPERATION();
     index = attribute;
     bumpRevision();
 }
@@ -836,6 +846,7 @@ std::shared_ptr<BufferAttribute> BufferAttribute::clone() const {
     copy->usage = usage;
     copy->gpuType = gpuType;
     copy->perInstance = perInstance;
+    copy->indexClassBits = indexClassBits;
     return copy;
 }
 
@@ -1036,8 +1047,7 @@ std::string BufferGeometry::mergeFrom(const std::vector<const BufferGeometry*>& 
             }
             offset += static_cast<double>(position->second->count());
         }
-        const bool wide = std::any_of(values.begin(), values.end(), [](double v) { return v >= 65535; });
-        setIndex(BufferAttribute::fromDoubles(wide ? Scalar::U32 : Scalar::U16, values, 1));
+        setIndex(BufferAttribute::fromIndexNumbers(values));
     }
     for (size_t n = 0; n < names.size(); ++n) {
         const BufferAttribute& first = *lists[n].front();
