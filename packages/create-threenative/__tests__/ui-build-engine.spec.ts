@@ -130,6 +130,12 @@ describe("the native UI page", () => {
       path.join(root, "src/ui/main.css"),
       "#bar { background: url(/title/bar.webp) }",
     );
+    const classes = [
+      "bg-[url(/title/bar.webp)]",
+      "bg-[url('/title/bar.webp')]",
+      "bg-[image:url(/title/bar.webp)]",
+      "bg-[linear-gradient(#000,#fff),url(/title/bar.webp)]",
+    ];
     await writeFile(
       path.join(root, "src/ui/main.tsx"),
       [
@@ -137,7 +143,7 @@ describe("the native UI page", () => {
         "document.body.innerHTML = '<img src=\"/title/back.webp\">';",
         'for (let i = 0; i < 2; i++) void fetch("/title/film-" + i + ".m4s");',
         'console.log("/", "/missing/file.webp");',
-        'document.body.className = "bg-[url(/title/bar.webp)]";',
+        `document.body.className = "${classes.join(" ")}";`,
       ].join("\n"),
     );
     const output = await buildUi(root, {
@@ -159,7 +165,7 @@ describe("the native UI page", () => {
     expect(script).toContain("./title/film-");
     expect(script).toContain("/missing/file.webp");
     // A Tailwind class carries the address in its name: the style rule has the name as it was written.
-    expect(script).toContain("bg-[url(/title/bar.webp)]");
+    for (const name of classes) expect(script).toContain(name);
     const styles = (await readdir(path.join(output, "assets"))).filter((name) =>
       name.endsWith(".css"),
     );
