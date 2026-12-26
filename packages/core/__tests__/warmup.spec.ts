@@ -1,10 +1,12 @@
 import {
   BoxGeometry,
-  Float32BufferAttribute,
+  Color,
+  DirectionalLight,
   Group,
   InstancedMesh,
   Mesh,
   MeshBasicMaterial,
+  type Object3D,
   Scene,
   SkinnedMesh,
 } from "three";
@@ -98,37 +100,52 @@ test("retains the warm-up proof through a transform, but invalidates for materia
   expect(unchanged()).toBe(false);
 });
 
-test("a known material on a mesh that needs another pipeline, or was hidden, needs a new warm-up", () => {
+test("a mesh that was added, shown or changed needs a new warm-up, also with a known material", () => {
   const scene = new Scene();
   const geometry = new BoxGeometry();
   const material = new MeshBasicMaterial();
+  const mesh = new InstancedMesh(geometry, material, 2);
+  const light = new DirectionalLight();
   const hidden = new Group();
   hidden.visible = false;
-  hidden.add(new Mesh(geometry, new MeshBasicMaterial()));
-  scene.add(new Mesh(geometry, material), hidden);
+  hidden.add(new Mesh(geometry, material));
+  scene.add(mesh, light, hidden);
   const unchanged = observeWarmUpInputs(scene, () => []);
-  const withHidden = observeWarmUpInputs(scene, () => [], true);
-  const adds = (object: Mesh): boolean => {
-    scene.add(object);
+  const during = (change: () => void, undo: () => void): boolean => {
+    change();
     const same = unchanged();
-    scene.remove(object);
+    undo();
+    expect(unchanged()).toBe(true);
     return same;
   };
+  const adds = (object: Object3D): boolean =>
+    during(
+      () => scene.add(object),
+      () => scene.remove(object),
+    );
 
-  expect(adds(new Mesh(new BoxGeometry(), material))).toBe(true);
-  expect(adds(new InstancedMesh(geometry, material, 2))).toBe(false);
+  const mirrored = new Mesh(geometry, material);
+  mirrored.scale.x = -1;
+  expect(adds(mirrored)).toBe(false);
   expect(adds(new SkinnedMesh(geometry, material))).toBe(false);
-  const receiver = new Mesh(geometry, material);
-  receiver.receiveShadow = true;
-  expect(adds(receiver)).toBe(false);
-  const painted = geometry.clone();
-  painted.setAttribute("color", new Float32BufferAttribute(new Float32Array(72), 3));
-  expect(adds(new Mesh(painted, material))).toBe(false);
-
-  expect(unchanged()).toBe(true);
-  hidden.visible = true;
-  expect(unchanged()).toBe(false);
-  expect(withHidden()).toBe(true);
+  const sets = <T extends object>(target: T, change: Partial<T>, undo: Partial<T>): boolean =>
+    during(
+      () => Object.assign(target, change),
+      () => Object.assign(target, undo),
+    );
+  expect(sets(hidden, { visible: true }, { visible: false })).toBe(false);
+  expect(sets(light, { castShadow: true }, { castShadow: false })).toBe(false);
+  expect(sets(mesh, { receiveShadow: true }, { receiveShadow: false })).toBe(false);
+  expect(sets(mesh, { geometry: geometry.clone() }, { geometry })).toBe(false);
+  expect(sets(mesh.layers, { mask: 9 }, { mask: 1 })).toBe(false);
+  expect(
+    during(
+      () => mesh.setColorAt(0, new Color()),
+      () => Object.assign(mesh, { instanceColor: null }),
+    ),
+  ).toBe(false);
+  // Hiding something costs no pipeline.
+  expect(sets(mesh, { visible: false }, { visible: true })).toBe(true);
 });
 
 describe("scene warm-up", () => {

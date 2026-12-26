@@ -771,12 +771,12 @@ export async function startGameWorld<TState extends object, TPhysics>(
       reportSettlementFailure("stalled", String(error));
     },
   );
-  const rememberWarmUp = (extraCompute: readonly unknown[] = [], includeHidden = false) => {
+  const rememberWarmUp = (extraCompute: readonly unknown[] = []) => {
     if (!startupReadiness.hasHolds) return;
     const compute = () => [...extraCompute, ...game.computeDriven.warmupNodes];
     // The owned engine raises `material.version` on this conversion, so it goes before the snapshot.
     renderer.convertCutouts?.(threeScene);
-    const unchanged = observeWarmUpInputs(threeScene, compute, includeHidden);
+    const unchanged = observeWarmUpInputs(threeScene, compute);
     return (report: IWarmUpReport | undefined): void => {
       if (
         report !== undefined &&
@@ -807,7 +807,7 @@ export async function startGameWorld<TState extends object, TPhysics>(
       // rest synchronously -- tens of seconds each on a software adapter, which loses the device.
       game.matrixWorld?.apply(projection.root);
       const options = game.warmUpOptions();
-      const remember = stamp ? rememberWarmUp([], options.includeHidden) : undefined;
+      const remember = stamp ? rememberWarmUp() : undefined;
       const result = await warmUpSceneWithCompletion(
         renderer,
         projection.root,
@@ -1377,10 +1377,7 @@ export async function startScenes<TState extends object, TPhysics>(
       // loop's own matrix pass, and a declined projection left the scene un-walked.
       game.matrixWorld?.apply(projection.root);
       const warmUpOptions: IWarmUpOptions = game.warmUpOptions();
-      const remember = startup.rememberWarmUp(
-        warmUpOptions.computeNodes,
-        warmUpOptions.includeHidden,
-      );
+      const remember = startup.rememberWarmUp(warmUpOptions.computeNodes);
       report = await warmUpScene(game.renderer, projection.root, camera, {
         afterCoveredDraw: repaintCover,
         ...warmUpOptions,

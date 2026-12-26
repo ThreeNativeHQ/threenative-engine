@@ -1,18 +1,8 @@
-import type {
-  BufferGeometry,
-  Camera,
-  InstancedMesh,
-  Material,
-  Object3D,
-  Scene,
-  SkinnedMesh,
-  Texture,
-} from "three";
+import type { Camera, InstancedMesh, Material, Object3D, Scene, Texture } from "three";
 import { pmremTexture } from "three/tsl";
 
 import { isAutoBatchSource } from "./auto-batch.js";
 import { type IPipelineCensus, successfulPipelineCreations } from "./pipeline-census.js";
-import { hasHiddenAncestor } from "./renderer.js";
 import { STARTUP_HOLD_BUDGET_MS } from "./startup-readiness.js";
 
 /**
@@ -730,64 +720,41 @@ function collectRenderables(root: Object3D): Object3D[] {
   return found;
 }
 
-/** What besides the material picks a mesh's pipeline: the draw's kind, its shadows and its vertex layout. */
-function pipelineShape(object: Object3D, layouts: Map<BufferGeometry, string>): string {
-  const mesh = object as Partial<InstancedMesh & SkinnedMesh>;
-  const geometry = mesh.geometry;
-  let layout = geometry === undefined ? "" : layouts.get(geometry);
-  if (geometry !== undefined && layout === undefined) {
-    const parts = [geometry.index ? "indexed" : ""];
-    for (const [name, attribute] of Object.entries(geometry.attributes ?? {}))
-      parts.push(`${name}:${attribute.itemSize}:${attribute.normalized}`);
-    for (const [name, targets] of Object.entries(geometry.morphAttributes ?? {}))
-      parts.push(`${name}*${targets?.length}`);
-    layout = parts.sort().join();
-    layouts.set(geometry, layout);
-  }
-  return [
-    object.type,
-    mesh.isInstancedMesh === true,
-    Boolean(mesh.instanceColor),
-    mesh.isSkinnedMesh === true,
-    object.receiveShadow,
-    object.castShadow,
-    layout,
-  ].join("|");
-}
-
-/** Snapshot first-use inputs before warm-up so changes made while it yields count as dirty. */
+/**
+ * Snapshot first-use inputs before warm-up so changes made while it yields count as dirty.
+ *
+ * It compares the meshes themselves, not what the engine keys a pipeline on: a copy of that key
+ * misses the next input the engine adds, and a miss is a hitch after the reveal.
+ * ponytail: a mirrored scale or a new attribute on a mesh that was already drawn is not seen; ask
+ * the engine for its own key if a game needs that.
+ */
 export function observeWarmUpInputs(
   scene: Scene,
   compute: () => readonly unknown[],
-  /** The warm-up also draws hidden meshes, so showing one later needs no second pass. */
-  includeHidden = false,
 ): () => boolean {
   const inputs = () => {
-    const layouts = new Map<BufferGeometry, string>();
-    const surfaces = new Map<
-      Material,
-      { version: number; hidden: Set<string>; drawn: Set<string> }
-    >();
+    const objects = new Map<Object3D, readonly unknown[]>();
     for (const renderable of collectRenderables(scene)) {
-      const shape = pipelineShape(renderable, layouts);
-      const drawn = includeHidden || (renderable.visible && !hasHiddenAncestor(renderable));
-      const material = (renderable as Object3D & { material: Material | Material[] }).material;
-      for (const surface of Array.isArray(material) ? material : [material]) {
-        let seen = surfaces.get(surface);
-        if (seen === undefined) {
-          seen = { version: surface.version, hidden: new Set(), drawn: new Set() };
-          surfaces.set(surface, seen);
-        }
-        (drawn ? seen.drawn : seen.hidden).add(shape);
-      }
+      const mesh = renderable as InstancedMesh;
+      const surfaces: Material[] = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      objects.set(renderable, [
+        mesh.geometry,
+        mesh.instanceColor,
+        mesh.castShadow,
+        mesh.receiveShadow,
+        mesh.layers.mask,
+        ...surfaces.flatMap((surface) => [surface, surface.version]),
+      ]);
     }
-    const lights = new Set<Object3D>();
+    const drawn = new Set<Object3D>();
     scene.traverseVisible((object) => {
-      if ((object as Object3D & { isLight?: boolean }).isLight) lights.add(object);
+      drawn.add(object);
+      if ((object as Object3D & { isLight?: boolean }).isLight)
+        objects.set(object, [object.castShadow]);
     });
     return {
-      surfaces,
-      lights,
+      objects,
+      drawn,
       nodes: new Set(compute()),
       environment: scene.environment,
       fog: scene.fog,
@@ -799,14 +766,12 @@ export function observeWarmUpInputs(
     return (
       current.environment === before.environment &&
       current.fog === before.fog &&
-      current.lights.size === before.lights.size &&
-      [...current.lights].every((light) => before.lights.has(light)) &&
-      [...current.surfaces].every(([material, { version, hidden, drawn }]) => {
-        const known = before.surfaces.get(material);
+      [...current.objects].every(([object, state]) => {
+        const known = before.objects.get(object);
         return (
-          known?.version === version &&
-          [...drawn].every((shape) => known.drawn.has(shape)) &&
-          [...hidden].every((shape) => known.drawn.has(shape) || known.hidden.has(shape))
+          known?.length === state.length &&
+          state.every((value, index) => value === known[index]) &&
+          (before.drawn.has(object) || !current.drawn.has(object))
         );
       }) &&
       [...current.nodes].every((node) => before.nodes.has(node))
