@@ -13,7 +13,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: b553e8206bab9be5c1b203ba627745f21d79d0fa
           persist-credentials: false
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
@@ -41,6 +40,7 @@ jobs:
       - if: failure()
         run: |
           cd packages/runtime-native
+          ls -l build/web/*.wasm || true
           find build -name LastTest.log -exec tail -100 {} \;
           if test -x build/tn-linux-coverage/threenative-timestamp-query-test; then
             sh ../../scripts/xvfb.sh build/tn-linux-coverage/threenative-timestamp-query-test
