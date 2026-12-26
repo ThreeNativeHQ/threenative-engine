@@ -28,7 +28,7 @@ targets could not be built and are named below.
 | `src/workers/` | 641 | 557 | 86.90% |
 | **TOTAL** | **89299** | **73309** | **82.09%** |
 
-Source digest: `sha256:68b4c58278672d19e5c9b76879c9c1bec81786eead4a65c7c86bad9adba4dc8e`
+Source digest: `sha256:54a80aacc74f4a0268aa317c9ea3a5d555994a7504e08fef71d02d47efb1f77f`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
