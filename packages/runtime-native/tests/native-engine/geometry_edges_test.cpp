@@ -297,10 +297,47 @@ void readsLeaveWrites() {
     CHECK(position->store->writes() != start);
 }
 
+// Group views preserve draw clipping, index width, and unusual layouts, without marking reads dirty.
+void groupViewSlices() {
+    for (const Scalar scalar : {Scalar::U16, Scalar::U32, Scalar::F32})
+        for (const int size : {1, 2})
+            for (const bool normalized : {false, true}) {
+                BufferGeometry g;
+                auto index = BufferAttribute::fromDoubles(scalar, {0, 1, 65535, 3, 4, 5, 6, 7, 8, 9, 10, 11}, size, normalized);
+                index->setCount(5);
+                g.setIndex(index);
+                g.addGroup(0, 4, 0);
+                g.addGroup(4, INFINITY, 1);
+                g.addGroup(9, 1, 2);
+                g.setDrawRange(1, 4);
+                const auto writes = index->store->writes();
+                const auto& views = g.groupViews();
+                CHECK(views.size() == 3 && views[0] && views[1] && !views[2]);
+                CHECK(views[0]->index->count() == 3 && views[1]->index->count() == 1);
+                for (uint64_t k = 0; k < 3; ++k)
+                    CHECK(views[0]->index->raw(k) == static_cast<uint32_t>(index->getX(k + 1)));
+                CHECK(views[1]->index->raw(0) == static_cast<uint32_t>(index->getX(4)));
+                CHECK(index->store->writes() == writes);
+                const bool wide = views[0]->index->raw(0) >= 65535 || views[0]->index->raw(1) >= 65535 || views[0]->index->raw(2) >= 65535;
+                CHECK(views[0]->index->store->scalar() == (wide ? Scalar::U32 : Scalar::U16));
+                const auto cached = views[0];
+                CHECK(g.groupViews()[0] == cached);
+                g.setDrawRange(2, 1);
+                const auto& regenerated = g.groupViews();
+                CHECK(regenerated[0] != cached && regenerated[0]->index->count() == 1);
+                CHECK(regenerated[0]->index->raw(0) == static_cast<uint32_t>(index->getX(2)));
+            }
+    BufferGeometry unindexed;
+    unindexed.setAttribute("position", BufferAttribute::fromFloats(std::vector<double>(15, 0), 3));
+    unindexed.addGroup(2, INFINITY, 0);
+    CHECK(unindexed.groupViews()[0]->index->toNumbers() == std::vector<double>({2, 3, 4}));
+}
+
 // three's BufferGeometryUtils.mergeGeometries, as node prints it for the same parts: each index
 // offset by the vertices before it (Uint32 from 65535 up), each attribute concatenated, and
 // mergeAttributes' first mismatch (array type, itemSize, normalized, gpuType) named with the attribute.
 void mergeFrom() {
+    groupViewSlices();
     const auto part = [](uint64_t vertices, std::vector<uint32_t> index, Scalar uv = Scalar::F32) {
         auto g = std::make_shared<BufferGeometry>();
         std::vector<double> xyz(vertices * 3);

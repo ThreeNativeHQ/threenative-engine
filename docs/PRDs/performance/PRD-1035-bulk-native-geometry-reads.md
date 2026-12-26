@@ -1,4 +1,4 @@
-# PRD-1035: bulk native geometry reads and indexed merging
+# PRD-1035: bulk native geometry reads, indexed merging and material groups
 
 Status: PARTIAL — portable CPU component evidence complete; full engine qualification open.
 
@@ -18,6 +18,8 @@ engines. This is a load/assembly lever, not evidence of a per-frame rendering bo
 - [x] Extract raw numbers in a single typed loop while preserving entire backing storage, scalar semantics, signed zero, non-finite values and a deferred read's write-count behavior. proof: `geometry_edges_test floats_match_components`; baseline and candidate green.
 - [x] Read regular unsigned indexed mesh data in the same bulk loop while preserving active count, offset and normalized or interleaved fallback behavior. proof: `geometry_edges_test merge_from`; baseline and candidate green.
 
+- [x] Bulk-copy regular index windows on material-group view rebuilds; preserve draw clipping, index-width selection, cache invalidation and unusual layouts. proof: five alternating paired runs at each of two sizes, full checksums identical; expanded `merge_from` controls.
+
 ### Phase 2 — qualify the engine change
 
 - [x] Run all twelve existing geometry edge cases on both arms, including expanded controls. proof: standalone build of `geometry_edges_test.cpp`, 12/12 on both; ASan/UBSan 12/12 on the candidate (LeakSanitizer unavailable under sandbox ptrace).
@@ -26,7 +28,7 @@ engines. This is a load/assembly lever, not evidence of a per-frame rendering bo
 
 ## Acceptance criteria
 
-- [x] Both component benchmarks improve beyond the baseline noise in at least four of five pairs, with matching checksums. proof: `benchmark/geometry-cpu/results-2026-12-26.json`.
+- [x] All retained component benchmarks improve beyond the baseline noise in at least four of five pairs, with matching checksums. proof: `benchmark/geometry-cpu/results-2026-12-26.json`.
 - [ ] Confirm full product correctness and no material regression on the matched real game. proof: full native qualification, browser playtest and matched load report.
 
 ## Results
@@ -46,6 +48,31 @@ All 80 timed output signatures match across the corresponding arms. Each merge a
 the resulting positions, outside the timer. No GPU FPS, visual equivalence or mobile timing
 claim. The normal coverage record still refers to the previous source tree and must not be
 restamped without real measurement.
+
+### Follow-up: material-group view rebuilds
+
+The renderer calls `BufferGeometry::groupViews` from `RenderDatabase::projectGroups` when a mesh
+uses multiple materials. On a cache miss it used a generic checked read for each index. The follow-up
+copies ordinary U16/U32 index windows directly, retaining the original conversion for all other layouts.
+The existing cache and width-selection rules have not changed.
+
+Against the first published PR commit `adc1dede9f775f0b7adb2805b4e2769a069f7294`, the same portable
+host benchmark rebuilt six groups per mesh across twelve meshes. Three A/A processes, five alternating
+pairs, sixteen measurements per process, two warmups excluded:
+
+| Vertices per mesh | Baseline median (ms) | Candidate median (ms) | A/A noise (ms) | Pairs won |
+| ---: | ---: | ---: | ---: | ---: |
+| 4,096 | 8.449 | 0.465 | 1.151 | 5/5 |
+| 32,768 | 64.429 | 5.116 | 2.185 | 5/5 |
+
+Speedups are 18.18× and 12.59× respectively, with all 160 corresponding timed output signatures
+identical. These represent forced cache rebuilds, not recurring steady-state draw cost. Direct
+float transform/normal batching was also explored, then rejected because the smaller workload's gain
+did not consistently exceed noise and large position transforms failed the final four-of-five bar.
+It is not part of the candidate.
+
+Reproducer: `bash benchmark/geometry-cpu/run-extra.sh /tmp/geometry-groups 3`. The raw receipt is
+[here](../../../benchmark/geometry-cpu/results-groups-2026-12-26.json).
 
 ## Reproduce
 

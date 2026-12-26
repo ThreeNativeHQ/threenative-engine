@@ -820,8 +820,24 @@ const std::vector<std::shared_ptr<BufferGeometry>>& BufferGeometry::groupViews()
         view->attributes = attributes;
         std::vector<uint32_t> slice;
         slice.reserve(static_cast<std::size_t>(last - first));
-        for (auto at = static_cast<uint64_t>(first); at < static_cast<uint64_t>(last); ++at)
-            slice.push_back(index ? static_cast<uint32_t>(index->getX(at)) : static_cast<uint32_t>(at));
+        const auto begin = static_cast<uint64_t>(first), end = static_cast<uint64_t>(last);
+        if (index && end > begin && index->itemSize == 1 && !index->normalized &&
+            (index->store->scalar() == Scalar::U16 || index->store->scalar() == Scalar::U32)) {
+            const std::byte* bytes = std::as_const(*index->store).data();
+            if (index->store->scalar() == Scalar::U16) {
+                for (uint64_t at = begin; at < end; ++at) {
+                    uint16_t value;
+                    std::memcpy(&value, bytes + at * sizeof(value), sizeof(value));
+                    slice.push_back(value);
+                }
+            } else {
+                slice.resize(end - begin);
+                std::memcpy(slice.data(), bytes + begin * sizeof(uint32_t), slice.size() * sizeof(uint32_t));
+            }
+        } else {
+            for (auto at = begin; at < end; ++at)
+                slice.push_back(index ? static_cast<uint32_t>(index->getX(at)) : static_cast<uint32_t>(at));
+        }
         view->index = BufferAttribute::fromIndices(slice);
         view->boundingBox = boundingBox;
         view->boundingSphere = boundingSphere;

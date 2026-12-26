@@ -1671,3 +1671,15 @@ no COOP/COEP); that lane is open.
   unusual index layouts, nonfinite values and a deferred store that pulls once.
 - Candidate only: full native coverage and matched hardware game load remain open. No FPS claim.
   Reproducer and raw timings: [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-26 — Bulk material-group index windows — CANDIDATE
+
+- `RenderDatabase::projectGroups` calls `BufferGeometry::groupViews`; on cache rebuild it read
+  each index through the generic accessor. Regular U16/U32 ranges can be read directly; unusual
+  layouts keep the original path, and group clipping, width selection and cache ownership stay intact.
+- Twelve meshes, six groups each, forced cache misses: 4,096 vertices/mesh **8.449 → 0.465 ms
+  (18.18×)**; 32,768 vertices/mesh **64.429 → 5.116 ms (12.59×)**. Each workload won five
+  alternating pairs beyond A/A noise; all output checksums matched.
+- Float transform batching: rejected after smaller workload failed repeatability; no such production
+  change retained. Hardware gameplay and native coverage remain open.
+  Reproducer and raw timings: [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
