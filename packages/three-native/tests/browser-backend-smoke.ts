@@ -1077,6 +1077,7 @@ engine.collect();
   // biome-ignore lint/suspicious/noExplicitAny: engine objects typed as three's at runtime only
   type Obj = Record<string, any>;
   const web = (await bindWebEngine(createTnAbi, [
+    "BundleGroup",
     "SkeletonUtils",
     "Group",
     "Bone",
@@ -1085,11 +1086,37 @@ engine.collect();
     "BoxGeometry",
     "MeshStandardMaterial",
   ])) as Record<
-    "Group" | "Bone" | "SkinnedMesh" | "Skeleton" | "BoxGeometry" | "MeshStandardMaterial",
+    | "BundleGroup"
+    | "Group"
+    | "Bone"
+    | "SkinnedMesh"
+    | "Skeleton"
+    | "BoxGeometry"
+    | "MeshStandardMaterial",
     new (
       ...args: unknown[]
     ) => Obj
   > & { SkeletonUtils: Obj };
+  const bundle = new web.BundleGroup();
+  const child = new web.BundleGroup();
+  child.userData.nested = { marker: 19 };
+  const clip = {};
+  child.animations = [clip];
+  bundle.add(child);
+  bundle.needsUpdate = true;
+  for (const copy of [bundle.clone(), web.SkeletonUtils.clone(bundle)]) {
+    const nested = copy.children[0];
+    check(
+      copy.version === 0 &&
+        nested instanceof web.BundleGroup &&
+        nested !== child &&
+        nested.userData.nested !== child.userData.nested &&
+        nested.userData.nested.marker === 19 &&
+        nested.animations !== child.animations &&
+        nested.animations[0] === clip,
+      "cloned bundle metadata and animations",
+    );
+  }
   const root: Obj = new web.Group();
   const hip: Obj = new web.Bone();
   hip.name = "hip";

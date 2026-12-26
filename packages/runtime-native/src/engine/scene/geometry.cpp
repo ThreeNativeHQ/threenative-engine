@@ -586,6 +586,7 @@ bool BufferGeometry::deleteAttribute(const std::string& name) {
 }
 
 bool BufferGeometry::hasAttribute(const std::string& name) const {
+    TN_TRACE_OPERATION();
     return attributes.find(name) != attributes.end();
 }
 

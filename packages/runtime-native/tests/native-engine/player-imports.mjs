@@ -194,7 +194,27 @@ const answers = (geometries) => JSON.stringify(geometries.slice(0, 3).map((g) =>
 const panels = panel(THREE);
 check(panels[0] instanceof THREE.BufferGeometry && answers(panels) === ${JSON.stringify(answers(panel(three)))}, "Shape, holes and ExtrudeGeometry as three");
 const refuses = (make, pattern) => { try { make(); return false; } catch (error) { return pattern.test(String(error.message)); } };
-for (const [name, value] of Object.entries({ CompressedArrayTexture, InstancedInterleavedBuffer, TextureUtils, BundleGroup, EventNode,
+{
+  const bundle = new BundleGroup();
+  check(bundle instanceof THREE.Group && bundle.isBundleGroup && bundle.static && bundle.version === 0, "BundleGroup defaults");
+  bundle.needsUpdate = true;
+  bundle.needsUpdate = 1;
+  bundle.static = false;
+  const child = new BundleGroup();
+  child.userData.nested = { marker: 19 };
+  const clip = new THREE.AnimationClip("marker", 1, []);
+  child.animations = [clip];
+  bundle.add(child);
+  for (const result of [bundle.clone(), clone(bundle)]) {
+    const nested = result.children[0];
+    check(result.version === 0 && nested instanceof BundleGroup && nested !== child, "cloned bundle child");
+    check(nested.userData.nested !== child.userData.nested && nested.userData.nested.marker === 19, "cloned child metadata");
+    check(nested.animations !== child.animations && nested.animations[0] === clip, "cloned child animations");
+  }
+  const copy = bundle.clone();
+  check(bundle.version === 1 && copy instanceof BundleGroup && copy.version === 0 && !copy.static, "BundleGroup revision and clone");
+}
+for (const [name, value] of Object.entries({ CompressedArrayTexture, InstancedInterleavedBuffer, TextureUtils, EventNode,
   instancedBufferAttribute, instancedDynamicBufferAttribute }))
   check(refuses(() => (typeof value === "function" ? new value() : value.x), new RegExp("TN_NATIVE_UNSUPPORTED_" + name.toUpperCase())), name + " refused at use");
 check(refuses(() => new THREE.ExtrudeGeometry(new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(1, 0), new THREE.Vector2(0, 1)]),

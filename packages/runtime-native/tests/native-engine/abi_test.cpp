@@ -333,6 +333,28 @@ void generic() {
         CHECK(version() == before + 1);
     }
 
+    {
+        tn_handle_t bundle{}, parent{};
+        CHECK(tn_construct(ctx, "BundleGroup", nullptr, 0, &bundle, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "Group", nullptr, 0, &parent, &d.value) == TN_OK);
+        const auto child = ref(bundle);
+        CHECK(tn_invoke(parent, "add", &child, 1, &result, &d.value) == TN_OK);
+        CHECK(tn_get(bundle, "parent", &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE && same(result.handle, parent));
+        CHECK(tn_get(bundle, "static", &result, &d.value) == TN_OK && result.boolean);
+        CHECK(tn_get(bundle, "version", &result, &d.value) == TN_OK && result.number == 0);
+        const auto off = boolean(false);
+        CHECK(tn_set(bundle, "static", &off, &d.value) == TN_OK);
+        for (const auto& flag : {boolean(true), boolean(false), num(1), boolean(true)})
+            CHECK(tn_set(bundle, "needsUpdate", &flag, &d.value) == TN_OK);
+        CHECK(tn_get(bundle, "version", &result, &d.value) == TN_OK && result.number == 2);
+        CHECK(tn_invoke(bundle, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto clone = result.handle;
+        CHECK(clone.type == bundle.type && !same(clone, bundle));
+        CHECK(tn_get(clone, "static", &result, &d.value) == TN_OK && !result.boolean);
+        CHECK(tn_get(clone, "version", &result, &d.value) == TN_OK && result.number == 0);
+        CHECK(tn_get(parent, "version", &result, &d.value) == TN_ERROR_UNSUPPORTED);
+    }
+
     // Particle culling passes the camera's live projection conventions into Frustum.
     for (const char* cls : {"Camera", "PerspectiveCamera", "OrthographicCamera"}) {
         tn_handle_t camera{};

@@ -109,20 +109,24 @@ void PerspectiveCamera::setFocalLength(double focalLength) {
 }
 
 double PerspectiveCamera::getFocalLength() const {
+    TN_TRACE_OPERATION();
     const double vExtentSlope = ieee754::tan(kDeg2Rad * 0.5 * fov);
     return 0.5 * getFilmHeight() / vExtentSlope;
 }
 
 double PerspectiveCamera::getEffectiveFOV() const {
+    TN_TRACE_OPERATION();
     return RAD2DEG * 2 * ieee754::atan(ieee754::tan(kDeg2Rad * 0.5 * fov) / zoom);
 }
 
 double PerspectiveCamera::getFilmWidth() const {
+    TN_TRACE_OPERATION();
     // film not completely covered in portrait format (aspect < 1)
     return filmGauge * jsMin(aspect, 1);
 }
 
 double PerspectiveCamera::getFilmHeight() const {
+    TN_TRACE_OPERATION();
     // film not completely covered in landscape format (aspect > 1)
     return filmGauge / jsMax(aspect, 1);
 }

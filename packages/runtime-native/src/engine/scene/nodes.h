@@ -72,6 +72,15 @@ class Group : public Object3D {
     [[nodiscard]] std::string_view type() const override { return "Group"; }
 };
 
+/** three/webgpu's BundleGroup state. The renderer still traverses the group normally. */
+class BundleGroup : public Group {
+  public:
+    BundleGroup() { isStatic = true; }
+    [[nodiscard]] std::string_view type() const override { return "BundleGroup"; }
+    double version = 0;
+    void needsUpdate(bool dirty);
+};
+
 /** three's Mesh: an Object3D that also carries a geometry and a material. */
 class Mesh : public Object3D {
   public:

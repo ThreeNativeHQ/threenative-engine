@@ -16,6 +16,7 @@ import {
   InstancedMesh,
   LOD,
   Line,
+  Line3,
   LineBasicMaterial,
   LineCurve,
   Mesh,
@@ -39,7 +40,9 @@ import {
   Vector3,
 } from "three";
 import {
+  BundleGroup,
   CubeRenderTarget,
+  Group,
   IndirectStorageBufferAttribute,
   QuadMesh,
   RenderTarget3D,
@@ -298,6 +301,54 @@ it("requires an ordered call, binding and receiver body when other bindings also
   expect(ordered(["@call resize", "@call helper", ...call.slice(1)])).toEqual({});
   expect(ordered([...call.slice(0, 2), `@body ${body}`])).toEqual({});
   expect(ordered([...call, `@site ${site}`])).toEqual({});
+});
+
+it("anchors a primitive query to its own member before measuring the method", () => {
+  const upstream = { Line3 };
+  const id = "Line3.distance()";
+  const cases = buildCases(upstream, new Map()).cases.filter((c) => c.id === id);
+  const site = "engine/abi/bindings_math.cpp:258";
+  const body = "engine/foundation/math/Primitives.cpp:862 Line3::distance";
+  const report = (forward = false, duplicate = false) => {
+    let receiver: object | undefined;
+    let lines: string[] = [];
+    class BoundLine {
+      get start() {
+        receiver = this;
+        lines.push("start");
+        return new Vector3();
+      }
+      distance() {
+        const actual = forward ? new BoundLine() : this;
+        if (duplicate) lines.push("@call distance");
+        lines.push(
+          "@call distance",
+          `@site ${site}`,
+          `${actual === receiver ? "@self" : "@body"} ${body}`,
+          "distance",
+        );
+        return 0;
+      }
+    }
+    return runCases(
+      cases,
+      upstream,
+      () => ({ Line3: BoundLine }),
+      (start) => {
+        if (start) lines = [];
+        return lines.join("\n");
+      },
+    );
+  };
+  const web = report();
+  expect(web.crossings[id]).toEqual(["distance"]);
+  const ordered = (native: typeof web) => pairedImplementations(upstream, web, native, "ordered");
+  expect(ordered(report())).toEqual({ [id]: { site, body } });
+  const forwarded = report(true);
+  expect(forwarded.outcomes[id]).toBe("pass");
+  expect(ordered(forwarded)).toEqual({});
+  expect(ordered(report(false, true))).toEqual({});
+  expect(ordered({ ...web, bodies: { [id]: [body.replace("Line3::", "Vector3::")] } })).toEqual({});
 });
 
 it("rejects a second measurement hiding a fallback", () => {
@@ -2895,6 +2946,70 @@ it("distinguishes setter dispatch from ordinary sites and nested writes", () => 
   expect(pair(trace("@setsite"))).toEqual({ [id]: { site, body, setter: true } });
   expect(pair(trace("@site"))).toEqual({});
   expect(pair(trace("@setsite", ["@call helper", "@site engine/abi/helper.cpp:1"]))).toEqual({});
+});
+
+it("checks BundleGroup defaults, strict invalidation and independent recursive copies", () => {
+  const upstream = { BundleGroup, Group };
+  const cases = buildCases(upstream, new Map()).cases.filter(
+    ({ id }) =>
+      id === "new BundleGroup() [graph]" ||
+      (id.startsWith("BundleGroup.") &&
+        (id.endsWith("[revision]") || id.includes("needsUpdate = "))),
+  );
+  expect(cases).toHaveLength(6);
+  expect(Object.values(runCases(cases, upstream, () => upstream).outcomes)).toEqual(
+    cases.map(() => "pass"),
+  );
+  class Dynamic extends BundleGroup {
+    constructor() {
+      super();
+      this.static = false;
+    }
+  }
+  class Truthy extends BundleGroup {
+    override set needsUpdate(value: boolean) {
+      if (value) super.needsUpdate = true;
+    }
+  }
+  class CopyRevision extends BundleGroup {
+    override copy(source: BundleGroup, recursive?: boolean) {
+      super.copy(source, recursive);
+      Object.defineProperty(this, "version", { value: source.version, writable: true });
+      return this;
+    }
+  }
+  for (const [id, wrong] of [
+    ["new BundleGroup() [graph]", Dynamic],
+    ["BundleGroup.needsUpdate = 1", Truthy],
+    ["BundleGroup.clone() [revision]", CopyRevision],
+    ["BundleGroup.copy(BundleGroup) [revision]", CopyRevision],
+  ] as const)
+    expect(
+      runCases(
+        cases.filter((one) => one.id === id),
+        upstream,
+        () => ({ Group, BundleGroup: wrong }),
+      ).outcomes[id],
+    ).toBe("mismatch");
+});
+
+it("pins BundleGroup invalidation to its scene implementation", () => {
+  const id = "BundleGroup.needsUpdate = true";
+  const site = "engine/abi/bindings_scene.cpp:1";
+  const report = (body: string) => ({
+    outcomes: { [id]: "pass" as const },
+    sites: { [id]: [site] },
+    bodies: { [id]: [body] },
+    crossings: { [id]: ["needsUpdate"] },
+    sameReceiver: { [id]: true },
+    dispatches: { [id]: { method: "needsUpdate", site, setter: true as const } },
+  });
+  const match = (body: string) =>
+    pairedImplementations({ BundleGroup }, report(body), report(body), "ordered");
+  const body = "engine/scene/nodes.cpp:1 BundleGroup::needsUpdate";
+  expect(match(body)).toEqual({ [id]: { site, body, setter: true } });
+  expect(match(body.replace("nodes.cpp", "material.cpp"))).toEqual({});
+  expect(match(body.replace("BundleGroup", "Group"))).toEqual({});
 });
 
 it("pairs only ordered writes to the same receiver and inherited setter on both targets", () => {

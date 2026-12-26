@@ -210,7 +210,7 @@ void buildSubtree(SubtreeBVH& bvh, Object3D& root) {
             }
             // A mesh without finite bounds keeps its own walk (malformed geometry must reach the hit code).
             if (!bounded) bvh.always.push_back({&object, object.weak_from_this(), at});
-        } else if (type == "Object3D" || type == "Group" || type == "Scene") recurse = true;
+        } else if (type == "Object3D" || type == "Group" || type == "BundleGroup" || type == "Scene") recurse = true;
         else bvh.always.push_back({&object, object.weak_from_this(), at});
         if (recurse) for (auto* child : object.children) self(self, *child);
     };

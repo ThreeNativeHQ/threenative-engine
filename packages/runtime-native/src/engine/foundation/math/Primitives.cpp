@@ -4,6 +4,7 @@
 #include "engine/foundation/math/Matrix.h"
 #include "engine/foundation/math/Vector.h"
 #include "engine/foundation/math/ieee754.h"
+#include "engine/foundation/operation_trace.h"
 
 #include <cmath>
 
@@ -425,6 +426,7 @@ Plane& Plane::negate() {
 }
 
 double Plane::distanceToPoint(const Vector3& point) const {
+    TN_TRACE_OPERATION();
     return normal.x * point.x + normal.y * point.y + normal.z * point.z + constant;
 }
 
@@ -459,6 +461,7 @@ bool Plane::intersectLine(const Line3& line, Vector3& target, bool clampToLine) 
 }
 
 bool Plane::intersectsLine(const Line3& line) const {
+    TN_TRACE_OPERATION();
     const double startSign = distanceToPoint(line.start);
     const double endSign = distanceToPoint(line.end);
     return (startSign < 0 && endSign > 0) || (endSign < 0 && startSign > 0);
@@ -484,6 +487,7 @@ Plane& Plane::translate(const Vector3& offset) {
 }
 
 bool Plane::equals(const Plane& plane) const {
+    TN_TRACE_OPERATION();
     return plane.normal.equals(normal) && (plane.constant == constant);
 }
 
@@ -536,6 +540,7 @@ double Ray::distanceSqToPoint(const Vector3& point) const {
 
 double Ray::distanceSqToSegment(const Vector3& v0, const Vector3& v1, Vector3* pointOnRay,
                                 Vector3* pointOnSegment) const {
+    TN_TRACE_OPERATION();
     // from https://github.com/pmjoniak/GeometricTools GteDistRaySegment.h
     static Vector3 segCenter, segDir, diff;
     segCenter.copy(v0).add(v1).multiplyScalar(0.5);
@@ -630,6 +635,7 @@ bool Ray::intersectsSphere(const Sphere& sphere) const {
 }
 
 bool Ray::distanceToPlane(const Plane& plane, double& distance) const {
+    TN_TRACE_OPERATION();
     const double denominator = plane.normal.dot(direction);
     if (denominator == 0) {
         // the ray is coplanar, so the origin is the answer
@@ -654,6 +660,7 @@ bool Ray::intersectPlane(const Plane& plane, Vector3& target) const {
 }
 
 bool Ray::intersectsPlane(const Plane& plane) const {
+    TN_TRACE_OPERATION();
     // check whether the ray lies on the plane first
     const double distToPoint = plane.distanceToPoint(origin);
     if (distToPoint == 0) return true;
@@ -709,6 +716,7 @@ bool Ray::intersectsBox(const Box3& box) const {
 
 bool Ray::intersectTriangle(const Vector3& a, const Vector3& b, const Vector3& c, bool backfaceCulling,
                             Vector3& target) const {
+    TN_TRACE_OPERATION();
     // Watertight ray/triangle intersection, three r187 src/math/Ray.js:538-662: Woop, Benthin, Wald,
     // "Watertight Ray/Triangle Intersection", JCGT vol. 2 no. 1 (2013), Appendix A. A shared edge
     // evaluates identically for both adjacent triangles, so a ray cannot fall between them.
@@ -786,6 +794,7 @@ Ray& Ray::applyMatrix4(const Matrix4& matrix4) {
 }
 
 bool Ray::equals(const Ray& ray) const {
+    TN_TRACE_OPERATION();
     return ray.origin.equals(origin) && ray.direction.equals(direction);
 }
 
@@ -856,13 +865,20 @@ Vector3& Line3::getCenter(Vector3& target) const { return target.addVectors(star
 
 Vector3& Line3::delta(Vector3& target) const { return target.subVectors(end, start); }
 
-double Line3::distanceSq() const { return start.distanceToSquared(end); }
+double Line3::distanceSq() const {
+    TN_TRACE_OPERATION();
+    return start.distanceToSquared(end);
+}
 
-double Line3::distance() const { return start.distanceTo(end); }
+double Line3::distance() const {
+    TN_TRACE_OPERATION();
+    return start.distanceTo(end);
+}
 
 Vector3& Line3::at(double t, Vector3& target) const { return delta(target).multiplyScalar(t).add(start); }
 
 double Line3::closestPointToPointParameter(const Vector3& point, bool clampToLine) const {
+    TN_TRACE_OPERATION();
     Vector3 startP, startEnd;
     startP.subVectors(point, start);
     startEnd.subVectors(end, start);
@@ -879,6 +895,7 @@ Vector3& Line3::closestPointToPoint(const Vector3& point, bool clampToLine, Vect
 }
 
 double Line3::distanceSqToLine3(const Line3& line, Vector3& c1, Vector3& c2) const {
+    TN_TRACE_OPERATION();
     // from Real-Time Collision Detection by Christer Ericson, chapter 5.1.9, as three ports it
     const double epsilon = 1e-8 * 1e-8;  // squared, because it is compared with squared lengths
     double s = 0, t = 0;
@@ -931,7 +948,10 @@ Line3& Line3::applyMatrix4(const Matrix4& matrix) {
     return *this;
 }
 
-bool Line3::equals(const Line3& line) const { return line.start.equals(start) && line.end.equals(end); }
+bool Line3::equals(const Line3& line) const {
+    TN_TRACE_OPERATION();
+    return line.start.equals(start) && line.end.equals(end);
+}
 
 // -------------------------------------------------------------------------------- Triangle
 
@@ -996,6 +1016,7 @@ Triangle& Triangle::copy(const Triangle& triangle) {
 }
 
 double Triangle::getArea() const {
+    TN_TRACE_OPERATION();
     Vector3 v0, v1;
     v0.subVectors(c, b);
     v1.subVectors(a, b);
@@ -1011,12 +1032,19 @@ Vector3& Triangle::getNormal(Vector3& target) const { return getNormal(a, b, c, 
 Plane& Triangle::getPlane(Plane& target) const { return target.setFromCoplanarPoints(a, b, c); }
 
 bool Triangle::getBarycoord(const Vector3& point, Vector3& target) const {
+    TN_TRACE_OPERATION();
     return getBarycoord(point, a, b, c, target);
 }
 
-bool Triangle::containsPoint(const Vector3& point) const { return containsPoint(point, a, b, c); }
+bool Triangle::containsPoint(const Vector3& point) const {
+    TN_TRACE_OPERATION();
+    return containsPoint(point, a, b, c);
+}
 
-bool Triangle::isFrontFacing(const Vector3& direction) const { return isFrontFacing(a, b, c, direction); }
+bool Triangle::isFrontFacing(const Vector3& direction) const {
+    TN_TRACE_OPERATION();
+    return isFrontFacing(a, b, c, direction);
+}
 
 bool Triangle::intersectsBox(const Box3& box) const { return box.intersectsTriangle(*this); }
 
@@ -1060,6 +1088,7 @@ Vector3& Triangle::closestPointToPoint(const Vector3& p, Vector3& target) const 
 }
 
 bool Triangle::equals(const Triangle& triangle) const {
+    TN_TRACE_OPERATION();
     return triangle.a.equals(a) && triangle.b.equals(b) && triangle.c.equals(c);
 }
 
@@ -1121,6 +1150,7 @@ bool Frustum::intersectsBox(const Box3& box) const {
 }
 
 bool Frustum::containsPoint(const Vector3& point) const {
+    TN_TRACE_OPERATION();
     for (const Plane& plane : planes)
         if (plane.distanceToPoint(point) < 0) return false;
     return true;

@@ -500,7 +500,11 @@ if (Array.isArray(new globalThis.Matrix4().elements)) writeInstancesInJs(Instanc
 // With JS math (the player's default) the global is three's own namespace object; otherwise a bound class.
 export const MathUtils = typeof globalThis.MathUtils === "function" ? new globalThis.MathUtils() : globalThis.MathUtils;
 const skeletonUtils = new globalThis.SkeletonUtils();
-export const clone = (root) => skeletonUtils.clone(root);
+export const clone = (root) => {
+  const result = skeletonUtils.clone(root);
+  graphMetadata.syncGraphMeta(root, result, true);
+  return result;
+};
 
 
 // three's BatchedMesh: an engine class (PRD-552), each geometry's instances drawn as one instanced mesh.
@@ -549,6 +553,7 @@ for (const name of [
   "Scene",
   "Mesh",
   "Group",
+  ...(globalThis.BundleGroup ? ["BundleGroup"] : []),
   "SkinnedMesh",
   "BatchedMesh",
   "InstancedMesh",
@@ -579,6 +584,13 @@ for (const name of [
     userData: graphUserData,
   });
   if (!("animations" in prototype)) Object.defineProperty(prototype, "animations", graphMetadata.animations);
+  // C++ clones the graph. Mirror the JavaScript metadata for each cloned node, as on Wasm.
+  const cloneNode = prototype.clone;
+  prototype.clone = function (...args) {
+    const result = cloneNode.apply(this, args);
+    graphMetadata.syncGraphMeta(this, result, Boolean(args[0] ?? true));
+    return result;
+  };
   graphMetadata.wrapCopy(prototype);
   // The engine's walk (`__walk`, shared with the Wasm back end): one call for the whole subtree.
   prototype.traverse = function (callback) {
@@ -658,6 +670,7 @@ for (const [base, names] of [
       Points,
     ],
   ],
+  [Group, globalThis.BundleGroup ? [globalThis.BundleGroup] : []],
   [Line, [LineSegments, LineLoop]],
   [Camera, [PerspectiveCamera, OrthographicCamera]],
   [Mesh, [SkinnedMesh, InstancedMesh]],

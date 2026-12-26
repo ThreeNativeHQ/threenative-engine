@@ -15,6 +15,11 @@
 
 namespace tn::engine {
 
+void BundleGroup::needsUpdate(bool dirty) {
+    TN_TRACE_OPERATION();
+    if (dirty) ++version;
+}
+
 Box3& Box3::setFromObject(Object3D& object, bool precise) {
     TN_TRACE_OPERATION();
     makeEmpty();

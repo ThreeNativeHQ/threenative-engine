@@ -570,6 +570,7 @@ std::shared_ptr<Object3D> makeEmptyClone(const Object3D& source, std::string& er
     const auto kind = source.type();
     if (kind == "Object3D") return std::make_shared<Object3D>();
     if (kind == "Group") return std::make_shared<Group>();
+    if (kind == "BundleGroup") return std::make_shared<BundleGroup>();
     if (kind == "Bone") return std::make_shared<Bone>();
     if (kind == "Scene") return std::make_shared<Scene>();
     if (kind == "Mesh") return std::make_shared<Mesh>();
@@ -772,6 +773,7 @@ std::shared_ptr<Object3D> cloneSkeleton(const Object3D& source, std::string& err
         const auto kind = from.type();
         if (kind == "Object3D") to = std::make_shared<Object3D>();
         else if (kind == "Group") to = std::make_shared<Group>();
+        else if (kind == "BundleGroup") to = std::make_shared<BundleGroup>();
         else if (kind == "Bone") to = std::make_shared<Bone>();
         else if (kind == "Mesh" || kind == "SkinnedMesh") {
             const auto& mesh = static_cast<const Mesh&>(from);

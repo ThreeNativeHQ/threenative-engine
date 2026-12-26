@@ -3812,12 +3812,43 @@
       "kind": "class",
       "source": "three/webgpu",
       "status": {
-        "kind": "unsupported",
-        "diagnostic": "TN_NATIVE_UNSUPPORTED_BUNDLEGROUP"
+        "kind": "supported"
       },
-      "extends": null,
+      "extends": "Group",
       "constructor": [],
-      "fields": [],
+      "fields": [
+        {
+          "name": "isBundleGroup",
+          "type": "true",
+          "mutable": false,
+          "lifetime": "owned",
+          "default": "true",
+          "status": {
+            "kind": "partial",
+            "gaps": ["native-not-bound"]
+          }
+        },
+        {
+          "name": "version",
+          "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "needsUpdate",
+          "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "accessor": true,
+          "writeOnly": true,
+          "status": {
+            "kind": "supported"
+          }
+        }
+      ],
       "methods": []
     },
     {

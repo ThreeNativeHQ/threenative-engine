@@ -115,7 +115,7 @@ inline bool isObject3DClass(std::string_view cls) {
         "Object3D",   "Group",       "Mesh",          "Scene",      "Camera",       "PerspectiveCamera",
         "OrthographicCamera", "AmbientLight", "DirectionalLight", "HemisphereLight", "InstancedMesh",
         "PointLight", "Sprite",      "SpotLight",     "Bone",       "SkinnedMesh",  "LOD",
-        "Line",       "LineSegments", "LineLoop",    "BatchedMesh",   "Points"};
+        "Line",       "LineSegments", "LineLoop",    "BatchedMesh",   "Points", "BundleGroup"};
     for (const std::string_view known : kClasses)
         if (cls == known) return true;
     return false;

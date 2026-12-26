@@ -1058,6 +1058,7 @@ const FLAGGED_CLASSES = [
   "Object3D",
   "Scene",
   "Group",
+  "BundleGroup",
   "Mesh",
   "SkinnedMesh",
   "InstancedMesh",

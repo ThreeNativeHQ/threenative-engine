@@ -490,6 +490,14 @@ readonly revision: number;
   translate(x: number, y: number, z: number): this;
 }
 
+/** Catalog supported: three/webgpu/BundleGroup. */
+export declare class BundleGroup extends Group {
+constructor();
+readonly isBundleGroup: true;
+version: number;
+set needsUpdate(value: boolean);
+}
+
 /** Catalog partial (native-not-implemented): three/ByteType. */
 export declare const ByteType: 1010;
 

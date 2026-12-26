@@ -3937,6 +3937,18 @@ void registerSceneBindings(Registry& classes) {
     registerFog(classes["Fog"], false);
     registerFog(classes["FogExp2"], true);
     registerGroup(classes["Group"]);
+    {
+        auto& bundle = classes["BundleGroup"];
+        registerObject3D(bundle);
+        bundle.ctor = [](const Args&, Store&) {
+            return std::static_pointer_cast<void>(std::make_shared<BundleGroup>());
+        };
+        bundle.getters["version"] = [](void* self) { return Value::of(as<BundleGroup>(self)->version); };
+        bundle.setters["version"] = [](void* self, const Value& v) { as<BundleGroup>(self)->version = number(v); };
+        bundle.setters["needsUpdate"] = [](void* self, const Value& v) {
+            as<BundleGroup>(self)->needsUpdate(v.kind == Value::Kind::Bool && v.flag);
+        };
+    }
     registerLayers(classes["Layers"]);
     registerRaycaster(classes["Raycaster"]);
     registerLOD(classes["LOD"]);

@@ -2382,6 +2382,15 @@ function curveSampleEffect(target: Obj, method: string, args: unknown[], measure
   return new ObservedEffect(values.flatMap((n) => (Number.isNaN(n) ? [1, 0] : [0, n])));
 }
 
+// These primitives have no id. Read one member on the fresh receiver before isolating the call.
+// Frustum.planes also invalidates cached JS planes, so use it only on the unconfigured default query.
+const primitiveMember = new Map([
+  ["Line3", "start"],
+  ["Triangle", "a"],
+  ["Ray", "origin"],
+  ["Plane", "constant"],
+]);
+
 function methodCase(
   className: string,
   method: string,
@@ -2392,6 +2401,10 @@ function methodCase(
   populated = false,
 ): ICase {
   const object3D = sample.isObject3D === true;
+  const identity =
+    className === "Frustum" && method === "containsPoint"
+      ? "planes"
+      : primitiveMember.get(className);
   const geometry =
     sample.isBufferGeometry === true &&
     /^(computeBoundingBox|computeBoundingSphere|computeVertexNormals|normalizeNormals)$/u.test(
@@ -2425,9 +2438,13 @@ function methodCase(
       const invoke = () =>
         measure(
           () => (fn as Fn).apply(target, args),
-          object3D || sample.isBufferGeometry || (sample.isMaterial && method === "dispose")
+          identity !== undefined ||
+            object3D ||
+            sample.isBufferGeometry ||
+            (sample.isMaterial && method === "dispose")
             ? target
             : undefined,
+          identity,
         );
       if (className === "Box3" && (method === "setFromObject" || method === "expandByObject"))
         return objectBoundsEffect(ns, target, args, list.label, () =>
@@ -2627,7 +2644,7 @@ function methodCase(
           ...(cache ?? []),
         ]);
       }
-      if (method === "copy" && /^(Object3D|Group|Bone)$/u.test(className))
+      if (method === "copy" && /^(Object3D|Group|BundleGroup|Bone)$/u.test(className))
         return objectCopyEffect(ns, target, args, invoke);
       if (
         method === "copy" &&
@@ -3751,6 +3768,7 @@ function fieldCases(
   if (
     sample.isTexture ||
     sample.isBufferAttribute ||
+    sample.isBundleGroup ||
     sample.isMaterial ||
     sample.isSource ||
     sample.isTextureSource
@@ -4041,6 +4059,73 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
       if (typeof upstream[className] === "function" && /^[A-Z]/u.test(className))
         ungenerated.push(`class ${className}`);
       continue;
+    }
+    if (className === "BundleGroup") {
+      cases.push({
+        id: "new BundleGroup() [graph]",
+        run(ns, measure) {
+          const { BundleGroup, Group } = ns as typeof import("three/webgpu");
+          const group = measure(() => new BundleGroup()) as InstanceType<typeof BundleGroup>;
+          const parent = new Group();
+          parent.add(group);
+          return new ObservedEffect([
+            Number(group.constructor === BundleGroup),
+            Number(group instanceof Group),
+            Number(
+              group.isObject3D === true && group.isGroup === true && group.isBundleGroup === true,
+            ),
+            Number(group.type === "BundleGroup"),
+            Number(group.static === true),
+            group.version,
+            Number(group.parent === parent && parent.children[0] === group),
+            Number(parent.getObjectById(group.id) === group),
+            Number("needsUpdate" in group),
+            Number("needsUpdate" in parent),
+          ]);
+        },
+      });
+      for (const copy of [false, true])
+        cases.push({
+          id: copy ? "BundleGroup.copy(BundleGroup) [revision]" : "BundleGroup.clone() [revision]",
+          owner: className,
+          run(ns, measure) {
+            const { BundleGroup } = ns as typeof import("three/webgpu");
+            const source = new BundleGroup();
+            source.static = false;
+            source.needsUpdate = true;
+            source.needsUpdate = true;
+            const child = new BundleGroup();
+            child.userData.marker = 19;
+            source.add(child);
+            const target = copy ? new BundleGroup() : source;
+            if (copy) target.needsUpdate = true;
+            const before = target.static;
+            const result = measure(
+              () => (copy ? target.copy(source) : target.clone()),
+              target as unknown as Obj,
+            ) as typeof source;
+            const nested = result.children[0];
+            const visited: number[] = [];
+            result.traverse((node) => visited.push(node === result ? 1 : node === nested ? 2 : 0));
+            child.userData.marker = 31;
+            const values = [
+              Number(before),
+              Number(result === target),
+              Number(result !== source),
+              Number(result instanceof BundleGroup),
+              Number(result.static === false),
+              result.version,
+              source.version,
+              result.children.length,
+              Number(nested instanceof BundleGroup && nested !== child),
+              Number(nested?.parent === result),
+              Number(nested?.userData.marker === 19),
+              ...visited,
+            ];
+            result.needsUpdate = true;
+            return new ObservedEffect([...values, result.version, source.version]);
+          },
+        });
     }
     if (className === "PointLight" || className === "SpotLight")
       for (const power of [0, -2, 11.5])

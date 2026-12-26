@@ -281,7 +281,12 @@ export function pairedImplementations(
     if (
       !site ||
       !/^engine\/abi\/[\w/]+\.cpp:[1-9]\d*$/u.test(site) ||
-      (setter && !/^engine\/scene\/material\.cpp:[1-9]\d* \w+::\w+$/u.test(body ?? "")) ||
+      (setter &&
+        !(
+          owner === "BundleGroup"
+            ? /^engine\/scene\/nodes\.cpp:[1-9]\d* BundleGroup::needsUpdate$/u
+            : /^engine\/scene\/material\.cpp:[1-9]\d* \w+::\w+$/u
+        ).test(body ?? "")) ||
       !body?.endsWith(` ${owner}::${method}`)
     )
       continue;

@@ -333,6 +333,12 @@ With the same 20,610 cases before and after, 79 additional comparisons passed on
 
 Paired passes are 12,140/20,610. Each target retains 660 gaps, 2,048 unsupported, 5,117 class-blocked and 715 upstream refusals. Direct core is 1,312/2,727. There are 5,935 ordered matches across 104 sampled IDs, with 6,980 IDs unsampled. The baseline check remains red. Empty storage constructors, vec3 padding, float64 precision, clone type, native JS item paths, overridden disposal, populated volume resizing and GPU behavior remain open. Neither acceptance condition is complete.
 
+### BundleGroup scene state and primitive execution probes
+
+The original class failed construction on both targets. C++ now owns the group, static default, version, strict invalidation and recursive copying. The native facade mirrors JS metadata after cloning, including SkeletonUtils. The same 20,617 cases gained 218 passes on each target with no lost passes or new gaps. Twenty previously blocked cases now report unsupported and remain unresolved. The renderer still traverses the group normally. GPU bundle recording and replay are unverified.
+
+Both targets pass 12,358 cases, with 659 gaps, 2,068 unsupported, 4,886 class-blocked and 715 upstream refusals each. There are 6,122 ordered samples across 130 IDs, including 24 newly instrumented methods, Object3D.copy and BundleGroup.needsUpdate. The remaining 6,954 IDs have no sample. Direct core stays 1,312/2,727. Seven ABI groups, eight V8 groups, native and Wasm clone checks, type checking and 282 focused tests passed. Native fixtures retained 96 passes and 111 blocked. The full baseline check is red. Neither acceptance condition is complete.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.
