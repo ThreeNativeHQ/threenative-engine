@@ -37,7 +37,6 @@ globalThis.tn.onUpdate(() => {
 globalThis.__tnUiGameReceive = (frame) => {
   messages.push(performance.now());
   if (JSON.parse(frame).name !== "load") return;
-  worst = { gap: 0 };
   for (let i = 0; i < 160; i++) {
     const map = new DataTexture(pixels, 1024, 1024);
     map.needsUpdate = true;
@@ -45,6 +44,9 @@ globalThis.__tnUiGameReceive = (frame) => {
     mesh.position.set((i % 16) - 8, Math.floor(i / 16) - 5, 0);
     scene.add(mesh);
   }
+  update = performance.now();  // from here: the next long gap is the render of all this
+  worst = { gap: 0 };
+  messages = [];
   globalThis.tn.log("SEEN page load");
 };
 `);
