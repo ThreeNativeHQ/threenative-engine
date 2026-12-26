@@ -2206,6 +2206,8 @@ readonly revision: number;
   removeEventListener(type: string, listener: EventListener): void;
 
   intersectsFrustum(frustum: Frustum): boolean;
+
+  dispose(): void;
 }
 
 /** Catalog partial (native-not-implemented): three/ObjectSpaceNormalMap. */
@@ -4068,10 +4070,14 @@ readonly mapSize: Vector2;
 autoUpdate: boolean;
 needsUpdate: boolean;
 readonly matrix: Matrix4;
+map: RenderTarget | null;
+mapPass: RenderTarget | null;
 
   getFrustum(): Frustum;
 
   updateMatrices(light: Object3D): void;
+
+  dispose(): void;
 }
 
 /** Catalog supported: three/PointLightShadow. */
@@ -4086,10 +4092,14 @@ readonly mapSize: Vector2;
 autoUpdate: boolean;
 needsUpdate: boolean;
 readonly matrix: Matrix4;
+map: RenderTarget | null;
+mapPass: RenderTarget | null;
 
   getFrustum(): Frustum;
 
   updateMatrices(light: Object3D): void;
+
+  dispose(): void;
 }
 
 /** Catalog supported: three/Source. */
@@ -4113,10 +4123,14 @@ readonly mapSize: Vector2;
 autoUpdate: boolean;
 needsUpdate: boolean;
 readonly matrix: Matrix4;
+map: RenderTarget | null;
+mapPass: RenderTarget | null;
 
   getFrustum(): Frustum;
 
   updateMatrices(light: Object3D): void;
+
+  dispose(): void;
 }
 
 /** Catalog supported: three/PropertyBinding. */

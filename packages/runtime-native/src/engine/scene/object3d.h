@@ -496,6 +496,9 @@ public:
     /** What a subclass derives from its world matrix (a camera's view, a skinned mesh's bind inverse), after a walk. */
     virtual void afterMatrixWorld() {}
 
+    /** Three's disposal notification leaves the object attached and reusable. */
+    void dispose();
+
     /** three's `copy` without its `recursive` branch: fields only, because `clone` is not ported. */
     Object3D& copy(const Object3D& source);
 

@@ -613,18 +613,11 @@ export function createGraphMetadata() {
           copyUserData(snapshot, this, false);
           copyAnimations(snapshot, this);
         };
-        // Wasm returns callback failures as text. Keep the original JS exception for copy().
-        let failure: { error: unknown } | undefined;
         const onChild = ({ child }: { child: Graph }) => {
           if (active !== onChild) return;
           if (!index) publish();
           const from = children[index++];
-          try {
-            if (from) syncGraphMeta(from, child, true);
-          } catch (error) {
-            failure = { error };
-            throw error;
-          }
+          if (from) syncGraphMeta(from, child, true);
         };
         const previous = active;
         if (children.length) this.addEventListener("__tnCopyChild", onChild);
@@ -633,8 +626,6 @@ export function createGraphMetadata() {
           const result = original.apply(this, args);
           if (!index) publish();
           return result;
-        } catch (error) {
-          throw failure ? failure.error : error;
         } finally {
           active = previous;
           if (children.length) this.removeEventListener("__tnCopyChild", onChild);

@@ -48,6 +48,7 @@
         "clone",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -194,7 +195,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "color",
         "layers",
@@ -417,6 +418,7 @@
         "copy",
         "deleteInstance",
         "dispatchEvent",
+        "dispose",
         "getColorAt",
         "getMatrixAt",
         "getObjectById",
@@ -710,7 +712,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -776,6 +778,7 @@
         "clone",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -912,7 +915,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -1328,6 +1331,7 @@
         "clone",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -1467,7 +1471,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -1533,6 +1537,7 @@
         "clone",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -1681,7 +1686,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -2120,6 +2125,7 @@
         "clone",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -2265,7 +2271,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -3324,6 +3330,7 @@
         "clone",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -3503,7 +3510,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "color",
         "layers",
@@ -3525,7 +3532,7 @@
     },
     "DirectionalLightShadow": {
       "constructor": true,
-      "methods": ["getFrustum", "updateMatrices"],
+      "methods": ["dispose", "getFrustum", "updateMatrices"],
       "getters": [
         "autoUpdate",
         "bias",
@@ -3544,6 +3551,8 @@
         "bias",
         "filterNode",
         "intensity",
+        "map",
+        "mapPass",
         "mapSize.height",
         "mapSize.width",
         "mapSize.x",
@@ -3554,7 +3563,7 @@
         "radius",
         "shadowNode"
       ],
-      "members": ["camera", "mapSize", "matrix"],
+      "members": ["camera", "map", "mapPass", "mapSize", "matrix"],
       "callbacks": [],
       "events": [],
       "fixedMembers": ["camera", "mapSize", "matrix"],
@@ -4073,6 +4082,7 @@
         "clone",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -4209,7 +4219,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -4275,6 +4285,7 @@
         "clone",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -4429,7 +4440,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "color",
         "groundColor",
@@ -4497,6 +4508,7 @@
         "clone",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -4684,7 +4696,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "color",
         "layers",
@@ -5065,6 +5077,7 @@
         "computeBoundingSphere",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getColorAt",
         "getMatrixAt",
         "getObjectById",
@@ -5354,7 +5367,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -5422,6 +5435,7 @@
         "clone",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getCurrentLevel",
         "getObjectById",
         "getObjectByName",
@@ -5568,7 +5582,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -5837,6 +5851,7 @@
         "computeLineDistances",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -6111,7 +6126,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -6415,6 +6430,7 @@
         "computeLineDistances",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -6689,7 +6705,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -6756,6 +6772,7 @@
         "computeLineDistances",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -7030,7 +7047,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -7192,6 +7209,7 @@
         "clone",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -7469,7 +7487,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -9221,6 +9239,7 @@
         "clone",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -9357,7 +9376,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -9549,6 +9568,7 @@
         "clone",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -9729,7 +9749,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -9852,6 +9872,7 @@
         "clone",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getEffectiveFOV",
         "getFilmHeight",
         "getFilmWidth",
@@ -10040,7 +10061,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -10265,6 +10286,7 @@
         "clone",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -10442,7 +10464,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "color",
         "layers",
@@ -10464,7 +10486,7 @@
     },
     "PointLightShadow": {
       "constructor": true,
-      "methods": ["getFrustum", "updateMatrices"],
+      "methods": ["dispose", "getFrustum", "updateMatrices"],
       "getters": [
         "autoUpdate",
         "bias",
@@ -10483,6 +10505,8 @@
         "bias",
         "filterNode",
         "intensity",
+        "map",
+        "mapPass",
         "mapSize.height",
         "mapSize.width",
         "mapSize.x",
@@ -10493,7 +10517,7 @@
         "radius",
         "shadowNode"
       ],
-      "members": ["camera", "mapSize", "matrix"],
+      "members": ["camera", "map", "mapPass", "mapSize", "matrix"],
       "callbacks": [],
       "events": [],
       "fixedMembers": ["camera", "mapSize", "matrix"],
@@ -10547,6 +10571,7 @@
         "clone",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -10821,7 +10846,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -11362,6 +11387,7 @@
         "clone",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -11514,7 +11540,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "color",
         "layers",
@@ -11849,6 +11875,7 @@
         "clone",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -12021,7 +12048,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -12290,6 +12317,7 @@
         "computeBoundingBox",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -12582,7 +12610,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "bindMatrix",
         "bindMatrixInverse",
@@ -12858,6 +12886,7 @@
         "clone",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -13043,7 +13072,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "color",
         "layers",
@@ -13064,7 +13093,7 @@
     },
     "SpotLightShadow": {
       "constructor": true,
-      "methods": ["getFrustum", "updateMatrices"],
+      "methods": ["dispose", "getFrustum", "updateMatrices"],
       "getters": [
         "autoUpdate",
         "bias",
@@ -13085,6 +13114,8 @@
         "filterNode",
         "focus",
         "intensity",
+        "map",
+        "mapPass",
         "mapSize.height",
         "mapSize.width",
         "mapSize.x",
@@ -13095,7 +13126,7 @@
         "radius",
         "shadowNode"
       ],
-      "members": ["camera", "mapSize", "matrix"],
+      "members": ["camera", "map", "mapPass", "mapSize", "matrix"],
       "callbacks": [],
       "events": [],
       "fixedMembers": ["camera", "mapSize", "matrix"],
@@ -13149,6 +13180,7 @@
         "clone",
         "copy",
         "dispatchEvent",
+        "dispose",
         "getObjectById",
         "getObjectByName",
         "getObjectsByProperty",
@@ -13430,7 +13462,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "dispose", "removed"],
       "fixedMembers": [
         "center",
         "layers",

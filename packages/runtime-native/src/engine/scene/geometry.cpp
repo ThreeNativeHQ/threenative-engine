@@ -1054,6 +1054,7 @@ const std::vector<std::shared_ptr<BufferGeometry>>& BufferGeometry::groupViews()
 }
 
 void BufferAttribute::dispose() {
+    TN_TRACE_OPERATION();
     if (releaseGpuCopy) releaseGpuCopy();
     else store->releaseGpuCopy();
     Event event{"dispose"};
@@ -1061,6 +1062,7 @@ void BufferAttribute::dispose() {
 }
 
 void BufferGeometry::dispose() {
+    TN_TRACE_OPERATION();
     if (index) index->store->releaseGpuCopy();
     for (const auto& [name, attribute] : attributes) attribute->store->releaseGpuCopy();
     for (const auto& target : morphPositions) target->store->releaseGpuCopy();

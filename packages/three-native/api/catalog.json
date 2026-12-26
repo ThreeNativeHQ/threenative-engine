@@ -17801,6 +17801,19 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "dispose",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
         }
       ]
     },
@@ -33514,6 +33527,24 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "map",
+          "type": "RenderTarget | null",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "mapPass",
+          "type": "RenderTarget | null",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -33542,6 +33573,19 @@
                   "optional": false
                 }
               ],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "dispose",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
               "returns": "void"
             }
           ],
@@ -33641,6 +33685,24 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "map",
+          "type": "RenderTarget | null",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "mapPass",
+          "type": "RenderTarget | null",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -33669,6 +33731,19 @@
                   "optional": false
                 }
               ],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "dispose",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
               "returns": "void"
             }
           ],
@@ -33819,6 +33894,24 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "map",
+          "type": "RenderTarget | null",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "mapPass",
+          "type": "RenderTarget | null",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -33847,6 +33940,19 @@
                   "optional": false
                 }
               ],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "dispose",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
               "returns": "void"
             }
           ],

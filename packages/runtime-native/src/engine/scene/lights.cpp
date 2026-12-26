@@ -1,10 +1,41 @@
 #include "engine/scene/lights.h"
+#include "engine/scene/render_target.h"
 
 #include "engine/foundation/operation_trace.h"
 
 #include <numbers>
 
 namespace tn::engine {
+
+void LightShadow::dispose(bool (*listenerFailed)()) {
+    TN_TRACE_OPERATION();
+    const auto slots = targets;
+    if (!slots) return;
+    if (const auto current = slots->map) current->dispose();
+    if (listenerFailed && listenerFailed()) return;
+    if (const auto pass = slots->mapPass) pass->dispose();
+}
+
+void DirectionalLight::dispose(bool (*listenerFailed)()) {
+    TN_TRACE_OPERATION();
+    const auto owner = weak_from_this().lock();
+    Object3D::dispose();
+    if (!listenerFailed || !listenerFailed()) shadow.dispose(listenerFailed);
+}
+
+void PointLight::dispose(bool (*listenerFailed)()) {
+    TN_TRACE_OPERATION();
+    const auto owner = weak_from_this().lock();
+    Object3D::dispose();
+    if (!listenerFailed || !listenerFailed()) shadow.dispose(listenerFailed);
+}
+
+void SpotLight::dispose(bool (*listenerFailed)()) {
+    TN_TRACE_OPERATION();
+    const auto owner = weak_from_this().lock();
+    Object3D::dispose();
+    if (!listenerFailed || !listenerFailed()) shadow->dispose(listenerFailed);
+}
 
 double RectAreaLight::power() const {
     TN_TRACE_OPERATION();

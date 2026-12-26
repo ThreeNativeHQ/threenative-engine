@@ -32,6 +32,7 @@ const registry = JSON.parse(
 /** A scene graph held by the fake engine: `children` answers each object's child refs. */
 function sceneRuntime(children: Map<string, IEngineRef[]>, visible: Set<string>): IBrowserRuntime {
   const types = new Map<string, number>();
+  const dispose = new Map<string, (args: readonly EngineValue[]) => void>();
   let next = 0;
   return {
     typeId(name) {
@@ -43,6 +44,10 @@ function sceneRuntime(children: Map<string, IEngineRef[]>, visible: Set<string>)
     },
     // `__walk`: the engine's preorder walk of this graph, only visible subtrees when asked.
     invoke(self, method, args): EngineValue {
+      if (method === "dispose") {
+        dispose.get(self.key)?.([{ type: "dispose" }]);
+        return undefined;
+      }
       if (method !== "__walk") return null;
       const walked: IEngineRef[] = [];
       const visit = (ref: IEngineRef) => {
@@ -61,7 +66,11 @@ function sceneRuntime(children: Map<string, IEngineRef[]>, visible: Set<string>)
     },
     set() {},
     release() {},
-    setCallback() {},
+    setCallback(self, type, handler) {
+      if (type !== "dispose") return;
+      if (handler) dispose.set(self.key, handler);
+      else dispose.delete(self.key);
+    },
   };
 }
 

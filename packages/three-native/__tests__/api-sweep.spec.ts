@@ -1405,6 +1405,70 @@ it("requires texture disposal to preserve upload state during dispatch and after
   expect(runCases(dispose, upstream, () => upstream).outcomes[id]).toBe("pass");
 });
 
+it("compares disposal listener order, resource lifetime and exception propagation", () => {
+  const upstream = { BufferAttribute, BufferGeometry, Object3D, PointLight, RenderTarget };
+  const { cases } = buildCases(upstream, new Map());
+  class Silent extends Object3D {
+    override dispose() {}
+  }
+  class Twice extends Object3D {
+    override dispose() {
+      Object3D.prototype.dispose.call(this);
+      Object3D.prototype.dispose.call(this);
+    }
+  }
+  class LostStorage extends BufferAttribute {
+    override dispose() {
+      super.dispose();
+      this.array = this.array.slice();
+    }
+  }
+  class DisposesAttribute extends BufferGeometry {
+    override dispose() {
+      super.dispose();
+      (this.getAttribute("retained") as BufferAttribute).dispose();
+    }
+  }
+  class SkipsShadow extends PointLight {
+    override dispose() {
+      Object3D.prototype.dispose.call(this);
+    }
+  }
+  class ReplacedError extends BufferGeometry {
+    override dispose() {
+      try {
+        super.dispose();
+      } catch (error) {
+        throw new Error((error as Error).message);
+      }
+    }
+  }
+  class Swallowed extends Object3D {
+    override dispose() {
+      try {
+        Object3D.prototype.dispose.call(this);
+      } catch {
+        return;
+      }
+    }
+  }
+  for (const [id, change] of [
+    ["Object3D.dispose()", { Object3D: Silent }],
+    ["Object3D.dispose()", { Object3D: Twice }],
+    ["BufferGeometry.dispose()", { BufferGeometry: DisposesAttribute }],
+    ["BufferAttribute.dispose()", { BufferAttribute: LostStorage }],
+    ["PointLight.dispose()", { PointLight: SkipsShadow }],
+    ["BufferGeometry.dispose() [listener exception]", { BufferGeometry: ReplacedError }],
+    ["Object3D.dispose() [listener exception]", { Object3D: Swallowed }],
+  ] as const) {
+    const selected = cases.filter((one) => one.id === id);
+    expect(runCases(selected, upstream, () => upstream).outcomes[id], id).toBe("pass");
+    expect(runCases(selected, upstream, () => ({ ...upstream, ...change })).outcomes[id], id).toBe(
+      "mismatch",
+    );
+  }
+});
+
 it("checks disposal dispatch even when the return is undefined", () => {
   class Silent extends MeshBasicMaterial {
     override dispose() {}

@@ -2222,8 +2222,14 @@ void registerObject3D(ClassBinding& b) {
             throw Unsupported{error};
         return chain();
     };
+    b.methods["dispose"] = [](void* self, const Args&, Store&) {
+        auto& object = *as<Object3D>(self);
+        const auto owner = object.weak_from_this().lock();  // a listener may release its handle
+        object.dispose();
+        return Value::undefined();
+    };
     registerEvents(b, [](void* self) -> EventDispatcher* { return as<Object3D>(self); },
-                   {"added", "removed", "childadded", "childremoved", "__tnCopyChild"});
+                   {"added", "removed", "childadded", "childremoved", "dispose", "__tnCopyChild"});
 }
 
 // ----------------------------------------------------------------------------- Camera
@@ -3686,6 +3692,10 @@ void registerInstanceSphere(ClassBinding& b) {
 // until setColorAt; the arrays are float32 and reach the GPU on `needsUpdate`.
 void registerInstancedMesh(ClassBinding& b) {
     registerMesh(b);
+    b.methods["dispose"] = [](void* self, const Args&, Store&) {
+        as<InstancedMesh>(self)->dispose([] { return !pendingListenerError().empty(); });
+        return Value::undefined();
+    };
     registerObjectBounds<InstancedMesh>(b);
     registerInstanceSphere<InstancedMesh>(b);
     // PRD-898 J3: core's attachInstancedLod in one call a frame. `__tnInstancedLodAttach(children,
@@ -3829,6 +3839,11 @@ void registerInstancedMesh(ClassBinding& b) {
 // the members core's projection uses, with three's refusals by three's messages.
 void registerBatchedMesh(ClassBinding& b) {
     registerMesh(b);
+    b.methods["dispose"] = [](void* self, const Args&, Store&) {
+        if (!as<BatchedMesh>(self)->dispose([] { return !pendingListenerError().empty(); }))
+            throw Unsupported{"TN_TYPE_ERROR: cannot dispose null BatchedMesh buffers"};
+        return Value::undefined();
+    };
     registerObjectBounds<BatchedMesh>(b);
     registerInstanceSphere<BatchedMesh>(b);
     b.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {

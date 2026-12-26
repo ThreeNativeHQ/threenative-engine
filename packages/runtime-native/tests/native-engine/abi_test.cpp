@@ -953,6 +953,78 @@ void light() {
     CHECK(tn_set(directional, "position.x", &x, &d.value) == TN_OK);
     CHECK(tn_get(directional, "position.x", &result, &d.value) == TN_OK && result.number == 4);
 
+    // r188 disposes the light before reading shadow.map and reads mapPass after map's listener.
+    for (const auto* name : {"DirectionalLight", "PointLight", "SpotLight", "IESSpotLight"}) {
+        tn_handle_t lamp{}, map{}, pass{}, stale{};
+        CHECK(tn_construct(ctx, name, nullptr, 0, &lamp, &d.value) == TN_OK);
+        CHECK(tn_get(lamp, "shadow", &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto shadow = result.handle;
+        CHECK(tn_construct(ctx, "RenderTarget", nullptr, 0, &map, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "RenderTarget", nullptr, 0, &pass, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "RenderTarget", nullptr, 0, &stale, &d.value) == TN_OK);
+        const auto old = ref(stale);
+        for (const auto* slot : {"map", "mapPass"}) {
+            CHECK(tn_get(shadow, slot, &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+            CHECK(tn_set(shadow, slot, &old, &d.value) == TN_OK);
+            CHECK(tn_set(shadow, slot, &invalidTarget, &d.value) == TN_ERROR_UNSUPPORTED);
+            CHECK(tn_get(shadow, slot, &result, &d.value) == TN_OK && same(result.handle, stale));
+        }
+        std::string order;
+        struct Step {
+            std::string& order;
+            char key;
+            tn_handle_t shadow;
+            const char* slot;
+            tn_value_t next;
+            bool fail = false;
+        };
+        Step base{order, 'L', shadow, "map", ref(map)}, first{order, 'M', shadow, "mapPass", ref(pass)};
+        Step second{order, 'P', shadow, nullptr, {}}, wrong{order, 'X', shadow, nullptr, {}};
+        auto onDispose = [](void* data, const tn_value_t*, uint32_t, char* error, uint32_t capacity) -> tn_status_t {
+            auto& step = *static_cast<Step*>(data);
+            step.order += step.key;
+            if (step.fail) {
+                std::snprintf(error, capacity, "stop-%c", step.key);
+                return TN_ERROR_INVALID_STATE;
+            }
+            return step.slot ? tn_set(step.shadow, step.slot, &step.next, nullptr) : TN_OK;
+        };
+        CHECK(tn_set_callback(lamp, "dispose", onDispose, &base, nullptr, &d.value) == TN_OK);
+        CHECK(tn_set_callback(map, "dispose", onDispose, &first, nullptr, &d.value) == TN_OK);
+        CHECK(tn_set_callback(pass, "dispose", onDispose, &second, nullptr, &d.value) == TN_OK);
+        CHECK(tn_set_callback(stale, "dispose", onDispose, &wrong, nullptr, &d.value) == TN_OK);
+        base.fail = true;
+        CHECK(tn_invoke(lamp, "dispose", nullptr, 0, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(order == "L" && d.message().find("stop-L") != std::string::npos);
+        base.fail = false;
+        first.fail = true;
+        order.clear();
+        CHECK(tn_invoke(lamp, "dispose", nullptr, 0, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(order == "LM" && d.message().find("stop-M") != std::string::npos);
+        first.fail = false;
+        CHECK(tn_set(shadow, "map", &old, &d.value) == TN_OK);
+        order.clear();
+        CHECK(tn_invoke(lamp, "dispose", nullptr, 0, &result, &d.value) == TN_OK);
+        CHECK(order == "LMP" && result.kind == TN_VALUE_UNDEFINED);
+        CHECK(tn_get(shadow, "map", &result, &d.value) == TN_OK && same(result.handle, map));
+        CHECK(tn_get(shadow, "mapPass", &result, &d.value) == TN_OK && same(result.handle, pass));
+        second.fail = true;
+        order.clear();
+        CHECK(tn_invoke(shadow, "dispose", nullptr, 0, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(order == "MP" && d.message().find("stop-P") != std::string::npos);
+        second.fail = false;
+        tn_value_t clear{};
+        clear.kind = TN_VALUE_NULL;
+        CHECK(tn_set(shadow, "map", &clear, &d.value) == TN_OK);
+        order.clear();
+        CHECK(tn_invoke(shadow, "dispose", nullptr, 0, &result, &d.value) == TN_OK);
+        CHECK(order == "P" && result.kind == TN_VALUE_UNDEFINED);
+        for (const auto handle : {lamp, map, pass, stale})
+            CHECK(tn_set_callback(handle, "dispose", nullptr, nullptr, nullptr, &d.value) == TN_OK);
+        for (const auto handle : {lamp, shadow, map, pass, stale})
+            CHECK(tn_object_release(handle, &d.value) == TN_OK);
+    }
+
     CHECK(tn_object_release(ambient, &d.value) == TN_OK);
     CHECK(tn_object_release(hemisphere, &d.value) == TN_OK);
     CHECK(tn_object_release(directional, &d.value) == TN_OK);
@@ -6063,6 +6135,115 @@ void instanced_matrix_read() {
     CHECK(std::abs(field.boundingSphere->center.x - (many - 1) / 2.0) < 1);
 }
 
+void object_dispose() {
+    const auto own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    tn_handle_t scene{}, geometry{}, material{}, mesh{}, instanced{}, color{}, batch{};
+    CHECK(tn_construct(ctx, "Scene", nullptr, 0, &scene, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "BoxGeometry", nullptr, 0, &geometry, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "MeshBasicMaterial", nullptr, 0, &material, &d.value) == TN_OK);
+    const tn_value_t parts[] = {ref(geometry), ref(material), num(1)};
+    CHECK(tn_construct(ctx, "Mesh", parts, 2, &mesh, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "InstancedMesh", parts, 3, &instanced, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Color", nullptr, 0, &color, &d.value) == TN_OK);
+    const tn_value_t sizes[] = {num(1), num(3), num(3), ref(material)};
+    CHECK(tn_construct(ctx, "BatchedMesh", sizes, 4, &batch, &d.value) == TN_OK);
+    tn_value_t out{};
+    const auto member = [&](tn_handle_t h, const char* name) {
+        CHECK(tn_get(h, name, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+        return out.handle;
+    };
+    const auto dispose = [&](tn_handle_t h) {
+        CHECK(tn_invoke(h, "dispose", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_UNDEFINED);
+    };
+    std::string order;
+    struct Probe {
+        std::string& order;
+        char tag;
+        bool fail = false;
+        bool clearColor = false;
+        tn_handle_t owner{};
+    };
+    const auto listen = [&](tn_handle_t h, Probe& probe) {
+        const auto record = [](void* data, const tn_value_t* args, uint32_t count, char* error, uint32_t size) -> tn_status_t {
+            auto& p = *static_cast<Probe*>(data);
+            CHECK(count == 1 && args[0].kind == TN_VALUE_RECORD && args[0].count == 1 &&
+                  args[0].values[0].kind == TN_VALUE_STRING && text(args[0].values[0]) == "type" &&
+                  args[0].values[1].kind == TN_VALUE_STRING && text(args[0].values[1]) == "dispose");
+            p.order += p.tag;
+            if (p.fail) {
+                std::snprintf(error, size, "dispose interrupted");
+                return TN_ERROR_INVALID_STATE;
+            }
+            if (p.clearColor) {
+                tn_value_t empty{};
+                return tn_set(p.owner, "instanceColor", &empty, nullptr);
+            }
+            return TN_OK;
+        };
+        CHECK(tn_set_callback(h, "dispose", record, &probe, nullptr, &d.value) == TN_OK);
+    };
+    Probe object{order, 'o'}, shared{order, 's'}, matrix{order, 'm'}, colors{order, 'c'}, combined{order, 'g'};
+    listen(mesh, object);
+    listen(geometry, shared);
+    listen(material, shared);
+    const auto child = ref(mesh);
+    CHECK(tn_invoke(scene, "add", &child, 1, &out, &d.value) == TN_OK);
+    dispose(mesh);
+    dispose(mesh);
+    CHECK(order == "oo" && same(member(mesh, "parent"), scene) && same(member(mesh, "geometry"), geometry));
+    CHECK(tn_set_callback(mesh, "dispose", nullptr, nullptr, nullptr, &d.value) == TN_OK);
+    dispose(mesh);
+    CHECK(order == "oo");
+
+    listen(instanced, object);
+    const auto matrices = member(instanced, "instanceMatrix");
+    listen(matrices, matrix);
+    engineObject<tn::engine::BufferAttribute>(matrices)->releaseGpuCopy = [&] { order += 'r'; };
+    order.clear();
+    dispose(instanced);
+    CHECK(order == "orm");
+    const tn_value_t paint[] = {num(0), ref(color)};
+    CHECK(tn_invoke(instanced, "setColorAt", paint, 2, &out, &d.value) == TN_OK);
+    const auto tint = member(instanced, "instanceColor");
+    listen(tint, colors);
+    order.clear();
+    object.fail = true;
+    CHECK(tn_invoke(instanced, "dispose", nullptr, 0, &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(order == "o" && d.message().find("dispose interrupted") != std::string::npos);
+    object.fail = false;
+    order.clear();
+    matrix.fail = true;
+    CHECK(tn_invoke(instanced, "dispose", nullptr, 0, &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(order == "orm");
+    matrix.fail = false;
+    order.clear();
+    dispose(instanced);
+    CHECK(order == "ormc" && same(member(instanced, "instanceColor"), tint));
+    order.clear();
+    matrix.owner = instanced;
+    matrix.clearColor = true;
+    dispose(instanced);
+    CHECK(order == "orm" && tn_get(instanced, "instanceColor", &out, &d.value) == TN_OK && out.kind == TN_VALUE_NULL);
+
+    listen(batch, object);
+    listen(member(batch, "geometry"), combined);
+    order.clear();
+    object.fail = true;
+    CHECK(tn_invoke(batch, "dispose", nullptr, 0, &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(order == "o");
+    object.fail = false;
+    order.clear();
+    dispose(batch);
+    CHECK(order == "og");
+    order.clear();
+    CHECK(tn_invoke(batch, "dispose", nullptr, 0, &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(order == "og");
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
 void instanced_mesh_clone() {
     using namespace tn::engine;
     const tn_version_info_t own = tn_engine_version();
@@ -7899,6 +8080,6 @@ TN_TEST_MAIN({"handle_records", handleRecords}, {"named_read_allocates_nothing",
              {"projected_cull_band_animation", projected_cull_band_animation},
              {"projected_cull_multiple_views", projected_cull_multiple_views},
              {"bounds_in_view", bounds_in_view}, {"projected_cull_held_restore", projected_cull_held_restore},
-             {"instanced_mesh_clone", instanced_mesh_clone}, {"object3d_clone_cameras_points_sprite_lod", object3d_clone_cameras_points_sprite_lod}, {"instanced_lod_partial_partition", instanced_lod_partial_partition},
+             {"object_dispose", object_dispose}, {"instanced_mesh_clone", instanced_mesh_clone}, {"object3d_clone_cameras_points_sprite_lod", object3d_clone_cameras_points_sprite_lod}, {"instanced_lod_partial_partition", instanced_lod_partial_partition},
              {"ground_snap_apply", ground_snap_apply}, {"ground_snap_apply_all", ground_snap_apply_all},
              {"billboard_face", billboard_face}, {"ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes", ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes}, {"ground_snap_animated_bones_single_pass", ground_snap_animated_bones_single_pass}, {"instanced_lod_store_version_and_lease", instanced_lod_store_version_and_lease}, {"raycaster_flat_intersections_match_standard_without_handles", raycaster_flat_intersections_match_standard_without_handles}, {"dotted_bindings_roundtrip", dotted_bindings_roundtrip})

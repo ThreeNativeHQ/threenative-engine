@@ -1003,6 +1003,11 @@ tn_status_t Adapter::invokeEvent(void* context, const tn_value_t* args, uint32_t
     v8::Local<v8::Value> action;
     if (event.As<v8::Object>()->Get(ctx, str(isolate, "action")).ToLocal(&action)) keepMixer(action, target);
     if (!callListeners(a, target, event.As<v8::Object>())) {
+        if (a.listenerFailure_ && a.listenerFailure_->IsEmpty() && tryCatch.HasCaught()) {
+            a.listenerFailure_->Reset(isolate, tryCatch.Exception());
+            std::snprintf(error, capacity, "the listener threw");
+            return TN_ERROR_INVALID_STATE;
+        }
         v8::String::Utf8Value message(isolate, tryCatch.Exception());
         std::snprintf(error, capacity, "%s", *message ? *message : "the listener threw");
         return TN_ERROR_INVALID_STATE;
@@ -1208,6 +1213,20 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                    isolate->ThrowException(v8::Exception::TypeError(str(isolate, "not an engine object")));
                                    return;
                                }
+                               // The ABI reports callback errors as text. Preserve the exact thrown JS value.
+                               struct ListenerScope {
+                                   v8::Global<v8::Value> error;
+                                   v8::Global<v8::Value>*& slot;
+                                   v8::Global<v8::Value>* previous;
+                                   explicit ListenerScope(v8::Global<v8::Value>*& current)
+                                       : slot(current), previous(std::exchange(current, &error)) {}
+                                   ~ListenerScope() { slot = previous; }
+                               } listeners(d->adapter->listenerFailure_);
+                               const auto fail = [&](tn_diagnostic_t& diagnostic) {
+                                   if (listeners.error.IsEmpty()) return throwStatus(isolate, diagnostic);
+                                   tn_diagnostic_release(&diagnostic);
+                                   isolate->ThrowException(listeners.error.Get(isolate));
+                               };
                                tn_value_t fast[kFastArguments];
                                float slice[16];
                                if (!d->intersections && d->cache.IsEmpty() && fastArguments(*d->adapter, info, fast, slice)) {
@@ -1216,7 +1235,7 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                    const OwnershipNote note(*d->adapter, info);
                                    if (tn::abi::invokeMethod(h, d->method, d->name, fast, static_cast<uint32_t>(info.Length()), &result,
                                                              &diagnostic) != TN_OK) {
-                                       throwStatus(isolate, diagnostic);
+                                       fail(diagnostic);
                                        return;
                                    }
                                    trackFreshClone(*d->adapter, d->name, result);
@@ -1249,7 +1268,7 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                const OwnershipNote note(*d->adapter, info);
                                if (tn::abi::invokeMethod(h, flat ? d->flatMethod : d->method, flat ? d->flatName : d->name, args.data(),
                                                          static_cast<uint32_t>(args.size()), &result, &diagnostic) != TN_OK) {
-                                   throwStatus(isolate, diagnostic);
+                                   fail(diagnostic);
                                    return;
                                }
                                stand.copyBack();

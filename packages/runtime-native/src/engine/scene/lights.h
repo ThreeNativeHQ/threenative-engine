@@ -2,7 +2,7 @@
 
 // three@0.185.1's lights the native renderer draws (PRD-514): Light, AmbientLight, DirectionalLight,
 // HemisphereLight, PointLight and SpotLight, and their shadows. RectAreaLight has CPU state only. Skipped: LightProbe
-// (not yet drawn), projected and IES map shading, VSM and basic shadow types, dispose, toJSON.
+// (not yet drawn), projected and IES map shading, VSM and basic shadow types, toJSON.
 
 #include <memory>
 #include <string>
@@ -16,6 +16,7 @@
 namespace tn::engine {
 
 class Texture;
+class RenderTarget;
 
 class Light : public Object3D {
 public:
@@ -49,6 +50,10 @@ public:
  */
 class LightShadow {
 public:
+    // A listener can release the shadow itself while changing the remaining disposal work.
+    struct Targets { std::shared_ptr<RenderTarget> map, mapPass; };
+    std::shared_ptr<Targets> targets;
+    void dispose(bool (*listenerFailed)() = nullptr);
     explicit LightShadow(std::shared_ptr<Camera> camera) : camera(std::move(camera)) {}
     /** Shared like any Object3D: a scene, a LOD or a Raycaster that holds it keeps it alive past the light. */
     std::shared_ptr<Camera> camera;
@@ -86,6 +91,7 @@ template <class Shadow>
 
 class DirectionalLight : public Light {
 public:
+    void dispose(bool (*listenerFailed)() = nullptr);
     explicit DirectionalLight(Color color = Color(1, 1, 1), double intensity = 1);
     [[nodiscard]] std::string_view type() const override { return "DirectionalLight"; }
     /** The light points from its position towards target's world position; not in the scene by default. */
@@ -97,6 +103,7 @@ public:
 /** three's PointLight: light from its world position; `distance` 0 is no cutoff; `decay` 2 is physical. */
 class PointLight : public Light {
 public:
+    void dispose(bool (*listenerFailed)() = nullptr);
     explicit PointLight(Color color = Color(1, 1, 1), double intensity = 1, double distance = 0, double decay = 2)
         : Light(color, intensity), distance(distance), decay(decay) {}
     [[nodiscard]] std::string_view type() const override { return "PointLight"; }
@@ -111,6 +118,7 @@ public:
 /** three's SpotLight: a point light limited to a cone towards `target` (off the scene by default). */
 class SpotLight : public Light {
 public:
+    void dispose(bool (*listenerFailed)() = nullptr);
     explicit SpotLight(Color color = Color(1, 1, 1), double intensity = 1, double distance = 0,
                        double angle = 1.0471975511965976, double penumbra = 0, double decay = 2);
     [[nodiscard]] std::string_view type() const override { return "SpotLight"; }

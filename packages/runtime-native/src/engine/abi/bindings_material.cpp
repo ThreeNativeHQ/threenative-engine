@@ -564,6 +564,10 @@ LightShadow& shadowRecord(void* self) {
 template <typename L, typename C>
 void shadowBindings(ClassBinding& b, const char* shadowClass, std::vector<const char*> cameraNames,
                     std::vector<double C::*> cameraFields) {
+    b.methods["dispose"] = [](void* self, const Args&, Store&) {
+        as<L>(self)->dispose([] { return !pendingListenerError().empty(); });
+        return Value::undefined();
+    };
     if constexpr (std::is_same_v<L, SpotLight>) {
         // SpotLight.copy replaces its shadow. A retained wrapper must keep the old one alive.
         b.members["shadow"] = [shadowClass](void* self, const Args&, Store& store) {
@@ -596,6 +600,29 @@ void shadowBindings(ClassBinding& b, const char* shadowClass, std::vector<const 
 // its numbers, `mapSize`, and `camera`, which is the shadow camera itself (orthographic for a
 // directional light, perspective otherwise). Only a spot shadow has `focus`.
 void registerLightShadow(ClassBinding& b, bool spot, bool standaloneOnly = false) {
+    using Targets = LightShadow::Targets;
+    for (const auto& [name, field] : std::initializer_list<std::pair<const char*, std::shared_ptr<RenderTarget> Targets::*>>{
+             {"map", &Targets::map}, {"mapPass", &Targets::mapPass}}) {
+        b.members[name] = [field](void* self, const Args&, Store& store) {
+            const auto& slots = as<LightShadow>(self)->targets;
+            return slots && (*slots).*field ? store.share("RenderTarget", (*slots).*field) : Value{};
+        };
+        b.setters[name] = [field](void* self, const Value& value, Store& store) {
+            auto& slots = as<LightShadow>(self)->targets;
+            if (value.kind == Value::Kind::Null) {
+                if (slots) ((*slots).*field).reset();
+                return;
+            }
+            const auto* object = store.find(value);
+            if (!object || object->cls != "RenderTarget") throw Unsupported{"LightShadow map needs a RenderTarget"};
+            if (!slots) slots = std::make_shared<Targets>();
+            (*slots).*field = std::static_pointer_cast<RenderTarget>(object->ptr);
+        };
+    }
+    b.methods["dispose"] = [](void* self, const Args&, Store&) {
+        as<LightShadow>(self)->dispose([] { return !pendingListenerError().empty(); });
+        return Value::undefined();
+    };
     if (!standaloneOnly) b.setters["shadowNode"] = [](void* self, const Value& value, Store& store) {
         auto& shadow = *as<LightShadow>(self);
         if (value.kind == Value::Kind::Null) { shadow.virtualShadow.reset(); return; }
@@ -873,7 +900,7 @@ void registerLightShadow(ClassBinding& b, bool spot, bool standaloneOnly = false
 
 // Only the standalone base has one mutable viewport and accepts an omitted camera.
 // Do not install a light-specific projection update or virtual-shadow hooks here.
-struct StandaloneShadow final : LightShadow, std::enable_shared_from_this<StandaloneShadow> {
+struct StandaloneShadow final : LightShadow {
     StandaloneShadow() : LightShadow(nullptr) {}
     bool nullCamera = false;
     Vector2 frameExtents{1, 1};
@@ -882,8 +909,6 @@ struct StandaloneShadow final : LightShadow, std::enable_shared_from_this<Standa
     double mapType = kTextureUnsignedByteType;
     // Opaque identities for host shader objects and callbacks, retained by the wrapper.
     double biasNode = 0, filterNode = 0, shadowNode = 0;
-
-    std::shared_ptr<RenderTarget> map, mapPass;
 
     void copy(const StandaloneShadow& source) {
         if (!source.camera) throw Unsupported{"LightShadow.copy needs a source camera"};
@@ -905,15 +930,6 @@ struct StandaloneShadow final : LightShadow, std::enable_shared_from_this<Standa
         filterNode = source.filterNode;
         // shadowNode is bound to the destination light.
         // Maps, matrix, frustum, viewport and extents belong to the destination.
-    }
-
-    void dispose() {
-        // A listener can replace either target or release the last external handle.
-        // Read the second slot after the first disposal, including on repeat calls.
-        const auto owner = shared_from_this();
-        if (const auto current = map) current->dispose();
-        if (!pendingListenerError().empty()) return;
-        if (const auto pass = owner->mapPass) pass->dispose();
     }
 
     void setCamera(const Value& value, Store& store) {
@@ -945,24 +961,6 @@ void registerStandaloneShadow(ClassBinding& b) {
         return store.share(std::string(shadow.camera->type()), shadow.camera);
     };
     b.setters["camera"] = [](void* self, const Value& v, Store& store) { standalone(self).setCamera(v, store); };
-    for (const auto& [name, field] : std::initializer_list<std::pair<const char*, std::shared_ptr<RenderTarget> StandaloneShadow::*>>{
-             {"map", &StandaloneShadow::map}, {"mapPass", &StandaloneShadow::mapPass}}) {
-        b.members[name] = [field](void* self, const Args&, Store& store) {
-            const auto& resource = standalone(self).*field;
-            return resource ? store.share("RenderTarget", resource) : Value{};
-        };
-        b.setters[name] = [field](void* self, const Value& value, Store& store) {
-            auto& resource = standalone(self).*field;
-            if (value.kind == Value::Kind::Null) { resource.reset(); return; }
-            const auto* object = store.find(value);
-            if (!object || object->cls != "RenderTarget") throw Unsupported{"LightShadow map needs a RenderTarget"};
-            resource = std::static_pointer_cast<RenderTarget>(object->ptr);
-        };
-    }
-    b.methods["dispose"] = [](void* self, const Args&, Store&) {
-        standalone(self).dispose();
-        return Value::undefined();
-    };
     b.methods["copy"] = [](void* self, const Args& args, Store& store) {
         const auto* source = args.empty() ? nullptr : store.find(args[0]);
         if (!source || source->cls != "LightShadow") throw Unsupported{"LightShadow.copy needs a LightShadow"};

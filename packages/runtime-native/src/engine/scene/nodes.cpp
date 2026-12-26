@@ -416,10 +416,40 @@ void BatchedMesh::copyBatch(const BatchedMesh& source) {
     nextVertex_ = source.nextVertex_;
     nextIndex_ = source.nextIndex_;
     colored_ = source.colored_;
+    disposed_ = source.disposed_;
     perObjectFrustumCulled = source.perObjectFrustumCulled;
     sortObjects = source.sortObjects;
     batches_.clear();
     dirty_ = true;
+}
+
+void InstancedMesh::dispose(bool (*listenerFailed)()) {
+    TN_TRACE_OPERATION();
+    const auto owner = weak_from_this().lock();
+    Object3D::dispose();
+    if (listenerFailed && listenerFailed()) return;
+    // A callback may replace the next attribute or release the current one.
+    if (const auto matrix = instanceMatrix) matrix->dispose();
+    if (listenerFailed && listenerFailed()) return;
+    if (const auto color = instanceColor) color->dispose();
+}
+
+bool BatchedMesh::dispose(bool (*listenerFailed)()) {
+    TN_TRACE_OPERATION();
+    const auto owner = weak_from_this().lock();
+    Object3D::dispose();
+    if (listenerFailed && listenerFailed()) return true;
+    const auto combined = geometry;
+    if (!combined) return false;
+    combined->dispose();
+    if (listenerFailed && listenerFailed()) return true;
+    if (disposed_) return false;
+    disposed_ = true;
+    // The native representation owns instanced buffers in place of Three's batch textures.
+    batches_.clear();
+    dirty_ = true;
+    for (const auto& geometry : geometries_) geometry->dispose();
+    return true;
 }
 
 const std::vector<std::shared_ptr<InstancedMesh>>& BatchedMesh::drawBatches() {

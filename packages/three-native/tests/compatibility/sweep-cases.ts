@@ -2964,6 +2964,176 @@ function vectorMutation(name: string, method: string) {
   );
 }
 
+type DisposeEvent = { type: string; target: unknown };
+type Disposable = {
+  dispose(): void;
+  addEventListener(type: string, listener: (event: DisposeEvent) => void): void;
+  removeEventListener(type: string, listener: (event: DisposeEvent) => void): void;
+  hasEventListener(type: string, listener: (event: DisposeEvent) => void): boolean;
+};
+
+const shadowLights = new Set(["DirectionalLight", "PointLight", "SpotLight", "IESSpotLight"]);
+
+function disposalEffect(
+  ns: Ns,
+  className: string,
+  sample: Obj,
+  target: Obj,
+  invoke: () => unknown,
+) {
+  const resource = target as unknown as Disposable;
+  const events: DisposeEvent[] = [];
+  const log: number[] = [];
+  const record = (id: number, self: unknown, event: DisposeEvent) =>
+    log.push(
+      id,
+      Number(self === target),
+      Number(event.target === target),
+      Number(event.type === "dispose"),
+    );
+  function late(this: unknown, event: DisposeEvent) {
+    record(3, this, event);
+    log.push(Number(event === events.at(-1)));
+  }
+  function second(this: unknown, event: DisposeEvent) {
+    record(2, this, event);
+    log.push(Number(event === events.at(-1)));
+  }
+  function first(this: unknown, event: DisposeEvent) {
+    record(1, this, event);
+    events.push(event);
+    resource.removeEventListener("dispose", second);
+    resource.addEventListener("dispose", late);
+  }
+  const watch = (value: unknown, id: number) => {
+    const nested = value as Disposable;
+    nested.addEventListener("dispose", function (this: unknown, event) {
+      log.push(id, Number(this === nested && event.target === nested));
+    });
+  };
+  let reuse: () => void;
+  let checkRetained: (() => void) | undefined;
+  if (sample.isBufferGeometry) {
+    const geometry = target as unknown as import("three").BufferGeometry;
+    type Attribute = import("three").BufferAttribute;
+    const attr = neu(ns, "BufferAttribute", new Float32Array([4, 5, 6]), 3) as unknown as Attribute;
+    geometry.setAttribute("retained", attr);
+    watch(attr, 4);
+    reuse = () => {
+      log.push(Number(geometry.getAttribute("retained") === attr));
+      attr.setX(0, 9);
+      log.push((geometry.getAttribute("retained") as Attribute).getX(0));
+    };
+  } else if (sample.isBufferAttribute) {
+    const attribute = target as unknown as import("three").BufferAttribute;
+    const held = attribute.array;
+    attribute.setX(0, 4);
+    reuse = () => {
+      log.push(Number(attribute.array === held), attribute.getX(0));
+      attribute.setX(0, 9);
+      log.push(attribute.getX(0), Number(attribute.array === held));
+    };
+  } else if (sample.isObject3D) {
+    const position = target.position as import("three").Vector3;
+    position.x = 4;
+    reuse = () => {
+      log.push(Number(target.position === position), position.x);
+      position.x = 9;
+      log.push((target.position as import("three").Vector3).x);
+    };
+    if (className === "BatchedMesh") watch(target.geometry, 5);
+    if (className === "InstancedMesh") {
+      const matrix = target.instanceMatrix;
+      const color = target.instanceColor as import("three").BufferAttribute | null;
+      watch(matrix, 6);
+      if (color) watch(color, 9);
+      checkRetained = () => {
+        log.push(
+          Number(target.instanceMatrix === matrix),
+          Number(target.instanceColor === color),
+          Number(color === null),
+        );
+        if (color) log.push(color.getX(0), color.getY(0), color.getZ(0));
+      };
+    }
+    if (shadowLights.has(className)) {
+      const shadow = target.shadow as Obj;
+      const map = neu(ns, "RenderTarget", 2, 3);
+      const previous = neu(ns, "RenderTarget", 4, 5);
+      const next = neu(ns, "RenderTarget", 6, 7);
+      shadow.map = map;
+      shadow.mapPass = previous;
+      watch(map, 7);
+      watch(previous, 10);
+      watch(next, 11);
+      for (const rt of [map, previous, next]) watch(rt.texture, 12);
+      (map as unknown as Disposable).addEventListener("dispose", () => {
+        log.push(
+          Number(shadow.map === map),
+          Number(shadow.mapPass === previous),
+          Number(shadow.mapPass === next),
+        );
+        if (events.length === 1) shadow.mapPass = next;
+      });
+      checkRetained = () => {
+        log.push(
+          Number(target.shadow === shadow),
+          Number(shadow.map === map),
+          Number(shadow.mapPass === next),
+        );
+      };
+    }
+  } else if (className === "ReadbackBuffer") {
+    const buffer = new ArrayBuffer(8);
+    const bytes = new Uint8Array(buffer);
+    bytes[3] = 37;
+    target.buffer = buffer;
+    reuse = () => {
+      log.push(
+        Number(target.buffer === buffer),
+        Number(target.maxByteLength === 8),
+        bytes[3] as number,
+      );
+    };
+  } else {
+    const texture = target.texture;
+    watch(texture, 8);
+    reuse = () => {
+      log.push(Number(target.texture === texture));
+    };
+  }
+  resource.addEventListener("dispose", first);
+  resource.addEventListener("dispose", first);
+  resource.addEventListener("dispose", second);
+  log.push(Number(invoke() === undefined), Number(resource.hasEventListener("dispose", second)));
+  reuse();
+  checkRetained?.();
+  // r188 BatchedMesh releases its internal textures once. A second call still
+  // emits both events before attempting to dispose the now-null texture.
+  try {
+    log.push(Number(resource.dispose() === undefined));
+  } catch (error) {
+    if (
+      className !== "BatchedMesh" ||
+      !(error instanceof TypeError) ||
+      !error.message.includes("null") ||
+      !error.message.includes("dispose")
+    )
+      throw error;
+    log.push(-1);
+  }
+  checkRetained?.();
+  resource.removeEventListener("dispose", first);
+  resource.removeEventListener("dispose", late);
+  log.push(
+    Number(resource.hasEventListener("dispose", first)),
+    events.length,
+    new Set(events).size,
+  );
+  for (const event of events) log.push(Number(event.target === null));
+  return new ObservedEffect(log);
+}
+
 function eventEffect(target: Obj, type: string, method: string, measure: Measure) {
   type Payload = { type: string; target?: unknown };
   const emitter = target as unknown as {
@@ -3289,9 +3459,20 @@ function methodCase(
         const failed = new RenderTarget(2, 2);
         const follow = new RenderTarget(3, 3);
         const failure: number[] = [];
+        const marker = new Error("shadow target listener failed");
+        const nested = new RenderTarget(1, 1);
+        const inner = new Error("nested listener failed");
+        nested.addEventListener("dispose", () => {
+          throw inner;
+        });
         failed.addEventListener("dispose", () => {
           failure.push(1);
-          throw new Error("shadow target listener failed");
+          try {
+            nested.dispose();
+          } catch (error) {
+            failure.push(Number(error === inner));
+          }
+          throw marker;
         });
         follow.addEventListener("dispose", () => failure.push(2));
         failed.texture.addEventListener("dispose", () => failure.push(3));
@@ -3304,7 +3485,7 @@ function methodCase(
         try {
           dispose();
         } catch (error) {
-          threw = String(error).includes("shadow target listener failed");
+          threw = error === marker && String(error).includes(marker.message);
         }
         return new ObservedEffect([
           Number(answer === undefined),
@@ -4135,6 +4316,24 @@ function methodCase(
           ...snapshot(),
         ]);
       }
+      if (
+        method === "dispose" &&
+        (object3D ||
+          sample.isBufferGeometry ||
+          sample.isBufferAttribute ||
+          className === "ReadbackBuffer" ||
+          className === "CubeRenderTarget" ||
+          className === "RenderTarget3D")
+      )
+        return disposalEffect(
+          ns,
+          className,
+          sample,
+          target,
+          sample.isBufferAttribute
+            ? () => measure(() => (fn as Fn).apply(target, args), target, "version")
+            : invoke,
+        );
       if ((sample.isMaterial || sample.isTexture) && method === "dispose") {
         const resource = target as unknown as import("three").Material | import("three").Texture;
         const texture = sample.isTexture ? (target as unknown as import("three").Texture) : null;
@@ -5833,6 +6032,115 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
         ungenerated.push(`class ${className}`);
       continue;
     }
+    if (["BatchedMesh", "ReadbackBuffer", "InstancedMesh"].includes(className)) {
+      const label =
+        className === "BatchedMesh"
+          ? "2, 24, 36"
+          : className === "ReadbackBuffer"
+            ? "8 bytes"
+            : "instanceColor";
+      cases.push({
+        id: `${className}.dispose() [${label}]`,
+        owner: className,
+        run(ns, measure) {
+          const target =
+            className === "BatchedMesh"
+              ? neu(ns, className, 2, 24, 36)
+              : className === "ReadbackBuffer"
+                ? neu(ns, className, 8)
+                : receiver(ns, className);
+          if (className === "InstancedMesh")
+            (target.setColorAt as Fn).call(target, 0, neu(ns, "Color", 0.25, 0.5, 0.75));
+          return disposalEffect(ns, className, sample, target, () =>
+            measure(
+              () => (target.dispose as Fn).call(target),
+              target,
+              className === "ReadbackBuffer" ? "maxByteLength" : "id",
+            ),
+          );
+        },
+      });
+    }
+    if (shadowLights.has(className))
+      for (const stage of ["light", "map"])
+        cases.push({
+          id: `${className}.dispose() [${stage} listener exception]`,
+          owner: className,
+          run(ns, measure) {
+            const target = receiver(ns, className);
+            const light = target as unknown as Disposable;
+            const shadow = target.shadow as Obj;
+            const map = neu(ns, "RenderTarget", 2, 3);
+            const pass = neu(ns, "RenderTarget", 4, 5);
+            shadow.map = map;
+            shadow.mapPass = pass;
+            const owner = stage === "light" ? light : (map as unknown as Disposable);
+            const marker = new Error("shadow listener failed");
+            const log: number[] = [];
+            const thrown: DisposeEvent[] = [];
+            const fail = (event: DisposeEvent) => {
+              thrown.push(event);
+              log.push(1, Number(event.target === owner));
+              throw marker;
+            };
+            owner.addEventListener("dispose", fail);
+            for (const [i, value] of [light, map, pass, map.texture, pass.texture].entries()) {
+              (value as Disposable).addEventListener("dispose", function (this: unknown, event) {
+                log.push(i + 2, Number(this === value && event.target === value));
+              });
+            }
+            const retained = () =>
+              log.push(
+                Number(thrown[0]?.target === owner),
+                Number(target.shadow === shadow),
+                Number(shadow.map === map),
+                Number(shadow.mapPass === pass),
+              );
+            try {
+              measure(() => light.dispose(), target);
+            } catch (error) {
+              if (!String(error).includes(marker.message)) throw error;
+              log.push(7, Number(error === marker));
+            }
+            retained();
+            owner.removeEventListener("dispose", fail);
+            log.push(8, Number(light.dispose() === undefined));
+            retained();
+            return new ObservedEffect(log);
+          },
+        });
+    if (["BufferGeometry", "BufferAttribute", "Object3D"].includes(className))
+      cases.push({
+        id: `${className}.dispose() [listener exception]`,
+        owner: className,
+        run(ns, measure) {
+          const target = receiver(ns, className) as unknown as Disposable;
+          const marker = new Error("dispose listener failed");
+          const log: number[] = [];
+          const thrown: DisposeEvent[] = [];
+          const fail = (event: DisposeEvent) => {
+            thrown.push(event);
+            log.push(1, Number(event.target === target));
+            throw marker;
+          };
+          target.addEventListener("dispose", fail);
+          target.addEventListener("dispose", () => log.push(2));
+          try {
+            measure(() => target.dispose());
+          } catch (error) {
+            if (!String(error).includes(marker.message)) throw error;
+            log.push(3, Number(error === marker));
+          }
+          target.removeEventListener("dispose", fail);
+          log.push(
+            4,
+            Number(thrown[0]?.target === target),
+            Number(target.dispose() === undefined),
+            Number(thrown[0]?.target === target),
+          );
+          return new ObservedEffect(log);
+        },
+      });
     if (className === "LightShadow") {
       for (const copy of [false, true])
         cases.push({

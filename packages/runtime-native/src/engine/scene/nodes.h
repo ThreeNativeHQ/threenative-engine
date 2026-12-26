@@ -218,6 +218,7 @@ public:
 class InstancedMesh : public Mesh {
   public:
     void updateMorphTargets() override;
+    void dispose(bool (*listenerFailed)() = nullptr);
     InstancedMesh(std::shared_ptr<BufferGeometry> geometry, std::shared_ptr<Material> material, uint32_t count);
 
     [[nodiscard]] std::string_view type() const override { return "InstancedMesh"; }
@@ -288,6 +289,7 @@ class BatchedMesh : public Mesh {
 
     /** three's BatchedMesh.copy: geometries, instances and flags of `source`, which must reserve the same buffer sizes. */
     void copyBatch(const BatchedMesh& source);
+    bool dispose(bool (*listenerFailed)() = nullptr);
 
     /** The per-geometry instanced meshes the renderer draws, rebuilt after an instance changed. */
     const std::vector<std::shared_ptr<InstancedMesh>>& drawBatches();
@@ -311,7 +313,7 @@ class BatchedMesh : public Mesh {
     std::vector<Instance> instances_;
     std::vector<uint32_t> freeInstances_;
     uint64_t nextVertex_ = 0, nextIndex_ = 0;
-    bool colored_ = false, dirty_ = true;
+    bool colored_ = false, dirty_ = true, disposed_ = false;
     std::vector<std::shared_ptr<InstancedMesh>> batches_;
 };
 

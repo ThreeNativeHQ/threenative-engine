@@ -1147,6 +1147,12 @@ bool Object3D::updateWorldMatrix(bool updateParents, bool updateChildren, bool f
     return force;
 }
 
+void Object3D::dispose() {
+    TN_TRACE_OPERATION();
+    Event event{"dispose"};
+    dispatchEvent(event);
+}
+
 Object3D& Object3D::copy(const Object3D& source) {
     TN_TRACE_OPERATION();
     const_cast<Object3D&>(source).materializeLocalTransform();
