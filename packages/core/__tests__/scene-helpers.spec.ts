@@ -2,6 +2,7 @@ import { LoadingManager } from "three";
 import { expect, test, vi } from "vitest";
 import { createPoseBatch } from "../src/animation-batch.js";
 import { createSlowdownMonitor } from "../src/frame-budget.js";
+import { StartupReadiness } from "../src/startup-readiness.js";
 import { trackStartupLoads } from "../src/streaming.js";
 
 test("external progress chains the original handler and releases overlapping holds in any order", async () => {
@@ -88,4 +89,68 @@ test("signal ignores excluded windows, one stall, compilation and a limited disp
   expect(monitor.observe(frame(30), 60)).toBe(false);
   expect(monitor.observe(frame(30), 60)).toBe(true);
   expect(monitor.observe(frame(16), 60)).toBe(false);
+});
+
+test.each(["cancel", "timeout", "already cancelled"])(
+  "release the external observer on %s without waiting on abandoned work",
+  (reason) => {
+    vi.useFakeTimers();
+    const startup = new StartupReadiness();
+    try {
+      const previous = vi.fn();
+      const manager = new LoadingManager(undefined, previous);
+      if (reason === "already cancelled") startup.cancel();
+      const tracked = trackStartupLoads(startup, manager, "scenery", 20);
+      if (reason === "cancel") startup.cancel();
+      if (reason === "timeout") vi.advanceTimersByTime(21);
+      expect(manager.onProgress).toBe(previous);
+      manager.itemStart("new scene");
+      manager.itemEnd("new scene");
+      expect(tracked.files).toBe(0);
+      tracked.finish();
+    } finally {
+      startup.cancel();
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("a concise mixer push is not treated as a settlement function", () => {
+  let render = () => {};
+  const batch = createPoseBatch({
+    beforeRender(fn) {
+      render = fn;
+      return () => {};
+    },
+  });
+  const update = vi.fn();
+  batch.beginStep(1);
+  batch.push((_, mixers) => mixers.push({ update, getRoot: () => ({}) }));
+  render();
+  expect(update).toHaveBeenCalledTimes(1);
+});
+
+test("disposal during preparation cancels further work even from a render snapshot", () => {
+  let render = () => {};
+  const off = vi.fn();
+  const batch = createPoseBatch({
+    beforeRender(fn) {
+      render = fn;
+      return off;
+    },
+  });
+  const late = vi.fn();
+  batch.beginStep(1);
+  batch.push(() => {
+    batch.dispose();
+    return late;
+  });
+  batch.push(late);
+  render();
+  batch.beginStep(1);
+  batch.push(late);
+  render();
+  batch.dispose();
+  expect(late).not.toHaveBeenCalled();
+  expect(off).toHaveBeenCalledTimes(1);
 });

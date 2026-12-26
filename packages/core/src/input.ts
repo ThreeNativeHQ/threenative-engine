@@ -507,7 +507,7 @@ export class InputMap {
   #padKeys: Array<string | undefined> = [];
   #padKeyIds: Array<string | undefined> = [];
   #previousPressed = new Map<string, boolean>();
-  #suppressed = new Set<string>();
+  #suppressed = new Map<string, boolean>();
   #justPressed = new Set<string>();
   #justReleased = new Set<string>();
   /**
@@ -578,11 +578,13 @@ export class InputMap {
       if (code !== undefined) {
         this.#heldKeys.add(code);
         this.#latchedKeys.add(code);
+        this.#refreshSuppressed();
       }
     });
     this.#listen(this.#target, "keyup", (event) => {
       const code = eventCode(event);
       if (code !== undefined) this.#heldKeys.delete(code);
+      this.#refreshSuppressed();
     });
     this.#listen(this.#target, "mousemove", (event) => this.#mouseEvent(event));
     this.#listen(this.#pointerTarget, "click", (event) => {
@@ -854,7 +856,18 @@ export class InputMap {
     this.#justPressed.delete(name);
     this.#justReleased.delete(name);
     this.#previousPressed.delete(name);
-    if (this.#held(name) || this.#latchedPressed(name)) this.#suppressed.add(name);
+    const held = this.#held(name);
+    if (held || this.#latchedPressed(name)) this.#suppressed.set(name, held);
+  }
+
+  // A release and another press can both arrive before tick. Keep the old latch
+  // consumed until tick, but let a new press through as soon as it happens.
+  #refreshSuppressed(): void {
+    if (this.#suppressed.size === 0) return;
+    for (const [name, wasHeld] of this.#suppressed) {
+      if (!this.#held(name)) this.#suppressed.set(name, false);
+      else if (!wasHeld) this.#suppressed.delete(name);
+    }
   }
 
   pressed(name: string): boolean {
@@ -912,9 +925,10 @@ export class InputMap {
       // A press that came and went inside this frame still counts as a press. `pressed()` stays
       // instantaneous — it answers "is it down right now" — while the edge is latched, so a tap
       // reports justPressed on this frame and justReleased on the next one.
-      const current = this.#held(name) || this.#latchedPressed(name);
+      const held = this.#held(name);
+      const current = held || this.#latchedPressed(name);
       if (this.#suppressed.has(name)) {
-        if (!current) this.#suppressed.delete(name);
+        if (!held) this.#suppressed.delete(name);
         continue;
       }
       const previous = this.#previousPressed.get(name) ?? false;
@@ -1303,6 +1317,7 @@ export class InputMap {
       this.#pointerButtons = buttons;
       this.#pointerPosition.set(x, y);
     }
+    this.#refreshSuppressed();
     this.raw.pointer.buttons = this.#pointerButtons;
     this.raw.pointer.down = primary !== undefined;
     const capture = this.#pointerTarget as EventTarget & {

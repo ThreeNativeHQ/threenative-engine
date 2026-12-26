@@ -1262,3 +1262,37 @@ it("consumes the resume action until release without swallowing the next click o
     input.dispose();
   }
 });
+
+it("rearms when the resume click ends and a fresh click arrives before the next tick", () => {
+  const target = new EventTarget();
+  const input = new InputMap({ fire: { mouseButtons: [0] } }, target);
+  try {
+    target.dispatchEvent(pointerEvent("pointerdown", 1, 0, 0));
+    input.tick();
+    input.suppressUntilRelease("fire");
+    target.dispatchEvent(pointerEvent("pointerup", 1, 0, 0));
+    target.dispatchEvent(pointerEvent("pointerdown", 1, 0, 0));
+    input.tick();
+    expect(input.justPressed("fire")).toBe(true);
+    expect(input.pressed("fire")).toBe(true);
+  } finally {
+    input.dispose();
+  }
+});
+
+it("does not replay a suppressed key tap that ended before tick", () => {
+  const target = new EventTarget();
+  const input = new InputMap({ fire: { keys: ["KeyF"] } }, target);
+  try {
+    target.dispatchEvent(keyEvent("keydown", "KeyF"));
+    input.suppressUntilRelease("fire");
+    target.dispatchEvent(keyEvent("keyup", "KeyF"));
+    input.tick();
+    expect(input.justPressed("fire")).toBe(false);
+    target.dispatchEvent(keyEvent("keydown", "KeyF"));
+    input.tick();
+    expect(input.justPressed("fire")).toBe(true);
+  } finally {
+    input.dispose();
+  }
+});

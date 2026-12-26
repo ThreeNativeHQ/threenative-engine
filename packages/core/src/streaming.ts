@@ -468,10 +468,21 @@ export function trackStartupLoads(
   const done = new Promise<void>((complete) => {
     resolve = complete;
   });
-  startup.hold(label, done, budgetMs, () => files + chunks);
   const detach = observeFiles(manager, () => {
     files += 1;
   });
+  const finish = (): void => {
+    if (finished) return;
+    finished = true;
+    detach();
+    resolve();
+  };
+  try {
+    startup.hold(label, done, budgetMs, () => files + chunks, finish);
+  } catch (error) {
+    finish();
+    throw error;
+  }
   return {
     get files() {
       return files;
@@ -479,11 +490,6 @@ export function trackStartupLoads(
     advance() {
       if (!finished) chunks += 1;
     },
-    finish() {
-      if (finished) return;
-      finished = true;
-      detach();
-      resolve();
-    },
+    finish,
   };
 }
