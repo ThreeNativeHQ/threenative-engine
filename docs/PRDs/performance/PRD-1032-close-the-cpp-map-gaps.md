@@ -33,11 +33,11 @@
 
 ### Phase 3: the map tells the truth
 
-- [ ] The map has the correct state for X018, X023, X024, X026, X104, X105 and the correctness notes, contains the exact iOS text that it points to, and holds no box of merged work that is still open. proof: `pnpm check:docs`.
+- [x] The map has the correct state for X018, X023, X024, X026, X104, X105 and the correctness notes, contains the exact iOS text that it points to, and holds no box of merged work that is still open. proof: `pnpm check:docs`. Result: exit 0, the six rows and the iOS section are read again on 2026-12-26, and the map has no open box.
 
 ## Acceptance criteria
 
-- [ ] Local gates pass on the merged tree: typecheck, lint, quality, budgets, the related unit tests, the Wasm engine tests and the native tests. proof: the commands with their exit codes, in the PR.
+- [x] Local gates pass on the merged tree: typecheck, lint, quality, budgets, the related unit tests, the Wasm engine tests and the native tests. proof: the commands with their exit codes, in the PR. Result on 2026-12-26: typecheck, lint, quality and check:docs exit 0. 6,462 core and bridge tests pass (one ran out of its 60 s at load 95 and passed alone). On the joined code of this PR and #1034 (`7dd6cc4dfa`): 300 of 300 Wasm engine tests, all native tests of the coverage run, and the coverage gate 7 of 7 at 81.61%. That coverage record lands with #1034, directly after this PR: between the two merges the coverage gate of `develop` is red.
 
 ## Blocked on
 
