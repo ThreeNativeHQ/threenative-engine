@@ -1077,6 +1077,7 @@ const FLAGGED_CLASSES = [
   "DirectionalLight",
   "HemisphereLight",
   "PointLight",
+  "RectAreaLight",
   "SpotLight",
 ] as const;
 

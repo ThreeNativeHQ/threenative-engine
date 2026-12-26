@@ -113,7 +113,7 @@ inline bool isMaterialClass(std::string_view cls) {
 inline bool isObject3DClass(std::string_view cls) {
     static constexpr std::string_view kClasses[] = {
         "Object3D",   "Group",       "Mesh",          "Scene",      "Camera",       "PerspectiveCamera",
-        "OrthographicCamera", "AmbientLight", "DirectionalLight", "HemisphereLight", "InstancedMesh",
+        "OrthographicCamera", "AmbientLight", "RectAreaLight", "DirectionalLight", "HemisphereLight", "InstancedMesh",
         "PointLight", "Sprite",      "SpotLight",     "Bone",       "SkinnedMesh",  "LOD",
         "Line",       "LineSegments", "LineLoop",    "BatchedMesh",   "Points", "BundleGroup"};
     for (const std::string_view known : kClasses)

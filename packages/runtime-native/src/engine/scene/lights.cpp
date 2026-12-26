@@ -1,6 +1,20 @@
 #include "engine/scene/lights.h"
 
+#include "engine/foundation/operation_trace.h"
+
+#include <numbers>
+
 namespace tn::engine {
+
+double RectAreaLight::power() const {
+    TN_TRACE_OPERATION();
+    return intensity * width * height * std::numbers::pi;
+}
+
+void RectAreaLight::setPower(double lumens) {
+    TN_TRACE_OPERATION();
+    intensity = lumens / (width * height * std::numbers::pi);
+}
 
 DirectionalLight::DirectionalLight(Color c, double i)
     : Light(c, i), target(std::make_shared<Object3D>()) {

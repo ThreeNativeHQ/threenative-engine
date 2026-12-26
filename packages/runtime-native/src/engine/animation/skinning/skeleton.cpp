@@ -594,6 +594,7 @@ std::shared_ptr<Object3D> makeEmptyClone(const Object3D& source, std::string& er
     if (kind == "HemisphereLight") return std::make_shared<HemisphereLight>();
     if (kind == "DirectionalLight") return std::make_shared<DirectionalLight>();
     if (kind == "PointLight") return std::make_shared<PointLight>();
+    if (kind == "RectAreaLight") return std::make_shared<RectAreaLight>();
     if (kind == "SpotLight") return std::make_shared<SpotLight>();
     error = "TN_NATIVE_CLONE_UNSUPPORTED: " + std::string(kind);
     return nullptr;
@@ -659,7 +660,12 @@ bool copyObject(Object3D& target, const Object3D& source, bool recursive, std::s
             dstLight->color.copy(srcLight->color);
             dstLight->intensity = srcLight->intensity;
         }
-        if (auto* dstHemi = dynamic_cast<HemisphereLight*>(dstLight)) {
+        if (auto* dstArea = dynamic_cast<RectAreaLight*>(dstLight)) {
+            if (const auto* srcArea = dynamic_cast<const RectAreaLight*>(&source)) {
+                dstArea->width = srcArea->width;
+                dstArea->height = srcArea->height;
+            }
+        } else if (auto* dstHemi = dynamic_cast<HemisphereLight*>(dstLight)) {
             if (const auto* srcHemi = dynamic_cast<const HemisphereLight*>(&source))
                 dstHemi->groundColor.copy(srcHemi->groundColor);
         } else if (auto* dstDir = dynamic_cast<DirectionalLight*>(dstLight)) {

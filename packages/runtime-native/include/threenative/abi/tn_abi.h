@@ -43,8 +43,8 @@ extern "C" {
  * of the catalog entries with status `supported`, sorted by code unit and joined with a single
  * newline, with no trailing newline. A module built against a different published surface hashes
  * differently, which is what TN_DIAG_CAPABILITY_MISMATCH reports. */
-#define TN_CAPABILITY_DIGEST 0x6d4d2ee613c5d9a7ull
-#define TN_CAPABILITY_COUNT 191u
+#define TN_CAPABILITY_DIGEST 0x75609d7c69b67d94ull
+#define TN_CAPABILITY_COUNT 192u
 
 typedef uint32_t tn_status_t;
 

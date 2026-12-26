@@ -8,6 +8,7 @@ import {
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
+  Color,
   CurvePath,
   Data3DTexture,
   DataArrayTexture,
@@ -31,6 +32,7 @@ import {
   PointLight,
   Quaternion,
   Raycaster,
+  RectAreaLight,
   Shape,
   Skeleton,
   SphereGeometry,
@@ -599,6 +601,85 @@ it("checks every box, plane and sphere constructor and independent parameter rec
         () => ({ ...upstream, ...wrong }),
       ).outcomes[id],
     ).toBe("mismatch");
+});
+
+it("observes RectAreaLight constructor, luminous power, graph and independent copies", () => {
+  const upstream = { AnimationClip, Color, Object3D, RectAreaLight, Vector3 };
+  const ctor = ["color", "intensity", "width", "height"].map((name) => ({
+    name,
+    type: name === "color" ? "ColorRepresentation" : "number",
+    optional: true,
+  }));
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "RectAreaLight",
+        {
+          name: "RectAreaLight",
+          kind: "class",
+          constructor: ctor,
+          methods: [
+            {
+              name: "clone",
+              overloads: [{ parameters: [{ name: "recursive", type: "boolean", optional: true }] }],
+            },
+            {
+              name: "copy",
+              overloads: [{ parameters: [{ name: "source", type: "Object3D", optional: false }] }],
+            },
+          ],
+        },
+      ],
+    ]),
+  );
+  const selected = cases.filter(({ id }) =>
+    /^(new RectAreaLight\(|RectAreaLight\.(power = |copy\(RectAreaLight|clone\())/u.test(id),
+  );
+  expect(selected).toHaveLength(33 + 3 + 3 + 3);
+  expect(Object.values(runCases(selected, upstream, () => upstream).outcomes)).toEqual(
+    selected.map(() => "pass"),
+  );
+  class Wrong extends RectAreaLight {
+    override width = 1;
+  }
+  class Point extends RectAreaLight {}
+  Object.defineProperty(Point.prototype, "power", {
+    get(this: RectAreaLight) {
+      return this.intensity * Math.PI;
+    },
+    set(this: RectAreaLight, value: number) {
+      this.intensity = value / Math.PI;
+    },
+  });
+  class Alias extends RectAreaLight {
+    override copy(source: RectAreaLight, recursive?: boolean) {
+      super.copy(source, recursive);
+      this.color = source.color;
+      return this;
+    }
+  }
+  class Reset extends RectAreaLight {
+    override copy(source: RectAreaLight, recursive?: boolean) {
+      super.copy(source, recursive);
+      this.height = 10;
+      return this;
+    }
+  }
+  for (const [id, Candidate] of [
+    ["new RectAreaLight()", Wrong],
+    ["RectAreaLight.power = 11.5", Point],
+    ["RectAreaLight.clone(false)", Alias],
+    ["RectAreaLight.copy(RectAreaLight, true)", Reset],
+  ] as const) {
+    expect(
+      runCases(
+        selected.filter((c) => c.id === id),
+        upstream,
+        () => ({ ...upstream, RectAreaLight: Candidate }),
+      ).outcomes[id],
+    ).toBe("mismatch");
+  }
 });
 
 it("checks spot and point power against intensity in both directions", () => {

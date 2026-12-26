@@ -670,6 +670,32 @@ function constructorCases(
     run: (ns: Ns, measure: Measure) => {
       const args = list.make(ns);
       const result = measure(() => neu(ns, className, ...args));
+      if (className === "RectAreaLight") {
+        const light = result as import("three").RectAreaLight & {
+          isLight: boolean;
+          isRectAreaLight: boolean;
+        };
+        const color = light.color;
+        const peer = neu(ns, className, ...args) as unknown as import("three").RectAreaLight;
+        return new ObservedEffect([
+          Number(light.constructor === ns[className] && light.type === className),
+          Number(light.isLight && light.isRectAreaLight && light.isObject3D),
+          Number(light instanceof (ns as typeof import("three")).Object3D),
+          Number(light.color !== args[0] && light.color !== peer.color),
+          Number(color === light.color),
+          light.color.r,
+          light.color.g,
+          light.color.b,
+          light.intensity,
+          light.width,
+          light.height,
+          light.power,
+          light.position.x,
+          light.position.y,
+          light.position.z,
+          Number("shadow" in light),
+        ]);
+      }
       if (className === "SpotLight") {
         const light = result as import("three").SpotLight;
         const target = light.target;
@@ -2986,6 +3012,49 @@ function methodCase(
           ...(cache ?? []),
         ]);
       }
+      if (
+        className === "RectAreaLight" &&
+        (method === "clone" || (method === "copy" && list.label.startsWith("RectAreaLight")))
+      ) {
+        type Area = import("three").RectAreaLight;
+        const light = target as unknown as Area;
+        const source = method === "clone" ? light : (args[0] as Area);
+        const held = light.color;
+        source.color.setRGB(0.125, 0.25, 0.5);
+        source.intensity = 3;
+        source.width = 4.5;
+        source.height = 7;
+        let result = light;
+        const perform = () => {
+          result = invoke() as Area;
+          return result;
+        };
+        const graph =
+          method === "clone"
+            ? graphCloneEffect(ns, target, perform)
+            : objectCopyEffect(ns, target, args, perform);
+        const values = [
+          ...graph.values,
+          Number(result.color === held),
+          Number(result.color !== source.color),
+          result.color.r,
+          result.color.g,
+          result.color.b,
+          result.width,
+          result.height,
+          result.intensity,
+          result.power,
+        ];
+        result.color.r = 0.75;
+        result.width = 2;
+        return new ObservedEffect([
+          ...values,
+          source.color.r,
+          source.width,
+          source.power,
+          result.power,
+        ]);
+      }
       if (method === "clone" && /^(Object3D|Group|BundleGroup|Bone)$/u.test(className))
         return graphCloneEffect(ns, target, invoke);
       if (object3D && method === "getObjectByName")
@@ -3584,6 +3653,24 @@ function methodCases(
                 recursive,
                 seededHits.make(ns),
               ];
+            },
+          },
+          sample,
+        );
+        cases.set(test.id, test);
+      }
+    }
+    if (className === "RectAreaLight" && method === "copy") {
+      // Keep the inherited Object3D variants and add the concrete light signature.
+      for (const recursive of [undefined, true, false]) {
+        const test = methodCase(
+          className,
+          method,
+          {
+            label: recursive === undefined ? "RectAreaLight" : `RectAreaLight, ${recursive}`,
+            make(ns) {
+              const source = receiver(ns, className);
+              return recursive === undefined ? [source] : [source, recursive];
             },
           },
           sample,
@@ -4692,7 +4779,7 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
           },
         });
     }
-    if (className === "PointLight" || className === "SpotLight")
+    if (className === "PointLight" || className === "SpotLight" || className === "RectAreaLight")
       for (const power of [0, -2, 11.5])
         cases.push({
           id: `${className}.power = ${power}`,
@@ -4700,13 +4787,28 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
           run(ns, measure) {
             const light = receiver(ns, className);
             light.intensity = 2;
+            if (className === "RectAreaLight") {
+              light.width = 2.5;
+              light.height = 7;
+            }
             const initial = Number(light.power);
             measure(() => {
               light.power = power;
             }, light);
             const values = [initial, Number(light.power), Number(light.intensity)];
             light.intensity = 3;
-            return new ObservedEffect([...values, Number(light.power)]);
+            values.push(Number(light.power));
+            if (className === "RectAreaLight") {
+              light.width = 0;
+              light.power = power;
+              values.push(
+                Number(Number.isNaN(light.power)),
+                Number(Number.isNaN(light.intensity)),
+                Number(light.intensity === Infinity),
+                Number(light.intensity === -Infinity),
+              );
+            }
+            return new ObservedEffect(values);
           },
         });
     if (/^(?:IndirectStorage|Storage|StorageInstanced)BufferAttribute$/u.test(className))

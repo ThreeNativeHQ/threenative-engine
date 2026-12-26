@@ -355,6 +355,34 @@ void generic() {
         CHECK(tn_get(parent, "version", &result, &d.value) == TN_ERROR_UNSUPPORTED);
     }
 
+    {
+        tn_handle_t light{}, target{};
+        const tn_value_t args[] = {num(0xff0000), num(2), num(3), num(5)};
+        CHECK(tn_construct(ctx, "RectAreaLight", args, 4, &light, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "RectAreaLight", nullptr, 0, &target, &d.value) == TN_OK);
+        const auto read = [&](tn_handle_t handle, const char* field) {
+            tn_value_t value{};
+            CHECK(tn_get(handle, field, &value, &d.value) == TN_OK && value.kind == TN_VALUE_NUMBER);
+            return value.number;
+        };
+        const double pi = std::acos(-1.0);
+        CHECK(read(target, "width") == 10 && read(target, "height") == 10 && read(target, "intensity") == 1);
+        CHECK(read(light, "power") == 30 * pi);
+        const auto power = num(60 * pi);
+        CHECK(tn_set(light, "power", &power, &d.value) == TN_OK && read(light, "intensity") == 4);
+        const auto source = ref(light);
+        CHECK(tn_invoke(target, "copy", &source, 1, &result, &d.value) == TN_OK);
+        CHECK(read(target, "width") == 3 && read(target, "height") == 5 && read(target, "power") == 60 * pi);
+        CHECK(tn_invoke(target, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto clone = result.handle;
+        CHECK(clone.type == light.type && !same(clone, target) && read(clone, "power") == 60 * pi);
+        const auto zero = num(0);
+        CHECK(tn_set(clone, "width", &zero, &d.value) == TN_OK);
+        CHECK(tn_set(clone, "power", &power, &d.value) == TN_OK);
+        CHECK(std::isinf(read(clone, "intensity")) && std::isnan(read(clone, "power")));
+        CHECK(read(target, "width") == 3 && read(light, "width") == 3);
+    }
+
     // Particle culling passes the camera's live projection conventions into Frustum.
     for (const char* cls : {"Camera", "PerspectiveCamera", "OrthographicCamera"}) {
         tn_handle_t camera{};

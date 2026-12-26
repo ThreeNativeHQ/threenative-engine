@@ -870,6 +870,19 @@ template <typename L> void lightPower(ClassBinding& b, double factor) {
     b.setters["power"] = [factor](void* self, const Value& v) { as<L>(self)->intensity = number(v) / factor; };
 }
 
+void registerRectAreaLight(ClassBinding& b) {
+    registerObject3DBindings(b);
+    b.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
+        const Color color = a.empty() ? Color(1, 1, 1) : colorArg(a.at(0), store);
+        return std::make_shared<RectAreaLight>(color, optional(a, 1, 1), optional(a, 2, 10), optional(a, 3, 10));
+    };
+    registerLightBase(b);
+    numberField(b, "width", &RectAreaLight::width);
+    numberField(b, "height", &RectAreaLight::height);
+    b.getters["power"] = [](void* self) { return Value::of(as<RectAreaLight>(self)->power()); };
+    b.setters["power"] = [](void* self, const Value& value) { as<RectAreaLight>(self)->setPower(number(value)); };
+}
+
 // three's PointLight(color, intensity, distance = 0, decay = 2).
 void registerPointLight(ClassBinding& b) {
     registerObject3DBindings(b);
@@ -1308,6 +1321,7 @@ void registerMaterialBindings(Registry& classes) {
     };
     registerDirectionalLight(classes["DirectionalLight"]);
     registerPointLight(classes["PointLight"]);
+    registerRectAreaLight(classes["RectAreaLight"]);
     registerSpotLight(classes["SpotLight"]);
     registerHemisphereLight(classes["HemisphereLight"]);
     // three's setValues(values): each defined key is written through the setter an assignment would use, so a

@@ -4520,3 +4520,13 @@ constructor();
 export declare class WireframeGeometry extends BufferGeometry {
 constructor();
 }
+
+/** Catalog supported: three/RectAreaLight. */
+export declare class RectAreaLight extends Object3D {
+constructor(color?: ColorRepresentation, intensity?: number, width?: number, height?: number);
+color: Color;
+intensity: number;
+width: number;
+height: number;
+power: number;
+}

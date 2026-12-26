@@ -1,7 +1,7 @@
 #pragma once
 
 // three@0.185.1's lights the native renderer draws (PRD-514): Light, AmbientLight, DirectionalLight,
-// HemisphereLight, PointLight and SpotLight, and their shadows. Skipped: RectAreaLight/LightProbe
+// HemisphereLight, PointLight and SpotLight, and their shadows. RectAreaLight has CPU state only. Skipped: LightProbe
 // (not yet drawn), SpotLight.map, VSM and basic shadow types, dispose, toJSON.
 
 #include <memory>
@@ -21,6 +21,17 @@ public:
     [[nodiscard]] bool isLight() const override { return true; }
     Color color;
     double intensity;
+};
+
+/** three r188 RectAreaLight scene state. The renderer has no area-light shading path. */
+class RectAreaLight : public Light {
+public:
+    explicit RectAreaLight(Color color = Color(1, 1, 1), double intensity = 1, double width = 10, double height = 10)
+        : Light(color, intensity), width(width), height(height) {}
+    [[nodiscard]] std::string_view type() const override { return "RectAreaLight"; }
+    double width, height;
+    [[nodiscard]] double power() const;
+    void setPower(double lumens);
 };
 
 class AmbientLight : public Light {
