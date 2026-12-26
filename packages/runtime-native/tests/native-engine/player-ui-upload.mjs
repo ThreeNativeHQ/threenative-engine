@@ -1,5 +1,6 @@
 // The page keeps moving while one render uploads a whole world. The first frame of a loaded world uploads every
-// texture on the game thread, inside one native call: a menu over it stood still for 0.7 s.
+// texture on the game thread, inside one native call: a menu over it stood still for 0.7 s. The page may draw and take
+// input there, but its messages wait for the loop: the game's script must not run in the middle of a render.
 //   node packages/runtime-native/tests/native-engine/player-ui-upload.mjs <tn-native-engine-player-v8>
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -22,9 +23,21 @@ const scene = globalThis.tn.scene = new Scene();
 const camera = globalThis.tn.camera = new PerspectiveCamera(60, 16 / 9, 0.1, 100);
 camera.position.z = 20;
 const pixels = new Uint8Array(1024 * 1024 * 4).fill(128), plane = new PlaneGeometry(1, 1);
-globalThis.tn.onUpdate(() => {});  // the player asks for one
+let update = 0;  // the loop hands the messages over right before an update
+let messages = [], worst = { gap: 0 };
+globalThis.tn.onUpdate(() => {
+  const now = performance.now(), gap = now - update;
+  if (update && gap > worst.gap) {
+    worst = { gap, messages: messages.length, inside: messages.filter((at) => at > update + 50 && at < now - 50).length };
+    globalThis.tn.log("SEEN gap " + JSON.stringify(worst));
+  }
+  update = now;
+  messages = [];
+});
 globalThis.__tnUiGameReceive = (frame) => {
+  messages.push(performance.now());
   if (JSON.parse(frame).name !== "load") return;
+  worst = { gap: 0 };
   for (let i = 0; i < 160; i++) {
     const map = new DataTexture(pixels, 1024, 1024);
     map.needsUpdate = true;
@@ -43,7 +56,7 @@ writeFileSync(resolve(work, "ui/index.html"), `<!doctype html><html><style>
 </style><body><div></div><script>
   const send = (frame) => window.webkit.messageHandlers.tnHost.postMessage(JSON.stringify(frame));
   const marker = document.querySelector("div");
-  const step = (now) => { marker.style.left = 300 + Math.sin(now / 300) * 250 + "px"; requestAnimationFrame(step); };
+  const step = (now) => { marker.style.left = 300 + Math.sin(now / 300) * 250 + "px"; send({ type: "tn:intent", name: "tick" }); requestAnimationFrame(step); };
   requestAnimationFrame(step);
   setTimeout(() => send({ type: "tn:intent", name: "load" }), 2000);
 </script></body></html>`);
@@ -76,4 +89,7 @@ assert(frames.length > 0, `no frame after the load: ${loaded.slice(-1500)}`);
 const worst = frames.reduce((a, b) => (b.renderMs > a.renderMs ? b : a));
 assert(worst.renderMs > 200, `the load was not long enough to test: ${JSON.stringify(worst)}`);
 assert(worst.pictures >= worst.renderMs / 100, `the page stood still in a render of ${worst.renderMs} ms: ${worst.pictures} pictures`);
-console.log(`PASS ${worst.pictures} pictures of the page went out during one render of ${worst.renderMs} ms`);
+const gap = JSON.parse([...loaded.matchAll(/SEEN gap (\{.*\})/gu)].at(-1)?.[1] ?? "{}");
+assert(gap.gap > 200 && gap.messages > 1, `no messages of the page came during the long render: ${JSON.stringify(gap)}`);
+assert.equal(gap.inside, 0, `the game's script ran in the middle of a render: ${JSON.stringify(gap)}`);
+console.log(`PASS ${worst.pictures} pictures of the page went out during one render of ${worst.renderMs} ms, and its ${gap.messages} messages waited`);

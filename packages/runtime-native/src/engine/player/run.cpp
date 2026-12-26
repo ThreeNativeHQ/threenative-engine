@@ -1098,7 +1098,8 @@ public:
     }
     /** The UI was just served, by the loop or from inside a long turn. */
     void served() { servedAt_ = now(); }
-    bool due() const { return now() - servedAt_ > kLongTurn.count(); }
+    /** Inside a render: each picture there costs the load a present, so 20 a second. */
+    bool due() const { return now() - servedAt_ > 50; }
 
 private:
     static std::function<void()>& breakIn() {
