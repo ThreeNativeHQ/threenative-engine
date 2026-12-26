@@ -866,6 +866,7 @@ export function defineTsl(
     return buffer;
   };
   if (classes !== undefined && "BufferAttribute" in classes) {
+    // quality-allow: the back end's class map is untyped; storage narrows it to the classes it names.
     const attributes = classes as unknown as Record<
       "BufferAttribute" | "InstancedBufferAttribute",
       Parameters<typeof defineStorage>[1]

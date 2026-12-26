@@ -32,6 +32,10 @@ jobs:
           xcompmgr libvulkan1 mesa-vulkan-drivers vulkan-tools zlib1g-dev xdotool xvfb x11-utils
       - run: sh scripts/retry-download.sh node packages/runtime-native/scripts/download-deps.mjs
       - uses: ./.github/actions/native-engine-wasm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wasm-optimized
+          path: packages/runtime-native/build/web/
       - uses: ./.github/actions/workspace-dist
         with:
           pack-archives: "false"
@@ -50,3 +54,45 @@ jobs:
           name: native-coverage-b553e82
           path: docs/verification/native-coverage-2026-08-28.md
           if-no-files-found: error
+  sizes:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rev: 51636f87d63f0152c8171ec046f9d28ee6f7e8ab
+            name: before
+          - rev: 89bb3bf4310c2c4f0d0f55ca096232d5cf725762
+            name: after
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.rev }}
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.cache/emsdk
+          key: native-engine-emsdk-${{ runner.os }}-${{ runner.arch }}-6.0.11
+      - working-directory: packages/runtime-native
+        run: |
+          sh "$GITHUB_WORKSPACE/scripts/retry-download.sh" sudo apt-get update
+          sh "$GITHUB_WORKSPACE/scripts/retry-download.sh" sudo apt-get install -y ninja-build
+          if [ ! -f "$GITHUB_WORKSPACE/.cache/emsdk/emsdk" ]; then
+            git clone --depth 1 --branch 6.0.11 https://github.com/emscripten-core/emsdk.git "$GITHUB_WORKSPACE/.cache/emsdk"
+            "$GITHUB_WORKSPACE/.cache/emsdk/emsdk" install 6.0.11
+          fi
+          "$GITHUB_WORKSPACE/.cache/emsdk/emsdk" activate 6.0.11
+          for dependency in stb cgltf webp-source meshopt basisu; do
+            node scripts/download-deps.mjs --only "$dependency"
+          done
+          source "$GITHUB_WORKSPACE/.cache/emsdk/emsdk_env.sh"
+          for preset in wasm wasm-threads; do
+            cmake --preset "$preset"
+            cmake --build --preset "$preset" --parallel "$(nproc)"
+          done
+          ls -l build/web/*.wasm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wasm-${{ matrix.name }}
+          path: packages/runtime-native/build/web/

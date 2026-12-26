@@ -178,8 +178,12 @@ int main() {
         std::cerr << "timestamp-query readback failed to start\n";
         return 1;
     }
-    for (int frame = 0; frame < 60; frame += 1) {
+    // The map begins in kRead. Pumping 60 events back-to-back can exhaust the
+    // wait before llvmpipe finishes the dispatch, even after the pre-map drain.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline) {
         if (!runtime->pollEvents()) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
     if (!runtime->evalScript(kAssert, "timestamp_query_assert.js")) {
