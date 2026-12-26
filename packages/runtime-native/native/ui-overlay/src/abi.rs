@@ -198,6 +198,12 @@ pub extern "C" fn tn_ui_overlay_shared_frame(out: *mut crate::wpe::SharedFrame) 
     })
 }
 
+/// 1 when the page's newest picture shows the newest posted state, or when this page does not say.
+#[no_mangle]
+pub extern "C" fn tn_ui_overlay_state_drawn() -> c_int {
+    c_int::from(crate::wpe::state_drawn())
+}
+
 /// The reader's copy of `buffer` is submitted, and `fence` (taken over here, -1 for none) signals its end.
 /// Any thread may call it, also after the overlay is gone.
 #[no_mangle]

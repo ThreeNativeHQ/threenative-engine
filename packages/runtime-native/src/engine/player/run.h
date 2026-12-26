@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -70,12 +71,14 @@ struct Game {
      * - uiAttach: once the window exists (null when headless); false stops the player by name.
      * - uiFrame: at the top of each loop pass, the page's queued frames to the game.
      * - uiDraw: before each present, the page's newest frame handed to the renderer (Renderer::setOverlay).
+     * - uiAwait: before a uiDraw that comes right after the game's script, waits for the page's picture of a new state.
      * - uiPointer: a window mouse event in 0..1, true when the UI took it.
      * - uiResize, uiDetach: the window's new size, and teardown.
      */
     std::function<bool(SDL_Window* window)> uiAttach;
     std::function<void()> uiFrame;
     std::function<void(Renderer& renderer)> uiDraw;
+    std::function<void(std::chrono::steady_clock::time_point until)> uiAwait;
     std::function<bool(const char* type, float x, float y, int buttons)> uiPointer;
     std::function<void(int width, int height)> uiResize;
     /**

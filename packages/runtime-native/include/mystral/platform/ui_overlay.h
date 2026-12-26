@@ -12,6 +12,7 @@
  */
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -174,6 +175,9 @@ struct UiSharedFrame {
 
 /** The newest picture of a UI that shares them, once. The caller copies it and then calls `uiOverlaySharedDone`. */
 bool uiOverlaySharedFrame(UiSharedFrame& frame);
+
+/** After a posted state: waits for the page's picture of it, until `until` and at most 5 ms. The game's thread only. */
+void awaitUiState(std::chrono::steady_clock::time_point until);
 
 /** The copy is submitted; `fence` (taken over, -1 for none) signals its end. -2: this card cannot copy it, so the
     page hands it and the next ones over in memory. Any thread may call it. */
