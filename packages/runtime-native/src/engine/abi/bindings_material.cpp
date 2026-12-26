@@ -1209,6 +1209,12 @@ void (*registerHostCanvas)(Registry&) = nullptr;
 
 void registerTextureBindings(Registry& classes) {
     ClassBinding& source = classes["Source"];
+    source.getters["__storageSize"] = [](void* self) {
+        const auto& data = *as<TextureSource>(self);
+        if (!data.storageDimensions) return Value::undefined();
+        if (data.storageDimensions == 2) return Value::list({double(data.width), double(data.height)});
+        return Value::list({double(data.width), double(data.height), double(data.depth)});
+    };
     source.getters["version"] = [](void* self) { return Value::of(double(as<TextureSource>(self)->version)); };
     source.setters["needsUpdate"] = [](void* self, const Value& v) {
         if (flag(v)) ++as<TextureSource>(self)->version;
@@ -1322,18 +1328,15 @@ void registerTextureBindings(Registry& classes) {
     for (const bool volume : {false, true}) {
         const std::string name = volume ? "Storage3DTexture" : "StorageTexture";
         const double limit = volume ? 2048 : 16384;  // WebGPU's default maxTextureDimension3D and maxTextureDimension2D
-        const std::string extents = name + " needs integer extents in [1, " + (volume ? "2048" : "16384") + "]";
-        const auto whole = [limit](double n) { return n >= 1 && n <= limit && n == std::floor(n); };
+        const std::string extents = name + " needs integer extents in [0, " + (volume ? "2048" : "16384") + "]";
+        const auto whole = [limit](double n) { return n >= 0 && n <= limit && n == std::floor(n); };
         auto& storage = classes[name];
         registerTextureFields(storage, name);
         storage.ctor = [volume, extents, whole](const Args& a, Store&) -> std::shared_ptr<void> {
             const double width = optional(a, 0, 1), height = optional(a, 1, 1), depth = volume ? optional(a, 2, 1) : 1;
             if (a.size() > (volume ? 3u : 2u) || !whole(width) || !whole(height) || !whole(depth)) throw Unsupported{extents};
             auto texture = std::make_shared<Texture>();
-            texture->storageTexture = true;
-            texture->volume = volume;
-            texture->width = uint32_t(width); texture->height = uint32_t(height); texture->depth = uint32_t(depth);
-            texture->minFilter = texture->magFilter = uint16_t(TextureFilter::Linear);
+            texture->initStorage(uint32_t(width), uint32_t(height), uint32_t(depth), volume);
             return texture;
         };
         storage.getters["isStorageTexture"] = [](void*) { return Value::of(true); };
@@ -1358,11 +1361,8 @@ void registerTextureBindings(Registry& classes) {
                 throw Unsupported{name + (volume ? ".setSize needs width, height and depth" : ".setSize needs width and height")};
             const double w = number(a[0]), h = number(a[1]), d = volume ? number(a[2]) : 1;
             if (!whole(w) || !whole(h) || !whole(d)) throw Unsupported{extents};
-            auto* texture = as<Texture>(self);
-            if (texture->width != w || texture->height != h || texture->depth != d) {
-                texture->width = uint32_t(w); texture->height = uint32_t(h); texture->depth = uint32_t(d); texture->needsUpdate();
-            }
-            return Value{};
+            as<Texture>(self)->setSize(uint32_t(w), uint32_t(h), uint32_t(d));
+            return Value::undefined();
         };
     }
     auto& depth = classes["DepthTexture"];

@@ -356,13 +356,70 @@ function constructorCases(
     id: `new ${className}(${list.label})`,
     run: (ns: Ns, measure: Measure) => {
       const args = list.make(ns);
-      return measure(() => neu(ns, className, ...args));
+      const result = measure(() => neu(ns, className, ...args));
+      if (className !== "StorageTexture" && className !== "Storage3DTexture") return result;
+      const target = result as Obj;
+      const texture = result as StorageProbe;
+      return new ObservedEffect([
+        Number(target.isTexture === true),
+        Number(target.isStorageTexture === true),
+        Number(target.is3DTexture === true),
+        Number(texture.isArrayTexture === false),
+        Number(texture.mipmapsAutoUpdate),
+        texture.minFilter,
+        texture.magFilter,
+        ...storageSize(texture, texture.image, texture.source),
+      ]);
     },
   }));
 }
 
 class ObservedEffect {
   constructor(readonly values: readonly number[]) {}
+}
+
+type StorageProbe = {
+  image: { width: number; height: number; depth?: number };
+  source: { data: unknown; version: number };
+  width: number;
+  height: number;
+  depth: number;
+  version: number;
+  needsUpdate: boolean;
+  minFilter: number;
+  magFilter: number;
+  isArrayTexture: boolean;
+  mipmapsAutoUpdate: boolean;
+  addEventListener(
+    type: string,
+    listener: (event: { type: string; target: unknown }) => void,
+  ): void;
+  removeEventListener(
+    type: string,
+    listener: (event: { type: string; target: unknown }) => void,
+  ): void;
+};
+
+// An earlier image reference must stay live. Texture.depth reads zero on 2D while image.depth is absent.
+function storageSize(
+  texture: StorageProbe,
+  image: StorageProbe["image"],
+  source: StorageProbe["source"],
+): number[] {
+  return [
+    Number(texture.image === image),
+    Number(texture.source === source),
+    Number(source.data === image),
+    image.width,
+    image.height,
+    Number("depth" in image),
+    image.depth ?? 0,
+    texture.width,
+    texture.height,
+    texture.depth,
+    texture.version,
+    source.version,
+  ];
 }
 
 function observedEffect(
@@ -2217,6 +2274,41 @@ function methodCase(
           texture.version - version,
           ...Array.from(elements),
           ...Array.from(texture.matrix.elements),
+        ]);
+      }
+      if (
+        method === "setSize" &&
+        (className === "StorageTexture" || className === "Storage3DTexture")
+      ) {
+        const texture = target as unknown as StorageProbe;
+        const { image, source } = texture;
+        // A resize retires the GPU copy but cannot reset or advance either public version.
+        texture.needsUpdate = true;
+        const snapshot = () => storageSize(texture, image, source);
+        const values = snapshot();
+        const events: { target: unknown }[] = [];
+        function listener(this: unknown, event: { type: string; target: unknown }) {
+          events.push(event);
+          values.push(
+            Number(this === texture),
+            Number(event.target === texture),
+            Number(event.type === "dispose"),
+            ...snapshot(),
+          );
+        }
+        texture.addEventListener("dispose", listener);
+        const resize = () => (fn as Fn).apply(target, args);
+        const result = measure(resize, target, "version");
+        values.push(Number(result === undefined), events.length, ...snapshot());
+        // Same dimensions on the next call must keep the allocation and dispatch nothing.
+        const repeat = resize();
+        texture.removeEventListener("dispose", listener);
+        return new ObservedEffect([
+          ...values,
+          Number(repeat === undefined),
+          events.length,
+          ...events.map((event) => Number(event.target === null)),
+          ...snapshot(),
         ]);
       }
       if ((sample.isMaterial || sample.isTexture) && method === "dispose") {

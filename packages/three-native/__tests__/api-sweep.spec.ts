@@ -28,7 +28,12 @@ import {
   Vector2,
   Vector3,
 } from "three";
-import { Uint16BufferAttribute, Uint32BufferAttribute } from "three/webgpu";
+import {
+  Storage3DTexture,
+  StorageTexture,
+  Uint16BufferAttribute,
+  Uint32BufferAttribute,
+} from "three/webgpu";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -336,6 +341,95 @@ it("detects a world update delegated to a different object", () => {
   const world = cases.filter((c) => c.id === id);
   expect(runCases(world, upstream, () => upstream).outcomes[id]).toBe("pass");
   expect(runCases(world, upstream, () => ({ Object3D: Wrong })).outcomes[id]).toBe("mismatch");
+});
+
+it("compares storage dimensions, live image identity and resize disposal on both texture kinds", () => {
+  const upstream = { StorageTexture, Storage3DTexture };
+  const { cases } = buildCases(
+    upstream,
+    new Map(
+      Object.keys(upstream).map((name) => {
+        const dimensions =
+          name === "StorageTexture" ? ["width", "height"] : ["width", "height", "depth"];
+        const parameters = dimensions.map((key) => ({
+          name: key,
+          type: "number",
+          optional: false,
+        }));
+        return [
+          name,
+          {
+            name,
+            kind: "class",
+            constructor: parameters.map((p) => ({ ...p, optional: true })),
+            methods: [{ name: "setSize", overloads: [{ parameters }] }],
+          },
+        ] as const;
+      }),
+    ),
+  );
+  const selected = cases.filter((c) => c.id.startsWith("new ") || c.id.includes(".setSize("));
+  expect(selected).toHaveLength(37);
+  expect(Object.values(runCases(selected, upstream, () => upstream).outcomes)).toEqual(
+    selected.map(() => "pass"),
+  );
+  class Clamped extends StorageTexture {
+    constructor(width = 1, height = 1) {
+      super(width || 1, height || 1);
+    }
+  }
+  class IgnoredDepth extends Storage3DTexture {
+    constructor(width = 1, height = 1) {
+      super(width, height);
+    }
+  }
+  class Replaced extends Storage3DTexture {
+    override setSize(width: number, height: number, depth: number) {
+      super.setSize(width, height, depth);
+      this.image = { width, height, depth };
+    }
+  }
+  class Early extends Storage3DTexture {
+    override setSize(width: number, height: number, depth: number) {
+      if (this.width === width && this.height === height && this.depth === depth) return;
+      this.dispose();
+      Object.assign(this.image as object, { width, height, depth });
+    }
+  }
+  class Silent extends StorageTexture {
+    override dispose() {}
+  }
+  class Dirty extends StorageTexture {
+    override dispose() {
+      this.needsUpdate = true;
+      super.dispose();
+    }
+  }
+  class Unconditional extends Storage3DTexture {
+    override setSize(width: number, height: number, depth: number) {
+      Object.assign(this.image as object, { width, height, depth });
+      this.dispose();
+    }
+  }
+  class WrongReturn extends Storage3DTexture {
+    override setSize(width: number, height: number, depth: number) {
+      super.setSize(width, height, depth);
+      return null;
+    }
+  }
+  for (const [id, candidate] of [
+    ["new StorageTexture(0, 1)", { StorageTexture: Clamped }],
+    ["new Storage3DTexture(1, 1, 2)", { Storage3DTexture: IgnoredDepth }],
+    ["Storage3DTexture.setSize(1, 1, 0)", { Storage3DTexture: Replaced }],
+    ["Storage3DTexture.setSize(1, 1, 2)", { Storage3DTexture: Early }],
+    ["StorageTexture.setSize(0, 1)", { StorageTexture: Silent }],
+    ["StorageTexture.setSize(1, 2)", { StorageTexture: Dirty }],
+    ["Storage3DTexture.setSize(1, 1, 1)", { Storage3DTexture: Unconditional }],
+    ["Storage3DTexture.setSize(1, 1, 1)", { Storage3DTexture: WrongReturn }],
+  ] as const) {
+    const probe = selected.filter((c) => c.id === id);
+    expect(runCases(probe, upstream, () => candidate).outcomes[id]).toBe("mismatch");
+  }
 });
 
 it("requires texture disposal to preserve upload state during dispatch and afterwards", () => {

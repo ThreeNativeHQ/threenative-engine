@@ -879,6 +879,77 @@ function defineCurveCache(ctor: Constructor) {
   });
 }
 
+// Clones share the Source and its live dimensions, even when a caller first reads source.data.
+export function defineStorageImages(classes: Readonly<Record<string, unknown>>) {
+  type Source = { readonly __storageSize?: number[] };
+  type Storage = { readonly source: Source };
+  const ctor = classes.Source as Constructor | undefined;
+  if (!ctor || !Object.hasOwn(ctor.prototype, "__storageSize")) return;
+  const images = new WeakMap<Source, object>();
+  function image(source: Source) {
+    const prior = images.get(source);
+    if (prior) return prior;
+    const size = source.__storageSize;
+    if (!size) return undefined;
+    const view = {};
+    for (const [index, key] of ["width", "height", "depth"].slice(0, size.length).entries())
+      Object.defineProperty(view, key, {
+        enumerable: true,
+        get: () => source.__storageSize?.[index],
+      });
+    images.set(source, view);
+    return view;
+  }
+  for (const name of ["StorageTexture", "Storage3DTexture"]) {
+    const cls = classes[name] as Constructor | undefined;
+    if (!cls) continue;
+    const field = Object.getOwnPropertyDescriptor(cls.prototype, "source");
+    if (!field?.get) continue;
+    const read = field.get;
+    Object.defineProperties(cls.prototype, {
+      source: {
+        ...field,
+        get(this: Storage) {
+          const source = read.call(this) as Source;
+          if (!Object.hasOwn(source, "data"))
+            Object.defineProperty(source, "data", {
+              configurable: true,
+              enumerable: true,
+              get: () => image(source),
+            });
+          return source;
+        },
+      },
+      image: {
+        configurable: true,
+        get(this: Storage) {
+          return image(this.source);
+        },
+      },
+      width: {
+        configurable: true,
+        get(this: Storage) {
+          return this.source.__storageSize?.[0];
+        },
+      },
+      height: {
+        configurable: true,
+        get(this: Storage) {
+          return this.source.__storageSize?.[1];
+        },
+      },
+      depth: {
+        configurable: true,
+        get(this: Storage) {
+          return this.source.__storageSize?.[2] ?? 0;
+        },
+      },
+      isTexture: { configurable: true, value: true },
+      isArrayTexture: { configurable: true, value: false },
+    });
+  }
+}
+
 /** Attaches the shared views to a back end's engine classes. */
 export function defineObjectSurface(classes: ISurfaceClasses): void {
   defineGeometrySurface(

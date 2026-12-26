@@ -5000,6 +5000,28 @@ void tsl_storage_texture_read() {
 // three's Storage3DTexture (prd476): a compute kernel stores into it at a uvec3 texel, and a material samples it
 // with texture3D. The store declares a 3D storage texture and the sample a 3D float texture of the same map.
 void tsl_storage_texture_3d() {
+    tn::engine::Texture resized;
+    resized.initStorage(8, 4, 0, true);
+    CHECK(!resized.sampleable());
+    resized.needsUpdate();
+    const auto original = resized.ident.value();
+    const auto shaderBinding = resized.ident.binding();
+    const auto revision = resized.version();
+    resized.setSize(8, 4, 2);
+    CHECK(resized.sampleable() && resized.ident.value() != original);
+    CHECK(resized.ident.binding() == shaderBinding && resized.version() == revision + 1);
+    CHECK(resized.uploadVersion() == 1 && resized.imageSource->version == 1);
+    const auto allocation = resized.ident.value();
+    resized.setSize(8, 4, 2);
+    CHECK(resized.ident.value() == allocation && resized.version() == revision + 1);
+    const auto alias = resized.clone();
+    const auto aliasRevision = alias->version();
+    const auto sourceVersion = resized.imageSource->version;
+    resized.setSize(4, 4, 0);
+    CHECK(!alias->sampleable() && alias->depth == 0);
+    CHECK(alias->version() != aliasRevision);
+    CHECK(alias->uploadVersion() == 1 && alias->imageSource->version == sourceVersion);
+
     namespace g = tn::engine::shader::graph;
     using namespace tn::engine::shader;
     using tn::abi::TslArg;

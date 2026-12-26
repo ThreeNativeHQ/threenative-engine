@@ -4,6 +4,7 @@ import {
   createGraphMetadata,
   defineObjectDispose,
   defineObjectSurface,
+  defineStorageImages,
   defineTypeFlags,
 } from "../src/object-surface.js";
 
@@ -351,4 +352,29 @@ it("keeps a held skeleton palette live on update and replaces it only on init", 
   expect(rig.boneMatrices).not.toBe(initial);
   expect(rig.boneMatrices[0]).toBe(0);
   expect(initial[0]).toBe(Math.fround(0.1));
+});
+
+it("shares live storage image dimensions without changing other sources", () => {
+  class Source {
+    constructor(readonly size?: number[]) {}
+    get __storageSize() {
+      return this.size;
+    }
+  }
+  const shared = new Source([3, 2, 1]);
+  class Storage3DTexture {
+    get source() {
+      return shared;
+    }
+  }
+  defineStorageImages({ Source, Storage3DTexture });
+  const plain = new Source();
+  expect("data" in plain).toBe(false);
+  expect(Reflect.set(plain, "data", 7)).toBe(true);
+  const first = new Storage3DTexture();
+  const image = Reflect.get(first.source, "data");
+  expect(image).toMatchObject({ width: 3, height: 2, depth: 1 });
+  expect(Reflect.get(new Storage3DTexture(), "image")).toBe(image);
+  shared.size?.splice(0, 3, 0, 2, 4);
+  expect(image).toMatchObject({ width: 0, height: 2, depth: 4 });
 });

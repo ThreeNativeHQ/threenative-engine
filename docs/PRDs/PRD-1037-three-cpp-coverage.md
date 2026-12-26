@@ -273,6 +273,12 @@ After integrating develop through 25688614f0, the expanded tests on the previous
 
 Paired passes reached 11,407/20,328. Each target still has 756 gaps. There are 5,786 ordered matches across 89 method IDs with 6,995 unsampled. Raw core remains 1,302/2,727. Debian passed 827 package tests with three skipped and passed type checking. Wasm smoke, three native ABI groups and eight V8 groups passed. Native fixtures passed 96 with 111 blocked. Independent review also flagged explicit empty versus absent morph attributes, insertion order for multiple channels, SkeletonUtils material slots and array rendering as unverified. Both acceptance checks remain open.
 
+### Storage texture dimensions and disposal
+
+Expanded checks failed on all 25 storage texture constructor shapes and all 12 resize calls per target. C++ now allows empty storage dimensions before allocation, retains the GPU extent guard, and retires the prior view on a real resize. The facade exposes the source's live dimensions. Review reproduced stale renderer revisions on shared clones and accidental changes to non-storage sources. The native clone test and the ordinary-source control now pass. No GPU allocation was exercised.
+
+Paired passes reached 11,447/20,328, up 40 including three field reads. Each target retains 732 gaps, 2,512 unsupported and 4,992 class-blocked shapes. Of the initial 1,728 Wasm gaps, 1,007 pass on both. Raw core stays at 1,302/2,727 and ordered C++ matches at 5,786 across 89 sampled method IDs. Wasm smoke, six native ABI groups, eight V8 groups, 231 focused tests and type checking passed. Native fixtures passed 96 with 111 blocked. Both acceptance checks stay open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

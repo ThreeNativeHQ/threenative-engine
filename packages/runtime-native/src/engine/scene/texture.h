@@ -161,6 +161,8 @@ struct TextureMipmap {
 };
 
 struct TextureSource {
+    uint8_t storageDimensions = 0;
+    uint32_t storageRevision = 0;
     std::vector<uint8_t> data;
     /** A compressed image's levels, finest first, in `mipmapFormat`; `data` stays empty then. */
     std::vector<TextureMipmap> mipmaps;
@@ -339,11 +341,13 @@ public:
         return level;
     }
 
+    void initStorage(uint32_t w, uint32_t h, uint32_t d, bool isVolume);
+    void setSize(uint32_t w, uint32_t h, uint32_t d);
     /** Retire the GPU copy without marking the shared image or the texture dirty. */
     void dispose();
     [[nodiscard]] uint32_t uploadVersion() const { return version_ + imageSource->streamedMipVersion; }
     // Retained draws compare the renderer revision. Disposal invalidates a view without a public upload.
-    [[nodiscard]] uint32_t version() const { return revision_ + imageSource->streamedMipVersion; }
+    [[nodiscard]] uint32_t version() const { return revision_ + imageSource->streamedMipVersion + imageSource->storageRevision; }
     /** three's `texture.version = n`: a plain counter a game may set; the renderer compares it. */
     void setVersion(uint32_t version) {
         if (uploadVersion() != version) ++revision_;
@@ -372,7 +376,7 @@ public:
     [[nodiscard]] bool isSRGB() const { return colorSpace == TextureColorSpace::SRGB; }
     [[nodiscard]] bool hasImage() const { return width > 0 && height > 0 && depth > 0 && (volume || !data.empty() || compressed() || external || !dataReady); }
     /** A material can sample it: an uploaded image, or a render target's last render. */
-    [[nodiscard]] bool sampleable() const { return ((depthTexture || storageTexture) && width > 0 && height > 0) || hasImage() || !renderTarget.expired(); }
+    [[nodiscard]] bool sampleable() const { return ((depthTexture || storageTexture) && width > 0 && height > 0 && (!volume || depth > 0)) || hasImage() || !renderTarget.expired(); }
 
 private:
     // Texture.copy leaves the receiver's pending ranges alone. A clone starts empty.
@@ -383,6 +387,7 @@ private:
         mutable std::vector<UpdateRange> ranges;
         mutable uint32_t generation = 0;
     } pending_;
+    void retireView(bool resized);
     uint32_t version_ = 0, revision_ = 0;
 };
 

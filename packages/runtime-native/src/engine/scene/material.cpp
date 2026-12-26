@@ -113,12 +113,39 @@ std::shared_ptr<Texture> Texture::clone() const {
     return copy;
 }
 
+void Texture::initStorage(uint32_t w, uint32_t h, uint32_t d, bool isVolume) {
+    TN_TRACE_OPERATION();
+    storageTexture = true;
+    volume = isVolume;
+    imageSource->storageDimensions = volume ? 3 : 2;
+    width = w;
+    height = h;
+    depth = d;
+    minFilter = magFilter = uint16_t(TextureFilter::Linear);
+    mipmapsAutoUpdate = !volume;
+}
+
+void Texture::setSize(uint32_t w, uint32_t h, uint32_t d) {
+    TN_TRACE_OPERATION();
+    if (width == w && height == h && depth == d) return;
+    width = w;
+    height = h;
+    depth = d;
+    retireView(true);
+}
+
 void Texture::dispose() {
     TN_TRACE_OPERATION();
+    retireView(false);
+}
+
+void Texture::retireView(bool resized) {
+    // All clones observe a resize. Explicit disposal retires only the receiver.
+    if (resized) ++imageSource->storageRevision;
     // RenderTarget owns its attachments. Standalone textures can be uploaded again on next use.
     if (renderTarget.expired()) {
         ident.renew();
-        ++revision_;
+        if (!resized) ++revision_;
     }
     Event event{"dispose"};
     dispatchEvent(event);
