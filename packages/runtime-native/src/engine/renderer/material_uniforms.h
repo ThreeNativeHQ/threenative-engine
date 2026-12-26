@@ -48,13 +48,16 @@ inline void bindMaterialUniforms(std::vector<BoundUniform>& values, const Materi
     };
     bind("time", std::span<const double>(&clock[0], 1));
     bind("deltaTime", std::span<const double>(&clock[1], 1));
-    nodes.forEachGraph([&](const graph::Node& graph) {
+    const auto visit = [&](const graph::Node& graph) {
         if (!graph) return;
         for (const auto& node : graph::uniformList(graph)) {
             if (node->values.empty()) continue;
             bind(node->name, node->values);
         }
-    });
+    };
+    // The read-only binding walk cannot change the roots; borrow their shared_ptrs instead of copying them.
+    for (const auto* node : nodes.graphSlots()) visit(*node);
+    for (const auto& slot : nodes.mrt) visit(slot.node);
 }
 
 /**

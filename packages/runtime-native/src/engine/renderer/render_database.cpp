@@ -2,6 +2,7 @@
 #include "engine/foundation/flags.h"
 #include "engine/foundation/ThreeConstants.h"
 #include "engine/scene/raycaster.h"
+#include "engine/scene/light_walk.h"
 #include "engine/foundation/prefetch.h"
 #include "render_database.h"
 #include "engine/renderer/reflection_pass.h"
@@ -1113,24 +1114,9 @@ const std::vector<Object3D*>& RenderDatabase::lightsUnder(Object3D& root) {
     const Object3D::SubtreeKey key = root.subtreeKey();
     if (shadowLightsKey_ == key) return shadowLights_;
     // A start compiles a scene part by part, each part in a database of its own: one walk serves them all.
-    static thread_local struct { Object3D::SubtreeKey key = Object3D::kNoSubtree; std::vector<Object3D*> lights; } last;
-    if (last.key != key) {
-        last.key = key;
-        last.lights.clear();
-        auto collect = [&](auto& self, Object3D& obj) -> void {
-            const std::string_view type = obj.type();
-            // One look at the end of the name first: a load changes the tree on every frame, and few objects are lights.
-            if (type.ends_with("Light") &&
-                (type == "DirectionalLight" || type == "SpotLight" || type == "PointLight" || type == "AmbientLight" ||
-                 type == "HemisphereLight"))
-                last.lights.push_back(&obj);
-            for (Object3D* child : obj.children)
-                if (child) self(self, *child);
-        };
-        collect(collect, root);
-    }
+    static thread_local LightWalk last;
+    shadowLights_ = last.collect(root);
     shadowLightsKey_ = key;
-    shadowLights_ = last.lights;
     return shadowLights_;
 }
 

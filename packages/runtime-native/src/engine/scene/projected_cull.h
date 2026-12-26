@@ -117,6 +117,11 @@ private:
     };
     static WalkKey walkKey(const Object3D& root, const Camera& camera);
     WalkKey nodesKey_;
+    struct ChildSpan {
+        Object3D::SubtreeKey key;
+        uint32_t start, count;
+    };
+    std::vector<ChildSpan> childSpans_;
     uint64_t rebuilds_ = 0;
 
     struct Version {
@@ -136,6 +141,7 @@ private:
         std::weak_ptr<const Object3D> rig;
         std::vector<Node> nodes;
         WalkKey key;
+        std::vector<ChildSpan> childSpans;
         uint64_t root = 0;
         uint64_t frame = 0;  // the bandAnimation() frame that last measured or held this rig, and its rate then
         double rate = 0;
@@ -148,7 +154,7 @@ private:
     std::unordered_map<uint64_t, RateView> rateViews_;
     RateView& rateView(const Camera& camera);
     /** Builds `nodes` again when `key` is not the walk's any more. */
-    void walk(std::vector<Node>& nodes, WalkKey& key, Object3D& root, const Camera& camera);
+    void walk(std::vector<Node>& nodes, WalkKey& key, std::vector<ChildSpan>& spans, Object3D& root, const Camera& camera);
 };
 
 }  // namespace tn::engine
