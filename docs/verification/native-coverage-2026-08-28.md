@@ -11,7 +11,7 @@ targets could not be built and are named below.
 | `src/audio/` | 1874 | 1646 | 87.83% |
 | `src/canvas/` | 1443 | 1190 | 82.47% |
 | `src/cli/` | 1691 | 1243 | 73.51% |
-| `src/engine/` | 57449 | 47649 | 82.94% |
+| `src/engine/` | 57447 | 47647 | 82.94% |
 | `src/fs/` | 249 | 212 | 85.14% |
 | `src/http/` | 634 | 585 | 92.27% |
 | `src/js/` | 3842 | 3077 | 80.09% |
@@ -22,13 +22,13 @@ targets could not be built and are named below.
 | `src/storage/` | 645 | 565 | 87.60% |
 | `src/utils/` | 0 | 0 | 0.00% |
 | `src/vfs/` | 267 | 223 | 83.52% |
-| `src/webgpu/` | 10341 | 7955 | 76.93% |
+| `src/webgpu/` | 10342 | 7955 | 76.92% |
 | `src/websocket/` | 491 | 444 | 90.43% |
 | `src/webtransport/` | 1391 | 1088 | 78.22% |
 | `src/workers/` | 641 | 560 | 87.36% |
-| **TOTAL** | **86085** | **70313** | **81.68%** |
+| **TOTAL** | **86084** | **70311** | **81.68%** |
 
-Source digest: `sha256:4a4616889ed5af9fe1c8f1278ea7bdfa592ef3eb2ce4f8cd473cc55375745354`
+Source digest: `sha256:ba711e2eeedc7f1637d02cf52a9e08aed55ac550e63a303ee55a475616cceb5d`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
