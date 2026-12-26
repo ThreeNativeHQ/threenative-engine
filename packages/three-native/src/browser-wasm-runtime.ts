@@ -76,7 +76,9 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
   const allocations: number[] = [];
   /** `clear` false: the caller writes every byte it hands over (a payload copy), so zeros first are a second pass. */
   const alloc = (size: number, clear = true): number => {
-    const aligned = (size + 7) & ~7;
+    if (!Number.isSafeInteger(size) || size < 0 || size > 0xfffffff8)
+      throw new RangeError("Invalid Wasm scratch size");
+    const aligned = Math.ceil(size / 8) * 8;
     if (scratchBytes !== undefined) scratchBytes.n += aligned;
     let pointer: number;
     if (arenaTop + aligned <= arenaBase + arenaSize) {
@@ -85,6 +87,7 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
     } else {
       // `>>> 0`: the module addresses up to 4 GB, and an export returns a pointer as a signed i32.
       pointer = abi._malloc(aligned) >>> 0;
+      if (pointer === 0) throw new RangeError("Wasm scratch allocation failed");
       allocations.push(pointer);
       debug?.add("bridgeOverflowAllocations", 1, "bridge");
       debug?.add("bridgeOverflowBytes", aligned, "bridge");
@@ -97,14 +100,17 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
     else for (let at = pointer >>> 2, end = (pointer + aligned) >>> 2; at < end; at++) w[at] = 0;
     return pointer;
   };
+  const rewind = (mark: number, top: number) => {
+    while (allocations.length > mark) abi._free(allocations.pop() as number);
+    arenaTop = top;
+  };
   const scoped = <T>(work: () => T): T => {
     const mark = allocations.length;
     const top = arenaTop;
     try {
       return work();
     } finally {
-      while (allocations.length > mark) abi._free(allocations.pop() as number);
-      arenaTop = top;
+      rewind(mark, top);
     }
   };
   const string = (text: string): { pointer: number; bytes: number } => {
@@ -166,7 +172,16 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
     writeHandle(pointer, ref);
     return pointer;
   };
-  const writeValue = (pointer: number, value: EngineValue) => {
+  // Read the actual view layout, even when a subclass shadows length or constructor.
+  const prototype = Object.getPrototypeOf(Uint8Array.prototype);
+  const getter = <T>(key: PropertyKey) =>
+    Object.getOwnPropertyDescriptor(prototype, key)?.get as (this: TypedArray) => T;
+  const bufferOf = getter<ArrayBufferLike>("buffer");
+  const offsetOf = getter<number>("byteOffset");
+  const bytesOf = getter<number>("byteLength");
+  const lengthOf = getter<number>("length");
+  const typeOf = getter<string>(Symbol.toStringTag);
+  const writeValue = (pointer: number, value: EngineValue, borrow = false) => {
     const v = view();
     if (value === null) return v.setUint32(pointer, KIND.null, true);
     if (value === undefined) return v.setUint32(pointer, KIND.undefined, true);
@@ -190,17 +205,28 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
       return writeHandle(pointer + 16, value);
     }
     if (ArrayBuffer.isView(value) && !(value instanceof DataView)) {
-      // A forwarded typed array (see `toEngine`): one heap copy, its view bounds kept, no boxed list.
       const typed = value as TypedArray;
-      debug?.widen(typed, encoding, typed.byteLength);
-      const numbers = alloc(Math.max(8, typed.byteLength), false);
-      abi.HEAPU8.set(new Uint8Array(typed.buffer, typed.byteOffset, typed.byteLength), numbers);
-      const name = string(typed.constructor.name).pointer;
+      const buffer = bufferOf.call(typed);
+      const start = offsetOf.call(typed);
+      const bytes = bytesOf.call(typed);
+      const length = lengthOf.call(typed);
+      // A sole argument has no later JS getter that could invalidate the slice before dispatch.
+      const resident =
+        borrow &&
+        buffer === heap.buffer &&
+        start > 0 &&
+        bytes > 0 &&
+        start + bytes <= heapBytes &&
+        (start >= arenaBase + arenaSize || start + bytes <= arenaBase);
+      const numbers = resident ? start : alloc(Math.max(8, bytes), false);
+      if (!resident) abi.HEAPU8.set(new Uint8Array(buffer, start, bytes), numbers);
+      debug?.widen(typed, encoding, resident ? 0 : bytes);
+      const typeName = name(typeOf.call(typed));
       const w = view();
       w.setUint32(pointer, KIND.bytes, true);
-      w.setUint32(pointer + 32, name, true);
+      w.setUint32(pointer + 32, typeName, true);
       w.setUint32(pointer + 48, numbers, true);
-      return w.setBigUint64(pointer + 40, BigInt(typed.length), true);
+      return w.setUint32(pointer + 40, length, true);
     }
     if (!Array.isArray(value)) {
       // A record: count key/value pairs, each key a string value, as the engine returns one.
@@ -229,9 +255,10 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
       w.setBigUint64(pointer + 40, BigInt(value.length), true);
     }
   };
-  const values = (args: readonly EngineValue[]): number => {
+  const values = (args: readonly EngineValue[], borrow = false): number => {
     const pointer = alloc(Math.max(VALUE, args.length * VALUE));
-    args.forEach((arg, i) => writeValue(pointer + i * VALUE, arg));
+    for (let i = 0; i < args.length; i++)
+      writeValue(pointer + i * VALUE, args[i], borrow && args.length === 1);
     return pointer;
   };
   // A value's count (u64 at +40) as two words: no BigInt per value, exact below 2^53.
@@ -411,19 +438,28 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
         );
         return keyOf(out);
       }),
-    invoke: (self, method, args) =>
-      scoped(() => {
+    invoke: (self, method, args) => {
+      const mark = allocations.length;
+      const top = arenaTop;
+      try {
         countCall("call", self, method);
         if (debug !== undefined) encoding = method;
         const out = alloc(VALUE);
         const diag = diagnostic();
-        check(
-          abi._tn_invoke(handleOf(self), name(method), values(args), args.length, out, diag),
+        const status = abi._tn_invoke(
+          handleOf(self),
+          name(method),
+          values(args, true),
+          args.length,
+          out,
           diag,
-          `${method}()`,
         );
+        if (status !== 0) check(status, diag, `${method}()`);
         return readValue(out, self);
-      }),
+      } finally {
+        rewind(mark, top);
+      }
+    },
     ...(abi._tn_update_matrix === undefined
       ? {}
       : {
