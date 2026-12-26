@@ -179,9 +179,11 @@ void geometryQuickIdentity(GpuResources& gpu) {
     cache.forget(*second);
     std::destroy_at(second);
     auto* third = std::construct_at(reinterpret_cast<BufferStore*>(storage), Scalar::U32, 4);
-    cache.sync(*third, WGPUBufferUsage_Vertex);
+    const Handle dead = cache.sync(*third, WGPUBufferUsage_Vertex);
     std::destroy_at(third);
     auto* fourth = std::construct_at(reinterpret_cast<BufferStore*>(storage), Scalar::U32, 4);
+    const Handle renewed = cache.sync(*fourth, WGPUBufferUsage_Vertex);  // same address and size, only the id differs
+    CHECK(renewed.index != dead.index || renewed.generation != dead.generation);
     cache.forget(*fourth);
     CHECK(cache.entries() == 0);
     const auto last = cache.sync(*fourth, WGPUBufferUsage_Vertex);
