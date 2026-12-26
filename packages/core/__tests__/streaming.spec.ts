@@ -414,13 +414,16 @@ describe("addInSlices once the world is on screen", () => {
       );
       await settleHost();
       expect(firstAdded).toBe(1);
-      expect(secondAdded).toBe(1);
+      expect(secondAdded).toBe(0);
 
       noteSliceFrame(4, 60, true);
       await settleHost();
       expect(firstAdded).toBe(2);
-      expect(secondAdded).toBe(1);
+      expect(secondAdded).toBe(0);
 
+      noteSliceFrame(4, 60, true);
+      await settleHost();
+      expect(secondAdded).toBe(1);
       noteSliceFrame(4, 60, true);
       await Promise.all([first, second]);
       expect(secondAdded).toBe(2);
@@ -720,4 +723,71 @@ test("a timed out waiter does not take a resumed frame from another builder", as
     endSliceFrames();
     vi.useRealTimers();
   }
+});
+
+describe("shared adaptive admission", () => {
+  test("the first object of a new run pays for work already done this frame", async () => {
+    const clock = fakeClock();
+    try {
+      noteSliceFrame(13, 60, true);
+      expect(yieldForLoading()).toBeUndefined();
+      clock.advance(1.2);
+      const seen: number[] = [];
+      const add = (item: number) => {
+        seen.push(item);
+        clock.advance(0.6);
+      };
+      const first = addInSlices([1], add, { marker: false });
+      const second = addInSlices([2], add, { marker: false });
+      expect(seen).toEqual([1]);
+      noteSliceFrame(13, 60, true);
+      const reports = await Promise.all([first, second]);
+      expect(seen).toEqual([1, 2]);
+      expect(reports.map((report) => report.slices)).toEqual([1, 1]);
+    } finally {
+      endSliceFrames();
+      clock.restore();
+    }
+  });
+
+  test("a delayed continuation cannot renew a frame already spent by an attachment", async () => {
+    const clock = fakeClock();
+    try {
+      noteSliceFrame(13, 60, true);
+      yieldForLoading();
+      clock.advance(2);
+      let ready = false;
+      const pending = Promise.resolve(yieldForLoading()).then(() => {
+        ready = true;
+      });
+      noteSliceFrame(13, 60, true);
+      await addInSlices([1], () => clock.advance(2), { marker: false });
+      await settleHost();
+      expect(ready).toBe(false);
+      noteSliceFrame(13, 60, true);
+      await pending;
+      expect(ready).toBe(true);
+    } finally {
+      endSliceFrames();
+      clock.restore();
+    }
+  });
+
+  test("cancellation while waiting for first admission reports no empty slice", async () => {
+    const clock = fakeClock();
+    try {
+      noteSliceFrame(13, 60, true);
+      await addInSlices([1], () => clock.advance(2), { marker: false });
+      let live = true;
+      const add = vi.fn();
+      const pending = addInSlices([2], add, { marker: false, while: () => live });
+      live = false;
+      endSliceFrames();
+      expect(await pending).toMatchObject({ stopped: true, added: 0, slices: 0 });
+      expect(add).not.toHaveBeenCalled();
+    } finally {
+      endSliceFrames();
+      clock.restore();
+    }
+  });
 });

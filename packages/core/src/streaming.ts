@@ -148,6 +148,7 @@ const LOOP_FRAME_WAIT_MS = 250;
  */
 const loopFrames = {
   visible: false,
+  epoch: 0,
   workStarted: undefined as number | undefined,
   budgetMs: DEFAULT_SLICE_BUDGET_MS,
   waiters: [] as Array<() => void>,
@@ -161,6 +162,7 @@ const loopFrames = {
  */
 export function noteSliceFrame(frameMs: number, targetFps: number, visible: boolean): void {
   loopFrames.visible = visible;
+  loopFrames.epoch += 1;
   loopFrames.workStarted = undefined;
   loopFrames.budgetMs =
     targetFps > 0
@@ -202,18 +204,42 @@ const yieldSlice = (): Promise<void> => (loopFrames.visible ? nextLoopFrame() : 
 const sliceBudget = (): number =>
   loopFrames.visible ? loopFrames.budgetMs : DEFAULT_SLICE_BUDGET_MS;
 
+function loadingBudgetSpent(): boolean {
+  const time = now();
+  loopFrames.workStarted ??= time;
+  return time - loopFrames.workStarted >= sliceBudget();
+}
+
+async function waitForWindow(): Promise<void> {
+  const epoch = loopFrames.epoch;
+  await yieldSlice();
+  // With no frame pump, a host yield or timeout must still allow progress. Only
+  // the first waiter from that window can open another. A late continuation
+  // must respect work already admitted since the frame pulse or another wake.
+  if (epoch === loopFrames.epoch) {
+    loopFrames.epoch += 1;
+    loopFrames.workStarted = undefined;
+  }
+}
+
+async function waitForLoadingBudget(): Promise<void> {
+  do {
+    await waitForWindow();
+  } while (loadingBudgetSpent());
+}
+
 /**
  * Call between bounded pieces of asset preparation. All builders see one elapsed window.
  * On a visible frame they queue alongside attachments, before reveal only the host must run.
  * No callback can interrupt a single oversized piece.
  */
 export function yieldForLoading(): Promise<void> | undefined {
-  const time = now();
-  loopFrames.workStarted ??= time;
-  if (time - loopFrames.workStarted < sliceBudget()) return undefined;
-  return yieldSlice().then(() => {
-    loopFrames.workStarted = now();
-  });
+  return loadingBudgetSpent() ? waitForLoadingBudget() : undefined;
+}
+
+function initialSliceBudget(options: IAddInSlicesOptions): number | undefined {
+  if (options.sliceSize !== undefined) return undefined;
+  return options.yieldFrame === undefined ? sliceBudget() : DEFAULT_SLICE_BUDGET_MS;
 }
 
 function assertWholeAtLeastOne(value: number, name: string, code: string): void {
@@ -249,9 +275,8 @@ export async function addInSlices<T>(
     assertWholeAtLeastOne(sliceSize, "sliceSize", "TN_ADD_SLICES_SLICE_INVALID");
   }
   const countSlices = sliceSize !== undefined;
-  // A game's own yield keeps the fixed budget: the frame pulse paces only the engine's yield.
-  const nextBudget = options.yieldFrame === undefined ? sliceBudget : () => DEFAULT_SLICE_BUDGET_MS;
-  let sliceBudgetMs = countSlices ? undefined : nextBudget();
+  const shared = !countSlices && options.yieldFrame === undefined;
+  let sliceBudgetMs = initialSliceBudget(options);
   const yieldFrame = options.yieldFrame ?? yieldSlice;
   const shouldContinue = options.while;
   const startedAt = now();
@@ -267,39 +292,41 @@ export async function addInSlices<T>(
   let stopped = false;
   let sliceStartedAt = now();
 
-  const flush = async (yieldAfter: boolean): Promise<void> => {
+  const reportSlice = (): void => {
+    if (added === reported) return;
     slices += 1;
     reported = added;
     options.onProgress?.({ added, total });
-    if (yieldAfter) {
-      await yieldFrame();
-      // The presented frame is not part of the next slice's work.
-      if (sliceBudgetMs !== undefined) {
-        sliceBudgetMs = nextBudget();
-        sliceStartedAt = now();
-      }
-    }
   };
 
-  /** A slice ends on the count the game gave, or on the budget this run has spent. */
-  const sliceSpent = (): boolean =>
+  // Explicit counts and caller-owned yields retain their own slice boundaries.
+  const overrideSpent = (): boolean =>
     sliceSize !== undefined
       ? added % sliceSize === 0
-      : now() - sliceStartedAt >= Number(sliceBudgetMs);
+      : now() - sliceStartedAt >= DEFAULT_SLICE_BUDGET_MS;
 
-  for (let index = 0; index < total; index += 1) {
-    if (shouldContinue !== undefined && !shouldContinue()) {
+  while (added < total) {
+    if (shouldContinue?.() === false) {
       stopped = true;
       break;
     }
-    add(list[index] as T, index);
+    // Another builder may already have spent this frame, even before item zero.
+    // Recheck cancellation and headroom after every asynchronous boundary.
+    if (shared && loadingBudgetSpent()) {
+      reportSlice();
+      await waitForWindow();
+      sliceBudgetMs = sliceBudget();
+      continue;
+    }
+    add(list[added] as T, added);
     added += 1;
-    // Never after the final object: the caller is about to render anyway, and one more empty frame
-    // would only be added to the load. The clock is read per object, because `performance.now()` is
-    // cheap beside the game's own `add` and a fixed count cannot see what that `add` costs.
-    if (added < total && sliceSpent()) await flush(true);
+    if (!shared && added < total && overrideSpent()) {
+      reportSlice();
+      await yieldFrame();
+      sliceStartedAt = now();
+    }
   }
-  if (added > reported) await flush(false);
+  reportSlice();
 
   const report: IAddInSlicesReport = {
     added,
