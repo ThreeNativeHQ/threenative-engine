@@ -7,6 +7,7 @@ import {
   judgePlainLaunch,
   judgePresentationCap,
   judgeWebUiLaunch,
+  webUiCaptureComplete,
 } from '../scripts/ios-webui-log.mjs';
 
 const FRAME = '{{0, 0}, {393, 852}}';
@@ -18,6 +19,15 @@ const healthy = [
   `TN_UI_OVERLAY:{"firstState":true,"frame":"${FRAME}","parent":"${FRAME}"}`,
   'TN_UI_PAGE:{"type":"tn:ui-diagnostic","event":"first-state"}',
 ].join('\n');
+
+test('the simulator keeps the console pipe open when game ticks beat WebKit navigation', () => {
+  const ticks = 'TN_NATIVE_SMOKE_300_FRAMES:300';
+  const early = healthy.split('\n').slice(0, 2).join('\n');
+  assert.equal(webUiCaptureComplete(healthy), false);
+  assert.equal(webUiCaptureComplete(`${early}\n${ticks}`), false);
+  assert.equal(webUiCaptureComplete(`${ticks}\n${healthy}`), true);
+  assert.equal(webUiCaptureComplete(`${healthy}\n${ticks}`), true);
+});
 
 test('a healthy WebUI launch passes', () => {
   assert.deepEqual(judgeWebUiLaunch(healthy), []);
