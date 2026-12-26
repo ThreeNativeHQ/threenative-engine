@@ -1,0 +1,902 @@
+{
+  "base": "b994567a0706433c0da6569a59572156e19e7771",
+  "target": "portable Linux CPU only",
+  "compiler": "g++ (Debian 14.2.0-19) 14.2.0",
+  "cpu": "Intel Xeon Platinum 8573C, pinned logical CPU 3",
+  "loadBefore": "0.64 0.45 0.21 1/243 59",
+  "loadAfter": "0.81 0.51 0.23 1/243 86",
+  "binarySha256": {
+    "base": "aee01568cb7160a01f9f237eaa66bc92f4d0305619eb2de80d89fa20cc45507f",
+    "candidate": "0333b05b18ed139821f1717081edde8a5a2a0460e2cde9e9d0979943272b0bcb"
+  },
+  "rows": {
+    "read": {
+      "read-1-base": [
+        {
+          "ms": 49.292502,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 44.256536,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 43.039844,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 41.192449,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 41.847264,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 37.946375,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 37.955315,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 38.821915,
+          "checksum": "ab1998b7194d0383"
+        }
+      ],
+      "read-1-candidate": [
+        {
+          "ms": 19.497727,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 12.166398,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 12.599828,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 15.841479,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 11.029935,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 9.590809,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 10.936853,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 43.109617,
+          "checksum": "ab1998b7194d0383"
+        }
+      ],
+      "read-2-base": [
+        {
+          "ms": 43.501703,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 39.371729,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 37.60371,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 39.279832,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 38.37492,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 42.533186,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 43.968551,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 39.744018,
+          "checksum": "ab1998b7194d0383"
+        }
+      ],
+      "read-2-candidate": [
+        {
+          "ms": 18.516323,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 12.433496,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 12.390216,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 11.857215,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 10.619733,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 8.867842,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 7.361681,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 8.406547,
+          "checksum": "ab1998b7194d0383"
+        }
+      ],
+      "read-3-base": [
+        {
+          "ms": 43.794645,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 37.785181,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 41.102242,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 37.20947,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 38.205893,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 38.418172,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 40.733572,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 40.248876,
+          "checksum": "ab1998b7194d0383"
+        }
+      ],
+      "read-3-candidate": [
+        {
+          "ms": 13.095443,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 7.556347,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 8.712927,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 7.287815,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 7.770845,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 7.454902,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 9.620077,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 8.087091,
+          "checksum": "ab1998b7194d0383"
+        }
+      ],
+      "read-4-base": [
+        {
+          "ms": 49.837898,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 39.428899,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 38.884301,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 41.503226,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 44.109192,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 39.327364,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 41.29442,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 51.755939,
+          "checksum": "ab1998b7194d0383"
+        }
+      ],
+      "read-4-candidate": [
+        {
+          "ms": 12.018034,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 9.392358,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 19.44293,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 28.801179,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 7.738654,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 7.978693,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 7.724351,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 7.22923,
+          "checksum": "ab1998b7194d0383"
+        }
+      ],
+      "read-5-base": [
+        {
+          "ms": 46.272676,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 42.108051,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 46.196282,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 57.698664,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 55.567238,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 38.380568,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 37.648344,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 38.465504,
+          "checksum": "ab1998b7194d0383"
+        }
+      ],
+      "read-5-candidate": [
+        {
+          "ms": 19.190471,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 11.858244,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 14.622621,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 14.733994,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 13.249481,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 13.988996,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 14.152023,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 9.882471,
+          "checksum": "ab1998b7194d0383"
+        }
+      ],
+      "read-aa-1": [
+        {
+          "ms": 48.91602,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 72.506014,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 42.970591,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 42.643534,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 47.036947,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 41.982444,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 45.915368,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 41.661892,
+          "checksum": "ab1998b7194d0383"
+        }
+      ],
+      "read-aa-2": [
+        {
+          "ms": 43.700703,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 40.657057,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 45.095402,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 42.87078,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 41.670602,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 39.202889,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 39.140701,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 38.6847,
+          "checksum": "ab1998b7194d0383"
+        }
+      ],
+      "read-aa-3": [
+        {
+          "ms": 55.343616,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 43.667432,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 48.695015,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 45.088397,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 44.538267,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 42.094122,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 45.652363,
+          "checksum": "ab1998b7194d0383"
+        },
+        {
+          "ms": 44.389864,
+          "checksum": "ab1998b7194d0383"
+        }
+      ]
+    },
+    "merge": {
+      "merge-1-base": [
+        {
+          "ms": 65.619029,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 66.068055,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 72.692798,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 71.865897,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 65.551306,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 64.76057,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 66.509021,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 65.588693,
+          "checksum": "d55f9eff2c250383"
+        }
+      ],
+      "merge-1-candidate": [
+        {
+          "ms": 32.466106,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 30.075917,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 30.346262,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 35.136863,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 31.411562,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 65.107719,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 31.865447,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 29.526259,
+          "checksum": "d55f9eff2c250383"
+        }
+      ],
+      "merge-2-base": [
+        {
+          "ms": 64.621582,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 63.292638,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 67.790986,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 64.954051,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 64.256401,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 66.687493,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 65.87258,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 63.90806,
+          "checksum": "d55f9eff2c250383"
+        }
+      ],
+      "merge-2-candidate": [
+        {
+          "ms": 32.197321,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 34.912358,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 32.903585,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 41.538774,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 31.041886,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 31.829242,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 30.687647,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 33.218745,
+          "checksum": "d55f9eff2c250383"
+        }
+      ],
+      "merge-3-base": [
+        {
+          "ms": 64.31274,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 65.608844,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 65.310869,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 63.766631,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 65.44541,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 63.931389,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 64.936139,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 85.665294,
+          "checksum": "d55f9eff2c250383"
+        }
+      ],
+      "merge-3-candidate": [
+        {
+          "ms": 32.346286,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 30.280742,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 34.434332,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 39.200546,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 33.429404,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 31.756829,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 32.329013,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 31.533537,
+          "checksum": "d55f9eff2c250383"
+        }
+      ],
+      "merge-4-base": [
+        {
+          "ms": 63.536334,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 66.252571,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 63.416487,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 63.331368,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 68.125745,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 65.969369,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 68.456857,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 67.261092,
+          "checksum": "d55f9eff2c250383"
+        }
+      ],
+      "merge-4-candidate": [
+        {
+          "ms": 32.372347,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 33.946114,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 32.579976,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 29.718208,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 32.15022,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 35.844295,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 31.925496,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 34.712387,
+          "checksum": "d55f9eff2c250383"
+        }
+      ],
+      "merge-5-base": [
+        {
+          "ms": 63.126512,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 66.186739,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 64.545184,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 65.121339,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 64.380395,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 70.359402,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 64.960031,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 65.937385,
+          "checksum": "d55f9eff2c250383"
+        }
+      ],
+      "merge-5-candidate": [
+        {
+          "ms": 46.906957,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 34.172821,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 33.669376,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 74.764534,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 33.039077,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 34.773731,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 31.156512,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 32.097403,
+          "checksum": "d55f9eff2c250383"
+        }
+      ],
+      "merge-aa-1": [
+        {
+          "ms": 66.217547,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 124.190322,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 78.377963,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 73.090442,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 69.502689,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 76.395516,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 80.979533,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 76.325559,
+          "checksum": "d55f9eff2c250383"
+        }
+      ],
+      "merge-aa-2": [
+        {
+          "ms": 75.295042,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 72.893566,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 67.985699,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 104.091922,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 78.044405,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 78.825025,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 69.371429,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 74.432471,
+          "checksum": "d55f9eff2c250383"
+        }
+      ],
+      "merge-aa-3": [
+        {
+          "ms": 67.618052,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 78.309032,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 73.0758,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 75.333456,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 82.316278,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 68.99547,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 70.190035,
+          "checksum": "d55f9eff2c250383"
+        },
+        {
+          "ms": 63.976756,
+          "checksum": "d55f9eff2c250383"
+        }
+      ]
+    }
+  }
+}

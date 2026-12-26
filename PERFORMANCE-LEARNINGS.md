@@ -1659,3 +1659,15 @@ no COOP/COEP); that lane is open.
 - Result: in the 8 s after a jump into dense plants, frames over 16.7 ms went from 62 to 19, and the 99th percentile from `23.4` to `18.3` and `19.6 ms` (two passes).
 - Lesson for games: a field builds at least one tile per update whatever its budget says. Twelve fields updated in one frame are twelve builds. Update them in turns.
 - The same game had a loop over all pairs of 106 agents that read each agent's properties: `94 µs`. With the positions in two flat arrays it is `9.7 µs`, and as a C++ kernel `8.9 µs`, all three with the same result. Change the data layout before the language.
+
+### 2026-12-26 — Bulk native geometry reads and indexed merge — CANDIDATE
+
+- Baseline b994567a, Linux GCC 14.2, one pinned cloud Xeon CPU; three A/A and five alternating pairs.
+- Reading 2.36M raw values: 41.399 → 11.238 ms (3.68×); assembling twelve indexed meshes:
+  65.124 → 32.476 ms (2.01×). All five pairs beat noise in each workload; identical checksums
+  of all returned values and merged positions/indexes. The generic per-scalar bounds/pull/type
+  path was redundant once a regular buffer's full window was validated.
+- Twelve geometry edge cases pass on both arms, including raw normalized reads, limited counts,
+  unusual index layouts, nonfinite values and a deferred store that pulls once.
+- Candidate only: full native coverage and matched hardware game load remain open. No FPS claim.
+  Reproducer and raw timings: [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).

@@ -5,6 +5,7 @@
 #include "engine/scene/geometry.h"
 
 #include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -64,6 +65,42 @@ void normalized() {
 
 // The whole-attribute read answers what `getComponent` answers, for each array type and for a shortened count.
 void floatsMatchComponents() {
+    // Whole raw storage is independent of item size, count limit and normalization.
+    for (const Scalar scalar : {Scalar::F32, Scalar::F64, Scalar::I8, Scalar::U8, Scalar::I16, Scalar::U16, Scalar::I32, Scalar::U32}) {
+        const std::vector<double> samples = {0.0, -0.0, -1, 0.5, 65535, 4294967295.0, std::nan(""), INFINITY, -INFINITY};
+        auto attribute = BufferAttribute::fromDoubles(scalar, samples, 3, true);
+        attribute->setCount(1);
+        const auto before = attribute->store->writes();
+        const auto numbers = attribute->toNumbers();
+        CHECK(numbers.size() == samples.size());
+        for (uint64_t i = 0; i < numbers.size(); ++i) {
+            const double expected = attribute->raw(i);
+            CHECK(std::isnan(expected) ? std::isnan(numbers[i]) :
+                (numbers[i] == expected && std::signbit(numbers[i]) == std::signbit(expected)));
+        }
+        CHECK(attribute->store->writes() == before);
+    }
+    BufferAttribute empty(Scalar::U16, 0, 1);
+    CHECK(empty.toNumbers().empty());
+    int pulls = 0;
+    static int* pullCount = nullptr;
+    pullCount = &pulls;
+    BufferStore::pullHook = [](const BufferStore&, std::byte* data) -> uint64_t {
+        ++*pullCount;
+        const uint16_t values[] = {17, 65535, 3};
+        std::memcpy(data, values, sizeof(values));
+        return 3;
+    };
+    {
+        BufferAttribute deferred(Scalar::U16, 4, 1);
+        deferred.store->defer();
+        const auto writes = deferred.store->writes();
+        CHECK(deferred.toNumbers() == std::vector<double>({17, 65535, 3, 0}));
+        CHECK(deferred.toNumbers() == std::vector<double>({17, 65535, 3, 0}));
+        CHECK(pulls == 1 && deferred.store->writes() == writes);
+    }
+    BufferStore::pullHook = nullptr;
+    pullCount = nullptr;
     for (const Scalar scalar : {Scalar::F32, Scalar::F64, Scalar::I8, Scalar::U8, Scalar::I16, Scalar::U16, Scalar::I32, Scalar::U32})
         for (const bool normalize : {false, true}) {
             if (normalize && scalar == Scalar::F64) continue;  // refused when an attribute is made
@@ -284,6 +321,26 @@ void mergeFrom() {
     CHECK(position->store->scalar() == Scalar::F32 && position->itemSize == 3 && position->count() == 7);
     CHECK(position->raw(8) == 8.5 && position->raw(9) == 0.5 && position->raw(20) == 11.5);
     CHECK(merged.getAttribute("uv")->gpuType == 1009 && merged.getAttribute("uv")->count() == 7);
+
+    // Merging reads only the active index count, including unusual index layouts.
+    auto shortened = part(4, {3, 2, 1, 0});
+    shortened->index->setCount(2);
+    const auto indexWrites = shortened->index->store->writes();
+    BufferGeometry limited;
+    CHECK(limited.mergeFrom({a.get(), shortened.get()}, true, {"position"}).empty());
+    CHECK(limited.index->toNumbers() == std::vector<double>({0, 1, 2, 6, 5}));
+    CHECK(shortened->index->store->writes() == indexWrites);
+    auto interleaved = part(4, {});
+    interleaved->setIndex(BufferAttribute::fromDoubles(Scalar::U16, {3, 9, 1, 9}, 2));
+    BufferGeometry unusual;
+    CHECK(unusual.mergeFrom({a.get(), interleaved.get()}, true, {"position"}).empty());
+    CHECK(unusual.index->toNumbers() == std::vector<double>({0, 1, 2, 6, 4}));
+    auto normalizedIndex = part(4, {});
+    normalizedIndex->setIndex(BufferAttribute::fromDoubles(Scalar::U16, {0, 65535}, 1, true));
+    BufferGeometry normalizedMerge;
+    CHECK(normalizedMerge.mergeFrom({a.get(), normalizedIndex.get()}, true, {"position"}).empty());
+    CHECK(normalizedMerge.index->toNumbers() == std::vector<double>({0, 1, 2, 3, 4}));
+
 
     BufferGeometry wide;
     CHECK(wide.mergeFrom({part(3, {0, 1, 2}).get(), part(70000, {0, 69999, 1}).get()}, true, {"position"}).empty());
