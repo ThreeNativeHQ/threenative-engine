@@ -363,7 +363,7 @@ jobs:
         if: runner.os == 'Linux'
         run: >-
           sh scripts/retry-download.sh sudo apt-get update && sh scripts/retry-download.sh sudo apt-get install -y
-          ccache
+          ccache gstreamer1.0-plugins-base gstreamer1.0-plugins-good
           libasound2-dev libcurl4-openssl-dev libfontconfig1-dev libfreetype6-dev
           libpulse-dev libudev-dev libx11-dev libxext-dev libxrandr-dev
           libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxkbcommon-dev
@@ -549,6 +549,13 @@ jobs:
             if (statSync(output).size === 0) throw new Error(`${output} is empty.`);
           }
           NODE
+      - name: Stage Linux media plugins
+        if: matrix.key == 'linux-x64'
+        run: |
+          media=$(mktemp -d)
+          node packages/runtime-native/scripts/collect-gstreamer.mjs "$media" /usr/lib/x86_64-linux-gnu/gstreamer-1.0
+          test -s "$media/gstreamer-1.0/NOTICE.txt"
+          tar -czf release/threenative-gstreamer-linux-x64.tar.gz -C "$media" gstreamer-1.0
       # `publish` and `gates` collect `pattern: runtime-*`. macOS still builds and verifies above - a
       # row that stops compiling rots silently - but uploads under a name those jobs do not match, so
       # it is never staged into a release: Gatekeeper refuses an un-notarized download outright.
@@ -561,6 +568,7 @@ jobs:
             release/${{ matrix.asset }}
             release/${{ matrix.tools_asset }}
             release/${{ matrix.player_asset }}
+            release/threenative-gstreamer-linux-x64.tar.gz
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         if: always()
