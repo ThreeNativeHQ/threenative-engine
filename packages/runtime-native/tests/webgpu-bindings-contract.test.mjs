@@ -844,12 +844,12 @@ test("GPU video fallback rejects missing binding state before callback registrat
   );
 });
 
-test("the GPU readback recorder queue stops at 30 frames and reports the drops (X-N32)", () => {
+test("the GPU readback recorder queue stops at 2 GB and reports the drops (X-N32)", () => {
   const fallback = read("src/video/gpu_readback_recorder.cpp");
   const drain = functionBody(fallback, "void processPendingBuffers()");
-  assert.match(fallback, /static constexpr size_t kMaxQueuedFrames = 30;/u);
+  assert.match(fallback, /static constexpr size_t kMaxQueuedBytes = size_t\(2\) << 30;/u);
   // The limit is read before the frame copy, and a full queue takes the dropped-frame branch.
-  const limit = drain.search(/frameQueue_\.size\(\) >= kMaxQueuedFrames/u);
+  const limit = drain.search(/> kMaxQueuedBytes/u);
   const copy = drain.indexOf("frame.pixels.resize");
   const push = drain.indexOf("frameQueue_.push");
   assert.ok(limit >= 0 && limit < copy && copy < push, "the queue limit is checked before the copy");
@@ -867,6 +867,9 @@ test("the GPU readback recorder queue stops at 30 frames and reports the drops (
   assert.match(encode, /const int timestampMs = frame\.frameNumber \* frameDurationMs_;/u);
   assert.match(encode, /WebPAnimEncoderAdd\(encoder_, &pic, timestampMs, &config\)/u);
   assert.doesNotMatch(encode, /timestampMs_ \+= frameDurationMs_/u);
+  // The MP4 keeps that time too (tests/video_frame_gaps_test.cpp runs the function).
+  assert.match(encode, /encodedNumbers_\.push_back\(frame\.frameNumber\);/u);
+  assert.match(fallback, /video::fillFrameGaps\(tempDir, frameNumbers\);/u);
 });
 
 test("the missing-state video guard is wired to a native executable", () => {

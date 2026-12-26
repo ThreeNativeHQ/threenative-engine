@@ -51,6 +51,11 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "android" AND NOT MYSTRAL_PLATFORM STREQUAL "io
     add_test(NAME native_engine_pacing COMMAND tn-native-engine-pacing-test)
     set_tests_properties(native_engine_pacing PROPERTIES LABELS "native-engine" TIMEOUT 30)
     set_property(GLOBAL APPEND PROPERTY TN_NATIVE_ENGINE_TEST_TARGETS tn-native-engine-pacing-test)
+    add_executable(tn-native-engine-video-gaps-test EXCLUDE_FROM_ALL tests/video_frame_gaps_test.cpp)
+    tn_native_engine_target(tn-native-engine-video-gaps-test)
+    add_test(NAME native_engine_video_frame_gaps COMMAND tn-native-engine-video-gaps-test)
+    set_tests_properties(native_engine_video_frame_gaps PROPERTIES LABELS "native-engine" TIMEOUT 30)
+    set_property(GLOBAL APPEND PROPERTY TN_NATIVE_ENGINE_TEST_TARGETS tn-native-engine-video-gaps-test)
 endif()
 
 # Renderer: native-owned GPU resources over the same WebGPU backend the host uses.
