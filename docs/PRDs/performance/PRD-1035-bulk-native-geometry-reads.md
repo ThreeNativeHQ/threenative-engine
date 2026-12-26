@@ -219,8 +219,7 @@ projection/prepare work. The private campaign and RTX host were not available in
    lookup state, and rebuilds changed branches. The small-scene full-walk path remains. Existing
    debug counters expose rebuilt and reused node counts. The 5,000-mesh, 80-frame oracle compares
    against a new full walk on every frame, covering node removal/free, reparenting, visibility,
-   two cameras and camera attachment. It confirms actual reuse occurred. No changes to shadow-light
-   caching or renderer draw ownership yet.
+   two cameras and camera attachment. It confirms actual reuse occurred. Renderer draw ownership is unchanged.
 
 Against `fe9cde59254eec27a9a2f2f3a84a4ff8b2acf44a`: actual projected-cull apply with 100
 groups, three A/A and five alternating pairs per row, each process 32 timed iterations of
@@ -243,8 +242,22 @@ and not the complete scene or draw preparation cost.
 Reproducer: `bash benchmark/geometry-cpu/run-streaming-cull.sh /tmp/streaming-cull 3`.
 [Paired rows](../../../benchmark/geometry-cpu/results-streaming-cull-2026-12-26.json),
 [threshold-free screen](../../../benchmark/geometry-cpu/results-streaming-cull-screen-2026-12-26.json).
+3. Shadow-light inventory under hierarchy churn: cache immediate-child results keyed by
+   stable object id and subtree revision, sharing the last root across render databases as before.
+   Preserve exact supported light set and traversal order, even for hidden nodes; visibility and layers
+   remain live in the caller. Large flat roots and small trees use full walks. In the locked-CPU
+   10,000-node / 100-branch synthetic fixture with 20 point lights, one edit per frame reduced
+   light-inventory median 0.0590 ms → 0.00110 ms (98.1%, 5/5 pairs beyond A/A noise).
+   25 edits: 0.0643 → 0.0116 ms (81.9%, 5/5). Small/flat/steady controls are within measured
+   A/A noise; no improvement claimed for them. All 800 paired checksums match, and the ordered
+   full-tree oracle and red/green traversal counter cover all five supported types, unsupported Light, hidden nodes, reparenting,
+   detach/destroy, replacement, root switching and sibling reorder. These are component CPU
+   measures; no campaign frame-time or appearance result.
+   Reproduce: `bash benchmark/geometry-cpu/run-light-walk.sh /tmp/light-walk-results 3`.
+   [Raw paired observations](../../../benchmark/geometry-cpu/results-light-walk-2026-12-26.json).
+
 Remaining work: current hardware first-use trace; per-store content duplicate and use chronology;
-actual settlement A/B, light-walk attribution; draw-plan miss counters and targeted reuse; image
+actual settlement A/B; draw-plan miss counters and targeted reuse; image
 staging only if the real trace warrants it. Keep other open PR owners' changes separate.
 
 ## Reproduce
