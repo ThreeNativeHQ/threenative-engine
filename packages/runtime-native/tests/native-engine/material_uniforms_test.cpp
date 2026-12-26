@@ -42,12 +42,13 @@ void materialGraphOrder() {
         nodes.colorNode.get(), nodes.positionNode.get(), nullptr, nullptr, nullptr,
         nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
         nodes.fogNode.get(), nullptr, nullptr, nullptr, nullptr, nodes.maskShadowNode.get(),
+        nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
         nodes.mrt[0].node.get(), nullptr};
     std::vector<const graph::NodeData*> actual;
     nodes.forEachGraph([&](const graph::Node& node) { actual.push_back(node.get()); });
     CHECK(actual == expected);
     const auto fixed = nodes.graphs();
-    CHECK(fixed.size() == 20);
+    CHECK(fixed.size() == 27);
     for (std::size_t i = 0; i < fixed.size(); ++i) CHECK(fixed[i].get() == expected[i]);
     std::vector<BoundUniform> bindings;
     const std::array<double, 2> clock{1.0, 0.016};
