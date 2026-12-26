@@ -29,7 +29,7 @@ A marker of 64 x 64 pixels pays for the full 1920 x 1080 picture three times. Th
 
 ### Phase 2: measure native against web
 
-- [ ] `verify-ui-cadence` gets `--target web`, so one screen capture judges both platforms. Written, not run yet.
+- [x] One judge times both platforms on the display itself: the screen judge below, 7 runs on web and 16 on desktop players. A `--target web` for `verify-ui-cadence` was written and removed unrun, because the judge measures the same path.
 - [ ] Baseline numbers of develop `6464aeb1fb` on the same machine: pictures a second, state to screen, `drawMs`, `copyMs`, frame time with the HUD and without it.
 - [ ] The same numbers with phase 1.
 
