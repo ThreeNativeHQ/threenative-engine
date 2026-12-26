@@ -1020,7 +1020,11 @@ export function defineBrowserClasses(
       const attribute = wrap(entry[0]);
       if (method === "computeLineDistances") {
         if (name !== "position") continue;
-      } else if (storageAttribute(attribute) && !geometryWrites.get(method)?.includes(name))
+      } else if (
+        method !== "batch" &&
+        storageAttribute(attribute) &&
+        !geometryWrites.get(method)?.includes(name)
+      )
         continue;
       found.push(attribute);
     }
@@ -1060,6 +1064,18 @@ export function defineBrowserClasses(
       const entry = arrays.get(attribute);
       if (entry !== undefined) attributeWrite?.call(runtime, refOf(attribute), entry.array);
     }
+  };
+  // A packed write can move any vertex channel and the index. Re-send old views even after
+  // flush(): a caller can edit its retained array without reading the property a second time.
+  const batchAttributes = (geometry: object): object[] => {
+    const attributes = geometryAttributes(geometry, "batch");
+    const index = (geometry as { index: object | null }).index;
+    if (index) attributes.push(index);
+    for (const attribute of attributes) {
+      const entry = arrays.get(attribute);
+      if (entry) attributeWrite?.call(runtime, refOf(attribute), entry.array);
+    }
+    return attributes;
   };
   const refreshGeometry = (geometry: object, method: string): void => {
     for (const attribute of geometryAttributes(geometry, method)) {
@@ -1235,6 +1251,9 @@ export function defineBrowserClasses(
       const bookkeeping =
         attributeClass && (method === "clearUpdateRanges" || method === "addUpdateRange");
       const geometryWrite = geometryClass && (method === "copy" || geometryWrites.has(method));
+      const batchWrite =
+        name === "BatchedMesh" && (method === "addGeometry" || method === "optimize");
+      const batchCopy = name === "BatchedMesh" && (method === "copy" || method === "clone");
       // A mesh-level write into an attribute a game can hold a shadow of (see `instanceItem`).
       const instanceWrite =
         name !== "InstancedMesh"
@@ -1340,6 +1359,15 @@ export function defineBrowserClasses(
             if (entry !== undefined) attributeWrite?.call(runtime, refOf(this), entry.array);
           }
           if (geometryWrite || method === "toNonIndexed") uploadGeometry(this, method);
+          const packed = batchWrite ? (this as { geometry?: object }).geometry : undefined;
+          const written = packed ? batchAttributes(packed) : undefined;
+          if (batchCopy || (batchWrite && method === "addGeometry")) {
+            const source = method === "clone" ? this : args[0];
+            if (source && typeof source === "object" && (source as Partial<IWrapped>)[REF]) {
+              const geometry = batchCopy ? (source as { geometry?: object }).geometry : source;
+              if (geometry) batchAttributes(geometry);
+            }
+          }
           if (method === "computeLineDistances") {
             // The line reads its geometry's retained positions and replaces its distance attribute.
             const { geometry } = this as { geometry: object };
@@ -1395,6 +1423,15 @@ export function defineBrowserClasses(
           } finally {
             if (loans.length > mark) result = repay(mark, result);
             if (drives) animated = new WeakMap();
+            // r188 can initialize the layout even when a subsequent reservation fails.
+            if (packed && written) {
+              labels.delete(packed);
+              for (const attribute of written) {
+                forgetUploadRanges(attribute);
+                const entry = arrays.get(attribute);
+                if (entry) syncFull(attribute, entry);
+              }
+            }
             // A native record batch writes other attributes through the receiver's method.
             // Sync only the scalar subranges the op stream wrote instead of reading whole buffers back.
             if (method === "__tnRecords" && Array.isArray(args[0])) {

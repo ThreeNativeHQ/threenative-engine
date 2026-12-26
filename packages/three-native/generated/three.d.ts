@@ -4244,7 +4244,7 @@ zeroSlopeAtStart: boolean;
 export type Face = { a: number; b: number; c: number; normal: Vector3; materialIndex: number };
 
 /** Catalog supported: three/Intersection. */
-export type Intersection = { distance: number; point: Vector3; object: Object3D; face: Face; faceIndex: number; uv?: Vector2; uv1?: Vector2; normal?: Vector3; barycoord: Vector3; instanceId?: number };
+export type Intersection = { distance: number; point: Vector3; object: Object3D; face: Face; faceIndex: number; uv?: Vector2; uv1?: Vector2; normal?: Vector3; barycoord: Vector3; instanceId?: number; batchId?: number };
 
 /** Catalog supported: three/DirectionalLightShadow. */
 export declare class DirectionalLightShadow {

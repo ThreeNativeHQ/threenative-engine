@@ -2634,6 +2634,7 @@ Value intersections(Store& store, const std::vector<Intersection>& hits) {
         if (h.uv1) fields.emplace_back("uv1", vector(*h.uv1, "Vector2"));
         if (h.normal) fields.emplace_back("normal", vector(*h.normal, "Vector3"));
         if (h.instanceId) fields.emplace_back("instanceId", Value::of(double(*h.instanceId)));
+        if (h.batchId) fields.emplace_back("batchId", Value::of(double(*h.batchId)));
         values.push_back(Value::record(std::move(fields)));
     }
     return Value::array(std::move(values));
@@ -2679,6 +2680,7 @@ Value flatIntersections(Store& store, const std::vector<Intersection>& hits) {
         if (h.uv1) fields.emplace_back("uv1", v2(*h.uv1));
         if (h.normal) fields.emplace_back("normal", v3(*h.normal));
         if (h.instanceId) fields.emplace_back("instanceId", Value::of(double(*h.instanceId)));
+        if (h.batchId) fields.emplace_back("batchId", Value::of(double(*h.batchId)));
         values.push_back(Value::record(std::move(fields)));
     }
     return Value::array(std::move(values));

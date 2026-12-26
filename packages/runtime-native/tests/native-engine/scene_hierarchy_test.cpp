@@ -1498,6 +1498,113 @@ void batched_mesh() {
     bounds.computeBoundingBox();
     bounds.computeBoundingSphere();
     CHECK(bounds.boundingBox->isEmpty() && bounds.boundingSphere->isEmpty());
+
+    // r188: deleted slots are recycled by ID, but optimize moves the live ranges in
+    // buffer order. Retained public attributes and indices observe the move in place.
+    BatchedMesh packed(3, 11, 11, nullptr);
+    BufferGeometry face;
+    auto vertex = BufferAttribute::fromFloats({1, 0, 0, 2, 0, 0, 3, 0, 0}, 3);
+    face.setAttribute("position", vertex);
+    face.setIndex(BufferAttribute::fromIndices({2, 1, 0}));
+    const auto first = packed.addGeometry(face, 4, 4);
+    vertex->setX(0, 11);
+    const auto second = packed.addGeometry(face);
+    packed.deleteGeometry(first);
+    vertex->setX(0, 21);
+    CHECK(packed.addGeometry(face, 4, 4) == first && second == 1);
+    const auto held = packed.geometry->getAttribute("position");
+    const auto indices = packed.geometry->index;
+    CHECK(held && indices);
+    if (held && indices) {
+        CHECK(held->count() == 11 && indices->count() == 11 && indices->store->scalar() == Scalar::U16);
+        CHECK(held->getX(4) == 11 && held->getX(7) == 21 && held->getX(10) == 0);
+        CHECK(indices->getX(4) == 6 && indices->getX(7) == 9 && indices->getX(10) == 7);
+        CHECK(held->version() == 6 && indices->version() == 3);
+        held->clearUpdateRanges();
+        indices->clearUpdateRanges();
+        BatchedMesh independent(0, 0, 0, nullptr);
+        independent.copyBatch(packed);
+        held->setX(4, 12);
+        packed.optimize().optimize();
+        CHECK(packed.geometry->getAttribute("position") == held && packed.geometry->index == indices);
+        CHECK(held->getX(0) == 12 && held->getX(3) == 21 && held->getX(6) == 0);
+        CHECK(indices->getX(0) == 2 && indices->getX(3) == 5 && indices->getX(6) == 3);
+        CHECK(held->version() == 8 && indices->version() == 5);
+        CHECK(held->updateRanges().size() == 2 && held->updateRanges()[1].start == 9 && held->updateRanges()[1].count == 12);
+        CHECK(indices->updateRanges().size() == 2 && indices->updateRanges()[1].start == 3 && indices->updateRanges()[1].count == 4);
+        const auto other = independent.geometry->getAttribute("position");
+        CHECK(other && other != held && other->getX(4) == 11);
+        independent.optimize();
+        CHECK(other && other->getX(0) == 11 && independent.geometry->index && independent.geometry->index->getX(3) == 5);
+    }
+    BatchedMesh wide(1, 65536, 3, nullptr);
+    wide.addGeometry(face);
+    CHECK(wide.geometry->index && wide.geometry->index->store->scalar() == Scalar::U32);
+    face.setIndex(nullptr);
+    BatchedMesh plain(1, 6, 0, nullptr);
+    plain.addGeometry(face);
+    vertex->setX(0, 31);
+    plain.addGeometry(face);
+    plain.deleteGeometry(0).optimize();
+    const auto shifted = plain.geometry->getAttribute("position");
+    CHECK(shifted && shifted->getX(0) == 31 && !plain.geometry->index);
+
+    // A slot draws the exact span of the live combined arrays, excluding padding.
+    BatchedMesh views(1, 8, 10, nullptr);
+    face.setIndex(BufferAttribute::fromIndices({2, 1, 0}));
+    views.addGeometry(face, 4, 5);
+    const auto live = views.addGeometry(face, 4, 5);
+    views.addInstance(live);
+    const auto positions = views.geometry->getAttribute("position");
+    const auto indexView = views.geometry->index;
+    CHECK(positions && indexView);
+    if (positions && indexView) {
+        auto view = views.drawBatches().at(0)->geometry;
+        CHECK(view->getAttribute("position") == positions && view->index == indexView);
+        CHECK(view->drawRange.start == 5 && view->drawRange.count == 3);
+        positions->setX(4, 12).setX(5, 15).setX(6, 300);
+        indexView->setX(5, 4);
+        positions->setNeedsUpdate();
+        indexView->setNeedsUpdate();
+        views.computeBoundingBox();
+        views.computeBoundingSphere();
+        CHECK(views.boundingBox->min.x == 12 && views.boundingBox->max.x == 15);
+        CHECK(views.boundingSphere->center.x == 13.5 && views.boundingSphere->radius == 1.5);
+        BatchedMesh twin(0, 0, 0, nullptr);
+        twin.copyBatch(views);
+        const auto separate = twin.drawBatches().at(0)->geometry;
+        CHECK(separate->getAttribute("position") == twin.geometry->getAttribute("position"));
+        CHECK(separate->index == twin.geometry->index && separate->index != indexView);
+        views.deleteGeometry(0).optimize();
+        view = views.drawBatches().at(0)->geometry;
+        CHECK(view->drawRange.start == 0 && view->drawRange.count == 3);
+        CHECK(view->getAttribute("position") == positions && view->index == indexView);
+        CHECK(positions->getX(0) == 12 && indexView->getX(0) == 0);
+        CHECK(separate->drawRange.start == 5 && separate->index->getX(5) == 4);
+        const auto releases = positions->store->gpuReleases();
+        views.dispose();
+        CHECK(positions->store->gpuReleases() == releases + 1);
+    }
+    BatchedMesh nonindexed(1, 7, 0, nullptr);
+    face.setIndex(nullptr);
+    nonindexed.addGeometry(face, 4);
+    nonindexed.addInstance(nonindexed.addGeometry(face));
+    const auto span = nonindexed.drawBatches().at(0)->geometry;
+    CHECK(span->drawRange.start == 4 && span->drawRange.count == 3 && !span->index);
+    nonindexed.computeBoundingBox();
+    CHECK(nonindexed.boundingBox->min.x == 2 && nonindexed.boundingBox->max.x == 31);
+    BatchedMesh replaced(1, 3, 3, nullptr);
+    face.setIndexFromArray({0,1,2});
+    replaced.addInstance(replaced.addGeometry(face));
+    const auto initialView = replaced.drawBatches().at(0)->geometry;
+    const auto replacement = BufferAttribute::fromFloats({1,0,0, 5,0,0, 7,0,0}, 3);
+    replaced.geometry->setAttribute("position", replacement);
+    replaced.geometry->setIndexFromArray({1,1,2});
+    replaced.computeBoundingBox();
+    CHECK(replaced.boundingBox->min.x == 5 && replaced.boundingBox->max.x == 7);
+    const auto rebound = replaced.drawBatches().at(0)->geometry;
+    CHECK(rebound->getAttribute("position") == replacement && rebound->index == replaced.geometry->index);
+    CHECK(initialView->index != replaced.geometry->index);
 }
 
 // PRD-573 v1.11 step 4b groundwork: a language that views the transform columns in place reads their

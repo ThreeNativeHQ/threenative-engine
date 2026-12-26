@@ -3,10 +3,12 @@
 
 #include "engine/foundation/operation_trace.h"
 #include "engine/scene/nodes.h"
+#include "engine/scene/raycaster.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -260,6 +262,73 @@ void InstancedMesh::computeBoundingSphere() {
 BatchedMesh::BatchedMesh(std::optional<uint32_t> instances, uint32_t vertices, uint32_t indices, std::shared_ptr<Material> m)
     : Mesh(std::make_shared<BufferGeometry>(), std::move(m)), maxInstanceCount(instances), maxVertexCount(vertices), maxIndexCount(indices) {}
 
+namespace {
+// Three r188 creates plain BufferAttributes using the first geometry's typed arrays.
+// Keep every byte offset representable on the Wasm target as well as native.
+std::shared_ptr<BufferAttribute> batchAttribute(Scalar scalar, uint32_t capacity, int width, bool normalized = false) {
+    if (width < 1 || capacity > UINT32_MAX / scalarSize(scalar) / uint32_t(width))
+        throw std::length_error("BatchedMesh attribute exceeds the buffer size limit");
+    return std::make_shared<BufferAttribute>(scalar, uint64_t(capacity) * width, width, normalized);
+}
+
+// Draws share the packed stores. Only the draw span and the lazily cached
+// bounds belong to the slot. Clones bind to their own combined geometry.
+std::shared_ptr<BufferGeometry> batchView(const BufferGeometry& combined, const BufferGeometry& source,
+                                          double start, double count) {
+    auto view = std::make_shared<BufferGeometry>();
+    for (const auto& name : combined.attributeOrder)
+        view->setAttribute(name, combined.attributes.at(name));
+    if (combined.index) view->setIndex(combined.index);
+    view->setDrawRange(start, count);
+    if (source.boundingBox) view->boundingBox = std::make_shared<Box3>(*source.boundingBox);
+    if (source.boundingSphere) view->boundingSphere = std::make_shared<Sphere>(*source.boundingSphere);
+    return view;
+}
+
+// A game can resize or replace a public attribute. Validate both ranges before moving
+// any bytes, and keep the store (and so its existing array views) alive.
+void moveBatchRange(BufferAttribute& attr, uint64_t from, uint64_t to, uint64_t count) {
+    const uint64_t items = attr.count();
+    if (from > items || count > items - from || to > items || count > items - to)
+        throw std::out_of_range("BatchedMesh: invalid combined buffer range");
+    const uint64_t stride = uint64_t(attr.itemSize) * scalarSize(attr.store->scalar());
+    if (count) {
+        auto* bytes = attr.store->writableBytesNoDirty();
+        std::memmove(bytes + to * stride, bytes + from * stride, count * stride);
+        attr.store->markWritten(to * stride, count * stride);
+    }
+    attr.addUpdateRange(to * attr.itemSize, count * attr.itemSize);
+    attr.setNeedsUpdate();
+}
+
+void writeBatchAttribute(const BufferAttribute& src, BufferAttribute& dst, uint64_t start, uint64_t reserved) {
+    if (dst.itemSize != src.itemSize || start > dst.count() || reserved > dst.count() - start ||
+        src.count() > dst.count() - start)
+        throw std::out_of_range("BatchedMesh: invalid combined attribute range");
+    const uint64_t width = dst.itemSize;
+    const uint64_t stride = width * scalarSize(dst.store->scalar());
+    if (src.store->scalar() == dst.store->scalar() && src.store->clamped() == dst.store->clamped()) {
+        const auto bytes = src.store->byteLength();
+        if (bytes && dst.store->write(start * stride, std::as_const(*src.store).data(), bytes) != BufferError::None)
+            throw std::out_of_range("BatchedMesh: attribute copy exceeds combined buffer");
+    } else {
+        for (uint64_t i = 0; i < src.count(); ++i)
+            for (int c = 0; c < dst.itemSize; ++c)
+                dst.setComponent(start + i, c, src.getComponent(i, c));
+    }
+    // copyAttributeData marks the first write. setGeometryAt also publishes zero padding.
+    dst.setNeedsUpdate();
+    if (src.count() < reserved) {
+        const auto offset = (start + src.count()) * stride;
+        const auto bytes = (reserved - src.count()) * stride;
+        std::memset(dst.store->writableBytesNoDirty() + offset, 0, bytes);
+        dst.store->markWritten(offset, bytes);
+    }
+    dst.setNeedsUpdate();
+    dst.addUpdateRange(start * width, reserved * width);
+}
+} // namespace
+
 uint32_t BatchedMesh::addGeometry(const BufferGeometry& geometry, int64_t reservedVertexCount, int64_t reservedIndexCount) {
     TN_TRACE_OPERATION();
     const auto requireAttribute = [&](const std::string& name) -> const BufferAttribute& {
@@ -279,12 +348,35 @@ uint32_t BatchedMesh::addGeometry(const BufferGeometry& geometry, int64_t reserv
                                      "\" has an inconsistent itemSize or normalized value.");
     }
     const auto& position = requireAttribute("position");
+    if (!this->geometry || this->geometry.get() == &geometry)
+        throw std::runtime_error("BatchedMesh: expected a separate combined geometry");
+    auto& combined = *this->geometry;
     if (layout_.empty()) {
+        // Preflight the entire layout before allocating even its first array. A
+        // collection of legal individual arrays may exceed the Wasm address space.
+        uint64_t available = UINT32_MAX;
+        const auto reserve = [&](uint64_t elements, Scalar scalar) {
+            if (elements > available / scalarSize(scalar))
+                throw std::length_error("BatchedMesh attributes exceed the buffer size limit");
+            available -= elements * scalarSize(scalar);
+        };
+        if (geometry.index) reserve(maxIndexCount, maxVertexCount > 65535 ? Scalar::U32 : Scalar::U16);
+        for (const auto& name : geometry.attributeOrder) {
+            const auto& attr = requireAttribute(name);
+            reserve(uint64_t(maxVertexCount) * attr.itemSize, attr.store->scalar());
+        }
         std::vector<BatchAttribute> layout;
         for (const auto& name : geometry.attributeOrder) {
             const auto& attr = requireAttribute(name);
+            auto target = batchAttribute(attr.store->scalar(), maxVertexCount, attr.itemSize, attr.normalized);
+            target->store->setClamped(attr.store->clamped());
+            combined.setAttribute(name, target);
             layout.push_back({name, attr.itemSize, attr.normalized});
         }
+        if (geometry.index)
+            combined.setIndex(batchAttribute(maxVertexCount > 65535 ? Scalar::U32 : Scalar::U16, maxIndexCount, 1));
+        packedId_ = combined.id;
+        packedRevision_ = combined.revision();
         layout_ = std::move(layout);
         indexed_ = geometry.index != nullptr;
     } else if (geometry.attributeOrder.size() > layout_.size()) {
@@ -295,7 +387,7 @@ uint32_t BatchedMesh::addGeometry(const BufferGeometry& geometry, int64_t reserv
     if ((geometry.index && nextIndex_ + indices > maxIndexCount) || nextVertex_ + vertices > maxVertexCount)
         throw std::runtime_error("THREE.BatchedMesh: Reserved space request exceeds the maximum buffer size.");
     // r188 allocates an active ID before checking the fit, advancing offsets only on success.
-    GeometrySlot slot{nullptr, uint32_t(vertices), uint32_t(indices)};
+    GeometrySlot slot{nullptr, uint32_t(vertices), uint32_t(indices), true, nextVertex_, nextIndex_};
     uint32_t id;
     if (freeGeometries_.empty()) {
         if (geometries_.size() >= UINT32_MAX) throw std::runtime_error("BatchedMesh geometry id limit reached");
@@ -309,13 +401,25 @@ uint32_t BatchedMesh::addGeometry(const BufferGeometry& geometry, int64_t reserv
     }
     if (position.count() > vertices || (geometry.index && geometry.index->count() > indices))
         throw std::runtime_error("THREE.BatchedMesh: Reserved space not large enough for provided geometry.");
-    auto& data = geometries_[id].data;
-    data = geometry.clone();
-    // Only the first layout's attributes are copied into the batch in three.
-    if (geometry.attributeOrder.size() > layout_.size())
-        for (const auto& name : geometry.attributeOrder)
-            if (std::none_of(layout_.begin(), layout_.end(), [&](const auto& field) { return field.name == name; }))
-                data->deleteAttribute(name);
+    for (const auto& field : layout_) {
+        const auto dst = combined.getAttribute(field.name);
+        if (!dst) throw std::runtime_error("BatchedMesh: missing combined attribute " + field.name);
+        const auto& src = requireAttribute(field.name);
+        if (src.store == dst->store) writeBatchAttribute(*src.clone(), *dst, nextVertex_, vertices);
+        else writeBatchAttribute(src, *dst, nextVertex_, vertices);
+    }
+    if (indexed_) {
+        const auto& index = combined.index;
+        if (!index || nextIndex_ + indices > index->count())
+            throw std::out_of_range("BatchedMesh: invalid combined index range");
+        const auto src = index->store == geometry.index->store ? geometry.index->clone() : geometry.index;
+        for (uint64_t i = 0; i < indices; ++i)
+            index->setX(nextIndex_ + i, double(nextVertex_) + (i < src->count() ? src->getX(i) : 0));
+        index->setNeedsUpdate();
+        index->addUpdateRange(nextIndex_, indices);
+    }
+    geometries_[id].data = batchView(combined, geometry, double(indexed_ ? nextIndex_ : nextVertex_),
+                                     double(indexed_ ? geometry.index->count() : position.count()));
     nextVertex_ += vertices;
     nextIndex_ += indices;
     dirty_ = true;
@@ -343,14 +447,42 @@ BatchedMesh& BatchedMesh::deleteGeometry(uint32_t id) {
 
 BatchedMesh& BatchedMesh::optimize() {
     TN_TRACE_OPERATION();
-    // Each slot already owns packed vertex and index buffers. Reclaim the deleted
-    // ranges in the shared reservation budget without renumbering any live id.
-    nextVertex_ = nextIndex_ = 0;
-    for (const auto& slot : geometries_) {
-        if (!slot.active) continue;
-        nextVertex_ += slot.reservedVertices;
-        nextIndex_ += slot.reservedIndices;
+    // IDs are recycled independently of the insertion order. Move the earliest range
+    // first so a later read never sees bytes overwritten by compaction.
+    std::vector<GeometrySlot*> live;
+    for (auto& slot : geometries_) if (slot.active) live.push_back(&slot);
+    std::stable_sort(live.begin(), live.end(), [](const auto* a, const auto* b) {
+        return a->vertexStart < b->vertexStart;
+    });
+    uint64_t vertex = 0, index = 0;
+    for (auto* slot : live) {
+        if (!geometry) throw std::runtime_error("BatchedMesh: missing combined geometry");
+        if (indexed_ && slot->indexStart != index) {
+            const auto& attr = geometry->index;
+            if (!attr || slot->indexStart + slot->reservedIndices > attr->count() ||
+                index + slot->reservedIndices > attr->count())
+                throw std::out_of_range("BatchedMesh: invalid combined index range");
+            const double delta = double(vertex) - double(slot->vertexStart);
+            for (uint64_t i = slot->indexStart; i < slot->indexStart + slot->reservedIndices; ++i)
+                attr->setRaw(i, attr->raw(i) + delta);
+            moveBatchRange(*attr, slot->indexStart, index, slot->reservedIndices);
+            slot->indexStart = index;
+        }
+        if (slot->vertexStart != vertex) {
+            for (const auto& field : layout_) {
+                auto attr = geometry->getAttribute(field.name);
+                if (!attr) throw std::runtime_error("BatchedMesh: missing combined attribute " + field.name);
+                moveBatchRange(*attr, slot->vertexStart, vertex, slot->reservedVertices);
+            }
+            slot->vertexStart = vertex;
+        }
+        if (slot->data && slot->data->drawRange.start != double(indexed_ ? index : vertex))
+            slot->data->setDrawRange(double(indexed_ ? index : vertex), slot->data->drawRange.count);
+        vertex += slot->reservedVertices;
+        index += slot->reservedIndices;
     }
+    nextVertex_ = vertex;
+    nextIndex_ = index;
     dirty_ = true;
     return *this;
 }
@@ -434,9 +566,9 @@ template <typename Visit>
 void visitBatchVertices(const BufferGeometry& geometry, Visit visit) {
     const auto& positions = *geometry.attributes.at("position");
     const auto& index = geometry.index;
-    const uint64_t count = index ? index->count() : positions.count();
+    const auto span = geometry.drawRange.clip(uint32_t(index ? index->count() : positions.count()));
     Vector3 point;
-    for (uint64_t i = 0; i < count; ++i) {
+    for (uint64_t i = span.first; i < uint64_t(span.first) + span.count; ++i) {
         const double vertex = index ? index->getX(i) : double(i);
         if (!(vertex >= 0 && vertex < double(positions.count()) && vertex == std::floor(vertex)))
             throw std::out_of_range("BatchedMesh: invalid vertex index");
@@ -452,10 +584,62 @@ const Box3& batchBox(BufferGeometry& geometry) {
     }
     return *geometry.boundingBox;
 }
+
+const Sphere& batchSphere(BufferGeometry& geom) {
+    if (!geom.boundingSphere) {
+        auto local = std::make_shared<Sphere>();
+        batchBox(geom).getCenter(local->center);
+        double radiusSq = 0;
+        visitBatchVertices(geom, [&](const Vector3& p) {
+            radiusSq = std::max(radiusSq, local->center.distanceToSquared(p));
+        });
+        local->radius = std::sqrt(radiusSq);
+        geom.boundingSphere = std::move(local);
+    }
+    return *geom.boundingSphere;
+}
 } // namespace
+
+// BatchedMesh.js r188 uses one scratch Mesh and the original instance IDs. Each packed
+// view already clips to the slot's draw range and owns its own triangle acceleration data.
+bool BatchedMesh::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
+    TN_TRACE_OPERATION();
+    refreshViews();
+    if (!geometry || (!material && !materialArray && materials.empty())) return true;
+    if (!boundingSphere) computeBoundingSphere();
+    Sphere sphere;
+    sphere.copy(*boundingSphere).applyMatrix4(matrixWorld);
+    if (!caster.ray.intersectsSphere(sphere)) return true;
+    Mesh mesh;
+    mesh.material = material;
+    mesh.materialArray = materialArray;
+    mesh.materials = materials;
+    for (uint32_t id = 0; id < instances_.size(); ++id) {
+        const auto& item = instances_[id];
+        if (!item.active || !item.visible) continue;
+        auto& view = checkedGeometry(item.geometry);
+        batchBox(view);
+        batchSphere(view);
+        mesh.geometry = geometries_[item.geometry].data;
+        // Mesh clips triangle starts. A partial final primitive cannot read into the next slot.
+        const auto span = view.drawRange.clip(uint32_t(view.index ? view.index->count() : view.attributes.at("position")->count()));
+        if (span.count < 3) continue;
+        if (span.count % 3 != 0)
+            mesh.geometry = batchView(view, view, span.first, span.count - span.count % 3);
+        mesh.matrixWorld.multiplyMatrices(matrixWorld, item.matrix);
+        const size_t first = hits.size();
+        mesh.raycast(caster, hits);
+        for (size_t i = first; i < hits.size(); ++i) {
+            hits[i].object = this;
+            hits[i].batchId = id;
+        }
+    }
+    return true;
+}
 
 void BatchedMesh::computeBoundingBox() {
     TN_TRACE_OPERATION();
+    refreshViews();
     if (!boundingBox) boundingBox = std::make_shared<Box3>();
     boundingBox->makeEmpty();
     Box3 box;
@@ -467,35 +651,39 @@ void BatchedMesh::computeBoundingBox() {
 
 void BatchedMesh::computeBoundingSphere() {
     TN_TRACE_OPERATION();
+    refreshViews();
     if (!boundingSphere) boundingSphere = std::make_shared<Sphere>();
     boundingSphere->makeEmpty();
     Sphere sphere;
     for (const auto& item : instances_) {
         if (!item.active) continue;
         auto& geom = checkedGeometry(item.geometry);
-        if (!geom.boundingSphere) {
-            auto local = std::make_shared<Sphere>();
-            batchBox(geom).getCenter(local->center);
-            double radiusSq = 0;
-            visitBatchVertices(geom, [&](const Vector3& p) {
-                radiusSq = std::max(radiusSq, local->center.distanceToSquared(p));
-            });
-            local->radius = std::sqrt(radiusSq);
-            geom.boundingSphere = std::move(local);
-        }
-        boundingSphere->unionWith(sphere.copy(*geom.boundingSphere).applyMatrix4(item.matrix));
+        boundingSphere->unionWith(sphere.copy(batchSphere(geom)).applyMatrix4(item.matrix));
     }
 }
 
+// Whole attribute replacements change the combined geometry revision. Ordinary writes
+// to a shared store need no rebind, even when a caller retains the typed array.
+void BatchedMesh::refreshViews() {
+    if (!geometry || (packedId_ == geometry->id && packedRevision_ == geometry->revision())) return;
+    for (auto& slot : geometries_) {
+        if (!slot.data) continue;
+        const auto range = slot.data->drawRange;
+        slot.data = batchView(*geometry, *slot.data, range.start, range.count);
+    }
+    packedId_ = geometry->id;
+    packedRevision_ = geometry->revision();
+    dirty_ = true;
+}
+
 void BatchedMesh::copyBatch(const BatchedMesh& source) {
-    if (this == &source) return;
+    geometry = source.geometry ? source.geometry->clone() : nullptr;
     maxInstanceCount = source.maxInstanceCount;
     maxVertexCount = source.maxVertexCount;
     maxIndexCount = source.maxIndexCount;
     layout_ = source.layout_;
-    geometries_.clear();
-    for (const auto& slot : source.geometries_)
-        geometries_.push_back({slot.data ? slot.data->clone() : nullptr, slot.reservedVertices, slot.reservedIndices, slot.active});
+    geometries_ = source.geometries_;
+    refreshViews();
     freeGeometries_ = source.freeGeometries_;
     indexed_ = source.indexed_;
     boundingBox = source.boundingBox ? std::make_shared<Box3>(*source.boundingBox) : nullptr;
@@ -537,12 +725,12 @@ bool BatchedMesh::dispose(bool (*listenerFailed)()) {
     // The native representation owns instanced buffers in place of Three's batch textures.
     batches_.clear();
     dirty_ = true;
-    const auto slots = geometries_;  // disposal listeners can delete a geometry
-    for (const auto& slot : slots) if (slot.data) slot.data->dispose();
+    // The slot views share the combined stores released above.
     return true;
 }
 
-const std::vector<std::shared_ptr<InstancedMesh>>& BatchedMesh::drawBatches() {
+const std::vector<std::shared_ptr<InstancedMesh>>& BatchedMesh::drawBatches(bool prepareBounds) {
+    refreshViews();
     if (dirty_) {
         // One instanced mesh per geometry, sized to its drawn instances; rebuilt only after a change.
         std::vector<std::vector<const Instance*>> drawn(geometries_.size());
@@ -564,6 +752,8 @@ const std::vector<std::shared_ptr<InstancedMesh>>& BatchedMesh::drawBatches() {
         dirty_ = false;
     }
     for (const auto& batch : batches_) {
+        // Sorting must use only this span, not the full position store and unused capacity.
+        if (prepareBounds && !batch->geometry->boundingSphere) batchSphere(*batch->geometry);
         batch->material = material;
         batch->matrixWorld = matrixWorld;
         batch->frustumCulled = false;

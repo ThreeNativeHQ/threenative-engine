@@ -2723,6 +2723,7 @@ it("detects lost pending batch IDs and a no-op optimization after geometry delet
   for (const [id, candidate] of [
     ["BatchedMesh.addInstance(1)", WrongId],
     ["BatchedMesh.optimize() [deleted reservations]", NoCompaction],
+    ["BatchedMesh.optimize() [retained packed arrays]", NoCompaction],
   ] as const) {
     const selected = cases.filter((one) => one.id === id);
     expect(selected).toHaveLength(1);

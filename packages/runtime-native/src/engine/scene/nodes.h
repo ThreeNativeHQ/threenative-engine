@@ -266,6 +266,7 @@ class BatchedMesh : public Mesh {
                 std::shared_ptr<Material> material);
 
     [[nodiscard]] std::string_view type() const override { return "BatchedMesh"; }
+    bool raycast(const Raycaster& caster, std::vector<Intersection>& hits) override;
 
     std::shared_ptr<Box3> boundingBox;
     std::shared_ptr<Sphere> boundingSphere;
@@ -295,7 +296,7 @@ class BatchedMesh : public Mesh {
     bool dispose(bool (*listenerFailed)() = nullptr);
 
     /** The per-geometry instanced meshes the renderer draws, rebuilt after an instance changed. */
-    const std::vector<std::shared_ptr<InstancedMesh>>& drawBatches();
+    const std::vector<std::shared_ptr<InstancedMesh>>& drawBatches(bool prepareBounds = false);
 
     std::optional<uint32_t> maxInstanceCount;
     uint32_t maxVertexCount, maxIndexCount;
@@ -317,9 +318,12 @@ class BatchedMesh : public Mesh {
         std::shared_ptr<BufferGeometry> data;
         uint32_t reservedVertices, reservedIndices;
         bool active = true;
+        uint64_t vertexStart = 0, indexStart = 0;
     };
     [[nodiscard]] BufferGeometry& checkedGeometry(uint32_t id) const;
     std::vector<GeometrySlot> geometries_;
+    uint64_t packedId_ = 0, packedRevision_ = 0;
+    void refreshViews();
     std::vector<uint32_t> freeGeometries_;
     struct BatchAttribute {
         std::string name;

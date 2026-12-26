@@ -537,6 +537,14 @@ The previous matcher rejected the shared CurveT and Path symbols. RED on the Arc
 
 On the same binaries and 22,001 shapes as dd6cdf3997, both reports retained identical outcomes, probes, dispatches, bodies, sites, crossings and receiver checks. Ordered paired observations grew by 381 to 7,940 over 184 sampled routes (+9), leaving 6,900 routes without samples and 14,061 signatures without ordered evidence. Paired parity is unchanged at 16,825. The stale baseline still exits 1. No route is certified by a sample alone.
 
+### Packed BatchedMesh geometry and picking
+
+Added two differential cases. Both threw on 9afe8960ee and passed against r188 on both runtimes after the shared C++ change. They read held position and index arrays through optimization, verify a direct edit in the bounds, and check translated ray hits, batchId, face offsets, deletion and the empty untransformed location. Paired 16,827 of 22,003, ordered 7,942. Every prior input, pass and ordered ID remained. Still 264 gaps including probes, 922 unsupported, 3,134 class-blocked, 913 refused, 184 sampled routes, 6,900 without samples. Baseline still exits 1.
+
+Review found two consequences of exposing the packed buffers. Projected culling has to use instance bounds, and picking must restrict triangles to each live visible instance. Reproduced both before fixing. Scene, four native projected cull checks, 34 core cull tests, raycaster (107 rays, 37 hits) and BVH oracle (2,048 rays) passed. Native fixture status unchanged at 96 pass and 111 blocked. V8 and ABI checks, Wasm smoke and CachyOS three-native typecheck plus 232 focused tests passed.
+
+Reservations allocate combined capacity at first add. Independent review also found incomplete triangles crossing slot boundaries, stale views on attribute replacement, full-buffer sort centers and repeated fallback allocations. Added failing regression cases before correcting each. All 15 renderer cases passed on locked llvmpipe, including separate sort centers, a shared fallback normal store and identical single-mesh pixels before and after compaction. Custom sorting, unsized instances and disposed copy semantics still need follow-up. No hardware performance or visual verdict.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

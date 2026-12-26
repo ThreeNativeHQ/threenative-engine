@@ -533,6 +533,8 @@ class RenderDatabase {
     };
     std::unordered_map<const BufferAttribute*, Converted> converted_;
     std::size_t convertedSweepAt_ = 64;
+    // Consecutive packed spans can share the same immutable (0,1,0) fallback.
+    std::weak_ptr<BufferStore> lastFallbackNormals_;
 
     struct AutoShadowLodEntry {
         std::weak_ptr<const BufferGeometry> owner;

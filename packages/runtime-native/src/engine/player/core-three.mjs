@@ -770,6 +770,36 @@ for (const { prototype } of new Set([BufferGeometry, ...geometries])) {
     });
   }
 }
+// Ordinary V8 arrays already point into the packed store. Only a caller-owned array needs
+// reconciliation before a packed read and after a move, including a replaced index.
+function syncBatchAttributes(geometry) {
+  if (!storageGeometries.has(geometry)) return;
+  for (const [attribute] of Object.values(geometry.__attributes))
+    if (attributeSources.get(attribute)?.retained) syncAttributeSource(attribute);
+  const index = geometry.index;
+  if (attributeSources.get(index)?.retained) syncAttributeSource(index);
+}
+for (const name of ["addGeometry", "optimize", "copy", "clone"]) {
+  const method = Object.getOwnPropertyDescriptor(BatchedMesh.prototype, name);
+  if (typeof method?.value !== "function") continue;
+  Object.defineProperty(BatchedMesh.prototype, name, {
+    ...method,
+    value(...args) {
+      if (name === "copy" || name === "clone") {
+        syncBatchAttributes((name === "copy" ? args[0] : this)?.geometry);
+        return method.value.apply(this, args);
+      }
+      const packed = this.geometry;
+      if (name === "addGeometry") syncBatchAttributes(args[0]);
+      syncBatchAttributes(packed);
+      try {
+        return method.value.apply(this, args);
+      } finally {
+        syncBatchAttributes(packed);
+      }
+    },
+  });
+}
 // V8 constructs the mesh before returning its wrapper. Its constructor already reads morph targets.
 Object.defineProperty(BufferGeometry.prototype, "__tnSyncGeometryViews", {
   configurable: true,

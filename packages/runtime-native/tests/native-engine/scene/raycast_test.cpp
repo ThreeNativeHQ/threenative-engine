@@ -797,7 +797,60 @@ void groupedRaycast() {
     }
 }
 
+// r188 BatchedMesh.raycast picks live instances, never the combined geometry on its own.
+void packedRaycast() {
+    // A dangling index in a packed span must not borrow two vertices from its neighbour.
+    BufferGeometry left, right;
+    left.setAttribute("position", BufferAttribute::fromFloats({-1,-1,0, 1,1,0}, 3));
+    left.setIndexFromArray({0,1,1,0});
+    right.setAttribute("position", BufferAttribute::fromFloats({1,-1,0, 0,1,0, 2,1,0}, 3));
+    right.setIndexFromArray({0,1,2});
+    BatchedMesh partial(1, 5, 7, std::make_shared<Material>(MaterialType::Basic));
+    partial.addInstance(partial.addGeometry(left));
+    partial.addGeometry(right);
+    Raycaster ray({0,0,1}, {0,0,-1});
+    for (bool brute : {false, true}) {
+        ray.meshBruteForceForTesting = brute;
+        check(ray.intersectObject(partial).empty(), "reject cross-slot triangles");
+    }
+
+    for (bool indexed : {false, true}) {
+        BufferGeometry face;
+        face.setAttribute("position", BufferAttribute::fromFloats({-1,-1,0, 1,-1,0, 0,1,0}, 3));
+        if (indexed) face.setIndexFromArray({0,1,2});
+        BatchedMesh batch(4, 6, 6, std::make_shared<Material>(MaterialType::Basic));
+        const auto spare = batch.addGeometry(face);
+        const auto slot = batch.addGeometry(face);
+        const auto removed = batch.addInstance(slot);
+        const auto hidden = batch.addInstance(slot);
+        const auto far = batch.addInstance(slot);
+        const auto near = batch.addInstance(slot);
+        batch.deleteInstance(removed);
+        batch.setVisibleAt(hidden, false);
+        Matrix4 transform;
+        batch.setMatrixAt(far, transform.makeTranslation(4, 0, 0));
+        batch.setMatrixAt(near, transform.makeTranslation(4, 0, 2));
+        batch.position.set(3, 0, 0);
+        batch.updateMatrixWorld(true);
+        Raycaster bare({3,0,5}, {0,0,-1}), pick({7,0,5}, {0,0,-1});
+        check(bare.intersectObject(batch).empty(), "inactive, hidden and unused batch geometry miss");
+        auto hits = pick.intersectObject(batch);
+        check(hits.size() == 2 && hits[0].object == &batch && hits[1].object == &batch &&
+              !hits[0].instanceId && !hits[1].instanceId && hits[0].batchId == near && hits[1].batchId == far &&
+              hits[0].distance == 3 && hits[1].distance == 5 && hits[0].faceIndex == 1 && hits[0].face.a == 3,
+              "packed draw spans, world transforms, sorted batch ids and absolute face indices");
+        batch.deleteGeometry(spare).optimize();
+        pick.far = 4;
+        hits = pick.intersectObject(batch, false);
+        check(hits.size() == 1 && hits[0].batchId == near && hits[0].faceIndex == 0 && hits[0].face.a == 0,
+              "compaction changes packed offsets, preserves batch id and honors far clipping");
+        batch.setVisibleAt(near, false);
+        check(pick.intersectObject(batch).empty(), "raycast follows batch visibility changes");
+    }
+}
+
 int raycaster() {
+    packedRaycast();
     groupedRaycast();
     spriteRaycast();
     const auto table=read(TN_RAYCASTER_REFERENCE); auto scene=build(field(table,"scene")); scene->updateMatrixWorld(true);
@@ -961,6 +1014,7 @@ int lod() {
 }
 int main(int argc,char** argv) {
     try {
+        if (argc>1 && std::string(argv[1])=="packed_batch") { packedRaycast(); return differ ? 1 : 0; }
         if (argc>1 && std::string(argv[1])=="lod") return lod();
         if (argc>1 && std::string(argv[1])=="nextafter_bounds") return nextAfterBounds();
         if (argc>1 && std::string(argv[1])=="subtree_bvh_invalidation") return subtreeBvhInvalidation();

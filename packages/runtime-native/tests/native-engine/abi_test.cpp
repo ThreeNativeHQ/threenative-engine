@@ -5273,6 +5273,31 @@ void projected_cull_held_restore() {
     cull.restoreAfterDraw();
     CHECK(mesh->visible());
     ProjectedCull::holdRestores(false);
+    {
+        // A tiny shape with a far origin can have an instance next to the camera.
+        // Its packed positions describe the shape before the instance transform.
+        Scene projected;
+        auto batch = std::make_shared<BatchedMesh>(1, 2, 0, nullptr);
+        const auto instance = batch->addInstance(batch->addGeometry(*mesh->geometry));
+        batch->position.z = -1000;
+        Matrix4 offset;
+        batch->setMatrixAt(instance, offset.makeTranslation(0, 0, 999));
+        projected.add(*batch);
+        projected.updateMatrixWorld();
+        ProjectedCull batches;
+        const auto pending = batches.apply(projected, camera, true, 720, 2, true);
+        CHECK(pending.withoutBounds == 1 && pending.culled == 0 && batch->visible());
+        batches.restore();
+        batch->computeBoundingSphere();
+        const auto nearBatch = batches.apply(projected, camera, true, 720, 2, true);
+        CHECK(nearBatch.withoutBounds == 0 && nearBatch.culled == 0 && batch->visible());
+        batches.restore();
+        batch->setMatrixAt(instance, offset.identity());
+        batch->computeBoundingSphere();
+        CHECK(batches.apply(projected, camera, true, 720, 2, true).culled == 1 && !batch->visible());
+        batches.restore();
+        CHECK(batch->visible());
+    }
     // The ABI's core-facing restore must honor the same host hold.
     tn_context_t* ctx = nullptr;
     Diag d;

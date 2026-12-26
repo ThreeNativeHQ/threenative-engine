@@ -2466,6 +2466,106 @@ function objectBoundsEffect(
   ]);
 }
 
+function batchPicks(): ICase {
+  return {
+    owner: "Raycaster",
+    id: "Raycaster.intersectObject(BatchedMesh) [packed instances]",
+    run(ns, measure) {
+      const { BoxGeometry, Matrix4, Vector3, Raycaster } = ns as typeof import("three");
+      const batch = neu(ns, "BatchedMesh", 3, 48, 72) as unknown as import("three").BatchedMesh;
+      const spare = batch.addGeometry(new BoxGeometry());
+      const live = batch.addGeometry(new BoxGeometry());
+      batch.deleteInstance(batch.addInstance(spare));
+      const hidden = batch.addInstance(live);
+      batch.setVisibleAt(hidden, false);
+      const id = batch.addInstance(live);
+      batch.setMatrixAt(id, new Matrix4().makeTranslation(4, 0, 0));
+      batch.position.x = 3;
+      batch.updateMatrixWorld(true);
+      const ray = new Raycaster(new Vector3(7.1, 0.2, 5), new Vector3(0, 0, -1));
+      const hits = measure(
+        () => ray.intersectObject(batch, false),
+        ray as unknown as Obj,
+        "near",
+      ) as import("three").Intersection[];
+      const hit = hits[0];
+      if (!hit) throw Error("missing translated batch hit");
+      const before = [
+        hits.length,
+        hit.distance,
+        hit.faceIndex,
+        hit.face.a,
+        Number(hit.object === batch),
+        Number(hit.batchId === id),
+        Number("instanceId" in hit),
+      ];
+      batch.deleteGeometry(spare).optimize();
+      const compact = ray.intersectObject(batch, false)[0];
+      if (!compact) throw Error("missing compacted batch hit");
+      ray.set(new Vector3(3.1, 0.2, 5), new Vector3(0, 0, -1));
+      return new ObservedEffect([
+        ...before,
+        compact.faceIndex,
+        compact.face.a,
+        Number(compact.batchId === id),
+        ray.intersectObject(batch, false).length,
+      ]);
+    },
+  };
+}
+
+function batchViews(): ICase {
+  return {
+    owner: "BatchedMesh",
+    id: "BatchedMesh.optimize() [retained packed arrays]",
+    run(ns, measure) {
+      const { BoxGeometry } = ns as typeof import("three");
+      const batch = neu(ns, "BatchedMesh", 2, 48, 72) as unknown as import("three").BatchedMesh;
+      const g = batch.geometry;
+      const empty = Number(g.getAttribute("position") == null && g.getIndex() == null);
+      const first = batch.addGeometry(new BoxGeometry());
+      const p = g.getAttribute("position");
+      const i = g.getIndex();
+      if (!p || !i) throw Error("missing combined batch attributes");
+      const xyz = p.array;
+      const index = i.array;
+      const box = new BoxGeometry();
+      box.translate(10, 0, 0);
+      const second = batch.addGeometry(box);
+      if (xyz[72] === undefined || index[36] === undefined) throw Error("missing packed write");
+      const written = [xyz[72], index[36]];
+      batch.addInstance(second);
+      batch.deleteGeometry(first);
+      xyz[72] = 13;
+      p.needsUpdate = true;
+      const result = measure(() => batch.optimize(), batch as unknown as Obj, "type");
+      if (xyz[0] === undefined || index[0] === undefined) throw Error("missing compacted range");
+      const moved = [xyz[0], index[0]];
+      batch.computeBoundingBox();
+      if (!batch.boundingBox) throw Error("missing packed bounds");
+      return new ObservedEffect([
+        empty,
+        first,
+        second,
+        ...written,
+        ...moved,
+        Number(result === batch),
+        Number(batch.geometry === g),
+        Number(p === g.getAttribute("position")),
+        Number(i === g.getIndex()),
+        Number(xyz === p.array),
+        Number(index === i.array),
+        p.version,
+        i.version,
+        p.getX(0),
+        i.getX(0),
+        batch.boundingBox.min.x,
+        batch.boundingBox.max.x,
+      ]);
+    },
+  };
+}
+
 function batchCompaction(): ICase {
   return {
     owner: "BatchedMesh",
@@ -9109,7 +9209,8 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
           });
       }
     }
-    if (className === "BatchedMesh") cases.push(...batchQueries(), batchCompaction());
+    if (className === "BatchedMesh")
+      cases.push(...batchQueries(), batchCompaction(), batchViews(), batchPicks());
     if (className === "Skeleton") cases.push(skeletonCase("boneMatrices", true));
     if (className === "PerspectiveCamera" || className === "OrthographicCamera")
       for (const copy of [false, true])

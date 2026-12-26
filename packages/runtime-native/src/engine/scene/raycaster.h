@@ -22,6 +22,8 @@ struct Intersection {
     Vector3 barycoord;
     Object3D* object = nullptr;
     std::optional<uint32_t> instanceId;
+    /** BatchedMesh uses the original instance slot, independent of its packed geometry offset. */
+    std::optional<uint32_t> batchId;
     /** A Line or Points hit: the segment or point index; its face, faceIndex and barycoord are null. */
     std::optional<uint64_t> index;
     /** A Points hit: local distance from the ray to the hit point (three's Points.raycast). */

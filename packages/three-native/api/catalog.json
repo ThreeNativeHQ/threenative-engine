@@ -35071,7 +35071,7 @@
       "status": {
         "kind": "supported"
       },
-      "type": "{ distance: number; point: Vector3; object: Object3D; face: Face; faceIndex: number; uv?: Vector2; uv1?: Vector2; normal?: Vector3; barycoord: Vector3; instanceId?: number }"
+      "type": "{ distance: number; point: Vector3; object: Object3D; face: Face; faceIndex: number; uv?: Vector2; uv1?: Vector2; normal?: Vector3; barycoord: Vector3; instanceId?: number; batchId?: number }"
     },
     {
       "name": "DirectionalLightShadow",

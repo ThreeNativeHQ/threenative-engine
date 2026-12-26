@@ -49,6 +49,7 @@ interface IBoundingSphereLike {
 }
 
 interface ICullable {
+  isBatchedMesh?: boolean;
   boundingSphere?: IBoundingSphereLike | null;
   geometry?: {
     boundingSphere?: IBoundingSphereLike | null;
@@ -1052,6 +1053,8 @@ function boundsOf(
   const cullable = object as ICullable;
   // An `InstancedMesh` carries its own instance-aware bound; the geometry one is not it.
   if (cullable.boundingSphere != null) return cullable.boundingSphere;
+  // A packed batch stores geometry before the transform of each instance.
+  if (cullable.isBatchedMesh) return undefined;
   const geometry = cullable.geometry;
   if (geometry === undefined) return undefined;
   const known = versions.get(geometry);

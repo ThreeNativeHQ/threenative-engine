@@ -672,10 +672,14 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
         // Flat shading instead derives its normals from position derivatives.
         if (!r.buffers[1] && r.buffers[0] && !material->flatShading && !material->nodes.fragmentNode &&
             kindOf(material->type) != MaterialKind::Basic) {
-            r.zeroNormals = std::make_shared<BufferStore>(Scalar::F32, r.buffers[0]->count());
-            std::vector<float> normals(r.buffers[0]->count(), 0);
-            for (uint64_t i = 1; i < normals.size(); i += 3) normals[i] = 1;
-            r.zeroNormals->write(0, normals.data(), normals.size() * sizeof(float));
+            r.zeroNormals = lastFallbackNormals_.lock();
+            if (!r.zeroNormals || r.zeroNormals->count() != r.buffers[0]->count()) {
+                r.zeroNormals = std::make_shared<BufferStore>(Scalar::F32, r.buffers[0]->count());
+                std::vector<float> normals(r.buffers[0]->count(), 0);
+                for (uint64_t i = 1; i < normals.size(); i += 3) normals[i] = 1;
+                r.zeroNormals->write(0, normals.data(), normals.size() * sizeof(float));
+                lastFallbackNormals_ = r.zeroNormals;
+            }
             r.buffers[1] = r.zeroNormals.get();
         }
         r.drawable = r.buffers[0] != nullptr;
@@ -1629,7 +1633,7 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
             // three's BatchedMesh: each geometry's visible instances, drawn as one instanced mesh.
             // ponytail: never culled; three culls the whole batch and then each instance. Add when a
             // BatchedMesh scene draws mostly off screen.
-            const auto& draws = static_cast<BatchedMesh&>(object).drawBatches();
+            const auto& draws = static_cast<BatchedMesh&>(object).drawBatches(true);
             cullExempt_ = true;
             for (const auto& batch : draws)
                 project(*batch, camera, items, lights, false, false, nullptr, false);
