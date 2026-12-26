@@ -35,6 +35,10 @@ A marker of 64 x 64 pixels pays for the full 1920 x 1080 picture three times. Th
 - [ ] Each remaining difference to web has a measured cause, and a fix or a closed lever with its number.
 - [ ] The slower first start with an empty shader cache (141 against 123 fps, #1030): the page is part of the cause, or it is not.
 
+### Phase 4: merge
+
+- [ ] The newest `origin/develop` is merged in, the tests above run again, and the native coverage record is regenerated as the last step (C++ changed). Order on develop: whoever is ready and green first, one at a time. Report the commit to the engine coordinator.
+
 ## Acceptance criteria
 
 - [ ] AC-1: Omaha Beach, same machine and scene: native shows at least as many HUD pictures a second as web.
