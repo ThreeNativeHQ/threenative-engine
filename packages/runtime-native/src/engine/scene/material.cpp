@@ -1,4 +1,5 @@
 #include "engine/scene/material.h"
+#include "engine/foundation/math/Primitives.h"
 #include "engine/scene/render_target.h"
 #include <stdexcept>
 
@@ -32,9 +33,16 @@ uint32_t Material::changedSwitches(const Material* previous) const {
     return changes;
 }
 
+static void cloneClippingPlanes(Material& material) {
+    if (material.clippingPlanes)
+        for (auto& plane : *material.clippingPlanes)
+            plane = std::make_shared<Plane>(*plane);
+}
+
 std::shared_ptr<Material> Material::clone() const {
     TN_TRACE_OPERATION();
     auto copy = std::make_shared<Material>(*this);
+    cloneClippingPlanes(*copy);
     copy->id = nextMaterialId++;
     copy->uuid = generateUuid();
     copy->version_ = 0;
@@ -44,7 +52,10 @@ std::shared_ptr<Material> Material::clone() const {
 
 Material& Material::copy(const Material& source) {
     TN_TRACE_OPERATION();
-    if (&source == this) return *this;
+    if (&source == this) {
+        cloneClippingPlanes(*this);
+        return *this;
+    }
     const MaterialType keptType = type;
     const bool keptRaw = rawNodeMaterial, keptNode = nodeMaterial, keptSprite = spriteMaterial, keptLine = lineMaterial,
               keptPoints = pointsMaterial;
@@ -62,7 +73,31 @@ Material& Material::copy(const Material& source) {
     if (nodeMaterial && typeName().starts_with("Mesh") && !source.typeName().starts_with("Mesh"))
         keptStroke = stroke;
     const std::string keptUuid = uuid;
+    // A classic material has no node slots. NodeMaterial.copy leaves those on the receiver.
+    const bool litNode = nodeMaterial && (type == MaterialType::Lambert || type == MaterialType::Phong);
+    const bool keepNodes = !nodeMaterial || (litNode && !source.nodeMaterial);
+    const bool keptLights = lights;
+    std::optional<shader::MaterialNodes> keptNodes;
+    // Other node classes lack the two Phong-specific slots. Preserve those
+    // on a Phong receiver and keep them out of other materials' graph walks.
+    const bool copyPhong = nodeMaterial && type == MaterialType::Phong &&
+                           source.nodeMaterial && source.type == MaterialType::Phong;
+    const bool retainPhong = nodeMaterial && type == MaterialType::Phong && !copyPhong && !keepNodes;
+    auto shininessSlot = retainPhong ? std::move(nodes.shininessNode) : shader::graph::Node{};
+    auto specularSlot = retainPhong ? std::move(nodes.specularNode) : shader::graph::Node{};
+    auto retainedGraphs = keepNodes ? std::move(unsupportedGraphs) : decltype(unsupportedGraphs){};
+    if (keepNodes) keptNodes = std::move(nodes);
     *this = source;
+    cloneClippingPlanes(*this);
+    if (keepNodes) {
+        unsupportedGraphs = std::move(retainedGraphs);
+        nodes = std::move(*keptNodes);
+        lights = keptLights;
+    } else if (!copyPhong) {
+        nodes.shininessNode = std::move(shininessSlot);
+        nodes.specularNode = std::move(specularSlot);
+    }
+    if (!litNode) unsupportedGraphs.clear();
     if (keptStroke) stroke = std::move(*keptStroke);
     if (keepPhysical) {
         for (size_t i = 0; i < std::size(switches_); ++i)
@@ -88,9 +123,15 @@ std::string_view Material::typeName() const {
     if (spriteMaterial) return nodeMaterial ? "SpriteNodeMaterial" : "SpriteMaterial";
     if (pointsMaterial) return nodeMaterial ? "PointsNodeMaterial" : "PointsMaterial";
     if (lineMaterial) return "LineBasicMaterial";
-    if (nodeMaterial)
-        return type == MaterialType::Basic ? "MeshBasicNodeMaterial"
-               : type == MaterialType::Physical ? "MeshPhysicalNodeMaterial" : "MeshStandardNodeMaterial";
+    if (nodeMaterial) {
+        switch (type) {
+            case MaterialType::Basic: return "MeshBasicNodeMaterial";
+            case MaterialType::Lambert: return "MeshLambertNodeMaterial";
+            case MaterialType::Phong: return "MeshPhongNodeMaterial";
+            case MaterialType::Standard: return "MeshStandardNodeMaterial";
+            case MaterialType::Physical: return "MeshPhysicalNodeMaterial";
+        }
+    }
     switch (type) {
         case MaterialType::Basic: return "MeshBasicMaterial";
         case MaterialType::Lambert: return "MeshLambertMaterial";

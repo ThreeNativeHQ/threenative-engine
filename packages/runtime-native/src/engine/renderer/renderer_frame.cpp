@@ -1555,6 +1555,14 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         }
         v.positionNode = item.positionNode;
         v.nodes = *item.nodes;
+        if ((item.kind == MaterialKind::Lambert || item.kind == MaterialKind::Phong) && item.material) {
+            v.unlit = shader::unlitDiffuse(item.material->lights, v.nodes.lightsNode);
+            // Explicit lights can still shade the surface, but setupMaterialLightings only runs for scene lighting.
+            if (!item.material->lights) v.nodes.lightMapNode.reset();
+            if (!item.material->lights || item.material->combine == shader::LitCombine::Unsupported)
+                v.nodes.envNode.reset();
+            if (v.nodes.envNode) v.combine = item.material->combine;
+        }
         v.environment = item.envMap != nullptr;
         v.map = item.map != nullptr;
         v.normalMap = item.normalMap != nullptr;
@@ -2196,6 +2204,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                                   m.emissive[2] * m.emissiveIntensity});
         put(frameUniforms_, f, fs[kSpecular], std::array<double, 3>{m.specular[0], m.specular[1], m.specular[2]});
         put(frameUniforms_, f, fs[kShininess], std::array<double, 1>{m.shininess});
+        put(frameUniforms_, f, fs[kReflectivity], std::array<double, 1>{m.reflectivity});
         put(frameUniforms_, f, fs[kIor], std::array<double, 1>{m.ior});
         put(frameUniforms_, f, fs[kSpecularIntensity], std::array<double, 1>{m.specularIntensity});
         put(frameUniforms_, f, fs[kSpecularColor], std::array<double, 3>{m.specularColor[0], m.specularColor[1], m.specularColor[2]});

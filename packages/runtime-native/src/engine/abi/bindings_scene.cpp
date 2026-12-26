@@ -3971,6 +3971,30 @@ void registerObject3DBindings(ClassBinding& b) {
     registerObject3D(b);
 }
 
+Value clippingPlaneRefs(Store& store, const std::vector<std::shared_ptr<Plane>>& input) {
+    Args planes;
+    for (const auto& plane : input) {
+        auto ref = store.share("Plane", plane);
+        // A Frustum and planes[0] have one address. share may return the live
+        // Frustum handle. Only alias a verified owner with the same control block.
+        const auto* held = store.find(ref);
+        if (!held || held->ptr.get() != plane.get() || held->ptr.owner_before(plane) || plane.owner_before(held->ptr))
+            throw Unsupported{"clippingPlanes: lost plane owner"};
+        if (held->cls != "Plane") {
+            const auto owner = held->ptr;
+            ref = store.adoptAlias("Plane", plane.get(), owner.get());
+        }
+        planes.push_back(std::move(ref));
+    }
+    return Value::array(std::move(planes));
+}
+
+std::vector<std::shared_ptr<Plane>> clippingPlaneList(const Value& value, Store& store) {
+    std::vector<std::shared_ptr<Plane>> planes;
+    for (const auto& ref : refsOf(value)) planes.push_back(store.shared<Plane>(ref, "Plane"));
+    return planes;
+}
+
 void registerSceneBindings(Registry& classes) {
     // Standalone dispatchers have no engine-originated events. The adapters retain JS callbacks.
     classes["EventDispatcher"].ctor = [](const Args&, Store&) { return std::make_shared<EventDispatcher>(); };
@@ -4026,26 +4050,10 @@ void registerSceneBindings(Registry& classes) {
             group.setters[name] = [field](void* self, const Value& v) { as<ClippingGroup>(self)->*field = flag(v); };
         }
         group.members["clippingPlanes"] = [](void* self, const Args&, Store& store) {
-            Args planes;
-            for (const auto& plane : as<ClippingGroup>(self)->clippingPlanes) {
-                auto ref = store.share("Plane", plane);
-                // A Frustum and planes[0] have one address. share may return the live
-                // Frustum handle. Only alias a verified owner with the same control block.
-                const auto* held = store.find(ref);
-                if (!held || held->ptr.get() != plane.get() || held->ptr.owner_before(plane) || plane.owner_before(held->ptr))
-                    throw Unsupported{"ClippingGroup: lost plane owner"};
-                if (held->cls != "Plane") {
-                    const auto owner = held->ptr;
-                    ref = store.adoptAlias("Plane", plane.get(), owner.get());
-                }
-                planes.push_back(std::move(ref));
-            }
-            return Value::array(std::move(planes));
+            return clippingPlaneRefs(store, as<ClippingGroup>(self)->clippingPlanes);
         };
         group.setters["clippingPlanes"] = [](void* self, const Value& value, Store& store) {
-            std::vector<std::shared_ptr<Plane>> planes;
-            for (const auto& ref : refsOf(value)) planes.push_back(store.shared<Plane>(ref, "Plane"));
-            as<ClippingGroup>(self)->clippingPlanes = std::move(planes);
+            as<ClippingGroup>(self)->clippingPlanes = clippingPlaneList(value, store);
         };
     }
     registerLayers(classes["Layers"]);

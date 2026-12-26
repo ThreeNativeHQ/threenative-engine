@@ -505,6 +505,16 @@ Both targets now compare 121 previously unsupported shapes, 79 new inputs and on
 
 The previous binaries and the instrumented builds both passed 16,270 of 21,745 cases (74.82%). The C++ entries for Spherical and Cylindrical added 70 ordered matches across 11 method IDs, bringing the totals to 7,535 and 173. No previous passes, IDs or ordered matches were lost. JS vector arithmetic, including Vector3 conversions that read C++ polar fields, earns no execution credit. The strict comparison stays red with 376 gaps including probes, 923 unsupported, 3,325 blocked and 910 upstream refusals. All 123 sweep tests, package type checking, ABI, V8 and Wasm smoke passed. Native fixtures retained 96 passes and 111 blocks. Both acceptance conditions remain open.
 
+### Lambert and Phong node materials, shared color and clipping state
+
+The old ABI rejected both constructors. After the first registration, the identical operations exposed missing getters and graph copies. Tests reproduced false shader validation on shadow-only input, ignored lighting switches, missing Phong overrides, MRT wrapper loss and cross-material color retention. Shared C++ now owns both materials, authored lighting and output overrides, map references, blend colors and nullable clipping-plane state. IDs 1–168 remain stable. Independent review caught classic copies inheriting unlit state, key churn and embedded color ownership cycles. Their regressions passed after repair. Existing keys stay unchanged when the added slots are empty.
+
+The same 21,968 cases on both targets rose from 16,291 to 16,763 paired passes (76.31%). Each gained 331 previously blocked, 109 mismatching and 32 throwing inputs. No prior passing or ordered ID was lost. The strict baseline check remains red with 302 gaps, 923 unsupported, 3,127 class-blocked and 910 upstream refusals. Ordered implementation observations reached 7,554. Route samples remain 173 of 7,084. No baseline refresh or full-route credit.
+
+Both focused builds and Wasm smoke passed, plus ABI, V8, 17 material cases, 60 animation samples and 27 projection scenes. Debian type checking passed with 925 unit passes and 3 skips. Native fixtures had 96 passes and 111 blocked. Six syntax checks, the Wasm web host object and 12 locked Dawn software cases passed, including Lambert and Phong environment pixels with combine and reflectivity changes. Hardware, headed visual review, full player imports and clean acceptance builds remain open.
+
+Storage and clone parity do not prove rendering. Geometry, context and custom shadow graph hooks still lack lowering. Texture-backed lighting, specular and environment paths, clipping, wireframe and constant blend rendering remain incomplete. Color views still need broader owner-cycle and custom-descriptor review. Keep both acceptance boxes open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

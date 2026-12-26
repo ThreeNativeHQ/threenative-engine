@@ -234,6 +234,10 @@ export async function bindWebEngine(
       ...(classes.Skeleton === undefined ? {} : { skeleton: classes.Skeleton }),
       materials: extending("Material"),
     });
+  for (const Type of [classes.MeshLambertNodeMaterial, classes.MeshPhongNodeMaterial]) {
+    if (Type && classes.NodeMaterial)
+      Object.setPrototypeOf(Type.prototype, classes.NodeMaterial.prototype);
+  }
   // TSL through the engine's shared name table (tn_tsl_call), when the module carries it.
   const tsl = runtime.tsl ? defineTsl(runtime.tsl, classes as never) : undefined;
   const bound: Record<string, unknown> = {

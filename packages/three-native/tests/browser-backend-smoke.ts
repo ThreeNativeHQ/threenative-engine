@@ -52,6 +52,8 @@ const {
   Matrix4,
   Mesh,
   MeshBasicNodeMaterial,
+  MeshLambertNodeMaterial,
+  MeshPhongNodeMaterial,
   MeshStandardMaterial,
   PerspectiveCamera,
   Quaternion,
@@ -78,6 +80,21 @@ v.x = 7;
 check(v.x === 7, "a setter reaches the engine");
 
 const material = new MeshStandardMaterial();
+{
+  const tint = new Color().setRGB(0.25, 0.5, 0.75);
+  const dst = new MeshStandardMaterial();
+  const old = dst.blendColor;
+  dst.blendColor = tint;
+  tint.r = 0.875;
+  check(dst.blendColor === tint && dst.clone().blendColor.r === 0.875, "blendColor assignment");
+  dst.setValues({ blendColor: 0x00ff00 });
+  check(dst.blendColor === tint && tint.g === 1 && old.g === 0, "blendColor setValues");
+  const src = new MeshStandardMaterial();
+  src.blendColor.b = 0.375;
+  dst.copy(src);
+  check(dst.blendColor === tint && tint.b === 0.375, "blendColor copy preserves assigned view");
+}
+
 const mesh = new Mesh(new BoxGeometry(1, 1, 1), material);
 // A world query needs current transforms, but must leave unrelated vertex edits for the next consumer.
 {
@@ -1257,6 +1274,11 @@ engine.collect();
     "LOD",
     "Scene",
     "Group",
+    "MeshLambertNodeMaterial",
+    "MeshPhongNodeMaterial",
+    "NodeMaterial",
+    "MeshLambertMaterial",
+    "MeshPhongMaterial",
   ];
   const web = (await bindWebEngine(createTnAbi, flagged)) as Record<string, new () => object>;
   const flags = (name: string) => {
@@ -1278,6 +1300,21 @@ engine.collect();
     check(flags(name)(`is${name}`) && flags(name)(inherited), `${name} flags`);
   for (const name of ["Bone", "Sprite", "LOD", "Scene", "Group"])
     check(flags(name)(`is${name}`), `${name} flag`);
+  for (const name of ["MeshLambertNodeMaterial", "MeshPhongNodeMaterial"]) {
+    const Node = web.NodeMaterial;
+    const Classic = web[name.replace("Node", "")];
+    const Lit = web[name];
+    if (!Node || !Classic || !Lit) throw Error(`Missing ${name} hierarchy`);
+    const instance = new Lit();
+    check(
+      flags(name)("isNodeMaterial") &&
+        instance instanceof Node &&
+        !(instance instanceof Classic) &&
+        flags(name)(`is${name}`) &&
+        flags(name)(`is${name.replace("Node", "")}`),
+      `${name} flags`,
+    );
+  }
   check(!flags("Group")("isLight") && !flags("Bone")("isMesh"), "flags stay on their own classes");
 }
 // three's attribute.array is the attribute's own JS typed array (PRD-540): of its scalar type, one
@@ -1692,6 +1729,11 @@ if (runtime.tsl !== undefined) {
   const nodeMat = new MeshBasicNodeMaterial();
   nodeMat.colorNode = sample;
   check(nodeMat.colorNode === sample, "MeshBasicNodeMaterial.colorNode setter and getter match");
+  for (const Type of [MeshLambertNodeMaterial, MeshPhongNodeMaterial]) {
+    const lit = new Type();
+    lit.colorNode = sample;
+    check(lit.colorNode === sample, `${Type.name} color node identity`);
+  }
 
   // 3. writes uniform.value through to the engine: numbers at once, edited vectors each frame
   const clk = tsl.uniform(0);
@@ -1866,6 +1908,61 @@ if (runtime.tsl !== undefined) {
     const mrtMaterial = new MeshBasicNodeMaterial() as unknown as Record<string, unknown>;
     mrtMaterial.mrtNode = outputs;
     check(mrtMaterial.mrtNode === outputs, "material.mrtNode takes an mrt() of named outputs");
+    for (const Type of [MeshLambertNodeMaterial, MeshPhongNodeMaterial]) {
+      interface ILit {
+        opacity: number;
+        colorNode: unknown;
+        mrtNode: unknown;
+        copy(source: object): ILit;
+        clone(): ILit;
+      }
+      const lit = new Type() as unknown as ILit;
+      lit.colorNode = sample;
+      lit.mrtNode = outputs;
+      const classic = new MeshStandardMaterial();
+      classic.opacity = 0.75;
+      check(lit.copy(classic) === lit && lit.opacity === 0.75, `${Type.name} classic copy`);
+      check(
+        lit.colorNode === sample && lit.mrtNode === outputs,
+        `${Type.name} classic copy retains nodes`,
+      );
+      const duplicate = lit.clone();
+      check(duplicate !== lit && duplicate.mrtNode === outputs, `${Type.name} cloned MRT`);
+      lit.copy(new Type());
+      check(
+        lit.colorNode === null && lit.mrtNode === null && duplicate.mrtNode === outputs,
+        `${Type.name} node copy clears slots`,
+      );
+    }
+    interface IPhongSlots {
+      colorNode: unknown;
+      shininessNode: unknown;
+      specularNode: unknown;
+      copy(source: object): IPhongSlots;
+      clone(): IPhongSlots;
+    }
+    const phong = new MeshPhongNodeMaterial() as unknown as IPhongSlots;
+    check(phong.shininessNode === null && phong.specularNode === null, "Phong node defaults");
+    const gloss = tsl.uniform(17);
+    const tint = tsl.vec3(0.1, 0.2, 0.4);
+    phong.shininessNode = gloss;
+    phong.specularNode = tint;
+    const lambert = new MeshLambertNodeMaterial();
+    lambert.colorNode = sample;
+    phong.copy(lambert);
+    check(
+      phong.shininessNode === gloss && phong.specularNode === tint && phong.colorNode === sample,
+      "Lambert copy updates shared slots and preserves Phong overrides",
+    );
+    const clonedPhong = phong.clone();
+    phong.copy(new MeshPhongNodeMaterial());
+    check(
+      phong.shininessNode === null &&
+        phong.specularNode === null &&
+        clonedPhong.shininessNode === gloss &&
+        clonedPhong.specularNode === tint,
+      "Phong copy clears its own slots without clearing the clone",
+    );
     let mrtThrew = false;
     try {
       mrtMaterial.mrtNode = tsl.vec4(1, 0, 0, 1);

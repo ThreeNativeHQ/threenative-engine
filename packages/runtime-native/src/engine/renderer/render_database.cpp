@@ -312,6 +312,7 @@ shader::StandardMaterial paramsOf(const Material& m) {
     p.alphaTest = float(m.alphaTest);
     p.maxPositionOffset = m.maxPositionOffset;
     p.alphaHash = m.alphaHash;
+    p.lights = m.lights;
     p.alphaToCoverage = m.alphaToCoverage;
     p.depthPrepass = m.depthPrepass;
     p.roughness = float(m.roughness);
@@ -321,6 +322,8 @@ shader::StandardMaterial paramsOf(const Material& m) {
     p.emissiveIntensity = float(m.emissiveIntensity);
     p.specular = {float(m.specular.r), float(m.specular.g), float(m.specular.b)};
     p.shininess = float(m.shininess);
+    p.combine = shader::litCombine(m.combine);
+    p.reflectivity = float(m.reflectivity);
     p.ior = float(m.ior);
     p.specularIntensity = float(m.specularIntensity);
     p.specularColor = {float(m.specularColor.r), float(m.specularColor.g), float(m.specularColor.b)};
@@ -622,6 +625,11 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
         r.materialVersion = materialVersion;
         if (!effectiveGeom || !material)
             return r;
+        if (!material->unsupportedGraphs.empty()) {
+            diagnostics_.push_back("TN_NATIVE_MATERIAL_UNSUPPORTED " + std::string(material->typeName()) +
+                                   ": " + material->unsupportedGraphs.begin()->first);
+            return r;
+        }
         // An unported physical layer (sheen, transmission, iridescence, dispersion) is drawn as the plain PBR surface
         // under it, and named: the programs never read those fields. Skipping the mesh hid about 1 in 10
         // asset-library models, and a game whose subject was one showed only its background (2026-12-02).

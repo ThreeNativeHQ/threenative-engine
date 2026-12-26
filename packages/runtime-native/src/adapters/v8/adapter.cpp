@@ -25,6 +25,15 @@
 
 namespace tn::adapters::v8adapter {
 
+// Material::copy retains the lit node graph when the source has no node slots.
+// A node source with an unassigned MRT instead clears the previous wrapper.
+static bool retainsMrtOnCopy(tn_handle_t receiver, const tn_value_t& source) {
+    const auto* dst = tn::abi::objectOf(receiver);
+    if (!dst || (dst->cls != "MeshLambertNodeMaterial" && dst->cls != "MeshPhongNodeMaterial")) return false;
+    const auto* src = source.kind == TN_VALUE_HANDLE ? tn::abi::objectOf(source.handle) : nullptr;
+    return src && !src->cls.ends_with("NodeMaterial");
+}
+
 // Only these native clone return paths create fresh scene nodes; never admit arbitrary ABI handles.
 static void trackFreshClone(Adapter& adapter, const std::string& method, const tn_value_t& result) {
     if (!adapter.jsMath() || method != "clone" || result.kind != TN_VALUE_HANDLE) return;
@@ -1305,7 +1314,8 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                if (d->copies) d->adapter->recheckShared(info.Length() > 0 && info[0]->IsObject() ? info[0] : info.This().As<v8::Value>());
                                auto converted = fromValue(*d->adapter, result, &stand, flat);
                                // Keep the assigned MRT wrapper, including pass markers that are not graph nodes.
-                               if (!d->cache.IsEmpty() && converted->IsObject()) {
+                               if (!d->cache.IsEmpty() && converted->IsObject() &&
+                                   !(d->name == "copy" && !args.empty() && retainsMrtOnCopy(h, args[0]))) {
                                    const auto ctx = isolate->GetCurrentContext();
                                    const auto key = d->cache.Get(isolate);
                                    auto source = d->name == "clone" ? info.This() : info[0].As<v8::Object>();
@@ -1588,9 +1598,25 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
             data->taken = path == "geometry" || path == "material";
             if (fixed && slots.count(path)) { data->slot = slots[path]; data->type = type; }
             else if (fixed || (name == "AnimationMixer" && path == "stats")) data->cache.Reset(isolate_, v8::Private::New(isolate_, str(isolate_, "tn:" + path)));
-            for (v8::Local<v8::ObjectTemplate> on : slotTemplates)
+            // Keep the own enumerable material field, forwarding to the prototype
+            // accessor so the shared facade can retain a caller-supplied plane array.
+            const bool planeList = path == "clippingPlanes" && name.ends_with("Material");
+            if (planeList) {
+                ctor->InstanceTemplate()->SetAccessorProperty(str(isolate_, path),
+                    v8::FunctionTemplate::New(isolate_, [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+                        auto* isolate = info.GetIsolate();
+                        v8::Local<v8::Value> value;
+                        if (info.This()->Get(isolate->GetCurrentContext(), str(isolate, "__tnMaterialPlanes")).ToLocal(&value))
+                            info.GetReturnValue().Set(value);
+                    }),
+                    v8::FunctionTemplate::New(isolate_, [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+                        auto* isolate = info.GetIsolate();
+                        if (info.This()->Set(isolate->GetCurrentContext(), str(isolate, "__tnMaterialPlanes"), info[0]).IsNothing()) return;
+                    }));
+            }
+            for (v8::Local<v8::ObjectTemplate> on : slotTemplates) if (!planeList || on == proto)
             on->SetAccessorProperty(
-                str(isolate_, path),
+                str(isolate_, planeList ? "__tnMaterialPlanes" : path),
                 v8::FunctionTemplate::New(
                     isolate_,
                     [](const v8::FunctionCallbackInfo<v8::Value>& info) {
@@ -1697,6 +1723,16 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                    tn_handle_t h{};
                                    if (!d->adapter->unwrap(info.This(), h)) return;
                                    tn_diagnostic_t diagnostic{nullptr, 0};
+                                   if (d->name == "blendColor" && d->adapter->math() && info.Length() == 1) {
+                                       tn_value_t color{};
+                                       if (d->adapter->math()->retainColor(info[0], color)) {
+                                           if (color.kind != TN_VALUE_HANDLE) return; // JS view construction threw
+                                           const auto status = tn_set(h, "blendColor", &color, &diagnostic);
+                                           tn::abi::dropHandle(color.handle);
+                                           if (status != TN_OK) throwStatus(info.GetIsolate(), diagnostic);
+                                           return;
+                                       }
+                                   }
                                    if (info.Length() == 1 && info[0]->IsNumber()) {
                                        tn_value_t number{};
                                        number.kind = TN_VALUE_NUMBER;
@@ -1721,7 +1757,7 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                          : v8::Local<v8::FunctionTemplate>(),
                 // three hides `id` (`Object.defineProperty(this, "id", { value })`), so a copy loop
                 // never writes the getter-only field.
-                path == "id" ? v8::DontEnum : v8::None);
+                path == "id" || planeList ? v8::DontEnum : v8::None);
         }
         // Dotted fields without a member object use a holder, including read-only texture.image
         // extents. Each accessor forwards its full path and preserves the binding's read/write access.

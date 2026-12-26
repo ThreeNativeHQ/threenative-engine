@@ -32,14 +32,14 @@ import { defineTempNode } from "../../../../three-native/src/temp-node.ts";
 import { defineRendererUtils } from "../../../../three-native/src/renderer-utils.ts";
 import { GPU_STAGES, SHADOW_STAGE } from "../../../../three-native/src/gpu-stages.ts";
 
-export const { StorageTexture, Storage3DTexture, MeshBasicNodeMaterial, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, SpriteNodeMaterial } = globalThis;
+export const { StorageTexture, Storage3DTexture, MeshBasicNodeMaterial, MeshLambertNodeMaterial, MeshPhongNodeMaterial, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, SpriteNodeMaterial } = globalThis;
 Object.setPrototypeOf(StorageTexture.prototype, globalThis.Texture.prototype);
 Object.setPrototypeOf(Storage3DTexture.prototype, globalThis.Texture.prototype);
 Object.setPrototypeOf(MeshBasicNodeMaterial.prototype, globalThis.MeshBasicMaterial.prototype);
 Object.setPrototypeOf(MeshStandardNodeMaterial.prototype, globalThis.MeshStandardMaterial.prototype);
 Object.setPrototypeOf(MeshPhysicalNodeMaterial.prototype, globalThis.MeshPhysicalMaterial.prototype);
 Object.setPrototypeOf(SpriteNodeMaterial.prototype, globalThis.SpriteMaterial.prototype);
-for (const material of [MeshBasicNodeMaterial, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, SpriteNodeMaterial]) {
+for (const material of [MeshBasicNodeMaterial, MeshLambertNodeMaterial, MeshPhongNodeMaterial, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, SpriteNodeMaterial]) {
   material.prototype.isNodeMaterial = true;
   material.prototype[`is${material.name}`] = true;
 }
@@ -352,10 +352,8 @@ export const NodeUpdateType = Object.freeze({ NONE: "none", FRAME: "frame", REND
 // that TSL storage() binds as storage buffers, and that a geometry's setIndirect() takes (defined with the storage
 // nodes, in core-tsl.mjs).
 export { StorageBufferAttribute, StorageInstancedBufferAttribute, IndirectStorageBufferAttribute };
-export const MeshLambertNodeMaterial = unsupportedExport("MeshLambertNodeMaterial");
 export const MeshMatcapNodeMaterial = unsupportedExport("MeshMatcapNodeMaterial");
 export const MeshNormalNodeMaterial = unsupportedExport("MeshNormalNodeMaterial");
-export const MeshPhongNodeMaterial = unsupportedExport("MeshPhongNodeMaterial");
 export const MeshToonNodeMaterial = unsupportedExport("MeshToonNodeMaterial");
 
 // three's BlendMode (renderers/common/BlendMode.js): the blend state an MRT output names through
@@ -381,6 +379,10 @@ export { ReadbackBuffer } from "../../../../three-native/src/storage.ts";
 export const NodeMaterial = globalThis.NodeMaterial;
 Object.setPrototypeOf(NodeMaterial.prototype, Material.prototype);
 NodeMaterial.prototype.isNodeMaterial = true;
+for (const Type of [MeshLambertNodeMaterial, MeshPhongNodeMaterial]) {
+  Object.setPrototypeOf(Type.prototype, NodeMaterial.prototype);
+  Type.prototype["is" + Type.name.replace("Node", "")] = true;
+}
 // three's RendererUtils state save/restore (shared with the Wasm back end).
 export const RendererUtils = defineRendererUtils(Color);
 // Refused at use: only VirtualShadowNode.setup builds one, and the engine draws that map in C++.

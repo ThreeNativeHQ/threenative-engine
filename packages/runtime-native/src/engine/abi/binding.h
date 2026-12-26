@@ -108,7 +108,7 @@ inline bool isMaterialClass(std::string_view cls) {
            cls == "MeshBasicMaterial" || cls == "MeshLambertMaterial" ||
            cls == "MeshPhongMaterial" || cls == "MeshStandardMaterial" || cls == "MeshPhysicalMaterial" ||
            cls == "NodeMaterial" || cls == "MeshBasicNodeMaterial" || cls == "MeshStandardNodeMaterial" ||
-           cls == "MeshPhysicalNodeMaterial";
+           cls == "MeshLambertNodeMaterial" || cls == "MeshPhongNodeMaterial" || cls == "MeshPhysicalNodeMaterial";
 }
 
 /** The engine's scene-graph classes: an Object3D argument (add, a render root) may be any of them. */

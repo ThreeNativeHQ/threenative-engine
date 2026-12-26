@@ -1721,9 +1721,53 @@ extern "C" tn_status_t tn_tsl_compile(tn_handle_t material, const char* wgsl_pat
     return guarded(diagnostic, [&]() -> tn_status_t {
         namespace s = tn::engine::shader;
         s::VertexVariant variant;
-        variant.nodes.colorNode = tn::abi::shaderNode(material, "colorNode");
-        if (!variant.nodes.colorNode) return report(diagnostic, TN_ERROR_INVALID_STATE, 0, "TN_TSL_GRAPH_MISSING");
-        const auto programs = s::buildBasic(variant);
+        const auto* object = tn::abi::objectOf(material);
+        const bool lambert = object && object->cls == "MeshLambertNodeMaterial";
+        const bool phong = object && object->cls == "MeshPhongNodeMaterial";
+        if (lambert || phong) {
+            // Compile only graph inputs consumed by this pass. Shadow overrides,
+            // light selection and slots inherited from a PBR copy are not color graphs.
+            const auto& surface = *static_cast<const tn::engine::Material*>(object->ptr.get());
+            const auto& nodes = surface.nodes;
+            variant.unlit = s::unlitDiffuse(surface.lights, nodes.lightsNode);
+            auto& pass = variant.nodes;
+            pass.positionNode = nodes.positionNode;
+            pass.vertexNode = nodes.vertexNode;
+            pass.fragmentNode = nodes.fragmentNode;
+            pass.depthNode = nodes.depthNode;
+            pass.mrt = nodes.mrt;
+            pass.colorNode = nodes.colorNode;
+            pass.opacityNode = nodes.opacityNode;
+            if (!pass.fragmentNode) {
+                pass.emissiveNode = nodes.emissiveNode;
+                if (!variant.unlit) {
+                    pass.normalNode = nodes.normalNode;
+                    pass.aoNode = nodes.aoNode;
+                    if (surface.lights) {
+                        pass.lightMapNode = nodes.lightMapNode;
+                        variant.combine = s::litCombine(surface.combine);
+                        if (variant.combine != s::LitCombine::Unsupported) pass.envNode = nodes.envNode;
+                    }
+                }
+                if (phong && !variant.unlit) {
+                    pass.shininessNode = nodes.shininessNode;
+                    pass.specularNode = nodes.specularNode;
+                }
+                pass.backdropNode = nodes.backdropNode;
+                if (pass.backdropNode) pass.backdropAlphaNode = nodes.backdropAlphaNode;
+                pass.outputNode = nodes.outputNode;
+                pass.maskNode = nodes.maskNode;
+                pass.alphaTestNode = nodes.alphaTestNode;
+            }
+        } else {
+            variant.nodes.colorNode = tn::abi::shaderNode(material, "colorNode");
+        }
+        if (variant.nodes == s::MaterialNodes{})
+            return report(diagnostic, TN_ERROR_INVALID_STATE, 0, "TN_TSL_GRAPH_MISSING");
+        // As in RenderDatabase, a fragment override supplies the entire output.
+        const auto programs = variant.nodes.fragmentNode ? s::buildBasic(variant)
+                            : lambert ? s::buildLambert(variant)
+                            : phong ? s::buildPhong(variant) : s::buildBasic(variant);
         const auto vertex = s::WgslEmitter::emit(programs.vertex);
         const auto fragment = s::WgslEmitter::emit(programs.fragment, 1);
         if (!programs.diagnostics.empty() || !vertex.ok() || !fragment.ok())

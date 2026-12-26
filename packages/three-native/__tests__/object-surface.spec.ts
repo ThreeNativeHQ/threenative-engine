@@ -183,6 +183,55 @@ it("stages shadow camera metadata once before changing the native destination", 
 });
 
 describe("defineObjectSurface", () => {
+  it("flushes material plane edits before copy and retires replaced views, including empty ones", () => {
+    class Plane {
+      constructor(public constant = 0) {}
+    }
+    class Surface {
+      native: Plane[] | null = null;
+      get clippingPlanes() {
+        return this.native?.slice() ?? null;
+      }
+      set clippingPlanes(value: Plane[] | null) {
+        this.native = value?.slice() ?? null;
+      }
+      copy(source: Surface) {
+        this.native = source.native?.map((plane) => new Plane(plane.constant)) ?? null;
+        return this;
+      }
+      clone() {
+        const copy = new Surface();
+        copy.native = this.native?.map((plane) => new Plane(plane.constant)) ?? null;
+        return copy;
+      }
+    }
+    defineClassStatics({ MeshStandardMaterial: Surface });
+    const src = new Surface();
+    const dst = new Surface();
+    expect(src.clippingPlanes).toBeNull();
+    const supplied: Plane[] = [];
+    src.clippingPlanes = supplied;
+    expect(src.clippingPlanes).toBe(supplied);
+    supplied.push(new Plane(3));
+    const clone = src.clone();
+    expect(clone.clippingPlanes?.[0]?.constant).toBe(3);
+    expect(clone.clippingPlanes?.[0]).not.toBe(supplied[0]);
+    supplied[0] = new Plane(7);
+    dst.copy(src);
+    expect(dst.clippingPlanes?.[0]?.constant).toBe(7);
+    const prior = dst.clippingPlanes;
+    src.clippingPlanes = [];
+    dst.copy(src);
+    prior?.push(new Plane(4));
+    expect(dst.clippingPlanes).toEqual([]);
+    const empty = dst.clippingPlanes;
+    dst.copy(dst);
+    expect(dst.clippingPlanes).not.toBe(empty);
+    src.clippingPlanes = null;
+    dst.copy(src);
+    expect(dst.clippingPlanes).toBeNull();
+  });
+
   it("retains assigned sparse clipping views and refuses invalid occupied slots atomically", () => {
     class Plane {}
     class Clip {

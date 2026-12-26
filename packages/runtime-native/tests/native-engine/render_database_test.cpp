@@ -2186,6 +2186,36 @@ void envNodeWithoutEnvMapLightsTheMaterial() {
                 px[rim + 1], px[rim + 2]);
     CHECK(px[centre] > 20 && px[centre] > px[centre + 1] + 10 && px[centre] > px[centre + 2] + 10);
     CHECK(px[rim] > px[centre]);
+
+    // On the same draw, change the combine program and the reflectivity uniform independently.
+    // White Lambert diffuse with irradiance pi/2 and AO 1/2 yields 1/4. Emissive is added last.
+    renderer.setOutput(OutputState{std::nullopt, 1, false});
+    namespace g = shader::graph;
+    for (const auto type : {MaterialType::Lambert, MaterialType::Phong}) {
+        Scene room;
+        RenderDatabase draws;
+        auto lit = std::make_shared<Material>(type, true);
+        lit->nodes.lightMapNode = g::vec3({g::float_(1.57079632679f)});
+        lit->nodes.aoNode = g::float_(0.5f);
+        lit->nodes.envNode = g::vec3({g::float_(0.5f)});
+        lit->nodes.emissiveNode = g::vec3({g::float_(0.0625f)});
+        room.add(*std::make_shared<Mesh>(makeSphereGeometry(), lit));
+        const auto expect = [&](double combine, double reflectivity, double linear) {
+            lit->setNumber(&Material::combine, combine);
+            lit->setNumber(&Material::reflectivity, reflectivity);
+            draws.render(renderer, room, camera, {0, 0, 0, 1});
+            CHECK(draws.diagnostics().empty());
+            const auto pixels = read(renderer, events);
+            CHECK(pixels.size() == px.size());
+            if (pixels.size() == px.size())
+                for (size_t i = 0; i < 3; ++i) CHECK(std::abs(pixels[centre + i] - linear * 255) <= 2);
+        };
+        expect(0, 0.5, 0.25);
+        expect(1, 0.5, 0.4375);
+        expect(2, 0.5, 0.5625);
+        expect(2, 0.0, 0.3125);
+        expect(0, 1.0, 0.1875);
+    }
 }
 
 // three's NodeMaterial.setupEnvironment takes material.envNode first (NodeMaterial.js:968-970), and

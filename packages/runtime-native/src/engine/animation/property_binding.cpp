@@ -135,15 +135,15 @@ double Material::* materialNumber(std::string_view property, MaterialType type) 
     return nullptr;
 }
 
-Color Material::* materialColor(std::string_view property, MaterialType type) {
+Color MaterialColors::* materialColor(std::string_view property, MaterialType type) {
     if (property == "color")
-        return &Material::color;
+        return &MaterialColors::color;
     if (property == "emissive" && type != MaterialType::Basic)
-        return &Material::emissive;
+        return &MaterialColors::emissive;
     if (property == "specular" && type == MaterialType::Phong)
-        return &Material::specular;
+        return &MaterialColors::specular;
     if (property == "specularColor" && type == MaterialType::Physical)
-        return &Material::specularColor;
+        return &MaterialColors::specularColor;
     return nullptr;
 }
 
@@ -301,7 +301,7 @@ void PropertyBinding::getValue(double* buffer, std::size_t offset) {
         buffer[offset] = (*material_).*materialNumber_;
         return;
     case Target::MaterialColor: {
-        const Color& c = (*material_).*materialColor_;
+        const Color& c = material_->colorStorage.get()->*materialColor_;
         return put(std::array<double, 3>{c.r, c.g, c.b});
     }
     case Target::LightIntensity:
@@ -364,7 +364,7 @@ void PropertyBinding::setValue(const double* buffer, std::size_t offset) {
         material_->setNumber(materialNumber_, buffer[offset], true);
         return;
     case Target::MaterialColor:
-        ((*material_).*materialColor_).fromArray(buffer, at);
+        (material_->colorStorage.get()->*materialColor_).fromArray(buffer, at);
         material_->requestUpdate();
         return;
     case Target::LightIntensity:

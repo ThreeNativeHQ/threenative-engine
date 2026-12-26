@@ -119,6 +119,13 @@ const dispatcherMethods = (owner: string) => ({
   ],
 });
 
+const meshNodeMaterials = new Set([
+  "MeshBasicNodeMaterial",
+  "MeshLambertNodeMaterial",
+  "MeshPhongNodeMaterial",
+  "MeshStandardNodeMaterial",
+]);
+
 const METHOD_OVERRIDE: Record<string, { parameters: ICatalogParameter[]; returns: string }[]> = {
   // The public Texture class does not expose upstream’s TImage parameter.
   "Texture.copy": [
@@ -185,8 +192,7 @@ const METHOD_OVERRIDE: Record<string, { parameters: ICatalogParameter[]; returns
   ...Object.fromEntries(
     [
       "LineBasicMaterial",
-      "MeshBasicNodeMaterial",
-      "MeshStandardNodeMaterial",
+      ...meshNodeMaterials,
       "NodeMaterial",
       "PointsMaterial",
       "SpriteMaterial",
@@ -395,6 +401,13 @@ const UNDECLARED_FIELDS: Record<string, string> = {
   subsurfaceColor: "Color | undefined",
   "BufferGeometry.parameters": "Record<string, unknown>",
   // Basic stores these authored slots too; upstream only evaluates emissiveNode.
+  // The graph bridge accepts authored nodes. Callback-based shadow functions remain unbound.
+  "MeshLambertNodeMaterial.receivedShadowNode": "Node | null",
+  "MeshPhongNodeMaterial.receivedShadowNode": "Node | null",
+  "MeshLambertNodeMaterial.contextNode": "Node | null",
+  "MeshPhongNodeMaterial.contextNode": "Node | null",
+  "MeshLambertNodeMaterial.lightsNode": "Node | null",
+  "MeshPhongNodeMaterial.lightsNode": "Node | null",
   "MeshBasicNodeMaterial.emissiveNode": "Node | null",
   "MeshBasicNodeMaterial.roughnessNode": "Node | null",
   "MeshBasicNodeMaterial.metalnessNode": "Node | null",
@@ -707,7 +720,10 @@ function classEntry(name: string): MutableClass {
     name,
     kind: "class",
     source:
-      name === "ClippingGroup" || name === "IESSpotLight" || name === "ProjectorLight"
+      meshNodeMaterials.has(name) ||
+      name === "ClippingGroup" ||
+      name === "IESSpotLight" ||
+      name === "ProjectorLight"
         ? "three/webgpu"
         : "three",
     status: SUPPORTED,
@@ -731,10 +747,9 @@ function nearestCataloguedParent(
 function fieldFor(className: string, member: string, mutable: boolean): MutableField | null {
   const key = `${className}.${member}`;
   const override = FIELD_TYPE_OVERRIDE[key] ?? UNDECLARED_FIELDS[key] ?? UNDECLARED_FIELDS[member];
-  const counterpart =
-    className === "MeshBasicNodeMaterial" || className === "MeshStandardNodeMaterial"
-      ? className.replace("NodeMaterial", "Material")
-      : null;
+  const counterpart = meshNodeMaterials.has(className)
+    ? className.replace("NodeMaterial", "Material")
+    : null;
   const type =
     override ??
     findFieldType(className, member) ??
@@ -810,8 +825,11 @@ function ensureSupportedClasses(
     } else if (parent === "LightShadow") {
       // Attached shadows expose their own registry surface without standalone-only queries.
       entry.extends = null;
-    } else if (name === "MeshBasicNodeMaterial" || name === "MeshStandardNodeMaterial") {
+    } else if (meshNodeMaterials.has(name)) {
       // Publish the bound Material surface; the full upstream NodeMaterial base remains unbound.
+      if (name === "MeshLambertNodeMaterial" || name === "MeshPhongNodeMaterial") {
+        entry.constructor = [{ name: "parameters", type: `Partial<${name}>`, optional: true }];
+      }
       entry.extends = "Material";
     } else if (parent !== null) entry.extends = parent;
   }
@@ -911,10 +929,7 @@ function main(): void {
 
   syncConstants(catalog, dump.constants ?? []);
 
-  if (
-    dump.classes.MeshBasicNodeMaterial !== undefined ||
-    dump.classes.MeshStandardNodeMaterial !== undefined
-  ) {
+  if ([...meshNodeMaterials].some((name) => dump.classes[name] !== undefined)) {
     const node = byName.get("Node");
     if (node !== undefined)
       node.status = { kind: "partial", gaps: ["graph-authoring-only", "constructor-not-bound"] };

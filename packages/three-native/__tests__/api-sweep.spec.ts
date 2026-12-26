@@ -81,8 +81,11 @@ import {
   IESSpotLight,
   IndirectStorageBufferAttribute,
   MeshBasicNodeMaterial,
+  MeshLambertNodeMaterial,
+  MeshPhongNodeMaterial,
   MeshPhysicalNodeMaterial,
   MeshStandardNodeMaterial,
+  NodeMaterial,
   ProjectorLight,
   QuadMesh,
   RenderTarget3D,
@@ -1794,6 +1797,48 @@ it("checks material option writes, resets and independent copied state", () => {
     ).toEqual(cases.map(() => "mismatch"));
 });
 
+it("distinguishes copying blendColor channels from replacing its reference", () => {
+  const upstream = { Color, MeshBasicMaterial };
+  const cases = buildCases(upstream, new Map()).cases;
+  const outcome = (id: string, candidate: typeof MeshBasicMaterial) =>
+    runCases(
+      cases.filter((one) => one.id === id),
+      upstream,
+      () => ({ Color, MeshBasicMaterial: candidate }),
+    ).outcomes[id];
+  class ReplaceOnCopy extends MeshBasicMaterial {
+    override copy(source: MeshBasicMaterial) {
+      super.copy(source);
+      this.blendColor = source.blendColor.clone();
+      return this;
+    }
+  }
+  class AliasOnCopy extends MeshBasicMaterial {
+    override copy(source: MeshBasicMaterial) {
+      super.copy(source);
+      this.blendColor = source.blendColor;
+      return this;
+    }
+  }
+  class CopyOnAssign extends MeshBasicMaterial {
+    constructor() {
+      super();
+      const held = this.blendColor;
+      Object.defineProperty(this, "blendColor", {
+        get: () => held,
+        set: (value: Color) => held.copy(value),
+      });
+    }
+  }
+  const read = "MeshBasicMaterial.blendColor (read)";
+  const assign = "MeshBasicMaterial.blendColor = Color";
+  expect(outcome(read, MeshBasicMaterial)).toBe("pass");
+  expect(outcome(read, ReplaceOnCopy)).toBe("mismatch");
+  expect(outcome(read, AliasOnCopy)).toBe("mismatch");
+  expect(outcome(assign, MeshBasicMaterial)).toBe("pass");
+  expect(outcome(assign, CopyOnAssign)).toBe("mismatch");
+});
+
 it("checks line style overrides, edits and independent copies", () => {
   const upstream = { MeshBasicMaterial, LineBasicMaterial };
   const cases = buildCases(upstream, new Map()).cases.filter((one) =>
@@ -3249,6 +3294,49 @@ it("compares zero-argument group constructors independently of availability prob
     expect(blocked.probes[name]).toBe("class");
     expect(blocked.outcomes[id]).toBe("class-blocked");
     expect(blocked.gaps.map((gap) => gap.id)).toEqual([id]);
+  }
+});
+
+it("observes nullable material clipping arrays and independently copied plane normals", () => {
+  const upstream = { MeshBasicMaterial, Plane };
+  const ids = [
+    "MeshBasicMaterial.clippingPlanes = Plane[]",
+    "MeshBasicMaterial.clippingPlanes = null",
+    "MeshBasicMaterial.clone() [retained clipping planes]",
+    "MeshBasicMaterial.copy(MeshBasicMaterial) [retained clipping planes]",
+  ];
+  const cases = buildCases(upstream, new Map()).cases.filter(({ id }) => ids.includes(id));
+  expect(cases).toHaveLength(ids.length);
+  class WrongAssignment extends MeshBasicMaterial {
+    constructor() {
+      super();
+      let stored: Plane[] | null = null;
+      Object.defineProperty(this, "clippingPlanes", {
+        enumerable: true,
+        get: () => stored,
+        set: (input: Plane[] | null) => {
+          stored = input?.slice() ?? [];
+        },
+      });
+    }
+  }
+  class Shallow extends MeshBasicMaterial {
+    override copy(source: MeshBasicMaterial) {
+      super.copy(source);
+      this.clippingPlanes = source.clippingPlanes?.slice() ?? null;
+      return this;
+    }
+  }
+  const good = runCases(cases, upstream, () => upstream);
+  for (const id of ids) {
+    const candidate = id.includes(" = ") ? WrongAssignment : Shallow;
+    const bad = runCases(
+      cases.filter((row) => row.id === id),
+      upstream,
+      () => ({ ...upstream, MeshBasicMaterial: candidate }),
+    );
+    expect(good.outcomes[id], id).toBe("pass");
+    expect(bad.outcomes[id], id).toBe("mismatch");
   }
 });
 
@@ -6114,4 +6202,43 @@ it("requires independent morph attributes, raw arrays and groups after deindexin
   }
   for (const ctor of [Lost, Same])
     expect(outcome(ctor)["BufferGeometry.toNonIndexed() [relative]"]).toBe("mismatch");
+});
+
+it("observes lit node constructors, setValues and independent environment rotations", () => {
+  const upstream = { MeshLambertNodeMaterial, MeshPhongNodeMaterial, NodeMaterial, Euler, Color };
+  for (const Type of [MeshLambertNodeMaterial, MeshPhongNodeMaterial]) {
+    const cases = buildCases(
+      upstream,
+      new Map([
+        [
+          Type.name,
+          {
+            name: Type.name,
+            kind: "class",
+            constructor: [{ name: "parameters", type: `Partial<${Type.name}>`, optional: true }],
+            methods: [{ name: "setValues", overloads: [{ parameters: [] }] }],
+          },
+        ],
+      ]),
+    ).cases.filter(
+      ({ id }) =>
+        id.startsWith(`new ${Type.name}(`) ||
+        id === `${Type.name}.setValues()` ||
+        id === `${Type.name}.envMapRotation (read)`,
+    );
+    expect(cases.length).toBeGreaterThanOrEqual(4);
+    expect(Object.values(runCases(cases, upstream, () => upstream).outcomes)).toEqual(
+      cases.map(() => "pass"),
+    );
+    const Broken = new Proxy(Type, {
+      construct(target, args) {
+        const material = Reflect.construct(target, args);
+        material.opacity = 0.0625;
+        material.envMapRotation.x = 0.625;
+        return material;
+      },
+    });
+    const wrong = runCases(cases, upstream, () => ({ ...upstream, [Type.name]: Broken }));
+    expect(Object.values(wrong.outcomes)).toEqual(cases.map(() => "mismatch"));
+  }
 });

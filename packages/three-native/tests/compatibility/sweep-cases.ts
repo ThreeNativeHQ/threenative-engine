@@ -185,6 +185,11 @@ const SHAPES: Record<string, readonly IVariant[]> = {
     variant("Float32Array", () => new Float32Array(16)),
   ],
 };
+const litNodeClasses = new Set(["MeshLambertNodeMaterial", "MeshPhongNodeMaterial"]);
+for (const name of litNodeClasses)
+  SHAPES[`Partial<${name}>`] = [
+    variant("{ opacity: 0.375, lights: false }", () => ({ opacity: 0.375, lights: false })),
+  ];
 SHAPES["Object3D[]"] = (SHAPES.Object3D ?? []).map((one) =>
   variant(`[${one.label}]`, (ns) => [one.make(ns)]),
 );
@@ -760,6 +765,21 @@ function storageAttributeCases(name: string): ICase[] {
   return cases;
 }
 
+function litState(ns: Ns, name: string, value: Obj) {
+  return [
+    Number(value instanceof (ns[name] as Ctor)),
+    Number(value instanceof (ns.NodeMaterial as Ctor)),
+    Number(value.type === name),
+    Number(value.isNodeMaterial === true && value[`is${name}`] === true),
+    Number(value.lights),
+    Number(value.opacity),
+    Number(value.transparent),
+    Number(value.colorNode === null),
+    Number(value.emissiveNode === null),
+    Number(value.shininess === undefined ? -1 : value.shininess),
+  ];
+}
+
 function constructorCases(
   className: string,
   entry: ICatalogClass | undefined,
@@ -809,6 +829,8 @@ function constructorCases(
     run: (ns: Ns, measure: Measure) => {
       const args = list.make(ns);
       const result = measure(() => neu(ns, className, ...args));
+      if (litNodeClasses.has(className))
+        return new ObservedEffect(litState(ns, className, result as Obj));
       if (className === "Vector2" || className === "Spherical" || className === "Cylindrical") {
         const Type = ns[className] as Ctor;
         const value = result as Obj;
@@ -4876,6 +4898,15 @@ function methodCase(
           2,
           3,
         );
+      if (litNodeClasses.has(className) && method === "setValues") {
+        const before = litState(ns, className, target);
+        const result = measure(() => (fn as Fn).apply(target, args), target, "version");
+        return new ObservedEffect([
+          ...before,
+          Number(result === undefined),
+          ...litState(ns, className, target),
+        ]);
+      }
       if (sample.isMaterial && (method === "copy" || method === "clone"))
         return materialCopyEffect(
           ns,
@@ -6341,6 +6372,123 @@ function customMaterialCases(owner: string): ICase[] {
   return cases;
 }
 
+function materialPlaneCases(owner: string): ICase[] {
+  type Surface = import("three").Material;
+  return ["array", "null", "clone", "copy"].map((shape) => ({
+    owner,
+    id:
+      shape === "array" || shape === "null"
+        ? `${owner}.clippingPlanes = ${shape === "array" ? "Plane[]" : "null"}`
+        : `${owner}.${shape}(${shape === "copy" ? owner : ""}) [retained clipping planes]`,
+    run(ns, measure) {
+      const { Plane } = ns as typeof import("three");
+      const raw = receiver(ns, owner);
+      const source = raw as unknown as Surface;
+      const first = new Plane();
+      first.constant = -7;
+      const supplied = [first];
+      const values = [
+        Number(source.clippingPlanes === null),
+        Number(Object.prototype.propertyIsEnumerable.call(source, "clippingPlanes")),
+      ];
+      if (shape === "array") {
+        measure(
+          () => {
+            source.clippingPlanes = supplied;
+          },
+          raw,
+          "version",
+        );
+        values.push(
+          Number(source.clippingPlanes === supplied),
+          Number(source.clippingPlanes?.[0] === first),
+        );
+        const second = new Plane();
+        second.constant = 6;
+        supplied.push(second);
+        const held = source.clippingPlanes;
+        values.push(Number(held === supplied), Number(held?.[1] === second), held?.length ?? -1);
+        const empty: import("three").Plane[] = [];
+        source.clippingPlanes = empty;
+        supplied.reverse();
+        values.push(Number(source.clippingPlanes === empty), source.clippingPlanes?.length ?? -1);
+        const clone = source.clone();
+        values.push(Number(clone.clippingPlanes !== empty), clone.clippingPlanes?.length ?? -1);
+      } else if (shape === "null") {
+        source.clippingPlanes = supplied;
+        measure(
+          () => {
+            source.clippingPlanes = null;
+          },
+          raw,
+          "version",
+        );
+        supplied.push(first);
+        values.push(
+          Number(source.clippingPlanes === null),
+          Number(source.clone().clippingPlanes === null),
+        );
+      } else {
+        const peer = receiver(ns, owner);
+        const target = peer as unknown as Surface;
+        const prior = [new Plane()];
+        target.clippingPlanes = prior;
+        source.clippingPlanes = supplied;
+        // The caller mutates its array without invoking the getter before the operation.
+        supplied.push(first);
+        first.normal.y = 3;
+        const copying = shape === "copy";
+        const result = measure(
+          () => (copying ? target.copy(source) : source.clone()),
+          copying ? peer : raw,
+          "version",
+        ) as Surface;
+        const planes = result.clippingPlanes;
+        const a = planes?.[0],
+          b = planes?.[1];
+        values.push(
+          Number(result !== source),
+          Number(result === target),
+          Number(planes === result.clippingPlanes),
+          Number(planes !== supplied),
+          Number(planes !== prior),
+          Number(source.clippingPlanes === supplied),
+          planes?.length ?? -1,
+          Number(a instanceof Plane),
+          Number(a !== first),
+          Number(a !== b),
+          Number(a?.normal !== first.normal),
+          a?.constant ?? 0,
+          b?.constant ?? 0,
+          a?.normal.y ?? 0,
+          b?.normal.y ?? 0,
+        );
+        if (a) {
+          a.constant = 11;
+          a.normal.y = -4;
+        }
+        prior.push(first);
+        supplied.pop();
+        values.push(
+          first.constant,
+          first.normal.y,
+          b?.constant ?? 0,
+          b?.normal.y ?? 0,
+          result.clippingPlanes?.length ?? -1,
+        );
+        result.copy(result);
+        values.push(
+          Number(result.clippingPlanes !== planes),
+          Number(result.clippingPlanes?.[0] !== a),
+          result.clippingPlanes?.[0]?.constant ?? 0,
+          result.clippingPlanes?.[0]?.normal.y ?? 0,
+        );
+      }
+      return new ObservedEffect(values);
+    },
+  }));
+}
+
 function groupFieldEffect(ns: Ns, className: string, target: Obj, measure: Measure) {
   type Geometry = import("three").BufferGeometry;
   const geometry = target as unknown as Geometry;
@@ -7055,6 +7203,94 @@ function fieldCases(
           values.push(Number(texture.source.dataReady), Number(clone.source.dataReady));
           return new ObservedEffect(values);
         }
+        if (field === "envMapRotation" && /^Mesh(Lambert|Phong)(Node)?Material$/u.test(className)) {
+          const { Euler } = ns as typeof import("three");
+          const mat = target as unknown as import("three").MeshPhongMaterial;
+          const held = measure(() => mat.envMapRotation, target, "id") as typeof mat.envMapRotation;
+          const values = [
+            Number(held instanceof Euler),
+            Number(held.isEuler),
+            Number(held === mat.envMapRotation),
+            held.x,
+            held.y,
+            held.z,
+            Number(held.order === "XYZ"),
+          ];
+          held.set(0.125, -0.25, 0.5, "ZYX");
+          const other = mat.clone().envMapRotation;
+          values.push(
+            Number(other !== held),
+            other.x,
+            other.y,
+            other.z,
+            Number(other.order === "ZYX"),
+          );
+          held.z = 0.875;
+          return new ObservedEffect([...values, mat.envMapRotation.z, other.z]);
+        }
+        if (sample.isMaterial && field === "blendColor") {
+          const { Color } = ns as typeof import("three");
+          const material = target as unknown as import("three").Material;
+          const held = measure(() => material.blendColor, target) as typeof material.blendColor;
+          const values = [
+            Number(held instanceof Color),
+            Number(held.isColor),
+            Number(held === material.blendColor),
+            held.r,
+            held.g,
+            held.b,
+          ];
+          const tint = new Color().setRGB(0.25, 0.5, 0.75);
+          const source = (className === "NodeMaterial"
+            ? receiver(ns, className)
+            : neu(ns, className, { blendColor: tint })) as unknown as typeof material;
+          if (className === "NodeMaterial") source.setValues({ blendColor: tint });
+          const color = source.blendColor;
+          tint.r = 0;
+          values.push(
+            Number(color !== held && color !== tint),
+            color.r,
+            color.g,
+            color.b,
+            Number(color.setRGB(0.875, 0.625, 0.375) === color),
+          );
+          source.blendColor.g = 1.25;
+          const clone = source.clone();
+          const result = material.copy(source);
+          values.push(
+            Number(result === material),
+            Number(material.blendColor === held),
+            Number(clone !== source && clone !== material),
+            Number(clone.blendColor !== color && clone.blendColor !== held),
+            Number(source.blendColor === color),
+            color.r,
+            color.g,
+            color.b,
+            held.r,
+            held.g,
+            held.b,
+            clone.blendColor.r,
+            clone.blendColor.g,
+            clone.blendColor.b,
+          );
+          color.b = -2;
+          clone.blendColor.r = 3;
+          material.setValues({ blendColor: 0xff00ff });
+          return new ObservedEffect([
+            ...values,
+            Number(held === material.blendColor),
+            held.r,
+            held.g,
+            held.b,
+            color.r,
+            color.b,
+            clone.blendColor.r,
+            clone.blendColor.b,
+            material.version,
+            source.version,
+            clone.version,
+          ]);
+        }
         if (sample.isTexture && (field === "offset" || field === "repeat" || field === "center")) {
           const texture = target as unknown as import("three").Texture;
           const held = measure(() => texture[field], target) as import("three").Vector2;
@@ -7303,6 +7539,37 @@ function fieldCases(
         return result;
       },
     });
+    if (sample.isMaterial && field === "blendColor")
+      cases.push({
+        owner: className,
+        id: `${className}.blendColor = Color`,
+        run(ns, measure) {
+          const { Color } = ns as typeof import("three");
+          const target = receiver(ns, className);
+          const material = target as unknown as import("three").Material;
+          const old = material.blendColor;
+          const next = new Color().setRGB(0.125, 0.25, 0.5);
+          measure(() => {
+            material.blendColor = next;
+          }, target);
+          const current = material.blendColor;
+          next.r = 0.75;
+          current.g = 0.875;
+          return new ObservedEffect([
+            Number(current === next),
+            Number(current !== old),
+            Number(current === material.blendColor),
+            old.r,
+            old.g,
+            old.b,
+            current.r,
+            current.g,
+            current.b,
+            next.g,
+            material.version,
+          ]);
+        },
+      });
     // An enum field takes its constants, not any number: only a plain-typed field is written.
     const kind = typeof value;
     if (
@@ -8147,6 +8414,8 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
           },
         });
     }
+    if (sample.isMaterial && typeof upstream.Plane === "function")
+      cases.push(...materialPlaneCases(className));
     if (className === "ClippingGroup") {
       cases.push({
         owner: className,

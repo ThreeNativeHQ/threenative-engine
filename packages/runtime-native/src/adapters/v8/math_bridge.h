@@ -68,12 +68,14 @@ public:
     bool kindOf(v8::Local<v8::Value> value, MathKind& kind);
     /** A stand-in for a JS math argument, as a handle value for the ABI. False when the value cannot be read. */
     bool standIn(v8::Local<v8::Value> value, Stand& stand, tn_value_t& out);
+    /** Promote a retained JS Color in place, or reuse its live view. Caller releases the transient handle. */
+    bool retainColor(v8::Local<v8::Value> value, tn_value_t& out);
 
     /**
      * The JS view of a handle that names a math class (one view per object, while it lives), or empty
      * when it names anything else. The handle is dropped: a view needs the object, not the handle.
      */
-    v8::MaybeLocal<v8::Value> view(tn_handle_t handle);
+    v8::MaybeLocal<v8::Value> view(tn_handle_t handle, v8::Local<v8::Value> target = {});
 
     /**
      * A new three vector of `count` numbers (2 or 3): JS's own object, for a value the engine computed and
@@ -102,7 +104,7 @@ private:
         long baseline = 0;             // object.use_count() while only the pool and the context hold it
     };
 
-    v8::Local<v8::Value> build(MathKind kind, const void* address, tn::abi::ViewClaim* claim);
+    v8::Local<v8::Value> build(MathKind kind, const void* address, tn::abi::ViewClaim* claim, v8::Local<v8::Value> target = {});
     v8::Local<v8::Value> cached(MathKind kind, const void* address);
     void remember(MathKind kind, const void* address, v8::Local<v8::Value> view);
     void pair(v8::Local<v8::Value> view, int column, const void* address);
@@ -127,6 +129,7 @@ private:
     std::array<uint32_t, kMathKinds> bytes_{};
     std::array<uint16_t, kMathKinds> types_{};
     std::unordered_map<Key, Entry*, KeyHash> cache_;
+    std::unordered_map<const void*, std::weak_ptr<void>> colorViews_;
     bool installed_ = false;
 };
 

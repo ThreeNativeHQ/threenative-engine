@@ -1406,9 +1406,26 @@ export function defineBrowserClasses(
           // follow them, or `clone().maskNode` answers null and a composed mask drops the source's.
           if (materialClass && (method === "clone" || method === "copy")) {
             const [from, to] = method === "clone" ? [this, result] : [args[0], this];
-            const slots = shaderNodes.get(refOf(from as object).key);
-            if (slots === undefined) shaderNodes.delete(refOf(to as object).key);
-            else shaderNodes.set(refOf(to as object).key, new Map(slots));
+            const source = refOf(from);
+            const target = refOf(to);
+            // Mirror Material::copy. A classic source leaves these lit graphs intact,
+            // while a node source with null slots must still clear the receiver's nodes.
+            const retainNodes =
+              method === "copy" &&
+              (name === "MeshLambertNodeMaterial" || name === "MeshPhongNodeMaterial") &&
+              !typeNames.get(source.type)?.endsWith("NodeMaterial");
+            if (!retainNodes) {
+              const slots = shaderNodes.get(source.key);
+              const previous = shaderNodes.get(target.key);
+              if (previous && name === "MeshPhongNodeMaterial" && source.type !== target.type) {
+                // A Lambert source has no Phong overrides, so C++ keeps the receiver's.
+                const merged = new Map(slots);
+                for (const key of ["shininessNode", "specularNode"])
+                  if (previous.has(key)) merged.set(key, previous.get(key));
+                shaderNodes.set(target.key, merged);
+              } else if (slots === undefined) shaderNodes.delete(target.key);
+              else shaderNodes.set(target.key, new Map(slots));
+            }
             if (method === "copy") {
               const host = globalThis as Record<symbol, unknown>;
               const key = Symbol.for("threenative.materialGraphVersion");
@@ -2099,6 +2116,23 @@ export function defineBrowserClasses(
       Object.defineProperty(accessors, property, accessor);
       // three hides `id` (`Object.defineProperty(this, "id", { value })`), so a copy loop never
       // writes the getter-only field.
+      if (materialClass && property === "clippingPlanes") {
+        // Follow the shared retained-array accessor even on the instance's own field.
+        own.push({
+          key: property,
+          descriptor: {
+            configurable: true,
+            enumerable: true,
+            get(this: object) {
+              return Reflect.get(accessors, property, this);
+            },
+            set(this: object, value: unknown) {
+              Reflect.set(accessors, property, value, this);
+            },
+          },
+        });
+        continue;
+      }
       if (materialClass)
         own.push({ key: property, descriptor: { ...accessor, enumerable: property !== "id" } });
     }

@@ -12,6 +12,7 @@ class BufferAttribute;
 struct UpdateRange;
 class Color;
 class EventDispatcher;
+class Plane;
 class Frustum;
 class Sprite;
 }
@@ -44,6 +45,8 @@ std::string viewLayoutJson();
 inline constexpr const char* kEulerOrderNames[6] = {"XYZ", "YXZ", "ZXY", "ZYX", "YZX", "XZY"};
 
 /** The scene graph (PRD-508): Object3D, Scene, Group, Mesh and the cameras. */
+Value clippingPlaneRefs(Store& store, const std::vector<std::shared_ptr<engine::Plane>>& planes);
+std::vector<std::shared_ptr<engine::Plane>> clippingPlaneList(const Value& value, Store& store);
 void registerSceneBindings(Registry& classes);
 /** Existing native EventDispatcher callbacks, surfaced by both language adapters. */
 void registerEventBindings(ClassBinding& binding, engine::EventDispatcher* (*dispatcher)(void*),

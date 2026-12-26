@@ -34,7 +34,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <cstdlib>
 #include <chrono>
 #include <cmath>
@@ -794,8 +796,55 @@ void material() {
     CHECK(tn_get(basic, "transparent", &result, &d.value) == TN_OK && result.boolean == 0);
     CHECK(tn_get(basic, "opacity", &result, &d.value) == TN_OK && result.number == 1);
 
+    // Material keeps assigned planes alive, but each copied slot owns a fresh plane.
+    for (const char* cls : {"MeshBasicMaterial", "MeshStandardNodeMaterial"}) {
+        tn_handle_t src{}, dst{}, plane{};
+        CHECK(tn_construct(ctx, cls, nullptr, 0, &src, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, cls, nullptr, 0, &dst, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "Plane", nullptr, 0, &plane, &d.value) == TN_OK);
+        tn_value_t out{}, list{}, clear{};
+        clear.kind = TN_VALUE_NULL;
+        list.kind = TN_VALUE_ARRAY;
+        const auto from = ref(src), constant = num(-8);
+        const tn_value_t items[] = {ref(plane), ref(plane), ref(dst)};
+        list.values = items;
+        CHECK(tn_get(src, "clippingPlanes", &out, &d.value) == TN_OK && out.kind == TN_VALUE_NULL);
+        CHECK(tn_set(src, "clippingPlanes", &list, &d.value) == TN_OK);
+        CHECK(tn_invoke(dst, "copy", &from, 1, &out, &d.value) == TN_OK);
+        CHECK(tn_get(dst, "clippingPlanes", &out, &d.value) == TN_OK && out.kind == TN_VALUE_ARRAY && !out.count);
+        list.count = 2;
+        CHECK(tn_set(src, "clippingPlanes", &list, &d.value) == TN_OK);
+        list.count = 3;
+        CHECK(tn_set(src, "clippingPlanes", &list, &d.value) == TN_ERROR_UNSUPPORTED);
+        CHECK(tn_set(plane, "constant", &constant, &d.value) == TN_OK);
+        CHECK(tn_get(src, "clippingPlanes", &out, &d.value) == TN_OK && out.kind == TN_VALUE_ARRAY &&
+              out.count == 2 && out.values && same(out.values[0].handle, plane) && same(out.values[1].handle, plane));
+        CHECK(tn_object_release(plane, &d.value) == TN_OK);
+        CHECK(tn_invoke(src, "clone", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+        const auto clone = out.handle;
+        CHECK(tn_invoke(dst, "copy", &from, 1, &out, &d.value) == TN_OK);
+        CHECK(tn_invoke(src, "copy", &from, 1, &out, &d.value) == TN_OK);
+        tn_handle_t prior{};
+        for (const auto target : {src, dst, clone}) {
+            CHECK(tn_get(target, "clippingPlanes", &out, &d.value) == TN_OK &&
+                  out.kind == TN_VALUE_ARRAY && out.count == 2 && out.values);
+            if (out.kind != TN_VALUE_ARRAY || out.count != 2 || !out.values) continue;
+            const auto first = out.values[0].handle, last = out.values[1].handle;
+            CHECK(!same(first, last) && !same(first, prior));
+            CHECK(tn_get(first, "constant", &out, &d.value) == TN_OK && out.number == -8);
+            const auto next = num(13);
+            CHECK(tn_set(first, "constant", &next, &d.value) == TN_OK);
+            CHECK(tn_get(last, "constant", &out, &d.value) == TN_OK && out.number == -8);
+            prior = first;
+        }
+        CHECK(tn_set(src, "clippingPlanes", &clear, &d.value) == TN_OK);
+        CHECK(tn_invoke(dst, "copy", &from, 1, &out, &d.value) == TN_OK);
+        CHECK(tn_get(dst, "clippingPlanes", &out, &d.value) == TN_OK && out.kind == TN_VALUE_NULL);
+    }
+
     // The shared material registration also builds sprites, points and raw node materials.
     for (const char* name : {"MeshBasicMaterial", "MeshBasicNodeMaterial", "MeshLambertMaterial",
+                             "MeshLambertNodeMaterial", "MeshPhongNodeMaterial",
                              "MeshPhongMaterial", "MeshStandardMaterial", "MeshStandardNodeMaterial",
                              "MeshPhysicalMaterial", "MeshPhysicalNodeMaterial", "LineBasicMaterial",
                              "NodeMaterial", "PointsMaterial", "SpriteMaterial", "SpriteNodeMaterial"}) {
@@ -812,6 +861,29 @@ void material() {
                                    : result.kind == TN_VALUE_STRING && text(result) == "round");
         }
         CHECK(tn_object_release(surface, &d.value) == TN_OK);
+    }
+
+    for (const char* name : {"MeshLambertMaterial", "MeshPhongMaterial", "MeshLambertNodeMaterial", "MeshPhongNodeMaterial"}) {
+        tn_handle_t src{}, texture{};
+        CHECK(tn_construct(ctx, name, nullptr, 0, &src, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "Texture", nullptr, 0, &texture, &d.value) == TN_OK);
+        const auto map = ref(texture), on = boolean(true), value = num(0.75);
+        const char* slots[] = {"lightMap", "aoMap", "emissiveMap", "bumpMap", "displacementMap", "specularMap", "alphaMap", "envMap"};
+        for (const auto* slot : slots) {
+            CHECK(tn_get(src, slot, &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+            CHECK(tn_set(src, slot, &map, &d.value) == TN_OK);
+        }
+        CHECK(tn_set(src, "wireframe", &on, &d.value) == TN_OK);
+        CHECK(tn_set(src, "displacementBias", &value, &d.value) == TN_OK);
+        CHECK(tn_get(src, "envMapRotation", &result, &d.value) == TN_OK && result.handle.type == tn_type_id("Euler"));
+        const auto rotation = result.handle;
+        CHECK(tn_invoke(src, "clone", nullptr, 0, &result, &d.value) == TN_OK);
+        const auto clone = result.handle;
+        for (const auto* slot : slots)
+            CHECK(tn_get(clone, slot, &result, &d.value) == TN_OK && same(result.handle, texture));
+        CHECK(tn_get(clone, "wireframe", &result, &d.value) == TN_OK && result.boolean);
+        CHECK(tn_get(clone, "displacementBias", &result, &d.value) == TN_OK && result.number == 0.75);
+        CHECK(tn_get(clone, "envMapRotation", &result, &d.value) == TN_OK && !same(result.handle, rotation));
     }
 
     // CPU material settings must survive actual engine copies, independent of JS wrappers.
@@ -947,6 +1019,85 @@ void material() {
     CHECK(tn_get(basic, "color", &first, &d.value) == TN_OK);
     CHECK(tn_get(basic, "color", &second, &d.value) == TN_OK);
     CHECK(first.kind == TN_VALUE_HANDLE && same(first.handle, second.handle));
+    {
+        tn_handle_t lit{};
+        CHECK(tn_construct(ctx, "MeshPhongMaterial", nullptr, 0, &lit, &d.value) == TN_OK);
+        std::weak_ptr<void> owner = tn::abi::objectOf(lit)->ptr;
+        tn_value_t held{};
+        CHECK(tn_set(lit, "subsurfaceColor", &first, &d.value) == TN_OK);
+        CHECK(tn_get(lit, "subsurfaceColor", &held, &d.value) == TN_OK);
+        CHECK(tn_set(lit, "blendColor", &held, &d.value) == TN_OK);
+        CHECK(tn_object_release(lit, &d.value) == TN_OK && owner.expired());
+        CHECK(tn_get(held.handle, "r", &result, &d.value) == TN_OK);
+        CHECK(tn_object_release(held.handle, &d.value) == TN_OK);
+    }
+    // Cross-assigned member colors outlive their handles without keeping either material alive.
+    {
+        tn_handle_t a{}, b{};
+        CHECK(tn_construct(ctx, "MeshStandardMaterial", nullptr, 0, &a, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "MeshStandardMaterial", nullptr, 0, &b, &d.value) == TN_OK);
+        std::weak_ptr<void> weakA = tn::abi::objectOf(a)->ptr, weakB = tn::abi::objectOf(b)->ptr;
+        tn_value_t ca{}, cb{}, got{};
+        CHECK(tn_get(a, "color", &ca, &d.value) == TN_OK);
+        CHECK(tn_get(b, "emissive", &cb, &d.value) == TN_OK);
+        CHECK(tn_set(a, "blendColor", &cb, &d.value) == TN_OK);
+        CHECK(tn_set(b, "blendColor", &ca, &d.value) == TN_OK);
+        CHECK(tn_get(a, "blendColor", &got, &d.value) == TN_OK && same(got.handle, cb.handle));
+        CHECK(tn_get(b, "blendColor", &got, &d.value) == TN_OK && same(got.handle, ca.handle));
+        CHECK(tn_set(ca.handle, "r", &rgb[0], &d.value) == TN_OK);
+        CHECK(tn_object_release(a, &d.value) == TN_OK && weakA.expired());
+        CHECK(tn_get(ca.handle, "r", &got, &d.value) == TN_OK && got.number == 0.2);
+        CHECK(tn_object_release(b, &d.value) == TN_OK && weakB.expired());
+        CHECK(tn_object_release(ca.handle, &d.value) == TN_OK);
+        CHECK(tn_object_release(cb.handle, &d.value) == TN_OK);
+    }
+    // Assignment retains a Color. setValues and copy write channels into the current one.
+    for (const char* name : {"MeshBasicMaterial", "MeshLambertMaterial", "MeshPhongMaterial",
+                             "MeshStandardMaterial", "MeshPhysicalMaterial", "MeshPhysicalNodeMaterial", "NodeMaterial"}) {
+        tn_handle_t source{}, target{}, assigned{};
+        CHECK(tn_construct(ctx, name, nullptr, 0, &source, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, name, nullptr, 0, &target, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, "Color", rgb, 3, &assigned, &d.value) == TN_OK);
+        const auto blend = [&](tn_handle_t owner) {
+            tn_value_t out{};
+            CHECK(tn_get(owner, "blendColor", &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE &&
+                  out.handle.type == paint.type);
+            return out.handle;
+        };
+        const auto previous = blend(target), original = blend(source);
+        CHECK(!same(previous, original) && same(previous, blend(target)));
+        for (const char* key : {"r", "g", "b"})
+            CHECK(tn_get(previous, key, &result, &d.value) == TN_OK && result.number == 0);
+        const auto value = ref(assigned);
+        CHECK(tn_set(target, "blendColor", &value, &d.value) == TN_OK && same(blend(target), assigned));
+        const tn_value_t entries[] = {{TN_VALUE_STRING, 0, 0, {}, 0, "blendColor", 10, {}}, paintRef};
+        tn_value_t values{};
+        values.kind = TN_VALUE_RECORD;
+        values.count = 1;
+        values.values = entries;
+        CHECK(tn_invoke(source, "setValues", &values, 1, &result, &d.value) == TN_OK);
+        CHECK(same(blend(source), original));
+        const auto change = num(2.5);
+        CHECK(tn_set(original, "g", &change, &d.value) == TN_OK);
+        CHECK(tn_get(paint, "g", &result, &d.value) == TN_OK && result.number == 0.4);
+        const auto from = ref(source);
+        CHECK(tn_invoke(target, "copy", &from, 1, &result, &d.value) == TN_OK && same(result.handle, target));
+        CHECK(same(blend(target), assigned));
+        CHECK(tn_invoke(target, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto clone = result.handle, other = blend(clone);
+        CHECK(!same(other, assigned) && !same(other, original));
+        CHECK(tn_set(assigned, "g", &rgb[1], &d.value) == TN_OK);
+        for (const auto owner : {source, target, clone}) {
+            CHECK(tn_get(owner, "version", &result, &d.value) == TN_OK && result.number == 0);
+            CHECK(tn_object_release(owner, &d.value) == TN_OK);
+        }
+        CHECK(tn_get(previous, "g", &result, &d.value) == TN_OK && result.number == 0);
+        for (const auto held : {original, other})
+            CHECK(tn_get(held, "g", &result, &d.value) == TN_OK && result.number == 2.5);
+        for (const auto held : {original, other, assigned, previous})
+            CHECK(tn_object_release(held, &d.value) == TN_OK);
+    }
+
     const tn_value_t nine = num(0.9);
     CHECK(tn_set(first.handle, "r", &nine, &d.value) == TN_OK);
     CHECK(tn_get(basic, "color.r", &result, &d.value) == TN_OK && result.number == 0.9);
@@ -2110,6 +2261,296 @@ void tsl_call() {
         return a;
     };
     const auto stringArg = [](const char* s) { tn_tsl_arg_t a{}; a.kind = TN_TSL_ARG_STRING; a.text = s; return a; };
+
+    // Both node materials use the existing lit programs. A lone emissive node
+    // cannot be compiled by the basic colorNode-only validation path.
+    for (const char* name : {"MeshLambertNodeMaterial", "MeshPhongNodeMaterial"}) {
+        const bool phong = std::string_view(name) == "MeshPhongNodeMaterial";
+        const auto classic = phong ? "MeshPhongMaterial" : "MeshLambertMaterial";
+        tn_handle_t lit{}, plain{}, target{}, geometry{}, mesh{};
+        const auto status = tn_construct(ctx, name, nullptr, 0, &lit, &d.value);
+        CHECK(status == TN_OK);
+        if (status != TN_OK) continue;
+        CHECK(lit.type == tn_type_id(name) && lit.type != tn_type_id(classic));
+        CHECK(tn_construct(ctx, classic, nullptr, 0, &plain, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, name, nullptr, 0, &target, &d.value) == TN_OK);
+        const auto* material = static_cast<const tn::engine::Material*>(tn::abi::objectOf(lit)->ptr.get());
+        CHECK(material->nodeMaterial && !material->rawNodeMaterial);
+        CHECK(material->type == (phong ? tn::engine::MaterialType::Phong : tn::engine::MaterialType::Lambert));
+        tn_value_t out{};
+        CHECK(tn_get(lit, "type", &out, &d.value) == TN_OK && text(out) == name);
+        CHECK(tn_get(lit, "lights", &out, &d.value) == TN_OK && out.kind == TN_VALUE_BOOL && out.boolean);
+        CHECK(tn_get(lit, "shininess", &out, &d.value) == (phong ? TN_OK : TN_ERROR_UNSUPPORTED));
+        if (phong) CHECK(out.kind == TN_VALUE_NUMBER && out.number == 30);
+        CHECK(tn_construct(ctx, "BufferGeometry", nullptr, 0, &geometry, &d.value) == TN_OK);
+        const tn_value_t args[] = {ref(geometry), ref(lit)};
+        CHECK(tn_construct(ctx, "Mesh", args, 2, &mesh, &d.value) == TN_OK);
+        CHECK(tn_get(mesh, "material", &out, &d.value) == TN_OK && same(out.handle, lit));
+        const tn_tsl_arg_t rgb[] = {number(0.125), number(0.25), number(0.5)};
+        uint64_t emission = 0;
+        CHECK(tn_tsl_call(ctx, "vec3", nullptr, rgb, 3, &emission, &d.value) == TN_OK && emission);
+        // A shadow-only override or light selection cannot establish a color-pass graph.
+        tn_handle_t lamp{};
+        CHECK(tn_construct(ctx, "DirectionalLight", nullptr, 0, &lamp, &d.value) == TN_OK);
+        const auto light = handleArg(lamp);
+        uint64_t lights = 0, mask = 0;
+        CHECK(tn_tsl_call(ctx, "lights", nullptr, &light, 1, &lights, &d.value) == TN_OK && lights);
+        CHECK(tn_tsl_call(ctx, "lessThan", &clock, &two, 1, &mask, &d.value) == TN_OK && mask);
+        const auto isolated = [&](const char* slot, uint64_t id) {
+            CHECK(tn_tsl_set(ctx, lit, slot, id, &d.value) == TN_OK);
+            CHECK(tn::abi::shaderNode(lit, slot) != nullptr);
+            CHECK(tn_tsl_compile(lit, nullptr, &d.value) == TN_ERROR_INVALID_STATE);
+            CHECK(d.message() == "TN_TSL_GRAPH_MISSING");
+            CHECK(tn_tsl_set(ctx, lit, slot, 0, &d.value) == TN_OK);
+        };
+        isolated("castShadowPositionNode", emission);
+        isolated("maskShadowNode", mask);
+        isolated("lightsNode", lights);
+        CHECK(tn_tsl_release(ctx, mask, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "emissiveNode", emission, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, plain, "emissiveNode", emission, &d.value) != TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "roughnessNode", emission, &d.value) != TN_OK);
+        CHECK(tn_tsl_compile(lit, nullptr, &d.value) == TN_OK);
+        // Inspect the ABI output itself: Basic has no ambient term and only Phong
+        // lowers a Blinn-Phong exponent and specular color.
+        const auto path = (std::filesystem::temp_directory_path() / ("tn-graph-" + material->uuid + ".wgsl")).string();
+        const auto compile = [&]() {
+            CHECK(tn_tsl_compile(lit, path.c_str(), &d.value) == TN_OK);
+            std::ifstream file(path);
+            const std::string source{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+            file.close();
+            CHECK(std::remove(path.c_str()) == 0);
+            return source;
+        };
+        const auto wgsl = compile();
+        CHECK(wgsl.find("f_ambient:") != std::string::npos);
+        CHECK((wgsl.find("f_shininess:") != std::string::npos) == phong);
+        CHECK((wgsl.find("f_specular:") != std::string::npos) == phong);
+        CHECK(wgsl.find("f_emissive:") == std::string::npos);
+        const tn_tsl_arg_t rgba[] = {number(0.625), number(0.75), number(0.875), number(0.375)};
+        uint64_t output = 0;
+        CHECK(tn_tsl_call(ctx, "vec4", nullptr, rgba, 4, &output, &d.value) == TN_OK && output);
+        CHECK(tn_tsl_set(ctx, lit, "backdropNode", output, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "backdropAlphaNode", clock, &d.value) == TN_OK);
+        const auto mixed = compile();
+        CHECK(mixed.find("0.625f") != std::string::npos && mixed.find("mix(") != std::string::npos);
+        CHECK(tn_tsl_set(ctx, lit, "backdropNode", 0, &d.value) == TN_OK);
+        CHECK(compile() == wgsl);
+        CHECK(tn_tsl_set(ctx, lit, "backdropAlphaNode", 0, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "outputNode", output, &d.value) == TN_OK);
+        CHECK(compile().find("0.375f") != std::string::npos);
+        CHECK(tn_tsl_set(ctx, lit, "outputNode", 0, &d.value) == TN_OK);
+        CHECK(tn_tsl_release(ctx, output, &d.value) == TN_OK);
+        CHECK(compile() == wgsl);
+        CHECK(tn_tsl_set(ctx, lit, "emissiveNode", 0, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "receivedShadowPositionNode", emission, &d.value) == TN_OK);
+        {
+            namespace s = tn::engine::shader;
+            s::VertexVariant variant;
+            variant.nodes = material->nodes;
+            const auto program = phong ? s::buildPhong(variant, {"D"}) : s::buildLambert(variant, {"D"});
+            CHECK(program.diagnostics.empty());
+            const auto stage = s::buildStage(program.fragment, 1);
+            CHECK(stage.wgsl.ok() && stage.wgsl.code.find("0.125f") != std::string::npos);
+        }
+        CHECK(tn_tsl_compile(lit, nullptr, &d.value) == TN_ERROR_INVALID_STATE);
+        CHECK(tn_tsl_set(ctx, lit, "receivedShadowPositionNode", 0, &d.value) == TN_OK);
+        {
+            tn::engine::shader::MaterialNodes empty;
+            std::vector<std::string> names;
+            CHECK(empty.key().size() == 20 * std::string_view("5:null;").size());
+            CHECK(empty.canonicalKey(names) == empty.key());
+            const auto fromNode = ref(lit);
+            const auto noLights = boolean(false);
+            CHECK(tn_set(lit, "lights", &noLights, &d.value) == TN_OK);
+            CHECK(tn_tsl_set(ctx, lit, "contextNode", emission, &d.value) == TN_OK);
+            CHECK(tn_invoke(plain, "copy", &fromNode, 1, &out, &d.value) == TN_OK);
+            const auto& classicMaterial = *static_cast<const tn::engine::Material*>(tn::abi::objectOf(plain)->ptr.get());
+            CHECK(classicMaterial.lights && classicMaterial.unsupportedGraphs.empty());
+            CHECK(tn_tsl_set(ctx, lit, "contextNode", 0, &d.value) == TN_OK);
+            const auto yesLights = boolean(true);
+            CHECK(tn_set(lit, "lights", &yesLights, &d.value) == TN_OK);
+        }
+        // The graph is real material state even for passes the renderer cannot yet execute.
+        for (const auto* slot : {"geometryNode", "contextNode", "castShadowNode", "receivedShadowNode"}) {
+            CHECK(tn_tsl_set(ctx, lit, slot, emission, &d.value) == TN_OK);
+            CHECK(tn_tsl_compile(lit, nullptr, &d.value) == TN_ERROR_INVALID_STATE);
+            CHECK(tn_invoke(lit, "clone", nullptr, 0, &out, &d.value) == TN_OK);
+            const auto copied = out.handle;
+            CHECK(tn_tsl_set(ctx, lit, slot, 0, &d.value) == TN_OK);
+            CHECK(tn::abi::shaderNode(copied, slot) == tn::abi::tslNode(ctx, emission));
+            CHECK(tn_object_release(copied, &d.value) == TN_OK);
+        }
+        CHECK(tn_tsl_set(ctx, lit, "emissiveNode", emission, &d.value) == TN_OK);
+        // Validate each lit slot in isolation. No emissive contribution can stand in for a missing slot.
+        CHECK(tn_tsl_set(ctx, lit, "emissiveNode", 0, &d.value) == TN_OK);
+        const auto bareKey = material->nodes.key();
+        CHECK(tn_tsl_set(ctx, plain, "envNode", emission, &d.value) != TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "envNode", emission, &d.value) == TN_OK);
+        CHECK(tn::abi::shaderNode(lit, "envNode") == tn::abi::tslNode(ctx, emission));
+        const auto multiplyEnv = compile();
+        CHECK(multiplyEnv.find("u.f_tnLitReflectivity") != std::string::npos);
+        CHECK(multiplyEnv.find("0.125f") != std::string::npos);
+        const auto factor = num(0.375), mixOp = num(1), addOp = num(2), mulOp = num(0);
+        const auto versionBeforeEnv = material->version();
+        CHECK(tn_set(lit, "reflectivity", &factor, &d.value) == TN_OK);
+        CHECK(material->version() != versionBeforeEnv && material->reflectivity == 0.375);
+        CHECK(compile() == multiplyEnv);  // uniform changes reuse the same shader
+        CHECK(tn_set(lit, "combine", &mixOp, &d.value) == TN_OK);
+        const auto mixEnv = compile();
+        CHECK(mixEnv != multiplyEnv && mixEnv.find("u.f_tnLitReflectivity") != std::string::npos);
+        CHECK(tn_set(lit, "combine", &addOp, &d.value) == TN_OK);
+        const auto addEnv = compile();
+        CHECK(addEnv != mixEnv && addEnv != multiplyEnv && addEnv.find("u.f_tnLitReflectivity") != std::string::npos);
+        CHECK(tn_set(lit, "combine", &mulOp, &d.value) == TN_OK);
+        CHECK(compile() == multiplyEnv);
+        const auto lightOff = boolean(false), lightOn = boolean(true);
+        CHECK(tn_set(lit, "lights", &lightOff, &d.value) == TN_OK);
+        CHECK(tn_tsl_compile(lit, nullptr, &d.value) == TN_ERROR_INVALID_STATE);
+        CHECK(tn_set(lit, "lights", &lightOn, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "envNode", 0, &d.value) == TN_OK);
+        CHECK(material->nodes.key() == bareKey);
+        for (const auto* slot : {"normalNode", "aoNode", "lightMapNode"}) {
+            const bool scalar = std::string_view(slot) == "aoNode";
+            const auto id = scalar ? clock : emission;
+            CHECK(tn_tsl_set(ctx, plain, slot, id, &d.value) != TN_OK);
+            CHECK(tn_tsl_set(ctx, lit, slot, id, &d.value) == TN_OK);
+            CHECK(tn::abi::shaderNode(lit, slot) == tn::abi::tslNode(ctx, id));
+            CHECK(material->nodes.key() != bareKey);
+            const auto source = compile();
+            CHECK(source.find(scalar ? "u.f_" + tn::abi::tslNode(ctx, clock)->name : "0.125f") != std::string::npos);
+            CHECK(source.find("u.f_emissive") != std::string::npos);
+            CHECK(tn_tsl_set(ctx, lit, slot, 0, &d.value) == TN_OK);
+            CHECK(material->nodes.key() == bareKey);
+        }
+        CHECK(tn_tsl_set(ctx, lit, "normalNode", emission, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "aoNode", clock, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "lightMapNode", emission, &d.value) == TN_OK);
+        {
+            namespace s = tn::engine::shader;
+            s::VertexVariant variant;
+            variant.normalMap = true;
+            variant.nodes = material->nodes;
+            const auto program = phong ? s::buildPhong(variant) : s::buildLambert(variant);
+            CHECK(program.diagnostics.empty());
+            const auto stage = s::buildStage(program.fragment, 1);
+            CHECK(stage.wgsl.ok() && stage.wgsl.code.find("normalMap") == std::string::npos);
+            // PhongLightingModel.indirect: ((hemisphere + ambient + lightMap) * AO) * BRDF.
+            const auto& f = program.fragment;
+            const auto& indirect = f.expr(program.indirectDiffuse);
+            CHECK(indirect.op == s::Op::Mul);
+            const auto& attenuated = f.expr(indirect.args[0]);
+            CHECK(attenuated.op == s::Op::Mul && f.expr(attenuated.args[1]).type == s::Type::f32());
+            const auto& irradiance = f.expr(attenuated.args[0]);
+            CHECK(irradiance.op == s::Op::Add && f.expr(irradiance.args[0]).op == s::Op::Add);
+        }
+        CHECK(tn_tsl_set(ctx, lit, "normalNode", 0, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "aoNode", 0, &d.value) == TN_OK);
+        const auto disable = boolean(false), enable = boolean(true);
+        CHECK(tn_set(lit, "lights", &disable, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "lightsNode", lights, &d.value) == TN_OK);
+        CHECK(tn_tsl_compile(lit, nullptr, &d.value) == TN_ERROR_INVALID_STATE);
+        CHECK(tn_set(lit, "lights", &enable, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "lightsNode", 0, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "lightMapNode", 0, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "emissiveNode", emission, &d.value) == TN_OK);
+        CHECK(compile() == wgsl);
+        // Each Phong slot must drive the BRDF by itself and displace only its own uniform.
+        for (const auto* slot : {"shininessNode", "specularNode"}) {
+            CHECK(tn_tsl_set(ctx, plain, slot, emission, &d.value) != TN_OK);
+            if (!phong) CHECK(tn_tsl_set(ctx, lit, slot, emission, &d.value) != TN_OK);
+        }
+        if (phong) {
+            CHECK(tn_tsl_set(ctx, lit, "emissiveNode", 0, &d.value) == TN_OK);
+            const auto initial = material->nodes.key();
+            CHECK(tn_tsl_set(ctx, lit, "shininessNode", clock, &d.value) == TN_OK);
+            const auto gloss = compile();
+            CHECK(gloss.find("f_shininess:") == std::string::npos);
+            CHECK(gloss.find("u.f_" + tn::abi::tslNode(ctx, clock)->name) != std::string::npos);
+            CHECK(gloss.find("u.f_specular") != std::string::npos);
+            CHECK(gloss.find("max(") != std::string::npos && (gloss.find("1e-04f") != std::string::npos || gloss.find("0.0001f") != std::string::npos));
+            CHECK(material->nodes.key() != initial);
+            CHECK(tn_tsl_set(ctx, lit, "shininessNode", 0, &d.value) == TN_OK);
+            CHECK(tn_tsl_set(ctx, lit, "specularNode", emission, &d.value) == TN_OK);
+            const auto tint = compile();
+            CHECK(tint.find("f_specular:") == std::string::npos);
+            CHECK(tint.find("0.125f") != std::string::npos && tint.find("u.f_shininess") != std::string::npos);
+            CHECK(material->nodes.key() != initial);
+            const auto bad = num(2);
+            CHECK(tn_set(lit, "specularNode", &bad, &d.value) != TN_OK);
+            CHECK(tn::abi::shaderNode(lit, "specularNode") == tn::abi::tslNode(ctx, emission));
+            CHECK(tn_tsl_set(ctx, lit, "shininessNode", clock, &d.value) == TN_OK);
+            const auto both = compile();
+            CHECK(both.find("f_shininess:") == std::string::npos && both.find("f_specular:") == std::string::npos);
+            const auto src = ref(lit);
+            CHECK(tn_invoke(target, "copy", &src, 1, &out, &d.value) == TN_OK);
+            CHECK(tn_invoke(lit, "clone", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+            const auto duplicate = out.handle;
+            tn_handle_t lambert{};
+            CHECK(tn_construct(ctx, "MeshLambertNodeMaterial", nullptr, 0, &lambert, &d.value) == TN_OK);
+            const auto other = ref(lambert);
+            CHECK(tn_invoke(target, "copy", &other, 1, &out, &d.value) == TN_OK);
+            CHECK(tn_tsl_set(ctx, lit, "shininessNode", 0, &d.value) == TN_OK);
+            CHECK(tn_tsl_set(ctx, lit, "specularNode", 0, &d.value) == TN_OK);
+            CHECK(material->nodes.key() == initial);
+            CHECK(tn_tsl_compile(lit, nullptr, &d.value) == TN_ERROR_INVALID_STATE);
+            for (const auto kept : {target, duplicate}) {
+                CHECK(tn::abi::shaderNode(kept, "shininessNode") == tn::abi::tslNode(ctx, clock));
+                CHECK(tn::abi::shaderNode(kept, "specularNode") == tn::abi::tslNode(ctx, emission));
+            }
+            CHECK(tn_object_release(lambert, &d.value) == TN_OK);
+            CHECK(tn_object_release(duplicate, &d.value) == TN_OK);
+            CHECK(tn_tsl_set(ctx, lit, "emissiveNode", emission, &d.value) == TN_OK);
+            CHECK(compile() == wgsl);
+        }
+        const auto graph = tn::abi::shaderNode(lit, "emissiveNode");
+        CHECK(graph != nullptr);
+        const auto off = boolean(false), from = ref(lit), base = ref(plain);
+        CHECK(tn_set(lit, "lights", &off, &d.value) == TN_OK);
+        // r188 NodeMaterial.setupLighting keeps diffuse + emissive when scene lighting is off.
+        const auto unlit = compile();
+        CHECK(unlit.find("f_ambient:") == std::string::npos);
+        CHECK(unlit.find("light0Color") == std::string::npos);
+        CHECK(unlit.find("f_shininess:") == std::string::npos);
+        CHECK(unlit.find("f_specular:") == std::string::npos);
+        CHECK(unlit.find("f_emissive:") == std::string::npos);
+        CHECK(unlit.find("0.125") != std::string::npos);
+        CHECK(unlit.find("f_diffuse).xyz") != std::string::npos);
+        // A nonempty explicit list still lights this material. An empty one leaves it unlit.
+        uint64_t empty = 0;
+        CHECK(tn_tsl_call(ctx, "lights", nullptr, nullptr, 0, &empty, &d.value) == TN_OK && empty);
+        CHECK(tn_tsl_set(ctx, lit, "lightsNode", empty, &d.value) == TN_OK);
+        CHECK(compile() == unlit);
+        CHECK(tn_tsl_set(ctx, lit, "lightsNode", lights, &d.value) == TN_OK);
+        CHECK(compile() == wgsl);
+        CHECK(tn_tsl_set(ctx, lit, "lightsNode", 0, &d.value) == TN_OK);
+        CHECK(tn_tsl_release(ctx, empty, &d.value) == TN_OK);
+        CHECK(tn_tsl_release(ctx, lights, &d.value) == TN_OK);
+        CHECK(tn_object_release(lamp, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "colorNode", color, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "emissiveNode", 0, &d.value) == TN_OK);
+        const auto uniformEmission = compile();
+        CHECK(uniformEmission.find("u.f_emissive") != std::string::npos);
+        CHECK(uniformEmission.find("f_ambient:") == std::string::npos);
+        CHECK(tn_tsl_set(ctx, lit, "emissiveNode", emission, &d.value) == TN_OK);
+        CHECK(tn_tsl_set(ctx, lit, "colorNode", 0, &d.value) == TN_OK);
+        CHECK(tn_invoke(lit, "copy", &base, 1, &out, &d.value) == TN_OK && same(out.handle, lit));
+        CHECK(tn::abi::shaderNode(lit, "emissiveNode") == graph);
+        CHECK(tn_tsl_set(ctx, lit, "colorNode", color, &d.value) == TN_OK);
+        CHECK(tn_invoke(target, "copy", &from, 1, &out, &d.value) == TN_OK && same(out.handle, target));
+        CHECK(tn_invoke(lit, "clone", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+        const auto clone = out.handle;
+        CHECK(!same(clone, lit) && clone.type == lit.type);
+        CHECK(tn_tsl_set(ctx, lit, "emissiveNode", 0, &d.value) == TN_OK);
+        CHECK(tn_tsl_release(ctx, emission, &d.value) == TN_OK);
+        for (const auto copy : {target, clone}) {
+            CHECK(tn_get(copy, "type", &out, &d.value) == TN_OK && text(out) == name);
+            CHECK(tn_get(copy, "lights", &out, &d.value) == TN_OK && !out.boolean);
+            CHECK(tn::abi::shaderNode(copy, "emissiveNode") == graph);
+            CHECK(tn::abi::shaderNode(copy, "colorNode") == tn::abi::shaderNode(lit, "colorNode"));
+            CHECK(tn_tsl_compile(copy, nullptr, &d.value) == TN_OK);
+        }
+    }
 
     // SpotLight subclasses have their own ABI class even with the shared scene type.
     for (const auto* name : {"IESSpotLight", "ProjectorLight"}) {

@@ -74,8 +74,8 @@ await writeFile(entry, `
 import ${JSON.stringify(resolve(native, "src/engine/player/core-host.mjs"))};
 import { ${names.join(", ")} } from "three";
 const THREE = { ${names.join(", ")} };
-import { MeshStandardNodeMaterial, MeshBasicNodeMaterial, Vector3, NodeUpdateType, WebGPURenderer, StorageBufferAttribute, BlendMode } from "three/webgpu";
-import { screenCoordinate, positionGeometry, normalGeometry, tangentGeometry, positionViewDirection } from "three/tsl";
+import { NodeMaterial, MeshStandardNodeMaterial, MeshBasicNodeMaterial, MeshLambertNodeMaterial, MeshPhongNodeMaterial, Vector3, NodeUpdateType, WebGPURenderer, StorageBufferAttribute, BlendMode } from "three/webgpu";
+import { mrt, screenCoordinate, positionGeometry, normalGeometry, tangentGeometry, positionViewDirection } from "three/tsl";
 import { atan, mod, fwidth, saturation, mat2, hash, time } from "three/tsl";
 import { AudioBus } from "@threenative/core";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
@@ -358,6 +358,23 @@ check(material instanceof THREE.MeshStandardMaterial && material.isNodeMaterial,
 material.colorNode = vec3(1, 0.5, 0).normalize().mul(0.5).clamp(0, 1).rgb;
 const basic = new MeshBasicNodeMaterial();
 check(basic instanceof THREE.MeshBasicMaterial, "basic node material inheritance");
+for (const Type of [MeshLambertNodeMaterial, MeshPhongNodeMaterial]) {
+  const lit = new Type({ opacity: 0.5 });
+  check(lit.isNodeMaterial && lit["is" + Type.name] && lit.opacity === 0.5, Type.name + " constructor");
+  check(lit instanceof NodeMaterial && !(lit instanceof THREE[Type.name.replace("Node", "")]), Type.name + " prototype");
+  const diffuse = vec3(1, 0, 0);
+  lit.colorNode = diffuse;
+  check(lit.colorNode === diffuse, Type.name + " color node identity");
+  const outputs = mrt({ accum: diffuse });
+  lit.mrtNode = outputs;
+  const classic = new THREE.MeshBasicMaterial({ opacity: 0.75 });
+  check(lit.copy(classic) === lit && lit.opacity === 0.75, Type.name + " classic copy");
+  check(lit.colorNode === diffuse && lit.mrtNode === outputs, Type.name + " classic copy retains nodes");
+  const duplicate = lit.clone();
+  check(duplicate !== lit && duplicate.mrtNode === outputs, Type.name + " cloned MRT");
+  lit.copy(new Type());
+  check(lit.colorNode === null && lit.mrtNode === null && duplicate.mrtNode === outputs, Type.name + " node copy clears slots");
+}
 const source = new THREE.Texture(); source.name = "testTexture";
 basic.colorNode = texture(source, uv()).rgb;
 check(nodeObject(basic.colorNode) === basic.colorNode, "nodeObject identity");

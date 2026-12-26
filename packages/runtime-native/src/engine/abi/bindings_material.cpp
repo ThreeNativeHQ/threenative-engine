@@ -63,6 +63,14 @@ Color colorArg(const Value& v, Store& store) {
     return color;
 }
 
+template <typename Owner>
+Color& colorField(void* self, Color Owner::*field) {
+    return as<Owner>(self)->*field;
+}
+Color& colorField(void* self, Color MaterialColors::*field) {
+    return as<Material>(self)->colorStorage.get()->*field;
+}
+
 /** Registers `<prefix>.x`/`y`/`z` for a Color field, read and written; `update` bumps a material. */
 template <typename Owner>
 void nestedColor(ClassBinding& b, const char* prefix, Color Owner::*field, bool update) {
@@ -70,11 +78,11 @@ void nestedColor(ClassBinding& b, const char* prefix, Color Owner::*field, bool 
     for (int i = 0; i < 3; ++i) {
         const std::string path = std::string(prefix) + "." + names[i];
         b.getters[path] = [field, i](void* self) {
-            const Color& c = as<Owner>(self)->*field;
+            const Color& c = colorField(self, field);
             return Value::of(i == 0 ? c.r : (i == 1 ? c.g : c.b));
         };
         b.setters[path] = [field, i, update](void* self, const Value& v) {
-            Color& c = as<Owner>(self)->*field;
+            Color& c = colorField(self, field);
             (i == 0 ? c.r : (i == 1 ? c.g : c.b)) = number(v);
             if (update) as<Material>(self)->needsUpdate();
         };
@@ -93,7 +101,7 @@ Method memberAliasMethod(M Owner::*field, const char* cls) {
 template <typename Owner>
 Setter colorSetter(Color Owner::*field, bool update) {
     return [field, update](void* self, const Value& v, Store& store) {
-        setColorRepresentation(as<Owner>(self)->*field, v, store);
+        setColorRepresentation(colorField(self, field), v, store);
         if (update) as<Material>(self)->needsUpdate();
     };
 }
@@ -162,13 +170,39 @@ void materialNumberOption(ClassBinding& b, const char* name, double initial) {
     b.setters[name] = [name, initial](void* self, const Value& v) {
         if (v.kind == Value::Kind::Undefined || v.kind == Value::Kind::Null) return;
         auto& material = *as<Material>(self);
-        material.*Field = number(v);
+        const double next = number(v);
+        if constexpr (Field == &Material::combine || Field == &Material::reflectivity) {
+            if (material.nodeMaterial) {
+                material.setNumber(Field, next);
+                if (Field == &Material::combine && shader::litCombine(next) == shader::LitCombine::Unsupported)
+                    warnIgnoredOption<Field>(material.typeName(), name);
+                return;
+            }
+        }
+        material.*Field = next;
         if (material.*Field != initial) warnIgnoredOption<Field>(material.typeName(), name);
     };
 }
 
+void checkBlendColor(const Material& material) {
+    const auto& color = *material.blendColor;
+    if (color.r != 0 || color.g != 0 || color.b != 0)
+        warnIgnoredOption<&Material::blendColor>(material.typeName(), "blendColor");
+}
+
 void registerMaterialBase(ClassBinding& b) {
+    b.members["blendColor"] = [](void* self, const Args&, Store& store) {
+        auto& material = *as<Material>(self);
+        checkBlendColor(material);
+        return store.share("Color", material.blendColor);
+    };
+    b.setters["blendColor"] = [](void* self, const Value& v, Store& store) {
+        auto& material = *as<Material>(self);
+        material.blendColor = store.shared<Color>(v, "Color");
+        checkBlendColor(material);
+    };
     b.methods["clone"] = [](void* self, const Args&, Store& store) {
+        checkBlendColor(*as<Material>(self));
         const std::shared_ptr<Material> copy = as<Material>(self)->clone();
         return store.adopt(std::string(copy->typeName()), std::static_pointer_cast<void>(copy));
     };
@@ -179,6 +213,7 @@ void registerMaterialBase(ClassBinding& b) {
     b.methods["dispose"] = [](void* self, const Args&, Store&) { as<Material>(self)->dispose(); return Value::undefined(); };
     b.methods["copy"] = [](void* self, const Args& a, Store& store) {
         as<Material>(self)->copy(*store.shared<Material>(a.at(0), "Material"));
+        checkBlendColor(*as<Material>(self));
         return chain();
     };
     b.getters["type"] = [](void* self) { return string(std::string(as<Material>(self)->typeName())); };
@@ -202,6 +237,20 @@ void registerMaterialBase(ClassBinding& b) {
 
     materialNumberOption<&Material::depthFunc>(b, "depthFunc", 3);
     materialOption<&Material::allowOverride, true>(b, "allowOverride");
+    b.members["clippingPlanes"] = [](void* self, const Args&, Store& store) {
+        const auto& planes = as<Material>(self)->clippingPlanes;
+        return planes ? clippingPlaneRefs(store, *planes) : Value{};
+    };
+    b.setters["clippingPlanes"] = [](void* self, const Value& value, Store& store) {
+        auto& material = *as<Material>(self);
+        if (value.kind == Value::Kind::Null) {
+            material.clippingPlanes.reset();
+            return;
+        }
+        material.clippingPlanes = clippingPlaneList(value, store);
+        if (!material.clippingPlanes->empty())
+            warnIgnoredOption<&Material::clippingPlanes>(material.typeName(), "clippingPlanes");
+    };
     materialOption<&Material::clipIntersection>(b, "clipIntersection");
     materialOption<&Material::clipShadows>(b, "clipShadows");
     materialOption<&Material::dithering>(b, "dithering");
@@ -313,9 +362,12 @@ void registerMaterialBase(ClassBinding& b) {
 }
 
 /** A Color field read by component, as the member alias, and written whole. */
-void materialColor(ClassBinding& b, const char* name, Color Material::*field) {
+void materialColor(ClassBinding& b, const char* name, Color MaterialColors::*field) {
     nestedColor(b, name, field, true);
-    fixedMember(b, name, memberAliasMethod(field, "Color"));
+    fixedMember(b, name, [field](void* self, const Args&, Store& store) {
+        const auto& storage = as<Material>(self)->colorStorage;
+        return store.share("Color", std::shared_ptr<Color>(storage, &(storage.get()->*field)));
+    });
     b.setters[name] = colorSetter(field, true);
 }
 
@@ -343,7 +395,7 @@ void materialMapSlot(ClassBinding& b, const std::string& slot = "map") {
 
 /** Exactly the fields three declares on each class, so a class publishes no sibling's surface. */
 void registerTypeFields(ClassBinding& b, MaterialType type) {
-    materialColor(b, "color", &Material::color);
+    materialColor(b, "color", &MaterialColors::color);
     materialMapSlot(b);
     if (type == MaterialType::Basic) return;
     materialBool(b, "flatShading", &Material::flatShading);
@@ -352,7 +404,7 @@ void registerTypeFields(ClassBinding& b, MaterialType type) {
     // Its Subsurface Color (PRD-643), another engine field: undefined until set, as three reads an unset one.
     b.members["subsurfaceColor"] = [](void* self, const Args&, Store& store) -> Value {
         Material& material = *as<Material>(self);
-        return material.hasSubsurfaceColor ? memberAlias(store, self, material.subsurfaceColor, "Color") : Value::undefined();
+        return material.hasSubsurfaceColor ? store.share("Color", std::shared_ptr<Color>(material.colorStorage, &material.subsurfaceColor)) : Value::undefined();
     };
     b.setters["subsurfaceColor"] = [](void* self, const Value& v, Store& store) {
         Material& material = *as<Material>(self);
@@ -381,11 +433,33 @@ void registerTypeFields(ClassBinding& b, MaterialType type) {
         as<Material>(self)->normalScale.copy(store.ref<Vector2>(v, "Vector2"));
         as<Material>(self)->needsUpdate();
     };
-    materialColor(b, "emissive", &Material::emissive);
+    materialColor(b, "emissive", &MaterialColors::emissive);
     materialNumber(b, "emissiveIntensity", &Material::emissiveIntensity);
+    if (type == MaterialType::Lambert || type == MaterialType::Phong) {
+        // Texture ownership is shared with Standard. RenderDatabase diagnoses unsupported maps.
+        for (const char* slot : {"lightMap", "aoMap", "emissiveMap", "bumpMap", "displacementMap",
+                                "specularMap", "alphaMap", "envMap"})
+            materialMapSlot(b, slot);
+        materialNumberOption<&Material::lightMapIntensity>(b, "lightMapIntensity", 1);
+        materialNumberOption<&Material::aoMapIntensity>(b, "aoMapIntensity", 1);
+        materialNumberOption<&Material::bumpScale>(b, "bumpScale", 1);
+        materialNumberOption<&Material::normalMapType>(b, "normalMapType", 0);
+        materialNumberOption<&Material::displacementScale>(b, "displacementScale", 1);
+        materialNumberOption<&Material::displacementBias>(b, "displacementBias", 0);
+        materialNumberOption<&Material::combine>(b, "combine", 0);
+        materialNumberOption<&Material::reflectivity>(b, "reflectivity", 1);
+        materialNumberOption<&Material::refractionRatio>(b, "refractionRatio", 0.98);
+        materialNumberOption<&Material::envMapIntensity>(b, "envMapIntensity", 1);
+        fixedMember(b, "envMapRotation", memberAliasMethod(&Material::envMapRotation, "Euler"));
+        b.setters["envMapRotation"] = [](void* self, const Value& value, Store& store) {
+            auto& m = *as<Material>(self);
+            m.envMapRotation.copy(store.ref<Euler>(value, "Euler"));
+            warnIgnoredOption<&Material::envMapRotation>(m.typeName(), "envMapRotation");
+        };
+    }
     if (type == MaterialType::Lambert) return;
     if (type == MaterialType::Phong) {
-        materialColor(b, "specular", &Material::specular);
+        materialColor(b, "specular", &MaterialColors::specular);
         materialNumber(b, "shininess", &Material::shininess);
         return;
     }
@@ -402,7 +476,7 @@ void registerTypeFields(ClassBinding& b, MaterialType type) {
     if (type == MaterialType::Standard) return;
     materialNumber(b, "ior", &Material::ior);
     materialNumber(b, "specularIntensity", &Material::specularIntensity);
-    materialColor(b, "specularColor", &Material::specularColor);
+    materialColor(b, "specularColor", &MaterialColors::specularColor);
     // The physical program's own PbrMaps: specularColorMap, specularIntensityMap and the clearcoat maps.
     for (int k = shader::kStandardPbrMapCount; k < shader::kPbrMapCount; ++k) materialMapSlot(b, shader::kPbrMapNames[k]);
     materialNumber(b, "clearcoat", &Material::clearcoat);
@@ -448,6 +522,8 @@ void registerMeshMaterial(ClassBinding& b, MaterialType type, bool node = false,
     if (!raw)
         registerTypeFields(b, type);
     if (!node) return;
+    const bool phongLighting = type == MaterialType::Lambert || type == MaterialType::Phong;
+    if (phongLighting) materialBool(b, "lights", &Material::lights);
     using Nodes = shader::MaterialNodes;
     for (const auto& [name, field] : std::initializer_list<std::pair<const char*, shader::graph::Node Nodes::*>>{
              {"fragmentNode", &Nodes::fragmentNode},
@@ -456,19 +532,37 @@ void registerMeshMaterial(ClassBinding& b, MaterialType type, bool node = false,
              {"normalNode", &Nodes::normalNode},
              {"opacityNode", &Nodes::opacityNode},
              {"emissiveNode", &Nodes::emissiveNode},
+             {"backdropNode", &Nodes::backdropNode},
+             {"backdropAlphaNode", &Nodes::backdropAlphaNode},
+             {"outputNode", &Nodes::outputNode},
+             {"shininessNode", &Nodes::shininessNode},
+             {"specularNode", &Nodes::specularNode},
              {"roughnessNode", &Nodes::roughnessNode},
              {"metalnessNode", &Nodes::metalnessNode},
              {"vertexNode", &Nodes::vertexNode},
              {"aoNode", &Nodes::aoNode},
+             {"lightMapNode", &Nodes::lightMapNode},
              {"irradianceNode", &Nodes::irradianceNode},
              {"envNode", &Nodes::envNode},
              {"depthNode", &Nodes::depthNode},
+             {"receivedShadowPositionNode", &Nodes::receivedShadowPositionNode},
              {"castShadowPositionNode", &Nodes::castShadowPositionNode},
              {"maskNode", &Nodes::maskNode},
              {"maskShadowNode", &Nodes::maskShadowNode},
              {"alphaTestNode", &Nodes::alphaTestNode}}) {
         if (raw && (std::string_view(name) == "emissiveNode" || std::string_view(name) == "roughnessNode" ||
                     std::string_view(name) == "metalnessNode"))
+            continue;
+        if (!phongLighting && (field == &Nodes::backdropNode || field == &Nodes::backdropAlphaNode ||
+                               field == &Nodes::outputNode || field == &Nodes::receivedShadowPositionNode))
+            continue;
+        if (type != MaterialType::Phong && (field == &Nodes::shininessNode || field == &Nodes::specularNode))
+            continue;
+        if (!phongLighting && field == &Nodes::lightMapNode) continue;
+        // buildLit only lowers the slots it consumes. Keep the PBR-only and
+        // unimplemented overrides off the Lambert and Phong binding surfaces.
+        if (phongLighting && (field == &Nodes::roughnessNode || field == &Nodes::metalnessNode ||
+                              field == &Nodes::irradianceNode))
             continue;
         b.getters[name] = [field](void* self) { return Value::shaderNode(as<Material>(self)->nodes.*field); };
         b.setters[name] = [field, name](void* self, const Value& v) {
@@ -477,6 +571,22 @@ void registerMeshMaterial(ClassBinding& b, MaterialType type, bool node = false,
             as<Material>(self)->nodes.*field = v.node;
             as<Material>(self)->needsUpdate();
         };
+    }
+    if (phongLighting) {
+        for (const std::string slot : {"geometryNode", "contextNode", "castShadowNode", "receivedShadowNode"}) {
+            b.getters[slot] = [slot](void* self) {
+                const auto& graphs = as<Material>(self)->unsupportedGraphs;
+                const auto it = graphs.find(slot);
+                return Value::shaderNode(it == graphs.end() ? nullptr : it->second);
+            };
+            b.setters[slot] = [slot](void* self, const Value& value) {
+                auto& m = *as<Material>(self);
+                if (value.kind == Value::Kind::Null) m.unsupportedGraphs.erase(slot);
+                else if (value.kind == Value::Kind::ShaderNode && value.node) m.unsupportedGraphs[slot] = value.node;
+                else throw Unsupported{slot + " must be a shader node or null"};
+                m.needsUpdate();
+            };
+        }
     }
     // three's mrtNode: the material's custom colour attachments by slot name, as a record of shader nodes. The V8 and
     // browser facades set one slot at a time through the "mrtNode.<name>" setter path (abi.cpp); this record form
@@ -1554,6 +1664,8 @@ void registerMaterialBindings(Registry& classes) {
     registerMeshMaterial(classes["NodeMaterial"], MaterialType::Basic, true, true);
     registerMeshMaterial(classes["MeshBasicNodeMaterial"], MaterialType::Basic, true);
     materialNumber(classes["MeshBasicNodeMaterial"], "aoMapIntensity", &Material::aoMapIntensity);
+    registerMeshMaterial(classes["MeshLambertNodeMaterial"], MaterialType::Lambert, true);
+    registerMeshMaterial(classes["MeshPhongNodeMaterial"], MaterialType::Phong, true);
     registerMeshMaterial(classes["MeshStandardNodeMaterial"], MaterialType::Standard, true);
     registerMeshMaterial(classes["MeshPhysicalNodeMaterial"], MaterialType::Physical, true);
     registerMeshMaterial(classes["MeshLambertMaterial"], MaterialType::Lambert);
@@ -1561,9 +1673,11 @@ void registerMaterialBindings(Registry& classes) {
     registerMeshMaterial(classes["MeshStandardMaterial"], MaterialType::Standard);
     registerMeshMaterial(classes["MeshPhysicalMaterial"], MaterialType::Physical);
     for (const char* cls : {"MeshBasicMaterial", "MeshBasicNodeMaterial", "MeshLambertMaterial",
+                            "MeshLambertNodeMaterial", "MeshPhongNodeMaterial",
                             "MeshPhongMaterial", "MeshStandardMaterial", "MeshStandardNodeMaterial",
                             "MeshPhysicalMaterial", "MeshPhysicalNodeMaterial"}) {
         auto& b = classes[cls];
+        materialOption<&Material::wireframe>(b, "wireframe");
         strokeString(b, "wireframeLinecap", &Material::Stroke::cap);
         strokeString(b, "wireframeLinejoin", &Material::Stroke::join);
         b.getters["wireframeLinewidth"] = [](void* self) { return Value::of(as<Material>(self)->stroke.width); };
@@ -1620,7 +1734,11 @@ void registerMaterialBindings(Registry& classes) {
                 const auto setter = setters.find(key);
                 if (setter == setters.end())
                     throw Unsupported{"TN_NATIVE_MATERIAL_PARAMETER: " + className + "." + key + " is not a bound material property"};
-                setter->second(self, value, store);
+                if (key == "blendColor") {
+                    auto& material = *as<Material>(self);
+                    setColorRepresentation(*material.blendColor, value, store);
+                    checkBlendColor(material);
+                } else setter->second(self, value, store);
             }
             return Value{Value::Kind::Undefined};
         };

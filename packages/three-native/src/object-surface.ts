@@ -1680,11 +1680,17 @@ export function defineStorageImages(classes: Readonly<Record<string, unknown>>) 
 
 // The engine retains Plane objects. Keep the public array identity across reads, including
 // arrays assigned by the caller, whose in-place edits are published on the next read.
-function defineClippingPlanes(group: Constructor): void {
-  const field = Object.getOwnPropertyDescriptor(group.prototype, "clippingPlanes");
+const planeSync = new WeakMap<object, () => void>();
+const planeSurfaces = new WeakSet<object>();
+function defineClippingPlanes(group: Constructor, material = false): void {
+  const proto = group.prototype as Prototype;
+  if (planeSurfaces.has(proto)) return;
+  const key = Object.hasOwn(proto, "__tnMaterialPlanes") ? "__tnMaterialPlanes" : "clippingPlanes";
+  const field = Object.getOwnPropertyDescriptor(proto, key);
   const read = field?.get;
   const write = field?.set;
   if (!read || !write) return;
+  planeSurfaces.add(proto);
   const views = new WeakMap<object, { array: object[]; sent: object[] }>();
   const same = (a: object[], b: object[]) => a.length === b.length && b.every((p, i) => p === a[i]);
   // Array splice/shift and callers resizing before filling can leave temporary holes.
@@ -1701,14 +1707,21 @@ function defineClippingPlanes(group: Constructor): void {
       if (Object.hasOwn(array, i)) sent.push(array[i] as object);
     write.call(owner, sent);
     views.set(owner, { array, sent });
-    if (!warned && sent.length) {
+    if (material) {
+      // The raw assigned array is not a proxy. Publish edits before an engine copy,
+      // including one to a different material class, without reading an unchanged list.
+      planeSync.set(owner, () => {
+        if (!complete(array)) throw new TypeError("Cannot copy sparse material clipping planes");
+        if (!same(array, sent)) publish(owner, array);
+      });
+    } else if (!warned && sent.length) {
       warned = true;
       console.warn(
         'TN_NATIVE_FIELD_UNSUPPORTED: ClippingGroup.clippingPlanes are retained but do not clip rendered geometry or shadows. Set engine: "threejs" for clipping.',
       );
     }
   };
-  Object.defineProperty(group.prototype, "clippingPlanes", {
+  const view: PropertyDescriptor = {
     configurable: true,
     get(this: object) {
       const held = views.get(this);
@@ -1716,7 +1729,12 @@ function defineClippingPlanes(group: Constructor): void {
         if (!complete(held.array)) return held.array;
         publish(this, held.array);
       }
-      const current = read.call(this) as object[];
+      const current = read.call(this) as object[] | null;
+      if (current === null) {
+        views.delete(this);
+        planeSync.delete(this);
+        return null;
+      }
       if (held && same(current, held.array)) return held.array;
       const ref = new WeakRef(this);
       const array: object[] = new Proxy(current, {
@@ -1742,11 +1760,34 @@ function defineClippingPlanes(group: Constructor): void {
       views.set(this, { array, sent: current.slice() });
       return array;
     },
-    set(this: object, value: object[]) {
-      if (!Array.isArray(value)) throw new TypeError("ClippingGroup.clippingPlanes needs an array");
+    set(this: object, value: object[] | null) {
+      if (material && value === null) {
+        write.call(this, null);
+        views.delete(this);
+        planeSync.delete(this);
+        return;
+      }
+      if (!Array.isArray(value)) throw new TypeError("clippingPlanes needs an array");
       publish(this, value);
     },
-  });
+  };
+  Object.defineProperty(proto, key, view);
+  if (!material) return;
+  if (key !== "clippingPlanes") Object.defineProperty(proto, "clippingPlanes", view);
+  for (const method of ["clone", "copy"]) {
+    const invoke = proto[method];
+    if (typeof invoke !== "function") continue;
+    proto[method] = function (this: object, ...args: unknown[]) {
+      const source = method === "clone" ? this : args[0];
+      if (source && typeof source === "object") planeSync.get(source)?.();
+      const result = Reflect.apply(invoke, this, args);
+      if (method === "copy") {
+        views.delete(this);
+        planeSync.delete(this);
+      }
+      return result;
+    };
+  }
 }
 
 /** Attaches the shared views to a back end's engine classes. */
@@ -1779,6 +1820,8 @@ export function defineObjectSurface(classes: ISurfaceClasses): void {
 const FLAGGED_CLASSES = [
   "NodeMaterial",
   "MeshBasicNodeMaterial",
+  "MeshLambertNodeMaterial",
+  "MeshPhongNodeMaterial",
   "MeshStandardNodeMaterial",
   "MeshPhysicalNodeMaterial",
   "SpriteNodeMaterial",
@@ -2101,6 +2144,13 @@ export function defineClassStatics(classes: Readonly<Record<string, unknown>>): 
     object3D.DEFAULT_UP ??= new Vec3(0, 1, 0);
     object3D.DEFAULT_MATRIX_AUTO_UPDATE ??= true;
     object3D.DEFAULT_MATRIX_WORLD_AUTO_UPDATE ??= true;
+  }
+
+  for (const name of Object.getOwnPropertyNames(classes)) {
+    if (!name.endsWith("Material")) continue;
+    const type = Object.getOwnPropertyDescriptor(classes, name)?.value;
+    if (typeof type === "function" && type.prototype)
+      defineClippingPlanes(type as Constructor, true);
   }
 
   if (typeof classes.DataArrayTexture === "function")

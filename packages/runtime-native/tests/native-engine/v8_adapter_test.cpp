@@ -798,6 +798,38 @@ void mrtNode() {
         copy.copy(mrtMaterial);
         return copy.mrtNode === null && clone.mrtNode === empty;
     })())JS")->IsTrue());
+    // A classic source has no node slots. Preserve both the MRT wrapper (including
+    // its pass marker) and the engine graph, then clear both on an empty node copy.
+    for (const char* name : {"MeshLambertNodeMaterial", "MeshPhongNodeMaterial"}) {
+        ctx->Global()->Set(ctx, v8::String::NewFromUtf8Literal(rt.isolate, "Lit"), evaluate(name)).Check();
+        const auto lit = evaluate(R"JS((() => {
+            const dst = new Lit();
+            globalThis.litColor = tsl.vec3(1, 0, 0);
+            dst.colorNode = litColor;
+            const output = Object.freeze({ isMRTSlot: true, name: 'output' });
+            globalThis.litMrt = { isMRTNode: true, outputs: { output, diagnostic: tsl.vec4(0, 1, 0, 1) } };
+            globalThis.litCopy = dst;
+            dst.mrtNode = litMrt;
+            return dst;
+        })())JS");
+        tn_handle_t dst{};
+        CHECK(adapter.unwrap(lit, dst));
+        const auto before = tn::abi::mrtOutputs(dst);
+        CHECK(before.size() == 1 && before.front().first == "diagnostic");
+        CHECK(evaluate(R"JS((() => {
+            const classic = new MeshBasicMaterial({ opacity: 0.75 });
+            return litCopy.copy(classic) === litCopy && litCopy.opacity === 0.75 &&
+                litColor !== null && litCopy.colorNode === litColor && litCopy.mrtNode === litMrt;
+        })())JS")->IsTrue());
+        CHECK(tn::abi::mrtOutputs(dst) == before);
+        CHECK(evaluate(R"JS((() => {
+            const clone = litCopy.clone();
+            litCopy.copy(new Lit());
+            return clone !== litCopy && clone.mrtNode === litMrt && clone.colorNode === litColor &&
+                litCopy.mrtNode === null && litCopy.colorNode === null;
+        })())JS")->IsTrue());
+        CHECK(tn::abi::mrtOutputs(dst).empty());
+    }
 }
 
 void tslApi() {
@@ -2618,6 +2650,65 @@ void jsMathMembers() {
     adapter.setJsMath(true);
     const std::string got = run(rt, adapter, R"JS(
         const material = new MeshStandardMaterial();
+        const tint = new Color(0.25, 0.5, 0.75);
+        const dst = new MeshStandardMaterial({ blendColor: tint });
+        const old = dst.blendColor;
+        if (old === tint || old.g !== 0.5) throw new Error("blendColor parameters");
+        dst.blendColor = tint;
+        material.blendColor = tint;
+        tint.r = 0.875;
+        if (dst.blendColor !== tint || dst.clone().blendColor.r !== 0.875) throw new Error("blendColor assignment");
+        dst.setValues({ blendColor: 0xff0000 });
+        if (tint.g !== 0 || material.blendColor !== tint || old.g !== 0.5) throw new Error("blendColor setValues");
+        const src = new MeshStandardMaterial({ blendColor: 0x00ff00 });
+        dst.copy(src);
+        if (dst.blendColor !== tint || tint.g !== 1 || tint.r !== 0) throw new Error("blendColor copy");
+        material.blendColor = src.blendColor;
+        src.blendColor.b = 0.625;
+        if (material.blendColor !== src.blendColor || material.clone().blendColor.b !== 0.625)
+            throw new Error("blendColor view assignment");
+        {
+            const dst = new MeshStandardMaterial();
+            const original = dst.blendColor;
+            const fault = {};
+            const expectFailure = (input, expected) => {
+                const before = Object.getOwnPropertyDescriptors(input);
+                let error;
+                try { dst.blendColor = input; } catch (caught) { error = caught; }
+                if (expected === TypeError ? !(error instanceof TypeError) : error !== expected)
+                    throw new Error("blendColor lost the original exception");
+                if (dst.blendColor !== original) throw new Error("blendColor changed on failure");
+                for (const lane of ["r", "g", "b"]) {
+                    const now = Object.getOwnPropertyDescriptor(input, lane);
+                    for (const key of ["get", "set", "value", "writable", "configurable", "enumerable"])
+                        if (now[key] !== before[lane][key]) throw new Error("partial Color promotion: " + lane);
+                }
+            };
+            const locked = new Color(1, 0, 0);
+            Object.defineProperty(locked, "g", { configurable: false });
+            expectFailure(locked, TypeError);
+            const throwing = new Color(1, 0, 0);
+            const reads = [];
+            Object.defineProperty(throwing, "r", { get() { reads.push("r"); return 1; } });
+            Object.defineProperty(throwing, "g", { get() { reads.push("g"); throw fault; } });
+            Object.defineProperty(throwing, "b", { get() { reads.push("b"); return 0; } });
+            expectFailure(throwing, fault);
+            if (reads.join() !== "r,g") throw new Error("Color reads continued after a throw");
+            const conversion = new Color(1, 0, 0);
+            conversion.g = { valueOf() { throw fault; } };
+            expectFailure(conversion, fault);
+            const tagged = new Color();
+            Object.defineProperty(tagged, "$tn", { get() { throw fault; } });
+            expectFailure(tagged, fault);
+            const next = new Color(0.25, 0.5, 0.75);
+            Object.defineProperty(next, "g", { enumerable: false });
+            Object.defineProperty(next, "b", { writable: false });
+            dst.blendColor = next;
+            next.r = 0.875;
+            if (dst.blendColor !== next || dst.clone().blendColor.r !== 0.875 ||
+                Object.keys(next).includes("g") || Reflect.set(next, "b", 1) || next.b !== 0.75)
+                throw new Error("Color promotion did not preserve channel attributes");
+        }
         material.color.r = 0.25; material.color.set(0.25, 0.5, 0.75);
         const copy = material.clone();
         const color = `${copy.color.r} ${copy.color.g} ${copy.color.b} ${copy.color.isColor} ${material.color === material.color}`;

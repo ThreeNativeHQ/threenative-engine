@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <string>
+#include <vector>
 #include <string_view>
 
 #include "engine/foundation/math/Color.h"
@@ -29,6 +30,8 @@
 
 namespace tn::engine {
 
+class Plane;
+
 enum class MaterialType : uint8_t { Basic, Lambert, Phong, Standard, Physical };
 enum class Side : uint8_t { Front = 0, Back = 1, Double = 2 };  // three's FrontSide/BackSide/DoubleSide
 /** three's blending modes: NoBlending 0 ... CustomBlending 5 (Subtractive and Multiply need premultipliedAlpha). */
@@ -39,7 +42,39 @@ struct MaterialEvents : EventDispatcher {
     MaterialEvents() = default;
 };
 
-class Material {
+// A material may assign another material's color to blendColor in either direction.
+// Alias only the channel storage, so two such references never retain the materials.
+struct MaterialColors {
+    Color color{1, 1, 1}, emissive{0, 0, 0}, specular, specularColor{1, 1, 1}, initialBlend{0, 0, 0}, subsurfaceColor{0, 0, 0};
+};
+
+struct MaterialColorSlots {
+    const std::shared_ptr<MaterialColors> colorStorage = std::make_shared<MaterialColors>();
+    Color& subsurfaceColor = colorStorage->subsurfaceColor;
+    Color& color = colorStorage->color;
+    Color& emissive = colorStorage->emissive;
+    Color& specular = colorStorage->specular;
+    Color& specularColor = colorStorage->specularColor;
+    // The renderer does not consume constant blend colors.
+    std::shared_ptr<Color> blendColor{colorStorage, &colorStorage->initialBlend};
+
+    MaterialColorSlots() = default;
+    MaterialColorSlots(const MaterialColorSlots& src) : MaterialColorSlots() { *this = src; }
+    MaterialColorSlots& operator=(const MaterialColorSlots& src) {
+        if (this == &src) return *this;
+        // r188's Material.copy writes blendColor first, then the subclass copies
+        // its own channels. A previously detached initialBlend stays untouched.
+        blendColor->copy(*src.blendColor);
+        subsurfaceColor.copy(src.subsurfaceColor);
+        color.copy(src.color);
+        emissive.copy(src.emissive);
+        specular.copy(src.specular);
+        specularColor.copy(src.specularColor);
+        return *this;
+    }
+};
+
+class Material : public MaterialColorSlots {
 private:
     uint32_t version_ = 0, publicVersion_ = 0;
 public:
@@ -75,7 +110,10 @@ public:
     MaterialType type;  // fixed at construction; copy() keeps the target's
     bool nodeMaterial;
     bool rawNodeMaterial = false;
+    bool lights = true;  // Lambert and Phong node materials use scene lighting by default.
     shader::MaterialNodes nodes;
+    // Retain authoring graphs across copies. The renderer explicitly refuses unlowered passes.
+    std::map<std::string, shader::graph::Node> unsupportedGraphs;
     uint32_t id;  // three's material id counter; a clone takes the next one
     std::string name;
     std::string uuid = generateUuid();  // three's: unique per material, new for a clone
@@ -115,6 +153,8 @@ public:
     double depthFunc = 3;  // LessEqualDepth
     bool allowOverride = true;
     bool clipIntersection = false, clipShadows = false, dithering = false;
+    // Null and [] are distinct. Assignment keeps the planes; copy clones each occurrence.
+    std::optional<std::vector<std::shared_ptr<Plane>>> clippingPlanes;
     std::optional<std::string> precision;
     bool depthTest = true;
     bool depthWrite = true;
@@ -151,17 +191,17 @@ public:
     std::shared_ptr<const shader::PositionNode> positionNode;
 
     // Mesh*Material
-    Color color{1, 1, 1};
-    Color emissive{0, 0, 0};
     double emissiveIntensity = 1;
     double roughness = 1;            // Standard, Physical
     double envMapIntensity = 1;
+    Euler envMapRotation;
+    double lightMapIntensity = 1, normalMapType = 0, displacementScale = 1, displacementBias = 0;
+    double combine = 0, reflectivity = 1, refractionRatio = 0.98;
+    bool wireframe = false;
     double metalness = 0;            // Standard, Physical
-    Color specular;                  // Phong: Color(0x111111)
     double shininess = 30;           // Phong
     double ior = 1.5;                // Physical
     double specularIntensity = 1;    // Physical
-    Color specularColor{1, 1, 1};    // Physical
     double clearcoat = 0, sheen = 0, transmission = 0, iridescence = 0, anisotropy = 0, dispersion = 0;
     // CPU property state. No shader contribution yet for these two lobes.
     double diffuseRoughness = 0, retroreflectivity = 0;
@@ -174,7 +214,7 @@ public:
     bool twoSidedFoliage = false;
     /** Unreal's Subsurface Color on a Two Sided Foliage leaf (PRD-643): the sun it lets through. Absent (undefined in
      *  script) until the game sets one, as in three, so a marked material without it takes no transmitted light. */
-    Color subsurfaceColor{0, 0, 0};
+
     bool hasSubsurfaceColor = false;
     /** Unreal's Substrate rough diffuse, the EON model (PRD-653): direct light shades the diffuse lobe with EON, not Lambert. */
     bool roughDiffuse = false;
