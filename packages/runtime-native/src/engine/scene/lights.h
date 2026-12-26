@@ -1,14 +1,15 @@
 #pragma once
 
 // three@0.185.1's lights the native renderer draws (PRD-514): Light, AmbientLight, DirectionalLight,
-// HemisphereLight, PointLight and SpotLight, and their shadows. RectAreaLight has CPU state only. Skipped: LightProbe
-// (not yet drawn), projected and IES map shading, VSM and basic shadow types, toJSON.
+// HemisphereLight, PointLight and SpotLight, and their shadows. RectAreaLight and LightProbe have CPU state only.
+// Skipped: projected and IES map shading, VSM and basic shadow types, toJSON.
 
 #include <memory>
 #include <optional>
 #include <string>
 
 #include "engine/foundation/math/Color.h"
+#include "engine/foundation/math/Primitives.h"
 #include "engine/foundation/math/Vector.h"
 #include "engine/scene/camera.h"
 #include "engine/scene/object3d.h"
@@ -37,6 +38,16 @@ public:
     double width, height;
     [[nodiscard]] double power() const;
     void setPower(double lumens);
+};
+
+/** three r188 retains the caller's harmonics but no longer evaluates probes in the renderer. */
+class LightProbe : public Light {
+public:
+    explicit LightProbe(std::shared_ptr<SphericalHarmonics3> harmonics = std::make_shared<SphericalHarmonics3>(),
+                        double intensity = 1)
+        : Light(Color(1, 1, 1), intensity), sh(std::move(harmonics)) {}
+    [[nodiscard]] std::string_view type() const override { return "LightProbe"; }
+    std::shared_ptr<SphericalHarmonics3> sh;
 };
 
 class AmbientLight : public Light {

@@ -38409,6 +38409,354 @@
         }
       ],
       "methods": []
+    },
+    {
+      "name": "LightProbe",
+      "kind": "class",
+      "source": "three",
+      "status": {
+        "kind": "supported"
+      },
+      "extends": "Object3D",
+      "constructor": [
+        {
+          "name": "sh",
+          "type": "SphericalHarmonics3",
+          "optional": true
+        },
+        {
+          "name": "intensity",
+          "type": "number",
+          "optional": true
+        }
+      ],
+      "fields": [
+        {
+          "name": "intensity",
+          "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "color",
+          "type": "Color",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "sh",
+          "type": "SphericalHarmonics3",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        }
+      ],
+      "methods": []
+    },
+    {
+      "name": "SphericalHarmonics3",
+      "kind": "class",
+      "source": "three",
+      "status": {
+        "kind": "supported"
+      },
+      "extends": null,
+      "constructor": [],
+      "fields": [
+        {
+          "name": "isSphericalHarmonics3",
+          "type": "true",
+          "mutable": false,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "coefficients",
+          "type": "Array<Vector3>",
+          "mutable": false,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        }
+      ],
+      "methods": [
+        {
+          "name": "add",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "sh",
+                  "type": "SphericalHarmonics3",
+                  "optional": false
+                }
+              ],
+              "returns": "SphericalHarmonics3"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "addScaledSH",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "sh",
+                  "type": "SphericalHarmonics3",
+                  "optional": false
+                },
+                {
+                  "name": "s",
+                  "type": "number",
+                  "optional": false
+                }
+              ],
+              "returns": "SphericalHarmonics3"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "clone",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "this"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "copy",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "sh",
+                  "type": "SphericalHarmonics3",
+                  "optional": false
+                }
+              ],
+              "returns": "SphericalHarmonics3"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "equals",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "sh",
+                  "type": "SphericalHarmonics3",
+                  "optional": false
+                }
+              ],
+              "returns": "boolean"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "fromArray",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "array",
+                  "type": "number[] | ArrayLike<number>",
+                  "optional": false
+                },
+                {
+                  "name": "offset",
+                  "type": "number",
+                  "optional": true
+                }
+              ],
+              "returns": "this"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "getAt",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "normal",
+                  "type": "Vector3",
+                  "optional": false
+                },
+                {
+                  "name": "target",
+                  "type": "Vector3",
+                  "optional": false
+                }
+              ],
+              "returns": "Vector3"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "getIrradianceAt",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "normal",
+                  "type": "Vector3",
+                  "optional": false
+                },
+                {
+                  "name": "target",
+                  "type": "Vector3",
+                  "optional": false
+                }
+              ],
+              "returns": "Vector3"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "lerp",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "sh",
+                  "type": "SphericalHarmonics3",
+                  "optional": false
+                },
+                {
+                  "name": "alpha",
+                  "type": "number",
+                  "optional": false
+                }
+              ],
+              "returns": "SphericalHarmonics3"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "scale",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "s",
+                  "type": "number",
+                  "optional": false
+                }
+              ],
+              "returns": "SphericalHarmonics3"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "set",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "coefficients",
+                  "type": "Array<Vector3>",
+                  "optional": false
+                }
+              ],
+              "returns": "SphericalHarmonics3"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "toArray",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "array",
+                  "type": "number[]",
+                  "optional": true
+                },
+                {
+                  "name": "offset",
+                  "type": "number",
+                  "optional": true
+                }
+              ],
+              "returns": "number[]"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "zero",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "SphericalHarmonics3"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        }
+      ]
     }
   ]
 }

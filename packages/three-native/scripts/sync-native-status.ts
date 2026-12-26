@@ -796,6 +796,11 @@ function ensureSupportedClasses(
       if (!spot || parent !== "SpotLight") throw Error(`Expected ${name} to inherit SpotLight`);
       entry.extends = parent;
       entry.constructor = spot.constructor.map((parameter) => ({ ...parameter }));
+    } else if (name === "LightProbe") {
+      entry.constructor = [
+        { name: "sh", type: "SphericalHarmonics3", optional: true },
+        { name: "intensity", type: "number", optional: true },
+      ];
     } else if (name === "LightShadow") {
       entry.constructor = [{ name: "camera", type: "Camera | null", optional: true }];
     } else if (parent === "LightShadow") {

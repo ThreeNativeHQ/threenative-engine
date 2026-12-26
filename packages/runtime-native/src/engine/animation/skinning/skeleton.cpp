@@ -596,6 +596,7 @@ std::shared_ptr<Object3D> makeEmptyClone(const Object3D& source, std::string& er
     if (kind == "OrthographicCamera") return std::make_shared<OrthographicCamera>();
     if (kind == "Camera") return std::make_shared<Camera>();
     if (kind == "AmbientLight") return std::make_shared<AmbientLight>();
+    if (kind == "LightProbe") return std::make_shared<LightProbe>();
     if (kind == "HemisphereLight") return std::make_shared<HemisphereLight>();
     if (kind == "DirectionalLight") return std::make_shared<DirectionalLight>();
     if (kind == "PointLight") return std::make_shared<PointLight>();
@@ -701,7 +702,15 @@ bool copyObject(Object3D& target, const Object3D& source, bool recursive, std::s
             dstLight->color.copy(srcLight->color);
             dstLight->intensity = srcLight->intensity;
         }
-        if (auto* dstArea = dynamic_cast<RectAreaLight*>(dstLight)) {
+        if (auto* dstProbe = dynamic_cast<LightProbe*>(dstLight)) {
+            const auto* srcProbe = dynamic_cast<const LightProbe*>(&source);
+            if (!srcProbe || !srcProbe->sh || !dstProbe->sh) {
+                error = "LightProbe.copy requires spherical harmonics";
+                return false;
+            }
+            // The destination's retained sh and coefficient vectors survive copy.
+            dstProbe->sh->copy(*srcProbe->sh);
+        } else if (auto* dstArea = dynamic_cast<RectAreaLight*>(dstLight)) {
             if (const auto* srcArea = dynamic_cast<const RectAreaLight*>(&source)) {
                 dstArea->width = srcArea->width;
                 dstArea->height = srcArea->height;

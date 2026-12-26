@@ -3526,6 +3526,56 @@ function methodCase(
       if (method.startsWith("setRotationFrom")) (target.rotation as Obj).x = 0.7;
       if (method === "clearGroups") (target.addGroup as Fn).call(target, 1, 2, 3);
       const args = list.make(ns);
+      if (className === "SphericalHarmonics3" && (method === "scale" || method === "toArray")) {
+        const sh = target as unknown as Harmonics;
+        sh.coefficients.forEach((v, i) => v.set(i + 1, -2 * i, i + 3));
+        const retained = heldSH(sh);
+        const result = measure(() => Reflect.apply(fn, target, args), target, "coefficients");
+        const values = [...retained(sh), Number(result === sh)];
+        if (method === "toArray" && args.length) {
+          const sink = args[0] as number[];
+          values.push(Number(result === sink), sink.length, ...sink, ...(result as number[]));
+        }
+        return new ObservedEffect(values);
+      }
+      if (className === "LightProbe" && method === "clone") {
+        const light = target as unknown as import("three").LightProbe;
+        const copy = measure(() => Reflect.apply(fn, target, args), target) as typeof light;
+        return new ObservedEffect([
+          Number(copy !== light),
+          Number(copy.constructor === light.constructor),
+          Number(copy.sh !== light.sh),
+          Number(copy.color !== light.color),
+          copy.intensity,
+          copy.color.r,
+          copy.color.g,
+          copy.color.b,
+          ...shValues(copy.sh),
+        ]);
+      }
+      if (className === "SphericalHarmonics3" && method === "fromArray") {
+        const sh = target as unknown as Harmonics;
+        const held = sh.coefficients;
+        const answer = measure(
+          () => Reflect.apply(fn, target, args),
+          target,
+          "isSphericalHarmonics3",
+        );
+        const snapshot = (value: Harmonics) =>
+          [...value.coefficients.flatMap((v) => [v.x, v.y, v.z]), ...value.toArray()].flatMap(
+            (v) => [Number(v === undefined), v === undefined ? 0 : v],
+          );
+        const copy = sh.clone();
+        const values = [
+          Number(answer === sh),
+          Number(held === sh.coefficients),
+          Number(copy.equals(sh)),
+          ...snapshot(sh),
+          ...snapshot(copy),
+        ];
+        held[8]?.set(11, 13, 17);
+        return new ObservedEffect([...values, ...snapshot(sh), ...snapshot(copy)]);
+      }
       if (className === "LightShadow" && method === "getViewport") {
         const shadow = target as unknown as import("three").LightShadow;
         const initial = shadow.getViewport(0);
@@ -5434,6 +5484,38 @@ function fieldCases(
       owner: className,
       run: (ns, measure) => {
         const target = receiver(ns, className);
+        if (className === "LightProbe" && (field === "sh" || field === "color")) {
+          const light = target as unknown as import("three").LightProbe;
+          const held = measure(() => target[field], target);
+          const peer = receiver(ns, className);
+          const values = [Number(held === target[field]), Number(held !== peer[field])];
+          if (field === "sh") {
+            values.push(...shValues(light.sh));
+            light.sh.coefficients[4]?.set(-3, 8, 1);
+            values.push(...shValues(held as Harmonics));
+          } else {
+            const color = held as typeof light.color;
+            values.push(color.r, color.g, color.b);
+            color.setRGB(0.25, 0.5, 0.75);
+            values.push(light.color.r, light.color.g, light.color.b);
+          }
+          return new ObservedEffect(values);
+        }
+        if (className === "SphericalHarmonics3" && field === "coefficients") {
+          const sh = target as unknown as Harmonics;
+          const array = measure(
+            () => sh.coefficients,
+            target,
+            "isSphericalHarmonics3",
+          ) as Harmonics["coefficients"];
+          const before = shValues(sh);
+          array[2]?.set(1, -2, 3);
+          return new ObservedEffect([
+            Number(array === sh.coefficients),
+            ...before,
+            ...shValues(sh),
+          ]);
+        }
         if (className === "LightShadow" && /^(camera|matrix|mapSize)$/u.test(field)) {
           const held = measure(() => target[field], target, "bias");
           const peer = receiver(ns, className);
@@ -6114,6 +6196,267 @@ function upstreamSample(upstream: Ns, className: string): Obj | null {
   } catch {
     return null;
   }
+}
+
+type Harmonics = import("three").SphericalHarmonics3;
+
+function seededSH(ns: Ns, seed: number) {
+  const sh = neu(ns, "SphericalHarmonics3") as unknown as Harmonics;
+  sh.coefficients.forEach((v, i) => v.set(seed + i, seed * (i + 1), i * i - seed));
+  return sh;
+}
+
+function shValues(sh: Harmonics) {
+  const vectors = sh.coefficients;
+  return [
+    Number(sh.isSphericalHarmonics3 === true),
+    Number(sh.coefficients === vectors),
+    vectors.length,
+    new Set(vectors).size,
+    ...vectors.flatMap((v) => [Number(v.isVector3 === true), v.x, v.y, v.z]),
+  ];
+}
+
+function heldSH(sh: Harmonics) {
+  const array = sh.coefficients;
+  const held = [...array];
+  return (after: Harmonics) => [
+    Number(sh === after),
+    Number(array === after.coefficients),
+    ...held.map((v, i) => Number(v === after.coefficients[i])),
+    ...shValues(after),
+  ];
+}
+
+function harmonicCases(): ICase[] {
+  const owner = "SphericalHarmonics3";
+  const cases: ICase[] = [
+    {
+      id: "new SphericalHarmonics3()",
+      owner,
+      run(ns, measure) {
+        const sh = measure(() => neu(ns, owner)) as Harmonics;
+        const peer = neu(ns, owner) as unknown as Harmonics;
+        const before = shValues(sh);
+        sh.coefficients[4]?.set(-10, 20, 5);
+        return new ObservedEffect([
+          Number(sh.constructor === ns[owner]),
+          ...before,
+          ...shValues(sh),
+          ...shValues(peer),
+        ]);
+      },
+    },
+    {
+      id: "SphericalHarmonics3.getBasisAt(Vector3, number[])",
+      owner,
+      run(ns, measure) {
+        const { Vector3, SphericalHarmonics3 } = ns as typeof import("three");
+        const normal = new Vector3(2 / 7, -3 / 7, 6 / 7);
+        const basis = Array<number>(10).fill(51);
+        const result = measure(() => SphericalHarmonics3.getBasisAt(normal, basis));
+        return new ObservedEffect([
+          Number(result === undefined),
+          normal.x,
+          normal.y,
+          normal.z,
+          ...basis,
+        ]);
+      },
+    },
+  ];
+  for (const [method, label] of [
+    ["set", "Vector3[9]"],
+    ["zero", ""],
+    ["add", owner],
+    ["addScaledSH", owner + ", -0.5"],
+    ["scale", "-0.25"],
+    ["lerp", owner + ", 0.375"],
+    ["equals", owner],
+    ["equals", "equal " + owner],
+    ["copy", owner],
+    ["clone", ""],
+    ["getAt", "Vector3, Vector3"],
+    ["getIrradianceAt", "Vector3, Vector3"],
+    ["fromArray", "number[]"],
+    ["fromArray", "number[], 2"],
+    ["fromArray", "Float32Array, 2"],
+    ["toArray", ""],
+    ["toArray", "number[]"],
+    ["toArray", "number[], 2"],
+    ["toArray", "Float32Array, 2"],
+  ] as const) {
+    cases.push({
+      id: owner + "." + method + "(" + label + ")",
+      owner,
+      run(ns, measure) {
+        const sh = seededSH(ns, 3);
+        const retained = heldSH(sh);
+        const other = seededSH(ns, label.startsWith("equal ") ? 3 : -5);
+        const { Vector3 } = ns as typeof import("three");
+        const normal = new Vector3(2 / 7, -3 / 7, 6 / 7);
+        const target = new Vector3(11, 14, 18);
+        const numbers = Array.from({ length: 31 }, (_, i) => i * 2 - 19);
+        const buffer = label.startsWith("Float") ? new Float32Array(numbers) : numbers;
+        const args: Record<string, unknown[]> = {
+          set: [other.coefficients],
+          zero: [],
+          add: [other],
+          addScaledSH: [other, -0.5],
+          scale: [-0.25],
+          lerp: [other, 0.375],
+          equals: [other],
+          copy: [other],
+          clone: [],
+          getAt: [normal, target],
+          getIrradianceAt: [normal, target],
+          fromArray: label.endsWith(", 2") ? [buffer, 2] : [buffer],
+          toArray: label.endsWith(", 2") ? [buffer, 2] : label ? [buffer] : [],
+        };
+        const result = measure(
+          () => Reflect.apply(sh[method] as Fn, sh, args[method] ?? []),
+          sh as unknown as Obj,
+          "coefficients",
+        );
+        const values = [...retained(sh), ...shValues(other)];
+        if (method === "clone") {
+          const copy = result as Harmonics;
+          values.push(Number(copy.constructor === ns[owner]), ...retained(copy));
+          copy.coefficients[8]?.set(11, 13, 15);
+          values.push(...shValues(sh), ...shValues(copy));
+        } else if (method === "equals")
+          values.push(Number(result === true), Number(result === false));
+        else if (method === "getAt" || method === "getIrradianceAt")
+          values.push(
+            Number(result === target),
+            target.x,
+            target.y,
+            target.z,
+            normal.x,
+            normal.y,
+            normal.z,
+          );
+        else if (method === "toArray")
+          values.push(
+            Number(result === buffer),
+            Number(Array.isArray(result)),
+            ...Array.from(result as ArrayLike<number>),
+            ...buffer,
+          );
+        else {
+          values.push(Number(result === sh));
+          if (method === "fromArray") values.push(...buffer);
+          other.coefficients[5]?.set(100, 101, 102);
+          values.push(...shValues(sh));
+        }
+        return new ObservedEffect(values);
+      },
+    });
+  }
+  return cases;
+}
+
+function lightProbeCases(): ICase[] {
+  const owner = "LightProbe";
+  const cases: ICase[] = [];
+  for (const label of ["", "undefined, 0", "SphericalHarmonics3", "SphericalHarmonics3, -2"])
+    cases.push({
+      id: "new LightProbe(" + label + ")",
+      owner,
+      run(ns, measure) {
+        const { LightProbe } = ns as typeof import("three");
+        const sh = seededSH(ns, 4);
+        const args: ConstructorParameters<typeof LightProbe> = !label
+          ? []
+          : label.startsWith("undefined")
+            ? [undefined, 0]
+            : label.endsWith("-2")
+              ? [sh, -2]
+              : [sh];
+        const light = measure(() => new LightProbe(...args)) as import("three").LightProbe;
+        const peer = new LightProbe();
+        const held = light.sh;
+        const before = shValues(held);
+        held.coefficients[3]?.set(40, -1, 2);
+        return new ObservedEffect([
+          Number(light.constructor === LightProbe),
+          Number(light.isLightProbe === true),
+          Number(light.isLight === true),
+          Number(light.type === owner),
+          light.intensity,
+          light.color.r,
+          light.color.g,
+          light.color.b,
+          Number(held === light.sh),
+          Number(held === sh),
+          Number(held !== peer.sh),
+          ...before,
+          ...shValues(light.sh),
+          ...shValues(sh),
+          ...shValues(peer.sh),
+        ]);
+      },
+    });
+  cases.push({
+    id: "LightProbe.sh = SphericalHarmonics3",
+    owner,
+    run(ns, measure) {
+      const { LightProbe } = ns as typeof import("three");
+      const light = new LightProbe(seededSH(ns, 3));
+      const held = light.sh;
+      const replacement = seededSH(ns, 8);
+      const ok = measure(() => Reflect.set(light, "sh", replacement), light as unknown as Obj);
+      replacement.coefficients[6]?.set(51, 52, 53);
+      return new ObservedEffect([
+        Number(ok === true),
+        Number(light.sh === replacement),
+        ...shValues(light.sh),
+        ...shValues(held),
+      ]);
+    },
+  });
+  for (const copy of [true, false])
+    for (const recursive of [undefined, false, true]) {
+      const args = [
+        copy ? "LightProbe" : "",
+        recursive === undefined ? "" : String(recursive),
+      ].filter(Boolean);
+      cases.push({
+        id: "LightProbe." + (copy ? "copy" : "clone") + "(" + args.join(", ") + ") [harmonics]",
+        owner,
+        run(ns, measure) {
+          const { LightProbe, Object3D } = ns as typeof import("three");
+          const source = new LightProbe(seededSH(ns, 4), 2.5);
+          source.color.setRGB(0.125, 0.25, 0.75);
+          source.add(new Object3D());
+          const dst = new LightProbe(seededSH(ns, -3));
+          const retained = heldSH(copy ? dst.sh : source.sh);
+          const flags: [boolean?] = recursive === undefined ? [] : [recursive];
+          const result = measure(
+            () => (copy ? dst.copy(source, ...flags) : source.clone(...flags)),
+            (copy ? dst : source) as unknown as Obj,
+          ) as typeof source;
+          const values = [
+            Number(result === dst),
+            Number(result !== source),
+            Number(result.constructor === LightProbe),
+            Number(result.type === owner),
+            result.intensity,
+            result.color.r,
+            result.color.g,
+            result.color.b,
+            result.children.length,
+            Number(result.children[0] === source.children[0]),
+            Number(result.children[0]?.parent === result),
+            Number(result.sh !== source.sh),
+            ...retained(result.sh),
+          ];
+          result.sh.coefficients[0]?.set(-11, 5, 0);
+          return new ObservedEffect([...values, ...shValues(source.sh), ...shValues(result.sh)]);
+        },
+      });
+    }
+  return cases;
 }
 
 export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
@@ -6937,6 +7280,7 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
     if (className === "PerspectiveCamera" || className === "OrthographicCamera")
       for (const copy of [false, true])
         for (const clear of [false, true]) cases.push(cameraReplacement(className, copy, clear));
+    const start = cases.length;
     const typedAs = catalogAncestors(classes, upstream[className] as Ctor);
     cases.push(
       ...constructorCases(
@@ -6948,6 +7292,14 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
       ...methodCases(classes, className, typedAs, sample, untyped, ungenerated),
       ...fieldCases(classes, className, typedAs, sample),
     );
+    if (className === "LightProbe" || className === "SphericalHarmonics3") {
+      // Strengthen matching generic calls in place and retain all other signatures.
+      for (const probe of className === "LightProbe" ? lightProbeCases() : harmonicCases()) {
+        const index = cases.slice(start).findIndex(({ id }) => id === probe.id);
+        if (index === -1) cases.push(probe);
+        else cases[start + index] = probe;
+      }
+    }
   }
   return { cases, untyped, ungenerated };
 }

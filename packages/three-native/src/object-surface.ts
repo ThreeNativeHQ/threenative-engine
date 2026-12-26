@@ -1217,6 +1217,7 @@ const FLAGGED_CLASSES = [
   "PerspectiveCamera",
   "OrthographicCamera",
   "AmbientLight",
+  "LightProbe",
   "DirectionalLight",
   "HemisphereLight",
   "PointLight",
@@ -1252,7 +1253,7 @@ export function defineObjectDispose(classes: Readonly<Record<string, unknown>>):
 
 /** The flags three's own instance of a listed class reads true. */
 function flagsOf(name: string): string[] {
-  if (name.endsWith("Light")) return [`is${name}`, "isLight"];
+  if (name.endsWith("Light") || name === "LightProbe") return [`is${name}`, "isLight"];
   // three renamed Source to TextureSource and keeps both flags.
   if (name === "Source") return ["isSource", "isTextureSource"];
   if (!name.endsWith("NodeMaterial")) return [`is${name}`];
@@ -1429,6 +1430,63 @@ export function defineClassStatics(classes: Readonly<Record<string, unknown>>): 
     object3D.DEFAULT_UP ??= new Vec3(0, 1, 0);
     object3D.DEFAULT_MATRIX_AUTO_UPDATE ??= true;
     object3D.DEFAULT_MATRIX_WORLD_AUTO_UPDATE ??= true;
+  }
+
+  if (typeof classes.SphericalHarmonics3 === "function") {
+    const Harmonics = classes.SphericalHarmonics3 as new () => {
+      readonly __missingLanes: number;
+      __getBasisAt(normal: unknown): number[];
+      toArray(): number[];
+    };
+    const prototype = Harmonics.prototype;
+    const coefficients = Object.getOwnPropertyDescriptor(prototype, "coefficients");
+    if (coefficients?.get) {
+      const read = coefficients.get;
+      const retained = new WeakMap<object, unknown>();
+      Object.defineProperty(prototype, "coefficients", {
+        ...coefficients,
+        get() {
+          if (!retained.has(this)) {
+            const vectors = read.call(this) as object[];
+            // A short fromArray has undefined lanes in JS and NaN in numeric storage.
+            vectors.forEach((vector, i) => {
+              ["x", "y", "z"].forEach((key, axis) => {
+                const field = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(vector), key);
+                if (!field?.get) return;
+                const lane = field.get;
+                Object.defineProperty(vector, key, {
+                  ...field,
+                  get: () => {
+                    const n = lane.call(vector);
+                    return Number.isNaN(n) && this.__missingLanes & (1 << (i * 3 + axis))
+                      ? undefined
+                      : n;
+                  },
+                });
+              });
+            });
+            retained.set(this, vectors);
+          }
+          return retained.get(this);
+        },
+      });
+    }
+    // Arrays cross the ABI by value. Keep the caller's output and any untouched lanes.
+    const pack = prototype.toArray;
+    prototype.toArray = function (array: number[] = [], offset = 0) {
+      const values = pack.call(this);
+      for (let i = 0; i < values.length; i++) {
+        const n = values[i];
+        array[offset + i] = (
+          Number.isNaN(n) && this.__missingLanes & (1 << i) ? undefined : n
+        ) as number;
+      }
+      return array;
+    };
+    statics(Harmonics).getBasisAt = (normal: unknown, basis: number[]) => {
+      const values = new Harmonics().__getBasisAt(normal);
+      for (let i = 0; i < values.length; i++) basis[i] = values[i] as number;
+    };
   }
 
   if (typeof classes.AnimationClip === "function") {

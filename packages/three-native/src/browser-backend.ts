@@ -1120,6 +1120,7 @@ export function defineBrowserClasses(
     const spotLight = name === "SpotLight" || name === "IESSpotLight" || name === "ProjectorLight";
     const constructorArgument =
       spotLight ||
+      name === "LightProbe" ||
       name === "BufferAttribute" ||
       name === "InstancedBufferAttribute" ||
       name === "LightShadow" ||

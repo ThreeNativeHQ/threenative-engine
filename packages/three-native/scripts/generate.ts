@@ -112,6 +112,10 @@ function callbackTag(method: ICatalogMethod): string {
 
 function classDeclaration(entry: ICatalogClassEntry): string[] {
   const body: string[] = [`constructor(${entry.constructor.map(parameter).join(", ")});`];
+  if (entry.name === "SphericalHarmonics3")
+    body.push("static getBasisAt(normal: Vector3, shBasis: number[]): void;");
+  if (entry.name === "LightProbe")
+    body.push("readonly isLightProbe: true;", "readonly isLight: true;");
   for (const field of entry.fields) {
     if (field.status?.kind === "unsupported") continue;
     body.push(fieldLine(field));

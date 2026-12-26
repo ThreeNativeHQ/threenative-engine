@@ -137,7 +137,7 @@ g::Node tslCall(const std::string& name, const TslArg* receiver, const std::vect
         node->kind = g::Kind::Struct; node->name = "lights";
         for (const TslArg& light : args) {
             if (light.kind != TslArg::Kind::Object || !light.object ||
-                (light.cls != "AmbientLight" && light.cls != "DirectionalLight" && light.cls != "HemisphereLight" &&
+                (light.cls != "AmbientLight" && light.cls != "LightProbe" && light.cls != "DirectionalLight" && light.cls != "HemisphereLight" &&
                  light.cls != "PointLight" && light.cls != "IESSpotLight" && light.cls != "ProjectorLight" && light.cls != "SpotLight"))
                 throw std::runtime_error("lights requires an array of lights");
             auto entry = std::make_shared<g::NodeData>();

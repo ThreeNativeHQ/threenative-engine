@@ -527,6 +527,24 @@ void registerLightBase(ClassBinding& b) {
     b.setters["color"] = colorSetter(&Light::color, false);
 }
 
+void registerLightProbe(ClassBinding& b) {
+    registerObject3DBindings(b);
+    registerLightBase(b);
+    b.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
+        auto sh = a.empty() || a[0].kind == Value::Kind::Undefined
+            ? std::make_shared<SphericalHarmonics3>()
+            : store.shared<SphericalHarmonics3>(a[0], "SphericalHarmonics3");
+        const double intensity = a.size() < 2 || a[1].kind == Value::Kind::Undefined ? 1 : number(a[1]);
+        return std::make_shared<LightProbe>(std::move(sh), intensity);
+    };
+    b.members["sh"] = [](void* self, const Args&, Store& store) {
+        return store.share("SphericalHarmonics3", as<LightProbe>(self)->sh);
+    };
+    b.setters["sh"] = [](void* self, const Value& value, Store& store) {
+        as<LightProbe>(self)->sh = store.shared<SphericalHarmonics3>(value, "SphericalHarmonics3");
+    };
+}
+
 void registerAmbientLight(ClassBinding& b) {
     registerObject3DBindings(b);
     b.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
@@ -1505,6 +1523,7 @@ void registerMaterialBindings(Registry& classes) {
         b.setters["wireframeLinewidth"] = [](void* self, const Value& v) { as<Material>(self)->stroke.width = number(v); };
     }
     registerAmbientLight(classes["AmbientLight"]);
+    registerLightProbe(classes["LightProbe"]);
     registerStandaloneShadow(classes["LightShadow"]);
     registerLightShadow(classes["DirectionalLightShadow"], false);
     classes["DirectionalLightShadow"].ctor = [](const Args&, Store&) -> std::shared_ptr<void> {

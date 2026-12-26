@@ -219,6 +219,28 @@ public:
     [[nodiscard]] Triangle clone() const { return *this; }
 };
 
+/** Three bands of RGB lighting coefficients, in r188 SphericalHarmonics3 order. */
+class SphericalHarmonics3 {
+public:
+    std::array<Vector3, 9> coefficients{};
+    SphericalHarmonics3& set(const std::array<const Vector3*, 9>& vectors);
+    SphericalHarmonics3& zero();
+    Vector3& getAt(const Vector3& normal, Vector3& target) const;
+    Vector3& getIrradianceAt(const Vector3& normal, Vector3& target) const;
+    SphericalHarmonics3& add(const SphericalHarmonics3& other);
+    SphericalHarmonics3& addScaledSH(const SphericalHarmonics3& other, double scale);
+    SphericalHarmonics3& scale(double factor);
+    SphericalHarmonics3& lerp(const SphericalHarmonics3& other, double alpha);
+    [[nodiscard]] bool equals(const SphericalHarmonics3& other) const;
+    SphericalHarmonics3& copy(const SphericalHarmonics3& other);
+    [[nodiscard]] SphericalHarmonics3 clone() const;
+    // A short input stores undefined lanes. Arithmetic converts them to numeric NaN.
+    unsigned missing = 0;
+    SphericalHarmonics3& fromArray(const double* values, size_t count, double offset);
+    [[nodiscard]] std::array<double, 27> toArray() const;
+    [[nodiscard]] static std::array<double, 9> getBasisAt(const Vector3& normal);
+};
+
 /** three's Spherical: `phi` from the +y pole, `theta` around it. */
 class Spherical {
 public:

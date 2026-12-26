@@ -447,6 +447,12 @@ The ABI regression reproduced a default stride of one when itemSize was omitted.
 
 With identical observers, the previous pair passed 14,779 of 21,179 and the rebuilt pair passed 15,131 (71.44%). All 35 populated setter checks passed. The 14 normalized writes also matched ordered C++ dispatches. Empty no-op samples do not prove ordinary writes. There are 7,133 ordered matches and 156 sampled route IDs. No prior pass or ordered match was lost. The 384 focused tests, package typecheck, ABI, V8 and Wasm smoke checks passed. Native fixtures remain at 96 passes and 111 blocked. The strict sweep remains red with 414 gaps including probes, 1,288 unsupported, 3,535 blocked and 872 refused upstream. The baseline and field table stay unchanged. Both acceptance conditions remain open.
 
+### LightProbe and SphericalHarmonics3
+
+The previous ABI refused construction. The first implementation threw on four short arrays. Shared C++ now computes the harmonics, bounds every lane and tracks omitted values separately from arithmetic NaN. The wrappers retain coefficient arrays and marshal output buffers. Probes retain the supplied harmonics, copy into existing vectors and clone independently. This covers CPU state. Three r188 deprecates LightProbe and ignores it for rendering. Serialization, replacement of individual vector objects and writes of NaN into formerly missing lanes remain unverified.
+
+Old binaries with the expanded inputs passed 15,131 of 21,220. Both rebuilt targets passed 15,368 (72.42%), with no lost IDs, earlier passes or ordered matches. There are 7,268 ordered matches and 156 sampled IDs. The 385 focused checks, typecheck, ABI, V8 and browser smoke passed. Debian ran 888 package tests successfully with three skips before the final observer additions. Native fixtures remain 96 passed and 111 blocked. The unchanged strict gate is red with 412 gaps including probes, 1,291 unsupported, 3,297 blocked and 911 upstream refusals. Independent review found two earlier instanced copy passes omitted the divisor observation. Their reported counts remain provisional until corrected. Both acceptance conditions stay open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

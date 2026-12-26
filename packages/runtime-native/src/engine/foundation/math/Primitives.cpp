@@ -1092,6 +1092,131 @@ bool Triangle::equals(const Triangle& triangle) const {
     return triangle.a.equals(a) && triangle.b.equals(b) && triangle.c.equals(c);
 }
 
+SphericalHarmonics3& SphericalHarmonics3::set(const std::array<const Vector3*, 9>& vectors) {
+    TN_TRACE_OPERATION();
+    missing = 0;
+    for (size_t i = 0; i < coefficients.size(); ++i) coefficients[i].copy(*vectors[i]);
+    return *this;
+}
+
+SphericalHarmonics3& SphericalHarmonics3::zero() {
+    TN_TRACE_OPERATION();
+    missing = 0;
+    for (auto& c : coefficients) c.set(0, 0, 0);
+    return *this;
+}
+
+std::array<double, 9> SphericalHarmonics3::getBasisAt(const Vector3& n) {
+    const double x = n.x, y = n.y, z = n.z;
+    return {0.282095, 0.488603 * y, 0.488603 * z, 0.488603 * x, 1.092548 * x * y,
+            1.092548 * y * z, 0.315392 * (3 * z * z - 1), 1.092548 * x * z, 0.546274 * (x * x - y * y)};
+}
+
+namespace {
+Vector3& evaluateSH(const SphericalHarmonics3& sh, const std::array<double, 9>& weights, Vector3& target) {
+    target.copy(sh.coefficients[0]).multiplyScalar(weights[0]);
+    for (size_t i = 1; i < weights.size(); ++i) target.addScaledVector(sh.coefficients[i], weights[i]);
+    return target;
+}
+}  // namespace
+
+Vector3& SphericalHarmonics3::getAt(const Vector3& n, Vector3& target) const {
+    TN_TRACE_OPERATION();
+    const double x = n.x, y = n.y, z = n.z;
+    // r188 getAt groups the quadratic products differently from the static basis helper.
+    return evaluateSH(*this, {0.282095, 0.488603 * y, 0.488603 * z, 0.488603 * x,
+                              1.092548 * (x * y), 1.092548 * (y * z), 0.315392 * (3 * z * z - 1),
+                              1.092548 * (x * z), 0.546274 * (x * x - y * y)}, target);
+}
+
+Vector3& SphericalHarmonics3::getIrradianceAt(const Vector3& n, Vector3& target) const {
+    TN_TRACE_OPERATION();
+    const double x = n.x, y = n.y, z = n.z;
+    return evaluateSH(*this, {0.886227, 1.023328 * y, 1.023328 * z, 1.023328 * x,
+                              0.858086 * x * y, 0.858086 * y * z, 0.743125 * z * z - 0.247708,
+                              0.858086 * x * z, 0.429043 * (x * x - y * y)}, target);
+}
+
+SphericalHarmonics3& SphericalHarmonics3::add(const SphericalHarmonics3& other) {
+    TN_TRACE_OPERATION();
+    missing = 0;
+    for (size_t i = 0; i < coefficients.size(); ++i) coefficients[i].add(other.coefficients[i]);
+    return *this;
+}
+
+SphericalHarmonics3& SphericalHarmonics3::addScaledSH(const SphericalHarmonics3& other, double factor) {
+    TN_TRACE_OPERATION();
+    missing = 0;
+    for (size_t i = 0; i < coefficients.size(); ++i) coefficients[i].addScaledVector(other.coefficients[i], factor);
+    return *this;
+}
+
+SphericalHarmonics3& SphericalHarmonics3::scale(double factor) {
+    TN_TRACE_OPERATION();
+    missing = 0;
+    for (auto& c : coefficients) c.multiplyScalar(factor);
+    return *this;
+}
+
+SphericalHarmonics3& SphericalHarmonics3::lerp(const SphericalHarmonics3& other, double alpha) {
+    TN_TRACE_OPERATION();
+    missing = 0;
+    for (size_t i = 0; i < coefficients.size(); ++i) coefficients[i].lerp(other.coefficients[i], alpha);
+    return *this;
+}
+
+bool SphericalHarmonics3::equals(const SphericalHarmonics3& other) const {
+    TN_TRACE_OPERATION();
+    const auto a = toArray(), b = other.toArray();
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (a[i] == b[i]) continue;
+        if (!(missing & other.missing & (1u << i)) || !std::isnan(a[i]) || !std::isnan(b[i])) return false;
+    }
+    return true;
+}
+
+SphericalHarmonics3& SphericalHarmonics3::copy(const SphericalHarmonics3& other) {
+    TN_TRACE_OPERATION();
+    missing = other.missing;
+    coefficients = other.coefficients;
+    return *this;
+}
+
+SphericalHarmonics3 SphericalHarmonics3::clone() const {
+    TN_TRACE_OPERATION();
+    return *this;
+}
+
+SphericalHarmonics3& SphericalHarmonics3::fromArray(const double* values, size_t count, double offset) {
+    TN_TRACE_OPERATION();
+    missing = 0;
+    for (size_t i = 0; i < coefficients.size(); ++i) {
+        double lanes[3];
+        for (unsigned j = 0; j < 3; ++j) {
+            const double index = offset + i * 3 + j;
+            if (index >= 0 && index < static_cast<double>(count) && std::floor(index) == index)
+                lanes[j] = values[static_cast<size_t>(index)];
+            else {
+                missing |= 1u << (i * 3 + j);
+                lanes[j] = std::numeric_limits<double>::quiet_NaN();
+            }
+        }
+        coefficients[i].fromArray(lanes);
+    }
+    return *this;
+}
+
+std::array<double, 27> SphericalHarmonics3::toArray() const {
+    TN_TRACE_OPERATION();
+    std::array<double, 27> out{};
+    for (size_t i = 0; i < coefficients.size(); ++i) {
+        out[3 * i] = coefficients[i].x;
+        out[3 * i + 1] = coefficients[i].y;
+        out[3 * i + 2] = coefficients[i].z;
+    }
+    return out;
+}
+
 // ------------------------------------------------------------------ Spherical, Cylindrical
 
 Spherical& Spherical::set(double radius, double phi, double theta) {

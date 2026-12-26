@@ -4693,3 +4693,47 @@ export declare class ProjectorLight extends SpotLight {
 constructor(color?: ColorRepresentation, intensity?: number, distance?: number, angle?: number, penumbra?: number, decay?: number);
 aspect: number | null;
 }
+
+/** Catalog supported: three/LightProbe. */
+export declare class LightProbe extends Object3D {
+constructor(sh?: SphericalHarmonics3, intensity?: number);
+readonly isLightProbe: true;
+readonly isLight: true;
+intensity: number;
+color: Color;
+sh: SphericalHarmonics3;
+}
+
+/** Catalog supported: three/SphericalHarmonics3. */
+export declare class SphericalHarmonics3 {
+constructor();
+static getBasisAt(normal: Vector3, shBasis: number[]): void;
+readonly isSphericalHarmonics3: true;
+readonly coefficients: Array<Vector3>;
+
+  add(sh: SphericalHarmonics3): SphericalHarmonics3;
+
+  addScaledSH(sh: SphericalHarmonics3, s: number): SphericalHarmonics3;
+
+  clone(): this;
+
+  copy(sh: SphericalHarmonics3): SphericalHarmonics3;
+
+  equals(sh: SphericalHarmonics3): boolean;
+
+  fromArray(array: number[] | ArrayLike<number>, offset?: number): this;
+
+  getAt(normal: Vector3, target: Vector3): Vector3;
+
+  getIrradianceAt(normal: Vector3, target: Vector3): Vector3;
+
+  lerp(sh: SphericalHarmonics3, alpha: number): SphericalHarmonics3;
+
+  scale(s: number): SphericalHarmonics3;
+
+  set(coefficients: Array<Vector3>): SphericalHarmonics3;
+
+  toArray(array?: number[], offset?: number): number[];
+
+  zero(): SphericalHarmonics3;
+}

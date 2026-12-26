@@ -21,6 +21,7 @@ import {
   InstancedMesh,
   LOD,
   Layers,
+  LightProbe,
   LightShadow,
   Line,
   Line3,
@@ -45,6 +46,7 @@ import {
   Shape,
   Skeleton,
   SphereGeometry,
+  SphericalHarmonics3,
   SpotLight,
   Sprite,
   SpriteMaterial,
@@ -695,6 +697,66 @@ it("checks projector identity, aspect resets, shadow disposal and inherited spot
       id,
     ).toBe("mismatch");
   }
+});
+
+it("observes harmonic math, output identity and retained light-probe coefficients", () => {
+  const upstream = { LightProbe, Object3D, SphericalHarmonics3, Vector3 };
+  const { cases } = buildCases(upstream, new Map());
+  const probes = cases.filter(({ id }) =>
+    /^(new (LightProbe|SphericalHarmonics3)\(|SphericalHarmonics3\.|LightProbe\.sh = )|\[harmonics\]$/u.test(
+      id,
+    ),
+  );
+  expect(probes.length).toBeGreaterThanOrEqual(32);
+  const result = runCases(probes, upstream, () => upstream);
+  for (const { id } of probes) expect(result.outcomes[id], id).toBe("pass");
+  class BrokenSH extends SphericalHarmonics3 {
+    override scale() {
+      return this;
+    }
+    override copy(other: SphericalHarmonics3) {
+      Object.defineProperty(this, "coefficients", {
+        value: other.coefficients.map((v) => v.clone()),
+      });
+      return this;
+    }
+    override getAt(normal: Vector3, target: Vector3) {
+      return super.getAt(normal, target).clone();
+    }
+    override getIrradianceAt(normal: Vector3, target: Vector3) {
+      return super.getAt(normal, target);
+    }
+    static override getBasisAt(normal: Vector3, basis: number[]) {
+      SphericalHarmonics3.getBasisAt(normal, basis);
+      basis[8] = 0;
+    }
+  }
+  class BrokenProbe extends LightProbe {
+    constructor(sh?: SphericalHarmonics3, intensity?: number) {
+      super(sh?.clone(), intensity);
+    }
+    override copy(source: LightProbe, recursive?: boolean) {
+      super.copy(source, recursive);
+      this.sh = source.sh;
+      return this;
+    }
+  }
+  const wrong = runCases(probes, upstream, () => ({
+    ...upstream,
+    LightProbe: BrokenProbe,
+    SphericalHarmonics3: BrokenSH,
+  }));
+  for (const id of [
+    "SphericalHarmonics3.scale(-0.25)",
+    "SphericalHarmonics3.copy(SphericalHarmonics3)",
+    "SphericalHarmonics3.getAt(Vector3, Vector3)",
+    "SphericalHarmonics3.getIrradianceAt(Vector3, Vector3)",
+    "SphericalHarmonics3.getBasisAt(Vector3, number[])",
+    "new LightProbe(SphericalHarmonics3)",
+    "LightProbe.copy(LightProbe, false) [harmonics]",
+    "LightProbe.clone() [harmonics]",
+  ])
+    expect(wrong.outcomes[id], id).toBe("mismatch");
 });
 
 it("checks IES and inherited spot-light defaults, maps, graph copies and shadow isolation", () => {
