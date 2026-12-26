@@ -87,6 +87,12 @@ The observer retains the live updateRanges array through a seeded mutation and c
 
 All 64 focused tests and the package typecheck passed. The fresh registry matched at 1,283 of 2,727 direct core IDs, and native fixtures retained 96 passes and 111 blocks.
 
+### Camera projections and live views
+
+PerspectiveCamera and OrthographicCamera expose the C++ view fields through the shared facade. The projection methods now return undefined. The sweep checks view identity, edits, disabled offsets, both matrices and non-finite results for zero dimensions. Of 65 failures per target, 63 mismatches and two throws became passes on 18,391 identical IDs. Independent review identified assignment and copy replacing a retained view. Eight more cases failed, then passed on both targets with the prior verdicts unchanged. The facade preserves the supplied object and detaches old views. This proves those cases only. The internal fields do not increase direct binding coverage.
+
+All 71 focused tests and the package typecheck passed on Debian. Native camera culling, orthographic projection, scene and geometry_shapes passed. The registry matched and the inventory retained 7,084 IDs. Native fixtures retained 96 passes and 111 blocks. The 18,399-case sweep has 4,325 paired passes, 859 Wasm gaps and 875 native gaps. It remains red. Unsupported, class-blocked and upstream-refused shapes remain open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

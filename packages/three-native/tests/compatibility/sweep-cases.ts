@@ -411,6 +411,91 @@ function observedEffect(
   return undefined;
 }
 
+function cameraReplacement(owner: string, copy: boolean, clear: boolean): ICase {
+  return {
+    id: `${owner}.${copy ? "copy" : "view = "}${clear ? " [null view]" : " [new view]"}`,
+    owner,
+    run(ns, measure) {
+      const camera = receiver(ns, owner);
+      const source = receiver(ns, owner);
+      (camera.setViewOffset as Fn).call(camera, 800, 600, 37, 29, 410, 325);
+      const held = camera.view as Obj;
+      if (!clear) (source.setViewOffset as Fn).call(source, 600, 400, 11, 7, 210, 125);
+      const replacement = clear ? null : { ...(source.view as Obj) };
+      const answer = measure(() => {
+        if (copy) return (camera.copy as Fn).call(camera, source);
+        camera.view = replacement;
+        return camera.view;
+      });
+      const view = camera.view as Obj | null;
+      const before = held.offsetX as number;
+      held.offsetX = 101;
+      const copiedOffset = view?.offsetX;
+      if (view) view.offsetX = 41;
+      (camera.updateProjectionMatrix as Fn).call(camera);
+      return new ObservedEffect([
+        Number(answer === (copy ? camera : replacement)),
+        Number(view === held),
+        Number(view === replacement),
+        Number(view === source.view),
+        before,
+        held.offsetX as number,
+        ...(view === null
+          ? []
+          : [
+              copiedOffset as number,
+              view.offsetX as number,
+              view.width as number,
+              (source.view as Obj).offsetX as number,
+            ]),
+        ...cameraEffect(camera, held).values,
+      ]);
+    },
+  };
+}
+
+function cameraEffect(target: Obj, held: unknown): ObservedEffect {
+  const camera = target as unknown as import("three").PerspectiveCamera;
+  const view = target.view as null | {
+    enabled: boolean;
+    fullWidth: number;
+    fullHeight: number;
+    offsetX: number;
+    offsetY: number;
+    width: number;
+    height: number;
+  };
+  const values = [
+    ...(target.isPerspectiveCamera ? [camera.fov, camera.aspect] : []),
+    ...camera.projectionMatrix.elements,
+    ...camera.projectionMatrixInverse.elements,
+    Number(view === held),
+    ...(view === null
+      ? []
+      : [
+          Number(view.enabled),
+          view.fullWidth,
+          view.fullHeight,
+          view.offsetX,
+          view.offsetY,
+          view.width,
+          view.height,
+        ]),
+  ];
+  // Zero dimensions produce non-finite projection elements. Compare each kind explicitly.
+  return new ObservedEffect(
+    values.flatMap((v) =>
+      Number.isNaN(v)
+        ? [1, 0]
+        : v === Number.POSITIVE_INFINITY
+          ? [2, 0]
+          : v === Number.NEGATIVE_INFINITY
+            ? [-2, 0]
+            : [0, v],
+    ),
+  );
+}
+
 function geometryEffect(
   method: string,
   geometry: import("three").BufferGeometry,
@@ -544,6 +629,7 @@ function methodCase(
   list: IArgumentList,
   sample: Obj,
   rotated = false,
+  seedView = false,
 ): ICase {
   const object3D = sample.isObject3D === true;
   const geometry =
@@ -552,7 +638,7 @@ function methodCase(
       method,
     );
   return {
-    id: `${className}.${method}(${rotated ? "rotated " : ""}${list.label})`,
+    id: `${className}.${method}(${rotated ? "rotated " : ""}${list.label})${seedView ? " [existing view]" : ""}`,
     owner: className,
     run: (ns, measure) => {
       const target = receiver(ns, className);
@@ -647,6 +733,18 @@ function methodCase(
           ...ranges.flatMap(({ start, count }) => [start, count]),
         ]);
       }
+      if (
+        (className === "PerspectiveCamera" || className === "OrthographicCamera") &&
+        /^(setViewOffset|clearViewOffset|updateProjectionMatrix|setFocalLength)$/u.test(method)
+      ) {
+        const camera = target as unknown as import("three").PerspectiveCamera;
+        if (method === "updateProjectionMatrix") camera.zoom = 1.7;
+        if (seedView) camera.setViewOffset(800, 600, 37, 29, 410, 325);
+        const held = target.view;
+        if (seedView && method === "updateProjectionMatrix") (held as Obj).offsetX = 73;
+        const answer = measure(() => (fn as Fn).apply(target, args));
+        return answer === undefined ? cameraEffect(target, held) : answer;
+      }
       if (geometry) {
         const buffer = target as unknown as import("three").BufferGeometry;
         const normal = buffer.getAttribute("normal") as import("three").BufferAttribute | undefined;
@@ -720,6 +818,15 @@ function methodCases(
               },
             });
           }
+        }
+        if (
+          (className === "PerspectiveCamera" || className === "OrthographicCamera") &&
+          (method === "setViewOffset" ||
+            method === "clearViewOffset" ||
+            method === "updateProjectionMatrix")
+        ) {
+          const seeded = methodCase(className, method, list, sample, false, true);
+          cases.set(seeded.id, seeded);
         }
         const one = methodCase(className, method, list, sample);
         if (!cases.has(one.id)) cases.set(one.id, one);
@@ -799,6 +906,9 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
       continue;
     }
     if (className === "BatchedMesh") cases.push(...batchQueries());
+    if (className === "PerspectiveCamera" || className === "OrthographicCamera")
+      for (const copy of [false, true])
+        for (const clear of [false, true]) cases.push(cameraReplacement(className, copy, clear));
     const typedAs = catalogAncestors(classes, upstream[className] as Ctor);
     cases.push(
       ...constructorCases(className, classes.get(className), ungenerated),

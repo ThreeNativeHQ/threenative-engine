@@ -2254,8 +2254,32 @@ void registerCamera(ClassBinding& b) {
     };
 }
 
+// Both adapters retain the JS view object while the camera owns its projection parameters.
+template <class T>
+void registerCameraView(ClassBinding& b) {
+    b.getters["__hasView"] = [](void* self) { return Value::of(as<T>(self)->view.has_value()); };
+    b.setters["__hasView"] = [](void* self, const Value& value) {
+        auto& view = as<T>(self)->view;
+        if (!flag(value)) view.reset();
+        else if (!view) view.emplace();
+    };
+    b.getters["__view_enabled"] = [](void* self) { return Value::of(as<T>(self)->view.value().enabled); };
+    b.setters["__view_enabled"] = [](void* self, const Value& v) { as<T>(self)->view.value().enabled = flag(v); };
+    const std::pair<const char*, double ViewOffset::*> fields[] = {
+        {"fullWidth", &ViewOffset::fullWidth}, {"fullHeight", &ViewOffset::fullHeight},
+        {"offsetX", &ViewOffset::offsetX}, {"offsetY", &ViewOffset::offsetY},
+        {"width", &ViewOffset::width}, {"height", &ViewOffset::height},
+    };
+    for (const auto& [name, field] : fields) {
+        const std::string key = std::string("__view_") + name;
+        b.getters[key] = [field](void* self) { return Value::of(as<T>(self)->view.value().*field); };
+        b.setters[key] = [field](void* self, const Value& v) { as<T>(self)->view.value().*field = number(v); };
+    }
+}
+
 void registerPerspectiveCamera(ClassBinding& b) {
     registerCamera(b);
+    registerCameraView<PerspectiveCamera>(b);
     b.ctor = [](const Args& a, Store&) {
         return std::static_pointer_cast<void>(std::make_shared<PerspectiveCamera>(
             optional(a, 0, 50), optional(a, 1, 1), optional(a, 2, 0.1), optional(a, 3, 2000)));
@@ -2275,21 +2299,21 @@ void registerPerspectiveCamera(ClassBinding& b) {
     }
     b.methods["updateProjectionMatrix"] = [](void* self, const Args&, Store&) {
         as<PerspectiveCamera>(self)->updateProjectionMatrix();
-        return chain();
+        return Value::undefined();
     };
     b.methods["setViewOffset"] = [](void* self, const Args& a, Store&) {
         const Args six = viewOffsetArgs(a);
         as<PerspectiveCamera>(self)->setViewOffset(number(six.at(0)), number(six.at(1)), number(six.at(2)),
                                                     number(six.at(3)), number(six.at(4)), number(six.at(5)));
-        return chain();
+        return Value::undefined();
     };
     b.methods["clearViewOffset"] = [](void* self, const Args&, Store&) {
         as<PerspectiveCamera>(self)->clearViewOffset();
-        return chain();
+        return Value::undefined();
     };
     b.methods["setFocalLength"] = [](void* self, const Args& a, Store&) {
         as<PerspectiveCamera>(self)->setFocalLength(number(a.at(0)));
-        return chain();
+        return Value::undefined();
     };
     b.methods["getFocalLength"] = [](void* self, const Args&, Store&) {
         return Value::of(as<PerspectiveCamera>(self)->getFocalLength());
@@ -2312,6 +2336,7 @@ void registerPerspectiveCamera(ClassBinding& b) {
 
 void registerOrthographicCamera(ClassBinding& b) {
     registerCamera(b);
+    registerCameraView<OrthographicCamera>(b);
     b.ctor = [](const Args& a, Store&) {
         return std::static_pointer_cast<void>(std::make_shared<OrthographicCamera>(
             optional(a, 0, -1), optional(a, 1, 1), optional(a, 2, 1), optional(a, 3, -1),
@@ -2331,17 +2356,17 @@ void registerOrthographicCamera(ClassBinding& b) {
     }
     b.methods["updateProjectionMatrix"] = [](void* self, const Args&, Store&) {
         as<OrthographicCamera>(self)->updateProjectionMatrix();
-        return chain();
+        return Value::undefined();
     };
     b.methods["setViewOffset"] = [](void* self, const Args& a, Store&) {
         const Args six = viewOffsetArgs(a);
         as<OrthographicCamera>(self)->setViewOffset(number(six.at(0)), number(six.at(1)), number(six.at(2)),
                                                     number(six.at(3)), number(six.at(4)), number(six.at(5)));
-        return chain();
+        return Value::undefined();
     };
     b.methods["clearViewOffset"] = [](void* self, const Args&, Store&) {
         as<OrthographicCamera>(self)->clearViewOffset();
-        return chain();
+        return Value::undefined();
     };
 }
 

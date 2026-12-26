@@ -238,3 +238,33 @@ describe("defineObjectDispose", () => {
     }
   });
 });
+
+it("retains a camera view through clear and forwards projection edits to its owner", () => {
+  class Camera {
+    get __hasView() {
+      return this.created;
+    }
+    created = false;
+    __view_enabled = true;
+    __view_offsetX = 17;
+    declare view: { enabled: boolean; offsetX: number } | null;
+  }
+  defineObjectSurface({
+    bufferGeometry: BufferGeometry,
+    geometries: [],
+    materials: [],
+    cameras: [Camera],
+  });
+  const camera = new Camera();
+  expect(camera.view).toBeNull();
+  camera.created = true;
+  const view = camera.view;
+  if (!view) throw Error("missing camera view");
+  expect(view.offsetX).toBe(17);
+  view.offsetX = 45;
+  expect(camera.__view_offsetX).toBe(45);
+  camera.__view_enabled = false;
+  expect(view.enabled).toBe(false);
+  expect(camera.view).toBe(view);
+  expect(new Camera().view).toBeNull();
+});

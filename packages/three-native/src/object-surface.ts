@@ -15,6 +15,7 @@ export interface ISurfaceClasses {
   readonly geometries: readonly Constructor[];
   readonly shape?: Constructor;
   readonly raycaster?: Constructor;
+  readonly cameras?: readonly Constructor[];
   /** The back end's BufferAttribute, which `computeTangents` builds the tangent attribute from. */
   readonly bufferAttribute?: new (
     array: Float32Array,
@@ -310,10 +311,95 @@ function defineRaycasterParams(Raycaster: Constructor): void {
   });
 }
 
+// Three mutates the same view on subsequent setViewOffset and clearViewOffset calls.
+function defineCameraView(camera: Constructor): void {
+  const proto = camera.prototype as Prototype;
+  if (!("__hasView" in proto)) return;
+  const fields = ["enabled", "fullWidth", "fullHeight", "offsetX", "offsetY", "width", "height"];
+  const views = new WeakMap<object, Prototype>();
+  const assigned = new WeakSet<object>();
+  // A copy or assignment replaces the view. Previously returned objects keep their old values.
+  function detach(owner: Prototype) {
+    const view = views.get(owner);
+    if (view && !assigned.has(owner)) {
+      for (const field of fields)
+        Object.defineProperty(view, field, { value: view[field], writable: true });
+    }
+    assigned.delete(owner);
+    views.delete(owner);
+  }
+  function publish(owner: Prototype) {
+    if (!assigned.has(owner)) return;
+    const view = views.get(owner);
+    if (view) for (const field of fields) owner[`__view_${field}`] = view[field];
+  }
+  Object.defineProperty(proto, "view", {
+    configurable: true,
+    get(this: Prototype) {
+      if (!this.__hasView) return null;
+      let view = views.get(this);
+      if (!view) {
+        view = {};
+        for (const field of fields) {
+          const key = `__view_${field}`;
+          Object.defineProperty(view, field, {
+            configurable: true,
+            enumerable: true,
+            get: () => this[key],
+            set: (value) => {
+              this[key] = value;
+            },
+          });
+        }
+        views.set(this, view);
+      }
+      return view;
+    },
+    set(this: Prototype, view: Prototype | null) {
+      detach(this);
+      this.__hasView = view !== null;
+      if (view) {
+        views.set(this, view);
+        assigned.add(this);
+        publish(this);
+      }
+    },
+  });
+  // An assigned object stays the caller's own mutable object. Marshal it only at camera calls.
+  for (const name of [
+    "copy",
+    "clone",
+    "updateProjectionMatrix",
+    "setFocalLength",
+    "setViewOffset",
+    "clearViewOffset",
+  ]) {
+    const call = proto[name];
+    if (typeof call !== "function") continue;
+    Object.defineProperty(proto, name, {
+      configurable: true,
+      writable: true,
+      value(this: Prototype, ...args: unknown[]) {
+        if (name === "copy") {
+          publish(args[0] as Prototype);
+          detach(this);
+        } else publish(this);
+        const result = Reflect.apply(call, this, args);
+        if (assigned.has(this) && (name === "setViewOffset" || name === "clearViewOffset")) {
+          const view = views.get(this);
+          if (view) for (const field of fields) view[field] = this[`__view_${field}`];
+        }
+        return result;
+      },
+    });
+  }
+}
+
 /** Attaches the shared views to a back end's engine classes. */
 export function defineObjectSurface(classes: ISurfaceClasses): void {
   defineGeometrySurface(classes.bufferGeometry, classes.geometries, classes.bufferAttribute);
   if (classes.shape !== undefined) defineShapeHoles(classes.shape);
+  for (const camera of classes.cameras ?? []) defineCameraView(camera);
   if (classes.raycaster !== undefined) defineRaycasterParams(classes.raycaster);
   for (const material of classes.materials) {
     Object.setPrototypeOf(material.prototype, Material.prototype);
