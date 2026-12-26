@@ -267,7 +267,9 @@ static void reportFatalDeviceLoss(const std::string& detail) {
 #endif
     // Not std::exit: this runs inside Dawn's callback while render and worker threads still use the globals that
     // exit would destroy. After a real driver reset that crashed the player or left it hanging for good.
-    std::fflush(nullptr);
+    // Only stdout is flushed: fflush(nullptr) waits for a stream another thread blocks on. A telemetry event
+    // still in the queue is lost.
+    std::fflush(stdout);
     std::_Exit(1);
 }
 

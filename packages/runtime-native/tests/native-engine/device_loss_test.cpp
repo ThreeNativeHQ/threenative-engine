@@ -11,7 +11,7 @@
 #include <thread>
 #include <vector>
 
-#ifndef _WIN32
+#ifdef __linux__
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -141,7 +141,7 @@ void noAdapter() {
     CHECK(f.transitions.back() == "lost>failed");
 }
 
-#ifndef _WIN32
+#ifdef __linux__  // macOS does not support Metal in a forked child
 // Without a lost handler a loss ends the run, from inside Dawn's callback while other threads still use the globals.
 // std::exit tore those down: the player crashed (std::system_error) or hung for good after an i915 reset.
 void fatalLossSkipsTeardown() {
@@ -149,6 +149,7 @@ void fatalLossSkipsTeardown() {
     const pid_t child = fork();
     CHECK(child >= 0);
     if (child == 0) {
+        alarm(30);  // a teardown that hangs again fails here
         setenv("MYSTRAL_HEADLESS", "1", 1);  // no dialog
         std::atexit([] { _exit(7); });       // the global teardown ran
         mystral::webgpu::Context context;
@@ -171,7 +172,7 @@ void fatalLossSkipsTeardown() {
 
 }  // namespace
 
-#ifndef _WIN32
+#ifdef __linux__
 TN_TEST_MAIN({"recover", recover}, {"stale_handle", staleHandle}, {"no_adapter", noAdapter},
              {"fatal_exit", fatalLossSkipsTeardown})
 #else
