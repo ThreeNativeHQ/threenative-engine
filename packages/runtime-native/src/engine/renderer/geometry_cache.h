@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <unordered_map>
 #include <utility>
@@ -54,6 +55,16 @@ public:
         const auto entry = entries_.find(&store);
         return entry != entries_.end() && (entry->second.usage & WGPUBufferUsage_Storage) != 0;
     }
+    /**
+     * Remembers a store that a later draw needs: `trickle` sends it in parts. A store that is on the GPU already, or that
+     * nobody shares, is synced now. A draw that comes first syncs the whole store, as if it was never queued.
+     */
+    void queue(BufferStore& store, uint32_t usage);
+    /** Sends up to `bytes` of the queued stores, first come first served. A large store takes several calls. */
+    void trickle(uint64_t bytes);
+    /** Stores queued so far, and how many of them are settled: sent, drawn or dead. Everything queued now is on the GPU once `settled()` reaches this `queued()`. */
+    uint64_t queued() const { return settled_ + queue_.size(); }
+    uint64_t settled() const { return settled_; }
     /** Drops a store's GPU copy (deferred until the GPU is done with it). */
     void forget(const BufferStore& store);
     /**
@@ -102,7 +113,16 @@ private:
         const auto bits = reinterpret_cast<uintptr_t>(store);
         return ((bits >> 6) ^ (bits >> 14)) & 255;
     }
+    /** A store `trickle` still has to send. Only the first one can have a buffer: `copy` is what its entry will be. */
+    struct Queued {
+        std::weak_ptr<BufferStore> store;
+        uint32_t usage = 0;
+        Entry copy;
+        uint64_t sent = 0;
+    };
     GpuResources& gpu_;
+    std::deque<Queued> queue_;
+    uint64_t settled_ = 0;
     uint64_t sweptAt_ = ~uint64_t{0};  // BufferStore::released() at the last sweep
     std::unordered_map<const BufferStore*, Entry> entries_;
     std::array<QuickSlot, 256> quick_{};
