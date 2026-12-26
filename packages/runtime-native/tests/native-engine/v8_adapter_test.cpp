@@ -1300,6 +1300,189 @@ void wrapperLifetime() {
     CHECK(adapter.liveWrappers() <= 2);
 }
 
+// PRD-1036: data on an object that points back at its holder is a ring through JavaScript and C++. It goes once the
+// game lets go, as in plain three.js, and an object the scene still shows keeps its data however it got its place.
+// The browser twin is packages/three-native/tests/browser-backend-gc.ts.
+void objectRings(bool jsMath) {
+    Runtime& rt = runtime();
+    v8::Isolate::Scope isolateScope(rt.isolate);
+    Adapter adapter(rt.isolate, rt.context);
+    adapter.setJsMath(jsMath);
+    v8::HandleScope scope(rt.isolate);
+    v8::Local<v8::Context> ctx = v8::Context::New(rt.isolate);
+    v8::Context::Scope contextScope(ctx);
+    adapter.install(ctx, ctx->Global());
+    const auto js = [&](const std::string& source) {
+        v8::HandleScope inner(rt.isolate);
+        v8::TryCatch tryCatch(rt.isolate);
+        v8::Local<v8::Script> script;
+        v8::Local<v8::Value> result;
+        if (!v8::Script::Compile(ctx, v8::String::NewFromUtf8(rt.isolate, source.c_str()).ToLocalChecked()).ToLocal(&script) ||
+            !script->Run(ctx).ToLocal(&result)) {
+            v8::String::Utf8Value error(rt.isolate, tryCatch.Exception());
+            return std::string("THROWN ") + (*error ? *error : "?");
+        }
+        v8::String::Utf8Value text(rt.isolate, result);
+        return std::string(*text ? *text : "");
+    };
+    const auto expect = [&](const char* source, const std::string& wanted) {
+        const std::string got = js(source);
+        if (got != wanted) std::fprintf(stderr, "object rings (JS math %d): got \"%s\", wanted \"%s\"\n", jsMath, got.c_str(), wanted.c_str());
+        CHECK(got == wanted);
+    };
+    const auto gc = [&] {
+        rt.isolate->ClearKeptObjects();  // the targets of the WeakRefs this test read
+        for (int i = 0; i < 4; ++i) rt.isolate->LowMemoryNotification();
+    };
+    // Twice: a holder that nothing keeps goes first, and what only it held goes in the round after that.
+    const auto safePoints = [&] {
+        for (int round = 0; round < 2; ++round) {
+            for (int i = 0; i < 600; ++i) adapter.collect();
+            gc();
+        }
+    };
+    expect(R"JS(
+        globalThis.scene = new Group();
+        globalThis.byRoot = new WeakMap();
+        globalThis.inScene = (...objects) => { scene.add(...objects); };
+        globalThis.playing = (root) => {
+            const mixer = new AnimationMixer(root);
+            mixer.clipAction(new AnimationClip('move', 1, [new VectorKeyframeTrack('.position', [0, 1], [0, 0, 0, 1, 2, 3])])).play();
+            mixer.update(0.25);
+            return mixer;
+        };
+        const make = {
+            'a removed group with a child': () => { const root = new Group(); root.add(new Object3D()); return root; },
+            'root.userData.me = root': () => { const root = new Group(); root.userData = { me: root }; return root; },
+            'a mixer on a removed character': () => { const root = new Group(); new AnimationMixer(root); return root; },
+            'child.userData.owner = parent': () => {
+                const root = new Group(), child = new Object3D();
+                root.add(child); child.userData = { owner: root };
+                return root;
+            },
+            'root.userData.mixer = mixer': () => { const root = new Group(); root.userData = { mixer: new AnimationMixer(root) }; return root; },
+            'a WeakMap from the root to its mixer': () => { const root = new Group(); byRoot.set(root, new AnimationMixer(root)); return root; },
+            'geometry.userData.mesh = mesh': () => {
+                const geometry = new BufferGeometry(), mesh = new Mesh(geometry, new MeshBasicMaterial());
+                geometry.userData = { mesh };
+                return mesh;
+            },
+            'material.userData.mesh = mesh': () => {
+                const mesh = new Mesh(new BufferGeometry(), new MeshBasicMaterial());
+                mesh.material.userData = { mesh };
+                return mesh;
+            },
+            'a running mixer in the userData of its root': () => { const root = new Group(); root.userData = { mixer: playing(root) }; return root; },
+            'an action in the userData of its root': () => {
+                const root = new Group();
+                root.userData = { action: playing(root).clipAction(new AnimationClip('still', 1, [])) };
+                return root;
+            },
+            'a character whose parts point at it': () => {
+                const root = new Group(), body = new Mesh(new BufferGeometry(), new MeshBasicMaterial());
+                root.add(body);
+                for (const part of [root, body]) { part.position.x = 1; part.rotation.y = 1; part.quaternion.w; part.matrixWorld; }
+                body.userData = { owner: root }; body.geometry.userData = { owner: root };
+                body.onBeforeRender = () => root;
+                root.userData = { mixer: playing(root) };
+                return root;
+            },
+        };
+        globalThis.rings = Object.entries(make).map(([name, build]) => {
+            const root = build();
+            scene.add(root);
+            return [name, new WeakRef(root)];
+        });
+        'ok'
+    )JS", "ok");
+    safePoints();
+    expect("rings.filter(([, weak]) => weak.deref() === undefined).map(([name]) => name).join('; ')", "");  // the scene shows them
+    expect("for (const child of [...scene.children]) scene.remove(child); 'ok'", "ok");
+    safePoints();
+    expect("rings.filter(([, weak]) => weak.deref() !== undefined).map(([name]) => name).join('; ')", "");
+
+    // The other side of the rule. `mark` puts the data on, `lost` names the object that came back without it.
+    expect(R"JS(
+        globalThis.mark = (object, name) => { object.name = name; object.userData = { mark: name }; return object; };
+        globalThis.lost = (object, name) => object?.userData?.mark === name ? '' : `lost ${name}`;
+        globalThis.find = (name) => scene.getObjectByName(name);
+        globalThis.group = (name) => { const made = new Group(); made.name = name; scene.add(made); return made; };
+        globalThis.shape = (name) => new Mesh(mark(new BufferGeometry(), name), mark(new MeshBasicMaterial(), name));
+        'ok'
+    )JS", "ok");
+    // Another parent takes the child, and the old one goes before any safe point saw the move.
+    expect("group('first').add(mark(new Object3D(), 'moved')); group('second'); 'ok'", "ok");
+    safePoints();
+    expect("find('second').add(find('moved')); scene.remove(find('first')); 'ok'", "ok");
+    gc();
+    expect("lost(find('moved'), 'moved')", "");
+    safePoints();
+    expect("lost(find('moved'), 'moved')", "");
+    // Out and in again with no safe point between.
+    expect("(() => { const child = find('moved'), home = child.parent; home.remove(child); home.add(child); })(); 'ok'", "ok");
+    gc();
+    safePoints();
+    expect("lost(find('moved'), 'moved')", "");
+    // A copy shares the geometry and the material without naming them, then the source goes.
+    for (const char* share : {"scene.add(source.clone())", "scene.add(new Mesh().copy(source))", "{ const nest = new Group(); nest.add(source); scene.add(nest.clone()); }",
+                              "scene.add(Object.assign(new Mesh(source.geometry, source.material), { name: 'copy' }))"}) {
+        expect("globalThis.source = shape('shared'); source.name = 'copy'; 'ok'", "ok");
+        safePoints();
+        expect((std::string(share) + "; globalThis.source = null; 'ok'").c_str(), "ok");
+        gc();
+        expect("lost(find('copy').geometry, 'shared') + lost(find('copy').material, 'shared')", "");
+        safePoints();
+        expect("lost(find('copy').geometry, 'shared') + lost(find('copy').material, 'shared')", "");
+        expect("(() => { const copy = find('copy'); (copy.parent === scene ? copy : copy.parent).removeFromParent(); })(); 'ok'", "ok");
+    }
+    // A material in the list of another mesh.
+    expect("globalThis.source = shape('listed'); 'ok'", "ok");
+    safePoints();
+    expect("(() => { const mesh = shape('other'); mesh.name = 'list'; mesh.material = [source.material]; scene.add(mesh); })(); globalThis.source = null; 'ok'", "ok");
+    gc();
+    expect("lost(find('list').material[0], 'listed')", "");
+    // One of two holders goes.
+    expect("(() => { const one = shape('pair'), two = new Mesh(one.geometry, one.material); one.name = 'one'; two.name = 'two'; scene.add(one, two); })(); 'ok'", "ok");
+    safePoints();
+    expect("scene.remove(find('one')); 'ok'", "ok");
+    safePoints();
+    expect("lost(find('two').geometry, 'pair') + lost(find('two').material, 'pair')", "");
+    // The parent has no wrapper, then gets one that the game drops again.
+    expect("(() => { const model = new Group(), middle = new Group(), leaf = new Object3D(); leaf.name = 'leaf'; middle.add(leaf); model.add(middle); scene.add(model.clone()); })(); 'ok'", "ok");
+    gc();
+    expect("mark(find('leaf'), 'leaf'); 'ok'", "ok");
+    safePoints();
+    expect("lost(find('leaf'), 'leaf')", "");
+    expect("find('leaf').parent.type", "Group");
+    safePoints();
+    expect("lost(find('leaf'), 'leaf')", "");
+    // Callbacks, a subclass and its private fields, three levels down.
+    expect(R"JS(
+        globalThis.Enemy = class Enemy extends Object3D { #hp = 3; hit() { return --this.#hp; } };
+        (() => {
+            const camp = group('camp'), tent = new Group(), enemy = new Enemy();
+            camp.add(tent); tent.add(enemy); enemy.name = 'enemy';
+            enemy.onBeforeRender = () => 'drawn';
+        })();
+        'ok'
+    )JS", "ok");
+    safePoints();
+    expect("(() => { const enemy = find('enemy'); return [enemy instanceof Enemy, enemy.hit(), enemy.onBeforeRender()].join(); })()", "true,2,drawn");
+    // The game keeps the action alone: it reaches the root through its mixer.
+    expect("globalThis.action = (() => { const mixer = playing(mark(new Group(), 'actor')); mixer.tag = 7; return mixer.existingAction(globalThis.clip ?? new AnimationClip('none', 1, [])) ?? mixer.clipAction(new AnimationClip('kept', 1, [])); })(); 'ok'", "ok");
+    safePoints();
+    expect("lost(action.getRoot(), 'actor')", "");
+    // The last things the game held go with it.
+    expect("globalThis.scene = globalThis.action = null; 'ok'", "ok");
+    safePoints();
+    if (adapter.liveWrappers() > 8) std::fprintf(stderr, "object rings (JS math %d): %zu live wrappers\n", jsMath, adapter.liveWrappers());
+    CHECK(adapter.liveWrappers() <= 8);
+}
+void objectRings() {
+    objectRings(false);
+    objectRings(true);
+}
+
 // PRD-573 v1.11 step 1: a safe point decides only for wrappers made or held by a call since the last one,
 // unless the engine's ownership moved. A steady frame (numbers written, matrices updated, objects read) over
 // 25,000 held wrappers looks at none; a change of who owns what still reaches the wrapper it concerns.
@@ -2596,6 +2779,6 @@ TN_TEST_MAIN({"animation_tick", animationTick}, {"animation_pose", animationPose
              {"scene", scene}, {"raycaster_lod", raycasterLOD}, {"object_raycast", objectRaycast},
              {"pose_history", poseHistory},
              {"catalog_coverage", catalogCoverage},
-             {"callback_cycle", callbackCycle}, {"wrapper_lifetime", wrapperLifetime}, {"tsl_api", tslApi}, {"uniform_value", uniformValue}, {"mrt_node", mrtNode}, {"node_materials", nodeMaterials}, {"skeletal", skeletal},
+             {"callback_cycle", callbackCycle}, {"wrapper_lifetime", wrapperLifetime}, {"object_rings", objectRings}, {"tsl_api", tslApi}, {"uniform_value", uniformValue}, {"mrt_node", mrtNode}, {"node_materials", nodeMaterials}, {"skeletal", skeletal},
              {"attribute_arrays", attributeArrays}, {"geometry_lifecycle", geometryLifecycle},
              {"material_slots", materialSlots}, {"js_math", jsMath}, {"js_math_views", jsMathViews}, {"js_math_members", jsMathMembers})
