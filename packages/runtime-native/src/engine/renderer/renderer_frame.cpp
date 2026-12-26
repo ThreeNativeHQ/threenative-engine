@@ -2073,9 +2073,9 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             compilation->push_back(pipelines_->getAsync(program.vertex, mainFragment, target));
             if (equalDraw) compilation->push_back(pipelines_->getAsync(program.vertex, prepassFragment(program), depthOnly));
             if (sendsGeometry_) {
-                if (item.indices) geometry_->cache.sync(*item.indices, WGPUBufferUsage_Index);
+                if (item.indices) geometry_->cache.sync(*item.indices, WGPUBufferUsage_Index, true);
                 for (const auto& attribute : program.vertex.attributes)
-                    if (BufferStore* source = vertexSourceOf(item, attribute)) geometry_->cache.sync(*source, WGPUBufferUsage_Vertex);
+                    if (BufferStore* source = vertexSourceOf(item, attribute)) geometry_->cache.sync(*source, WGPUBufferUsage_Vertex, true);
             }
             plan.push_back({&item, &program, nullptr, 0, 0});
             continue;

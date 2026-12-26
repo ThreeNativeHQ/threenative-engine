@@ -27,6 +27,7 @@
 #include "engine/scene/geometries.h"
 #include "engine/scene/projected_cull.h"
 #include "engine/foundation/job_pool.h"
+#include "engine/foundation/waste_counters.h"
 #include "engine/scene/raycaster.h"
 #include "engine/renderer/lod/instanced_lod.h"
 #include "engine/renderer/lod/model_lod.h"
@@ -3486,7 +3487,70 @@ void projected_cull_multiple_views() {
         for (const auto& rig : rigs) ProjectedCull::trackRate(*rig, -1);
 }
 
+// PRD-1035: reused child spans must agree with a fresh full walk under churn.
+void projectedCullStreamingOracle() {
+    using namespace tn::engine;
+    auto scene = std::make_shared<Scene>();
+    auto geometry = std::make_shared<BufferGeometry>();
+    geometry->boundingSphere = std::make_shared<Sphere>(Vector3{}, 0.01);
+    auto a = std::make_shared<Group>(), b = std::make_shared<Group>(), nested = std::make_shared<Group>();
+    scene->add(*a); scene->add(*b); a->add(*nested);
+    auto camera = std::make_shared<PerspectiveCamera>(50, 1, 0.1, 5000);
+    auto second = std::make_shared<PerspectiveCamera>(50, 1, 0.1, 5000);
+    scene->add(*camera); scene->add(*second);
+    std::vector<std::shared_ptr<Mesh>> meshes;
+    for (int i = 0; i < 5000; ++i) {
+        auto mesh = std::make_shared<Mesh>(geometry, nullptr);
+        mesh->position.z = i % 3 == 0 ? -1000 : -2;
+        (i % 2 == 0 ? a : b)->add(*mesh);
+        meshes.push_back(mesh);
+    }
+    std::vector<std::shared_ptr<Object3D>> active;
+    ProjectedCull kept;
+    auto& work = tn::engine::waste::counters();
+    const bool oldDebug = tn::engine::waste::debugEnabled().load();
+    tn::engine::waste::setDebugEnabled(true);
+    const uint64_t reused = work.cullWalkReusedNodes.load();
+    for (int frame = 0; frame < 80; ++frame) {
+        if (frame % 5 == 0) {
+            auto m = std::make_shared<Mesh>(geometry, nullptr);
+            m->position.z = -1000;
+            nested->add(*m);
+            active.push_back(m);
+        }
+        if (frame % 7 == 0 && !active.empty()) {
+            active.front()->removeFromParent();
+            active.erase(active.begin());
+        }
+        if (frame % 8 == 0) (frame % 16 == 0 ? b : a)->add(*nested);
+        if (frame % 11 == 0)
+            (frame % 22 == 0 ? static_cast<Object3D&>(*camera) : static_cast<Object3D&>(*scene)).add(*a);
+        if (frame % 13 == 0) b->setVisible(!b->visible());
+        if (frame % 19 == 0) { Object3D local; b->add(local); } // destruction invalidates the parent
+        scene->updateMatrixWorld();
+        auto& view = frame % 9 == 0 ? *second : *camera;
+        const auto first = kept.apply(*scene, view, true, 720, 2, true);
+        std::vector<bool> visible;
+        for (const auto& m : meshes) visible.push_back(m->visible());
+        for (const auto& m : active) visible.push_back(m->visible());
+        kept.restore();
+        ProjectedCull fresh;
+        const auto secondReport = fresh.apply(*scene, view, true, 720, 2, true);
+        CHECK(first.considered == secondReport.considered && first.culled == secondReport.culled &&
+              first.cameraAttached == secondReport.cameraAttached && first.marked == secondReport.marked &&
+              first.shadowCasters == secondReport.shadowCasters && first.withoutBounds == secondReport.withoutBounds &&
+              first.dynamicBounds == secondReport.dynamicBounds && first.frustumCulled == secondReport.frustumCulled);
+        size_t index = 0;
+        for (const auto& m : meshes) CHECK(m->visible() == visible[index++]);
+        for (const auto& m : active) CHECK(m->visible() == visible[index++]);
+        fresh.restore();
+    }
+    CHECK(work.cullWalkReusedNodes.load() > reused);
+    tn::engine::waste::setDebugEnabled(oldDebug);
+}
+
 void projected_cull_list() {
+    projectedCullStreamingOracle();
     using namespace tn::engine;
     auto scene = std::make_shared<Scene>();
     auto group = std::make_shared<Object3D>();

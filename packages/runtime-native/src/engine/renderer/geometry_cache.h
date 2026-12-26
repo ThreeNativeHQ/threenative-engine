@@ -27,7 +27,7 @@ public:
      * store is synced with is kept: a store bound as storage and as vertex or indirect data is one
      * buffer carrying both, re-created with the union when a later caller needs one it lacks.
      */
-    Handle sync(BufferStore& store, uint32_t usage);
+    Handle sync(BufferStore& store, uint32_t usage, bool compiling = false);
     /** Fast lookup for passes drawing a subset of `plan` already synced this frame; falls back to `sync` if unseen. */
     Handle syncIfMissing(BufferStore& store, uint32_t usage) {
         if (sweptAt_ == BufferStore::released()) {

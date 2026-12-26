@@ -1726,3 +1726,18 @@ no COOP/COEP); that lane is open.
   **0.0988 → 0.0813**, **0.1884 → 0.1633**, **0.8220 → 0.7229 ms**. 4/5, 5/5, 5/5, 5/5
   wins beyond noise; 1,280 complete paired hashes match. Earlier noisy screen retained.
 - No measured frame or hardware claim. [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-26 — Omaha spike: reuse clean child spans during projected-cull rebuilds — CANDIDATE
+
+- Actual scene churn used to rebuild every cull-walk entry even when only one chunk changed.
+  Retain only exact-version immediate-child spans on large trees, preserve order, rebase subtree ends,
+  and discard old attribute lookup state. 5,000-mesh/80-frame full-walk comparison including camera
+  swaps, reparent, hide and destruction passes; reuse counter proves the fast path executed.
+- 10k meshes/1 or 25 transient edits: **0.489 → 0.427** and **0.490 → 0.450 ms** per cull apply,
+  five and four of five pairs beyond noise. Smaller and steady controls are within A/A noise.
+  All 640 hashes match. No whole-game claim.
+- Added debug-only successful geometry-copy reason and explicit compile-vs-other-sync byte totals;
+  pinned Dawn Null backend fixture passed. This is attribution, not a startup speedup. Real Omaha
+  hardware trace is required before selecting a GPU allocation sharing/usage policy.
+  [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md),
+  [spike](https://github.com/ThreeNativeHQ/threenative-engine/pull/1036).

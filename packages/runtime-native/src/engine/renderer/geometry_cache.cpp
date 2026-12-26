@@ -25,7 +25,7 @@ void GeometryCache::upload(Handle buffer, const BufferStore& store, uint64_t off
     waste::debugAdd(waste::counters().attributeUploadBytes, whole + ((end - begin) != whole ? 4 : 0));
 }
 
-Handle GeometryCache::sync(BufferStore& store, uint32_t usage) {
+Handle GeometryCache::sync(BufferStore& store, uint32_t usage, bool compiling) {
     const uint64_t byteLength = (store.byteLength() + 3) & ~uint64_t{3};
     // Steady-state fast path: the slot this store resolved in answers without the map descent. When no BufferStore
     // was destroyed or disposed since the last sweep, a tracked entry cannot be expired, so skip the atomic weak_ptr
@@ -59,6 +59,8 @@ Handle GeometryCache::sync(BufferStore& store, uint32_t usage) {
     // bound with: wgpu validates a binding against the buffer's usage, and the first caller's usage used
     // to be the only one kept, so the second binding was refused (PRD-857). One bit test when nothing new.
     const bool widened = !isNew && (e.usage & usage) != usage;
+    const bool resized = !isNew && (e.byteLength != byteLength || e.epoch != store.epoch());
+    const bool released = !isNew && e.releases != store.gpuReleases();
     // A resize reallocates, and a disposed geometry let its copy go: the whole store goes up again.
     if (!isNew && (widened || e.byteLength != byteLength || e.epoch != store.epoch() || e.releases != store.gpuReleases())) {
         gpu_.destroy(e.buffer);
@@ -86,6 +88,23 @@ Handle GeometryCache::sync(BufferStore& store, uint32_t usage) {
         stats_.bytesUploaded += store.byteLength();
         waste::debugAdd(waste::counters().attributeUploadBytes, store.byteLength());
         ++stats_.fullUploads;
+        // Attribute actual successful allocation bytes, with mutually exclusive reasons and a
+        // separate explicit compile-versus-other-sync split. Explicitly released entries already swept are new
+        // cache misses; no attempt is made to infer content duplicates or visibility from these.
+        if (waste::debugEnabled().load(std::memory_order_relaxed)) {
+            auto& w = waste::counters();
+            const uint64_t bytes = store.byteLength();
+            const auto count = [bytes](auto& copies, auto& total) {
+                copies.fetch_add(1, std::memory_order_relaxed);
+                total.fetch_add(bytes, std::memory_order_relaxed);
+            };
+            if (released) count(w.geometryReleaseCopies, w.geometryReleaseBytes);
+            else if (resized) count(w.geometryResizeCopies, w.geometryResizeBytes);
+            else if (widened) count(w.geometryWidenCopies, w.geometryWidenBytes);
+            else count(w.geometryNewCopies, w.geometryNewBytes);
+            if (compiling) count(w.geometryCompileCopies, w.geometryCompileBytes);
+            else count(w.geometrySyncCopies, w.geometrySyncBytes);
+        }
     } else if (store.version() != e.version) {
         const auto ranges = store.updateRanges();
         if (ranges.empty()) {

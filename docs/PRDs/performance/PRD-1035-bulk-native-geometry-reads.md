@@ -28,6 +28,9 @@ engines. This is a load/assembly lever, not evidence of a per-frame rendering bo
 
 - [x] Borrow material graph roots in per-draw uniform binding without shared-pointer copies. proof: four paired material workloads, exact values, existing shader uniform tests and expanded slot-order controls.
 
+- [x] Keep clean top-level projected-cull spans during large scene hierarchy edits, with fresh-walk oracle. proof: 5,000-mesh churn/reparent/two-camera test and paired 10k-mesh benchmarks.
+- [x] Expose initial geometry allocation reasons and compile-versus-other-sync provenance to existing debug counters. proof: real pinned Dawn Null backend counter fixture; no upload savings claim.
+
 ### Phase 2 — qualify the engine change
 
 - [x] Run all twelve existing geometry edge cases on both arms, including expanded controls. proof: standalone build of `geometry_edges_test.cpp`, 12/12 on both; ASan/UBSan 12/12 on the candidate (LeakSanitizer unavailable under sandbox ptrace).
@@ -193,6 +196,56 @@ identity. This is CPU binding work in isolation, not measured frame time.
 Reproducer: `bash benchmark/geometry-cpu/run-uniform.sh /tmp/uniform-results 3`.
 [Confirmation](../../../benchmark/geometry-cpu/results-uniform-2026-12-26.json) and
 [screening](../../../benchmark/geometry-cpu/results-uniform-screen-2026-12-26.json).
+
+### Omaha Beach spike follow-up (#1036)
+
+The [research report](https://github.com/ThreeNativeHQ/threenative-engine/pull/1036) identifies
+startup allocation/write-buffer work, hierarchy rebuilds on settlement entry, and recurring
+projection/prepare work. The private campaign and RTX host were not available in this environment.
+
+1. Initial geometry copy attribution: successful allocation copies and source bytes are split into
+   new cache misses, usage widening, resize and explicit release recreation, with exclusive precedence
+   release > resize > widen > new. A release already removed by sweep is a new miss. Explicit
+   compilation preflight is separated from other sync calls, which may include storage preparation
+   and shadow work. Existing debug counters deliver the numbers without sampling the steady-state
+   hit path. Real pinned Dawn Null backend fixture validates 4 allocations (96 payload bytes),
+   no count for a steady sync, correct reason bytes and origin, and no debug-disabled increment.
+   This is instrumentation only. It does not identify duplicate content or actual first visible frame.
+   Do not change the 128 KiB native initial upload chunk or share GPU buffers until the real campaign
+   inventory establishes sufficient avoidable bytes.
+2. Streaming hierarchy: the projected cull flat walk now reuses only unchanged direct-child spans
+   on large trees (4,096 entries or more), keyed by object identity, subtree revision, camera and
+   ancestry. It preserves order, rebases subtree-end indices, discards prior raw geometry/position
+   lookup state, and rebuilds changed branches. The small-scene full-walk path remains. Existing
+   debug counters expose rebuilt and reused node counts. The 5,000-mesh, 80-frame oracle compares
+   against a new full walk on every frame, covering node removal/free, reparenting, visibility,
+   two cameras and camera attachment. It confirms actual reuse occurred. No changes to shadow-light
+   caching or renderer draw ownership yet.
+
+Against `fe9cde59254eec27a9a2f2f3a84a4ff8b2acf44a`: actual projected-cull apply with 100
+groups, three A/A and five alternating pairs per row, each process 32 timed iterations of
+32 applies; creation and mutation outside the timer, cull results and all visibility states
+hashed. Debug off; ordinary cloud CPU:
+
+| Mesh count / transient edits per application | Before (ms) | After (ms) | Pairs beyond noise |
+| --- | ---: | ---: | ---: |
+| 2,000 / 1 (small control) | 0.06987 | 0.07160 | 0/5 |
+| 10,000 / 1 | 0.48929 | 0.42729 | 5/5 |
+| 10,000 / 25 | 0.48957 | 0.44964 | 4/5 |
+| 10,000 / 0 (stable control) | 0.36258 | 0.36477 | 0/5 |
+
+The two large churn cohorts save 0.062 and 0.040 ms per application. All 640 paired hashes match.
+Controls have no demonstrated improvement; their median changes fall inside measured A/A noise,
+though the stable-control baseline noise is large. The earlier threshold-free screen is retained
+and its small control was inconclusive. This is an isolated cull path, not campaign settlement p99,
+and not the complete scene or draw preparation cost.
+
+Reproducer: `bash benchmark/geometry-cpu/run-streaming-cull.sh /tmp/streaming-cull 3`.
+[Paired rows](../../../benchmark/geometry-cpu/results-streaming-cull-2026-12-26.json),
+[threshold-free screen](../../../benchmark/geometry-cpu/results-streaming-cull-screen-2026-12-26.json).
+Remaining work: current hardware first-use trace; per-store content duplicate and use chronology;
+actual settlement A/B, light-walk attribution; draw-plan miss counters and targeted reuse; image
+staging only if the real trace warrants it. Keep other open PR owners' changes separate.
 
 ## Reproduce
 

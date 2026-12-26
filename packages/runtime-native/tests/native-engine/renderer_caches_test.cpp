@@ -110,6 +110,41 @@ void geometryUsageUnion() {
     CHECK(again.index == both.index && again.generation == both.generation);  // the steady state moves nothing
 }
 
+// Actual store creation reasons and compile/sync origin, with no steady-state accounting.
+void geometryAllocationTelemetry(GpuResources& gpu) {
+    namespace waste = tn::engine::waste;
+    auto& counters = waste::counters();
+    GeometryCache cache(gpu);
+    auto store = std::make_shared<BufferStore>(Scalar::U32, 4);
+    const auto old = waste::debugEnabled().load();
+    waste::setDebugEnabled(true);
+    const uint64_t fresh = counters.geometryNewCopies.load(), freshBytes = counters.geometryNewBytes.load();
+    const uint64_t widened = counters.geometryWidenCopies.load(), widenedBytes = counters.geometryWidenBytes.load();
+    const uint64_t resized = counters.geometryResizeCopies.load(), resizedBytes = counters.geometryResizeBytes.load();
+    const uint64_t released = counters.geometryReleaseCopies.load(), releasedBytes = counters.geometryReleaseBytes.load();
+    const uint64_t compiled = counters.geometryCompileCopies.load(), compiledBytes = counters.geometryCompileBytes.load();
+    const uint64_t drawn = counters.geometrySyncCopies.load(), drawnBytes = counters.geometrySyncBytes.load();
+    cache.sync(*store, WGPUBufferUsage_Vertex, true);
+    cache.sync(*store, WGPUBufferUsage_Vertex);
+    cache.sync(*store, WGPUBufferUsage_Storage);
+    store->resize(8);
+    cache.sync(*store, WGPUBufferUsage_Storage);
+    store->releaseGpuCopy();
+    cache.sync(*store, WGPUBufferUsage_Storage);
+    CHECK(counters.geometryNewCopies.load() == fresh+1 && counters.geometryNewBytes.load() == freshBytes+16);
+    CHECK(counters.geometryWidenCopies.load() == widened+1 && counters.geometryWidenBytes.load() == widenedBytes+16);
+    CHECK(counters.geometryResizeCopies.load() == resized+1 && counters.geometryResizeBytes.load() == resizedBytes+32);
+    CHECK(counters.geometryReleaseCopies.load() == released+1 && counters.geometryReleaseBytes.load() == releasedBytes+32);
+    CHECK(counters.geometryCompileCopies.load() == compiled+1 && counters.geometryCompileBytes.load() == compiledBytes+16);
+    CHECK(counters.geometrySyncCopies.load() == drawn+3 && counters.geometrySyncBytes.load() == drawnBytes+80);
+    cache.forget(*store);
+    waste::setDebugEnabled(false);
+    cache.sync(*store, WGPUBufferUsage_Vertex);
+    CHECK(counters.geometryNewCopies.load() == fresh+1);
+    cache.forget(*store);
+    waste::setDebugEnabled(old);
+}
+
 void geometry() {
     Device d;
     CHECK(d.ok);
@@ -194,6 +229,7 @@ void geometry() {
     shared.reset();
     cache.sweep();
     CHECK(cache.entries() == held - 1);
+    geometryAllocationTelemetry(gpu);
 }
 
 // Dawn's Null backend validates the real renderer/cache path without a GPU or browser.
