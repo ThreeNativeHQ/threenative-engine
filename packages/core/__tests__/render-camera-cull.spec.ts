@@ -1,3 +1,5 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -699,6 +701,23 @@ describe("render camera cull", () => {
     cull.prepareAnimation(scene, view, 720);
     expect([respawned.rate, states[1]?.rate]).toEqual([4, 8]);
     expect(third).toBeGreaterThanOrEqual(0);
+  });
+
+  // PRD-1032 S-8: open-world drops a pedestrian without disposing its player. The engine's table then held every
+  // pedestrian ever spawned, bones included.
+  it("lets a dropped character go while its player was never disposed", async () => {
+    setFlagsFromString("--expose_gc");
+    const collect = runInNewContext("gc") as () => void;
+    const spawn = (): WeakRef<Group> => {
+      // A plain function: a vi.fn() remembers its `this`, the rig.
+      const rig = Object.assign(new Group(), { __trackAnimationRate: () => {} });
+      trackAnimationRate(rig, { ...rateState(), syncBones: () => rig.updateMatrixWorld() });
+      return new WeakRef(rig);
+    };
+    const dropped = spawn();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    collect();
+    expect(dropped.deref() === undefined).toBe(true);
   });
 
   // The kit contract bounds cullRigRebuilds in every TN_FRAME_BUDGET window and fails a window that

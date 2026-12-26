@@ -28,15 +28,21 @@ async function run(command: string, args: string[]): Promise<void> {
 
 try {
   await run("setxkbmap", ["-layout", "us,fr", "-option", ""]);
-  await run("cargo", [
-    "test",
-    "--manifest-path",
-    "native/ui-overlay/Cargo.toml",
+  // One process each: GTK runs on one thread for the life of a process.
+  for (const test of [
     "ordinary_controls_use_native_focus_and_editing",
-    "--",
-    "--ignored",
-    "--nocapture",
-  ]);
+    "a_page_frame_is_read_as_soon_as_webkit_commits_it",
+    "a_page_that_keeps_talking_does_not_hold_the_exit",
+  ])
+    await run("cargo", [
+      "test",
+      "--manifest-path",
+      "native/ui-overlay/Cargo.toml",
+      test,
+      "--",
+      "--ignored",
+      "--nocapture",
+    ]);
 } finally {
   await display.release();
 }

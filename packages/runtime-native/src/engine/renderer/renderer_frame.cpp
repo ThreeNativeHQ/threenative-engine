@@ -813,7 +813,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     if (!compilation) virtualCut_ = false;
 
     addCpuStage(CpuVirtualPages, stageStarted);
-    // Stack-safe box-vs-frustum test (`Primitives.cpp` `Frustum::intersectsBox` holds a function-local `static Vector3`).
+    // Box-vs-frustum test with an optional last-rejecting-plane hint for the next draw.
     const auto frustumIntersectsBox = [](const Frustum& frustum, const Box3& box, uint8_t* hint = nullptr) {
         const auto outside = [&](const Plane& plane) {
             Vector3 corner;
@@ -1943,7 +1943,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         ? limits.maxColorAttachmentBytesPerSample
         : 32u;
     const bool unifiedAux = unifiedAuxEnabled() && (sampleCount_ == 1 || sampleCount_ == 4) && auxTotal > 0 &&
-        (1 + auxTotal <= maxAttachments) && bytesPerSample <= maxBytesPerSample;
+        (1 + auxTotal <= maxAttachments) && bytesPerSample <= maxBytesPerSample &&
+        (sampleCount_ == 1 || 1 + auxTotal <= maxResolvedColours());
     uint64_t mainAuxKey = 0;
     if (unifiedAux) {
         mainAuxKey = hashBytes(&auxMask, sizeof(auxMask)) ^ 0x9e3779b97f4a7c15ull;
@@ -2073,9 +2074,13 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             compilation->push_back(pipelines_->getAsync(program.vertex, mainFragment, target));
             if (equalDraw) compilation->push_back(pipelines_->getAsync(program.vertex, prepassFragment(program), depthOnly));
             if (sendsGeometry_) {
-                if (item.indices) geometry_->cache.sync(*item.indices, WGPUBufferUsage_Index);
+                const auto send = [&](BufferStore& store, WGPUBufferUsage usage) {
+                    if (pacesGeometry_) geometry_->cache.queue(store, usage);
+                    else geometry_->cache.sync(store, usage, true);
+                };
+                if (item.indices) send(*item.indices, WGPUBufferUsage_Index);
                 for (const auto& attribute : program.vertex.attributes)
-                    if (BufferStore* source = vertexSourceOf(item, attribute)) geometry_->cache.sync(*source, WGPUBufferUsage_Vertex);
+                    if (BufferStore* source = vertexSourceOf(item, attribute)) send(*source, WGPUBufferUsage_Vertex);
             }
             plan.push_back({&item, &program, nullptr, 0, 0});
             continue;
@@ -2219,8 +2224,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             if (field.name == "spriteNoAttenuation") put(frameUniforms_, v, &field,
                 std::array<double, 1>{!item.spriteSizeAttenuation && camera.projectionMatrix[11] == -1 ? 1.0 : 0.0});
         }
-        putNodes(frameUniforms_, v, program.vertexNodeUniforms, *item.nodes, frameTime_, frameDelta_, lights);
-        putNodes(frameUniforms_, f, program.fragmentNodeUniforms, *item.nodes, frameTime_, frameDelta_, lights);
+        putNodesPair(frameUniforms_, v, program.vertexNodeUniforms, f, program.fragmentNodeUniforms,
+                     *item.nodes, frameTime_, frameDelta_, lights);
         std::size_t gpuCullPlanIndex = 0;
         if (!compilation && mainGpuCulled[opaqueIdx]) {
             // PRD-914 Phase 3: the draw keeps its full packed store; the compute pass writes its surviving original
@@ -6243,10 +6248,9 @@ bool Renderer::encodeFastQuad(const Mesh& mesh, std::array<double, 4> clear) {
     if (!fastQuad_.vertexNodeUniforms.empty() || !fastQuad_.fragmentNodeUniforms.empty()) {
         static const LightState kEmptyLights{};
         frameUniforms_ = fastQuad_.baseUniforms;
-        putNodes(frameUniforms_, fastQuad_.vertexOffset, fastQuad_.vertexNodeUniforms, mesh.material->nodes, frameTime_,
-                 frameDelta_, kEmptyLights);
-        putNodes(frameUniforms_, fastQuad_.fragmentOffset, fastQuad_.fragmentNodeUniforms, mesh.material->nodes,
-                 frameTime_, frameDelta_, kEmptyLights);
+        putNodesPair(frameUniforms_, fastQuad_.vertexOffset, fastQuad_.vertexNodeUniforms,
+                     fastQuad_.fragmentOffset, fastQuad_.fragmentNodeUniforms, mesh.material->nodes,
+                     frameTime_, frameDelta_, kEmptyLights);
         const uint64_t bytes = frameUniforms_.size();
         if (bytes > 0 && (uploadedUniforms_.size() != bytes ||
                           std::memcmp(frameUniforms_.data(), uploadedUniforms_.data(), bytes) != 0)) {

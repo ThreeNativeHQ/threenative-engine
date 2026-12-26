@@ -649,6 +649,8 @@ const kinematicScratch = {
   rotation: { x: 0, y: 0, z: 0, w: 1 },
   desired: { x: 0, y: 0, z: 0 },
   nextTranslation: { x: 0, y: 0, z: 0 },
+  shortened: { x: 0, y: 0, z: 0 },
+  still: { x: 0, y: 0, z: 0 },
 };
 // One closure instead of one per character per step; the layers it tests are set right before
 // computeColliderMovement, which consumes it synchronously.
@@ -1145,6 +1147,8 @@ export function createWebPhysicsSimulation(
     { readonly handle: number; readonly bodyA: number; readonly bodyB: number }
   >();
   const dirtyBodies = new Set<ISimulationBody>();
+  /** Characters created or teleported since the last `world.step`, which builds the query tree. */
+  const unindexed = new Set<ISimulationBody>();
   const areaIntersections = new Map<number, Set<number>>();
   const emptyAreaIntersections = new Set<number>();
   let areaIntersectionId = -1;
@@ -1183,6 +1187,75 @@ export function createWebPhysicsSimulation(
       if (near !== undefined && (near.change > 1e-5 || (near.gap < 0 && near.change > -GAP_LOSS)))
         leavingHandles.add(other.handle);
     }
+  };
+  /**
+   * The part of `movement` that stops `offset` short of a character created or teleported since the
+   * last step. Rapier's query tree learns of such a character only in `world.step`, so the controller
+   * walked into it, and the overlap then held the walker for good. Rapier 0.19.3 has no call that
+   * updates the tree, so the move is cast at each one directly. The native backend updates its tree.
+   */
+  const beforeUnindexed = (
+    entry: ISimulationBody,
+    offset: number,
+    current: IPhysicsVector3,
+    movement: IPhysicsVector3,
+    groups: number,
+  ): IPhysicsVector3 => {
+    const length = Math.hypot(movement.x, movement.y, movement.z);
+    let time = 1;
+    let blocker: ISimulationBody | undefined;
+    for (const other of unindexed) {
+      // The controller skips sensors. A cast cannot leave an overlap as the controller does, so an
+      // overlapped one stays clear, as before this cast; one in the tree after the step is solid.
+      if (other === entry || other.collider.isSensor()) continue;
+      const { x, y, z } = other.body.translation();
+      const reach = length + offset + (entry.boundingRadius ?? 0) + (other.boundingRadius ?? 0);
+      if (Math.hypot(x - current.x, y - current.y, z - current.z) > reach) continue;
+      if (
+        (gapChange(entry, other.collider, current, movement, offset + GROUND_REACH)?.gap ?? 0) < 0
+      )
+        continue;
+      const theirs = other.collider.collisionGroups();
+      if (((groups >>> 16) & theirs & 0xffff) === 0 || ((theirs >>> 16) & groups & 0xffff) === 0)
+        continue;
+      const hit = entry.collider.castCollider(
+        movement,
+        other.collider,
+        kinematicScratch.still,
+        offset,
+        1,
+        false,
+      );
+      if (hit !== null && hit.time_of_impact < time) {
+        time = hit.time_of_impact;
+        blocker = other;
+      }
+    }
+    const { shortened } = kinematicScratch;
+    shortened.x = movement.x * time;
+    shortened.y = movement.y * time;
+    shortened.z = movement.z * time;
+    const own = uprightRound(entry.collider);
+    const round = blocker && uprightRound(blocker.collider);
+    if (blocker === undefined || own === undefined || round === undefined) return shortened;
+    // Two upright capsules or balls: the rest slides along the contact, as the controller's does.
+    // ponytail: one slide, not cast again; a second fresh character in the slide is not seen.
+    const { x, y, z } = blocker.body.translation();
+    const apart = {
+      x: x - current.x - shortened.x,
+      y: y - current.y - shortened.y,
+      z: z - current.z - shortened.z,
+    };
+    const above = Math.sign(apart.y) * Math.max(0, Math.abs(apart.y) - own[0] - round[0]);
+    const norm = Math.hypot(apart.x, above, apart.z);
+    if (norm < 1e-9) return shortened;
+    const rest = 1 - time;
+    const into = (movement.x * apart.x + movement.y * above + movement.z * apart.z) / norm;
+    const keep = (rest * Math.max(0, into)) / norm;
+    shortened.x += movement.x * rest - apart.x * keep;
+    shortened.y += movement.y * rest - above * keep;
+    shortened.z += movement.z * rest - apart.z * keep;
+    return shortened;
   };
   /** Whether the resolved `movement` starts towards an ignored character. */
   const entersIgnored = (
@@ -1371,6 +1444,7 @@ export function createWebPhysicsSimulation(
       }
       bodies.set(id, entry);
       byCollider.set(rawCollider.handle, entry);
+      if (entry.type === "character") unindexed.add(entry);
       if (bodyOptions.sensor) areaIntersections.set(id, new Set());
       dirtyBodies.add(entry);
       return {
@@ -1451,6 +1525,7 @@ export function createWebPhysicsSimulation(
       byCollider.delete(entry.collider.handle);
       areaIntersections.delete(id);
       dirtyBodies.delete(entry);
+      unindexed.delete(entry);
       if (entry.controller !== undefined) options.world.removeCharacterController(entry.controller);
       if (entry.body.isValid()) options.world.removeRigidBody(entry.body);
     },
@@ -1466,6 +1541,7 @@ export function createWebPhysicsSimulation(
       entry.body.setTranslation(position, true);
       options.world.propagateModifiedBodyPositionsToColliders();
       dirtyBodies.add(entry);
+      if (entry.type === "character") unindexed.add(entry);
       entry.restingPose = undefined;
     },
     applyBodyImpulse: (id, impulse) => {
@@ -1566,6 +1642,8 @@ export function createWebPhysicsSimulation(
               if (entered) leavingHandles.clear();
               if (entered || pushes) movement = slide();
             }
+            if (unindexed.size > 0)
+              movement = beforeUnindexed(entry, config.offset, current, movement, filterGroups);
             entry.held = desired.y < -1e-4 && Math.abs(movement.y) < 1e-4;
             const nextTranslation = kinematicScratch.nextTranslation;
             nextTranslation.x = current.x + movement.x;
@@ -1607,6 +1685,7 @@ export function createWebPhysicsSimulation(
         }
       }
       options.world.step(options.eventQueue);
+      unindexed.clear();
       // Rapier retains accumulated forces and torques unless the caller clears them. The public
       // seam is a fixed-step force — an off-centre one adds a torque — so clear both after every
       // step to keep web and native actuation aligned.

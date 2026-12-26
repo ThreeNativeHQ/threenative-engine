@@ -757,6 +757,36 @@ describe("per-crossing glue on the Wasm bridge", () => {
   }
   const self: IEngineRef = { key: "5:0:1:1", type: 5 };
 
+  it("borrows a resident slice for one synchronous call and copies external slices", () => {
+    const { module, grow } = growableModule();
+    const runtime = createWasmRuntime(module);
+    const seen: number[][] = [];
+    module._tn_invoke = (_h, _name, args, _count, out) => {
+      const view = new DataView(module.HEAPU8.buffer);
+      const start = view.getUint32(args + 48, true);
+      seen.push([start, Number(view.getBigUint64(args + 40, true)), view.getFloat32(start, true)]);
+      view.setUint32(out, 8, true);
+      return 0;
+    };
+    const slice = new Float32Array(module.HEAPU8.buffer, 128, 5).subarray(1, 4);
+    slice.set([3, 4, 5]);
+    runtime.invoke(self, "fromArray", [slice]);
+    slice[0] = 6;
+    runtime.invoke(self, "fromArray", [slice]);
+    grow();
+    runtime.invoke(self, "fromArray", [slice]);
+    expect(seen.slice(0, 2)).toEqual([
+      [132, 3, 3],
+      [132, 3, 6],
+    ]);
+    expect(seen[2]?.[0]).not.toBe(132);
+    expect(seen[2]?.slice(1)).toEqual([3, 6]);
+    const external = slice.slice();
+    structuredClone(external.buffer, { transfer: [external.buffer] });
+    expect(() => runtime.invoke(self, "fromArray", [external])).toThrow();
+    expect(seen).toHaveLength(3);
+  });
+
   it("reuses the receiver only for a complete handle match", () => {
     const answer = [5, 1, 1];
     const { runtime } = answering(answer);

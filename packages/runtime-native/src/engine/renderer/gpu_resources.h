@@ -130,8 +130,15 @@ public:
     bool copyBuffer(Handle from, Handle to, uint64_t offset, uint64_t size);
     /** Bytes sent through queue writes so far; the geometry cache test bounds it. */
     uint64_t queueWriteBytes() const { return queueWriteBytes_; }
-    // `borrowed`: the caller keeps `pixels` alive until the GPU thread's next wait(), so a posted write needs no copy.
-    GpuStatus writeTexture(Handle texture, const void* pixels, uint64_t size, bool borrowed = false);
+    /** Bytes that writeTextureParts sent so far. */
+    uint64_t texturePartBytes() const { return texturePartBytes_; }
+    GpuStatus writeTexture(Handle texture, const void* pixels, uint64_t size);
+    struct TextureRect {
+        uint32_t x, y, width, height;
+    };
+    /** Writes only `parts` of a picture whose rows are `stride` bytes apart; none means all of it. The caller keeps
+     *  `pixels` alive until the GPU thread's next wait(), so a posted write needs no copy. */
+    GpuStatus writeTextureParts(Handle texture, const uint8_t* pixels, uint32_t stride, std::vector<TextureRect> parts = {});
 
     /** Completes on a later drain of the event queue, never inside this call. */
     GpuStatus readBuffer(Handle buffer, uint64_t offset, uint64_t size, ReadbackCallback done);
@@ -250,6 +257,7 @@ private:
     std::vector<Record> records_;
     std::shared_ptr<Shared> shared_ = std::make_shared<Shared>();
     uint64_t queueWriteBytes_ = 0;
+    uint64_t texturePartBytes_ = 0;
     bool batching_ = false;
 };
 

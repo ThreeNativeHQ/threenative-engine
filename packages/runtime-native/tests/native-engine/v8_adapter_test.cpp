@@ -133,6 +133,16 @@ void fastPaths() {
     )JS").c_str());
     CHECK(objects == "1111");
     CHECK(adapter.genericArguments() - beforeObjects == setupArguments);  // 4000 handle-argument calls added none
+    const uint64_t beforeSlices = adapter.genericArguments();
+    CHECK(run(rt, adapter, (objectSetup + R"JS(
+        const slice = new Float32Array([99, 1, 2, 3, 99]).subarray(1, 4);
+        for (let i = 0; i < 2000; ++i) {
+            slice[0] = i;
+            if (v.fromArray(slice) !== v || v.x !== i) throw Error("stale slice");
+        }
+        v.toArray().join(",")
+    )JS").c_str()) == "1999,2,3");
+    CHECK(adapter.genericArguments() - beforeSlices == setupArguments);
     // A fixed member is the same wrapper on every read, owned by its object: slot-cached per wrapper,
     // never shared between two objects or two members, and a plain object inheriting from a wrapper
     // gets no cache (and no crash).
@@ -448,6 +458,18 @@ void scene() {
         sun.shadow.shadowNode = {command:"invalidateRegion", bounds:[-1,0,-1,1,2,1]};
         "virtual-shadow-records-accepted";
     )JS") == "virtual-shadow-records-accepted");
+    // The rungs of a caster cross as a list of geometries inside the command. Refused, a game with a level-of-detail
+    // model and a virtual shadow ended in its first frames. A list of both kinds is still an error.
+    CHECK(run(rt, adapter, R"JS(
+        const sun = new DirectionalLight();
+        sun.shadow.shadowNode = {clipExtents:[8,24]};
+        sun.shadow.shadowNode = {command:"lod", id:7, geometries:[new BufferGeometry(), new BufferGeometry()], errors:[0.02,0.06]};
+        sun.shadow.shadowNode = {command:"unlod", id:7};
+        let mixed = "accepted";
+        try { sun.shadow.shadowNode = {command:"lod", id:7, geometries:[new BufferGeometry(), 1], errors:[0.02,0.06]}; }
+        catch { mixed = "refused"; }
+        mixed;
+    )JS") == "refused");
 
     const std::string got = run(rt, adapter, R"JS(
         const parent = new Object3D(), child = new Object3D();

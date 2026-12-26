@@ -11,10 +11,10 @@ targets could not be built and are named below.
 | `src/audio/` | 1874 | 1646 | 87.83% |
 | `src/canvas/` | 1443 | 1190 | 82.47% |
 | `src/cli/` | 1691 | 1243 | 73.51% |
-| `src/engine/` | 57073 | 47297 | 82.87% |
+| `src/engine/` | 57449 | 47649 | 82.94% |
 | `src/fs/` | 249 | 212 | 85.14% |
 | `src/http/` | 634 | 585 | 92.27% |
-| `src/js/` | 2871 | 2265 | 78.89% |
+| `src/js/` | 3842 | 3077 | 80.09% |
 | `src/platform/` | 1660 | 1191 | 71.75% |
 | `src/raytracing/` | 643 | 543 | 84.45% |
 | `src/runtime.cpp` | 2724 | 2060 | 75.62% |
@@ -22,13 +22,13 @@ targets could not be built and are named below.
 | `src/storage/` | 645 | 565 | 87.60% |
 | `src/utils/` | 0 | 0 | 0.00% |
 | `src/vfs/` | 267 | 223 | 83.52% |
-| `src/webgpu/` | 10341 | 7957 | 76.95% |
+| `src/webgpu/` | 10341 | 7955 | 76.93% |
 | `src/websocket/` | 491 | 444 | 90.43% |
 | `src/webtransport/` | 1391 | 1088 | 78.22% |
-| `src/workers/` | 641 | 557 | 86.90% |
-| **TOTAL** | **84738** | **69148** | **81.60%** |
+| `src/workers/` | 641 | 560 | 87.36% |
+| **TOTAL** | **86085** | **70313** | **81.68%** |
 
-Source digest: `sha256:a3b4217632b7d499b100ee01c7c3f66a83041643f06baa12eccb4b2f19762024`
+Source digest: `sha256:4a4616889ed5af9fe1c8f1278ea7bdfa592ef3eb2ce4f8cd473cc55375745354`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
@@ -43,7 +43,7 @@ change requires this opt-in command to refresh the record.
 | `src/engine/` | 82.22% |
 | `src/fs/` | 80.14% |
 | `src/http/` | 87.27% |
-| `src/js/` | 74.50% |
+| `src/js/` | 75.09% |
 | `src/platform/` | 66.75% |
 | `src/raytracing/` | 81.55% |
 | `src/runtime.cpp` | 73.28% |
@@ -68,7 +68,6 @@ change requires this opt-in command to refresh the record.
 - `src/engine/wasm/web_host.cpp`
 - `src/engine/world/physics_sync.cpp`
 - `src/gltf/gltf_loader.cpp`
-- `src/js/jsc_engine.mm`
 - `src/js/quickjs_engine.cpp`
 - `src/metahuman/native_bindings.cpp`
 - `src/physics/native_bindings.cpp`

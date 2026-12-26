@@ -51,6 +51,11 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "android" AND NOT MYSTRAL_PLATFORM STREQUAL "io
     add_test(NAME native_engine_pacing COMMAND tn-native-engine-pacing-test)
     set_tests_properties(native_engine_pacing PROPERTIES LABELS "native-engine" TIMEOUT 30)
     set_property(GLOBAL APPEND PROPERTY TN_NATIVE_ENGINE_TEST_TARGETS tn-native-engine-pacing-test)
+    add_executable(tn-native-engine-video-gaps-test EXCLUDE_FROM_ALL tests/video_frame_gaps_test.cpp)
+    tn_native_engine_target(tn-native-engine-video-gaps-test)
+    add_test(NAME native_engine_video_frame_gaps COMMAND tn-native-engine-video-gaps-test)
+    set_tests_properties(native_engine_video_frame_gaps PROPERTIES LABELS "native-engine" TIMEOUT 30)
+    set_property(GLOBAL APPEND PROPERTY TN_NATIVE_ENGINE_TEST_TARGETS tn-native-engine-video-gaps-test)
 endif()
 
 # Renderer: native-owned GPU resources over the same WebGPU backend the host uses.
@@ -163,6 +168,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_renderer_emissive_target=emissive_target
         native_engine_renderer_indirect_target=indirect_target
         native_engine_renderer_aux_targets_one_pass=aux_targets_one_pass
+        native_engine_renderer_aux_targets_without_dynamic_rendering=aux_targets_without_dynamic_rendering
         native_engine_renderer_aux_targets_normal_node=aux_targets_normal_node
         native_engine_renderer_aux_routes_written_normals=aux_routes_written_normals
         native_engine_unified_basepass_mrt=unified_basepass_mrt
@@ -361,6 +367,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
 
     tn_native_engine_test(tn-native-engine-render-database-test tests/native-engine/render_database_test.cpp
         native_engine_compile_sends_geometry=compile_sends_geometry
+        native_engine_compile_paces_geometry=compile_paces_geometry
         native_engine_rigid_and_skinned_uses_keep_their_shadow_lods=rigid_and_skinned_uses_keep_their_shadow_lods
         native_engine_deforming_caster_stops_rebuilding_its_shadow_lods=deforming_caster_stops_rebuilding_its_shadow_lods
         native_engine_still_transparent_run_uploads_once=still_transparent_run_uploads_once
@@ -563,6 +570,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     tn_native_engine_test(tn-native-engine-renderer-caches-test tests/native-engine/renderer_caches_test.cpp
         native_engine_renderer_geometry_cache=geometry
         native_engine_renderer_geometry_usage_union=geometry_usage_union
+        native_engine_renderer_geometry_trickle=geometry_trickle
+        native_engine_renderer_geometry_trickle_never_waits=geometry_trickle_never_waits
         native_engine_renderer_pipeline_cache=pipelines
         native_engine_renderer_sibling_pipelines=sibling_pipelines
         native_engine_renderer_sibling_texture_change=sibling_texture_change

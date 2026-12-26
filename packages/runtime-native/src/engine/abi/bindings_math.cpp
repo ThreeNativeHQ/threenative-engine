@@ -284,7 +284,10 @@ void toArray(ClassBinding& b, const char* name, std::array<double, N> (T::*metho
 template <typename T>
 void fromArray(ClassBinding& b, const char* name) {
     b.methods[name] = [](void* self, const Args& a, Store& d) {
-        const std::vector<double> values = d.numbers(a.at(0));
+        const Value& input = a.at(0);
+        std::vector<double> mixed;
+        if (input.kind != Value::Kind::Numbers) mixed = d.numbers(input);
+        const auto& values = input.kind == Value::Kind::Numbers ? input.numbers : mixed;
         constexpr size_t lanes = std::tuple_size_v<decltype(std::declval<const T&>().toArray())>;
         if constexpr (std::is_invocable_v<decltype(&T::fromArray), T&, const double*, int>) {
             // An absent or undefined offset is 0, as in three's `offset = 0`.

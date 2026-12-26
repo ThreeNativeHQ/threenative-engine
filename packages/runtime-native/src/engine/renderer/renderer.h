@@ -45,8 +45,6 @@ class PerspectiveCamera;
 struct GpuJointScene {
     struct MeshPart {
         std::weak_ptr<SkinnedMesh> mesh;
-        const void* geometry = nullptr;
-        const void* material = nullptr;
     };
     struct Rig {
         std::weak_ptr<SkinnedMesh> mesh;
@@ -55,8 +53,6 @@ struct GpuJointScene {
         std::weak_ptr<Object3D> placement;
         std::vector<MeshPart> parts;
         const void* skeleton = nullptr;
-        const void* geometry = nullptr;
-        const void* material = nullptr;
         Matrix bind{};
         uint32_t outputBase = 0;
         bool hasArmature = false;
@@ -728,6 +724,8 @@ public:
 
     /** Reallocates the targets; the next render draws at the new extent. Zero sizes clamp to 1. */
     void setSize(uint32_t width, uint32_t height);
+    /** The host's last use of the finished frame, called on the game thread before setSize releases it. */
+    std::function<void()> beforeTargetsChange;
     /** Scene fraction; applies only while the temporal resolve reconstructs the display frame. */
     void setRenderScale(float scale);
     bool temporalUpscale() const { return traa_ != nullptr; }
@@ -797,6 +795,17 @@ public:
     std::size_t deferredTargets() const { return deferred_.size(); }
     /** True from `renderDeferred` until `encodePending` returns: the game thread plans nothing meanwhile. */
     bool framePending() const { return pendingEncode_ || encoding_; }
+    /**
+     * On: compileAsync queues the geometry of what it compiles, and `sendQueuedGeometry` sends it in parts. Off (the
+     * default, and behind a loading cover): compileAsync sends all of it at once. A browser copies each write to its GPU
+     * process and stops the page when that falls behind: one 14 MB mesh stopped a running game for 75 to 110 ms.
+     */
+    void paceGeometry(bool on) { pacesGeometry_ = on; }
+    /** Sends the next part of the queued geometry, at most once per frame however many compilations ask. */
+    void sendQueuedGeometry(double nowMs);
+    /** Everything compileAsync queued so far is on the GPU once geometrySettled() reaches this number. */
+    uint64_t geometryQueued() const;
+    uint64_t geometrySettled() const;
     /** Pipeline preparation only: shares render's planning, submits no frame. */
     std::vector<std::shared_ptr<PipelineCompilation>> compileAsync(std::span<const DrawItem> items,
         const CameraState& camera, const LightState& lights, WGPUTextureFormat outputFormat = WGPUTextureFormat_RGBA8Unorm,
@@ -841,9 +850,10 @@ public:
      * steady UI costs one draw and no copy. A null `pixels` removes the overlay. With a GPU thread the upload
      * runs there from `pixels` itself, which must stay valid until that thread's next wait() (a UI overlay
      * frame is valid until the next uiOverlayFrame call, which the player makes only after that wait).
+     * `dirty` is what changed since the version `base`: only that is uploaded when `base` is what is shown now.
      */
     void setOverlay(const uint8_t* pixels, uint32_t width, uint32_t height, uint64_t version, uint32_t stride = 0,
-                    bool bgra = false);
+                    bool bgra = false, std::vector<GpuResources::TextureRect> dirty = {}, uint64_t base = 0);
     /** How many overlay frames setOverlay uploaded: a steady UI adds none. */
     uint64_t overlayUploads() const { return overlayUploads_; }
     /** Bytes of map pixels written from the CPU by this renderer and its siblings: level 0 only, the GPU builds the mips. */
@@ -1150,6 +1160,8 @@ public:
         }
         return deviceLimits_;
     }
+    /** The most colours one 4x pass may resolve here: 4 where Dawn starts passes without dynamic rendering. */
+    std::size_t maxResolvedColours();
     /** Device limit reads so far; a test bounds it. */
     uint32_t deviceLimitReads() const { return deviceLimitReads_; }
     /** Whether the device has a feature enabled (a feature the device was not asked for answers false). */
@@ -1524,6 +1536,8 @@ private:
     // (a test, a capture) budgets no uploads, so its first frame never depends on CPU load.
     bool revealed_ = false;
     bool switchingPost_ = false;
+    bool pacesGeometry_ = false;
+    double geometrySentAt_ = -1e9;
     bool sendsGeometry_ = false;  // inside compileAsync: the vertices travel while the pipelines compile
     bool precaching_ = false;  // inside compileAsync: a program built there is precache work, never a late draw
     std::uint64_t lateProgramBuilds_ = 0;
@@ -1657,7 +1671,6 @@ private:
     /** A shared map texture's view went away: drop the groups bound to views, here and (by generation) in siblings. */
     void texturesChanged();
     bool overlayBgra_ = false;
-    std::vector<uint8_t> overlayRows_;  // a padded frame's rows, packed for the upload
     Handle presented_;  // readPresented's RGBA8 copy of the presented frame
     WGPUTextureView presentedView_ = nullptr;
     uint32_t presentedWidth_ = 0, presentedHeight_ = 0;
@@ -1765,6 +1778,7 @@ private:
     std::unique_ptr<TraaPass> traa_;
     WGPULimits deviceLimits_ = {};
     bool deviceLimitsRead_ = false;
+    std::size_t maxResolvedColours_ = 0;  // 0: not read yet
     uint32_t deviceLimitReads_ = 0;
     std::shared_ptr<const shader::graph::PostEffect> liveTraa_;
     TemporalStatus temporalStatus_;
