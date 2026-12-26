@@ -874,6 +874,15 @@ function hierarchyEffect(
   ]);
 }
 
+function vectorMutation(name: string, method: string) {
+  return (
+    /^Vector[234]$/u.test(name) &&
+    /^(add|sub|multiply|divide|min|max|clamp|lerp|copy|cross|reflect|projectOnVector|projectOnPlane|addScaledVector|addVectors|subVectors|multiplyVectors|crossVectors|lerpVectors|addScalar|subScalar|multiplyScalar|clampScalar|clampLength|setLength|negate|normalize|floor|ceil|round|roundToZero|set|setScalar|set[XYZW])$/u.test(
+      method,
+    )
+  );
+}
+
 function methodCase(
   className: string,
   method: string,
@@ -917,6 +926,27 @@ function methodCase(
             ? target
             : undefined,
         );
+      if (vectorMutation(className, method)) {
+        const axes = "xyzw".slice(0, Number(className.at(-1))).split("");
+        if (populated) {
+          for (const [i, key] of axes.entries()) target[key] = [-3.25, 0.75, 4.5, -1.5][i];
+          if (args[1] && typeof args[1] === "object") {
+            for (const [i, key] of axes.entries()) (args[0] as Obj)[key] = [-2, -1, -3, -4][i];
+          }
+          if (method === "reflect" || method === "projectOnPlane")
+            Object.assign(args[0] as Obj, { x: 0.6, y: 0.8, z: 0 });
+        }
+        const result = invoke();
+        // Reading the receiver alone misses methods which also overwrite a caller's argument.
+        const objects = [
+          target,
+          ...args.filter((arg): arg is Obj => !!arg && typeof arg === "object"),
+        ];
+        return new ObservedEffect([
+          Number(result === target),
+          ...objects.flatMap((o) => axes.map((key) => o[key] as number)),
+        ]);
+      }
       const path = typeof sample.getCurveLengths === "function";
       if (method === "updateArcLengths" || (path && method === "getLength")) {
         // Read the cache directly. Calling getLengths after the operation would repair a no-op.
@@ -1073,15 +1103,21 @@ function methodCase(
       }
       if (
         sample.isBufferAttribute &&
-        /^(getComponent|set(Component|[XYZW]|XY|XYZ|XYZW))$/u.test(method)
+        /^(copyAt|getComponent|set(Component|[XYZW]|XY|XYZ|XYZW))$/u.test(method)
       ) {
         const attribute = target as unknown as import("three").BufferAttribute;
         const array = attribute.array;
         for (let i = 0; i < array.length; i++) array[i] = i + 7;
+        const source =
+          method === "copyAt" ? (args[1] as import("three").BufferAttribute) : undefined;
+        const input = source?.array;
+        if (input) for (let i = 0; i < input.length; i++) input[i] = i + 31;
+        const prior = source?.version;
         const version = attribute.version;
         const result = measure(() => (fn as Fn).apply(target, args), target, "version");
         // Snapshot the held view before a getter can refresh it.
         const held = Array.from(array);
+        const sourceHeld = input ? Array.from(input) : [];
         const tag = Object.prototype.toString.call(array);
         const current = attribute.array;
         const read = method === "getComponent";
@@ -1093,6 +1129,14 @@ function methodCase(
           Number(current === array),
           tag.length,
           ...Array.from(tag, (c) => c.charCodeAt(0)),
+          ...(source && input
+            ? [
+                Number(source.array === input),
+                Number(source.version === prior),
+                ...sourceHeld,
+                ...source.array,
+              ]
+            : []),
           held.length,
           ...held,
           attribute.version - version,
@@ -1323,11 +1367,31 @@ function methodCases(
           continue;
         }
         if (
+          vectorMutation(className, method) ||
           (className === "SplineCurve" && method === "updateArcLengths") ||
           (typeof sample.getCurveLengths === "function" &&
             (method === "getLength" || method === "updateArcLengths"))
         ) {
           const seeded = methodCase(className, method, list, sample, false, false, true);
+          if (
+            vectorMutation(className, method) &&
+            (method === "lerpVectors" || method === "lerp") &&
+            list.label.endsWith(", 1")
+          ) {
+            const interior = methodCase(
+              className,
+              method,
+              {
+                label: `${list.label.slice(0, -1)}0.25`,
+                make: (ns) => [...list.make(ns).slice(0, -1), 0.25],
+              },
+              sample,
+              false,
+              false,
+              true,
+            );
+            cases.set(interior.id, interior);
+          }
           cases.set(seeded.id, seeded);
         }
         const one = methodCase(className, method, list, sample);

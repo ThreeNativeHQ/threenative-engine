@@ -237,6 +237,14 @@ type Dispatch = Pick<
   Report,
   "outcomes" | "sites" | "bodies" | "crossings" | "sameReceiver" | "dispatches"
 >;
+function methodOwner(upstream: Ns, receiver: string, method: string) {
+  let prototype = (upstream[receiver] as { prototype?: object } | undefined)?.prototype;
+  while (prototype && !Object.hasOwn(prototype, method))
+    prototype = Object.getPrototypeOf(prototype);
+  if (prototype && typeof Object.getOwnPropertyDescriptor(prototype, method)?.value === "function")
+    return prototype.constructor.name;
+  return undefined;
+}
 export function pairedImplementations(
   upstream: Ns,
   wasm: Dispatch,
@@ -248,15 +256,8 @@ export function pairedImplementations(
     if (result !== "pass" || native.outcomes[id] !== "pass") continue;
     const [, receiver, method] = /^(\w+)\.(\w+)\(/u.exec(id) ?? [];
     if (!receiver || !method) continue;
-    let prototype = (upstream[receiver] as { prototype?: object } | undefined)?.prototype;
-    while (prototype && !Object.hasOwn(prototype, method))
-      prototype = Object.getPrototypeOf(prototype);
-    if (
-      !prototype ||
-      typeof Object.getOwnPropertyDescriptor(prototype, method)?.value !== "function"
-    )
-      continue;
-    const owner = prototype.constructor.name;
+    const owner = methodOwner(upstream, receiver, method);
+    if (!owner) continue;
     const site = mode === "ordered" ? wasm.dispatches[id]?.site : wasm.sites[id]?.[0];
     const body = wasm.bodies[id]?.[0];
     if (
@@ -325,11 +326,72 @@ function receipt(target: string, report: Report, known: string[], peer?: Outcome
   };
 }
 
+/** Join actual ordered method entries to declared owners, retaining the receiver in each case ID.
+ * A sampled ID can still have unexercised receivers, overloads and dispatch paths. */
+export function methodEvidence(
+  ids: readonly string[],
+  upstream: Ns,
+  cases: readonly string[],
+  ordered: ReturnType<typeof pairedImplementations>,
+) {
+  const inventory = new Set(ids);
+  if (
+    !ids.length ||
+    inventory.size !== ids.length ||
+    !Object.keys(upstream).length ||
+    !cases.length
+  )
+    throw Error("Incomplete route evidence input");
+  const resolve = (kind: string, key: string) => {
+    const core = `three ${kind} ${key}`;
+    const web = `three/webgpu ${kind} ${key}`;
+    if (inventory.has(core) === inventory.has(web)) return undefined;
+    return inventory.has(core) ? core : web;
+  };
+  const sampled: Record<string, string[]> = {};
+  const unproven: string[] = [];
+  for (const signature of cases) {
+    const [, receiver, method] = /^(\w+)\.(\w+)\(/u.exec(signature) ?? [];
+    const body = ordered[signature]?.body;
+    if (!receiver || !method || !body || !resolve("classes", receiver)) {
+      unproven.push(signature);
+      continue;
+    }
+    const owner = methodOwner(upstream, receiver, method);
+    const route = owner && resolve("methods", `${owner}.${method}`);
+    if (!route || !body.endsWith(` ${owner}::${method}`)) {
+      unproven.push(signature);
+      continue;
+    }
+    sampled[route] ??= [];
+    sampled[route].push(signature);
+  }
+  return { sampled, withoutSample: ids.filter((id) => !Object.hasOwn(sampled, id)), unproven };
+}
+
+function readMethodEvidence(
+  file: string,
+  upstream: Ns,
+  cases: readonly string[],
+  ordered: ReturnType<typeof pairedImplementations>,
+) {
+  const source = readFileSync(file);
+  const { covered, missing, revision } = JSON.parse(source.toString());
+  if (revision !== "188" || !Array.isArray(covered) || !Array.isArray(missing))
+    throw Error("Expected a pinned cpp-coverage inventory");
+  const ids = [...covered, ...missing].sort();
+  if (
+    hash(JSON.stringify(ids)) !== "438ef7d1e2cb41fc290ba81d7dd6ac35f73b0669dbb7540ca0e4a904279a2ce6"
+  )
+    throw Error("Pinned route inventory differs");
+  return { inventoryHash: hash(source), ...methodEvidence(ids, upstream, cases, ordered) };
+}
+
 async function main(argv: readonly string[]): Promise<number> {
   const modulePath = argv[0];
   if (modulePath === undefined || modulePath.startsWith("--"))
     throw new Error(
-      "usage: sweep.ts <tn-native-engine-abi-module.js> [--out f] [--check f | --write-baseline f]",
+      "usage: sweep.ts <tn-native-engine-abi-module.js> [--out f] [--native driver --inventory details.json] [--check f | --write-baseline f]",
     );
   const flag = (name: string): string | null => {
     const at = argv.indexOf(name);
@@ -349,6 +411,9 @@ async function main(argv: readonly string[]): Promise<number> {
   if (!Array.isArray(known) || !known.length || known.some((id) => typeof id !== "string" || !id))
     throw Error("Invalid or empty sweep baseline");
   const driver = flag("--native");
+  const inventory = flag("--inventory");
+  if (inventory && (!driver || !out || path.resolve(out) === path.resolve(inventory)))
+    throw Error("--inventory needs --native and a separate --out report");
   if (write && !driver) throw Error("Baseline updates require both targets");
   const { upstream, wasm } = await wasmSweep(modulePath);
   const native = driver ? nativeSweep(driver) : undefined;
@@ -382,11 +447,15 @@ async function main(argv: readonly string[]): Promise<number> {
   const orderedImplementations = native
     ? pairedImplementations(upstream, wasm, native, "ordered")
     : undefined;
+  const routeEvidence =
+    inventory && orderedImplementations
+      ? readMethodEvidence(inventory, upstream, Object.keys(wasm.outcomes), orderedImplementations)
+      : undefined;
   const { fixed, unrun, fresh } = web;
   if (out)
     writeFileSync(
       out,
-      `${JSON.stringify({ ...web, provenance, implementations, orderedImplementations, native: desktop }, null, 2)}\n`,
+      `${JSON.stringify({ ...web, provenance, implementations, orderedImplementations, routeEvidence, native: desktop }, null, 2)}\n`,
     );
 
   if (write !== null) {

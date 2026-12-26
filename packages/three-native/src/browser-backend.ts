@@ -1235,7 +1235,7 @@ export function defineBrowserClasses(
             if (position && held) attributeWrite?.call(runtime, refOf(position), held.array);
             labels.delete(geometry);
           }
-          // copyAt reads the source attribute's item: send that item first, then the engine copies it.
+          // copyAt starts at the source stride but copies the destination width.
           if (
             rangeMethod &&
             method === "copyAt" &&
@@ -1249,7 +1249,7 @@ export function defineBrowserClasses(
               attributeWrite?.call(
                 runtime,
                 refOf(source),
-                entry.array.subarray(item, item + itemSizeOf(source)),
+                entry.array.subarray(item, item + itemSizeOf(this)),
                 item,
               );
             }

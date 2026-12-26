@@ -419,6 +419,7 @@ Vector3& BufferAttribute::getXYZ(uint64_t index, Vector3& target) const {
 
 BufferAttribute& BufferAttribute::copyAt(uint64_t index1, const BufferAttribute& attribute,
                                          uint64_t index2) {
+    TN_TRACE_OPERATION();
     index1 *= static_cast<uint64_t>(itemSize);
     index2 *= static_cast<uint64_t>(attribute.itemSize);
     for (int i = 0; i < itemSize; ++i) setRaw(index1 + static_cast<uint64_t>(i), attribute.raw(index2 + i));

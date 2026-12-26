@@ -947,6 +947,17 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
     expect(counts.reads).toBeLessThan(300 * 3000);
   });
 
+  it("uploads the destination width when copyAt reads across source items", () => {
+    const { classes } = facade();
+    const Attribute = attributeClass(classes);
+    const source = new Attribute(new Float32Array(9), 3);
+    const destination = new Attribute(new Float32Array(8), 4);
+    const held = destination.array;
+    source.array.set([7, 8, 9, 10], 3);
+    destination.copyAt(1, source, 1);
+    expect(Array.from(held)).toEqual([0, 0, 0, 0, 7, 8, 9, 10]);
+  });
+
   it("sends copyAt's source item before the engine copies it", () => {
     const { classes } = facade();
     const Attribute = attributeClass(classes);

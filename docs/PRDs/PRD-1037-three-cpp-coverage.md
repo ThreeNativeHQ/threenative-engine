@@ -155,6 +155,16 @@ Line, LineLoop and LineSegments compute line distances in shared C++. Both targe
 
 Paired passes reached 7,792/18,711. Wasm has 791 gaps and native 887. Ordered C++ signature matches reached 4,014 without losing earlier matches. Direct bindings reached 1,288/2,727. Typecheck, 191 related tests, five raycaster checks, scene, geometry_shapes, scanner regression and fresh registry checks passed. The native fixture comparison retained 96 passes and 111 blocks. Neither acceptance condition is complete.
 
+### Method samples, vector arithmetic and attribute copying
+
+Add `--inventory <after.json>` to the paired sweep with the fresh scanner output. The report joins matching ordered C++ traces to the pinned method owner and retains the exercised receiver in each signature. It lists routes without a sample and signatures without proof separately. Independent review verified that the initial join assigned 4,014 matches to 49 method IDs without changing any verdict. A sample leaves other overloads, receivers and fallback paths open.
+
+The vector comparisons check components, receiver identity and argument contents. Independent review exposed a false pass when both operands were identical. Distinct vectors, a unit normal and interior interpolation now catch those failures. The expanded comparisons include 283 new vector cases. JS arithmetic gains no C++ credit.
+
+The copyAt comparison exposed five Wasm failures with a four-component destination and three-component source. A retained view returned 0 instead of 10 for the fourth value. Uploading the destination width from the source offset fixed all five. Across the same 18,994 cases no other verdict changed. Five newly observed native clamped copies remain wrong. Paired passes reached 8,391. Wasm has 791 gaps and native 892. All previous passing IDs remain green. The 4,064 matching ordered traces now sample 50 of 7,084 inventory IDs. 7,034 lack samples and 14,930 generated signatures lack ordered method evidence. Both acceptance checks remain open.
+
+Typecheck and 196 related tests passed. Debian passed 796 package tests with three scriptw checks skipped after installing the core dependencies. Independent review confirmed the five Wasm repairs without losing earlier passes or traces. The generator check passed separately on desktop.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

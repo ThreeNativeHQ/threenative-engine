@@ -18,6 +18,7 @@ import {
   buildCases,
   compareBaseline,
   groupKey,
+  methodEvidence,
   pairedImplementations,
   runCases,
   validateSweep,
@@ -436,6 +437,126 @@ it("requires reparenting, return identity and preserved world transforms", () =>
   }
 });
 
+it("checks vector arithmetic, receiver identity and untouched operands", () => {
+  class NoOp extends Vector3 {
+    override add() {
+      return this;
+    }
+  }
+  class Copy extends Vector3 {
+    override add(v: Vector3) {
+      return super.add(v).clone() as this;
+    }
+  }
+  class Corrupt extends Vector3 {
+    override add(v: Vector3) {
+      super.add(v);
+      v.x = -77;
+      return this;
+    }
+  }
+  class Replace extends Vector3 {
+    override add(v: Vector3) {
+      return this.copy(v);
+    }
+  }
+  const upstream = { Vector3 };
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "Vector3",
+        {
+          name: "Vector3",
+          kind: "class",
+          constructor: [],
+          methods: [
+            {
+              name: "add",
+              overloads: [{ parameters: [{ name: "v", type: "Vector3Like", optional: false }] }],
+            },
+          ],
+        },
+      ],
+    ]),
+  );
+  const selected = cases.filter((one) => one.id.startsWith("Vector3.add("));
+  for (const shape of ["Vector3", "{x,y,z}"]) {
+    const id = `Vector3.add(${shape})`;
+    for (const impl of [NoOp, Copy, Corrupt, Replace]) {
+      const result = runCases(selected, upstream, () => ({ Vector3: impl }));
+      expect(result.outcomes[`${id} [populated]`]).toBe("mismatch");
+      if (impl !== Replace) expect(result.outcomes[id]).toBe("mismatch");
+    }
+    const { outcomes } = runCases(selected, upstream, () => upstream);
+    expect(outcomes[id]).toBe("pass");
+    expect(outcomes[`${id} [populated]`]).toBe("pass");
+  }
+});
+
+it("distinguishes degenerate vector arithmetic from general inputs", () => {
+  class Broken extends Vector3 {
+    override subVectors() {
+      return this.setScalar(0);
+    }
+    override crossVectors() {
+      return this.setScalar(0);
+    }
+    override lerpVectors(a: Vector3, b: Vector3, t: number) {
+      return this.copy(t === 1 ? b : a);
+    }
+    override clamp(a: Vector3) {
+      return this.copy(a);
+    }
+    override reflect(n: Vector3) {
+      return n.length() === 1 ? this : super.reflect(n);
+    }
+  }
+  const upstream = { Vector3 };
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "Vector3",
+        {
+          name: "Vector3",
+          kind: "class",
+          constructor: [],
+          methods: ["subVectors", "crossVectors", "clamp", "lerpVectors", "reflect"].map(
+            (name) => ({
+              name,
+              overloads: [
+                {
+                  parameters: (name === "reflect"
+                    ? ["Vector3"]
+                    : name === "lerpVectors"
+                      ? ["Vector3", "Vector3", "number"]
+                      : ["Vector3", "Vector3"]
+                  ).map((type, i) => ({ name: String(i), type, optional: false })),
+                },
+              ],
+            }),
+          ),
+        },
+      ],
+    ]),
+  );
+  const ids = [
+    "subVectors(Vector3, Vector3)",
+    "crossVectors(Vector3, Vector3)",
+    "clamp(Vector3, Vector3)",
+    "lerpVectors(Vector3, Vector3, 0.25)",
+    "reflect(Vector3)",
+  ].map((s) => `Vector3.${s} [populated]`);
+  const selected = cases.filter((one) => ids.includes(one.id));
+  const bad = runCases(selected, upstream, () => ({ Vector3: Broken })).outcomes;
+  const good = runCases(selected, upstream, () => upstream).outcomes;
+  for (const id of ids) {
+    expect(bad[id], id).toBe("mismatch");
+    expect(good[id], id).toBe("pass");
+  }
+});
+
 it("requires local-axis displacement and in-place coordinate conversion", () => {
   class WorldAxis extends Object3D {
     override translateX(distance: number) {
@@ -779,6 +900,60 @@ it("rejects stale arc lengths and empty paths that return a numeric length", () 
   ).toEqual(Array(3).fill("mismatch"));
 });
 
+it("checks the copied item and retains the source and destination arrays", () => {
+  class WrongWidth extends Float32BufferAttribute {
+    override copyAt(index: number, source: Float32BufferAttribute, from: number) {
+      super.copyAt(index, source, from);
+      this.array[index * this.itemSize + 3] = 0;
+      return this;
+    }
+  }
+  class Corrupt extends Float32BufferAttribute {
+    override copyAt(index: number, source: Float32BufferAttribute, from: number) {
+      super.copyAt(index, source, from);
+      source.array[0] = 44;
+      return this;
+    }
+  }
+  class InstancedBufferAttribute extends Float32BufferAttribute {}
+  const upstream = { InstancedBufferAttribute, BufferAttribute: Float32BufferAttribute };
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "InstancedBufferAttribute",
+        {
+          name: "InstancedBufferAttribute",
+          kind: "class",
+          constructor: [],
+          methods: [
+            {
+              name: "copyAt",
+              overloads: [
+                {
+                  parameters: ["number", "BufferAttribute", "number"].map((type, i) => ({
+                    name: String(i),
+                    type,
+                    optional: false,
+                  })),
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    ]),
+  );
+  const id = "InstancedBufferAttribute.copyAt(1, BufferAttribute, 1)";
+  const selected = cases.filter((one) => one.id === id);
+  for (const impl of [WrongWidth, Corrupt])
+    expect(
+      runCases(selected, upstream, () => ({ ...upstream, InstancedBufferAttribute: impl }))
+        .outcomes[id],
+    ).toBe("mismatch");
+  expect(runCases(selected, upstream, () => upstream).outcomes[id]).toBe("pass");
+});
+
 it("detects a substituted array type and a getter that repairs a stale held view", () => {
   class Attribute {
     isBufferAttribute = true;
@@ -815,4 +990,42 @@ it("detects a substituted array type and a getter that repairs a stale held view
     expect(runCases(selected, upstream, () => ({ Attribute: candidate })).outcomes[id]).toBe(
       "mismatch",
     );
+});
+
+it("keeps unobserved signatures and aliases open when a shared method is sampled", () => {
+  const ids = [
+    "three methods Base.move",
+    "three/webgpu methods Mesh.own",
+    "three classes Base",
+    "three/webgpu classes Mesh",
+  ];
+  class Base {
+    move() {}
+  }
+  class Mesh extends Base {
+    own() {}
+  }
+  const upstream = { Base, Mesh, Alias: Mesh };
+  const samples = {
+    "Mesh.move(1)": { site: "engine/abi/scene.cpp:1", body: "engine/scene/base.cpp:2 Base::move" },
+    "Mesh.own()": { site: "engine/abi/scene.cpp:3", body: "engine/scene/other.cpp:1 Other::own" },
+    "Alias.move(1)": { site: "engine/abi/scene.cpp:1", body: "engine/scene/base.cpp:2 Base::move" },
+  };
+  const cases = [...Object.keys(samples), "Mesh.move(0)", "Base.move(0)", "Mesh.position (read)"];
+  const evidence = methodEvidence(ids, upstream, cases, samples);
+  expect(evidence.sampled).toEqual({ "three methods Base.move": ["Mesh.move(1)"] });
+  expect(evidence.withoutSample).toEqual(ids.slice(1));
+  expect(evidence.unproven).toEqual([
+    "Mesh.own()",
+    "Alias.move(1)",
+    "Mesh.move(0)",
+    "Base.move(0)",
+    "Mesh.position (read)",
+  ]);
+  expect(() => methodEvidence([], upstream, cases, samples)).toThrow();
+  expect(() => methodEvidence(ids, {}, cases, samples)).toThrow();
+  expect(() => methodEvidence(ids, upstream, [], samples)).toThrow();
+  expect(
+    methodEvidence([...ids, "three/webgpu methods Base.move"], upstream, cases, samples).sampled,
+  ).toEqual({});
 });
