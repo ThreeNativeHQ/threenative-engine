@@ -83,7 +83,8 @@ Adapter* adapterOf(const v8::FunctionCallbackInfo<v8::Value>& info) {
 // up to eight plain numbers or engine objects. They cross as a stack array, with none of the containers
 // the general converter builds.
 constexpr int kFastArguments = 8;
-bool fastArguments(Adapter& a, const v8::FunctionCallbackInfo<v8::Value>& info, tn_value_t (&out)[kFastArguments]) {
+bool fastArguments(Adapter& a, const v8::FunctionCallbackInfo<v8::Value>& info, tn_value_t (&out)[kFastArguments],
+                   float (&slice)[16]) {
     const int count = info.Length();
     if (count > kFastArguments) return false;
     for (int i = 0; i < count; ++i) {
@@ -91,6 +92,18 @@ bool fastArguments(Adapter& a, const v8::FunctionCallbackInfo<v8::Value>& info, 
         if (info[i]->IsNumber()) {
             out[i].kind = TN_VALUE_NUMBER;
             out[i].number = info[i].As<v8::Number>()->Value();
+        } else if (info[i]->IsBoolean()) {
+            out[i].kind = TN_VALUE_BOOL;
+            out[i].boolean = info[i]->IsTrue();
+        } else if (count == 1 && info[i]->IsFloat32Array()) {
+            // A vector or matrix slice. CopyContents respects byteOffset and keeps the snapshot local to this call.
+            const auto view = info[i].As<v8::Float32Array>();
+            const size_t bytes = view->ByteLength();
+            if (!bytes || bytes > sizeof(slice) || view->CopyContents(slice, bytes) != bytes) return false;
+            out[i].kind = TN_VALUE_BYTES;
+            out[i].text = "Float32Array";
+            out[i].bytes = slice;
+            out[i].count = bytes / sizeof(float);
         } else if (a.unwrapForCall(info[i], out[i].handle)) {
             out[i].kind = TN_VALUE_HANDLE;
         } else {
@@ -1071,7 +1084,8 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                    return;
                                }
                                tn_value_t fast[kFastArguments];
-                               if (!d->intersections && fastArguments(*d->adapter, info, fast)) {
+                               float slice[16];
+                               if (!d->intersections && fastArguments(*d->adapter, info, fast, slice)) {
                                    tn_value_t result{};
                                    tn_diagnostic_t diagnostic{nullptr, 0};
                                    const OwnershipNote note(*d->adapter, info);

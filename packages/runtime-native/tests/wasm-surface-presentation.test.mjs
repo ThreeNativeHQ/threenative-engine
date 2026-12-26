@@ -89,16 +89,20 @@ unsigned long long firstPresentedSerial = 42;
 struct Renderer {
     void deferUncompiledDraws(bool) {}
     void setPresentationRevealed(bool) {}
-};
-Renderer* renderer = nullptr;
+    void paceGeometry(bool on) { paced = on; }
+    int paced = -1;
+} drawn;
+Renderer* renderer = &drawn;
 ${hold[0]}
 int main() {
     tnw_web_set_presentation_hold(1);
     if (!presentationHeld || firstPresentedSerial != 0) return 1;
+    if (drawn.paced != 0) return 4;  // behind the cover geometry goes out at full speed
     firstPresentedSerial = 43;
     tnw_web_set_presentation_hold(1);
     if (firstPresentedSerial != 43) return 2;
     tnw_web_set_presentation_hold(0);
+    if (drawn.paced != 1) return 5;
     return presentationHeld || firstPresentedSerial != 0 ? 3 : 0;
 }
 `);

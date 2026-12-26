@@ -1142,6 +1142,17 @@ std::vector<std::shared_ptr<PipelineCompilation>> Renderer::compileAsync(std::sp
     return compilation;
 }
 
+void Renderer::sendQueuedGeometry(double nowMs) {
+    // ponytail: a fixed 2 MB each 8 ms (250 MB/s). Chrome takes 8 MB in 1 to 2 ms and stops the page at 14 to 17 MB.
+    constexpr double kTurnMs = 8;
+    constexpr uint64_t kTurnBytes = 2u << 20;
+    if (framePending() || (pacesGeometry_ && nowMs - geometrySentAt_ < kTurnMs)) return;
+    geometrySentAt_ = nowMs;
+    geometry_->cache.trickle(pacesGeometry_ ? kTurnBytes : ~uint64_t{0});
+}
+uint64_t Renderer::geometryQueued() const { return geometry_->cache.queued(); }
+uint64_t Renderer::geometrySettled() const { return geometry_->cache.settled(); }
+
 uint64_t Renderer::lastVsmCasterVisits() const {
     uint64_t visits = 0;
     for (const auto& [light, shadow] : virtualShadows_) visits += shadow.atlas.lastCasterVisits();
