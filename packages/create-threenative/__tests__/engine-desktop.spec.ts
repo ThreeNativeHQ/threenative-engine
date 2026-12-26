@@ -9,7 +9,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { linkConfigLoader } from "../../../test-support/config-loader.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { bundleNativeEngine } from "../../runtime-native/scripts/bundle-native-engine.mjs";
-// @ts-expect-error The collector is a plain .mjs script with no declaration file.
 import {
   GSTREAMER_PLUGINS,
   downloadGstreamer,
