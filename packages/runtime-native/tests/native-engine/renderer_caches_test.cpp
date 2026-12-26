@@ -144,25 +144,34 @@ void geometryTrickle() {
     CHECK(readBack(gpu, d.events, cache.sync(*small, usage), 16) == bytesOf(*small, 16));
     CHECK(cache.stats().bytesUploaded == 1000002 + 18);  // the draw sends nothing
 
-    // A store that changes on the way arrives as it is now.
-    cache.queue(*late, usage);
-    cache.trickle(256 << 10);
-    const uint16_t changed = 4711;
-    late->write(0, &changed, 2);
-    late->setVersion(late->version() + 1);
-    for (int i = 0; i < 9; ++i) cache.trickle(256 << 10);
-    CHECK(cache.settled() == cache.queued());
-    CHECK(readBack(gpu, d.events, cache.sync(*late, usage), 600000) == bytesOf(*late, 600000));
+    // A store that changes on the way arrives as it is now, and the draw has nothing left to send.
+    for (const bool resized : {false, true}) {
+        const auto store = resized ? filled(300000, 6) : late;
+        const uint32_t live = gpu.liveCount();
+        cache.queue(*store, usage);
+        cache.trickle(256 << 10);
+        if (resized) store->resize(store->count() + 2);
+        else store->setVersion(store->version() + 1);
+        const uint16_t changed = 4711;
+        store->write(0, &changed, 2);
+        for (int i = 0; i < 9; ++i) cache.trickle(256 << 10);
+        CHECK(cache.settled() == cache.queued() && gpu.liveCount() == live + 1);  // the half is gone
+        CHECK(readBack(gpu, d.events, cache.resolved(*store).buffer, 600000) == bytesOf(*store, 600000));
+        const uint64_t sent = cache.stats().bytesUploaded;
+        cache.sync(*store, usage);
+        CHECK(cache.stats().bytesUploaded == sent);
+    }
 
     // A draw that comes first gets the whole store, and the half is dropped.
     cache.queue(*overtaken, usage);
     cache.trickle(256 << 10);
+    const uint32_t withHalf = gpu.liveCount();
     const Handle drawn = cache.sync(*overtaken, usage);
     CHECK(readBack(gpu, d.events, drawn, 600000) == bytesOf(*overtaken, 600000));
     before = cache.stats().bytesUploaded;
     cache.trickle(256 << 10);
     CHECK(cache.settled() == cache.queued() && cache.stats().bytesUploaded == before);
-    CHECK(cache.sync(*overtaken, usage).index == drawn.index);
+    CHECK(cache.sync(*overtaken, usage).index == drawn.index && gpu.liveCount() == withHalf);
 
     // A store that dies on the way is no work, and nobody waits for it.
     cache.queue(*dead, usage);
@@ -171,6 +180,66 @@ void geometryTrickle() {
     before = cache.stats().bytesUploaded;
     cache.trickle(256 << 10);
     CHECK(cache.settled() == cache.queued() && cache.stats().bytesUploaded == before);
+
+    // One that dies after its last part is swept, and its update ranges went with the parts.
+    auto brief = filled(300000, 7);
+    brief->addUpdateRange(0, 4);
+    cache.sweep();
+    const std::size_t held = cache.entries();
+    cache.queue(*brief, usage);
+    for (int i = 0; i < 9; ++i) cache.trickle(256 << 10);
+    CHECK(cache.entries() == held + 1 && brief->updateRanges().empty());
+    brief.reset();
+    cache.sweep();
+    CHECK(cache.entries() == held);
+
+    // A store on the GPU already gets a wider use at once.
+    cache.queue(*large, usage | WGPUBufferUsage_Storage);
+    CHECK(cache.settled() == cache.queued());
+    CHECK(wgpuBufferGetUsage(gpu.buffer(cache.resolved(*large).buffer)) & WGPUBufferUsage_Storage);
+}
+
+// A store that changes in each frame, or that the game disposed, does not hold up the others.
+void geometryTrickleNeverWaits() {
+    Device d;
+    CHECK(d.ok);
+    if (!d.ok) return;
+    GpuResources gpu(d.context.getInstance(), d.context.getDevice(), d.context.getQueue(), d.events, 1);
+    GeometryCache cache(gpu);
+    constexpr uint64_t turn = 2u << 20;
+    const auto restless = std::make_shared<BufferStore>(Scalar::F32, 1600000), behind = std::make_shared<BufferStore>(Scalar::F32, 64);
+    cache.queue(*restless, WGPUBufferUsage_Vertex);
+    cache.queue(*behind, WGPUBufferUsage_Vertex);
+    int turns = 0;
+    for (; cache.settled() < cache.queued() && turns < 20; ++turns) {
+        restless->setVersion(restless->version() + 1);
+        cache.trickle(turn);
+    }
+    CHECK(turns <= 4);
+    CHECK(cache.stats().bytesUploaded <= 2 * restless->byteLength() + behind->byteLength());
+
+    for (const int parts : {0, 1}) {
+        const auto disposed = std::make_shared<BufferStore>(Scalar::F32, 1600000);
+        const std::size_t entries = cache.entries();
+        const uint32_t live = gpu.liveCount();
+        cache.queue(*disposed, WGPUBufferUsage_Vertex);
+        for (int i = 0; i < parts; ++i) cache.trickle(turn);
+        disposed->releaseGpuCopy();
+        const uint64_t sent = cache.stats().bytesUploaded;
+        for (int i = 0; i < 9; ++i) cache.trickle(turn);
+        cache.sweep();
+        CHECK(cache.stats().bytesUploaded == sent);
+        CHECK(cache.settled() == cache.queued() && cache.entries() == entries && gpu.liveCount() == live);
+    }
+
+    // The last bytes of a turn are too few for a write: no buffer is made for them.
+    const auto next = std::make_shared<BufferStore>(Scalar::F32, 1600000);
+    const uint32_t live = gpu.liveCount();
+    cache.queue(*next, WGPUBufferUsage_Vertex);
+    cache.trickle(3);
+    CHECK(gpu.liveCount() == live);
+    for (int i = 0; i < 9; ++i) cache.trickle(turn);
+    CHECK(cache.settled() == cache.queued() && gpu.liveCount() == live + 1);
 }
 
 // Actual store creation reasons and compile/sync origin, with no steady-state accounting.
@@ -1236,7 +1305,7 @@ void recentBindGroups() {
     groups.clear();
 }
 
-TN_TEST_MAIN({"attribute_disposal_lifetime", attributeDisposalLifetime}, {"sync_creates_counted", syncCreatesCounted}, {"compile_reaches_off_screen", compileReachesOffScreenDraws}, {"geometry", geometry}, {"geometry_trickle", geometryTrickle}, {"geometry_usage_union", geometryUsageUnion}, {"pipelines", pipelines}, {"sibling_pipelines", siblingSharesPipelines}, {"sibling_texture_change", siblingTextureChangeSettles}, {"texture_update_in_place", textureUpdateInPlace}, {"texture_update_reallocates", textureUpdateReallocates}, {"compile_before_render", compileBeforeRender}, {"init_texture", initializeTexture}, {"recent_bind_groups", recentBindGroups}, {"line_depth_bias", lineDepthBias}
+TN_TEST_MAIN({"attribute_disposal_lifetime", attributeDisposalLifetime}, {"sync_creates_counted", syncCreatesCounted}, {"compile_reaches_off_screen", compileReachesOffScreenDraws}, {"geometry", geometry}, {"geometry_trickle", geometryTrickle}, {"geometry_trickle_never_waits", geometryTrickleNeverWaits}, {"geometry_usage_union", geometryUsageUnion}, {"pipelines", pipelines}, {"sibling_pipelines", siblingSharesPipelines}, {"sibling_texture_change", siblingTextureChangeSettles}, {"texture_update_in_place", textureUpdateInPlace}, {"texture_update_reallocates", textureUpdateReallocates}, {"compile_before_render", compileBeforeRender}, {"init_texture", initializeTexture}, {"recent_bind_groups", recentBindGroups}, {"line_depth_bias", lineDepthBias}
 #ifdef TN_TEST_PIPELINE_WORKERS
     , {"failed_ticket", failedTicket}, {"synchronous_adoption", synchronousAdoption},
     {"shutdown_queue", shutdownQueue}, {"nonstandard_exception", nonStandardException},

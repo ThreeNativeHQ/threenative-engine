@@ -62,7 +62,7 @@ public:
      * nobody shares, is synced now. A draw that comes first syncs the whole store, as if it was never queued.
      */
     void queue(BufferStore& store, uint32_t usage);
-    /** Sends up to `bytes` of the queued stores, first come first served. A large store takes several calls. */
+    /** Sends up to `bytes` of the queued stores, first come first served. A large store takes several calls, and one that changes on the way goes whole. */
     void trickle(uint64_t bytes);
     /** Stores queued so far, and how many of them are settled: sent, drawn or dead. Everything queued now is on the GPU once `settled()` reaches this `queued()`. */
     uint64_t queued() const { return settled_ + queue_.size(); }
@@ -119,6 +119,7 @@ private:
     struct Queued {
         std::weak_ptr<BufferStore> store;
         uint32_t usage = 0;
+        uint32_t releases = 0;  // the store's gpuReleases() when it was queued: a later one means dispose()
         Entry copy;
         uint64_t sent = 0;
     };

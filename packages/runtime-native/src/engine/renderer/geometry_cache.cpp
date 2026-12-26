@@ -150,45 +150,43 @@ Handle GeometryCache::sync(BufferStore& store, uint32_t usage, bool compiling) {
 void GeometryCache::queue(BufferStore& store, uint32_t usage) {
     auto shared = store.weak_from_this();
     if (shared.expired() || entries_.contains(&store)) return static_cast<void>(sync(store, usage, true));
-    queue_.push_back({std::move(shared), usage, {}, 0});
+    queue_.push_back({std::move(shared), usage, store.gpuReleases(), {}, 0});
 }
 
 void GeometryCache::trickle(uint64_t bytes) {
-    while (bytes > 0 && !queue_.empty()) {
+    while (bytes >= 4 && !queue_.empty()) {
         Queued& next = queue_.front();
         Entry& copy = next.copy;
         const auto store = next.store.lock();
         const auto settle = [&] { queue_.pop_front(); ++settled_; };
-        const uint64_t byteLength = store ? (store->byteLength() + 3) & ~uint64_t{3} : 0;
-        const bool changed = !store || copy.version != store->version() || copy.epoch != store->epoch() ||
-                             copy.releases != store->gpuReleases() || copy.byteLength != byteLength;
-        if (next.sent > 0 && (changed || entries_.contains(store.get()))) {
-            // A half that is out of date, or that a draw overtook, is no copy of the store.
-            gpu_.destroy(copy.buffer);
-            copy = {};
-            next.sent = 0;
-        }
-        if (!store || entries_.contains(store.get())) { settle(); continue; }
-        if (next.sent == 0 && byteLength <= bytes) {
-            sync(*store, next.usage, true);
-            bytes -= std::min(bytes, std::max<uint64_t>(byteLength, 4));
+        // Nobody waits for a store that died, that the game disposed, or that a draw sent first.
+        const bool needless = !store || store->gpuReleases() != next.releases || entries_.contains(store.get());
+        const uint64_t byteLength = needless ? 0 : (store->byteLength() + 3) & ~uint64_t{3};
+        const bool changed = next.sent > 0 && !needless && (copy.version != store->version() ||
+                             copy.epoch != store->epoch() || copy.byteLength != byteLength);
+        if (next.sent > 0 && (needless || changed)) gpu_.destroy(copy.buffer);
+        if (needless) { settle(); continue; }
+        // One that changed on the way goes at once: a store that changes in each frame would start again for ever.
+        if (changed || (next.sent == 0 && byteLength <= bytes)) {
+            const uint32_t usage = next.usage;
             settle();
+            try { sync(*store, usage, true); } catch (const std::runtime_error&) {}  // the draw asks again, and names the refusal
+            bytes -= std::min(bytes, std::max<uint64_t>(byteLength, 4));
             continue;
         }
         if (next.sent == 0) {
             copy.usage = next.usage | WGPUBufferUsage_CopyDst;
             copy.buffer = gpu_.createBuffer(byteLength, copy.usage);
-            if (!gpu_.buffer(copy.buffer)) { settle(); continue; }  // the draw asks again, and names the refusal
+            if (!gpu_.buffer(copy.buffer)) { settle(); continue; }  // as above
             copy.byteLength = byteLength;
             copy.version = store->version();
             copy.epoch = store->epoch();
-            copy.releases = store->gpuReleases();
+            copy.releases = next.releases;
             copy.storeId = store->id();
             copy.owner = store;
             copy.tracked = true;
         }
         const uint64_t part = std::min({kPartBytes, bytes & ~uint64_t{3}, store->byteLength() - next.sent});
-        if (part == 0) return;
         upload(copy.buffer, *store, next.sent, part);
         next.sent += part;
         bytes -= std::min(bytes, part);
