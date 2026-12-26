@@ -14,6 +14,7 @@
 
 #include "engine/animation/skinning/skeleton.h"
 #include "engine/assets/gltf/image_decode.h"
+#include "engine/assets/gltf/accessor_copy.h"
 #include "engine/assets/gltf/loader.h"
 #include "engine/foundation/job_pool.h"
 #include "engine/foundation/json.h"
@@ -206,9 +207,31 @@ std::string firstDifference(const Value& a, const Value& b, const std::string& a
     return json::stringify(a) == json::stringify(b) ? "" : at + ": " + json::stringify(a) + " vs " + json::stringify(b);
 }
 
+// The loader copies validated GLB views into packed typed arrays. Test all widths through
+// the same dispatch, with quantized and float layouts, packed tails and unaligned offsets.
+bool accessorCopiesMatch() {
+    for (std::size_t item = 1; item <= 64; ++item)
+        for (const std::size_t stride : {item, item + 1, item + 4, item + 19})
+            for (const std::size_t count : {std::size_t(1), std::size_t(2), std::size_t(17), std::size_t(257)})
+                for (const std::size_t align : {std::size_t(0), std::size_t(1), std::size_t(3)}) {
+                    std::vector<uint8_t> src(align + (count - 1) * stride + item);
+                    for (std::size_t i = 0; i < src.size(); ++i) src[i] = uint8_t((i * 71 + item * 13) % 256);
+                    std::vector<std::byte> expected(count * item + align + 8, std::byte(0x55)), actual = expected;
+                    for (std::size_t i = 0; i < count; ++i)
+                        std::memcpy(expected.data() + align + i * item, src.data() + align + i * stride, item);
+                    gltf::copyAccessorItems(actual.data() + align, src.data() + align, count, stride, item);
+                    if (expected != actual) return false;
+                }
+    return true;
+}
+
 } // namespace
 
 int main() {
+    if (!accessorCopiesMatch()) {
+        std::puts("FAIL: packed accessor copy differs from the reference");
+        return 1;
+    }
     Value reference;
     json::Error error;
     if (!json::parse(readFile(TN_GLTF_REFERENCE), reference, error)) {

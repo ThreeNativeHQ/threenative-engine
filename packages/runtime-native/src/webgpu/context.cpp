@@ -7,6 +7,7 @@
 
 #include "mystral/webgpu/context.h"
 #include "mystral/webgpu/presentation.h"
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <SDL3/SDL.h>
@@ -264,7 +265,12 @@ static void reportFatalDeviceLoss(const std::string& detail) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ThreeNative", body.c_str(), nullptr);
     }
 #endif
-    std::exit(1);
+    // Not std::exit: this runs inside Dawn's callback while render and worker threads still use the globals that
+    // exit would destroy. After a real driver reset that crashed the player or left it hanging for good.
+    // Only stdout is flushed: fflush(nullptr) waits for a stream another thread blocks on. A telemetry event
+    // still in the queue is lost.
+    std::fflush(stdout);
+    std::_Exit(1);
 }
 
 #if WGPU_USES_CALLBACK_INFO_PATTERN
