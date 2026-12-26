@@ -123,6 +123,12 @@ The sweep now observes return identity, sibling order, parents, event order and 
 
 All 1,357 previously opaque cases passed on both targets with matching C++ entries and receiver identities. Prior outcomes and execution IDs were preserved. Paired passes rose to 5,718/18,405 and paired method traces to 2,510. The baseline remains red with 829 Wasm gaps and 845 native gaps. Regenerating only the ignored-field table from the texture sweep removed seven resolved matrix warnings. The table comparison passed without changing the baseline. Typecheck, 137 focused tests, C++ scene and geometry_shapes, registry and inventory comparison passed. Native fixtures remain at 96 passes and 111 blocked.
 
+### Axis and coordinate transforms
+
+For 23 receivers the sweep now checks local and world rotations, translations, quaternion application and coordinate conversion. It detects a wrong axis, a returned copy and incorrect quaternion multiplication order. Review found that equal point and position inputs could hide an incorrect conversion. After reproducing it, the sweep separates the inputs and checks the parent and camera matrices and dirty flags.
+
+All 690 formerly opaque cases passed on both targets. Of 290 additional unit-axis and nonidentity quaternion cases, 230 passed and 60 remain class-blocked. The earlier cases and all earlier paired execution IDs were retained. Of the 920 additional paired passes, 712 have matching C++ traces. Wasm still computes 207 XYZ rotations in JS and one quaternion trace includes multiple crossings. These are open. The totals are 6,638 paired passes in 18,695 cases and 3,222 paired method traces. The baseline remains red with 829 Wasm gaps and 845 native gaps. Typecheck, 182 focused tests, C++ scene and geometry_shapes, registry and inventory comparison passed. Native fixtures remain at 96 passes and 111 blocked.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

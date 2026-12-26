@@ -453,6 +453,7 @@ void Object3D::applyMatrix4(const Matrix4& m) {
 }
 
 Object3D& Object3D::applyQuaternion(const Quaternion& q) {
+    TN_TRACE_OPERATION();
     prepareLocalTransformWrite();
     quaternion.premultiply(q);
     bump();
@@ -488,6 +489,7 @@ void Object3D::setRotationFromQuaternion(const Quaternion& q) {
 }
 
 Object3D& Object3D::rotateOnAxis(const Vector3& axis, double angle) {
+    TN_TRACE_OPERATION();
     prepareLocalTransformWrite();
     scratchQ1.setFromAxisAngle(axis, angle);
     quaternion.multiply(scratchQ1);
@@ -496,6 +498,7 @@ Object3D& Object3D::rotateOnAxis(const Vector3& axis, double angle) {
 }
 
 Object3D& Object3D::rotateOnWorldAxis(const Vector3& axis, double angle) {
+    TN_TRACE_OPERATION();
     prepareLocalTransformWrite();
     scratchQ1.setFromAxisAngle(axis, angle);
     quaternion.premultiply(scratchQ1);
@@ -503,13 +506,23 @@ Object3D& Object3D::rotateOnWorldAxis(const Vector3& axis, double angle) {
     return *this;
 }
 
-Object3D& Object3D::rotateX(double angle) { return rotateOnAxis(axisX, angle); }
+Object3D& Object3D::rotateX(double angle) {
+    TN_TRACE_OPERATION();
+    return rotateOnAxis(axisX, angle);
+}
 
-Object3D& Object3D::rotateY(double angle) { return rotateOnAxis(axisY, angle); }
+Object3D& Object3D::rotateY(double angle) {
+    TN_TRACE_OPERATION();
+    return rotateOnAxis(axisY, angle);
+}
 
-Object3D& Object3D::rotateZ(double angle) { return rotateOnAxis(axisZ, angle); }
+Object3D& Object3D::rotateZ(double angle) {
+    TN_TRACE_OPERATION();
+    return rotateOnAxis(axisZ, angle);
+}
 
 Object3D& Object3D::translateOnAxis(const Vector3& axis, double distance) {
+    TN_TRACE_OPERATION();
     prepareLocalTransformWrite();
     markLocalTransformDirty();
     scratchV1.copy(axis).applyQuaternion(quaternion);
@@ -518,18 +531,29 @@ Object3D& Object3D::translateOnAxis(const Vector3& axis, double distance) {
     return *this;
 }
 
-Object3D& Object3D::translateX(double distance) { return translateOnAxis(axisX, distance); }
+Object3D& Object3D::translateX(double distance) {
+    TN_TRACE_OPERATION();
+    return translateOnAxis(axisX, distance);
+}
 
-Object3D& Object3D::translateY(double distance) { return translateOnAxis(axisY, distance); }
+Object3D& Object3D::translateY(double distance) {
+    TN_TRACE_OPERATION();
+    return translateOnAxis(axisY, distance);
+}
 
-Object3D& Object3D::translateZ(double distance) { return translateOnAxis(axisZ, distance); }
+Object3D& Object3D::translateZ(double distance) {
+    TN_TRACE_OPERATION();
+    return translateOnAxis(axisZ, distance);
+}
 
 Vector3& Object3D::localToWorld(Vector3& vector) {
+    TN_TRACE_OPERATION();
     updateWorldMatrix(true, false);
     return vector.applyMatrix4(matrixWorld);
 }
 
 Vector3& Object3D::worldToLocal(Vector3& vector) {
+    TN_TRACE_OPERATION();
     updateWorldMatrix(true, false);
     return vector.applyMatrix4(scratchM1.copy(matrixWorld).invert());
 }

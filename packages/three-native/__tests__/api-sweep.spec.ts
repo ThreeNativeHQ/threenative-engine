@@ -7,6 +7,7 @@ import {
   Object3D,
   Quaternion,
   Texture,
+  Vector3,
 } from "three";
 import { describe, expect, it } from "vitest";
 
@@ -397,6 +398,98 @@ it("requires reparenting, return identity and preserved world transforms", () =>
     expect(runCases(group, upstream, () => ({ Object3D: cls })).outcomes[id]).toBe("mismatch");
     expect(runCases(group, upstream, () => upstream).outcomes[id]).toBe("pass");
   }
+});
+
+it("requires local-axis displacement and in-place coordinate conversion", () => {
+  class WorldAxis extends Object3D {
+    override translateX(distance: number) {
+      this.position.x += distance;
+      return this;
+    }
+  }
+  class WrongPoint extends Object3D {
+    override localToWorld(v: Vector3) {
+      return super.localToWorld(v.copy(this.position));
+    }
+  }
+  class StaleParent extends Object3D {
+    override localToWorld(v: Vector3) {
+      super.localToWorld(v);
+      this.parent?.matrixWorld.identity();
+      return v;
+    }
+  }
+  class Copy extends Object3D {
+    override localToWorld(v: Vector3) {
+      return super.localToWorld(v.clone());
+    }
+  }
+  const upstream = { Object3D, Vector3 };
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "Object3D",
+        {
+          name: "Object3D",
+          kind: "class",
+          constructor: [],
+          methods: [
+            ["translateX", "number"],
+            ["localToWorld", "Vector3"],
+          ].map(([name, type]) => ({
+            name: name ?? "",
+            overloads: [{ parameters: [{ name: "value", type: type ?? "", optional: false }] }],
+          })),
+        },
+      ],
+    ]),
+  );
+  for (const [id, cls] of [
+    ["Object3D.translateX(1)", WorldAxis],
+    ["Object3D.localToWorld(Vector3)", Copy],
+    ["Object3D.localToWorld(Vector3)", WrongPoint],
+    ["Object3D.localToWorld(Vector3)", StaleParent],
+  ] as const) {
+    const group = cases.filter((one) => one.id === id);
+    expect(runCases(group, upstream, () => ({ ...upstream, Object3D: cls })).outcomes[id]).toBe(
+      "mismatch",
+    );
+    expect(runCases(group, upstream, () => upstream).outcomes[id]).toBe("pass");
+  }
+});
+
+it("detects postmultiplication where applyQuaternion premultiplies", () => {
+  class Wrong extends Object3D {
+    override applyQuaternion(q: Quaternion) {
+      this.quaternion.multiply(q);
+      return this;
+    }
+  }
+  const upstream = { Object3D, Quaternion };
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "Object3D",
+        {
+          name: "Object3D",
+          kind: "class",
+          constructor: [],
+          methods: [
+            {
+              name: "applyQuaternion",
+              overloads: [{ parameters: [{ name: "q", type: "Quaternion", optional: false }] }],
+            },
+          ],
+        },
+      ],
+    ]),
+  );
+  const group = cases.filter((c) => c.id.startsWith("Object3D.applyQuaternion("));
+  const { outcomes } = runCases(group, upstream, () => ({ ...upstream, Object3D: Wrong }));
+  expect(outcomes["Object3D.applyQuaternion(Quaternion)"]).toBe("pass");
+  expect(outcomes["Object3D.applyQuaternion(rotated Quaternion)"]).toBe("mismatch");
 });
 
 it("requires matching passes on both targets before closing a gap", () => {

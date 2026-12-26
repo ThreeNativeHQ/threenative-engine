@@ -802,6 +802,56 @@ function methodCase(
         );
       if (object3D && /^(add|remove|clear|removeFromParent|attach)$/u.test(method))
         return hierarchyEffect(ns, method, target, args, invoke);
+      if (
+        object3D &&
+        /^(rotate(OnAxis|OnWorldAxis|[XYZ])|translate(OnAxis|[XYZ])|localToWorld|worldToLocal|applyQuaternion)$/u.test(
+          method,
+        )
+      ) {
+        const node = target as unknown as import("three").Object3D;
+        const { Object3D } = ns as typeof import("three");
+        const parent = new Object3D();
+        parent.position.set(4, -2, 1);
+        parent.add(node);
+        node.position.set(3, -4, 5);
+        node.rotation.set(0.3, -0.4, 0.5);
+        node.scale.set(2, 1, 0.5);
+        if (rotated)
+          args[0] =
+            method === "applyQuaternion"
+              ? neu(ns, "Quaternion", 0, 0, 0.6, 0.8)
+              : neu(ns, "Vector3", 0.6, 0.8, 0);
+        const converts = method === "localToWorld" || method === "worldToLocal";
+        const result = invoke();
+        const { position, rotation, quaternion, scale } = node;
+        const argument = args[0] as import("three").Vector3;
+        return new ObservedEffect([
+          Number(result === (converts ? argument : node)),
+          position.x,
+          position.y,
+          position.z,
+          rotation.x,
+          rotation.y,
+          rotation.z,
+          quaternion.x,
+          quaternion.y,
+          quaternion.z,
+          quaternion.w,
+          scale.x,
+          scale.y,
+          scale.z,
+          ...Array.from(node.matrix.elements),
+          ...Array.from(node.matrixWorld.elements),
+          Number(node.matrixWorldNeedsUpdate),
+          Number(parent.matrixWorldNeedsUpdate),
+          ...Array.from(parent.matrixWorld.elements),
+          ...(sample.isCamera
+            ? Array.from((node as import("three").Camera).matrixWorldInverse.elements)
+            : []),
+          ...(typeof argument === "object" ? [argument.x, argument.y, argument.z] : []),
+          ...(method === "applyQuaternion" ? [(args[0] as import("three").Quaternion).w] : []),
+        ]);
+      }
       if (rotated) {
         if (method === "setRotationFromAxisAngle") args[0] = neu(ns, "Vector3", 0, 0, 1);
         else if (method === "setRotationFromQuaternion")
@@ -1073,7 +1123,9 @@ function methodCases(
         if (!cases.has(one.id)) cases.set(one.id, one);
         if (
           sample.isObject3D &&
-          /^(applyMatrix4|setRotationFrom(AxisAngle|Matrix|Quaternion))$/u.test(method)
+          /^(applyMatrix4|applyQuaternion|rotateOn(World)?Axis|translateOnAxis|setRotationFrom(AxisAngle|Matrix|Quaternion))$/u.test(
+            method,
+          )
         ) {
           const rotated = methodCase(className, method, list, sample, true);
           cases.set(rotated.id, rotated);
