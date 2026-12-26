@@ -375,6 +375,14 @@ Twelve new comparisons failed on each target before the C++ geometry operations 
 - Review found the public matrix was missing even when hit records matched. Two new public Sprite.raycast cases threw on both targets before the fix. The C++ implementation now updates the same exposed matrix before testing triangles. Both hit and miss probes pass with mutations, object identity, world matrix and camera inverse checked. Other Object3D and renderer paths remain unverified.
 - Native raycaster, registry comparison, ten V8 groups, eight ABI groups, Wasm smoke, TypeScript and 290 focused tests passed. Native fixtures retain 96 passes and 111 blocks. Both targets pass 12,999/20,789 cases, with 566 gaps, 1,861 unsupported, 4,687 blocked and 744 refused. No lost passes or ordered samples. The full check remains red. Independent review verified the previous 224 gains and identified missing explicit undefined argument coverage for RectAreaLight.
 
+### Explicit area-light defaults and observable math results
+
+- After integrating develop through #1044, all 20,789 earlier outcomes, sites and body traces were identical. The inventory hash moved with the Program declaration by two lines. No route changed.
+- Explicit undefined arguments made three new RectAreaLight constructor cases throw on each target. The native generic ABI test also failed. Preserving the omitted value on Wasm and applying defaults in the shared C++ constructor moved exactly those three cases to pass. All prior passes and ordered matches remain.
+- Matrix3, Matrix4 and Vector3 gained 393 behavioral comparisons, including 292 previously unsupported cases. They check mutated operands, output identity, repeated clone and array results, nonfinite lanes and distinct attribute rows. These math operations still execute JavaScript. They earned no C++ proof.
+- The three power writes matched the current RectAreaLight::setPower binding, receiver and body on both targets. Stale-line, duplicate, getter, swapped-order and wrong-owner controls fail closed. Only the setter was sampled. Ordered matches rose to 6,371 across 136 IDs with 6,948 unsampled.
+- TypeScript, 359 focused tests, ten V8 groups, nine ABI groups, Wasm smoke and registry comparison passed. Native fixtures retained 96 passes and 111 blocks. Both targets pass 13,395/20,893 cases with 566 gaps including class probes, 1,569 unsupported, 4,687 blocked and 744 refused. The full check remains red and both acceptance conditions remain open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

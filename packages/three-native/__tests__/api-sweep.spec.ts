@@ -1,5 +1,6 @@
 // PRD-960: the parity sweep's case generator. The sweep itself runs as the
 // `native_engine_wasm_api_sweep` ctest over the Wasm ABI module; this spec pins how it expands types.
+import { readFileSync } from "node:fs";
 import {
   AnimationClip,
   BatchedMesh,
@@ -21,6 +22,8 @@ import {
   Line3,
   LineBasicMaterial,
   LineCurve,
+  Matrix3,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
@@ -636,12 +639,21 @@ it("observes RectAreaLight constructor, luminous power, graph and independent co
   const selected = cases.filter(({ id }) =>
     /^(new RectAreaLight\(|RectAreaLight\.(power = |copy\(RectAreaLight|clone\())/u.test(id),
   );
-  expect(selected).toHaveLength(33 + 3 + 3 + 3);
+  expect(selected).toHaveLength(33 + 3 + 3 + 3 + 3);
   expect(Object.values(runCases(selected, upstream, () => upstream).outcomes)).toEqual(
     selected.map(() => "pass"),
   );
   class Wrong extends RectAreaLight {
     override width = 1;
+  }
+  class Black extends RectAreaLight {
+    override color = new Color(0);
+  }
+  class Dim extends RectAreaLight {
+    override intensity = 0;
+  }
+  class Flat extends RectAreaLight {
+    override height = 0;
   }
   class Point extends RectAreaLight {}
   Object.defineProperty(Point.prototype, "power", {
@@ -668,6 +680,11 @@ it("observes RectAreaLight constructor, luminous power, graph and independent co
   }
   for (const [id, Candidate] of [
     ["new RectAreaLight()", Wrong],
+    ["new RectAreaLight(undefined, 2, 3, undefined)", Black],
+    ["new RectAreaLight(undefined, 2, 3, undefined)", Flat],
+    ["new RectAreaLight(0xff0000, undefined, undefined, 5)", Dim],
+    ["new RectAreaLight(0xff0000, undefined, undefined, 5)", Wrong],
+    ["new RectAreaLight(undefined, undefined, undefined, undefined)", Wrong],
     ["RectAreaLight.power = 11.5", Point],
     ["RectAreaLight.clone(false)", Alias],
     ["RectAreaLight.copy(RectAreaLight, true)", Reset],
@@ -2127,6 +2144,215 @@ it("requires reparenting, return identity and preserved world transforms", () =>
   }
 });
 
+it("checks matrix results, retained elements, output arguments and nonfinite entries", () => {
+  const method = (name: string, ...types: string[]) => ({
+    name,
+    overloads: [
+      {
+        parameters: types.map((type, index) => ({ name: `v${index}`, type, optional: false })),
+      },
+    ],
+  });
+  const upstream = { Matrix3, Matrix4, Vector3 };
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "Matrix3",
+        {
+          name: "Matrix3",
+          kind: "class",
+          constructor: [],
+          methods: [method("transposeIntoArray", "number[]")],
+        },
+      ],
+      [
+        "Matrix4",
+        {
+          name: "Matrix4",
+          kind: "class",
+          constructor: [],
+          methods: [
+            method("multiply", "Matrix4"),
+            method("extractBasis", "Vector3", "Vector3", "Vector3"),
+            method("makePerspective", ...Array<string>(6).fill("number")),
+            method("fromArray", "number[]", "number"),
+          ],
+        },
+      ],
+      [
+        "Vector3",
+        {
+          name: "Vector3",
+          kind: "class",
+          constructor: [{ name: "x", type: "number", optional: true }],
+          methods: [method("applyMatrix4", "Matrix4"), method("divideScalar", "number")],
+        },
+      ],
+    ]),
+  );
+  class WrongMatrix extends Matrix4 {
+    override multiply(m: Matrix4) {
+      return this.premultiply(m);
+    }
+    override extractBasis() {
+      return this;
+    }
+    override makePerspective(...args: Parameters<Matrix4["makePerspective"]>) {
+      super.makePerspective(...args);
+      this.elements[0] = Number.NaN;
+      return this;
+    }
+    override fromArray(...args: Parameters<Matrix4["fromArray"]>) {
+      super.fromArray(...args);
+      this.elements[15] = Number.NaN;
+      return this;
+    }
+    override identity() {
+      this.elements = new Matrix4().elements;
+      return this;
+    }
+  }
+  class WrongOutput extends Matrix3 {
+    override transposeIntoArray(output: number[]) {
+      super.transposeIntoArray(output);
+      output[15] = -7;
+      return this;
+    }
+  }
+  class WrongVector extends Vector3 {
+    constructor() {
+      super(0, 0, 0);
+    }
+    override applyMatrix4(matrix: Matrix4) {
+      super.applyMatrix4(matrix);
+      matrix.elements[15] = -1;
+      return this;
+    }
+    override divideScalar() {
+      return this;
+    }
+  }
+  const ids = [
+    "Matrix3.transposeIntoArray(number[16]) [populated]",
+    "Matrix4.identity() [populated]",
+    "Matrix4.elements (read)",
+    "Matrix4.multiply(Matrix4) [populated]",
+    "Matrix4.extractBasis(Vector3, Vector3, Vector3) [populated]",
+    "Matrix4.makePerspective(1, 1, 1, 1, 1, 1)",
+    "Matrix4.makePerspective(-3, 4, 2, -5, 0.25, 100)",
+    "Matrix4.fromArray(number[16], 1)",
+    "Vector3.applyMatrix4(Matrix4) [populated]",
+    "Vector3.divideScalar(0) [populated]",
+    "new Vector3(2.5)",
+  ];
+  const selected = cases.filter(({ id }) => ids.includes(id));
+  expect(selected).toHaveLength(ids.length);
+  expect(Object.values(runCases(selected, upstream, () => upstream).outcomes)).toEqual(
+    ids.map(() => "pass"),
+  );
+  const wrong = runCases(selected, upstream, () => ({
+    Matrix3: WrongOutput,
+    Matrix4: WrongMatrix,
+    Vector3: WrongVector,
+  }));
+  for (const id of ids) expect(wrong.outcomes[id]).toBe("mismatch");
+});
+
+it("reads distinct buffer rows and rejects recycled vector results", () => {
+  const upstream = { Vector3, BufferAttribute };
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "Vector3",
+        {
+          name: "Vector3",
+          kind: "class",
+          constructor: [],
+          methods: [
+            {
+              name: "fromBufferAttribute",
+              overloads: [
+                {
+                  parameters: [
+                    { name: "attribute", type: "BufferAttribute", optional: false },
+                    { name: "index", type: "number", optional: false },
+                  ],
+                },
+              ],
+            },
+            { name: "toArray", overloads: [{ parameters: [] }] },
+            { name: "clone", overloads: [{ parameters: [] }] },
+          ],
+        },
+      ],
+    ]),
+  );
+  const rows = cases.filter(({ id }) => id.startsWith("Vector3.fromBufferAttribute("));
+  expect(rows).toHaveLength(6);
+  expect(Object.values(runCases(rows, upstream, () => upstream).outcomes)).toEqual(
+    rows.map(() => "pass"),
+  );
+  type Attribute = Parameters<Vector3["fromBufferAttribute"]>[0];
+  class NoOp extends Vector3 {
+    override fromBufferAttribute() {
+      return this;
+    }
+  }
+  class WrongRow extends Vector3 {
+    override fromBufferAttribute(a: Attribute, i: number) {
+      return super.fromBufferAttribute(a, i + 1);
+    }
+  }
+  class WrongReturn extends Vector3 {
+    override fromBufferAttribute(a: Attribute, i: number) {
+      super.fromBufferAttribute(a, i);
+      return undefined as unknown as this;
+    }
+  }
+  class Dirty extends Vector3 {
+    override fromBufferAttribute(a: Attribute, i: number) {
+      super.fromBufferAttribute(a, i);
+      a.needsUpdate = true;
+      return this;
+    }
+  }
+  class Replaced extends Vector3 {
+    override fromBufferAttribute(a: Attribute, i: number) {
+      super.fromBufferAttribute(a, i);
+      Object.defineProperty(a, "array", { value: a.array.slice() });
+      return this;
+    }
+  }
+  const populated = rows.filter(({ id }) => id.endsWith(" [populated]"));
+  expect(populated).toHaveLength(3);
+  for (const candidate of [NoOp, WrongRow, WrongReturn, Dirty, Replaced]) {
+    const wrong = runCases(populated, upstream, () => ({ ...upstream, Vector3: candidate }));
+    for (const { id } of populated) expect(wrong.outcomes[id]).toBe("mismatch");
+  }
+  class Cached extends Vector3 {
+    private previous?: this;
+    constructor() {
+      super();
+      const scratch: number[] = [];
+      Object.defineProperty(this, "toArray", { value: () => super.toArray(scratch) });
+    }
+    override clone(): this {
+      this.previous ??= new Cached() as this;
+      return this.previous.copy(this);
+    }
+  }
+  for (const method of ["toArray", "clone"]) {
+    const id = `Vector3.${method}() [populated]`;
+    const probe = cases.filter((c) => c.id === id);
+    expect(runCases(probe, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(runCases(probe, upstream, () => ({ ...upstream, Vector3: Cached })).outcomes[id]).toBe(
+      "mismatch",
+    );
+  }
+});
+
 it("checks vector arithmetic, receiver identity and untouched operands", () => {
   class NoOp extends Vector3 {
     override add() {
@@ -3387,6 +3613,86 @@ it("detects a substituted array type and a getter that repairs a stale held view
     expect(runCases(selected, upstream, () => ({ Attribute: candidate })).outcomes[id]).toBe(
       "mismatch",
     );
+});
+
+it("requires an ordered RectAreaLight power setter and its exact C++ body on both targets", () => {
+  const upstream = { RectAreaLight };
+  const cases = buildCases(upstream, new Map()).cases.filter(({ id }) =>
+    id.startsWith("RectAreaLight.power = "),
+  );
+  const ids = cases.map(({ id }) => id);
+  expect(ids).toEqual([
+    "RectAreaLight.power = 0",
+    "RectAreaLight.power = -2",
+    "RectAreaLight.power = 11.5",
+  ]);
+  const line = (file: string, marker: string) => {
+    const source = readFileSync(
+      new URL(`../../runtime-native/src/${file}`, import.meta.url),
+      "utf8",
+    );
+    const index = source.split("\n").findIndex((text) => text.includes(marker));
+    expect(index).toBeGreaterThanOrEqual(0);
+    return index + 1;
+  };
+  const abi = "engine/abi/bindings_material.cpp";
+  const scene = "engine/scene/lights.cpp";
+  const site = `${abi}:${line(abi, "as<RectAreaLight>(self)->setPower")}`;
+  const body = `${scene}:${line(scene, "RectAreaLight::setPower(") + 1} RectAreaLight::setPower`;
+  const call = "@call power";
+  const binding = `@setsite ${site}`;
+  const self = `@self ${body}`;
+  const trace = (...lines: string[]) =>
+    runCases(
+      cases,
+      upstream,
+      () => upstream,
+      () => lines.join("\n"),
+    );
+  const good = trace(call, binding, self, "power");
+  const paired = pairedImplementations(upstream, good, good, "ordered");
+  expect(paired).toEqual(Object.fromEntries(ids.map((id) => [id, { site, body, setter: true }])));
+  const route = "three accessors RectAreaLight.power";
+  const inventory = ["three classes RectAreaLight", route];
+  expect(methodEvidence(inventory, upstream, ids, paired).sampled).toEqual({ [route]: ids });
+  expect(pairedImplementations(upstream, good, good)).toEqual({});
+  for (const bad of [
+    trace(call, `@site ${site}`, self, "power"),
+    trace(binding, call, self, "power"),
+    trace(call, binding, "power", self),
+    trace(call, binding, `@body ${body}`, "power"),
+    trace(call, binding, self, self, "power"),
+    trace(call, binding, self, "power", "power"),
+    trace(call, binding, self, "intensity"),
+    trace("@call intensity", binding, self, "power"),
+    trace(call, `${binding}0`, self, "power"),
+    trace(call, binding.replace("bindings_material", "bindings_scene"), self, "power"),
+    trace(call, binding, self.replace("lights.cpp", "material.cpp"), "power"),
+    trace(call, binding, self.replace("setPower", "power"), "power"),
+    trace(call, binding, self.replace("RectAreaLight", "PointLight"), "power"),
+    trace(call, binding, self.replace(" RectAreaLight", "0 RectAreaLight"), "power"),
+  ]) {
+    expect(pairedImplementations(upstream, good, bad, "ordered")).toEqual({});
+    expect(pairedImplementations(upstream, bad, bad, "ordered")).toEqual({});
+  }
+  for (const ctor of [PointLight, SpotLight, class extends RectAreaLight {}])
+    expect(pairedImplementations({ RectAreaLight: ctor }, good, good, "ordered")).toEqual({});
+  for (const id of [
+    "RectAreaLight.power = 1",
+    "RectAreaLight.power = 0.0",
+    "PointLight.power = 0",
+    "SpotLight.power = 0",
+  ]) {
+    const wrong = { [id]: { site, body, setter: true as const } };
+    expect(methodEvidence(inventory, upstream, [id], wrong).unproven).toEqual([id]);
+  }
+  for (const forged of [
+    { site: `${site}0`, body },
+    { site, body: body.replace("setPower", "power") },
+  ]) {
+    const samples = Object.fromEntries(ids.map((id) => [id, { ...forged, setter: true as const }]));
+    expect(methodEvidence(inventory, upstream, ids, samples).unproven).toEqual(ids);
+  }
 });
 
 it("distinguishes setter dispatch from ordinary sites and nested writes", () => {

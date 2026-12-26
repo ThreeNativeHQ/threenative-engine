@@ -1007,11 +1007,12 @@ export function defineBrowserClasses(
       graphNode || binding.methods.includes("dispose") || name === "AnimationClip";
     const hierarchyClass = readWord !== undefined && binding.getters.includes("__hierarchy");
     const own: IOwnField[] = [];
-    // Mesh and texture defaults distinguish omitted arguments from explicit null.
+    // These constructors distinguish defaulted arguments from explicit null.
     const preserveUndefined = (value: unknown) =>
       value === undefined ? undefined : toEngine(value);
     const constructorArgument =
       name === "DepthTexture" ||
+      name === "RectAreaLight" ||
       name === "Data3DTexture" ||
       name === "Mesh" ||
       name === "BatchedMesh"

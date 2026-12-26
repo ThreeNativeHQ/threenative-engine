@@ -658,6 +658,19 @@ function constructorCases(
   const parameters = entry?.constructor;
   if (!Array.isArray(parameters) || parameters.length === 0) return [];
   const lists = typedLists(`new ${className}`, parameters, ungenerated);
+  if (className === "RectAreaLight") {
+    lists.push(
+      { label: "undefined, 2, 3, undefined", make: () => [undefined, 2, 3, undefined] },
+      {
+        label: "0xff0000, undefined, undefined, 5",
+        make: () => [0xff0000, undefined, undefined, 5],
+      },
+      {
+        label: "undefined, undefined, undefined, undefined",
+        make: () => [undefined, undefined, undefined, undefined],
+      },
+    );
+  }
   if (className === "DepthTexture") {
     // Keep every numeric variant, and exercise the two supported depth attachment types as well.
     lists.push(
@@ -695,6 +708,20 @@ function constructorCases(
           light.position.z,
           Number("shadow" in light),
         ]);
+      }
+      if (className === "Vector3") {
+        const vector = result as import("three").Vector3;
+        const peer = neu(ns, className, ...args) as unknown as import("three").Vector3;
+        const values = [
+          Number(vector.constructor === ns[className]),
+          Number(vector.isVector3 === true),
+          Number(vector !== peer),
+          vector.x,
+          vector.y,
+          vector.z,
+        ];
+        vector.x = -7;
+        return new ObservedEffect([...values, vector.x, peer.x, peer.y, peer.z]);
       }
       if (className === "SpotLight") {
         const light = result as import("three").SpotLight;
@@ -2516,6 +2543,159 @@ function hierarchyEffect(
   ]);
 }
 
+function mathResult(name: string, method: string) {
+  if (name === "Matrix3" || name === "Matrix4")
+    return /^(clone|compose|copy(Position)?|decompose|extract(Basis|Rotation)|fromArray|getNormalMatrix|identity|invert|lookAt|make(Basis|Orthographic|Perspective|Rotation(Axis|FromEuler|FromQuaternion|[XYZ])?|Scale|Shear|Translation)|multiply(Matrices|Scalar)?|premultiply|rotate|scale|set(FromMatrix[34]|Position|UvTransform)?|toArray|translate|transpose(IntoArray)?)$/u.test(
+      method,
+    );
+  return (
+    name === "Vector3" &&
+    /^(apply(AxisAngle|Euler|Matrix[34]|NormalMatrix|Quaternion)|clone|divideScalar|from(Array|BufferAttribute)|project|setComponent|setFrom(CylindricalCoords|Euler|Matrix(3?Column|Position|Scale)|SphericalCoords)|toArray|transformDirection|unproject)$/u.test(
+      method,
+    )
+  );
+}
+
+// Separate populated cases keep the original receiver and argument shapes. Noncommuting matrices
+// and distinct axes reveal no-ops, swapped operands and incomplete output writes.
+function seedMath(value: Obj, index: number) {
+  if (value.isMatrix4 || value.isMatrix3) {
+    const lanes = value.elements as number[];
+    const a = index + 3;
+    const basis = index === 0 ? [2, 0, 0, 0, 0, 3, 0, -4, 0] : [0, a, 0, -3, 0, 0, 0, 0, 4];
+    const data = value.isMatrix3
+      ? basis
+      : [...basis.slice(0, 3), 0, ...basis.slice(3, 6), 0, ...basis.slice(6), 0, a, -7, 11, 1];
+    for (const [i, n] of data.entries()) lanes[i] = n;
+  } else if ("w" in value) {
+    Object.assign(value, { x: 0, y: 0.6, z: 0, w: 0.8 });
+  } else if ("z" in value && !value.isEuler) {
+    const axis = index === 0 ? [0.6, 0.8, 0] : index === 1 ? [0, 0, 1] : [2, -3, 4];
+    Object.assign(value, { x: axis[0], y: axis[1], z: axis[2] });
+  }
+}
+
+function mathEffect(
+  target: Obj,
+  method: string,
+  args: unknown[],
+  populated: boolean,
+  invoke: () => unknown,
+) {
+  const objects = args.filter((arg): arg is Obj => arg !== null && typeof arg === "object");
+  if (populated) {
+    seedMath(target, -1);
+    objects.forEach(seedMath);
+  }
+  const attribute =
+    method === "fromBufferAttribute" ? (args[0] as import("three").BufferAttribute) : undefined;
+  const array = attribute?.array;
+  if (array && populated) array.set([2, -3, 5, 7, 11, -13, -17, 19, 23, 29, -31, 37]);
+  const version = attribute?.version;
+  const held = [target, ...objects].map((value) => value.elements);
+  const result = invoke();
+  const values = [
+    Number(result === target),
+    Number(result === undefined),
+    Number(result === null),
+    Number(typeof result === "object"),
+  ];
+  const lanes = (data: ArrayLike<number>) => {
+    values.push(data.length);
+    for (let i = 0; i < data.length; i++) {
+      const v = data[i];
+      // A short fromArray reads undefined. Singular projections and divideScalar can also
+      // produce NaN and signed infinities. Preserve every position and distinguish holes.
+      if (!(i in data)) values.push(4, 0);
+      else if (v === undefined) values.push(3, 0);
+      else if (Number.isNaN(v)) values.push(1, 0);
+      else if (v === Number.POSITIVE_INFINITY || v === Number.NEGATIVE_INFINITY)
+        values.push(v > 0 ? 2 : -2, 0);
+      else values.push(0, v);
+    }
+  };
+  const snapshot = (value: Obj) => {
+    if (Array.isArray(value)) lanes(value);
+    else if (value.elements) lanes(value.elements as number[]);
+    else if (value.isCamera) {
+      const camera = value as unknown as import("three").Camera;
+      for (const matrix of [
+        camera.projectionMatrix,
+        camera.projectionMatrixInverse,
+        camera.matrixWorld,
+        camera.matrixWorldInverse,
+      ])
+        lanes(matrix.elements);
+    } else if (value.isBufferAttribute) lanes(value.array as ArrayLike<number>);
+    else {
+      const axes = ["x", "y", "z", "w"].filter((key) => key in value);
+      lanes(axes.map((key) => value[key] as number));
+      if (value.isEuler) values.push(Number(value.order === "XYZ"));
+    }
+  };
+  for (const [i, value] of [target, ...objects].entries()) {
+    values.push(Number(held[i] === value.elements));
+    snapshot(value);
+  }
+  if (attribute && array) {
+    values.push(
+      Number(array === attribute.array),
+      Number(array instanceof Float32Array),
+      Number(attribute.version === version),
+      attribute.version,
+      attribute.count,
+      attribute.itemSize,
+    );
+    lanes(array);
+  }
+  // The first call alone cannot distinguish a fresh result from a recycled one.
+  // Keep the second call and both mutation probes outside the measured interval.
+  if (method === "clone") {
+    const clone = result as Obj;
+    values.push(Number(clone.constructor === target.constructor));
+    snapshot(clone);
+    const change = (copy: Obj, value: number) => {
+      if (copy.elements) (copy.elements as number[])[0] = value;
+      else copy.x = value;
+    };
+    change(clone, -31);
+    snapshot(target);
+    const next = (target.clone as Fn).call(target) as Obj;
+    values.push(
+      Number(next !== clone && next !== target),
+      Number(next.constructor === target.constructor),
+    );
+    if (clone.elements)
+      values.push(
+        Number(
+          clone.elements !== target.elements &&
+            next.elements !== clone.elements &&
+            next.elements !== target.elements,
+        ),
+      );
+    snapshot(next);
+    change(next, 41);
+    snapshot(clone);
+    snapshot(next);
+    snapshot(target);
+  } else if (method === "toArray") {
+    if (!Array.isArray(result)) return result;
+    values.push(Number(result === args[0]), Number(result === target.elements));
+    lanes(result);
+    result[0] = -31;
+    snapshot(target);
+    const next = (target.toArray as Fn).call(target);
+    if (!Array.isArray(next)) return next;
+    values.push(Number(next !== result && next !== target.elements));
+    lanes(next);
+    next[0] = 41;
+    lanes(result);
+    lanes(next);
+    snapshot(target);
+  }
+  return new ObservedEffect(values);
+}
+
 function vectorMutation(name: string, method: string) {
   return (
     /^Vector[234]$/u.test(name) &&
@@ -2949,6 +3129,7 @@ function methodCase(
           ...contents,
         ]);
       }
+      if (mathResult(className, method)) return mathEffect(target, method, args, populated, invoke);
       if (vectorMutation(className, method)) {
         const axes = "xyzw".slice(0, Number(className.at(-1))).split("");
         if (populated) {
@@ -3840,6 +4021,20 @@ function methodCases(
         cases.set(id, { ...test, id });
       }
     }
+    if (
+      className === "Matrix4" &&
+      (method === "makePerspective" || method === "makeOrthographic")
+    ) {
+      // All one-argument variations of six ones leave at least one zero denominator.
+      const args = [-3, 4, 2, -5, 0.25, 100];
+      const test = methodCase(
+        className,
+        method,
+        { label: args.join(", "), make: () => args.slice() },
+        sample,
+      );
+      cases.set(test.id, test);
+    }
     if (sample.isTexture && method === "addUpdateRange") {
       const test = methodCase(className, method, { label: "3, 7", make: () => [3, 7] }, sample);
       cases.set(test.id, test);
@@ -4025,6 +4220,14 @@ function methodCases(
           continue;
         }
         if (
+          (mathResult(className, method) &&
+            (!list.label ||
+              /^(Matrix|Vector|Quaternion|Euler|\{x|PerspectiveCamera|OrthographicCamera)/u.test(
+                list.label,
+              ) ||
+              /^(divideScalar|fromBufferAttribute|setComponent|scale|rotate|translate|multiplyScalar|toArray|transposeIntoArray)$/u.test(
+                method,
+              ))) ||
           vectorMutation(className, method) ||
           (className === "SplineCurve" && method === "updateArcLengths") ||
           (typeof sample.getCurveLengths === "function" &&
@@ -4574,6 +4777,17 @@ function fieldCases(
             clone.source.version - copySourceVersion,
           );
           return new ObservedEffect(values);
+        }
+        if ((className === "Matrix3" || className === "Matrix4") && field === "elements") {
+          const held = measure(() => target.elements) as number[];
+          const matrix = target as unknown as import("three").Matrix3 | import("three").Matrix4;
+          const peer = receiver(ns, className).elements as number[];
+          const values = [Number(held === matrix.elements), Number(held !== peer), ...held];
+          held[1] = 7;
+          matrix.elements[2] = -2;
+          values.push(...held, ...matrix.elements, ...peer);
+          matrix.identity();
+          return new ObservedEffect([...values, Number(held === matrix.elements), ...held]);
         }
         const result = measure(() => target[field]);
         if (sample.isBufferGeometry && field === "parameters") {

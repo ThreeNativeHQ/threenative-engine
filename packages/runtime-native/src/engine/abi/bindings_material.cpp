@@ -874,7 +874,10 @@ void registerRectAreaLight(ClassBinding& b) {
     registerObject3DBindings(b);
     b.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
         const Color color = a.empty() ? Color(1, 1, 1) : colorArg(a.at(0), store);
-        return std::make_shared<RectAreaLight>(color, optional(a, 1, 1), optional(a, 2, 10), optional(a, 3, 10));
+        const auto value = [&](size_t index, double fallback) {
+            return index >= a.size() || a[index].kind == Value::Kind::Undefined ? fallback : number(a[index]);
+        };
+        return std::make_shared<RectAreaLight>(color, value(1, 1), value(2, 10), value(3, 10));
     };
     registerLightBase(b);
     numberField(b, "width", &RectAreaLight::width);

@@ -23,6 +23,8 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { RectAreaLight } from "three/webgpu";
+
 import type { TnAbiModule } from "../../src/browser-backend.js";
 import { bindWebEngine } from "../../src/browser-entry.js";
 
@@ -237,7 +239,27 @@ type Dispatch = Pick<
   Report,
   "outcomes" | "sites" | "bodies" | "crossings" | "sameReceiver" | "dispatches"
 >;
+const powerWrites = new Set([
+  "RectAreaLight.power = 0",
+  "RectAreaLight.power = -2",
+  "RectAreaLight.power = 11.5",
+]);
+const areaPower = Object.getOwnPropertyDescriptor(RectAreaLight.prototype, "power");
+
 function operation(upstream: Ns, id: string) {
+  if (powerWrites.has(id)) {
+    const descriptor = Object.getOwnPropertyDescriptor(RectAreaLight.prototype, "power");
+    if (
+      upstream.RectAreaLight !== RectAreaLight ||
+      RectAreaLight.prototype.constructor !== RectAreaLight ||
+      typeof descriptor?.set !== "function" ||
+      typeof descriptor.get !== "function" ||
+      descriptor.set !== areaPower?.set ||
+      descriptor.get !== areaPower?.get
+    )
+      return;
+    return { receiver: "RectAreaLight", owner: "RectAreaLight", method: "power", setter: true };
+  }
   const write = /^(\w+)\.(needsUpdate|needsPMREMUpdate) = (?:true|false|1)$/u.exec(id);
   const [, receiver, method] = write ?? /^(\w+)\.(\w+)\(/u.exec(id) ?? [];
   if (!receiver || !method) return;
@@ -264,6 +286,32 @@ function operation(upstream: Ns, id: string) {
   return { receiver, owner, method, setter: !!write };
 }
 
+// The getter and setter share a public name. Pin both line numbers to the current
+// sources so two equally stale reports cannot turn the getter into setter proof.
+function traceLine(file: string, marker: RegExp) {
+  const source = readFileSync(path.join(PACKAGE_ROOT, "../runtime-native/src", file), "utf8");
+  const [match, duplicate] = source.matchAll(marker);
+  if (!match || duplicate) return;
+  return `${file}:${source.slice(0, match.index).split("\n").length}`;
+}
+
+function areaPowerTrace(site: string, body: string) {
+  const setter = traceLine(
+    "engine/abi/bindings_material.cpp",
+    /b\.setters\["power"\]\s*=\s*\[\][^{]*\{\s*as<RectAreaLight>\(\w+\)\s*->\s*setPower\(/gu,
+  );
+  const trace = traceLine(
+    "engine/scene/lights.cpp",
+    /(?<=void\s+RectAreaLight::setPower\([^)]*\)\s*\{\s*)TN_TRACE_OPERATION\(\);/gu,
+  );
+  return (
+    setter !== undefined &&
+    trace !== undefined &&
+    site === setter &&
+    body === `${trace} RectAreaLight::setPower`
+  );
+}
+
 export function pairedImplementations(
   upstream: Ns,
   wasm: Dispatch,
@@ -278,16 +326,20 @@ export function pairedImplementations(
     const { owner, method, setter } = op;
     const site = mode === "ordered" ? wasm.dispatches[id]?.site : wasm.sites[id]?.[0];
     const body = wasm.bodies[id]?.[0];
+    const power = powerWrites.has(id);
     if (
+      !body ||
+      (power && !areaPowerTrace(site ?? "", body)) ||
       !site ||
       !/^engine\/abi\/[\w/]+\.cpp:[1-9]\d*$/u.test(site) ||
       (setter &&
+        !power &&
         !(
           owner === "BundleGroup"
             ? /^engine\/scene\/nodes\.cpp:[1-9]\d* BundleGroup::needsUpdate$/u
             : /^engine\/scene\/material\.cpp:[1-9]\d* \w+::\w+$/u
         ).test(body ?? "")) ||
-      !body?.endsWith(` ${owner}::${method}`)
+      (!power && !body.endsWith(` ${owner}::${method}`))
     )
       continue;
     if (
@@ -305,6 +357,7 @@ export function pairedImplementations(
               r.crossings[id]?.[0] === method &&
               r.sites[id]?.length === 1 &&
               r.sites[id]?.[0] === site) &&
+          (!power || r.bodies[id]?.length === 1) &&
           r.bodies[id]?.[0] === body,
       )
     )
@@ -389,7 +442,10 @@ export function methodEvidence(
       !route ||
       sample.setter !== (setter ? true : undefined) ||
       (setter && resolve("classes", owner) !== `${route.split(" ")[0]} classes ${owner}`) ||
-      !sample.body.endsWith(` ${owner}::${method}`)
+      (powerWrites.has(signature)
+        ? route !== "three accessors RectAreaLight.power" ||
+          !areaPowerTrace(sample.site, sample.body)
+        : !sample.body.endsWith(` ${owner}::${method}`))
     ) {
       unproven.push(signature);
       continue;

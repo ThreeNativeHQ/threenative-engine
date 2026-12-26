@@ -367,6 +367,14 @@ void generic() {
         };
         const double pi = std::acos(-1.0);
         CHECK(read(target, "width") == 10 && read(target, "height") == 10 && read(target, "intensity") == 1);
+        tn_value_t missing{};
+        missing.kind = TN_VALUE_UNDEFINED;
+        const tn_value_t partial[] = {missing, missing, missing, num(5)};
+        tn_handle_t defaults{};
+        CHECK(tn_construct(ctx, "RectAreaLight", partial, 4, &defaults, &d.value) == TN_OK);
+        CHECK(read(defaults, "color.r") == 1 && read(defaults, "color.g") == 1 && read(defaults, "color.b") == 1);
+        CHECK(read(defaults, "width") == 10 && read(defaults, "height") == 5 && read(defaults, "intensity") == 1);
+        CHECK(read(defaults, "power") == 50 * pi);
         CHECK(read(light, "power") == 30 * pi);
         const auto power = num(60 * pi);
         CHECK(tn_set(light, "power", &power, &d.value) == TN_OK && read(light, "intensity") == 4);
