@@ -91,6 +91,42 @@ void named_read_allocates_nothing() {
     const std::size_t before = allocations;
     CHECK(tn_get(mesh, "matrixWorldAutoUpdate", &value, &d.value) == TN_OK);
     CHECK(allocations == before);
+    // A reentrant invocation also needs its own warm argument capacity.
+    struct Probe { tn_handle_t a{}, b{}; size_t calls = 0, allocated = 0; } probe;
+    CHECK(tn_construct(context, "Vector3", nullptr, 0, &probe.a, &d.value) == TN_OK);
+    CHECK(tn_construct(context, "Vector3", nullptr, 0, &probe.b, &d.value) == TN_OK);
+    tn_handle_t parent{};
+    CHECK(tn_construct(context, "Group", nullptr, 0, &parent, &d.value) == TN_OK);
+    auto nested = [](void* data, const tn_value_t*, uint32_t, char*, uint32_t) -> tn_status_t {
+        auto& p = *static_cast<Probe*>(data);
+        tn_value_t xyz[3]{}, other{}, result{};
+        for (auto& lane : xyz) lane.kind = TN_VALUE_NUMBER;
+        other.kind = TN_VALUE_HANDLE;
+        other.handle = p.b;
+        float lanes[] = {-1, 2, 3, 4, -1};
+        tn_value_t slice{};
+        slice.kind = TN_VALUE_BYTES;
+        slice.text = "Float32Array";
+        slice.bytes = lanes + 1;
+        slice.count = 3;
+        const size_t start = allocations;
+        if (tn_invoke(p.a, "fromArray", &slice, 1, &result, nullptr) != TN_OK ||
+            tn_invoke(p.a, "set", xyz, 3, &result, nullptr) != TN_OK ||
+            tn_invoke(p.a, "add", &other, 1, &result, nullptr) != TN_OK) return TN_ERROR_INVALID_STATE;
+        p.allocated = allocations - start;
+        ++p.calls;
+        return TN_OK;
+    };
+    CHECK(tn_set_callback(mesh, "added", nested, &probe, nullptr, &d.value) == TN_OK);
+    tn_value_t child{};
+    child.kind = TN_VALUE_HANDLE;
+    child.handle = mesh;
+    for (int repeat = 0; repeat < 2; ++repeat) {
+        CHECK(tn_invoke(parent, "add", &child, 1, &value, &d.value) == TN_OK);
+        CHECK(tn_invoke(parent, "remove", &child, 1, &value, &d.value) == TN_OK);
+    }
+    CHECK(probe.calls == 2);
+    CHECK(probe.allocated == 0);
     CHECK(tn_context_destroy(context, &d.value) == TN_OK);
 }
 
@@ -2422,12 +2458,49 @@ void world_stale_entries() {
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
+extern "C" double tn_boundary_sample(int field);
+
+void resident_batch(tn_context_t* ctx, Diag& d) {
+    float xyz[386]{};
+    for (int i = 0; i < 128; ++i) xyz[1 + 3 * i] = float(i);
+    tn_handle_t attribute{}, translation{};
+    const tn_value_t attr[] = {bytes("Float32Array", xyz + 1, 384), num(3)};
+    CHECK(tn_construct(ctx, "BufferAttribute", attr, 2, &attribute, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Matrix4", nullptr, 0, &translation, &d.value) == TN_OK);
+    const tn_value_t shift[] = {num(1), num(0), num(0)};
+    tn_value_t out{};
+    CHECK(tn_invoke(translation, "makeTranslation", shift, 3, &out, &d.value) == TN_OK);
+    tn_boundary_sample(-2);
+    for (int i = 0; i < 128; ++i) {
+        const auto index = num(i);
+        CHECK(tn_invoke(attribute, "getX", &index, 1, &out, &d.value) == TN_OK && out.number == i);
+        const tn_value_t write[] = {index, num(out.number + 1)};
+        CHECK(tn_invoke(attribute, "setX", write, 2, &out, &d.value) == TN_OK);
+    }
+    CHECK(tn_boundary_sample(1) == 256);
+    const auto matrix = ref(translation);
+    for (int pass = 1; pass <= 2; ++pass) {
+        tn_boundary_sample(-2);
+        CHECK(tn_invoke(attribute, "applyMatrix4", &matrix, 1, &out, &d.value) == TN_OK);
+        CHECK(tn_boundary_sample(1) == 1 && tn_boundary_sample(3) == 0 && tn_boundary_sample(5) == 0);
+        tn_boundary_sample(-1);
+        for (int i = 0; i < 128; ++i) {
+            const auto index = num(i);
+            CHECK(tn_invoke(attribute, "getX", &index, 1, &out, &d.value) == TN_OK && out.number == i + 1 + pass);
+        }
+    }
+    CHECK(tn_object_release(translation, &d.value) == TN_OK);
+    CHECK(tn_invoke(attribute, "applyMatrix4", &matrix, 1, &out, &d.value) != TN_OK);
+    CHECK(tn_object_release(attribute, &d.value) == TN_OK);
+}
+
 void typed_bytes() {
     const tn_version_info_t own = tn_engine_version();
     tn_context_t* ctx = nullptr;
     Diag d;
     CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
     tn_handle_t attribute{};
+    resident_batch(ctx, d);
     const float positions[6] = {0.1f, -2.5f, 3, 4, 5, 6};
     const tn_value_t f32[2] = {bytes("Float32Array", positions, 6), num(3)};
     CHECK(tn_construct(ctx, "BufferAttribute", f32, 2, &attribute, &d.value) == TN_OK);
