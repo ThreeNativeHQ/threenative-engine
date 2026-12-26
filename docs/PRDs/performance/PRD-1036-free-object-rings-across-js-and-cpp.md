@@ -34,12 +34,12 @@ mixer and its root, an action and its mixer, and a mesh and its geometry. The co
 **Main risk:** a wrapper that is freed too early loses `userData` and class state of a live object. A child can move to
 a new parent inside C++, or an ancestor can have no wrapper yet. Each edge needs a test for these moves first.
 
-## Phase 1: the rule and its tests
+### Phase 1: the rule and its tests
 
 - [x] The seven cases above are in `tests/browser-backend-gc.ts` and in a V8 adapter test. proof: four are red. Done: both tests hold these seven and four more (material, running mixer, action, whole character). On the old code the same eight of the eleven stay on web and in `native_engine_v8_object_rings`.
 - [x] Tests for early release: a child moves to another parent, a parent without a wrapper, an object in two holders. proof: green on the old code. Web is done in `tests/browser-backend-gc.ts`: all three keep their data on `25688614f0`, and exactly the four rings of the table are red. The V8 test has the same three and passes them on the old code. Both tests also have what the repair makes possible: out and in again, clone and copy, a list of materials, a callback with a subclass and a private field, an action alone. Each guard of the repair was taken out once, and a test failed each time (four on desktop, five on web). Since a review: random scene work with fixed seeds against a model of what must live (`ring_fuzz.js`, in both tests), and cases for shared members, a part that just joined a group, a swap of parent and child, and a kept `position`. All were red first. By hand: 500 seeds on web and 500 per math mode on desktop, 0 lost and 0 thrown.
 
-## Phase 2: the fix
+### Phase 2: the fix
 
 - [x] Web adapter. proof: all cases free, no early release, and the cost of a safe point with 50,000 wrappers before and after. Done: `TN_BROWSER_GC_OK` with the Wasm module. Node 22, 50,000 wrappers, median of seven paired runs on a loaded PC:
 
@@ -49,7 +49,7 @@ a new parent inside C++, or an ancestor can have no wrapper yet. Each edge needs
   | one child moved | 105 µs | 104 µs |
   | the first after 50,000 new wrappers | 20 ms | 59 ms |
   | the next 140 together | 19 ms | 26 ms |
-- [ ] V8 adapter. proof: the same cases in the native test, and the stress lab for 10 minutes. The native test passes, with all 129 V8 and ABI tests, and the player ran the stress lab for 20 s on llvmpipe. The 10 minutes are open. 50,001 wrappers, median of ten paired runs on a loaded PC:
+- [x] V8 adapter. proof: the same cases in the native test, and the stress lab for 10 minutes. Done: the native test passes with all V8 tests. The stress lab ran for 10 minutes on an Intel HD 620 (12,246 frames, 0 driver resets, memory flat at about 697 MB from minute 6). 50,001 wrappers, median of ten paired runs on a loaded PC:
 
   | Work | Before | After |
   | --- | --- | --- |
@@ -63,11 +63,14 @@ a new parent inside C++, or an ancestor can have no wrapper yet. Each edge needs
 
   A wrapper costs about 0.3 µs more on desktop and 0.9 µs more on web, once. Objects that stay roots: one with two or more engine references, one in a list of materials, textures and attributes, and one whose holder has no wrapper or is unknown.
 
-## Phase 3: the rest of the JS growth from S-8
+- [x] Independent review that tries to break it. proof: three rounds. The first found five faults and the second two: a clone of an LOD whose level has another parent, and a frozen holder that stopped the safe point. All seven are repaired, six with a permanent test that was red before. The handle order in `keepBy()` was shown with ASan by hand only. The last round found nothing: 520 random sequences on web and 120 for each math mode on desktop, 0 lost.
+- [ ] A game that drops a light and keeps only its `color` and an object below it loses the data of the objects between. The old code already loses the data of the light itself. proof: a test that is red before, on web and desktop.
+
+### Phase 3: the rest of the JS growth from S-8
 
 - [ ] The open-world kit, 30 minutes there and back (`mp-line30`), median of three runs, minute 5 to 30: JS heap below +5%. Today +5.3, +0.1 and +7.8%, with a peak of 22.3 MB in each run. Over new land +9.7%. proof: the three runs, and the owner of what grows.
 
-## Acceptance
+## Acceptance criteria
 
 - [x] No object ring of the table stays in memory on web and on desktop. proof: the two tests above. Both pass.
-- [ ] No measurable cost in the stress lab. proof: instructions per tick, two runs for each arm.
+- [x] No measurable cost in the stress lab. proof: instructions per tick, two runs for each arm. Done on the desktop: 100.2 and 102.2 million with the repair, 100.1 and 106.5 without. On the Intel HD 620, eight mirrored runs: median frame 3.59 to 3.83 ms with and 3.73 to 3.82 ms without, p95 4.89 to 5.53 and 5.00 to 5.45 ms.
