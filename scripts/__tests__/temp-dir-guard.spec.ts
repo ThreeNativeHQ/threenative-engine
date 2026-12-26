@@ -103,7 +103,19 @@ const allowedProductionCreators = new Map<string, string>([
     "the process exit handler removes the test page's private directory",
   ],
   [
+    "packages/runtime-native/tests/core-assets-exports.test.mjs",
+    "The test removes its import directory in the finally block after bundling each name.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-target-change.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
     "packages/runtime-native/tests/native-engine/player-ui-latency.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-ui-upload.mjs",
     "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
   ],
   [
