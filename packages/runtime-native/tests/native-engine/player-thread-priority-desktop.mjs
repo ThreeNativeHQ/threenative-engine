@@ -35,13 +35,34 @@ requestAnimationFrame(frame);
 `);
 await bundleNativeEngine({ entry, outfile, boot: false, host: true });
 
-/** Every thread of `pid` with its .NET priority level (AboveNormal, Lowest, Normal, ...). */
-const windowsThreads = (pid) => execFileSync("powershell", ["-NoProfile", "-Command",
-  `$player = Get-Process -Id ${pid}; $player.Threads | ForEach-Object { "$($_.Id) $($_.PriorityLevel) $($_.BasePriority) $($_.CurrentPriority) $($player.BasePriority)" }`], { encoding: "utf8" })
-  .trim().split(/\r?\n/).map((line) => {
-    const [tid, level, base, current, processBase] = line.trim().split(/\s+/);
-    return { tid: Number(tid), level, base: Number(base), current: Number(current), processBase: Number(processBase) };
+// Base and current come from the process snapshot. .NET reads PriorityLevel later, so
+// an MMCSS transition can split the readings (17/17 with -12, or 1/1 with 4).
+// Sample a bounded interval in the same process. Require one coherent raised snapshot.
+function windowsThreads(pid, report) {
+  const gameTid = Number(/\bgameTid=(\d+)/.exec(report)?.[1]);
+  assert(Number.isSafeInteger(gameTid) && gameTid > 0, report);
+  const attempts = report.includes("gameMmcss=1") ? 16 : 1;
+  const output = execFileSync("powershell", ["-NoProfile", "-Command", `
+    $ErrorActionPreference = "Stop"
+    for ($i = 0; $i -lt ${attempts}; $i++) {
+      $player = Get-Process -Id ${pid}
+      $ready = $false
+      $player.Threads | ForEach-Object {
+        $level = $_.PriorityLevel
+        "$i $($_.Id) $level $($_.BasePriority) $($_.CurrentPriority) $($player.BasePriority)"
+        if ($_.Id -eq ${gameTid} -and $_.BasePriority -ge 15 -and $_.CurrentPriority -ge 15 -and
+            [int]$level -eq ($_.BasePriority - $player.BasePriority)) { $ready = $true }
+      }
+      if ($ready) { break }
+      Start-Sleep -Milliseconds 37
+    }`], { encoding: "utf8" });
+  const rows = output.trim().split(/\r?\n/).map((line) => {
+    const [sample, tid, level, base, current, processBase] = line.trim().split(/\s+/);
+    return { sample, tid: Number(tid), level, base: Number(base), current: Number(current), processBase: Number(processBase) };
   });
+  console.log("game samples", rows.filter((t) => t.tid === gameTid));
+  return rows.filter((t) => t.sample === rows.at(-1).sample);
+}
 
 async function run(extra = {}) {
   const env = { ...process.env, ...(windowed ? {} : { SDL_VIDEODRIVER: "dummy" }), SDL_AUDIO_DRIVER: "dummy", ...extra };
@@ -59,7 +80,7 @@ async function run(extra = {}) {
   assert(await ready, `player exited before PRIORITY_READY: ${output.slice(-2000)}`);
   await new Promise((done) => setTimeout(done, 1_500));  // one more sweep for threads started late
   const latest = () => [...output.matchAll(/^TN_PROCESS_PRIORITY (.*?)\r?$/gm)].at(-1)?.[1] ?? "";
-  const threads = process.platform === "win32" ? windowsThreads(child.pid) : [];
+  const threads = process.platform === "win32" ? windowsThreads(child.pid, latest()) : [];
   child.kill();
   await closed; clearTimeout(timer);
   const report = latest();
@@ -92,6 +113,7 @@ if (process.platform === "win32") {
     if (criticalIds.delete(t.tid)) {
       assert(t.base >= t.processBase + 2 && t.current >= t.processBase + 2, `frame-critical priority: ${detail}`);
       if (t.base > 15) {
+        assert.equal(Number(t.level), t.base - t.processBase, detail);
         assert.equal(raised.field("mmcss"), `${critical(raised).length}/${critical(raised).length}`, detail);
         if (t.tid === Number(raised.field("gameTid"))) assert.equal(raised.field("gameMmcss"), "1", detail);
       } else {
