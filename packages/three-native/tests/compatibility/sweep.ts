@@ -31,15 +31,30 @@ import {
   Curve,
   CurvePath,
   EllipseCurve,
+  LineBasicMaterial,
   LineCurve,
   LineCurve3,
+  MeshBasicMaterial,
+  MeshBasicNodeMaterial,
+  MeshLambertMaterial,
+  MeshLambertNodeMaterial,
+  MeshPhongMaterial,
+  MeshPhongNodeMaterial,
+  MeshPhysicalMaterial,
+  MeshPhysicalNodeMaterial,
+  MeshStandardMaterial,
+  MeshStandardNodeMaterial,
+  NodeMaterial,
   Path,
+  PointsMaterial,
   QuadraticBezierCurve,
   QuadraticBezierCurve3,
   Raycaster,
   RectAreaLight,
   Shape,
   SplineCurve,
+  SpriteMaterial,
+  SpriteNodeMaterial,
 } from "three/webgpu";
 
 import type { TnAbiModule } from "../../src/browser-backend.js";
@@ -396,10 +411,50 @@ const arcRevisionSite = traceLine(
   geometryABI,
   /b\.getters\["__arcRevision"\]\s*=[^;\n]*as<C>\(self\)->arcRevision\(\)/gu,
 );
-const curveEntries = new Map<
+type PinnedClass = { name: string; prototype: object };
+const sharedEntries = new Map<
   string,
-  (ns: Ns, owner: string, site: string, body: string) => boolean
+  {
+    api: "three" | "three/webgpu";
+    matches: (ns: Ns, owner: string, site: string, body: string, id: string) => boolean;
+  }
 >();
+
+function bindSharedEntry(
+  ctor: PinnedClass,
+  base: PinnedClass,
+  method: string,
+  binding: string | undefined,
+  entry: string | undefined,
+  symbol: string,
+  api: "three" | "three/webgpu",
+) {
+  const original = Object.getOwnPropertyDescriptor(base.prototype, method)?.value;
+  const declaring = () => {
+    let p: object | null = ctor.prototype;
+    while (p && !Object.hasOwn(p, method)) p = Object.getPrototypeOf(p);
+    return p;
+  };
+  if (declaring() !== base.prototype) return; // e.g. LineCurve overrides getTangent.
+  sharedEntries.set(`${ctor.name}.${method}`, {
+    api,
+    matches: (ns, owner, site, body, id) =>
+      ns[ctor.name] === ctor &&
+      ctor.prototype.constructor === ctor &&
+      ns[owner] === base &&
+      owner === base.name &&
+      base.prototype.constructor === base &&
+      declaring() === base.prototype &&
+      typeof original === "function" &&
+      Object.getOwnPropertyDescriptor(base.prototype, method)?.value === original &&
+      binding !== undefined &&
+      binding === site &&
+      entry !== undefined &&
+      body === `${entry} ${symbol}::${method}` &&
+      (method !== "copy" || materialShape(ns, ctor, id)),
+  });
+}
+
 for (const [kind, receivers] of [
   ["C", [ArcCurve, CubicBezierCurve, EllipseCurve, LineCurve, QuadraticBezierCurve, SplineCurve]],
   ["CurveType", [CatmullRomCurve3, CubicBezierCurve3, LineCurve3, QuadraticBezierCurve3]],
@@ -418,7 +473,6 @@ for (const [kind, receivers] of [
     const pathMethod =
       kind === "P" && ["getPoint", "getPoints", "getSpacedPoints"].includes(method);
     const base = pathMethod ? CurvePath : Curve;
-    const original = Object.getOwnPropertyDescriptor(base.prototype, method)?.value;
     const type = kind === "P" && !pathMethod && method !== "getLengths" ? "C" : kind;
     const indirect = method === "getLengths" || (pathMethod && method === "getSpacedPoints");
     const variable = type === "P" ? "path" : "curve";
@@ -445,36 +499,75 @@ for (const [kind, receivers] of [
         "gu",
       ),
     );
-    for (const ctor of receivers) {
-      const declaring = () => {
-        let p: object | null = ctor.prototype;
-        while (p && !Object.hasOwn(p, method)) p = Object.getPrototypeOf(p);
-        return p;
-      };
-      if (declaring() !== base.prototype) continue; // e.g. LineCurve overrides getTangent.
-      curveEntries.set(
-        `${ctor.name}.${method}`,
-        (ns, owner, site, body) =>
-          ns[ctor.name] === ctor &&
-          ctor.prototype.constructor === ctor &&
-          ns[owner] === base &&
-          owner === base.name &&
-          base.prototype.constructor === base &&
-          declaring() === base.prototype &&
-          typeof original === "function" &&
-          Object.getOwnPropertyDescriptor(base.prototype, method)?.value === original &&
-          binding !== undefined &&
-          binding === site &&
-          entry !== undefined &&
-          body === `${entry} ${pathMethod ? "Path" : "CurveT"}::${method}`,
-      );
-    }
+    for (const ctor of receivers)
+      bindSharedEntry(ctor, base, method, binding, entry, pathMethod ? "Path" : "CurveT", "three");
   }
 }
 
-function curveDispatch(r: Dispatch, id: string, method: string, site: string, body: string) {
+// Only the observed value/identity and retained-plane cases. Shader wrapper slots
+// and userData are also mirrored by the facades and receive no execution credit.
+const materialABI = "engine/abi/bindings_material.cpp";
+const materialCopy = traceLine(
+  materialABI,
+  /b\.methods\["copy"\]\s*=\s*\[\][^{]*\{\s*as<Material>\(self\)->copy\(\*store\.shared<Material>\(a\.at\(0\), "Material"\)\);/gu,
+);
+const copyBody = traceLine(
+  "engine/scene/material.cpp",
+  /(?<=Material& Material::copy\(const Material& source\) \{\s*)TN_TRACE_OPERATION\(\);(?=(?:(?!\n\}).)*\*this = source;\s*cloneClippingPlanes\(\*this\);)/gsu,
+);
+const planeSync = traceLine(
+  materialABI,
+  /b\.setters\["clippingPlanes"\]\s*=\s*\[\][^{]*\{\s*auto& material = \*as<Material>\(self\);/gu,
+);
+
+function materialShape(ns: Ns, ctor: PinnedClass, id: string) {
+  if (id === `${ctor.name}.copy(${ctor.name}) [retained clipping planes]`)
+    return planeSync !== undefined;
+  return [MeshBasicMaterial, MeshStandardMaterial, MeshPhysicalMaterial].some(
+    (src) =>
+      id === `${ctor.name}.copy(${src.name})` &&
+      ns[src.name] === src &&
+      src.prototype.constructor === src,
+  );
+}
+for (const ctor of [
+  LineBasicMaterial,
+  MeshBasicMaterial,
+  MeshLambertMaterial,
+  MeshPhongMaterial,
+  MeshPhysicalMaterial,
+  MeshStandardMaterial,
+  PointsMaterial,
+  SpriteMaterial,
+])
+  bindSharedEntry(ctor, ctor, "copy", materialCopy, copyBody, "Material", "three");
+for (const ctor of [
+  NodeMaterial,
+  MeshBasicNodeMaterial,
+  MeshLambertNodeMaterial,
+  MeshPhongNodeMaterial,
+  MeshPhysicalNodeMaterial,
+  MeshStandardNodeMaterial,
+  SpriteNodeMaterial,
+])
+  bindSharedEntry(ctor, NodeMaterial, "copy", materialCopy, copyBody, "Material", "three/webgpu");
+
+function sharedDispatch(r: Dispatch, id: string, method: string, site: string, body: string) {
   const calls = r.crossings[id];
   const sites = r.sites[id];
+  if (method === "copy") {
+    if (r.bodies[id]?.length !== 1) return false;
+    if (id.endsWith(" [retained clipping planes]"))
+      return (
+        planeSync !== undefined &&
+        sites?.length === 2 &&
+        sites[0] === planeSync &&
+        sites[1] === site &&
+        calls?.length === 2 &&
+        calls[0] === "clippingPlanes" &&
+        calls[1] === method
+      );
+  }
   if (sites?.[0] !== site || r.bodies[id]?.filter((b) => b === body).length !== 1) return false;
   // The length cache also reads its revision. Check both arrays in their reported order.
   return method === "getLengths"
@@ -502,7 +595,7 @@ export function pairedImplementations(
     const { owner, method, setter } = op;
     const site = mode === "ordered" ? wasm.dispatches[id]?.site : wasm.sites[id]?.[0];
     const body = wasm.bodies[id]?.[0];
-    const curve = curveEntries.get(`${op.receiver}.${method}`);
+    const shared = sharedEntries.get(`${op.receiver}.${method}`);
     const power = powerWrites.has(id);
     const dispatch = mode === "ordered" ? wasm.dispatches[id]?.method : method;
     if (!dispatch) continue;
@@ -520,8 +613,8 @@ export function pairedImplementations(
             ? /^engine\/scene\/nodes\.cpp:[1-9]\d* BundleGroup::needsUpdate$/u
             : /^engine\/scene\/material\.cpp:[1-9]\d* \w+::\w+$/u
         ).test(body ?? "")) ||
-      (curve
-        ? mode !== "ordered" || !curve(upstream, owner, site, body)
+      (shared
+        ? mode !== "ordered" || !shared.matches(upstream, owner, site, body, id)
         : !power && !body.endsWith(` ${owner}::${method}`))
     )
       continue;
@@ -548,7 +641,7 @@ export function pairedImplementations(
               r.crossings[id]?.[0] === method &&
               r.sites[id]?.length === 1 &&
               r.sites[id]?.[0] === site) &&
-          (!curve || curveDispatch(r, id, method, site, body)) &&
+          (!shared || sharedDispatch(r, id, method, site, body)) &&
           (!power || r.bodies[id]?.length === 1) &&
           r.bodies[id]?.[0] === body,
       )
@@ -633,7 +726,9 @@ export function methodEvidence(
       continue;
     }
     const { owner, method, setter } = op;
-    const curve = curveEntries.get(`${op.receiver}.${method}`);
+    const shared = sharedEntries.get(`${op.receiver}.${method}`);
+    const source =
+      shared && method === "copy" ? /\.copy\((\w+)\)$/u.exec(signature)?.[1] : undefined;
     const route = resolve(setter ? "accessors" : "methods", `${owner}.${method}`);
     if (
       !route ||
@@ -643,11 +738,12 @@ export function methodEvidence(
         (resolve("classes", op.receiver) !== "three classes Raycaster" ||
           route !== `three methods Raycaster.${method}`)) ||
       (setter && resolve("classes", owner) !== `${route.split(" ")[0]} classes ${owner}`) ||
-      (curve
-        ? route !== `three methods ${owner}.${method}` ||
-          resolve("classes", op.receiver) !== `three classes ${op.receiver}` ||
-          resolve("classes", owner) !== `three classes ${owner}` ||
-          !curve(upstream, owner, sample.site, sample.body)
+      (shared
+        ? route !== `${shared.api} methods ${owner}.${method}` ||
+          resolve("classes", op.receiver) !== `${shared.api} classes ${op.receiver}` ||
+          resolve("classes", owner) !== `${shared.api} classes ${owner}` ||
+          (source && resolve("classes", source) !== `three classes ${source}`) ||
+          !shared.matches(upstream, owner, sample.site, sample.body, signature)
         : powerWrites.has(signature)
           ? route !== "three accessors RectAreaLight.power" ||
             !areaPowerTrace(sample.site, sample.body)

@@ -545,6 +545,12 @@ Review found two consequences of exposing the packed buffers. Projected culling 
 
 Reservations allocate combined capacity at first add. Independent review also found incomplete triangles crossing slot boundaries, stale views on attribute replacement, full-buffer sort centers and repeated fallback allocations. Added failing regression cases before correcting each. All 15 renderer cases passed on locked llvmpipe, including separate sort centers, a shared fallback normal store and identical single-mesh pixels before and after compaction. Custom sorting, unsized instances and disposed copy semantics still need follow-up. No hardware performance or visual verdict.
 
+### Shared Material.copy observations
+
+Added a failing positive control and negative controls for stale body lines, aliased sources, unobserved argument shapes, receiver identity, duplicate calls, missing or reordered plane synchronization and incorrect inventory ownership. The matcher uses the exact binding and shared Material::copy entry, including the retained-plane path. Facade userData and shader-wrapper copies receive no credit.
+
+All 130 sweep tests passed. Debian typecheck passed with 929 package tests passing and three skipped. Compared with 0904430f10 on both targets the same 22,003 outcomes, probes, bodies, receiver identities, dispatches, sites and crossings were retained. Added 53 ordered observations across nine more routes. Now 7,995 ordered, 193 sampled, 6,891 routes without samples and 14,008 signatures without ordered evidence. No behavior change, 16,827 paired passes and 264 gaps including probes. Baseline check still exits 1.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

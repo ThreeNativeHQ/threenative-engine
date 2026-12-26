@@ -101,6 +101,7 @@ import {
   Curve as WebCurve,
   CurvePath as WebCurvePath,
   LineCurve as WebLineCurve,
+  MeshBasicMaterial as WebMeshBasicMaterial,
   Raycaster as WebRaycaster,
   Shape as WebShape,
 } from "three/webgpu";
@@ -5670,6 +5671,87 @@ it("detects a substituted array type and a getter that repairs a stale held view
     expect(runCases(selected, upstream, () => ({ Attribute: candidate })).outcomes[id]).toBe(
       "mismatch",
     );
+});
+
+it("pins shared material copy to its actual subclass, arguments and C++ dispatch", () => {
+  const upstream = { MeshBasicMaterial: WebMeshBasicMaterial, MeshPhongNodeMaterial, NodeMaterial };
+  const file = "engine/abi/bindings_material.cpp";
+  const cpp = "engine/scene/material.cpp";
+  const lines = (name: string) =>
+    readFileSync(new URL(`../../runtime-native/src/${name}`, import.meta.url), "utf8").split("\n");
+  const sites = lines(file);
+  const site = `${file}:${sites.findIndex((line) => line.includes("as<Material>(self)->copy("))}`;
+  const setter = `${file}:${sites.findIndex((line) => line.includes('b.setters["clippingPlanes"]')) + 1}`;
+  const entry = lines(cpp).findIndex((line) => line.startsWith("Material& Material::copy("));
+  const body = `${cpp}:${entry + 2} Material::copy`;
+  for (const [receiver, owner, api] of [
+    ["MeshBasicMaterial", "MeshBasicMaterial", "three"],
+    ["MeshPhongNodeMaterial", "NodeMaterial", "three/webgpu"],
+  ] as const) {
+    const route = `${api} methods ${owner}.copy`;
+    const ids = [
+      ...new Set([
+        `${api} classes ${receiver}`,
+        `${api} classes ${owner}`,
+        "three classes MeshBasicMaterial",
+        route,
+      ]),
+    ];
+    for (const planes of [false, true]) {
+      const id = planes
+        ? `${receiver}.copy(${receiver}) [retained clipping planes]`
+        : `${receiver}.copy(MeshBasicMaterial)`;
+      const trace = (signature: string, ...steps: string[]) =>
+        runCases(
+          [{ id: signature, run: (_, measure) => measure(() => 1, { version: 0 }, "version") }],
+          upstream,
+          () => upstream,
+          () => steps.join("\n"),
+        );
+      const sync = ["@call clippingPlanes", `@setsite ${setter}`];
+      const prefix = planes ? sync : [];
+      const suffix = planes ? ["clippingPlanes", "copy"] : ["copy"];
+      const binding = `@site ${site}`;
+      const self = `@self ${body}`;
+      const call = ["@call copy", binding, self];
+      const good = trace(id, ...prefix, ...call, ...suffix);
+      const pair = (a: typeof good, b: typeof good) =>
+        pairedImplementations(upstream, a, b, "ordered");
+      const matched = pair(good, good);
+      expect(matched).toEqual({ [id]: { site, body } });
+      expect(pairedImplementations(upstream, good, good)).toEqual({});
+      expect(methodEvidence(ids, upstream, [id], matched).sampled).toEqual({ [route]: [id] });
+      for (const bad of [
+        trace(id, ...prefix, "@call clone", binding, self, ...suffix),
+        trace(id, ...prefix, "@call copy", `@site ${setter}`, self, ...suffix),
+        trace(id, ...prefix, "@call copy", binding, self.replace("cpp:", "cpp:9"), ...suffix),
+        trace(id, ...prefix, "@call copy", binding, `@body ${body}`, ...suffix),
+        trace(id, ...prefix, ...call, self, ...suffix),
+        trace(id, ...prefix, ...call, ...call, ...suffix),
+        trace(id, ...call, ...sync, "clippingPlanes", "copy"),
+        trace(id, ...(planes ? [] : sync), ...call, ...suffix),
+        trace(`${id} [userData]`, ...prefix, ...call, ...suffix),
+      ]) {
+        expect(pair(good, bad)).toEqual({});
+        expect(pair(bad, bad)).toEqual({});
+      }
+      for (const key of planes ? [receiver, owner] : [receiver, owner, "MeshBasicMaterial"]) {
+        const fake = { ...upstream, [key]: class extends WebMeshBasicMaterial {} };
+        expect(pairedImplementations(fake, good, good, "ordered")).toEqual({});
+        expect(methodEvidence(ids, fake, [id], matched).unproven).toEqual([id]);
+      }
+      const other = api === "three" ? "three/webgpu" : "three";
+      for (const inventory of [
+        ids.slice(1),
+        [...ids, route.replace(api, other)],
+        ids.map((x) => x.replace(api, other)),
+      ])
+        expect(methodEvidence(inventory, upstream, [id], matched).unproven).toEqual([id]);
+      expect(
+        methodEvidence(ids, upstream, [id], { [id]: { site: setter, body } }).unproven,
+      ).toEqual([id]);
+    }
+  }
 });
 
 it("proves only the exact Curve and CurvePath bindings on each concrete receiver", () => {
