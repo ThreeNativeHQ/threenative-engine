@@ -577,7 +577,8 @@ void numberArguments(tn::binding::Args& in) {
     for (size_t i = 0; i < in.size(); ++i) in[i].position = uint32_t(i + 1);
 }
 
-void fromBinding(tn_context* context, tn_handle_t self, const tn::binding::Value& in, tn_value_t* out, bool root = true) {
+template<class V>
+void fromBinding(tn_context* context, tn_handle_t self, V&& in, tn_value_t* out, bool root = true) {
     if (root) { context->scratchValues.clear(); context->scratchStrings.clear(); context->scratchArrays.clear(); }
     using Kind = tn::binding::Value::Kind;
     *out = tn_value_t{};
@@ -593,10 +594,10 @@ void fromBinding(tn_context* context, tn_handle_t self, const tn::binding::Value
             out->count = in.text.size();
             break;
         case Kind::Numbers:
-            context->scratchArrays.push_back(in.numbers);
+            context->scratchArrays.push_back(std::forward<V>(in).numbers);
             out->kind = TN_VALUE_NUMBERS;
             out->numbers = context->scratchArrays.back().data();
-            out->count = in.numbers.size();
+            out->count = context->scratchArrays.back().size();
             break;
         case Kind::Ref:
             out->kind = TN_VALUE_HANDLE;

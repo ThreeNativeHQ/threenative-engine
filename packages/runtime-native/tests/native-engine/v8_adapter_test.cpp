@@ -133,6 +133,16 @@ void fastPaths() {
     )JS").c_str());
     CHECK(objects == "1111");
     CHECK(adapter.genericArguments() - beforeObjects == setupArguments);  // 4000 handle-argument calls added none
+    const uint64_t beforeSlices = adapter.genericArguments();
+    CHECK(run(rt, adapter, (objectSetup + R"JS(
+        const slice = new Float32Array([99, 1, 2, 3, 99]).subarray(1, 4);
+        for (let i = 0; i < 2000; ++i) {
+            slice[0] = i;
+            if (v.fromArray(slice) !== v || v.x !== i) throw Error("stale slice");
+        }
+        v.toArray().join(",")
+    )JS").c_str()) == "1999,2,3");
+    CHECK(adapter.genericArguments() - beforeSlices == setupArguments);
     // A fixed member is the same wrapper on every read, owned by its object: slot-cached per wrapper,
     // never shared between two objects or two members, and a plain object inheriting from a wrapper
     // gets no cache (and no crash).

@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1038 — Reduce JS ↔ C++ argument, input and audio costs
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS — mixed argument workload and first conversion changes under test.
 
 **Priority:** P1 — argument conversion first, platform glue second. Cost ranking is provisional until measured.
 
@@ -44,6 +44,22 @@ The Wasm adapter already caches names, refreshes heap views and uses an arena. E
 
 - [ ] Route action state through C++ with identical ordered edges under key repeat, pointer bursts, focus loss and callback removal during dispatch. No additional tick of latency. proof: `pnpm exec vitest run packages/core/__tests__/input.spec.ts` and Phase 1 input replay on both targets.
 - [ ] Route voice and cue decisions through C++ with identical starts, stops, fades and completion counts across pause, resume and teardown. Keep blocking work and allocations off the audio callback. proof: `pnpm exec vitest run packages/core/__tests__/{audio,worker-audio}.spec.ts` and Phase 1 audio replay on both targets.
+
+## Measurement checkpoint
+
+The no-argument control now exits its frame loop after reporting. Under Xvfb it recorded 103.009 ns per crossing. Run the mixed workload separately against a release V8 engine host and the browser Wasm build.
+
+```sh
+sh scripts/xvfb.sh pnpm bench:host-boundary
+TN_NATIVE_JS_MATH=0 packages/runtime-native/build/bridge/tn-native-engine-host packages/runtime-native/scripts/bench-mixed-boundary.js --objects 128 --warmup 300 --frames 1200 --size 640x360
+sh scripts/xvfb.sh pnpm exec tsx packages/runtime-native/scripts/bench-browser-boundary.mjs
+```
+
+Each update checks 128 sliced inputs, 128 returned arrays and 128 synchronous callbacks with a nested write. Both hosts recorded 896 method calls. Browser math goes through the ABI explicitly because a standalone browser Vector3 normally computes locally. The browser test checks the WebGPU adapter and times updates only. It does not render a frame.
+
+Before integrating 3c5bc8c49f, five alternating desktop pairs on RTX 2080 Vulkan gave mixed update p95 0.7730 → 0.7015 ms (−9.2%) and update plus submission 0.9390 → 0.8670 ms (−7.7%). The candidate recorded zero generic argument conversions in a separate run. Chromium on NVIDIA Turing varied from 0.7 to 5.3 ms across initial runs. These are noisy whole updates. Exclusive conversion timing, complete allocation and copy counts, full browser frames and the platform replays remain open. Repeat after upstream changes.
+
+The V8 slice test failed on the generic conversion count before the stack path. The Wasm test failed on the copied pointer before borrowing. Both passed after the changes. The real Wasm smoke passed under Node 20.19.6. Node 24.22.1 exposes an existing Float16 difference, also reproduced with the unmodified attribute class (11878 versus 11880). Attribute parity belongs to #1037.
 
 ## Acceptance criteria
 

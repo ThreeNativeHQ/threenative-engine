@@ -333,11 +333,13 @@ int main(int argc, char** argv) {
             else if (type == "Mesh") ++found.meshes;
         },
         &census);
-    std::vector<double> update, submit, frame, crossings, gpu;
+    const bool mixed = !o.cpp && !o.crowd && o.script.ends_with("bench-mixed-boundary.js");
+    std::vector<double> update, submit, frame, crossings, gpu, fallbacks;
     uint64_t gpuSeen = 0;
     Renderer::FrameStats stats;
     for (uint32_t i = 0; i < o.warmup + o.frames; ++i) {
         const uint64_t crossed = tn::abi::crossings();
+        const uint64_t generic = mixed ? game.adapter->genericArguments() : 0;
         const auto t0 = Clock::now();
         if (o.crowd) {
             crowd.update(1.0 / 60);
@@ -347,6 +349,8 @@ int main(int argc, char** argv) {
             return std::fprintf(stderr, "TN_HOST_SCRIPT: %s\n", error.c_str()), 1;
         }
         const auto t1 = Clock::now();
+        if (mixed && tn::abi::crossings() - crossed != 7ULL * o.objects)
+            return std::fprintf(stderr, "TN_HOST_SCRIPT: expected seven engine calls per iteration (set TN_NATIVE_JS_MATH=0)\n"), 1;
         database.render(renderer, *scene, *camera);
         const auto t2 = Clock::now();
         // One frame in flight, as a presented frame would be: wait for the GPU before the next.
@@ -358,6 +362,7 @@ int main(int argc, char** argv) {
         if (!o.cpp && !o.crowd) game.safePoint();
         if (!database.diagnostics().empty()) return std::fprintf(stderr, "TN_HOST_RENDER: %s\n", database.diagnostics().front().c_str()), 1;
         if (i < o.warmup) continue;
+        if (mixed) fallbacks.push_back(double(game.adapter->genericArguments() - generic));
         update.push_back(ms(t0, t1));
         submit.push_back(ms(t1, t2));
         frame.push_back(ms(t0, t3));
@@ -377,9 +382,9 @@ int main(int argc, char** argv) {
     };
     std::ostringstream json;
     // L4 is N cubes under one ground plane; the crowd is its skinned rigs under one ground plane.
-    const uint64_t presented = o.crowd ? census.skinned : census.meshes - 1;
+    const uint64_t presented = o.crowd ? census.skinned : mixed ? census.meshes : census.meshes - 1;
     json << "{\n  \"arm\": \"" << (o.cpp || o.crowd ? "native-cpp" : "native-v8") << "\",\n  \"workload\": \""
-         << (o.crowd ? "skinned-crowd" : "L4") << "\",\n"
+         << (o.crowd ? "skinned-crowd" : mixed ? "mixed-boundary" : "L4") << "\",\n"
          << "  \"objects\": " << (o.crowd ? census.skinned : o.objects) << ",\n  \"presentedObjects\": " << presented << ",\n"
          // The crowd's own triangles, counted from its rigs: the renderer's count differs by what each
          // engine counts (three's info includes the shadow pass, this renderer's does not).
@@ -388,6 +393,7 @@ int main(int argc, char** argv) {
          << "  \"updateMs\": " << series(update) << ",\n  \"submitMs\": " << series(submit) << ",\n"
          << "  \"hotPathMs\": " << series(hot) << ",\n  \"frameMs\": " << series(frame) << ",\n"
          << "  \"crossingsPerFrame\": " << series(crossings) << ",\n"
+         << (mixed ? "  \"genericArgumentsPerFrame\": " + series(fallbacks) + ",\n" : "")
          << "  \"draws\": " << stats.draws << ",\n  \"triangles\": " << stats.triangles << ",\n"
          << "  \"gpuMs\": " << (gpu.empty() ? std::string("null") : series(gpu)) << ",\n  \"gpuSamples\": " << gpu.size()
          << ",\n  \"presented\": false\n}\n";
