@@ -2886,6 +2886,12 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     elseif(TARGET SDL3::SDL3-static)
         target_link_libraries(threenative-lifecycle-policy-test PRIVATE SDL3::SDL3-static)
     endif()
+    # Same direct include, same reason.
+    if(SDL3_STATIC_TARGET)
+        target_link_libraries(threenative-dom-dispatch-lifetime-test PRIVATE ${SDL3_STATIC_TARGET})
+    elseif(TARGET SDL3::SDL3-static)
+        target_link_libraries(threenative-dom-dispatch-lifetime-test PRIVATE SDL3::SDL3-static)
+    endif()
     if(MYSTRAL_USE_DAWN)
         target_include_directories(threenative-lifecycle-policy-test PRIVATE
             ${DAWN_INCLUDE_DIR})
