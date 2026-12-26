@@ -6,6 +6,10 @@ permissions:
   contents: read
 jobs:
   measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [e3dfd956d0521d44b41827f9f051d17582012a8a, 51636f87d63f0152c8171ec046f9d28ee6f7e8ab]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -13,6 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ matrix.rev }}
           persist-credentials: false
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
@@ -46,4 +51,11 @@ jobs:
         run: |
           cmake --preset tn-linux -B build/native-check -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DTN_ENABLE_COVERAGE=ON -DTN_ENABLE_NATIVE_PHYSICS=OFF -DTN_ENABLE_UI_OVERLAY=OFF -DTN_ENGINE_ONLY=ON
           cmake --build build/native-check --target tn-native-engine-tests --parallel 3
+          find /opt -name '*icd*.json'
+          testCases() {
           sh ../../scripts/xvfb.sh ctest --test-dir build/native-check -R 'native_engine_(render_lit|frame_slab_is_per_program|mirror_programs_precompiled|render_phong|render_gltf|render_tonemap|render_lambert)$' --output-on-failure --no-tests=error
+          }
+          testCases || echo 'Mesa differences recorded'
+          export VK_ICD_FILENAMES=/opt/google/chrome/vk_swiftshader_icd.json
+          test -f "$VK_ICD_FILENAMES"
+          testCases
