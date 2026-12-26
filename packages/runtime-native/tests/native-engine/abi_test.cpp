@@ -1585,6 +1585,68 @@ void hierarchy_revision() {
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
+void projector_light() {
+    const auto own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    tn_handle_t projector{}, spot{}, map{}, scene{};
+    tn_value_t out{}, missing{}, clear{};
+    missing.kind = TN_VALUE_UNDEFINED;
+    const tn_value_t args[] = {missing, num(2), num(17), num(0.5), num(0.25), missing};
+    CHECK(tn_construct(ctx, "ProjectorLight", args, 6, &projector, &d.value) == TN_OK);
+    if (!projector.type) {
+        CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+        return;
+    }
+    CHECK(tn_construct(ctx, "SpotLight", nullptr, 0, &spot, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "DataTexture", nullptr, 0, &map, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Scene", nullptr, 0, &scene, &d.value) == TN_OK);
+    const auto member = [&](tn_handle_t h, const char* name) {
+        CHECK(tn_get(h, name, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+        return out.handle;
+    };
+    const auto read = [&](tn_handle_t h, const char* name) {
+        CHECK(tn_get(h, name, &out, &d.value) == TN_OK && out.kind == TN_VALUE_NUMBER);
+        return out.number;
+    };
+    CHECK(projector.type == tn_type_id("ProjectorLight") && projector.type != spot.type);
+    CHECK(tn_get(projector, "type", &out, &d.value) == TN_OK && text(out) == "SpotLight");
+    CHECK(read(projector, "distance") == 17 && read(projector, "angle") == 0.5);
+    CHECK(read(projector, "penumbra") == 0.25 && read(projector, "decay") == 2);
+    CHECK(read(projector, "power") == 2 * std::acos(-1.0));
+    CHECK(tn_get(spot, "aspect", &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(tn_get(projector, "aspect", &out, &d.value) == TN_OK && out.kind == TN_VALUE_NULL);
+    const auto aspect = num(1.75), image = ref(map), plain = ref(spot), source = ref(projector);
+    CHECK(tn_set(projector, "aspect", &aspect, &d.value) == TN_OK);
+    CHECK(tn_set(projector, "map", &image, &d.value) == TN_OK);
+    CHECK(tn_invoke(projector, "clone", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+    const auto clone = out.handle;
+    CHECK(clone.type == projector.type && !same(projector, clone) && read(clone, "aspect") == 1.75);
+    CHECK(!same(member(projector, "target"), member(clone, "target")));
+    CHECK(!same(member(projector, "shadow"), member(clone, "shadow")));
+    CHECK(same(member(clone, "map"), map));
+    CHECK(tn_invoke(projector, "copy", &plain, 1, &out, &d.value) == TN_OK && same(out.handle, projector));
+    CHECK(tn_get(projector, "aspect", &out, &d.value) == TN_OK && out.kind == TN_VALUE_UNDEFINED);
+    CHECK(tn_invoke(projector, "clone", nullptr, 0, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+    const auto omitted = out.handle;
+    CHECK(tn_get(omitted, "aspect", &out, &d.value) == TN_OK && out.kind == TN_VALUE_UNDEFINED);
+    const tn_value_t shallow[] = {ref(clone), boolean(false)};
+    CHECK(tn_invoke(projector, "copy", shallow, 2, &out, &d.value) == TN_OK && same(out.handle, projector));
+    CHECK(read(projector, "aspect") == 1.75 && same(member(projector, "map"), map));
+    CHECK(tn_set(clone, "aspect", &clear, &d.value) == TN_OK);
+    CHECK(tn_get(clone, "aspect", &out, &d.value) == TN_OK && out.kind == TN_VALUE_NULL);
+    CHECK(tn_invoke(scene, "add", &source, 1, &out, &d.value) == TN_OK);
+    CHECK(tn_object_release(projector, &d.value) == TN_OK);
+    CHECK(tn_get(scene, "children", &out, &d.value) == TN_OK && out.kind == TN_VALUE_ARRAY && out.count == 1);
+    if (out.kind == TN_VALUE_ARRAY && out.count == 1) {
+        const auto child = out.values[0].handle;
+        CHECK(child.type == tn_type_id("ProjectorLight") && read(child, "aspect") == 1.75);
+        CHECK(same(member(child, "map"), map));
+    }
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
 // Public SpotLight type and renderer dispatch, concrete IES handles and shared maps.
 void ies_spot_light() {
     const auto own = tn_engine_version();
@@ -1980,12 +2042,11 @@ void tsl_call() {
     };
     const auto stringArg = [](const char* s) { tn_tsl_arg_t a{}; a.kind = TN_TSL_ARG_STRING; a.text = s; return a; };
 
-    // An IES light has the SpotLight scene type and its own ABI class. Both
-    // TSL routes take its handle directly, without any photometric texture.
-    {
-        tn_handle_t ies{};
-        CHECK(tn_construct(ctx, "IESSpotLight", nullptr, 0, &ies, &d.value) == TN_OK);
-        const auto light = handleArg(ies), wrong = handleArg(material);
+    // SpotLight subclasses have their own ABI class even with the shared scene type.
+    for (const auto* name : {"IESSpotLight", "ProjectorLight"}) {
+        tn_handle_t lamp{};
+        CHECK(tn_construct(ctx, name, nullptr, 0, &lamp, &d.value) == TN_OK);
+        const auto light = handleArg(lamp), wrong = handleArg(material);
         for (const char* op : {"lightShadowMatrix", "lights"}) {
             uint64_t id = 0;
             CHECK(tn_tsl_call(ctx, op, nullptr, &light, 1, &id, &d.value) == TN_OK && id != 0);
@@ -8073,7 +8134,7 @@ void dotted_bindings_roundtrip() {
 }
 
 TN_TEST_MAIN({"handle_records", handleRecords}, {"named_read_allocates_nothing", named_read_allocates_nothing}, {"scriptw", scriptw}, {"tsl_texture_level_argument", tsl_texture_level_argument}, {"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_field_keeps_one_lane}, {"post_copy_unwrap_and_smaa_direct_input", post_copy_unwrap_and_smaa_direct_input}, {"sphere_bounds_build_keeps_gpu_skin_eligible", sphere_bounds_build_keeps_gpu_skin_eligible}, {"binding_fn", binding_fn}, {"tsl_ssr_parameters", tsl_ssr_parameters}, {"tsl_texture_store", tsl_texture_store}, {"tsl_mat4_element", tsl_mat4_element}, {"body_result_lowers_once", body_result_lowers_once}, {"body_result_in_a_branch", body_result_in_a_branch}, {"join_converts_integer_parts", join_converts_integer_parts}, {"join_truncates_overflow", join_truncates_overflow}, {"struct_function_return", struct_function_return}, {"authored_output", authored_output}, {"fragment_node_vec3_is_opaque", fragment_node_vec3_is_opaque}, {"rtt_quad_depth_has_a_vertex_output", rtt_quad_depth_has_a_vertex_output}, {"post_output_depth_has_a_vertex_output", post_output_depth_has_a_vertex_output}, {"skinned_bounds_before_the_first_frame", skinned_bounds_before_the_first_frame}, {"tsl_mat2_scalar_order", tsl_mat2_scalar_order}, {"tsl_bump_map", tsl_bump_map}, {"tsl_normal_map", tsl_normal_map}, {"tsl_flat_varying", tsl_flat_varying}, {"vertex_position_world", vertex_position_world}, {"starter_post_bindings", starter_post_bindings}, {"gpu_bind_escape", gpu_bind_escape}, {"version", version}, {"handles", handles}, {"generic", generic}, {"argument_position", argument_position}, {"scene", scene}, {"frustum_intersects_object", frustum_intersects_object}, {"frustum_intersects_boxes", frustum_intersects_boxes}, {"material_witness", material_witness}, {"rig_lane_follows_morph_set", rig_lane_follows_morph_set}, {"world_records", world_records}, {"world_stale_entries", world_stale_entries}, {"tsl_storage_texture_read", tsl_storage_texture_read}, {"tsl_storage_texture_3d", tsl_storage_texture_3d}, {"tsl_cube_texture", tsl_cube_texture}, {"tsl_mixed_operands", tsl_mixed_operands}, {"compressed_texture_levels", compressed_texture_levels},
-             {"unsupported_member", unsupported_member}, {"material", material}, {"light", light}, {"ies_spot_light", ies_spot_light}, {"spot_target_in_scene", spot_target_in_scene}, {"hierarchy_revision", hierarchy_revision}, {"matrix_evaluations", matrix_evaluations}, {"source_guard", source_guard}, {"shadow_camera_in_scene", shadow_camera_in_scene}, {"lifetime", lifetime},
+             {"unsupported_member", unsupported_member}, {"material", material}, {"light", light}, {"ies_spot_light", ies_spot_light}, {"projector_light", projector_light}, {"spot_target_in_scene", spot_target_in_scene}, {"hierarchy_revision", hierarchy_revision}, {"matrix_evaluations", matrix_evaluations}, {"source_guard", source_guard}, {"shadow_camera_in_scene", shadow_camera_in_scene}, {"lifetime", lifetime},
              {"callbacks", callbacks}, {"color_set", color_set}, {"children", children}, {"tsl_call", tsl_call}, {"tsl_uniform_value", tsl_uniform_value}, {"tsl_set_uniforms", tsl_set_uniforms}, {"tsl_reads", tsl_reads}, {"tsl_matrix_columns", tsl_matrix_columns}, {"tsl_statements", tsl_statements}, {"tsl_assign_expression_target", tsl_assign_expression_target}, {"tsl_loop_nested", tsl_loop_nested}, {"tsl_effect_parameter", tsl_effect_parameter}, {"mixer_time_field", mixer_time_field}, {"visible_field", visible_field}, {"layers_field", layers_field}, {"walk_parents", walk_parents}, {"property_bind", property_bind}, {"euler_order_field", euler_order_field}, {"object_addresses", object_addresses}, {"geometry_shapes", geometry_shapes}, {"typed_bytes", typed_bytes}, {"attribute_fields_copy", attribute_fields_copy}, {"array_offset", array_offset}, {"texture_update_ranges", texture_update_ranges}, {"data_texture_bytes", data_texture_bytes}, {"material_events", material_events}, {"attribute_view_writes", attribute_view_writes},
              {"attribute_defer", attribute_defer}, {"material_uuid", material_uuid}, {"material_alpha_hash", material_alpha_hash}, {"matrix_walk_count", matrix_walk_count}, {"hidden_rig_waits", hidden_rig_waits}, {"sphere_bounds", sphere_bounds}, {"instanced_matrix_read", instanced_matrix_read}, {"static_watch", static_watch}, {"geometry_index_null", geometry_index_null}, {"world_space_conversions", world_space_conversions},
              {"projected_cull_list", projected_cull_list}, {"projected_cull_ranged_bound", projected_cull_ranged_bound}, {"projected_cull_bands", projected_cull_bands}, {"tsl_varying_from_variable", tsl_varying_from_variable},

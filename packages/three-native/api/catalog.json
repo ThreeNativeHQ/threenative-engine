@@ -38356,6 +38356,59 @@
         }
       ],
       "methods": []
+    },
+    {
+      "name": "ProjectorLight",
+      "kind": "class",
+      "source": "three/webgpu",
+      "status": {
+        "kind": "supported"
+      },
+      "extends": "SpotLight",
+      "constructor": [
+        {
+          "name": "color",
+          "type": "ColorRepresentation",
+          "optional": true
+        },
+        {
+          "name": "intensity",
+          "type": "number",
+          "optional": true
+        },
+        {
+          "name": "distance",
+          "type": "number",
+          "optional": true
+        },
+        {
+          "name": "angle",
+          "type": "number",
+          "optional": true
+        },
+        {
+          "name": "penumbra",
+          "type": "number",
+          "optional": true
+        },
+        {
+          "name": "decay",
+          "type": "number",
+          "optional": true
+        }
+      ],
+      "fields": [
+        {
+          "name": "aspect",
+          "type": "number | null",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        }
+      ],
+      "methods": []
     }
   ]
 }

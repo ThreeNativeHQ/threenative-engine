@@ -1105,6 +1105,8 @@ template <typename L> void registerSpotLight(ClassBinding& b) {
         const auto arg = [&](size_t index, double fallback) {
             return index >= a.size() || a[index].kind == Value::Kind::Undefined ? fallback : number(a[index]);
         };
+        if constexpr (std::is_same_v<L, ProjectorLight>)
+            warnIgnoredOption<&ProjectorLight::aspect>("ProjectorLight", "rectangular projection");
         return std::make_shared<L>(color, arg(1, 1), arg(2, 0), arg(3, std::numbers::pi / 3), arg(4, 0), arg(5, 2));
     };
     registerLightBase(b);
@@ -1523,6 +1525,19 @@ void registerMaterialBindings(Registry& classes) {
     registerPointLight(classes["PointLight"]);
     registerRectAreaLight(classes["RectAreaLight"]);
     registerSpotLight<SpotLight>(classes["SpotLight"]);
+    auto& projector = classes["ProjectorLight"];
+    registerSpotLight<ProjectorLight>(projector);
+    projector.getters["aspect"] = [](void* self) {
+        const auto& aspect = as<ProjectorLight>(self)->aspect;
+        if (aspect.value) return Value::of(*aspect.value);
+        return aspect.undefined ? Value::undefined() : Value{};
+    };
+    projector.setters["aspect"] = [](void* self, const Value& v) {
+        auto& aspect = as<ProjectorLight>(self)->aspect;
+        if (v.kind == Value::Kind::Null || v.kind == Value::Kind::Undefined)
+            aspect = {std::nullopt, v.kind == Value::Kind::Undefined};
+        else aspect = {number(v), false};
+    };
     registerSpotLight<IESSpotLight>(classes["IESSpotLight"]);
     lightMap<IESSpotLight, &IESSpotLight::iesMap>(classes["IESSpotLight"], "iesMap");
     registerHemisphereLight(classes["HemisphereLight"]);

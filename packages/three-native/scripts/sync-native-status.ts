@@ -702,7 +702,10 @@ function classEntry(name: string): MutableClass {
   return {
     name,
     kind: "class",
-    source: name === "ClippingGroup" || name === "IESSpotLight" ? "three/webgpu" : "three",
+    source:
+      name === "ClippingGroup" || name === "IESSpotLight" || name === "ProjectorLight"
+        ? "three/webgpu"
+        : "three",
     status: SUPPORTED,
     extends: null,
     constructor: [],
@@ -788,10 +791,9 @@ function ensureSupportedClasses(
     }
     entry.status = SUPPORTED;
     const parent = nearestCataloguedParent(name, (candidate) => byName.has(candidate));
-    if (name === "IESSpotLight") {
+    if (name === "IESSpotLight" || name === "ProjectorLight") {
       const spot = byName.get("SpotLight");
-      if (!spot || parent !== "SpotLight")
-        throw Error("Expected IESSpotLight to inherit SpotLight");
+      if (!spot || parent !== "SpotLight") throw Error(`Expected ${name} to inherit SpotLight`);
       entry.extends = parent;
       entry.constructor = spot.constructor.map((parameter) => ({ ...parameter }));
     } else if (name === "LightShadow") {

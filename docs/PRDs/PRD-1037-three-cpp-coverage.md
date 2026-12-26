@@ -435,6 +435,12 @@ Twelve new comparisons failed on each target before the C++ geometry operations 
 - 6,782 ordered matches and 149 sampled route IDs (+9), 6,935 without samples. Independent review prompted a nested exception identity test and narrower Wasm error classification. Reran after moving disposal bodies to scene classes. Typecheck, 381 focused tests, registry check, selected ABI and V8 cases and browser smoke passed. Native fixtures 96 passed, 111 blocked.
 - Open work includes morph textures, general graph listener re-entry after an exception, root circular metadata, retained light color on copy and renderer cache release. ReadbackBuffer still uses JS. No graphics or full-build acceptance claim.
 
+### ProjectorLight state and inherited spotlight operations
+
+- RED on 9cbc4f5c9c with 88 additional inputs showed 264 blocked and 69 missing or throwing projector cases. Browser construction failed, and native construction and both shader input calls failed. The new C++ class keeps SpotLight as the scene type and preserves concrete wrapper identity, nullable aspect and copied state on both engines.
+- GREEN against r188 gave 14,773/21,111 paired passes (+290), 6,919 ordered matches (+137) and no prior losses. Still 149 sampled route IDs and 6,935 unsampled. Across both engines 418 gaps including probes, 1,228 unsupported, 3,941 class-blocked and 815 upstream refusals remain. Strict comparison stays red on fixed entries and stale field data, with no unrun cases or new gaps.
+- Typecheck, 382 focused tests, registry check, selected ABI and V8 cases and browser smoke passed. Native fixtures 96 passed, 111 blocked. The projection shader still lacks rectangular attenuation and warns at construction. No lighting credit. ProjectorLight still has eight unsupported observations including directional copies and six retained fields, plus 35 upstream refusals.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

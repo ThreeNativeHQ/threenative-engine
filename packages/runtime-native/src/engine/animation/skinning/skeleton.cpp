@@ -601,6 +601,7 @@ std::shared_ptr<Object3D> makeEmptyClone(const Object3D& source, std::string& er
     if (kind == "PointLight") return std::make_shared<PointLight>();
     if (kind == "RectAreaLight") return std::make_shared<RectAreaLight>();
     if (kind == "IESSpotLight") return std::make_shared<IESSpotLight>();
+    if (kind == "ProjectorLight") return std::make_shared<ProjectorLight>();
     if (kind == "SpotLight") return std::make_shared<SpotLight>();
     error = "TN_NATIVE_CLONE_UNSUPPORTED: " + std::string(kind);
     return nullptr;
@@ -768,6 +769,10 @@ bool copyObject(Object3D& target, const Object3D& source, bool recursive, std::s
                 if (auto* ies = dynamic_cast<IESSpotLight*>(dstSpot)) {
                     if (const auto* from = dynamic_cast<const IESSpotLight*>(srcSpot)) ies->iesMap = from->iesMap;
                     else ies->iesMap = SpotLight::MapSlot{nullptr, {}, true};
+                }
+                if (auto* projector = dynamic_cast<ProjectorLight*>(dstSpot)) {
+                    if (const auto* from = dynamic_cast<const ProjectorLight*>(srcSpot)) projector->aspect = from->aspect;
+                    else projector->aspect = ProjectorLight::Aspect{std::nullopt, true};
                 }
                 dstSpot->sourceRadius = srcSpot->sourceRadius;
             }

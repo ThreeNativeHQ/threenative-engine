@@ -88,11 +88,14 @@ describe("the browser-JS back end", () => {
       },
     };
     const { classes } = defineBrowserClasses(registry, engine);
-    for (const name of ["SpotLight", "IESSpotLight"]) {
+    for (const name of ["SpotLight", "IESSpotLight", "ProjectorLight"]) {
       const Light = classes[name] as new (...args: unknown[]) => Record<string, unknown>;
       const light = new Light(undefined, 2, undefined, 0.4, undefined, 0);
       expect(args.at(-1)).toStrictEqual([undefined, 2, undefined, 0.4, undefined, 0]);
-      for (const field of name === "SpotLight" ? ["map"] : ["map", "iesMap"]) {
+      const fields = ["map"];
+      if (name === "IESSpotLight") fields.push("iesMap");
+      if (name === "ProjectorLight") fields.push("aspect");
+      for (const field of fields) {
         light[field] = undefined;
         light[field] = null;
         expect(writes.slice(-2)).toStrictEqual([

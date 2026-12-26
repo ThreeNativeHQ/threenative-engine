@@ -671,7 +671,7 @@ function constructorCases(
       },
     );
   }
-  if (className === "SpotLight" || className === "IESSpotLight") {
+  if (spotLights.has(className)) {
     lists.push(
       {
         label: "undefined, 2, undefined, 0.4, undefined, 0",
@@ -777,7 +777,7 @@ function constructorCases(
         vector.x = -7;
         return new ObservedEffect([...values, vector.x, peer.x, peer.y, peer.z]);
       }
-      if (className === "SpotLight" || className === "IESSpotLight") {
+      if (spotLights.has(className)) {
         const light = result as import("three").SpotLight;
         const { SpotLight } = ns as typeof import("three");
         const target = light.target;
@@ -786,6 +786,11 @@ function constructorCases(
           Number(light.constructor === ns[className]),
           Number(light.type === "SpotLight"),
           Number(light instanceof SpotLight),
+          Number(light instanceof (ns[className] as Ctor)),
+          Number(Reflect.get(light, "isProjectorLight") === undefined),
+          Number(
+            Reflect.get(light, "aspect") === (className === "ProjectorLight" ? null : undefined),
+          ),
           Number(Reflect.get(light, "isIESSpotLight") === undefined),
           Number(light.map === null),
           Number(
@@ -2972,7 +2977,8 @@ type Disposable = {
   hasEventListener(type: string, listener: (event: DisposeEvent) => void): boolean;
 };
 
-const shadowLights = new Set(["DirectionalLight", "PointLight", "SpotLight", "IESSpotLight"]);
+const spotLights = new Set(["SpotLight", "IESSpotLight", "ProjectorLight"]);
+const shadowLights = new Set(["DirectionalLight", "PointLight", ...spotLights]);
 
 function disposalEffect(
   ns: Ns,
@@ -3750,8 +3756,9 @@ function methodCase(
         ]);
       }
       if (
-        (className === "SpotLight" || className === "IESSpotLight") &&
-        (method === "clone" || (method === "copy" && /^(IES)?SpotLight(,|$)/u.test(list.label)))
+        spotLights.has(className) &&
+        (method === "clone" ||
+          (method === "copy" && /^(?:(?:IES)?SpotLight|ProjectorLight)(,|$)/u.test(list.label)))
       ) {
         const { Texture, SpotLight } = ns as typeof import("three");
         type Spot = import("three").SpotLight & { iesMap?: import("three").Texture | null };
@@ -3766,6 +3773,13 @@ function methodCase(
           light.map = profile;
           if (className === "IESSpotLight") light.iesMap = map;
         }
+        if (className === "ProjectorLight") Reflect.set(light, "aspect", 0.5);
+        if (
+          method === "clone"
+            ? className === "ProjectorLight"
+            : list.label.startsWith("ProjectorLight")
+        )
+          Reflect.set(source, "aspect", 1.75);
         source.map = map;
         if ("iesMap" in source) source.iesMap = profile;
         source.color.setRGB(0.1, 0.35, 0.7);
@@ -3800,6 +3814,10 @@ function methodCase(
           ...graph.values,
           Number(result instanceof SpotLight && result.constructor === ns[className]),
           Number(result.type === "SpotLight"),
+          Number(result instanceof (ns[className] as Ctor)),
+          Number("aspect" in result),
+          Number(Reflect.get(result, "aspect") === 1.75),
+          Number(Reflect.get(result, "aspect") === undefined),
           Number(result.map === map),
           Number("iesMap" in result),
           Number(result.iesMap === profile),
@@ -4572,8 +4590,8 @@ function methodCases(
         cases.set(test.id, test);
       }
     }
-    if ((className === "SpotLight" || className === "IESSpotLight") && method === "copy") {
-      for (const kind of ["SpotLight", "IESSpotLight"]) {
+    if (spotLights.has(className) && method === "copy") {
+      for (const kind of spotLights) {
         if (!classes.has(kind)) continue;
         for (const recursive of [undefined, true, false]) {
           const test = methodCase(
@@ -5371,10 +5389,7 @@ function fieldCases(
         }
         if (sample.isObject3D && (field === "rotation" || field === "quaternion"))
           return objectOrientationEffect(ns, className, target, field, measure);
-        if (
-          (className === "SpotLight" || className === "IESSpotLight") &&
-          (field === "map" || field === "iesMap")
-        ) {
+        if (spotLights.has(className) && (field === "map" || field === "iesMap")) {
           const { Texture } = ns as typeof import("three");
           const peer = receiver(ns, className);
           const first = new Texture(),
@@ -6619,7 +6634,25 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
           },
         });
     }
-    if (className === "SpotLight" || className === "IESSpotLight") {
+    if (className === "ProjectorLight")
+      for (const aspect of [0, -2, 1.75, null])
+        cases.push({
+          owner: className,
+          id: `${className}.aspect = ${aspect}`,
+          run(ns, measure) {
+            const light = receiver(ns, className);
+            const peer = receiver(ns, className);
+            light.aspect = 3;
+            measure(() => {
+              light.aspect = aspect;
+            }, light);
+            return new ObservedEffect([
+              Number(light.aspect === aspect),
+              Number(peer.aspect === null),
+            ]);
+          },
+        });
+    if (spotLights.has(className)) {
       cases.push({
         owner: className,
         id: `${className}.copy(self, false) [metadata]`,
@@ -6633,6 +6666,7 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
             profile = new Texture();
           light.map = map;
           if (className === "IESSpotLight") Reflect.set(light, "iesMap", profile);
+          if (className === "ProjectorLight") Reflect.set(light, "aspect", 2.25);
           const clip = new AnimationClip("retained", 1, []);
           type Animated = import("three").Object3D & {
             animations: import("three").AnimationClip[];
@@ -6651,6 +6685,7 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
             Number(light.shadow.camera !== shadow.camera),
             Number(light.map === map),
             Number(Reflect.get(light, "iesMap") === profile),
+            Number(Reflect.get(light, "aspect") === 2.25),
             light.children.length,
             Number(light.children[0] === child && child.parent === light),
           ];
@@ -6692,6 +6727,10 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
               Reflect.set(source, "iesMap", old);
               Reflect.set(light, "iesMap", map);
             }
+            if (className === "ProjectorLight") {
+              Reflect.set(light, "aspect", 0.5);
+              Reflect.set(source, "aspect", 1.75);
+            }
             source.position.z = 23;
             source.userData = { nested: { tag: 31 } };
             source.intensity = 7;
@@ -6730,6 +6769,7 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
               Number(shadow.camera === camera),
               light.shadow.bias,
               Number(Reflect.get(light, "iesMap") === map),
+              Number(Reflect.get(light, "aspect") === 0.5),
               target.position.y,
               shadow.bias,
               Number(bad.self === bad),
@@ -6741,12 +6781,7 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
           },
         });
     }
-    if (
-      className === "PointLight" ||
-      className === "SpotLight" ||
-      className === "IESSpotLight" ||
-      className === "RectAreaLight"
-    )
+    if (className === "PointLight" || spotLights.has(className) || className === "RectAreaLight")
       for (const power of [0, -2, 11.5])
         cases.push({
           id: `${className}.power = ${power}`,
@@ -6787,7 +6822,12 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
         for (const clear of [false, true]) cases.push(cameraReplacement(className, copy, clear));
     const typedAs = catalogAncestors(classes, upstream[className] as Ctor);
     cases.push(
-      ...constructorCases(className, classes.get(className), ungenerated),
+      ...constructorCases(
+        className,
+        classes.get(className) ??
+          (className === "ProjectorLight" ? classes.get("SpotLight") : undefined),
+        ungenerated,
+      ),
       ...methodCases(classes, className, typedAs, sample, untyped, ungenerated),
       ...fieldCases(classes, className, typedAs, sample),
     );

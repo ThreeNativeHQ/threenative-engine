@@ -5,6 +5,7 @@
 // (not yet drawn), projected and IES map shading, VSM and basic shadow types, toJSON.
 
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "engine/foundation/math/Color.h"
@@ -149,10 +150,22 @@ public:
     MapSlot iesMap;
 };
 
+// r188 ProjectorLight inherits the SpotLight scene type. Rectangular projection is unsupported.
+class ProjectorLight final : public SpotLight {
+public:
+    using SpotLight::SpotLight;
+    struct Aspect {
+        std::optional<double> value;
+        bool undefined = false;  // copy from an ordinary spotlight reads an absent property
+    };
+    Aspect aspect;
+};
+
 // Wrapper identity can be more specific than the scene type used by the renderer.
 inline std::string_view bindingType(const Object3D& object) {
     const auto type = object.type();
     if (type == "SpotLight" && dynamic_cast<const IESSpotLight*>(&object)) return "IESSpotLight";
+    if (type == "SpotLight" && dynamic_cast<const ProjectorLight*>(&object)) return "ProjectorLight";
     return type;
 }
 

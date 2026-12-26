@@ -4687,3 +4687,9 @@ export declare class IESSpotLight extends SpotLight {
 constructor(color?: ColorRepresentation, intensity?: number, distance?: number, angle?: number, penumbra?: number, decay?: number);
 iesMap: Texture | null;
 }
+
+/** Catalog supported: three/webgpu/ProjectorLight. */
+export declare class ProjectorLight extends SpotLight {
+constructor(color?: ColorRepresentation, intensity?: number, distance?: number, angle?: number, penumbra?: number, decay?: number);
+aspect: number | null;
+}

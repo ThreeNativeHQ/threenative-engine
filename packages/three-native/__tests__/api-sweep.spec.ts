@@ -59,6 +59,7 @@ import {
   Group,
   IESSpotLight,
   IndirectStorageBufferAttribute,
+  ProjectorLight,
   QuadMesh,
   RenderTarget3D,
   Storage3DTexture,
@@ -612,6 +613,88 @@ it("checks every box, plane and sphere constructor and independent parameter rec
         () => ({ ...upstream, ...wrong }),
       ).outcomes[id],
     ).toBe("mismatch");
+});
+
+it("checks projector identity, aspect resets, shadow disposal and inherited spot copies", () => {
+  const upstream = {
+    AnimationClip,
+    Object3D,
+    ProjectorLight,
+    RenderTarget,
+    SpotLight,
+    Texture,
+    Vector3,
+  };
+  const classes = new Map(
+    ["ProjectorLight", "SpotLight"].map(
+      (name) =>
+        [
+          name,
+          {
+            name,
+            kind: "class",
+            constructor: ["color", "intensity", "distance", "angle", "penumbra", "decay"].map(
+              (name) => ({
+                name,
+                type: name === "color" ? "ColorRepresentation" : "number",
+                optional: true,
+              }),
+            ),
+            methods: [
+              {
+                name: "clone",
+                overloads: [
+                  { parameters: [{ name: "recursive", type: "boolean", optional: true }] },
+                ],
+              },
+            ],
+          },
+        ] as const,
+    ),
+  );
+  const { cases } = buildCases(upstream, classes);
+  class Lost extends ProjectorLight {
+    override copy(source: ProjectorLight, recursive?: boolean) {
+      super.copy(source, recursive);
+      this.aspect = null;
+      return this;
+    }
+  }
+  class WrongType extends ProjectorLight {
+    readonly isProjectorLight = true;
+  }
+  class SkipsShadow extends ProjectorLight {
+    override dispose() {
+      Object3D.prototype.dispose.call(this);
+    }
+  }
+  class NoReset extends ProjectorLight {
+    constructor() {
+      super();
+      let value: number | null = null;
+      Object.defineProperty(this, "aspect", {
+        get: () => value,
+        set: (next: number | null) => {
+          if (next !== null) value = next;
+        },
+      });
+    }
+  }
+  for (const [id, wrong] of [
+    ["new ProjectorLight(undefined, 2, undefined, 0.4, undefined, 0)", WrongType],
+    ["ProjectorLight.aspect = null", NoReset],
+    ["ProjectorLight.copy(ProjectorLight, false)", Lost],
+    ["ProjectorLight.copy(SpotLight)", Lost],
+    ["ProjectorLight.clone(false)", Lost],
+    ["ProjectorLight.dispose()", SkipsShadow],
+  ] as const) {
+    const probe = cases.filter((one) => one.id === id);
+    expect(runCases(probe, upstream, () => upstream).outcomes[id], id).toBe("pass");
+    expect(
+      runCases(probe, upstream, () => ({ ...upstream, ProjectorLight: wrong })).outcomes[id],
+      id,
+    ).toBe("mismatch");
+  }
 });
 
 it("checks IES and inherited spot-light defaults, maps, graph copies and shadow isolation", () => {
