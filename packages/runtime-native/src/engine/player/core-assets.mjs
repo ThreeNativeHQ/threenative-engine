@@ -8,6 +8,9 @@ import { audio } from "./core-audio.mjs";
 // Desktop starts from its installed TNPK, so there is no browser manifest or raw ASTC probe.
 export async function preloadAssetManifest() {}
 export async function manifestNeedsRawAstc() { return false; }
+// A game imports these two with the loader. No desktop asset is late: all of them come from the installed package.
+export const ASSET_LATE_MARKER = "TN_ASSET_LATE";
+export { reconcileMirroredClips } from "../../../../core/src/asset-model.ts";
 
 /** The cook's pixel budget and hysteresis for one model, or undefined for a file the cook did not name. */
 function lodPolicy(path) {
