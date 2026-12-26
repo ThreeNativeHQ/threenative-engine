@@ -2090,7 +2090,7 @@ void registerObject3D(ClassBinding& b) {
     };
     b.methods["updateMatrixWorld"] = [](void* self, const Args& a, Store&) {
         as<Object3D>(self)->updateMatrixWorld(boolean(a, 0, false));
-        return chain();
+        return Value::undefined();
     };
     // three's Object3D.intersectsFrustum is true; a mesh (a Line and Points are meshes here) and a sprite
     // test their world bounding sphere, as three's overrides do through Frustum.intersectsObject/Sprite.
@@ -2181,7 +2181,7 @@ void registerObject3D(ClassBinding& b) {
         } else {
             as<Object3D>(self)->lookAt(number(a.at(0)), number(a.at(1)), number(a.at(2)));
         }
-        return chain();
+        return Value::undefined();
     };
     b.methods["__tnBillboardFace"] = [](void* self, const Args& a, Store& store) {
         Object3D& camera = objectArg(store, a.at(0));

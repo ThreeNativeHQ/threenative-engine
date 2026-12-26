@@ -402,9 +402,16 @@ void scene() {
 
     const tn_value_t force = num(1);
     CHECK(tn_invoke(parent, "updateMatrixWorld", &force, 1, &result, &d.value) == TN_OK);
+    CHECK(result.kind == TN_VALUE_UNDEFINED);
     CHECK(tn_get(child, "matrixWorld.elements", &result, &d.value) == TN_OK);
     CHECK(result.kind == TN_VALUE_NUMBERS && result.count == 16);
     CHECK(result.numbers[12] == 1 && result.numbers[13] == 4 && result.numbers[14] == 3);
+
+    const tn_value_t target[3] = {num(2), num(2), num(3)};
+    CHECK(tn_invoke(parent, "lookAt", target, 3, &result, &d.value) == TN_OK);
+    CHECK(result.kind == TN_VALUE_UNDEFINED);
+    CHECK(tn_get(parent, "quaternion.y", &result, &d.value) == TN_OK);
+    CHECK(result.kind == TN_VALUE_NUMBER && std::abs(result.number - std::sqrt(0.5)) < 1e-6);
 
     tn_handle_t deferredRoot{}, deferredChild{};
     CHECK(tn_construct(ctx, "Bone", nullptr, 0, &deferredRoot, &d.value) == TN_OK);

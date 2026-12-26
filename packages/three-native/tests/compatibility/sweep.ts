@@ -16,7 +16,7 @@
  * and names every listed gap that now passes, so the fix removes it from the baseline.
  */
 
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -369,6 +369,10 @@ function constructorCases(className: string, entry: ICatalogClass | undefined): 
   }));
 }
 
+class ObservedEffect {
+  constructor(readonly values: readonly number[]) {}
+}
+
 function methodCase(className: string, method: string, list: IArgumentList): ICase {
   return {
     id: `${className}.${method}(${list.label})`,
@@ -378,7 +382,17 @@ function methodCase(className: string, method: string, list: IArgumentList): ICa
       const fn = target[method];
       if (typeof fn !== "function")
         throw new Error(`TN_SWEEP_MISSING: ${className}.${method} is not a function`);
-      return (fn as Fn).apply(target, list.make(ns));
+      if (method === "updateMatrixWorld") (target.position as Obj).x = 3;
+      const answer = (fn as Fn).apply(target, list.make(ns));
+      if (answer === undefined && method === "lookAt") {
+        const { x, y, z, w } = target.quaternion as Record<"x" | "y" | "z" | "w", number>;
+        return new ObservedEffect([x, y, z, w]);
+      }
+      if (answer === undefined && method === "updateMatrixWorld") {
+        const matrix = target.matrixWorld as { elements: ArrayLike<number> };
+        return new ObservedEffect(Array.from(matrix.elements));
+      }
+      return answer;
     },
   };
 }
@@ -423,7 +437,7 @@ function fieldCases(
     cases.push({
       id: `${className}.${field} (read)`,
       owner: className,
-      run: (ns) => scalar(receiver(ns, className)[field]),
+      run: (ns) => receiver(ns, className)[field],
     });
     // An enum field takes its constants, not any number: only a plain-typed field is written.
     const kind = typeof value;
@@ -438,7 +452,7 @@ function fieldCases(
       run: (ns) => {
         const target = receiver(ns, className);
         target[field] = kind === "number" ? (value === 1 ? 2 : 1) : !value;
-        return scalar(target[field]);
+        return target[field];
       },
     });
   }
@@ -487,7 +501,13 @@ function scalar(value: unknown): unknown {
 
 function same(a: unknown, b: unknown): boolean {
   if (typeof a === "number" && typeof b === "number")
-    return Object.is(a, b) || Math.abs(a - b) <= 1e-5 * Math.max(1, Math.abs(a));
+    return (
+      Object.is(a, b) ||
+      (Number.isFinite(a) &&
+        Number.isFinite(b) &&
+        !(a === 0 && b === 0) &&
+        Math.abs(a - b) <= 1e-5 * Math.max(1, Math.abs(a)))
+    );
   return a === b;
 }
 
@@ -505,11 +525,11 @@ function firstLine(error: unknown): string {
 }
 
 /** The engine's refusal of a class upstream builds, as one gap; null when the engine builds it too. */
-function classGap(upstream: Ns, ns: Ns, owner: string): IGap | null {
+function classGap(upstream: Ns, ns: Ns, owner: string): IGap | "upstream-refused" | null {
   try {
     receiver(upstream, owner);
   } catch {
-    return null;
+    return "upstream-refused";
   }
   try {
     receiver(ns, owner);
@@ -524,13 +544,28 @@ const MISSING = /TN_SWEEP_MISSING|is not a function|TN_NATIVE_UNBOUND|TN_NATIVE_
 /** One case on the engine against upstream's answer: a gap, or null when they agree. */
 function compareCase(one: ICase, expected: unknown, ns: Ns): IGap | null {
   try {
-    const actual = scalar(one.run(ns));
-    // A method three returns nothing from may chain in the engine: no game reads that undefined.
-    if (expected === "undefined" || same(expected, actual)) return null;
+    const actual = one.run(ns);
+    if (expected instanceof ObservedEffect || actual instanceof ObservedEffect) {
+      if (
+        expected instanceof ObservedEffect &&
+        actual instanceof ObservedEffect &&
+        expected.values.length > 0 &&
+        expected.values.length === actual.values.length &&
+        expected.values.every((v, i) => Number.isFinite(v) && same(v, actual.values[i]))
+      )
+        return null;
+      return { id: one.id, kind: "mismatch", detail: "void return or transform differs" };
+    }
+    if (
+      same(scalar(expected), scalar(actual)) &&
+      typeof expected === typeof actual &&
+      (expected === null) === (actual === null)
+    )
+      return null;
     return {
       id: one.id,
       kind: "mismatch",
-      detail: `three ${String(expected)}, engine ${String(actual)}`,
+      detail: `three ${String(scalar(expected))}, engine ${String(scalar(actual))}`,
     };
   } catch (error) {
     const detail = firstLine(error);
@@ -538,34 +573,47 @@ function compareCase(one: ICase, expected: unknown, ns: Ns): IGap | null {
   }
 }
 
-export function runCases(
-  cases: readonly ICase[],
-  upstream: Ns,
-  engine: () => Ns,
-): { gaps: IGap[]; compared: number; refused: number } {
+type Verdict = IGap["kind"] | "pass" | "class-blocked" | "upstream-refused" | "unsupported";
+type Outcomes = Record<string, Verdict>;
+
+export function runCases(cases: readonly ICase[], upstream: Ns, engine: () => Ns) {
   const gaps: IGap[] = [];
+  const probes: Outcomes = Object.create(null);
+  const outcomes: Outcomes = {};
   let compared = 0;
   let refused = 0;
   let ns = engine();
-  const classVerdicts = new Map<string, IGap | null>();
   for (const one of cases) {
+    if (Object.hasOwn(outcomes, one.id)) throw Error(`Duplicate sweep case ${one.id}`);
     if (one.owner !== undefined) {
-      if (!classVerdicts.has(one.owner)) {
+      const probe = one.owner;
+      if (!Object.hasOwn(probes, probe)) {
         const gap = classGap(upstream, ns, one.owner);
-        classVerdicts.set(one.owner, gap);
-        if (gap !== null) gaps.push(gap);
+        probes[probe] = gap === "upstream-refused" ? gap : (gap?.kind ?? "pass");
+        if (gap && gap !== "upstream-refused") gaps.push(gap);
       }
-      if (classVerdicts.get(one.owner) !== null) continue;
+      if (probes[probe] !== "pass") {
+        outcomes[one.id] = "class-blocked";
+        continue;
+      }
     }
     let expected: unknown;
     try {
-      expected = scalar(one.run(upstream));
+      expected = one.run(upstream);
     } catch {
-      refused += 1; // upstream refuses it too: not a parity question
+      outcomes[one.id] = "upstream-refused";
+      refused += 1;
       continue;
     }
-    compared += 1;
     const gap = compareCase(one, expected, ns);
+    // Matching object kinds cannot establish state or identity.
+    const opaque =
+      expected === undefined ||
+      (!(expected instanceof ObservedEffect) &&
+        expected !== null &&
+        (typeof expected === "object" || typeof expected === "function"));
+    outcomes[one.id] = gap?.kind ?? (opaque ? "unsupported" : "pass");
+    if (outcomes[one.id] !== "unsupported") compared += 1;
     if (gap === null) continue;
     gaps.push(gap);
     // A trap leaves the Wasm instance unusable: start the next case on a fresh one.
@@ -575,7 +623,7 @@ export function runCases(
     )
       ns = engine();
   }
-  return { gaps, compared, refused };
+  return { gaps, compared, refused, outcomes, probes };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -651,15 +699,16 @@ export const UNSUPPORTED_FIELDS = ${JSON.stringify(Object.entries(unsupportedFie
 export function compareBaseline(
   known: readonly string[],
   gaps: readonly { id: string; detail: string }[],
-  ran: ReadonlySet<string>,
+  outcomes: Outcomes,
 ): { fresh: { id: string; detail: string }[]; fixed: string[]; unrun: string[] } {
   const listed = new Set(known);
   const found = new Set(gaps.map((gap) => gap.id));
+  const passed = (id: string) => outcomes[id] === "pass";
   const cleared = known.filter((id) => !found.has(id));
   return {
     fresh: gaps.filter((gap) => !listed.has(gap.id)),
-    fixed: cleared.filter((id) => ran.has(id)),
-    unrun: cleared.filter((id) => !ran.has(id)),
+    fixed: cleared.filter((id) => passed(id)),
+    unrun: cleared.filter((id) => !passed(id)),
   };
 }
 
@@ -673,6 +722,16 @@ async function main(argv: readonly string[]): Promise<number> {
     const at = argv.indexOf(name);
     return at === -1 ? null : (argv[at + 1] ?? null);
   };
+  const write = flag("--write-baseline");
+  const check = flag("--check");
+  const out = flag("--out");
+  if (write !== null && check !== null) throw Error("Cannot check and rewrite a baseline together");
+  const baseline = check ?? (write && existsSync(write) ? write : BASELINE);
+  if (out && path.resolve(out) === path.resolve(baseline))
+    throw Error("Report would overwrite baseline");
+  const known = JSON.parse(readFileSync(baseline, "utf8")) as string[];
+  if (!Array.isArray(known) || !known.length || known.some((id) => typeof id !== "string" || !id))
+    throw Error("Invalid or empty sweep baseline");
   const upstream = (await import(
     pathToFileURL(
       createRequire(path.join(PACKAGE_ROOT, "..", "core", "package.json")).resolve("three/webgpu"),
@@ -701,7 +760,7 @@ async function main(argv: readonly string[]): Promise<number> {
   })();
 
   const { cases, untyped } = buildCases(upstream, catalogClasses());
-  const { gaps, compared, refused } = runCases(cases, upstream, engine);
+  const { gaps, compared, refused, outcomes, probes } = runCases(cases, upstream, engine);
 
   const groups = new Map<string, string[]>();
   for (const gap of gaps) {
@@ -723,29 +782,26 @@ async function main(argv: readonly string[]): Promise<number> {
       `${String(ids.length).padStart(5)}  ${key}\n         e.g. ${ids.slice(0, 3).join(" | ")}\n`,
     );
 
-  const out = flag("--out");
+  const { fresh, fixed, unrun } = compareBaseline(known, gaps, outcomes);
   if (out !== null)
     writeFileSync(
       out,
-      `${JSON.stringify({ summary, groups: ranked.map(([key, ids]) => ({ key, count: ids.length, ids })), gaps, untyped }, null, 2)}\n`,
+      `${JSON.stringify({ target: "wasm", summary, outcomes, probes, unrun, fixed, groups: ranked.map(([key, ids]) => ({ key, count: ids.length, ids })), gaps, untyped }, null, 2)}\n`,
     );
 
-  const write = flag("--write-baseline");
   if (write !== null) {
+    if (unrun.length || fresh.length) throw Error("Refusing to refresh unrun or new gaps");
     writeFileSync(write, `${JSON.stringify(gaps.map((gap) => gap.id).sort(), null, 2)}\n`);
     // The committed table follows the committed baseline only.
     if (path.resolve(write) === BASELINE) writeFileSync(FIELD_TABLE, tableText(gaps));
   }
 
-  const check = flag("--check");
   if (check !== null) {
-    const known = JSON.parse(readFileSync(check, "utf8")) as string[];
-    const { fresh, fixed, unrun } = compareBaseline(known, gaps, new Set(cases.map((c) => c.id)));
     for (const gap of fresh) process.stderr.write(`TN_SWEEP_NEW_GAP ${gap.id}: ${gap.detail}\n`);
     for (const id of fixed)
       process.stderr.write(`TN_SWEEP_FIXED ${id}: remove it from the baseline\n`);
     for (const id of unrun)
-      process.stderr.write(`TN_SWEEP_UNRUN ${id}: the sweep no longer runs this case\n`);
+      process.stderr.write(`TN_SWEEP_UNRUN ${id}: no successful comparison\n`);
     const stale = readFileSync(FIELD_TABLE, "utf8") !== tableText(gaps);
     if (stale)
       process.stderr.write(

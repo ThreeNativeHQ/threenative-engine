@@ -2,9 +2,9 @@
 prd_contract: v1
 ---
 
-# PRD-1032 — Track Three.js C++ coverage and close parity gaps
+# PRD-1037 — Track Three.js C++ coverage and close parity gaps
 
-**Status:** PARTIAL — phase 1 verified
+**Status:** PARTIAL — differential evidence and transform fixes in progress
 **Priority:** P1 — shared Three.js API gaps send games back through JS and obscure native correctness.
 **Owner:** João
 **Depends on:** PRD-960 (completed)
@@ -38,8 +38,15 @@ The native registry describes bindings. The PRD-960 sweep describes behavior on 
 The current `packages/three-native/tests/compatibility/sweep.ts` can report a false fix: `runCases` skips a member if its owning class fails construction and skips inputs refused by upstream, while the baseline check passes the set of **generated** case IDs to `compareBaseline`. A known gap may therefore be marked fixed even though its behavior was never compared. This is a verified source-level risk, not a claim that a particular previous run was false.
 
 - [ ] Ratchet actual comparison outcomes, not generated IDs. Record explicit constructor probe verdicts, per-case IDs and per-target outcomes (compared/pass, mismatch/throw, upstream-refused, class-blocked, unsupported or unrun). A previously failing ID is fixed only after a successful comparison of the same receiver and signature on the required target(s). Preserve the existing removed-ID guard.
-- [ ] Add red/green tests for a known gap still generated but skipped because its class is unavailable or upstream refuses the input, a removed ID, and a genuine successful comparison. Only the last may count as a fix; a supported but untested signature remains unresolved.
+- [x] Add red/green tests for a known gap still generated but skipped because its class is unavailable or upstream refuses the input, a removed ID, and a genuine successful comparison. Only the last may count as a fix; a supported but untested signature remains unresolved. proof: api-sweep.spec.ts failed before verdict tracking and passed all 9 tests after it.
 - [ ] Keep the pinned denominator and per-target registry, actual C++ execution and behavioral-parity receipts separate. Report unknown/skipped routes explicitly; do not credit generic object-return markers as proof of deep state or identity where those are observable. The loop must not declare 100% until both acceptance criteria are met without unexplained skips.
+
+### Evidence checkpoint on Three.js and @types/three 0.188.0
+
+- The freshly built native registry matched the snapshot. The scanner found 1,279 of 2,727 direct core IDs on Node 24.22.1. The historical count above differs by one. The immutable local ID comparison and removed-binding regression passed.
+- The Wasm ABI test module now exports the memory the facade reads. The sweep records per-case outcomes separately from receiver probes. Unobserved effects and generic object matches remain unresolved. Independent review caught constructor ID collisions, unobserved effects, numeric edge cases and unsafe baseline replacement.
+- After fixing Object3D.lookAt and updateMatrixWorld return values, 230 of 16,385 Wasm cases moved from mismatch to pass with matching transforms. No other outcome changed. The check remains red with 1,498 gaps including 70 failed class probes. There were 6,740 unsupported comparisons, 4,562 class-blocked cases, 405 refusals and 240 untyped methods. All 45 historical binding overlaps reproduced.
+- Both native ABI return checks failed before the fix and passed afterward with the transform assertions. Native fixtures retained 96 passes and 111 blocks. The full native signature sweep, route execution traces, CI base comparison and clean final parity remain open.
 
 ## Iteration contract
 
