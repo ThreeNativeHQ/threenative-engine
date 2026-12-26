@@ -547,7 +547,7 @@ struct Desktop {
         const char* dir = flags::read<flags::ScriptwUi>();
 #ifdef TN_SCRIPTW_WEB_UI
         // PRD-1003: the game's own web UI in the WebKit overlay the V8 player uses, fed tn:state frames.
-        if (!dir || !mystral::platform::attachDesktopUiOverlay(dir))
+        if (!dir || !mystral::platform::attachDesktopUiOverlay(dir, device->sharedPictureLayouts()))
             throw std::runtime_error("TN_SCRIPTW_HUD_ATTACH");
         if (tn_css_ui_backdrop(playerBackdrop) != 1)
             throw std::runtime_error("TN_SCRIPTW_HUD_BACKDROP");

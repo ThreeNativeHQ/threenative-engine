@@ -50,6 +50,7 @@ int tn_ui_overlay_inject_pointer(const char* type, float nx, float ny, int butto
 int tn_ui_overlay_inject_key(uint32_t keycode, uint32_t modifiers, uint32_t group,
                              uint32_t time, int down);
 int tn_ui_overlay_keyboard_captured();
+void tn_ui_overlay_set_screen(const uint64_t* layouts, size_t count, uint32_t refreshMhz);
 #endif
 void tn_ui_overlay_detach();
 #if defined(_WIN32) || defined(__APPLE__)
@@ -802,7 +803,7 @@ const char* attachFailure(int code) {
 
 }  // namespace
 
-bool attachDesktopUiOverlay(const std::string& uiRoot) {
+bool attachDesktopUiOverlay(const std::string& uiRoot, [[maybe_unused]] const std::vector<uint64_t>& pictureLayouts) {
     auto* window = g_uiWindow;
     if (window == nullptr) return false;
     const auto properties = SDL_GetWindowProperties(window);
@@ -832,6 +833,11 @@ bool attachDesktopUiOverlay(const std::string& uiRoot) {
     int width = 0;
     int height = 0;
     SDL_GetWindowSizeInPixels(window, &width, &height);
+#if defined(__linux__) && !defined(__ANDROID__)
+    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+    tn_ui_overlay_set_screen(pictureLayouts.data(), pictureLayouts.size(),
+                             mode && mode->refresh_rate > 0 ? static_cast<uint32_t>(mode->refresh_rate * 1000) : 60000);
+#endif
     const int code = tn_ui_overlay_attach(parent, uiRoot.c_str(), static_cast<uint32_t>(width),
                                           static_cast<uint32_t>(height));
     const bool attached = code == 0;
@@ -1085,7 +1091,7 @@ bool uiOverlayRoutePointer(const char* type, float nx, float ny, int buttons, in
 // No web view in this build, which is the whole point of the CSS UI: a Linux session with no
 // WebKitGTK, or a host that never wanted a browser, still has a HUD. Every function below is the
 // stub it always was, plus the CSS path when that is the backend that came up.
-bool attachDesktopUiOverlay(const std::string& uiRoot) {
+bool attachDesktopUiOverlay(const std::string& uiRoot, const std::vector<uint64_t>&) {
     (void)uiRoot;
     return false;
 }

@@ -4,6 +4,8 @@
 // block, a pointer press on the button must reach the page (it turns the block blue and posts an
 // intent the game logs), and the second shot must hold the blue block. A player built without the
 // overlay (TN_ENGINE_PLAYER_UI_OVERLAY off) logs TN_UI_LOAD_FAILED and its frame stays black: red.
+// TN_UI_PICTURES=shared with TN_UI_WPE=1, on a machine with a graphics card, also demands that the page's pictures
+// stayed on the card: no picture may go through memory.
 // Runs on the runner's own Xvfb (COMPOSITE and SHAPE), like the render goldens:
 //   node packages/runtime-native/tests/native-engine/player-ui-overlay.mjs <tn-native-engine-player-v8>
 import assert from "node:assert/strict";
@@ -87,6 +89,12 @@ const logged = (report.observations?.console ?? []).map((entry) => entry.text).j
 const why = `runner exit ${run.status}; diagnostics ${JSON.stringify(report.diagnostics ?? run.stderr.slice(-800))}\n${logged.slice(-1200)}`;
 assert.doesNotMatch(logged, /TN_UI_LOAD_FAILED/u, `the overlay could not attach: ${why}`);
 assert.match(logged, /TN_UI_OVERLAY:\{"attached":true\}/u, `the overlay never reported attached: ${why}`);
+
+if (process.env.TN_UI_PICTURES === "shared") {
+  const pictures = [...logged.matchAll(/TN_UI_WPE:\{"pictures":"(\w+)"[^\n]*/gu)].map((line) => line[0]);
+  assert(pictures.length === 1 && pictures[0].includes('"shared"'), `the page's pictures did not stay on the card: ${JSON.stringify(pictures)} ${why}`);
+  console.log(pictures[0]);
+}
 
 // The share of a rectangle's pixels within 40 of `colour` on every channel.
 const share = (png, rect, colour) => {

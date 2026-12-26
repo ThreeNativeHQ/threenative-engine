@@ -2836,10 +2836,10 @@ int main(int argc, char** argv) {
             setenv("GDK_BACKEND", "x11", 1);
         }
 #endif
-        configured.uiAttach = [root = uiRoot.string(), cssUi](SDL_Window* window) {
+        configured.uiAttach = [root = uiRoot.string(), cssUi](SDL_Window* window, const std::vector<uint64_t>& layouts) {
             mystral::platform::setUiOverlayWindow(window);
             const bool attached = cssUi ? mystral::platform::attachDesktopCssUi(root)
-                                        : mystral::platform::attachDesktopUiOverlay(root);
+                                        : mystral::platform::attachDesktopUiOverlay(root, layouts);
             if (!attached)
                 std::printf("TN_UI_LOAD_FAILED: the %s UI in %s could not attach\n", cssUi ? "native-css" : "web",
                             root.c_str());

@@ -1351,10 +1351,6 @@ int Session::initialize() {
     startupStage("sdl-window-begin");
     const bool windowed = openWindow(window);
     startupStage(windowed ? "sdl-window-ready" : "sdl-window-failed");
-    // A game's UI over this window (PRD-554); one that asked for a UI and cannot show it stops by name
-    // rather than playing behind an empty rectangle.
-    if (game.uiAttach && !game.uiAttach(windowed ? window.handle : nullptr))
-        return 1;
     auto candidate = std::make_unique<mystral::webgpu::Context>();
     startupStage("webgpu-surface-begin");
     if (windowed && candidate->initialize() && surfaceForWindow(*candidate, window) &&
@@ -1374,6 +1370,10 @@ int Session::initialize() {
             return 2;
     }
     startupStage("webgpu-surface-ready");
+    // A game's UI over this window (PRD-554); one that asked for a UI and cannot show it stops by name
+    // rather than playing behind an empty rectangle.
+    if (game.uiAttach && !game.uiAttach(windowed ? window.handle : nullptr, context->sharedPictureLayouts()))
+        return 1;
 
 #if defined(__ANDROID__)
     mystral::webgpu::notePresentationFramesStopped();

@@ -26,16 +26,19 @@ use std::time::{Duration, Instant};
 type Ptr = *mut c_void;
 
 const AR24: u32 = 0x3432_5241;
-/// What Dawn imports on NVIDIA, best first, then linear.
-const LAYOUTS: [u64; 7] = [
-    0x0300_0000_0060_6015,
-    0x0300_0000_0060_6014,
-    0x0300_0000_0060_6013,
-    0x0300_0000_0060_6012,
-    0x0300_0000_0060_6011,
-    0x0300_0000_0060_6010,
-    0,
-];
+/// What the game's device and screen are, told before the page starts: the picture layouts that the device imports,
+/// best first, and the refresh rate in mHz.
+static SCREEN_FACTS: Mutex<(Vec<u64>, u32)> = Mutex::new((Vec::new(), 60_000));
+
+pub fn set_screen(mut layouts: Vec<u64>, refresh_mhz: u32) {
+    // Every device reads a linear picture, and so does the memory path.
+    if !layouts.contains(&0) {
+        layouts.push(0);
+    }
+    *SCREEN_FACTS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = (layouts, refresh_mhz);
+}
 
 extern "C" {
     fn dlopen(name: *const c_char, flags: c_int) -> Ptr;
@@ -339,6 +342,12 @@ impl Page {
                 fd: (api.wpe_buffer_dma_buf_get_fd)(buffer, 0),
                 fence: (api.wpe_buffer_take_rendering_fence)(buffer),
             };
+            if self.counter == 1 {
+                println!(
+                    "TN_UI_WPE:{{\"pictures\":\"shared\",\"layout\":\"{:#x}\"}}",
+                    frame.modifier
+                );
+            }
             self.shared.pictures.drawn.fetch_add(1, Ordering::Relaxed);
             let missed = self
                 .shared
@@ -677,7 +686,7 @@ thread_local! {
     static SYNC: std::cell::Cell<Ptr> = const { std::cell::Cell::new(null_mut()) };
     /// The page asked for beats: something on it changes or animates.
     static BEATING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static CLOCK: RefCell<Clock> = const { RefCell::new(Clock::new()) };
+    static CLOCK: RefCell<Clock> = const { RefCell::new(Clock::new(60_000)) };
     /// A picture was answered since the last beat.
     static SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The view and the picture that WebKit waits to hear about, and the number of the timer that will answer.
@@ -685,42 +694,52 @@ thread_local! {
     static TIMER: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// When the page gets its next beat: at once after news from the game, otherwise 60 times a second. The beat drives the
+/// When the page gets its next beat: at once after news from the game, otherwise once for each refresh of the
+/// screen. The beat drives the
 /// page's own drawing, and the answer that a picture was shown, which is the only clock of a CSS animation: with an
 /// answer at once, a page with one drew 190 pictures a second, and none but the newest reached the game.
 struct Clock {
     last: Option<Instant>,
-    /// How much earlier than `INTERVAL` the next beat may come, saved up by the later ones.
+    /// How much earlier than `interval` the next beat may come, saved up by the later ones.
     early: Duration,
     /// News started the last beat, so the next ones are expected with the game's frames.
     follows: bool,
     due: Option<Instant>,
+    /// One refresh of the screen.
+    period: Duration,
 }
 
 impl Clock {
-    /// The mean over time is not shorter than this, however often the game sends news.
-    const INTERVAL: Duration = Duration::from_millis(15);
-    /// For a page that follows the game: longer than a frame at 60 a second, so the frame's news comes first.
-    const FOLLOWING: Duration = Duration::from_millis(20);
-    /// Longer than `INTERVAL`, so that a page on its own saves up what the next news needs.
-    const FREE: Duration = Duration::from_micros(16_700);
-    const EARLY: Duration = Duration::from_millis(12);
-
-    const fn new() -> Self {
+    const fn new(refresh_mhz: u32) -> Self {
+        let period = Duration::from_micros(1_000_000_000 / refresh_mhz as u64);
         Self {
             last: None,
-            early: Self::EARLY,
+            early: Self::part(period, 72),
             follows: false,
             due: None,
+            period,
         }
+    }
+
+    const fn part(period: Duration, percent: u64) -> Duration {
+        Duration::from_micros(period.as_micros() as u64 * percent / 100)
+    }
+    /// The mean over time is not shorter than this, however often the game sends news. Shorter than a refresh, so
+    /// that a page on its own saves up what the next news needs.
+    fn interval(&self) -> Duration {
+        Self::part(self.period, 90)
+    }
+    fn early_limit(&self) -> Duration {
+        Self::part(self.period, 72)
     }
 
     /// A beat went out, or WebKit drew a picture without one.
     fn drawn(&mut self, now: Instant) {
+        // A page that follows the game waits longer than a frame, so the frame's news comes first.
         let interval = if self.follows {
-            Self::FOLLOWING
+            Self::part(self.period, 120)
         } else {
-            Self::FREE
+            self.period
         };
         self.due = Some(self.last.map_or(now, |last| (last + interval).max(now)));
         self.follows = false;
@@ -730,15 +749,15 @@ impl Clock {
     fn news(&mut self, now: Instant) {
         self.follows = true;
         if let (Some(due), Some(last)) = (self.due, self.last) {
-            self.due = Some(due.min((last + Self::INTERVAL - self.early).max(now)));
+            self.due = Some(due.min((last + self.interval() - self.early).max(now)));
         }
     }
 
     fn answered(&mut self, now: Instant) {
         if let Some(last) = self.last {
             self.early = (self.early + (now - last))
-                .saturating_sub(Self::INTERVAL)
-                .min(Self::EARLY);
+                .saturating_sub(self.interval())
+                .min(self.early_limit());
         }
         self.last = Some(now);
         self.due = None;
@@ -1001,6 +1020,14 @@ pub fn web_thread(
         );
         return None;
     }
+    // At most 120 pictures a second: on a 240 Hz screen 240 of them took 0.7 ms of each frame of a large game, 120 none.
+    let (layouts, refresh) = {
+        let facts = SCREEN_FACTS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        (facts.0.clone(), facts.1.clamp(60_000, 120_000))
+    };
+    CLOCK.with(|clock| *clock.borrow_mut() = Clock::new(refresh));
     gtk::init().ok()?; // the display and its keyboard layout, no widget
     let main_loop = glib::MainLoop::new(None, false);
     // SAFETY: every object here is created, used and released on this thread.
@@ -1015,7 +1042,7 @@ pub fn web_thread(
         let device = (api.wpe_display_get_drm_device)(display);
         let builder = (api.wpe_buffer_formats_builder_new)(device);
         (api.wpe_buffer_formats_builder_append_group)(builder, device, 0);
-        for layout in LAYOUTS {
+        for layout in layouts {
             (api.wpe_buffer_formats_builder_append_format)(builder, AR24, layout);
         }
         let formats = (api.wpe_buffer_formats_builder_end)(builder);
@@ -1040,7 +1067,7 @@ pub fn web_thread(
             (width * 254 / 960) as c_int,
             (height * 254 / 960) as c_int,
         );
-        (api.wpe_screen_set_refresh_rate)(screen, 60_000);
+        (api.wpe_screen_set_refresh_rate)(screen, refresh as c_int);
         SCREEN.with(|slot| slot.set(screen));
         SYNC.with(|slot| {
             slot.set(
@@ -1242,11 +1269,11 @@ mod tests {
     }
 
     /// Runs the clock of a page that always animates for one second, with news every `news` ms. A picture takes 3 ms.
-    fn answers(news: Option<u64>) -> (usize, Vec<u64>) {
+    fn answers(refresh_mhz: u32, news: Option<u64>) -> (usize, Vec<u64>) {
         use std::time::Duration;
         let ms = Duration::from_millis;
         let start = std::time::Instant::now();
-        let mut clock = super::Clock::new();
+        let mut clock = super::Clock::new(refresh_mhz);
         let (mut drawn_at, mut count, mut waiting_news, mut waits) = (3, 0, None, Vec::new());
         for at in 0..1000 {
             let now = start + ms(at);
@@ -1269,21 +1296,41 @@ mod tests {
     #[test]
     fn a_page_draws_news_at_once_and_keeps_its_rate() {
         // On its own 60 a second, and with news far more often than the page may draw no more than 67.
-        assert!((58..=61).contains(&answers(None).0), "{:?}", answers(None));
         assert!(
-            (64..=68).contains(&answers(Some(4)).0),
+            (58..=61).contains(&answers(60_000, None).0),
             "{:?}",
-            answers(Some(4))
+            answers(60_000, None)
+        );
+        assert!(
+            (64..=68).contains(&answers(60_000, Some(4)).0),
+            "{:?}",
+            answers(60_000, Some(4))
         );
         // A game at 60 frames a second: after the first few, each picture starts with the frame's news.
-        let (count, waits) = answers(Some(17));
+        let (count, waits) = answers(60_000, Some(17));
         assert!(
             (57..=61).contains(&count) && waits[5..].iter().all(|wait| *wait <= 1),
             "{count} {waits:?}"
         );
         // A key now and then: at most 7 ms, where the page's own clock took up to 15.
-        let (_, waits) = answers(Some(149));
+        let (_, waits) = answers(60_000, Some(149));
         assert!(waits.iter().all(|wait| *wait <= 7), "{waits:?}");
+    }
+
+    #[test]
+    fn a_page_on_a_faster_screen_draws_as_often_as_the_screen_shows() {
+        let (count, _) = answers(144_000, None);
+        assert!((120..=146).contains(&count), "{count}"); // the test's clock has steps of 1 ms
+        let (count, _) = answers(144_000, Some(7));
+        assert!((130..=161).contains(&count), "{count}");
+    }
+
+    #[test]
+    fn a_device_that_names_no_layout_still_gets_linear_pictures() {
+        super::set_screen(vec![], 60_000);
+        assert_eq!(super::SCREEN_FACTS.lock().unwrap().0, [0]);
+        super::set_screen(vec![9, 0], 60_000);
+        assert_eq!(super::SCREEN_FACTS.lock().unwrap().0, [9, 0]);
     }
 
     #[test]

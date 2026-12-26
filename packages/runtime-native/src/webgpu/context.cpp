@@ -15,6 +15,7 @@
 #include <iterator>
 #include <cstring>
 #include <memory>
+#include <algorithm>
 #include <vector>
 #include <thread>
 #include <chrono>
@@ -602,6 +603,27 @@ static RequiredFeatures buildRequiredFeatures(WGPUAdapter adapter,
     appendIfSupported(WGPUFeatureName_CoreFeaturesAndLimits, "core-features-and-limits");
 #endif
     return result;
+}
+
+std::vector<uint64_t> Context::sharedPictureLayouts() const {
+    std::vector<uint64_t> layouts;
+#if defined(MYSTRAL_WEBGPU_DAWN) && defined(__linux__) && !defined(__ANDROID__)
+    if (!device_ || !wgpuDeviceHasFeature(device_, WGPUFeatureName_SharedTextureMemoryDmaBuf) ||
+        !wgpuDeviceHasFeature(device_, WGPUFeatureName_SharedFenceSyncFD) ||
+        !wgpuAdapterHasFeature(adapter_, WGPUFeatureName_DawnDrmFormatCapabilities))
+        return layouts;
+    WGPUDawnDrmFormatCapabilities drm = WGPU_DAWN_DRM_FORMAT_CAPABILITIES_INIT;
+    WGPUDawnFormatCapabilities capabilities = WGPU_DAWN_FORMAT_CAPABILITIES_INIT;
+    capabilities.nextInChain = &drm.chain;
+    if (wgpuAdapterGetFormatCapabilities(adapter_, WGPUTextureFormat_BGRA8Unorm, &capabilities) != WGPUStatus_Success)
+        return layouts;
+    for (size_t i = 0; i < drm.propertiesCount; ++i)
+        if (drm.properties[i].modifierPlaneCount == 1) layouts.push_back(drm.properties[i].modifier);
+    wgpuDawnDrmFormatCapabilitiesFreeMembers(drm);
+    // Every vendor numbers its larger tiles higher, and 0 is linear.
+    std::sort(layouts.rbegin(), layouts.rend());
+#endif
+    return layouts;
 }
 
 Context::Context() = default;
