@@ -404,6 +404,11 @@ if(TN_NODE_EXECUTABLE)
                 COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-quit.mjs
                     $<TARGET_FILE:tn-native-engine-player-v8>)
             set_tests_properties(native_engine_player_ui_quit PROPERTIES LABELS "native-engine" TIMEOUT 300)
+            # The game does not wait for the page while GStreamer reads its plugins for the first time.
+            add_test(NAME native_engine_player_ui_start
+                COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-start.mjs
+                    $<TARGET_FILE:tn-native-engine-player-v8>)
+            set_tests_properties(native_engine_player_ui_start PROPERTIES LABELS "native-engine" TIMEOUT 300)
             add_test(NAME native_engine_player_real_input_ui
                 COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-real-input.mjs
                     $<TARGET_FILE:tn-native-engine-player-v8> --ui)

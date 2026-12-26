@@ -107,6 +107,10 @@ const allowedProductionCreators = new Map<string, string>([
     "the process exit handler removes the test page's private directory",
   ],
   [
+    "packages/runtime-native/tests/native-engine/player-ui-start.mjs",
+    "the process exit handler removes the test page's private directory",
+  ],
+  [
     "packages/runtime-native/tests/native-engine/player-ui-resize.mjs",
     "the process exit handler removes the test page's private directory",
   ],
