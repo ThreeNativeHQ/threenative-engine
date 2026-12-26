@@ -867,9 +867,10 @@ test("the GPU readback recorder queue stops at 2 GB and reports the drops (X-N32
   assert.match(encode, /const int timestampMs = frame\.frameNumber \* frameDurationMs_;/u);
   assert.match(encode, /WebPAnimEncoderAdd\(encoder_, &pic, timestampMs, &config\)/u);
   assert.doesNotMatch(encode, /timestampMs_ \+= frameDurationMs_/u);
-  // The MP4 keeps that time too (tests/video_frame_gaps_test.cpp runs the function).
-  assert.match(encode, /encodedNumbers_\.push_back\(frame\.frameNumber\);/u);
-  assert.match(fallback, /video::fillFrameGaps\(tempDir, frameNumbers\);/u);
+  // The MP4 keeps that time too: the lengths come from the finished WebP, whose encoder joins equal pictures
+  // (tests/video_frame_gaps_test.cpp runs the function).
+  assert.match(functionBody(fallback, "bool finalizeWebP()"), /pictureLengths_\.push_back\([^;]*picture\.duration/u);
+  assert.match(fallback, /video::holdPictures\(tempDir, pictureLengths\);/u);
 });
 
 test("the missing-state video guard is wired to a native executable", () => {

@@ -1,4 +1,4 @@
-// PRD-1032: an MP4 is encoded at a fixed rate, so the pictures a slow recorder dropped must keep their time.
+// PRD-1032: an MP4 is encoded at a fixed rate, so a picture that stands for several frames must fill them all.
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -14,8 +14,7 @@ int main() {
     fs::create_directories(dir);
     const std::string pictures = "abcd";
     for (int index = 0; index < 4; ++index) std::ofstream(video::frameFile(dir, index + 1)) << pictures[size_t(index)];
-    // Recording started at frame 3, and frames 5, 6 and 8 were dropped.
-    video::fillFrameGaps(dir, {3, 4, 7, 9});
+    video::holdPictures(dir, {1, 3, 2, 2});
     std::string played;
     int number = 1;
     for (; fs::exists(video::frameFile(dir, number)); ++number) {
@@ -23,8 +22,8 @@ int main() {
         played.append(std::istreambuf_iterator<char>(file), {});
     }
     fs::remove_all(dir);
-    if (played != "abbbccd") {
-        std::cerr << "FAIL expected abbbccd, got " << played << "\n";
+    if (played != "abbbccdd") {
+        std::cerr << "FAIL expected abbbccdd, got " << played << "\n";
         return 1;
     }
     std::cout << "PASS video_frame_gaps\n";

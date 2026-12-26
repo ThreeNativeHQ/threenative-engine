@@ -25,6 +25,7 @@
 #include <thread>
 #include <mutex>
 #include <condition_variable>
+#include <algorithm>
 #include <atomic>
 #include <queue>
 #include <iostream>
@@ -59,7 +60,7 @@ bool checkFFmpegAvailable() {
 
 // Convert WebP to MP4 using FFmpeg
 bool doConvertWebPToMP4(const std::string& webpPath, const std::string& mp4Path, int fps, bool deleteWebp, bool quiet,
-                        const std::vector<int>& frameNumbers) {
+                        const std::vector<int>& pictureLengths) {
     if (!checkFFmpegAvailable()) {
         if (!quiet) {
             std::cerr << "[Video] FFmpeg not found. WebP file saved: " << webpPath << std::endl;
@@ -120,8 +121,8 @@ bool doConvertWebPToMP4(const std::string& webpPath, const std::string& mp4Path,
 
             if (frameNum > 1) {
                 if (!quiet) std::cout << "[Video] Extracted " << (frameNum - 1) << " frames, encoding to MP4..." << std::endl;
-                if (frameNumbers.size() == static_cast<size_t>(frameNum - 1)) video::fillFrameGaps(tempDir, frameNumbers);
-                else if (!quiet) std::cerr << "[Video] Dropped frames have no place in the MP4: it plays too fast" << std::endl;
+                if (pictureLengths.size() == static_cast<size_t>(frameNum - 1)) video::holdPictures(tempDir, pictureLengths);
+                else if (!quiet) std::cerr << "[Video] Not every picture was extracted: the MP4 plays too fast" << std::endl;
 
                 std::string ffmpegCmd = "ffmpeg -y -framerate " + std::to_string(fps) +
                     " -i \"" + tempDir.string() + "/frame_%04d.webp\" -c:v libx264 -pix_fmt yuv420p -crf 18 \"" + mp4Path + "\"";
@@ -421,10 +422,9 @@ public:
         // Note: Encoder will be created when we know the frame dimensions
         encoder_ = nullptr;
         frameNumber_ = 0;
-        timestampMs_ = 0;
         frameDurationMs_ = 1000 / config_.fps;
         encodedFrames_ = 0;
-        encodedNumbers_.clear();
+        pictureLengths_.clear();
         droppedFrames_ = 0;
 
         startTime_ = std::chrono::high_resolution_clock::now();
@@ -514,7 +514,7 @@ public:
                 mp4Path += ".mp4";
             }
 
-            if (doConvertWebPToMP4(webpPath_, mp4Path, config_.fps, true, false, encodedNumbers_)) {
+            if (doConvertWebPToMP4(webpPath_, mp4Path, config_.fps, true, false, pictureLengths_)) {
                 std::cout << "[GPUReadbackRecorder] Converted to MP4: " << mp4Path << std::endl;
             }
         }
@@ -630,9 +630,7 @@ private:
 
         WebPPictureFree(&pic);
 
-        timestampMs_ = timestampMs + frameDurationMs_;  // end of this frame, for finalizeWebP
         encodedFrames_++;
-        encodedNumbers_.push_back(frame.frameNumber);
         stats_.encodedFrames = encodedFrames_;
 
         return true;
@@ -644,8 +642,8 @@ private:
             return false;
         }
 
-        // Add final null frame
-        if (!WebPAnimEncoderAdd(encoder_, nullptr, timestampMs_, nullptr)) {
+        // Add final null frame, at the end of the last recorded frame, also when that one was dropped
+        if (!WebPAnimEncoderAdd(encoder_, nullptr, frameNumber_ * frameDurationMs_, nullptr)) {
             std::cerr << "[GPUReadbackRecorder] Failed to finalize animation" << std::endl;
             return false;
         }
@@ -658,6 +656,15 @@ private:
             std::cerr << "[GPUReadbackRecorder] Failed to assemble animation: "
                       << WebPAnimEncoderGetError(encoder_) << std::endl;
             return false;
+        }
+
+        if (WebPMux* mux = WebPMuxCreate(&webpData, 0)) {
+            WebPMuxFrameInfo picture;
+            for (uint32_t number = 1; WebPMuxGetFrame(mux, number, &picture) == WEBP_MUX_OK; ++number) {
+                pictureLengths_.push_back(std::max(1, picture.duration / frameDurationMs_));
+                WebPDataClear(&picture.bitstream);
+            }
+            WebPMuxDelete(mux);
         }
 
         // Write to file
@@ -708,10 +715,9 @@ private:
 
     // Frame tracking
     int frameNumber_ = 0;
-    int timestampMs_ = 0;
     int frameDurationMs_ = 16;
     std::atomic<int> encodedFrames_{0};
-    std::vector<int> encodedNumbers_;  // the frame number of each encoded picture, written by the encoder thread
+    std::vector<int> pictureLengths_;  // how many frames each picture of the finished WebP stands for
     std::atomic<int> droppedFrames_{0};
     uint32_t width_ = 0;
     uint32_t height_ = 0;
