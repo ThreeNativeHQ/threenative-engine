@@ -74,9 +74,8 @@ std::shared_ptr<Texture> Texture::clone() const {
         // DepthTexture.copy in r188 replaces the shared source after Texture.copy marks it dirty.
         // Start with fresh storage so every reference member binds to this clone's source.
         auto copy = std::make_shared<Texture>();
-        copy->depthTexture = true;
-        copy->width = width;
-        copy->height = height;
+        copy->compareFunction = compareFunction;
+        copy->initDepth(width, height, depthType(), imageSource->omittedWidth, imageSource->omittedHeight);
         copy->depth = depth;
         copy->name = name;
         copy->source = source;
@@ -111,6 +110,21 @@ std::shared_ptr<Texture> Texture::clone() const {
     copy->setVersion(0);  // Start a new upload history over the shared source.
     copy->needsUpdate();
     return copy;
+}
+
+void Texture::initDepth(uint32_t w, uint32_t h, double publicType, bool omitWidth, bool omitHeight) {
+    TN_TRACE_OPERATION();
+    depthTexture = true;
+    imageSource->storageDimensions = 3;
+    imageSource->omittedWidth = omitWidth;
+    imageSource->omittedHeight = omitHeight;
+    width = w;
+    height = h;
+    otherDepthType = publicType;
+    type = publicType == 1014 || publicType == 1015 ? uint16_t(publicType) : 0;
+    format = 1026;
+    flipY = generateMipmaps = false;
+    minFilter = magFilter = uint16_t(TextureFilter::Nearest);
 }
 
 void Texture::initStorage(uint32_t w, uint32_t h, uint32_t d, bool isVolume) {

@@ -27,7 +27,6 @@ import { defineToneMappingLibrary } from "../../../../three-native/src/tone-mapp
 import { ShadowMap } from "../../../../three-native/src/shadow-map.ts";
 import { defineSphereReflectionCapture } from "../../../../three-native/src/sphere-reflection-capture.ts";
 import { defineRenderTargets, textureCopyArguments } from "../../../../three-native/src/render-target.ts";
-import { defineStorageImages } from "../../../../three-native/src/object-surface.ts";
 import { defineQuadMesh } from "../../../../three-native/src/quad-mesh.ts";
 import { defineTempNode } from "../../../../three-native/src/temp-node.ts";
 import { defineRendererUtils } from "../../../../three-native/src/renderer-utils.ts";
@@ -36,7 +35,6 @@ import { GPU_STAGES, SHADOW_STAGE } from "../../../../three-native/src/gpu-stage
 export const { StorageTexture, Storage3DTexture, MeshBasicNodeMaterial, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, SpriteNodeMaterial } = globalThis;
 Object.setPrototypeOf(StorageTexture.prototype, globalThis.Texture.prototype);
 Object.setPrototypeOf(Storage3DTexture.prototype, globalThis.Texture.prototype);
-defineStorageImages(globalThis);
 Object.setPrototypeOf(MeshBasicNodeMaterial.prototype, globalThis.MeshBasicMaterial.prototype);
 Object.setPrototypeOf(MeshStandardNodeMaterial.prototype, globalThis.MeshStandardMaterial.prototype);
 Object.setPrototypeOf(MeshPhysicalNodeMaterial.prototype, globalThis.MeshPhysicalMaterial.prototype);

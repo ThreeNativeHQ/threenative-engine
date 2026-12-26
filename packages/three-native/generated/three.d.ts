@@ -760,6 +760,7 @@ export declare const DepthStencilFormat: 1027;
 /** Catalog supported: three/DepthTexture. */
 export declare class DepthTexture extends Texture {
 constructor(width?: number, height?: number, type?: number);
+compareFunction: number | null;
 
   dispose(): void;
 }

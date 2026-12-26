@@ -909,8 +909,8 @@ void registerTextureFields(ClassBinding& b, std::string cls) {
     b.methods["clone"] = [cls](void* self, const Args&, Store& store) {
         return store.share(cls, as<Texture>(self)->clone());
     };
-    b.getters["image.width"] = [](void* self) { return Value::of(double(as<Texture>(self)->width)); };
-    b.getters["image.height"] = [](void* self) { return Value::of(double(as<Texture>(self)->height)); };
+    b.getters["image.width"] = [](void* self) { return as<Texture>(self)->imageSource->omittedWidth ? Value::undefined() : Value::of(double(as<Texture>(self)->width)); };
+    b.getters["image.height"] = [](void* self) { return as<Texture>(self)->imageSource->omittedHeight ? Value::undefined() : Value::of(double(as<Texture>(self)->height)); };
     b.getters["image.data"] = [](void* self) {
         const auto& bytes = as<Texture>(self)->data;
         return Value::list({bytes.begin(), bytes.end()});
@@ -1212,6 +1212,10 @@ void registerTextureBindings(Registry& classes) {
     source.getters["__storageSize"] = [](void* self) {
         const auto& data = *as<TextureSource>(self);
         if (!data.storageDimensions) return Value::undefined();
+        if (data.omittedWidth || data.omittedHeight)
+            return Value::array({data.omittedWidth ? Value::undefined() : Value::of(double(data.width)),
+                                 data.omittedHeight ? Value::undefined() : Value::of(double(data.height)),
+                                 Value::of(double(data.depth))});
         if (data.storageDimensions == 2) return Value::list({double(data.width), double(data.height)});
         return Value::list({double(data.width), double(data.height), double(data.depth)});
     };
@@ -1367,16 +1371,30 @@ void registerTextureBindings(Registry& classes) {
     }
     auto& depth = classes["DepthTexture"];
     registerTextureFields(depth, "DepthTexture");
+    depth.getters["compareFunction"] = [](void* self) {
+        const auto compare = as<Texture>(self)->compareFunction;
+        return compare ? Value::of(double(compare)) : Value{};
+    };
+    depth.setters["compareFunction"] = [](void* self, const Value& v) {
+        auto& compare = as<Texture>(self)->compareFunction;
+        if (v.kind == Value::Kind::Null) { compare = 0; return; }
+        const auto code = number(v);
+        if (code < 512 || code > 519 || code != std::floor(code))
+            throw Unsupported{"DepthTexture.compareFunction expects null or a comparison constant"};
+        compare = uint16_t(code);
+    };
+    depth.getters["type"] = [](void* self) { return Value::of(as<Texture>(self)->depthType()); };
+    depth.setters["type"] = [](void* self, const Value& v) {
+        if (number(v) != as<Texture>(self)->depthType()) throw Unsupported{"texture.type is fixed by the texture's data"};
+    };
     depth.ctor = [](const Args& a, Store&) -> std::shared_ptr<void> {
-        const double width = optional(a, 0, 1), height = optional(a, 1, 1), type = optional(a, 2, 1014);
-        if (a.size() > 3 || width < 1 || height < 1 || width > 16384 || height > 16384 ||
-            width != std::floor(width) || height != std::floor(height) || (type != 1014 && type != 1015))
-            throw Unsupported{"DepthTexture needs integer extents in [1, 16384] and UnsignedIntType or FloatType"};
+        const auto omitted = [&](size_t i) { return i >= a.size() || a[i].kind == Value::Kind::Undefined; };
+        const double width = omitted(0) ? 0 : number(a[0]), height = omitted(1) ? 0 : number(a[1]);
+        if (a.size() > 3 || width < 0 || height < 0 || width > 16384 || height > 16384 ||
+            width != std::floor(width) || height != std::floor(height))
+            throw Unsupported{"DepthTexture needs integer extents in [0, 16384]"};
         auto texture = std::make_shared<Texture>();
-        texture->depthTexture = true; texture->width = uint32_t(width); texture->height = uint32_t(height);
-        texture->type = uint16_t(type); texture->format = 1026;
-        texture->flipY = false; texture->generateMipmaps = false;
-        texture->minFilter = texture->magFilter = uint16_t(TextureFilter::Nearest);
+        texture->initDepth(uint32_t(width), uint32_t(height), omitted(2) ? 1014 : number(a[2]), omitted(0), omitted(1));
         return texture;
     };
     // three's RenderTarget (PRD-551): its size, type and colour texture. The renderer facades draw into it

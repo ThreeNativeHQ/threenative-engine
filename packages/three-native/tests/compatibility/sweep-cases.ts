@@ -352,11 +352,57 @@ function constructorCases(
 ): ICase[] {
   const parameters = entry?.constructor;
   if (!Array.isArray(parameters) || parameters.length === 0) return [];
-  return typedLists(`new ${className}`, parameters, ungenerated).map((list) => ({
+  const lists = typedLists(`new ${className}`, parameters, ungenerated);
+  if (className === "DepthTexture") {
+    // Keep every numeric variant, and exercise the two supported depth attachment types as well.
+    lists.push(
+      { label: "7, 5, UnsignedIntType", make: () => [7, 5, 1014] },
+      { label: "7, 5, FloatType", make: () => [7, 5, 1015] },
+    );
+  }
+  return lists.map((list) => ({
     id: `new ${className}(${list.label})`,
     run: (ns: Ns, measure: Measure) => {
       const args = list.make(ns);
       const result = measure(() => neu(ns, className, ...args));
+      if (className === "DepthTexture") {
+        const texture = result as import("three").DepthTexture &
+          StorageProbe & {
+            isTexture: boolean;
+            isDepthTexture: boolean;
+            compareFunction: unknown;
+            image: { depth: number };
+          };
+        const { source, image } = texture;
+        // An omitted dimension is present but undefined on the image. Texture's getters report 0.
+        return new ObservedEffect([
+          Number(texture.isTexture === true),
+          Number(texture.isDepthTexture === true),
+          Number(texture.isArrayTexture === false),
+          Number(texture.source === source),
+          Number(source.data === image),
+          Number(texture.image === image),
+          Number(Object.hasOwn(image, "width")),
+          Number(Object.hasOwn(image, "height")),
+          Number(image.width === undefined),
+          Number(image.height === undefined),
+          image.width === undefined ? 0 : image.width,
+          image.height === undefined ? 0 : image.height,
+          image.depth,
+          texture.width,
+          texture.height,
+          texture.depth,
+          texture.type,
+          texture.format,
+          texture.magFilter,
+          texture.minFilter,
+          Number(texture.flipY === false),
+          Number(texture.generateMipmaps === false),
+          Number(texture.compareFunction === null),
+          texture.version,
+          source.version,
+        ]);
+      }
       if (className !== "StorageTexture" && className !== "Storage3DTexture") return result;
       const target = result as Obj;
       const texture = result as StorageProbe;
@@ -2129,10 +2175,22 @@ function methodCase(
         target.needsUpdate = true;
         (target.offset as Obj).x = 0.25;
         const source = target.source as Obj;
-        if (className === "DepthTexture") source.dataReady = false;
+        if (className === "DepthTexture") {
+          source.dataReady = false;
+          target.compareFunction = 518;
+        }
         if (className === "DataArrayTexture") target.wrapR = 1002; // MirroredRepeatWrapping
         const before = source.version as number;
         const copy = measure(() => (fn as Fn).apply(target, args), target, "version") as Obj;
+        const comparison = [];
+        if (className === "DepthTexture") {
+          comparison.push(Number(copy.compareFunction === 518));
+          target.compareFunction = null;
+          comparison.push(
+            Number(target.compareFunction === null),
+            Number(copy.compareFunction === 518),
+          );
+        }
         const offset = copy.offset as { x: number };
         const x = offset.x;
         offset.x = 0.75;
@@ -2146,6 +2204,7 @@ function methodCase(
                 (copy.image as Obj).depth as number,
               ]
             : []),
+          ...comparison,
           Number(copy.isStorageTexture === true),
           Number(copy.name === target.name),
           target.version as number,

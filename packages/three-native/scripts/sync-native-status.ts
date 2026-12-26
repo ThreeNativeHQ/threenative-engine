@@ -65,6 +65,7 @@ const unknown: string[] = [];
 
 /** A bound field whose three type the catalog narrows to what the binding accepts. */
 const FIELD_TYPE_OVERRIDE: Record<string, string> = {
+  "DepthTexture.compareFunction": "number | null",
   // @types/three's RenderTarget<TTexture> is generic; the engine's target colour is a Texture.
   "RenderTarget.texture": "Texture",
   // The 2D curves a CurvePath holds; `Curve` itself is not a catalog class.

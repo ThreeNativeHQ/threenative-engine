@@ -1022,7 +1022,10 @@ export function defineBrowserClasses(
     const preserveUndefined = (value: unknown) =>
       value === undefined ? undefined : toEngine(value);
     const constructorArgument =
-      name === "Data3DTexture" || name === "Mesh" || name === "BatchedMesh"
+      name === "DepthTexture" ||
+      name === "Data3DTexture" ||
+      name === "Mesh" ||
+      name === "BatchedMesh"
         ? preserveUndefined
         : toEngine;
     const engineClass = class {

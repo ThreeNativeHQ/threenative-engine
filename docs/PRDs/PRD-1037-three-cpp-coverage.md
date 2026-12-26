@@ -285,6 +285,12 @@ Both targets failed five checks for default geometry, default material and type 
 
 All five passed on both targets without losing prior passes. Paired passes reached 11,452/20,328. There are 727 gaps per backend. Ordered matches stayed at 5,786 across 89 method IDs. Raw core stayed at 1,302/2,727. Type checking, 232 focused tests, Wasm smoke, three ABI and eight V8 groups passed. Native fixtures retained 96 passes and 111 blocked. A separate Wasm check rejects null geometry while retaining null material. Batched material array drawing remains unverified. Both acceptance checks stay open.
 
+### Depth image construction and comparison metadata
+
+All 18 constructor probes failed on each target before the fix, including two added controls for supported GPU types. A stronger clone check caught the missing comparison setter. C++ now keeps omitted dimensions separate from zero, preserves exact public type values and copies the nullable comparison mode into an independent depth source. Invalid GPU dimensions and formats are rejected before cache lookup. A non-null comparison mode still permits raw depth loads.
+
+Paired passes reached 11,472/20,330 with all earlier passes retained. Both targets pass the 18 constructors and the stronger clone check. Each still has 715 gaps, 2,506 unsupported and 4,992 class-blocked cases. Ordered matches remain 5,786 across 89 sampled method IDs. Raw core is 1,303/2,727. Type checking, 233 focused tests, Wasm smoke, five ABI and eight V8 groups passed. Debian ran 831 passes and three skips. Native fixtures retained 96 passes and 111 blocked. Both renderer objects compiled. The depth shader emitted a raw load without a comparison sampler. GPU execution and comparison sampling remain unverified. Both acceptance checks stay open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

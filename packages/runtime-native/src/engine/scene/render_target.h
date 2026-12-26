@@ -50,6 +50,7 @@ public:
         texture->height = height;
         for (const auto& attachment : more) attachment->setSize(w, h);
         if (depthTexture && (depthTexture->width != width || depthTexture->height != height)) {
+            depthTexture->imageSource->omittedWidth = depthTexture->imageSource->omittedHeight = false;
             depthTexture->width = width; depthTexture->height = height; depthTexture->needsUpdate();
         }
     }

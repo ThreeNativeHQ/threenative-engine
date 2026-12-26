@@ -2910,6 +2910,7 @@ void data_texture_bytes() {
     const auto depthCopy = depth.clone();
     CHECK(depthCopy->depthTexture && depthCopy->width == 13 && depthCopy->height == 7);
     CHECK(depthCopy->format == 1026 && depthCopy->type == 1015);
+    CHECK(depthCopy->depthType() == 1015);
     CHECK(depthCopy->offset.x == 0.25 && depthCopy->matrix.elements[6] == 0.125);
     CHECK(depthCopy->imageSource != depth.imageSource && depthCopy->dataReady);
     CHECK(depthCopy->version() == 1 && depthCopy->imageSource->version == 0);
@@ -4497,6 +4498,8 @@ void starter_post_bindings() {
     const tn_value_t depthArgs[]{num(64.0), num(32.0)};
     CHECK(tn_construct(context, "DepthTexture", depthArgs, 2, &depth, &diagnostic) == TN_OK);
     if (depth.type) {
+        const auto compare = num(518);
+        CHECK(tn_set(depth, "compareFunction", &compare, &diagnostic) == TN_OK);
         const auto* object = tn::abi::objectOf(depth);
         const auto sampled = call("texture", {TslArg::objectOf("DepthTexture", object->ptr), TslArg::of(g::uv())});
         tn::engine::shader::Program p(tn::engine::shader::Stage::Fragment);
@@ -4506,6 +4509,9 @@ void starter_post_bindings() {
         const auto stage = tn::engine::shader::buildStage(p);
         CHECK(stage.wgsl.ok());
         CHECK(stage.wgsl.code.find("texture_depth_2d") != std::string::npos);
+        CHECK(stage.wgsl.code.find("textureLoad") != std::string::npos);
+        CHECK(stage.wgsl.code.find("sampler_comparison") == std::string::npos);
+        CHECK(stage.wgsl.code.find("textureSampleCompare") == std::string::npos);
         tn_handle_t target{};
         CHECK(tn_construct(context, "RenderTarget", depthArgs, 2, &target, &diagnostic) == TN_OK);
         const auto attachment = ref(depth);

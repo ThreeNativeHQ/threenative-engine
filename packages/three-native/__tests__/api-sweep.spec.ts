@@ -346,6 +346,73 @@ it("detects a world update delegated to a different object", () => {
   expect(runCases(world, upstream, () => ({ Object3D: Wrong })).outcomes[id]).toBe("mismatch");
 });
 
+it("checks depth construction before GPU use, including omitted extents and exact types", () => {
+  const upstream = { DepthTexture };
+  const parameters = ["width", "height", "type"].map((name) => ({
+    name,
+    type: "number",
+    optional: true,
+  }));
+  const { cases } = buildCases(
+    upstream,
+    new Map([["DepthTexture", { name: "DepthTexture", kind: "class", constructor: parameters }]]),
+  );
+  const selected = cases.filter((c) => c.id.startsWith("new DepthTexture("));
+  expect(selected).toHaveLength(18);
+  const report = runCases(selected, upstream, () => upstream);
+  expect(Object.values(report.outcomes)).toEqual(selected.map(() => "pass"));
+  expect(report.outcomes["new DepthTexture(7, 5, UnsignedIntType)"]).toBe("pass");
+  class ZeroForMissing extends DepthTexture {
+    constructor(width = 0, height = 0) {
+      super(width, height);
+    }
+  }
+  class Clamped extends DepthTexture {
+    constructor(width: number, height: number) {
+      super(width || 1, height || 1);
+    }
+  }
+  class Truncated extends DepthTexture {
+    constructor(width: number, height: number, type: number) {
+      super(width, height, Math.trunc(type));
+    }
+  }
+  class LostType extends DepthTexture {
+    constructor(width: number, height: number) {
+      super(width, height, 1014);
+    }
+  }
+  class Detached extends DepthTexture {
+    constructor(width: number, height: number) {
+      super(width, height);
+      Object.defineProperty(this, "image", {
+        value: { ...(this as unknown as { image: object }).image },
+      });
+    }
+  }
+  class Dirty extends DepthTexture {
+    constructor(width: number, height: number) {
+      super(width, height);
+      this.needsUpdate = true;
+    }
+  }
+  for (const [args, candidate] of [
+    ["", ZeroForMissing],
+    ["1", ZeroForMissing],
+    ["0, 1", Clamped],
+    ["1, 1, 2.5", Truncated],
+    ["7, 5, FloatType", LostType],
+    ["1, 1", Detached],
+    ["1, 1", Dirty],
+  ] as const) {
+    const id = `new DepthTexture(${args})`;
+    const probe = selected.filter((c) => c.id === id);
+    expect(runCases(probe, upstream, () => ({ DepthTexture: candidate })).outcomes[id]).toBe(
+      "mismatch",
+    );
+  }
+});
+
 it("compares storage dimensions, live image identity and resize disposal on both texture kinds", () => {
   const upstream = { StorageTexture, Storage3DTexture };
   const { cases } = buildCases(
@@ -504,6 +571,13 @@ it("detects a shared depth source and a reset array wrap mode", () => {
       return copy;
     }
   }
+  class LostComparison extends DepthTexture {
+    override clone() {
+      const copy = super.clone();
+      Object.defineProperty(copy, "compareFunction", { value: null });
+      return copy;
+    }
+  }
   class ResetWrap extends DataArrayTexture {
     override clone() {
       const copy = super.clone();
@@ -515,6 +589,11 @@ it("detects a shared depth source and a reset array wrap mode", () => {
   const { cases } = buildCases(upstream, new Map());
   const ids = ["DepthTexture.clone()", "DataArrayTexture.clone()"];
   const clones = cases.filter((c) => ids.includes(c.id));
+  expect(
+    runCases(clones, upstream, () => ({ ...upstream, DepthTexture: LostComparison })).outcomes[
+      "DepthTexture.clone()"
+    ],
+  ).toBe("mismatch");
   const wrong = runCases(clones, upstream, () => ({
     DepthTexture: SharedDepth,
     DataArrayTexture: ResetWrap,

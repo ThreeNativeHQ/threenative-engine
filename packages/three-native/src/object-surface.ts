@@ -881,7 +881,7 @@ function defineCurveCache(ctor: Constructor) {
 
 // Clones share the Source and its live dimensions, even when a caller first reads source.data.
 export function defineStorageImages(classes: Readonly<Record<string, unknown>>) {
-  type Source = { readonly __storageSize?: number[] };
+  type Source = { readonly __storageSize?: (number | undefined)[] };
   type Storage = { readonly source: Source };
   const ctor = classes.Source as Constructor | undefined;
   if (!ctor || !Object.hasOwn(ctor.prototype, "__storageSize")) return;
@@ -900,7 +900,7 @@ export function defineStorageImages(classes: Readonly<Record<string, unknown>>) 
     images.set(source, view);
     return view;
   }
-  for (const name of ["StorageTexture", "Storage3DTexture"]) {
+  for (const name of ["StorageTexture", "Storage3DTexture", "DepthTexture"]) {
     const cls = classes[name] as Constructor | undefined;
     if (!cls) continue;
     const field = Object.getOwnPropertyDescriptor(cls.prototype, "source");
@@ -929,13 +929,13 @@ export function defineStorageImages(classes: Readonly<Record<string, unknown>>) 
       width: {
         configurable: true,
         get(this: Storage) {
-          return this.source.__storageSize?.[0];
+          return this.source.__storageSize?.[0] ?? 0;
         },
       },
       height: {
         configurable: true,
         get(this: Storage) {
-          return this.source.__storageSize?.[1];
+          return this.source.__storageSize?.[1] ?? 0;
         },
       },
       depth: {

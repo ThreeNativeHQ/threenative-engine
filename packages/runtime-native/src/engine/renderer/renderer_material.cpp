@@ -662,6 +662,8 @@ const Renderer::MaterialTexture* Renderer::pendingTexturePlaceholder(bool normal
 
 const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& texture, bool allowDeferred, bool normal,
                                                            bool clear) {
+    if (texture.depthTexture && (!texture.width || !texture.height || (texture.type != 1014 && texture.type != 1015)))
+        throw std::runtime_error("TN_NATIVE_DEPTH_UNSUPPORTED: expected nonempty UnsignedIntType or FloatType");
     // A render target's texture is that target's last render, borrowed from its own renderer; every other
     // texture answers from its own record below. Ask the weak_ptr which one this is before locking it: a
     // texture that never had a target holds no control block, and that is the shape most draws sample (FM3).

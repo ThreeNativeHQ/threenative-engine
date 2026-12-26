@@ -162,6 +162,7 @@ struct TextureMipmap {
 
 struct TextureSource {
     uint8_t storageDimensions = 0;
+    bool omittedWidth = false, omittedHeight = false;
     uint32_t storageRevision = 0;
     std::vector<uint8_t> data;
     /** A compressed image's levels, finest first, in `mipmapFormat`; `data` stays empty then. */
@@ -218,6 +219,9 @@ public:
     uint32_t& height = imageSource->height;
     uint32_t& depth = imageSource->depth;   // slices of a Data3DTexture, stored one after another
     bool depthTexture = false;
+    uint16_t compareFunction = 0;  // No comparison (three's null).
+    double otherDepthType = 0;
+    [[nodiscard]] double depthType() const { return type ? double(type) : otherDepthType; }
     bool storageTexture = false, mipmapsAutoUpdate = true;
     bool volume = false;  // three's isData3DTexture: uploaded and sampled as a 3D texture, at any depth
     bool array = false;   // three's isDataArrayTexture: `depth` layers of one 2D size, each with its own mip chain
@@ -341,6 +345,7 @@ public:
         return level;
     }
 
+    void initDepth(uint32_t w, uint32_t h, double publicType, bool omitWidth, bool omitHeight);
     void initStorage(uint32_t w, uint32_t h, uint32_t d, bool isVolume);
     void setSize(uint32_t w, uint32_t h, uint32_t d);
     /** Retire the GPU copy without marking the shared image or the texture dirty. */

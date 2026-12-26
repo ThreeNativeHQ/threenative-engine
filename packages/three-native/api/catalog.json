@@ -6021,7 +6021,17 @@
           "optional": true
         }
       ],
-      "fields": [],
+      "fields": [
+        {
+          "name": "compareFunction",
+          "type": "number | null",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        }
+      ],
       "methods": [
         {
           "name": "dispose",

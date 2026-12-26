@@ -11,6 +11,7 @@ import {
   defineObjectSurface,
   defineClassStatics,
   defineObjectDispose,
+  defineStorageImages,
   defineTypeFlags,
 } from "../../../../three-native/src/object-surface.ts";
 import { definePropertyBinding } from "../../../../three-native/src/property-binding.ts";
@@ -552,6 +553,7 @@ for (const name of [
   };
 }
 defineTypeFlags(globalThis);
+defineStorageImages(globalThis);
 defineClassStatics(globalThis);
 // The Wasm facade gets these flags from the catalog. Keep native wrapper chains intact since
 // a base class method can require a different native receiver.
