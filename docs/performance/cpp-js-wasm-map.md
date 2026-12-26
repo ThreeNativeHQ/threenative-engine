@@ -546,8 +546,11 @@ A counter from `Area3D` removed the walk between contacts, with tests. The walk 
 - **Closed levers:** `UseSkiaForComposition=0` (about 5% more pictures), `UnifyDamagedRegions=0` (the page still repaints 100%), and a read in strips of 64 rows (31% more CPU on the HUD thread).
 - **On develop, off by default (#1044):** with `TN_UI_WPE=1` the page of WPE WebKit stays on the graphics card, as DMA-BUF pictures that Dawn imports. Card memory of the page process in a large game: 563 to 584 MB, against 572 to 589 MB for the old page.
 - **Against web, one run (load 12 to 15), with that page:** the large game runs at 139 and 118 pictures a second against 80 and 80. The HUD changes 54 and 53 times a second against 59 and 56.
-- **Closed levers for a late game state:** a page clock that starts when news arrives, and a present that waits for the page. Up to three paired runs each, no gain.
-- **Open:** a game state reaches the HUD about one refresh later than on web at 60 Hz (47 to 54 ms against 30 to 31 ms). [PRD-1034](../PRDs/performance/PRD-1034-the-react-hud-costs-the-same-on-native-as-on-web.md) holds the numbers.
+- **Late game state, cause found:** the headless window of WPE has no screen, so WebKit drew the page on a 16 ms timer of its own. A state waited 9.3 ms (median) for its picture, now 0.8 ms. The player supplies a screen, and its beat follows the game (`native/ui-overlay/src/wpe.rs`).
+- **Two levers open again:** a page clock that starts when news arrives, and a present that waits for the page, were closed here with the reason that the page needs longer to draw. That reason was wrong. With the supplied screen both work.
+- **Input:** the player gave keys and mouse to the game at the 60 Hz tick only. It now gives them before each picture, as a browser does.
+- **Against web at 60 Hz, four paired runs of 25 samples (load 6 to 11), medians:** key 32 to 35 ms, before 48 to 61 ms, web 16 to 31 ms. Mouse 31 to 34 ms, before 33 to 35 ms, web 17 to 31 ms. In two of the four runs web was one refresh faster than in the other two.
+- **Open:** the slowest 5% of the keys take 47 to 51 ms, on web 27 to 37 ms. A finished picture waits 7 to 24 ms in the display queue, because the frame loop drifts against the refresh. [PRD-1034](../PRDs/performance/PRD-1034-the-react-hud-costs-the-same-on-native-as-on-web.md) holds the numbers.
 
 ### P1: CPU profiles of real kits
 
