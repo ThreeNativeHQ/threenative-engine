@@ -1126,7 +1126,8 @@ struct Session {
     double gpuThreadCpuMs = -1;  // the GPU thread's CPU for the previous frame's present job
     double gpuJobCpuMs = -1;     // written by that job; copied above only after a wait
     std::chrono::steady_clock::time_point uiTakenAt;  // measured runs: drawUi took a new picture, for the next present
-    double uiPresentMs = -1;     // from there to its present, written by the present job; the frame's line reports it
+    double uiPresentMs = -1;     // from there to its present; the frame's line reports it once
+    double uiJobPresentMs = -1;  // written by the present job; moved above only after a wait
     // PRD-613: the encode half of the frame (every pass, main and reflections) runs here, off the game
     // thread, while the next frame's JS runs. On by default; TN_RENDER_THREAD=0 turns it off and GPU timing runs
     // keep it off. It needs the GPU thread.
@@ -1167,6 +1168,7 @@ struct Session {
             if (pendingPresent) std::exchange(pendingPresent, nullptr)();
             gpuThread->wait();
             gpuThreadCpuMs = gpuJobCpuMs;
+            if (uiJobPresentMs >= 0) uiPresentMs = std::exchange(uiJobPresentMs, -1);
         }
         if (renderThread && renderer) renderer->collectFrame();
         if (rethrow && renderError) std::rethrow_exception(std::exchange(renderError, nullptr));
@@ -1292,6 +1294,7 @@ void Session::serveUi() {
         presenter->width() != window.width || presenter->height() != window.height) return;
     waitRenderThread(false);
     if (!drawUi()) return;
+    uiTakenAt = {};  // uiPresentMs times the frames' own presents
     const auto format = static_cast<WGPUTextureFormat>(context->getPreferredFormat());
     if (auto plan = renderer->prepareBlit(format)) {
         *uiPresenting = true;
@@ -1389,6 +1392,8 @@ int Session::initialize() {
             renderThread->post([] { frameCriticalThread("tn-render"); });
             renderThread->wait();
             renderer->collectFrame();
+            // A frame whose present still waits shows these targets: it goes out before they are replaced.
+            renderer->beforeTargetsChange = [this] { waitRenderThread(false); };
             game.setRenderBarrier([this](bool touch) {
                 rendererTouched |= touch;
                 const auto begin = metrics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
@@ -1625,7 +1630,7 @@ int Session::initialize() {
                             auto plan = renderer->prepareBlit(format);
                             if (!plan) return;
                             gpuThread->post([plan = *plan, presenter = presenter.get(), queue,
-                                             stats = &gpuJobCpuMs, takenAt = &uiTakenAt, uiMs = &uiPresentMs, observation = endpoint.get(), presentationEpoch]() mutable {
+                                             stats = &gpuJobCpuMs, takenAt = &uiTakenAt, uiMs = &uiJobPresentMs, observation = endpoint.get(), presentationEpoch]() mutable {
                                 const double gpuBegin = threadCpuMs();
                                 Presenter::Frame frame;
                                 WGPUCommandBuffer commands = presenter->begin(frame) ? Renderer::encodeBlit(plan, frame.color) : nullptr;
@@ -1861,7 +1866,7 @@ int Session::initialize() {
                 // The previous frame's submit, acquire, blit and present, now off the game thread.
                 auto members = sample.members();
                 members.emplace_back("gpuThreadCpuMs", json::Value::makeNumber(gpuThreadCpuMs));
-                if (uiPresentMs >= 0) members.emplace_back("uiPresentMs", json::Value::makeNumber(uiPresentMs));
+                if (uiPresentMs >= 0) members.emplace_back("uiPresentMs", json::Value::makeNumber(std::exchange(uiPresentMs, -1)));
                 sample = json::Value::makeObject(std::move(members));
             }
             if (spans) {

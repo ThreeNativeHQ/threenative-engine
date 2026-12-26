@@ -728,6 +728,8 @@ public:
 
     /** Reallocates the targets; the next render draws at the new extent. Zero sizes clamp to 1. */
     void setSize(uint32_t width, uint32_t height);
+    /** The host's last use of the finished frame, called on the game thread before setSize releases it. */
+    std::function<void()> beforeTargetsChange;
     /** Scene fraction; applies only while the temporal resolve reconstructs the display frame. */
     void setRenderScale(float scale);
     bool temporalUpscale() const { return traa_ != nullptr; }

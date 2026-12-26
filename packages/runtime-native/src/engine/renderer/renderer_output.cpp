@@ -308,6 +308,7 @@ void Renderer::setSize(uint32_t width, uint32_t height) {
     const auto inputWidth = std::max(uint32_t(std::ceil(double(width) * 0.25)), uint32_t(std::round(double(width) * scale)));
     const auto inputHeight = std::max(uint32_t(std::ceil(double(height) * 0.25)), uint32_t(std::round(double(height) * scale)));
     if (width == width_ && height == height_ && inputWidth == inputWidth_ && inputHeight == inputHeight_) return;
+    if (beforeTargetsChange) beforeTargetsChange();
     gpu_.sync();  // a posted blit still reads the targets released here
     releaseTargets();
     width_ = width;
