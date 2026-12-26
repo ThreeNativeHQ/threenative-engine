@@ -232,6 +232,7 @@ PRD-1032 owns these rows.
 | S-1 | A native game that a test runner starts stands still at tick 0 when its start takes more than 12 ms before the first file load. A load waits for a tick, and the runner gives no tick before the scene is loaded (since #1013) | FIXED (`6198b35a48`), found by the stress lab. Red and green test |
 | S-2 | The V8 bridge refuses a list of engine objects in an options object. A native game with a level-of-detail model and a virtual shadow ends in its first frames with `TN_ABI error` | FIXED, found by the stress lab. Red and green test |
 | S-3 | JS Rapier host (`engine: "threejs"`): no sensor exit event after `setBodyTransform` | NOT REPRODUCED. A reviewer saw it one time. A new probe moved each of 4 body types into and out of 2 sensor types with `setBodyTransform`, in the JavaScript and in the Wasm host: both hosts gave the same events, and a dynamic body gave enter and exit |
+| S-4 | The stress lab ends in a segmentation fault on an Intel HD Graphics 620 (Mesa 26.2.5) after 16 to 39 ticks. The fault is inside `libvulkan_intel.so`, called from `RecordBeginRenderPass` in Dawn | open. The engine of 20 December does the same, so the waves did not cause it. Not known yet if the driver or an argument of the engine is wrong. A Debian laptop with Iris Xe ran the lab on 20 December |
 
 ## E. Closed, parked or rejected
 

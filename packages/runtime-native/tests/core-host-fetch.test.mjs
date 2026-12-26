@@ -40,7 +40,8 @@ it("serves a package entry by its tnpk: URL", async () => {
 });
 
 it("loads on while a playtest runner holds every tick: pictures alone open the turn a load waits for", async () => {
-  let wall = 0, picture;
+  let wall = 0;
+  let picture;
   globalThis.__tnWallMs = () => wall;
   globalThis.tn.onFrame = (callback) => { picture = callback; };
   globalThis.tn.surfaceSize = () => ({ width: 640, height: 360 });
