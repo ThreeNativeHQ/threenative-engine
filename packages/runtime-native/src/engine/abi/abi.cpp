@@ -49,6 +49,42 @@ extern "C" uint16_t tn_type_id(const char* name);
 // Lane "waste" counters (foundation/waste_counters.h), by their short name in this file.
 namespace waste = tn::engine::waste;
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#endif
+
+namespace {
+struct ConversionSample {
+    using Clock = std::chrono::steady_clock;
+    bool timing = false, counting = false;
+    Clock::duration elapsed{};
+    uint64_t calls = 0, callbacks = 0, bytes = 0, buffers = 0, lists = 0;
+};
+thread_local ConversionSample sample;
+}  // namespace
+
+// Benchmark-only controls. -1 disables, -2 counts, -3 times without counting.
+extern "C"
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+double tn_boundary_sample(int field) {
+    switch (field) {
+        case -1: case -2: case -3:
+            sample = {};
+            sample.counting = field == -2;
+            sample.timing = field == -3;
+            return 0;
+        case 0: return std::chrono::duration<double, std::milli>(sample.elapsed).count();
+        case 1: return double(sample.calls);
+        case 2: return double(sample.callbacks);
+        case 3: return double(sample.bytes);
+        case 4: return double(sample.buffers);
+        case 5: return double(sample.lists);
+        default: return -1;
+    }
+}
+
 namespace {
 
 std::atomic<uint64_t> gOwnership{0};  // see tn::abi::ownershipEpoch
@@ -178,7 +214,10 @@ struct tn_context : tn::binding::Store {
     const tn::binding::ClassBinding* lastClass = nullptr;
     const std::pair<const std::string, tn::binding::Method>* lastMethod = nullptr;
     // A nested callback can grow this deque without moving its caller's arguments.
-    std::deque<tn::binding::Args> scratchArgs;
+    struct Scratch {
+        tn::binding::Args generic, numbers[4], handle, floats;
+    };
+    std::deque<Scratch> scratchArgs;
     size_t argumentDepth = 0;
     struct Arguments {
         tn_context& context;
@@ -186,8 +225,8 @@ struct tn_context : tn::binding::Store {
             if (c.argumentDepth == c.scratchArgs.size()) c.scratchArgs.emplace_back();
             ++c.argumentDepth;
         }
-        tn::binding::Args& get() { return context.scratchArgs[context.argumentDepth - 1]; }
-        ~Arguments() { context.scratchArgs[--context.argumentDepth].clear(); }
+        Scratch& get() { return context.scratchArgs[context.argumentDepth - 1]; }
+        ~Arguments() { context.scratchArgs[--context.argumentDepth].generic.clear(); }
     };
     std::string scratchText;                  // a returned string, valid until the next call
     std::deque<std::vector<tn_value_t>> scratchValues;
@@ -516,6 +555,7 @@ const tn::binding::ClassBinding& bindingOf(const tn::binding::Object& object) {
 bool toBinding(tn_context* context, const tn_value_t* in, uint32_t count, tn::binding::Args& out, unsigned depth = 0,
                bool keepBytes = false) {
     if (depth > 64 || (count && !in)) return false;
+    if (sample.counting && out.size() + count > out.capacity()) ++sample.buffers;
     out.reserve(out.size() + count);  // one allocation, not a growth step per argument
     using Kind = tn::binding::Value::Kind;
     for (uint32_t i = 0; i < count; ++i) {
@@ -535,6 +575,11 @@ bool toBinding(tn_context* context, const tn_value_t* in, uint32_t count, tn::bi
                 break;
             case TN_VALUE_NUMBERS:
                 if (!v.numbers && v.count) return false;
+                if (sample.counting && v.count) {
+                    ++sample.lists;
+                    ++sample.buffers;
+                    sample.bytes += v.count * sizeof(double);
+                }
                 out.push_back(tn::binding::Value::list(v.count ? std::vector<double>(v.numbers, v.numbers + v.count) : std::vector<double>{}));
                 // A typed array names its type in `text` (null-terminated), as `a:Uint16Array:` does.
                 if (v.text) out.back().text = v.text;
@@ -552,7 +597,14 @@ bool toBinding(tn_context* context, const tn_value_t* in, uint32_t count, tn::bi
                 const std::string_view bytes(static_cast<const char*>(v.bytes), size_t(v.count) * size);
                 out.push_back(tn::binding::Value{Kind::Numbers, 0, std::string(type)});
                 if (keepBytes) out.back().bytes = bytes;
-                else out.back().numbers = tn::binding::typedArrayNumbers(type, bytes);
+                else {
+                    if (sample.counting && v.count) {
+                        ++sample.buffers;
+                        ++sample.lists;
+                        sample.bytes += bytes.size();
+                    }
+                    out.back().numbers = tn::binding::typedArrayNumbers(type, bytes);
+                }
                 break;
             }
             case TN_VALUE_ARRAY: {
@@ -635,6 +687,76 @@ void fromBinding(tn_context* context, tn_handle_t self, V&& in, tn_value_t* out,
         case Kind::ShaderNode: break; // graph values use the in-process node bridge
         case Kind::Refs: break; // an argument shape only; no binding returns one
     }
+}
+
+// Keep the common shapes constructed. Each depth owns its slots, including a nested call of the same shape.
+const tn::binding::Args* methodArguments(tn_context* context, tn_context::Scratch& scratch,
+                                         const tn_value_t* args, uint32_t count) {
+    using Kind = tn::binding::Value::Kind;
+    if (!count) return &scratch.generic;
+    if (count <= 4 && args[0].kind == TN_VALUE_NUMBER) {
+        auto& values = scratch.numbers[count - 1];
+        if (values.empty()) {
+            if (sample.counting) ++sample.buffers;
+            values.resize(count, tn::binding::Value{Kind::Number});
+            numberArguments(values);
+        }
+        for (uint32_t i = 0; i < count; ++i) {
+            if (args[i].kind != TN_VALUE_NUMBER) goto generic;
+            values[i].number = args[i].number;
+        }
+        return &values;
+    }
+    if (count == 1 && args[0].kind == TN_VALUE_HANDLE) {
+        auto& values = scratch.handle;
+        if (values.empty()) {
+            if (sample.counting) ++sample.buffers;
+            values.emplace_back(Kind::Ref).position = 1;
+        }
+        const auto h = args[0].handle;
+        values[0].text = h.context == context->objects.context() ? tn_context::refText(h) : "x";
+        return &values;
+    }
+    if (count == 1 && args->kind == TN_VALUE_BYTES && args->bytes && args->count && args->count <= 16 &&
+        args->text && std::strcmp(args->text, "Float32Array") == 0) {
+        auto& values = scratch.floats;
+        if (values.empty()) {
+            if (sample.counting) sample.buffers += 2;
+            values.emplace_back(Kind::Numbers, 0, "Float32Array").position = 1;
+            values[0].numbers.reserve(16);
+        }
+        auto& lanes = values[0].numbers;
+        if (sample.counting) sample.bytes += args->count * sizeof(float);
+        lanes.resize(args->count);
+        for (size_t i = 0; i < lanes.size(); ++i) {
+            float lane;
+            std::memcpy(&lane, static_cast<const char*>(args->bytes) + i * sizeof(float), sizeof(float));
+            lanes[i] = lane;
+        }
+        return &values;
+    }
+generic:
+    if (!toBinding(context, args, count, scratch.generic)) return nullptr;
+    numberArguments(scratch.generic);
+    return &scratch.generic;
+}
+
+// Only the two conversions are timed. A callback can re-enter during method(), outside both intervals.
+tn_status_t invokeConverted(tn_context* context, tn_handle_t self, void* target, const tn::binding::Method& method,
+                            const tn_value_t* args, uint32_t count, tn_value_t* result, tn_diagnostic_t* diagnostic) {
+    using Clock = ConversionSample::Clock;
+    if (sample.counting) ++sample.calls;
+    const bool timed = sample.timing;
+    const auto start = timed ? Clock::now() : Clock::time_point{};
+    tn_context::Arguments frame(*context);
+    const auto* in = methodArguments(context, frame.get(), args, count);
+    if (!in) return report(diagnostic, TN_ERROR_INVALID_ARGUMENT, 0, "TN_ABI_VALUE: bad value kind");
+    if (timed) sample.elapsed += Clock::now() - start;
+    auto answer = method(target, *in, *context);
+    const auto returned = timed ? Clock::now() : Clock::time_point{};
+    fromBinding(context, self, std::move(answer), result);
+    if (timed) sample.elapsed += Clock::now() - returned;
+    return TN_OK;
 }
 
 // Every binding throw stops here: Unsupported becomes TN_ERROR_UNSUPPORTED with its reason,
@@ -963,11 +1085,8 @@ tn_status_t invokeMethod(tn_handle_t self, MethodSlot& slot, const std::string& 
         slot = {&binding, &m->second};
     }
     return guarded(diagnostic, [&]() -> tn_status_t {
-        tn_context::Arguments frame(*context);
-        auto& in = frame.get();
-        if (!toBinding(context, args, count, in)) return report(diagnostic, TN_ERROR_INVALID_ARGUMENT, 0, "TN_ABI_VALUE: bad value kind");
-        numberArguments(in);
-        fromBinding(context, self, (*slot.method)(object->ptr.get(), in, *context), result);
+        const auto status = invokeConverted(context, self, object->ptr.get(), *slot.method, args, count, result, diagnostic);
+        if (status != TN_OK) return status;
         return ok(diagnostic);
     });
 }
@@ -1124,12 +1243,8 @@ tn_status_t tn_invoke(tn_handle_t self, const char* method, const tn_value_t* ar
         context->lastMethod = entry = &*found;
     }
     return guarded(diagnostic, [&]() -> tn_status_t {
-        tn_context::Arguments frame(*context);
-        auto& in = frame.get();
-        if (!toBinding(context, args, arg_count, in)) return report(diagnostic, TN_ERROR_INVALID_ARGUMENT, 0, "TN_ABI_VALUE: bad value kind");
-        numberArguments(in);
-        void* target = object->ptr.get();
-        fromBinding(context, self, entry->second(target, in, *context), result);
+        const auto status = invokeConverted(context, self, object->ptr.get(), entry->second, args, arg_count, result, diagnostic);
+        if (status != TN_OK) return status;
 #ifdef __EMSCRIPTEN__
         if (std::strcmp(method, "clone") == 0 && result->kind == TN_VALUE_HANDLE) {
             if (auto* cloned = tn::abi::objectOf(result->handle); cloned && tn::binding::isObject3DClass(cloned->cls)) {
@@ -1240,6 +1355,7 @@ tn_status_t tn_set_callback(tn_handle_t self, const char* name, tn_object_callba
         });
         auto callback = std::make_shared<const std::function<bool(const tn::binding::Value&, std::string&)>>(
             [invoke, owner, context, self](const tn::binding::Value& value, std::string& error) {
+                if (sample.counting) ++sample.callbacks;
                 tn_value_t arg{};
                 fromBinding(context, self, value, &arg);
                 char message[512] = {};

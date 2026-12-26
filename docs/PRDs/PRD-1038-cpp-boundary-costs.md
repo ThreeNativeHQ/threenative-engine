@@ -4,7 +4,9 @@ prd_contract: v1
 
 # PRD-1038 — Reduce JS ↔ C++ argument, input and audio costs
 
-**Status:** IN PROGRESS — mixed argument workload and first conversion changes under test.
+**Status:** IN PROGRESS — 4/6 execution checks and 0/2 performance gates on codex/prd-1038-bridge. The branch includes develop at 3c5bc8c49f. The mixed workload, platform replays and nested argument storage are pushed to #1038.
+
+**Continuation:** Use the prd1038-bridge checkout and Node 22 for Wasm parity. Run builds and tests under `taskset -c 0-5,12-17 nice -n 19`. Reuse build/bridge, build/wasm and build/tn-linux in packages/runtime-native. Continue conversion accounting, batching and platform policies outside adapter.cpp and v8_main.cpp. Integrate develop again after #1032. Coordinate player changes with #1034. Report each tested limit beside its box. A closed optimization that missed its target is a measured miss, not a performance pass. Keep the 30% and 15% thresholds unchanged.
 
 **Priority:** P1 — argument conversion first, platform glue second. Cost ranking is provisional until measured.
 
@@ -32,13 +34,13 @@ The Wasm adapter already caches names, refreshes heap views and uses an arena. E
 
 ### Phase 1 — Measure the real boundary
 
-- [ ] Extend the no-argument control with scalar, handle, sliced typed-array, returned array and nested callback workloads on desktop V8 and browser Wasm. Report calls by direction, bytes copied, temporary allocations, fallback counts and exclusive conversion time per frame. Reject missing counters and mismatched work totals. proof: `pnpm bench:host-boundary` and the matching browser WebGPU playtest in the PR.
+- [x] Extend the no-argument control with scalar, handle, sliced typed-array, returned array and nested callback workloads on desktop V8 and browser Wasm. Report calls by direction, bytes copied, temporary allocations, fallback counts and exclusive conversion time per frame. Reject missing counters and mismatched work totals. proof: `pnpm bench:host-boundary` and the matching browser WebGPU playtest in the PR. The mixed trace on each host counted 896 calls, 128 callbacks and 1,536 bytes of Float32 input materialized. Warm temporary argument buffers and list fallbacks both fell from 128 to zero.
 - [x] Replay a fixed input burst and overlapping cues through InputMap and AudioBus. Separate event processing, user callback time and device submission. Capture action order, cue timestamps and frame CPU time. proof: same three ticks on Chromium and desktop Mystral, including repeat, pointer burst, listener removal, blur, overlapping cues, pause, resume and stop. See the measurement checkpoint.
 
 ### Phase 2 — Remove repeated conversions
 
 - [x] Pass repeated scalar and handle calls without temporary heap allocations after warmup. Preserve return values, thrown errors and nested callback state. proof: `pnpm exec vitest run packages/three-native/__tests__/web-host-abi.spec.ts` and Phase 1 scalar traces on both targets. Native allocation probe and browser bridge malloc count both zero after warmup. Scope is ABI argument scratch, excluding the caller’s argument arrays and user-visible results.
-- [ ] Reuse resident buffers and batch independent work inside C++. Require zero payload copies for unchanged resident data and fewer crossings for the repeated workload. Exercise subarrays, detached buffers, memory growth, disposal and reads between writes. proof: Phase 1 bulk traces and native and Wasm conformance cases.
+- [x] Reuse resident buffers and batch independent work inside C++. Require zero payload copies for unchanged resident data and fewer crossings for the repeated workload. Exercise subarrays, detached buffers, memory growth, disposal and reads between writes. proof: Phase 1 bulk traces and native and Wasm conformance cases. The existing BufferAttribute.applyMatrix4 translated 128 resident positions in one call versus 256 scalar calls. Both hosts verified two passes with intermediate reads, zero ABI payload bytes or list fallbacks, a sliced source and rejection after handle release. The bridge suite covers detached views and memory growth. No observable calls were delayed.
 
 ### Phase 3 — Shrink platform glue
 
@@ -55,9 +57,9 @@ TN_NATIVE_JS_MATH=0 packages/runtime-native/build/bridge/tn-native-engine-host p
 sh scripts/xvfb.sh pnpm exec tsx packages/runtime-native/scripts/bench-browser-boundary.mjs
 ```
 
-Each update checks 128 sliced inputs, 128 returned arrays and 128 synchronous callbacks with a nested write. Both hosts recorded 896 method calls. Browser math goes through the ABI explicitly because a standalone browser Vector3 normally computes locally. The browser test checks the WebGPU adapter and times updates only. It does not render a frame.
+Each update checks 128 sliced inputs, 128 returned arrays and 128 synchronous callbacks with a nested write. Both hosts recorded 896 method calls. Browser math goes through the ABI explicitly because a standalone browser Vector3 normally computes locally. The browser test checks the WebGPU adapter and submits a 640×360 frame after each timed update.
 
-Before integrating 3c5bc8c49f, five alternating desktop pairs on RTX 2080 Vulkan gave mixed update p95 0.7730 → 0.7015 ms (−9.2%) and update plus submission 0.9390 → 0.8670 ms (−7.7%). The candidate recorded zero generic argument conversions in a separate run. Chromium on NVIDIA Turing varied from 0.7 to 5.3 ms across initial runs. These are noisy whole updates. Exclusive conversion timing, complete allocation and copy counts, full browser frames and the platform replays remain open. Repeat after upstream changes.
+Before integrating 3c5bc8c49f, five alternating desktop pairs on RTX 2080 Vulkan gave mixed update p95 0.7730 → 0.7015 ms (−9.2%) and update plus submission 0.9390 → 0.8670 ms (−7.7%). The candidate recorded zero generic argument conversions in a separate run. Chromium on NVIDIA Turing varied from 0.7 to 5.3 ms across initial runs. These are noisy whole updates. Exclusive conversion timing, complete allocation and copy counts, full browser frames and paired platform timings remain open. Repeat after upstream changes.
 
 The V8 slice test failed on the generic conversion count before the stack path. The Wasm test failed on the copied pointer before borrowing. Both passed after the changes. The real Wasm smoke passed under Node 20.19.6. Node 24.22.1 exposes an existing Float16 difference, also reproduced with the unmodified attribute class (11878 versus 11880). Attribute parity belongs to #1037.
 
@@ -73,6 +75,10 @@ Both replays produced pressed → released, pointer down → up, one callback, f
 After the develop merge, 127 native ABI and V8 tests and 173 focused Vitest cases passed. The second five-pair Chromium sample gave 3.2 → 2.0 ms median update p95 but individual runs varied from 1.5 to 4.9 ms. No threshold is claimed.
 
 The second invocation of a nested Vector3.set and Vector3.add pair allocated before the scratch change. The native test named_read_allocates_nothing now counts zero operator new calls for the warmed pair. Each recursion depth retains separate storage through exceptions. The rebuilt desktop workload recorded 896 calls and zero generic conversions per update. Chromium reported 896 calls, including 256 set calls and 256 add calls, with zero adapter mallocs on a warmed update. This counter excludes C++ allocations inside Wasm. All 127 native ABI/V8 tests passed again, as did the Node 20 Wasm smoke.
+
+## Shared scratch trial
+
+At develop 3c5bc8c49f both arms used the same counters on top of a4ff2fd09c. A separate pass timed C++ method argument unpacking and result packing only, excluding execution, callback bodies and JS adapter time. Byte and allocation counts refer to ABI input payload and argument storage, excluding returned JS objects. The original nested allocation test failed when extended to a sliced Float32 input, then passed with per-depth typed slots. Desktop conversion p95 fell 0.1812 → 0.1089 ms (39.9%). Update plus submission fell 1.0897 → 0.9632 ms (11.6%). The first baseline frame series had severe contention. Use the medians with care.
 
 ## Acceptance criteria
 

@@ -44,6 +44,7 @@
 
 using namespace tn::engine;
 using Clock = std::chrono::steady_clock;
+extern "C" double tn_boundary_sample(int field);
 
 namespace {
 
@@ -380,6 +381,26 @@ int main(int argc, char** argv) {
         std::snprintf(buffer, sizeof buffer, "{\"p50\": %.4f, \"p95\": %.4f}", percentile(s, 0.5), percentile(s, 0.95));
         return std::string(buffer);
     };
+    std::ostringstream boundary;
+    if (mixed) {
+        // The detailed frame and the exclusive timer run outside the uninstrumented series.
+        tn_boundary_sample(-2);
+        if (!game.step(0, error) || tn_boundary_sample(1) != 7.0 * o.objects || tn_boundary_sample(2) != o.objects)
+            return std::fprintf(stderr, "TN_HOST_SCRIPT: mixed trace mismatch %s\n", error.c_str()), 1;
+        boundary << "  \"calls\": " << tn_boundary_sample(1) << ", \"callbacks\": " << tn_boundary_sample(2)
+                 << ", \"argumentBytes\": " << tn_boundary_sample(3) << ", \"temporaryBuffers\": " << tn_boundary_sample(4)
+                 << ", \"fallbackLists\": " << tn_boundary_sample(5) << ",\n";
+        std::vector<double> conversion;
+        for (uint32_t i = 0; i < o.warmup + o.frames; ++i) {
+            tn_boundary_sample(-3);
+            if (!game.step(i, error)) return std::fprintf(stderr, "TN_HOST_SCRIPT: %s\n", error.c_str()), 1;
+            if (i >= o.warmup) conversion.push_back(tn_boundary_sample(0));
+            game.safePoint();
+        }
+        tn_boundary_sample(-1);
+        if (!(percentile(conversion, 0.95) > 0)) return std::fprintf(stderr, "TN_HOST_SCRIPT: missing conversion time\n"), 1;
+        boundary << "  \"conversionMs\": " << series(conversion) << ",\n";
+    }
     std::ostringstream json;
     // L4 is N cubes under one ground plane; the crowd is its skinned rigs under one ground plane.
     const uint64_t presented = o.crowd ? census.skinned : mixed ? census.meshes : census.meshes - 1;
@@ -393,6 +414,7 @@ int main(int argc, char** argv) {
          << "  \"updateMs\": " << series(update) << ",\n  \"submitMs\": " << series(submit) << ",\n"
          << "  \"hotPathMs\": " << series(hot) << ",\n  \"frameMs\": " << series(frame) << ",\n"
          << "  \"crossingsPerFrame\": " << series(crossings) << ",\n"
+         << boundary.str()
          << (mixed ? "  \"genericArgumentsPerFrame\": " + series(fallbacks) + ",\n" : "")
          << "  \"draws\": " << stats.draws << ",\n  \"triangles\": " << stats.triangles << ",\n"
          << "  \"gpuMs\": " << (gpu.empty() ? std::string("null") : series(gpu)) << ",\n  \"gpuSamples\": " << gpu.size()
