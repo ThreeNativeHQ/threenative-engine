@@ -37,13 +37,15 @@ inline const char* sweepTrace(bool start) {
         tn::engine::operationTrace = [](std::source_location at, const void* self) {
             const std::string_view path(at.file_name()), signature(at.function_name());
             const auto root = path.rfind("/engine/");
-            const auto start = signature.find("tn::engine::");
+            // A fluent return type can have the same namespace as the method.
+            const auto function = signature.substr(0, signature.find('('));
+            const auto start = function.rfind("tn::engine::");
             if (root == path.npos || start == signature.npos) return;
-            const auto name = signature.substr(start + sizeof("tn::engine::") - 1);
+            const auto name = function.substr(start + sizeof("tn::engine::") - 1);
             sites += receiver && receiver == dispatch && receiver == self ? "@self " : "@body ";
             sites += path.substr(root + 1);
             sites += ":" + std::to_string(at.line()) + " ";
-            sites += name.substr(0, name.find('('));
+            sites += name;
             sites += '\n';
         };
     } else {

@@ -117,6 +117,12 @@ Seven texture classes lacked a readable matrix and explicit updateMatrix. The sh
 
 All 14 cases moved to pass on both targets with identical observers and no other verdict changes. There are 4,361 paired passes across 18,405 cases, 1,153 paired method traces and 914 of 1,728 initial Wasm gaps now passing on both targets. The baseline check remains red with 829 Wasm gaps and 845 native gaps. The fresh registry and inventory comparison passed at 1,286/2,727 direct core bindings. Typecheck, 112 focused tests and C++ material, scene and geometry_shapes passed. Native fixtures remain at 96 passes and 111 blocked.
 
+### Scene hierarchy effects
+
+The sweep now observes return identity, sibling order, parents, event order and payloads, and child transforms for add, remove, attach, clear and removeFromParent. Negative controls rejected a no-op, a different return object and incorrect reparenting. Review found that a cached world matrix could pass attach. The new control reproduced it and now fails when attach skips the world update. Retained children array behavior remains open.
+
+All 1,357 previously opaque cases passed on both targets with matching C++ entries and receiver identities. Prior outcomes and execution IDs were preserved. Paired passes rose to 5,718/18,405 and paired method traces to 2,510. The baseline remains red with 829 Wasm gaps and 845 native gaps. Regenerating only the ignored-field table from the texture sweep removed seven resolved matrix warnings. The table comparison passed without changing the baseline. Typecheck, 137 focused tests, C++ scene and geometry_shapes, registry and inventory comparison passed. Native fixtures remain at 96 passes and 111 blocked.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

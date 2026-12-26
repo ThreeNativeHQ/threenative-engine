@@ -692,6 +692,79 @@ function batchQueries(): ICase[] {
   }));
 }
 
+function hierarchyEffect(
+  ns: Ns,
+  method: string,
+  target: Obj,
+  args: unknown[],
+  invoke: () => unknown,
+) {
+  const { Object3D } = ns as typeof import("three");
+  const node = target as unknown as import("three").Object3D;
+  const source = new Object3D();
+  const sibling = new Object3D();
+  const child =
+    method === "removeFromParent"
+      ? node
+      : ((args[0] as import("three").Object3D | undefined) ?? new Object3D());
+  const destination = method === "removeFromParent" ? source : node;
+  source.position.x = 2;
+  destination.position.y = 3;
+  child.position.z = 4;
+  destination.add(sibling);
+  const moves = method === "add" || method === "attach";
+  (moves ? source : destination).add(child);
+  source.updateMatrixWorld(true);
+  if (source !== destination) destination.updateMatrixWorld(true);
+  if (method === "attach") child.position.z = 7; // The old world matrix must become stale.
+  const events: number[] = [];
+  const nodes = [source, node, child, sibling];
+  const types = ["added", "removed", "childadded", "childremoved"];
+  const cleanup: (() => void)[] = [];
+  let result: unknown;
+  try {
+    for (const item of new Set(nodes)) {
+      function listener(this: unknown, event: unknown) {
+        const observed = event as {
+          target: unknown;
+          type: string;
+          child?: import("three").Object3D;
+        };
+        events.push(
+          nodes.indexOf(item),
+          Number(this === item),
+          Number(observed.target === item),
+          types.indexOf(observed.type),
+          observed.child === undefined ? -2 : nodes.indexOf(observed.child),
+        );
+      }
+      for (const type of types) {
+        item.addEventListener(type, listener);
+        cleanup.push(() => item.removeEventListener(type, listener));
+      }
+    }
+    result = invoke();
+  } finally {
+    for (const remove of cleanup) remove();
+  }
+  const values = [Number(result === node), events.length, ...events];
+  for (const entry of nodes) {
+    values.push(
+      entry.parent === null ? -2 : nodes.indexOf(entry.parent),
+      entry.children.length,
+      ...entry.children.map((o) => nodes.indexOf(o)),
+    );
+  }
+  return new ObservedEffect([
+    ...values,
+    child.position.x,
+    child.position.y,
+    child.position.z,
+    ...Array.from(child.matrix.elements),
+    ...Array.from(child.matrixWorld.elements),
+  ]);
+}
+
 function methodCase(
   className: string,
   method: string,
@@ -727,6 +800,8 @@ function methodCase(
             ? target
             : undefined,
         );
+      if (object3D && /^(add|remove|clear|removeFromParent|attach)$/u.test(method))
+        return hierarchyEffect(ns, method, target, args, invoke);
       if (rotated) {
         if (method === "setRotationFromAxisAngle") args[0] = neu(ns, "Vector3", 0, 0, 1);
         else if (method === "setRotationFromQuaternion")

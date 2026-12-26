@@ -343,6 +343,62 @@ it("distinguishes a live texture transform from a no-op or a replaced matrix", (
   expect(runCases(transforms, upstream, () => upstream).outcomes[id]).toBe("pass");
 });
 
+it("requires reparenting, return identity and preserved world transforms", () => {
+  class NoOp extends Object3D {
+    override add() {
+      return this;
+    }
+  }
+  class WrongReturn extends Object3D {
+    override add(...children: Object3D[]) {
+      super.add(...children);
+      return new WrongReturn() as this;
+    }
+  }
+  class StaleAttach extends Object3D {
+    override attach(child: Object3D) {
+      const stale = child.matrixWorld.clone();
+      super.attach(child);
+      child.matrixWorld.copy(stale);
+      return this;
+    }
+  }
+  class WrongAttach extends Object3D {
+    override attach(child: Object3D) {
+      return this.add(child);
+    }
+  }
+  const upstream = { Object3D };
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "Object3D",
+        {
+          name: "Object3D",
+          kind: "class",
+          constructor: [],
+          methods: ["add", "attach"].map((name) => ({
+            name,
+            overloads: [{ parameters: [{ name: "child", type: "Object3D", optional: false }] }],
+          })),
+        },
+      ],
+    ]),
+  );
+  for (const [method, cls] of [
+    ["add", NoOp],
+    ["add", WrongReturn],
+    ["attach", WrongAttach],
+    ["attach", StaleAttach],
+  ] as const) {
+    const id = `Object3D.${method}(Object3D)`;
+    const group = cases.filter((one) => one.id === id);
+    expect(runCases(group, upstream, () => ({ Object3D: cls })).outcomes[id]).toBe("mismatch");
+    expect(runCases(group, upstream, () => upstream).outcomes[id]).toBe("pass");
+  }
+});
+
 it("requires matching passes on both targets before closing a gap", () => {
   const wasm = { "A.x": "pass" } as const;
   expect(compareBaseline(["A.x"], [], wasm).fixed).toEqual([]);

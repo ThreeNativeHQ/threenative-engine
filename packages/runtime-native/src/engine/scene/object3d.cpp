@@ -688,6 +688,7 @@ void Object3D::disown(Object3D& child) {
 }
 
 Object3D& Object3D::add(Object3D& object) {
+    TN_TRACE_OPERATION();
     if (&object == this) return *this;  // three logs an error and returns; no exception crosses here
     // Re-parenting drops the old parent's hold: keep the object alive across it.
     const std::shared_ptr<Object3D> keep = object.weak_from_this().lock();
@@ -717,6 +718,7 @@ Object3D& Object3D::add(const std::vector<Object3D*>& objects) {
 }
 
 Object3D& Object3D::remove(Object3D& object) {
+    TN_TRACE_OPERATION();
     const auto found = std::find(children.begin(), children.end(), &object);
     if (found == children.end()) return *this;
     const std::shared_ptr<Object3D> keep = object.weak_from_this().lock();  // alive until this returns
@@ -746,17 +748,20 @@ Object3D& Object3D::remove(const std::vector<Object3D*>& objects) {
 }
 
 Object3D& Object3D::removeFromParent() {
+    TN_TRACE_OPERATION();
     if (parent != nullptr) parent->remove(*this);
     return *this;
 }
 
 Object3D& Object3D::clear() {
+    TN_TRACE_OPERATION();
     // three splices the live array out of the spread; copying first is the same order, and the copy
     // matters: remove() erases from `children` while the loop walks it.
     return remove(std::vector<Object3D*>(children));
 }
 
 Object3D& Object3D::attach(Object3D& object) {
+    TN_TRACE_OPERATION();
     // Adds object as a child of this, while maintaining the object's world transform.
     updateWorldMatrix(true, false);
     scratchM1.copy(matrixWorld).invert();
