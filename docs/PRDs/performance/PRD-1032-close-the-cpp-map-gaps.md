@@ -23,6 +23,10 @@
 - [ ] **Phones.** The counters of X027, X029, X041, X043, X044, X081 and X083 are read on the Android emulator, before and after. proof: the logcat lines, in this box.
 - [ ] **Games.** The kit scenarios of shooter, rts, open-world and squad-commander pass on the web, and shooter, rts and open-world run in the native player. proof: `packages/playtest` runs.
 - [ ] **Numbers.** Load time of the shooter (X101, X102, X103), web time of A1 and O3, memory of a long open-world walk (heap samples), and play profiles of the kits that have none. A new hot spot becomes a new row with an end state. proof: the table in the map.
+- [x] **S-4**: older Intel chips no longer crash on the first picture with 4x smoothing (`9d7f3446cf`). proof: `aux_targets_without_dynamic_rendering`, exit 139 on the old code, passes now; HD 620 laptop: the lab ran 602 s, 16,682 ticks, 0 faults, memory flat at 694 MB from minute 3.
+- [x] **S-7**: the frame meter reads the heap at most once in 50 ms (`02cc80a8b6`). proof: `frame-budget-stages.spec.ts`, 60 reads on the old code, 12 now. The gain in a real profile is not measured.
+- [x] **S-9**: one character that changes its distance level keeps the crowd on the GPU (`95f2366f64`). proof: `gpu_joint_plan_survives_unrelated_hierarchy_changes`, 5 checks fail on the old code, passes now with 5 neighbor tests; lab counters: 120 GPU boundaries (0 before), 3,003 visits (136,851 before).
+- [ ] **S-8**: web memory while walking through new land (open-world kit, 30 simulated minutes: Wasm 61 to 153 MB, JS 20.8 to 35.2 MB). Find the owner, fix it if it is a leak. proof: a there-and-back walk that grows less than 5% after minute 5.
 - [ ] **Stress lab** (owner, 2026-12-25: "make sure we run some stresslabs on these new fixes with the new engine, and it doesnt blow up, you profile it to make sure no bugs"). The lab runs on the desktop player and on the web with the engine of `63caac827c`, `2a9f14d2ab` and this branch: no engine error, equal pictures, no memory growth in 10 minutes, and a CPU profile without a new hot spot. proof: the table in the map.
 
 ### Phase 3: the map tells the truth
