@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FrameBudget } from "../src/frame-budget.js";
 import {
   RENDER_STAGES,
@@ -281,6 +281,33 @@ describe("work counts beside the stages", () => {
       gpuBytes: 8192,
       hostCalls: 739,
     });
+  });
+
+  it("asks the browser for its heap at most once in 50 ms: a read each frame was 3 to 5 percent of the busy time", () => {
+    let now = 1_000_000;
+    let used = 1000;
+    let reads = 0;
+    vi.stubGlobal("performance", {
+      now: () => now,
+      get memory() {
+        reads += 1;
+        return { usedJSHeapSize: used };
+      },
+    });
+    try {
+      const work = { dirtyTransforms: 0, castersMoving: 0, queueWriteBytes: 0 };
+      const read = createWorkReader(() => rawWith(work));
+      let grown = 0;
+      for (let frame = 0; frame < 60; frame += 1) {
+        grown += read(0)?.jsAllocBytes ?? 0;
+        now += 10;
+        used += 64;
+      }
+      expect(reads).toBe(12);
+      expect(grown).toBe(55 * 64); // the growth between the first and the last read is all there
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("leaves a count absent when the renderer publishes none, never zero", () => {

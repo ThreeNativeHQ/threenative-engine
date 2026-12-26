@@ -18,7 +18,7 @@
  */
 import { readLaunchFlag } from "../debug.js";
 
-import type { IFrameCounters } from "./FrameCounters.js";
+import { type IFrameCounters, readHeapBytes } from "./FrameCounters.js";
 
 /** The stages of the render phase, in the order a frame spends them. They sum to the frame's `render` phase. */
 export const RENDER_STAGES = [
@@ -257,9 +257,7 @@ export function createWorkReader(
   let heap: number | undefined;
   return (crossings) => {
     const work = (renderer() as IEngineWorkHost | null | undefined)?.info?.engine?.work;
-    const memory = (globalThis.performance as { memory?: { usedJSHeapSize?: unknown } } | undefined)
-      ?.memory?.usedJSHeapSize;
-    const used = typeof memory === "number" && Number.isFinite(memory) ? memory : undefined;
+    const used = readHeapBytes();
     const grown = used === undefined || heap === undefined ? undefined : positive(used - heap);
     heap = used;
     if (

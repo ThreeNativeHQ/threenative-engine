@@ -1,6 +1,7 @@
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import {
+  type AnimationAction,
   AnimationClip,
   AnimationMixer,
   Bone,
@@ -36,6 +37,30 @@ describe("AnimationPlayer", () => {
     expect(() => new AnimationPlayer({ clips: [first, second], root })).toThrow(
       /Duplicate animation clip 'A_TPose'\. Two clip sources define it; keep one per name/,
     );
+  });
+
+  // PRD-1032 S-8: the C++ mixer keeps the rig and its actions, so whatever they hold in JavaScript lives as long as
+  // the mixer. A player reachable from either one keeps the mixer, and no collector can free that ring.
+  it("is not kept by its rig or its actions once the game drops it", async () => {
+    setFlagsFromString("--expose-gc");
+    const collect = runInNewContext("gc") as () => void;
+    const root = new Object3D();
+    const actions: AnimationAction[] = [];
+    const spawn = (): WeakRef<AnimationPlayer> => {
+      const walk = new AnimationClip("walk", 1, []);
+      const player = new AnimationPlayer({ clips: [walk], root });
+      player.play("walk");
+      player.update(1 / 60);
+      actions.push(player.mixer.clipAction(walk));
+      return new WeakRef(player);
+    };
+    const dropped = spawn();
+    // Upstream's action names its mixer in JavaScript, the engine's does so in C++ only.
+    for (const action of actions) Object.assign(action, { _mixer: undefined });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    collect();
+    expect(dropped.deref() === undefined).toBe(true);
+    expect(actions[0]?.stopWarping()).toBe(actions[0]);
   });
 
   it("crossfades named clips while keeping action weights normalized", () => {

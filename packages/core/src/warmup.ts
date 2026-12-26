@@ -1,4 +1,4 @@
-import type { Camera, Material, Object3D, Scene, Texture } from "three";
+import type { Camera, InstancedMesh, Material, Object3D, Scene, Texture } from "three";
 import { pmremTexture } from "three/tsl";
 
 import { isAutoBatchSource } from "./auto-batch.js";
@@ -720,25 +720,41 @@ function collectRenderables(root: Object3D): Object3D[] {
   return found;
 }
 
-/** Snapshot first-use inputs before warm-up so changes made while it yields count as dirty. */
+/**
+ * Snapshot first-use inputs before warm-up so changes made while it yields count as dirty.
+ *
+ * It compares the meshes themselves, not what the engine keys a pipeline on: a copy of that key
+ * misses the next input the engine adds, and a miss is a hitch after the reveal.
+ * ponytail: a mirrored scale or a new attribute on a mesh that was already drawn is not seen; ask
+ * the engine for its own key if a game needs that.
+ */
 export function observeWarmUpInputs(
   scene: Scene,
   compute: () => readonly unknown[],
 ): () => boolean {
   const inputs = () => {
-    const materials = new Map<Material, number>();
+    const objects = new Map<Object3D, readonly unknown[]>();
     for (const renderable of collectRenderables(scene)) {
-      const material = (renderable as Object3D & { material: Material | Material[] }).material;
-      for (const surface of Array.isArray(material) ? material : [material])
-        materials.set(surface, surface.version);
+      const mesh = renderable as InstancedMesh;
+      const surfaces: Material[] = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      objects.set(renderable, [
+        mesh.geometry,
+        mesh.instanceColor,
+        mesh.castShadow,
+        mesh.receiveShadow,
+        mesh.layers.mask,
+        ...surfaces.flatMap((surface) => [surface, surface.version]),
+      ]);
     }
-    const lights = new Set<Object3D>();
+    const drawn = new Set<Object3D>();
     scene.traverseVisible((object) => {
-      if ((object as Object3D & { isLight?: boolean }).isLight) lights.add(object);
+      drawn.add(object);
+      if ((object as Object3D & { isLight?: boolean }).isLight)
+        objects.set(object, [object.castShadow]);
     });
     return {
-      materials,
-      lights,
+      objects,
+      drawn,
       nodes: new Set(compute()),
       environment: scene.environment,
       fog: scene.fog,
@@ -750,11 +766,14 @@ export function observeWarmUpInputs(
     return (
       current.environment === before.environment &&
       current.fog === before.fog &&
-      current.lights.size === before.lights.size &&
-      [...current.lights].every((light) => before.lights.has(light)) &&
-      [...current.materials].every(
-        ([material, version]) => before.materials.get(material) === version,
-      ) &&
+      [...current.objects].every(([object, state]) => {
+        const known = before.objects.get(object);
+        return (
+          known?.length === state.length &&
+          state.every((value, index) => value === known[index]) &&
+          (before.drawn.has(object) || !current.drawn.has(object))
+        );
+      }) &&
       [...current.nodes].every((node) => before.nodes.has(node))
     );
   };

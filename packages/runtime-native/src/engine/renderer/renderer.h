@@ -45,8 +45,6 @@ class PerspectiveCamera;
 struct GpuJointScene {
     struct MeshPart {
         std::weak_ptr<SkinnedMesh> mesh;
-        const void* geometry = nullptr;
-        const void* material = nullptr;
     };
     struct Rig {
         std::weak_ptr<SkinnedMesh> mesh;
@@ -55,8 +53,6 @@ struct GpuJointScene {
         std::weak_ptr<Object3D> placement;
         std::vector<MeshPart> parts;
         const void* skeleton = nullptr;
-        const void* geometry = nullptr;
-        const void* material = nullptr;
         Matrix bind{};
         uint32_t outputBase = 0;
         bool hasArmature = false;
@@ -1153,6 +1149,8 @@ public:
         }
         return deviceLimits_;
     }
+    /** The most colours one 4x pass may resolve here: 4 where Dawn starts passes without dynamic rendering. */
+    std::size_t maxResolvedColours();
     /** Device limit reads so far; a test bounds it. */
     uint32_t deviceLimitReads() const { return deviceLimitReads_; }
     /** Whether the device has a feature enabled (a feature the device was not asked for answers false). */
@@ -1767,6 +1765,7 @@ private:
     std::unique_ptr<TraaPass> traa_;
     WGPULimits deviceLimits_ = {};
     bool deviceLimitsRead_ = false;
+    std::size_t maxResolvedColours_ = 0;  // 0: not read yet
     uint32_t deviceLimitReads_ = 0;
     std::shared_ptr<const shader::graph::PostEffect> liveTraa_;
     TemporalStatus temporalStatus_;

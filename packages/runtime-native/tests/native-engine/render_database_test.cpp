@@ -8775,6 +8775,32 @@ void gpuJointPlanSurvivesUnrelatedHierarchyChanges() {
     database.render(renderer, scene, camera, {0, 0, 0, 1});
     CHECK(Object3D::gpuMaintenanceVisits_ == maintenanceUnrelatedRemove);
 
+    // A distance level swaps a character's geometry, a hit flash its material: one swap put a whole crowd back on the CPU.
+    const auto swappedGeometry = std::make_shared<BufferGeometry>(*makeBoxGeometry(0.5, 0.5, 0.5));
+    swappedGeometry->setAttribute("skinIndex", BufferAttribute::fromDoubles(Scalar::U16, indices, 4));
+    swappedGeometry->setAttribute("skinWeight", BufferAttribute::fromFloats(weights, 4));
+    const auto swappedMaterial = std::make_shared<Material>(MaterialType::Basic);
+    skinned->geometry = swappedGeometry;
+    skinned->material = swappedMaterial;
+    CHECK(plan->current());
+    const auto maintenanceSwap = Object3D::gpuMaintenanceVisits_;
+    database.render(renderer, scene, camera, {0, 0, 0, 1});
+    CHECK(Object3D::gpuMaintenanceVisits_ == maintenanceSwap);
+    CHECK(bones.back()->skipsGpuJointSubtree());
+    std::size_t swappedDraws = 0;
+    for (const auto& draw : database.drawn())
+        if (draw.gpuJoints == plan && draw.positions == swappedGeometry->attributes.at("position")->store.get()) ++swappedDraws;
+    CHECK(swappedDraws == 1);
+    // What the GPU route cannot draw is still refused, whoever swapped it in.
+    swappedMaterial->transparent = true;
+    CHECK(!plan->current());
+    swappedMaterial->transparent = false;
+    skinned->geometry = nullptr;
+    CHECK(!plan->current());
+    skinned->geometry = geometry;
+    skinned->material = material;
+    CHECK(plan->current());
+
     // 1. Adding a sibling under a rig placement invalidates skinnedHierarchyVersion() & triggers re-scan.
     auto extraInPlacement = std::make_shared<Group>();
     const auto s1 = Object3D::skinnedHierarchyVersion();

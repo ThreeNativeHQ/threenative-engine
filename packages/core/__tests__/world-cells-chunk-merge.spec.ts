@@ -901,6 +901,7 @@ describe("a hand-placed chunk merged by material", () => {
         shadows: { cast: true, receive: true },
       });
       const proxies = meshesIn(chunk).filter((mesh) => !mesh.layers.isEnabled(0));
+      const originals = proxies.map((proxy) => proxy.geometry);
       const levels: {
         camera: Camera;
         gates: number[];
@@ -949,6 +950,20 @@ describe("a hand-placed chunk merged by material", () => {
         indices.map(() => 0),
       );
       expect(writes.map((spy) => spy.mock.calls.length)).toEqual(indices.map(() => 0));
+      // X-N10: the owned engine parses JSON at each `groups` read, so a proxy reads it once a call.
+      let groupReads = 0;
+      for (const geometry of originals) {
+        const groups = geometry.groups;
+        Object.defineProperty(geometry, "groups", {
+          configurable: true,
+          get: () => {
+            groupReads += 1;
+            return groups;
+          },
+        });
+      }
+      render(levels[1] as (typeof levels)[number]);
+      expect(groupReads).toBe(proxies.length);
       // A changed level must still update immediately, without invalidating either other level.
       const changed = levels[0] as (typeof levels)[number];
       changed.gates = proxies.map(() => Number.POSITIVE_INFINITY);

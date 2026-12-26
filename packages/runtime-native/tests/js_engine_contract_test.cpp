@@ -90,6 +90,99 @@ bool checkGlobalPropertyAssignmentSemantics(mystral::js::Engine& engine) {
     return passed;
 }
 
+// X086: private data lives and dies with its object. A new object at the address of a
+// collected one must not inherit the old native pointer, and a receiver that is not an
+// ordinary host object (an array here) keeps its data and reaches native methods.
+bool checkPrivateDataDiesWithObject(mystral::js::Engine& engine) {
+    static int stale = 0;
+    static int arrayData = 0;
+    for (int round = 0; round < 1000; ++round) {
+        const auto dropped = engine.newObject();
+        engine.setPrivateData(dropped, &stale);
+        const bool stored = engine.getPrivateData(dropped) == &stale;
+        engine.freeHandle(dropped);
+        if (!stored) {
+            std::cerr << "js-engine-contract: private data was not stored" << std::endl;
+            return false;
+        }
+    }
+    engine.gc();
+    // JSC collects lazily, so allocate until its collector runs and reuses the dropped cells.
+    for (int index = 0; index < 200000; ++index) {
+        const auto fresh = engine.newObject();
+        const bool clean = engine.getPrivateData(fresh) == nullptr;
+        engine.freeHandle(fresh);
+        if (!clean) {
+            std::cerr << "js-engine-contract: new object " << index
+                      << " inherited the private data of a collected object" << std::endl;
+            return false;
+        }
+    }
+
+    const auto array = engine.newArray(0);
+    engine.setPrivateData(array, &arrayData);
+    bool passed = engine.getPrivateData(array) == &arrayData;
+    if (passed && engine.supportsNativeMethods()) {
+        void* seen = nullptr;
+        const auto method = engine.newMethod(
+            "privateProbe",
+            [&seen](mystral::js::Engine& engineRef, void* receiverPrivate,
+                    const std::vector<mystral::js::JSValueHandle>&) {
+                seen = receiverPrivate;
+                return engineRef.newUndefined();
+            });
+        passed = engine.setProperty(array, "privateProbe", method) &&
+            engine.setGlobalProperty("__tnPrivateArray", array) &&
+            engine.evalScript("__tnPrivateArray.privateProbe(); delete globalThis.__tnPrivateArray;",
+                              "private-data-receiver.js") &&
+            seen == &arrayData;
+        engine.freeHandle(method);
+    }
+    engine.freeHandle(array);
+    engine.clearFrameHandles();
+    return passed;
+}
+
+// X085: the time of 100,000 host property sets (10,000 new objects with 10 fields each) and of
+// 100,000 index sets. Printed for the record, with no threshold.
+bool timeHostPropertySets(mystral::js::Engine& engine) {
+    static const char* const fields[] = {"f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9"};
+    const auto value = engine.newNumber(7);
+    bool passed = value.ptr != nullptr;
+    const auto namedStart = std::chrono::steady_clock::now();
+    for (int objectIndex = 0; passed && objectIndex < 10000; ++objectIndex) {
+        const auto object = engine.newObject();
+        for (const char* field : fields) passed = passed && engine.setProperty(object, field, value);
+        engine.freeHandle(object);
+    }
+    const auto namedEnd = std::chrono::steady_clock::now();
+    // The fast path keeps the old answer for an object that refuses a new property.
+    const auto frozen = engine.newObject();
+    passed = passed && engine.setGlobalProperty("__tnFrozenHostObject", frozen) &&
+        engine.evalScript("Object.freeze(__tnFrozenHostObject);", "frozen-host-object.js");
+    const bool frozenAccepted = engine.setProperty(frozen, "added", value);
+    if (engine.hasException()) engine.getException();
+    passed = passed && !frozenAccepted &&
+        engine.evalScript(R"JS((() => {
+            if ("added" in __tnFrozenHostObject) throw new Error("a frozen host object took a property");
+            delete globalThis.__tnFrozenHostObject;
+        })())JS", "frozen-host-object-check.js");
+    if (!passed) std::cerr << "js-engine-contract: a frozen host object accepted a property" << std::endl;
+    engine.freeHandle(frozen);
+    const auto array = engine.newArray(0);
+    for (uint32_t index = 0; passed && index < 100000; ++index) {
+        passed = engine.setPropertyIndex(array, index, value);
+    }
+    const auto indexEnd = std::chrono::steady_clock::now();
+    engine.freeHandle(array);
+    engine.freeHandle(value);
+    engine.clearFrameHandles();
+    using Ms = std::chrono::duration<double, std::milli>;
+    std::cout << "js-engine-contract: property-sets=100000 ms=" << Ms(namedEnd - namedStart).count()
+              << " index-sets=100000 ms=" << Ms(indexEnd - namedEnd).count() << std::endl;
+    return passed;
+}
+
 bool checkNestedNativeCallbacks(mystral::js::Engine& engine) {
     int outerCalls = 0;
     int innerCalls = 0;
@@ -278,6 +371,20 @@ bool checkHeapMarkingSpreadsOverPumps(mystral::js::Engine& engine) {
 }
 #endif
 
+#if defined(TN_TEST_JSC_ON_LINUX)
+namespace mystral::js {
+std::unique_ptr<Engine> createJSCEngine();
+}
+#endif
+
+std::unique_ptr<mystral::js::Engine> createContractEngine(mystral::js::EngineType type) {
+#if defined(TN_TEST_JSC_ON_LINUX)
+    // The engine factory offers JSC on Apple platforms only; this test compiles it on Linux.
+    if (type == mystral::js::EngineType::JavaScriptCore) return mystral::js::createJSCEngine();
+#endif
+    return mystral::js::createEngine(type);
+}
+
 int main() {
     // Without helper threads all marking runs in the foreground tasks, so the number of pumps does not depend on them.
 #if defined(MYSTRAL_JS_V8)
@@ -297,9 +404,13 @@ int main() {
 
     size_t availableEngines = 0;
     for (const auto& engineCase : engineCases) {
-        auto engine = mystral::js::createEngine(engineCase.type);
+        auto engine = createContractEngine(engineCase.type);
         if (!engine) {
-            std::cout << "SKIP: " << engineCase.name << " is not compiled in" << std::endl;
+            std::cout << "SKIP: " << engineCase.name << " is not compiled in";
+            if (engineCase.type == mystral::js::EngineType::JavaScriptCore) {
+                std::cout << " (on Linux it needs javascriptcoregtk-4.1 at configure time)";
+            }
+            std::cout << std::endl;
             continue;
         }
         availableEngines += 1;
@@ -311,6 +422,16 @@ int main() {
         if (!checkGlobalPropertyAssignmentSemantics(*engine)) {
             std::cerr << "js-engine-contract: " << engineCase.name
                       << " global property semantics failed" << std::endl;
+            return EXIT_FAILURE;
+        }
+        if (!checkPrivateDataDiesWithObject(*engine)) {
+            std::cerr << "js-engine-contract: " << engineCase.name
+                      << " private data outlived its object" << std::endl;
+            return EXIT_FAILURE;
+        }
+        if (!timeHostPropertySets(*engine)) {
+            std::cerr << "js-engine-contract: " << engineCase.name
+                      << " a host property set failed" << std::endl;
             return EXIT_FAILURE;
         }
         if (engineCase.checkNestedCallbacks && !checkNestedNativeCallbacks(*engine)) {
@@ -336,7 +457,7 @@ int main() {
         }
 #endif
         std::cout << "js-engine-contract: engine=" << engineCase.name
-                  << " property=own-data global=assignment";
+                  << " property=own-data global=assignment private=dies-with-object";
         if (engineCase.checkIsolatedMicrotasks) {
             std::cout << " microtasks=isolated";
         }
