@@ -82,7 +82,9 @@ export interface IBrowserEngine {
    * The safe point (the renderer runs one before every frame). A wrapper the engine references (a
    * parent, a material slot) is held, so its JS state (userData, expandos, a subclass, callbacks)
    * survives while JS keeps no reference; once nothing in the engine references it, it is let go,
-   * so a detached subtree, its closures and its wrappers are collected.
+   * so a detached subtree, its closures and its wrappers are collected. A wrapper whose object one
+   * engine object alone holds is kept by the wrapper of that holder instead, so a ring that goes
+   * through the engine (`child.userData.owner = parent`) is collected too (PRD-1036).
    */
   collect(): void;
   /** Sends the edits JS still keeps (attribute ranges, instance counts). The renderer calls it before each draw. */
@@ -105,9 +107,12 @@ const ADDRESS = Symbol("tn.engineAddress");
 // Debug only: an Object3D's position/scale/rotation/quaternion carries this own flag, so a lane
 // write asks one property load instead of a WeakSet lookup (PRD-769 web L2: 24,576 writes a frame).
 const SHARED_TRANSFORM = Symbol("tn.sharedTransform");
+/** On a wrapper: the wrappers it keeps, because its object alone holds theirs in the engine (PRD-1036). */
+const KEEPS = Symbol("tn.keeps");
 
 export interface IWrapped {
   [REF]: IEngineRef;
+  [KEEPS]?: Set<object>;
 }
 
 /** One own, enumerable field of a material: its descriptor is built once per class and shared by every instance. */
@@ -359,6 +364,20 @@ export function defineBrowserClasses(
             return source.engineReferences?.(refs) ?? [];
           },
         }),
+    ...(source.soleHolders === undefined
+      ? {}
+      : {
+          soleHolders: (
+            refs: readonly IEngineRef[],
+            candidates: readonly (IEngineRef | undefined)[],
+          ) => {
+            crossings++;
+            const first = refs[0];
+            if (meter.counting && first !== undefined)
+              meter.record("engineReferences", first, "soleHolders");
+            return source.soleHolders?.(refs, candidates) ?? [];
+          },
+        }),
   };
   if (debug !== undefined) {
     runtime.release = (self) => {
@@ -389,7 +408,10 @@ export function defineBrowserClasses(
       };
   }
   const classes: Record<string, new (...args: unknown[]) => object> = {};
-  const byType = new Map<number, { prototype: object; own?: readonly IOwnField[] }>();
+  const byType = new Map<
+    number,
+    { prototype: object; node: boolean; own?: readonly IOwnField[] }
+  >();
   (globalThis as { __tnEngineTypes?: Map<number, string> }).__tnEngineTypes = typeNames;
   // Reads that need no engine call: a field the engine holds in place is read from its memory (Wasm,
   // `readDoubles`), and a fixed member (`position`, `matrixWorld`) is kept after its first answer.
@@ -679,6 +701,13 @@ export function defineBrowserClasses(
         if (glueCounting) propertyReads += 1;
         const member = fromEngine(runtime.get(refOf(this), property));
         Object.defineProperty(this, property, { value: member, writable: false });
+        // This property keeps the member. As a root it would keep its owner, and any ring the owner is in.
+        const memberRef = (member as Partial<IWrapped> | null)?.[REF];
+        if (memberRef !== undefined) {
+          memberRef.holder = null;
+          held.delete(member as object);
+          settled.delete(member as object);
+        }
         if (
           property === "position" ||
           property === "scale" ||
@@ -711,10 +740,67 @@ export function defineBrowserClasses(
   const held = new Set<object>(); // handed out since the last safe point: asked at the next one
   const settled = new Set<object>(); // the engine referenced it when asked: asked again a pass at a time
   const hold = (wrapper: object): void => {
-    if (!settled.has(wrapper)) held.add(wrapper);
+    if (!settled.has(wrapper) && refOf(wrapper).holder !== null) held.add(wrapper);
   };
-  let cursor = settled.values(); // collect()'s place in `settled`
-  let peak = 0; // the most wrappers settled since this pass of `cursor` began
+  // PRD-1036: a wrapper whose object one engine object alone holds is no root. The wrapper of that holder keeps it, so
+  // the collector sees a ring that goes through the engine. An object that moves to another holder is an argument of
+  // the call that moves it, so `hold` has it until the next safe point; a copy shares some it does not name: `holdShared`.
+  const edged = new Set<IEngineRef>(); // the refs of all kept wrappers, for the pass
+  const actionMixers = new WeakMap<object, object>(); // an action reaches the root through its mixer: it keeps it
+  const weakOf = (wrapper: object) => wrappers.get(refId(refOf(wrapper)));
+  // A geometry, a material and a mixer's root do not know who holds them, so the last one that took them is kept here.
+  // ponytail: one name. When the last of two goes, the object is a root again until the first takes or reads it.
+  const take = (value: unknown, taker: object): void => {
+    const ref = (value as Partial<IWrapped> | null | undefined)?.[REF];
+    if (ref !== undefined) ref.taker = weakOf(taker);
+  };
+  const unkeep = (wrapper: object): void => {
+    const ref = refOf(wrapper);
+    const holder = ref.holder?.deref();
+    if (holder !== undefined) (holder as IWrapped)[KEEPS]?.delete(wrapper);
+    ref.holder = undefined;
+    edged.delete(ref);
+  };
+  const keep = (holder: object, wrapper: object): void => {
+    const ref = refOf(wrapper);
+    if (ref.holder !== undefined) {
+      if (ref.holder?.deref() === holder) return;
+      unkeep(wrapper);
+    }
+    const owner = holder as IWrapped;
+    owner[KEEPS] ??= new Set();
+    owner[KEEPS].add(wrapper);
+    ref.holder = weakOf(holder);
+    edged.add(ref);
+  };
+  const isNode = (wrapper: object): boolean => byType.get(refOf(wrapper).type)?.node === true;
+  // Asks again for each geometry and material kept under `from`: a copy of it may hold them too.
+  const holdShared = (from: object): void => {
+    for (const wrapper of (from as IWrapped)[KEEPS] ?? []) {
+      if (isNode(wrapper)) holdShared(wrapper);
+      else {
+        unkeep(wrapper);
+        held.add(wrapper);
+      }
+    }
+  };
+  // What one safe point found: `count` references, all of them `holder`'s when there is one.
+  const decide = (wrapper: object, count: number, holder?: object): void => {
+    const root = settled.has(wrapper);
+    const kept = refOf(wrapper).holder !== undefined;
+    if (holder !== undefined) keep(holder, wrapper);
+    else if (kept) unkeep(wrapper);
+    if (holder === undefined && count > 0) {
+      settled.add(wrapper);
+      return;
+    }
+    settled.delete(wrapper);
+    // A copy made above this object while it was a root did not find what it keeps.
+    if (root || (kept && count === 0)) holdShared(wrapper);
+  };
+  let cursor = settled.values(); // collect()'s place in `settled`, then in `edged`
+  let edgeCursor = edged.values();
+  let peak = 0; // the most wrappers settled or kept since this pass of `cursor` began
   // PRD-898 J5: a settled wrapper can only lose its engine references when the ownership epoch moves.
   // While it stands still and no pass is due, a safe point asks nothing about the settled set.
   let epochSeen: number | undefined;
@@ -775,6 +861,7 @@ export function defineBrowserClasses(
   const shaderNodes = new Map<string, Map<string, unknown>>(); // material key -> slot -> TSL node
 
   const released = new FinalizationRegistry<IEngineRef>((ref) => {
+    edged.delete(ref);
     if (wrappers.get(refId(ref))?.deref() === undefined) {
       debug?.add("bridgeWrappersReleased");
       wrappers.delete(refId(ref));
@@ -915,7 +1002,7 @@ export function defineBrowserClasses(
         return generic.apply(this, args);
       if (glueCounting) methodCalls += 1;
       flush();
-      hold(owner as object);
+      if (target.holder === undefined) hold(owner as object);
       const self = refOf(this);
       const result = runtime.invoke(self, method, args);
       return result === self ? this : fromEngine(result);
@@ -1030,6 +1117,7 @@ export function defineBrowserClasses(
     const hasUserData =
       graphNode || binding.methods.includes("dispose") || name === "AnimationClip";
     const hierarchyClass = readWord !== undefined && binding.getters.includes("__hierarchy");
+    const takes = name === "AnimationMixer" || binding.setters.includes("geometry");
     const own: IOwnField[] = [];
     const engineClass = class {
       constructor(...args: unknown[]) {
@@ -1043,6 +1131,7 @@ export function defineBrowserClasses(
             : undefined;
         const engineArgs = parameters === undefined ? args : args.slice(0, -1);
         adopt(this, runtime.construct(name, engineArgs.map(toEngine)));
+        if (takes) for (const arg of engineArgs) take(arg, this);
         if (
           debug !== undefined &&
           !debugActivated &&
@@ -1242,7 +1331,7 @@ export function defineBrowserClasses(
             const raw = runtime.invoke(
               refOf(this),
               flatHits ?? method,
-              toEngineArgs(intersections ? args.slice(0, 2) : args),
+              toEngineArgs(intersections ? args.slice(0, 2) : args, intersections),
             );
             result =
               flatHits !== undefined && Array.isArray(raw) ? raw.map(hitRecord) : fromEngine(raw);
@@ -1272,6 +1361,9 @@ export function defineBrowserClasses(
           // JS-owned `userData` and `animations` live on wrappers, so clone/copy and SkeletonUtils.clone
           // carry them over per three@0.187 (deep JSON clone except BufferGeometry, which shares userData).
           if (method === "clone" || method === "copy") {
+            const source = args[0];
+            if (graphNode || name === "SkeletonUtils")
+              holdShared(typeof source === "object" && source !== null ? source : this);
             if (
               name === "SkeletonUtils" &&
               method === "clone" &&
@@ -1302,6 +1394,9 @@ export function defineBrowserClasses(
               }
             }
           }
+          if (name === "AnimationMixer" && typeof result === "object" && result !== null)
+            if (method === "clipAction" || method === "existingAction")
+              actionMixers.set(result, this);
           if (method === "__tnInstancedLodAttach")
             for (const level of args[0] as object[]) engineCounted.add(level);
           if (method === "copy") {
@@ -1748,6 +1843,7 @@ export function defineBrowserClasses(
                   }
                   if (!known.has(property)) {
                     const value = fromEngine(runtime.get(refOf(this), property));
+                    if (property === "geometry" || property === "material") take(value, this);
                     // The renderer computes a missing bound itself, so only a present one is kept.
                     if (bounds && value === null) return value;
                     known.set(property, value);
@@ -1845,6 +1941,7 @@ export function defineBrowserClasses(
                     else assignedGeometries.delete(this);
                   }
                   runtime.set(refOf(this), property, toEngine(value));
+                  if (property === "geometry" || property === "material") take(value, this);
                   if (shape) {
                     let known = shapes.get(this);
                     if (known === undefined) {
@@ -1990,8 +2087,11 @@ export function defineBrowserClasses(
                 const self = new WeakRef(this);
                 runtime.setCallback(ref, type as string, (args) => {
                   const target = self.deref();
-                  if (target !== undefined)
-                    dispatch(target, fromEngine(args[0] as EngineValue) as Record<string, unknown>);
+                  if (target === undefined) return;
+                  const event = fromEngine(args[0] as EngineValue) as Record<string, unknown>;
+                  if (name === "AnimationMixer" && typeof event.action === "object" && event.action)
+                    actionMixers.set(event.action, target);
+                  dispatch(target, event);
                 });
                 callbackNames.set(
                   ref.key,
@@ -2110,7 +2210,11 @@ export function defineBrowserClasses(
     }
     if (name === "Frustum") keepPlanes(prototype);
     classes[name] = cls;
-    byType.set(runtime.typeId(name), { prototype: accessors, ...(materialClass ? { own } : {}) });
+    byType.set(runtime.typeId(name), {
+      prototype: accessors,
+      node: graphNode,
+      ...(materialClass ? { own } : {}),
+    });
     typeNames.set(runtime.typeId(name), name);
   }
   /** Draws so far, and the draw count at each attribute's first `needsUpdate`. */
@@ -2423,45 +2527,96 @@ export function defineBrowserClasses(
       // The sixty-fourth is of the pass's peak, so releases during a pass do not shrink it: a wrapper the
       // engine lets go is asked within two passes (tests/browser-backend-gc.ts). Holding a wrapper a
       // little longer only delays its release.
+      // A kept wrapper is asked in the same pass: one the engine let go, or holds twice by now, is no longer kept.
       const epoch = runtime.ownershipEpoch?.();
+      const moved = epoch === undefined || epoch !== epochSeen;
       // The native adapter's rule (adapter.cpp `collect`): a change the epoch cannot see is caught by a
       // pass every FULL_PASS_EVERY safe points.
-      if (epoch === undefined || epoch !== epochSeen || ++sinceFullPass >= FULL_PASS_EVERY) {
+      if (moved || ++sinceFullPass >= FULL_PASS_EVERY) {
         epochSeen = epoch;
         sinceFullPass = 0;
         passDue = true;
       }
       if (held.size === 0 && !passDue) return;
-      peak = Math.max(peak, settled.size);
+      const candidates: object[] = [];
+      // A kept wrapper that a call was given stays where it is while no ownership moved.
+      for (const wrapper of held)
+        if (moved || refOf(wrapper).holder === undefined) candidates.push(wrapper);
+      held.clear();
+      const edges: IEngineRef[] = [];
+      const total = () => settled.size + edged.size;
+      peak = Math.max(peak, total());
       const budget = passDue ? Math.ceil(peak / SETTLED_PASS) : 0;
-      const candidates: object[] = [...held];
       const fresh = candidates.length;
-      while (candidates.length < fresh + budget) {
+      while (candidates.length + edges.length < fresh + budget) {
         const next = cursor.next();
         if (!next.done) {
           candidates.push(next.value);
           continue;
         }
+        const edge = edgeCursor.next();
+        if (!edge.done) {
+          edges.push(edge.value);
+          continue;
+        }
         cursor = settled.values();
-        peak = settled.size;
+        edgeCursor = edged.values();
+        peak = total();
         // A whole pass ran with the epoch unmoved: nothing it already asked can have changed since.
         if (epoch !== undefined && epochAtPass === epoch) passDue = false;
         epochAtPass = epoch;
         // An emptied set would restart forever: a safe point that let the last wrapper go hung here.
-        if (candidates.length > fresh || settled.size === 0) break;
+        if (candidates.length + edges.length > fresh || peak === 0) break;
       }
-      const counts = runtime.engineReferences?.(candidates.map(refOf));
-      candidates.forEach((wrapper, i) => {
-        const referenced =
+      if (candidates.length + edges.length === 0) return;
+      const refs = candidates.map(refOf);
+      const counts = runtime.engineReferences?.(refs.concat(edges));
+      // The candidates that one engine object holds, where its wrapper can be found.
+      const alone: number[] = [];
+      const holders: (object | undefined)[] = [];
+      for (let i = 0; i < refs.length; i++) {
+        const ref = refs[i] as IEngineRef;
+        if (counts?.[i] === 1 && (ref.taker !== undefined || byType.get(ref.type)?.node))
+          alone.push(i);
+      }
+      if (alone.length > 0 && runtime.soleHolders !== undefined) {
+        const answers = runtime.soleHolders(
+          alone.map((i) => refs[i] as IEngineRef),
+          alone.map((i) => {
+            const taker = refs[i]?.taker?.deref() as IWrapped | undefined;
+            return taker?.[REF];
+          }),
+        );
+        let last: IEngineRef | null = null;
+        let holder: object | undefined;
+        for (let at = 0; at < answers.length; at++) {
+          const answer = answers[at] as IEngineRef | null;
+          if (answer !== last) {
+            last = answer;
+            holder = answer === null ? undefined : wrappers.get(refId(answer))?.deref();
+          }
+          holders[alone[at] as number] = holder;
+        }
+      }
+      for (let i = 0; i < refs.length; i++) {
+        const wrapper = candidates[i] as object;
+        const count =
           counts !== undefined
-            ? (counts[i] as number) > 0
-            : callbackNames.has(refOf(wrapper).key) &&
-              runtime.get(refOf(wrapper), "parent") !== null;
-        if (i < fresh) {
-          held.delete(wrapper);
-          if (referenced) settled.add(wrapper);
-        } else if (!referenced) settled.delete(wrapper);
-      });
+            ? (counts[i] as number)
+            : Number(
+                callbackNames.has((refs[i] as IEngineRef).key) &&
+                  runtime.get(refs[i] as IEngineRef, "parent") !== null,
+              );
+        decide(wrapper, count, holders[i]);
+      }
+      for (let i = 0; i < edges.length; i++) {
+        const count = counts?.[refs.length + i] ?? 0;
+        if (count === 1) continue;
+        const ref = edges[i] as IEngineRef;
+        const wrapper = wrappers.get(refId(ref))?.deref();
+        if (wrapper === undefined) edged.delete(ref);
+        else if (ref.holder !== undefined) decide(wrapper, count);
+      }
     },
   };
 }

@@ -120,6 +120,20 @@ const safePoints = async () => {
   }
 };
 const byRoot = new WeakMap<object, object>();
+const { AnimationClip, VectorKeyframeTrack } = classes as Record<string, Class>;
+const playing = (root: Node3D) => {
+  const mixer = new AnimationMixer(root) as unknown as {
+    clipAction(clip: object): { play(): object };
+    update(seconds: number): void;
+  };
+  if (!AnimationClip || !VectorKeyframeTrack) throw new Error("TN_BROWSER_GC_CLASSES: clips");
+  const track = new VectorKeyframeTrack(".position", [0, 1], [0, 0, 0, 1, 2, 3]);
+  const action = mixer.clipAction(new AnimationClip("move", 1, [track]));
+  action.play();
+  mixer.update(0.25);
+  return { mixer, action };
+};
+type IPart = { position: { x: number }; rotation: { y: number }; quaternion: object };
 const inScene = (...objects: Node3D[]) => {
   scene.add(...objects);
   collect();
@@ -170,6 +184,46 @@ const rings: Record<string, () => object> = {
     geometry.userData.mesh = mesh;
     inScene(mesh);
     return mesh;
+  },
+  "material.userData.mesh = mesh": () => {
+    const material = new MeshBasicMaterial();
+    const mesh = new Mesh(new BufferGeometry(), material);
+    material.userData.mesh = mesh;
+    inScene(mesh);
+    return mesh;
+  },
+  "a running mixer in the userData of its root": () => {
+    const root = new Group();
+    root.userData.mixer = playing(root).mixer;
+    inScene(root);
+    return root;
+  },
+  "an action in the userData of its root": () => {
+    const root = new Group();
+    root.userData.action = playing(root).action;
+    inScene(root);
+    return root;
+  },
+  "a character whose parts point at it": () => {
+    const root = new Group();
+    const geometry = new BufferGeometry();
+    const body = new Mesh(geometry, new MeshBasicMaterial());
+    root.add(body);
+    for (const part of [root, body] as unknown as IPart[]) {
+      part.position.x = 1;
+      part.rotation.y = 1;
+      if (part.quaternion === null) throw new Error("no quaternion");
+    }
+    // A member given to a call: its owner keeps it, and it must not keep its owner.
+    (root as unknown as { getWorldQuaternion(to: object): void }).getWorldQuaternion(
+      (body as unknown as IPart).quaternion,
+    );
+    body.userData.owner = root;
+    geometry.userData.owner = root;
+    body.onBeforeRender = () => root;
+    root.userData.mixer = playing(root).mixer;
+    inScene(root);
+    return root;
   },
 };
 const ringRefs = Object.entries(rings).map(([name, make]) => [name, new WeakRef(make())] as const);
@@ -231,6 +285,139 @@ await (async () => {
   await safePoints();
   marked((pair.children[0] as unknown as { geometry: Node3D }).geometry, "shared geometry");
 })();
+// Out of its parent and in again, or to another one, with a collection and no safe point between.
+await (async () => {
+  const home = new Group();
+  scene.add(home);
+  (() => {
+    const child = new Object3D();
+    mark(child, "child that came back");
+    home.add(child);
+  })();
+  await safePoints();
+  (() => {
+    const child = home.children[0] as Node3D;
+    home.remove(child);
+    home.add(child);
+  })();
+  await collectAll();
+  marked(find("child that came back"), "child that came back");
+  await safePoints();
+  marked(find("child that came back"), "child that came back");
+})();
+// A copy shares the geometry and the material without naming them, then the source goes.
+type IDrawn = Node3D & {
+  geometry: Node3D;
+  material: Node3D | Node3D[];
+  clone(): Node3D;
+  copy(source: object): Node3D;
+};
+const nested = (source: Node3D) => {
+  const middle = new Group();
+  const nest = new Group();
+  middle.add(source);
+  nest.add(middle);
+  return nest as IDrawn;
+};
+const shares: Record<string, (source: IDrawn) => Promise<Node3D> | Node3D> = {
+  "a clone": (source) => source.clone(),
+  "a copy": (source) => (new Mesh() as IDrawn).copy(source),
+  "a clone of a kept group": async (source) => {
+    const nest = nested(source);
+    await safePoints(); // the group keeps the mesh, and the mesh its geometry
+    return nest.clone();
+  },
+  // The part is a root while its mixer lives, so the walk from the group does not reach what it keeps. With older
+  // roots in front of it, the next pass asks the part before what it keeps.
+  "a clone above a part with a mixer": async (source) => {
+    const older = new Mesh(new BufferGeometry(), new MeshBasicMaterial()) as IDrawn;
+    scene.add(older, new Mesh(older.geometry, older.material));
+    await safePoints();
+    const nest = nested(source);
+    const { mixer } = playing(source);
+    await safePoints();
+    const made = nest.clone();
+    mixer.update(0);
+    return made;
+  },
+  "another mesh": (source) => new Mesh(source.geometry, source.material),
+  "the material list of another mesh": (source) => {
+    const mesh = new Mesh(source.geometry) as IDrawn;
+    mesh.material = [source.material as Node3D];
+    return mesh;
+  },
+};
+const sharing = async (name: string, share: (typeof shares)[string], early: boolean) => {
+  const holder = new Group();
+  scene.add(holder);
+  await (async () => {
+    const make = () => {
+      const geometry = new BufferGeometry();
+      const material = new MeshBasicMaterial();
+      mark(geometry, name);
+      mark(material, name);
+      return new Mesh(geometry, material) as IDrawn;
+    };
+    const source = make();
+    await safePoints();
+    holder.add(await share(source));
+  })();
+  await collectAll();
+  const drawn = () => {
+    let at = holder.children[0] as Node3D;
+    while (at.children.length > 0) at = at.children[0] as Node3D;
+    return at as IDrawn;
+  };
+  const both = () => {
+    marked(drawn().geometry, name);
+    marked([drawn().material].flat()[0], name);
+  };
+  if (early) both(); // a read holds both again, so the other round goes without
+  // A collection after each safe point: the source goes a part at a time.
+  for (let i = 0; i < 200; i++) {
+    collect();
+    gc();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  both();
+  scene.remove(holder);
+};
+for (const [name, share] of Object.entries(shares))
+  for (const early of [true, false]) await sharing(name, share, early);
+// The parent that had no wrapper gets one, and the game drops it again.
+check(find("leaf of a copy")?.parent !== null, "the leaf has a parent");
+await safePoints();
+marked(find("leaf of a copy"), "leaf of a copy");
+// A subclass with private fields, and a callback, under objects that only their parents keep.
+class Boss extends Object3D {
+  #hp = 3;
+  hit() {
+    this.#hp -= 1;
+    return this.#hp;
+  }
+}
+(() => {
+  const camp = new Group();
+  const tent = new Group();
+  const boss = new Boss();
+  boss.name = "boss";
+  boss.onBeforeRender = () => "drawn";
+  scene.add(camp);
+  camp.add(tent);
+  tent.add(boss);
+})();
+await safePoints();
+const boss = find("boss") as unknown as Boss;
+check(boss instanceof Boss && boss.hit() === 2, "a subclass keeps its private fields");
+check((boss.onBeforeRender as () => string)?.() === "drawn", "a callback stays");
+// The game keeps the action alone: it reaches the root through its mixer.
+const kept = (() => {
+  const root = new Group();
+  mark(root, "root of an action");
+  return playing(root).action as unknown as { getRoot(): Node3D };
+})();
+await safePoints();
+marked(kept.getRoot(), "root of an action");
 
 if (failures.length > 0) {
   console.error(`TN_BROWSER_GC_FAILED: ${failures.join("; ")}`);
