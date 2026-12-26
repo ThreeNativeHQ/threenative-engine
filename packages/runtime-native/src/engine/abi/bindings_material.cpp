@@ -1343,6 +1343,8 @@ void registerTextureOptions(ClassBinding& b, const std::string& cls) {
     textureOption<&Texture::matrixAutoUpdate>(b, cls, "matrixAutoUpdate", true);
     textureOption<&Texture::isArrayTexture>(b, cls, "isArrayTexture", false);
     textureOption<&Texture::isPMREMTexture>(b, cls, "isPMREMTexture", false);
+    b.getters["premultiplyAlpha"] = [](void* self) { return Value::of(as<Texture>(self)->premultiplyAlpha); };
+    b.setters["premultiplyAlpha"] = [](void* self, const Value& v) { as<Texture>(self)->premultiplyAlpha = flag(v); };
     textureOption<&Texture::normalized>(b, cls, "normalized", false);
     if (!storage) textureOption<&Texture::mipmapsAutoUpdate>(b, cls, "mipmapsAutoUpdate", true);
     b.getters["channel"] = [](void* self) { return Value::of(as<Texture>(self)->channel); };
@@ -1769,6 +1771,8 @@ void registerTextureBindings(Registry& classes) {
     auto& baseTexture = classes["Texture"];
     registerTextureClass(baseTexture, false, "Texture");
     registerTextureClass(classes["DataTexture"], true, "DataTexture");
+    // The browser also uses a DataTexture to carry a decoded Texture(image) fallback.
+    classes["DataTexture"].setters["__tnImagePixels"] = [](void* self, const Value& v) { as<Texture>(self)->imagePixels = flag(v); };
     classes["DataTexture"].ctorTakesBytes = true;
     classes["DataTexture"].settersTakeBytes = {"image.data"};
     // The web glTF facade matches the source index to the retained external KTX2 reader.
@@ -1944,6 +1948,50 @@ void registerTextureBindings(Registry& classes) {
     // ponytail: the colour is RGBA16Float whatever the type, so a FloatType target reads back at half
     // precision; depth testing is always on (depthBuffer: false is accepted and not modelled).
     ClassBinding& target = classes["RenderTarget"];
+    // Layered targets expose the same settings to both adapters. Keep the existing
+    // unsupported-field warning for options that the single-sample pass cannot render.
+    using Settings = RenderTarget::LayerSettings;
+    const auto layerField = [&target]<auto Field>(const char* name) {
+        const auto key = std::string("__tnLayer_") + name;
+        target.getters[key] = [](void* self) { return Value::of(as<RenderTarget>(self)->layerSettings.*Field); };
+        target.setters[key] = [name](void* self, const Value& value) {
+            auto& t = *as<RenderTarget>(self);
+            if (!t.layerTexture) throw Unsupported{"expected a layered target"};
+            if constexpr (std::is_same_v<decltype(Field), double Settings::*>)
+                t.layerSettings.*Field = number(value);
+            else
+                t.layerSettings.*Field = flag(value);
+            if (t.layerSettings.*Field != Settings{}.*Field)
+                warnIgnoredOption<Field>(t.layerTexture->cube ? "CubeRenderTarget" : "RenderTarget3D", name);
+        };
+    };
+    layerField.template operator()<&Settings::depthBuffer>("depthBuffer");
+    layerField.template operator()<&Settings::stencilBuffer>("stencilBuffer");
+    layerField.template operator()<&Settings::resolveColorBuffer>("resolveColorBuffer");
+    layerField.template operator()<&Settings::resolveDepthBuffer>("resolveDepthBuffer");
+    layerField.template operator()<&Settings::resolveStencilBuffer>("resolveStencilBuffer");
+    layerField.template operator()<&Settings::storeMultisampledColorBuffer>("storeMultisampledColorBuffer");
+    layerField.template operator()<&Settings::storeMultisampledDepthBuffer>("storeMultisampledDepthBuffer");
+    layerField.template operator()<&Settings::storeMultisampledStencilBuffer>("storeMultisampledStencilBuffer");
+    layerField.template operator()<&Settings::multiview>("multiview");
+    layerField.template operator()<&Settings::useArrayDepthTexture>("useArrayDepthTexture");
+    layerField.template operator()<&Settings::samples>("samples");
+    target.members["__tnLayerTextures"] = [](void* self, const Args&, Store& store) {
+        const auto& t = *as<RenderTarget>(self);
+        if (!t.layerTexture) throw Unsupported{"expected a layered target"};
+        Args textures{store.share(t.layerTexture->cube ? "CubeTexture" : "Data3DTexture", t.layerTexture)};
+        for (const auto& extra : t.more)
+            textures.push_back(extra->layerTexture ? store.share("Data3DTexture", extra->layerTexture)
+                                                   : store.share("Texture", extra->texture));
+        return Value::array(std::move(textures));
+    };
+    target.methods["__tnCopyLayer"] = [](void* self, const Args& args, Store& store) {
+        auto& t = *as<RenderTarget>(self);
+        const auto& src = store.ref<RenderTarget>(args.at(0), "RenderTarget");
+        if (&t == &src) throw Unsupported{"cannot clone a layer onto itself"};
+        t.copyLayer(src);
+        return Value::undefined();
+    };
     target.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
         const double width = a.size() > 0 ? number(a[0]) : 1, height = a.size() > 1 ? number(a[1]) : 1;
         if (!(width >= 1) || !(height >= 1) || width > 16384 || height > 16384)
@@ -2011,6 +2059,7 @@ void registerTextureBindings(Registry& classes) {
         if (layerTexture) {
             target->imageDepth = layerTexture->cube ? 1 : layerTexture->depth();
             target->layerTexture = std::move(layerTexture);
+            target->attachLayerTextures();
         }
         target->layers = layers;
         for (const auto& attachment : target->more) attachment->layers = layers;
@@ -2101,6 +2150,7 @@ void registerTextureBindings(Registry& classes) {
         } else {
             texture->setImage(a[0].numbers, a[0].text, width, height, kTextureRGBAFormat, kTextureUnsignedByteType);
         }
+        texture->imagePixels = true;
         texture->unpackAlignment = 4;  // CanvasTexture uses Texture defaults over DataTexture pixels.
         texture->flipY = true;
         texture->generateMipmaps = true;

@@ -3880,7 +3880,9 @@ void registerBatchedMesh(ClassBinding& b) {
                 throw Unsupported{"BatchedMesh sizes must be whole numbers"};
             return static_cast<uint32_t>(value);
         };
-        const uint32_t instances = count(0, 0), vertices = count(1, 0), indices = count(2, double(vertices) * 2);
+        const std::optional<uint32_t> instances = a.empty() || a.at(0).kind == Value::Kind::Undefined
+            ? std::nullopt : std::optional<uint32_t>{count(0, 0)};
+        const uint32_t vertices = count(1, 0), indices = count(2, double(vertices) * 2);
         std::shared_ptr<Material> material;
         if (a.size() >= 4 && a.at(3).kind == Value::Kind::Ref) material = materialArg(store, a.at(3));
         if (a.size() < 4 || a.at(3).kind == Value::Kind::Undefined) material = std::make_shared<Material>(MaterialType::Basic);
@@ -3893,10 +3895,25 @@ void registerBatchedMesh(ClassBinding& b) {
     };
     b.methods["addGeometry"] = [](void* self, const Args& a, Store& store) {
         const auto reserved = [&](std::size_t i) {
-            return i < a.size() && a.at(i).kind == Value::Kind::Number ? int64_t(a.at(i).number) : int64_t{-1};
+            if (i >= a.size() || a.at(i).kind != Value::Kind::Number) return int64_t{-1};
+            const double size = a.at(i).number;
+            if (!(size >= -1 && size <= 4294967295.0) || size != std::floor(size))
+                throw Unsupported{"BatchedMesh reservations must be whole numbers"};
+            return static_cast<int64_t>(size);
         };
         const auto geometry = geometryArg(store, a.at(0));
         return Value::of(double(as<BatchedMesh>(self)->addGeometry(*geometry, reserved(1), reserved(2))));
+    };
+    b.methods["deleteGeometry"] = [id](void* self, const Args& a, Store&) {
+        as<BatchedMesh>(self)->deleteGeometry(id(a.at(0)));
+        return chain();
+    };
+    b.methods["optimize"] = [](void* self, const Args&, Store&) {
+        as<BatchedMesh>(self)->optimize();
+        return chain();
+    };
+    b.methods["getGeometryIdAt"] = [id](void* self, const Args& a, Store&) {
+        return Value::of(double(as<BatchedMesh>(self)->getGeometryIdAt(id(a.at(0)))));
     };
     b.methods["addInstance"] = [id](void* self, const Args& a, Store&) {
         return Value::of(double(as<BatchedMesh>(self)->addInstance(id(a.at(0)))));
@@ -3929,7 +3946,10 @@ void registerBatchedMesh(ClassBinding& b) {
         return Value::of(as<BatchedMesh>(self)->getVisibleAt(id(a.at(0))));
     };
     b.getters["instanceCount"] = [](void* self) { return Value::of(double(as<BatchedMesh>(self)->instanceCount())); };
-    b.getters["maxInstanceCount"] = [](void* self) { return Value::of(double(as<BatchedMesh>(self)->maxInstanceCount)); };
+    b.getters["maxInstanceCount"] = [](void* self) {
+        const auto count = as<BatchedMesh>(self)->maxInstanceCount;
+        return count ? Value::of(double(*count)) : Value::undefined();
+    };
     for (const auto& [name, field] : {std::pair{"perObjectFrustumCulled", &BatchedMesh::perObjectFrustumCulled},
                                       std::pair{"sortObjects", &BatchedMesh::sortObjects}}) {
         b.getters[name] = [field](void* self) { return Value::of(as<BatchedMesh>(self)->*field); };

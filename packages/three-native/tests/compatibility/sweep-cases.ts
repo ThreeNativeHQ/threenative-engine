@@ -2466,6 +2466,60 @@ function objectBoundsEffect(
   ]);
 }
 
+function batchCompaction(): ICase {
+  return {
+    owner: "BatchedMesh",
+    id: "BatchedMesh.optimize() [deleted reservations]",
+    run(ns, measure) {
+      const { BoxGeometry, Matrix4 } = ns as typeof import("three");
+      const batch = neu(ns, "BatchedMesh", 2, 54, 80) as unknown as import("three").BatchedMesh;
+      const early = batch.addInstance(1);
+      const box = new BoxGeometry(2, 4, 6);
+      const removed = batch.addGeometry(box, 30, 44);
+      const kept = batch.addGeometry(box);
+      const late = batch.addInstance(removed);
+      batch.setMatrixAt(early, new Matrix4().makeTranslation(6, 0, 0));
+      const deleted = batch.deleteGeometry(removed);
+      const count = batch.instanceCount;
+      const reserve = () => {
+        try {
+          return batch.addGeometry(box, 30, 44);
+        } catch (error) {
+          if (!String(error).includes("Reserved space request exceeds the maximum buffer size"))
+            throw error;
+          return -1;
+        }
+      };
+      const before = reserve();
+      const result = measure(() => batch.optimize(), batch as unknown as Obj, "type");
+      const packed = reserve();
+      const reused = packed === -1 ? -1 : batch.addInstance(packed);
+      batch.computeBoundingBox();
+      const bounds = batch.boundingBox;
+      if (!bounds) throw Error("missing packed bounds");
+      return new ObservedEffect([
+        early,
+        late,
+        removed,
+        kept,
+        Number(deleted === batch),
+        count,
+        before,
+        Number(result === batch),
+        packed,
+        reused,
+        batch.instanceCount,
+        batch.getGeometryIdAt(early),
+        Number(batch.getVisibleAt(early)),
+        bounds.min.x,
+        bounds.max.x,
+        bounds.min.y,
+        bounds.max.y,
+      ]);
+    },
+  };
+}
+
 function batchQueries(): ICase[] {
   return ["world box", "frustum near", "frustum far", "matrix precision"].map((query) => ({
     id:
@@ -4092,6 +4146,7 @@ function textureCopyEffect(ns: Ns, name: string, self: boolean, measure: Measure
   repeat.set(3, 4);
   matrix.set(1, 2, 3, 4, 5, 6, 7, 8, 9);
   const prior = target.clone() as ObservedTexture;
+  source.premultiplyAlpha = true;
   source.offset.set(0.25, 0.75);
   source.repeat.set(5, 6);
   source.matrix.set(9, 8, 7, 6, 5, 4, 3, 2, 1);
@@ -4120,6 +4175,9 @@ function textureCopyEffect(ns: Ns, name: string, self: boolean, measure: Measure
     Number(target.source === source.source),
     Number(target.source === incoming),
     Number(source.source === incoming),
+    Number(target.premultiplyAlpha === true),
+    Number(source.premultiplyAlpha === true),
+    Number(prior.premultiplyAlpha === false),
     Number(prior.source === old),
     Number(old.data === image),
     Number(prior.image === image),
@@ -4155,6 +4213,8 @@ function textureCopyEffect(ns: Ns, name: string, self: boolean, measure: Measure
     held.add(7);
     values.push(...layerState(raw, held), ...layerState(peer, other));
   }
+  source.premultiplyAlpha = false;
+  values.push(Number(target.premultiplyAlpha === true), Number(source.premultiplyAlpha === false));
   source.offset.x = -4;
   source.repeat.y = 7;
   source.matrix.identity();
@@ -4164,6 +4224,90 @@ function textureCopyEffect(ns: Ns, name: string, self: boolean, measure: Measure
   values.push(receiverEvents, peerEvents);
   if (!self) source.dispose();
   return new ObservedEffect([...values, receiverEvents, peerEvents]);
+}
+
+const layeredFields = [
+  "depthBuffer",
+  "stencilBuffer",
+  "resolveColorBuffer",
+  "resolveDepthBuffer",
+  "resolveStencilBuffer",
+  "storeMultisampledColorBuffer",
+  "storeMultisampledDepthBuffer",
+  "storeMultisampledStencilBuffer",
+  "multiview",
+  "useArrayDepthTexture",
+  "samples",
+];
+
+type ObservedLayer = Omit<import("three").RenderTarget, "texture" | "textures"> & {
+  depth: number;
+  samples: number;
+  scissorTest: boolean;
+  viewport: import("three").Vector4;
+  scissor: import("three").Vector4;
+  texture: ObservedTexture;
+  textures: ObservedTexture[];
+  clone(): ObservedLayer;
+};
+
+function layeredCloneEffect(target: Obj, cube: boolean, clone: () => unknown) {
+  type Target = ObservedLayer;
+  const src = target as unknown as Target;
+  src.setSize(4, cube ? 4 : 3, cube ? 1 : 2);
+  src.scissor.set(1, 2, 3, 4);
+  src.viewport.set(5, 6, 7, 8);
+  src.scissorTest = true;
+  src.texture.magFilter = 1003;
+  for (const field of layeredFields) target[field] = field === "samples" ? 4 : !target[field];
+  const pixels = src.texture.image as Record<number, object>;
+  const sourceVersion = src.texture.source.version;
+  const copy = clone() as Target;
+  const first = copy.texture;
+  const copied = first.image as Record<number, object>;
+  const image = (cube ? copied[0] : copied) as { width: number; height: number; depth: number };
+  const values = [
+    Number(copy !== src),
+    Number(copy.constructor === src.constructor),
+    copy.width,
+    copy.height,
+    copy.depth,
+    Number(copy.scissorTest),
+    Number(copy.viewport !== src.viewport),
+    Number(copy.scissor !== src.scissor),
+    ...copy.viewport.toArray(),
+    ...copy.scissor.toArray(),
+    ...layeredFields.map((key) => Number(Reflect.get(copy, key) === target[key])),
+    Number(copy.textures !== src.textures),
+    Number(copy.textures[0] === first),
+    Number(first !== src.texture),
+    Number(first.constructor === src.texture.constructor),
+    Number(first.source !== src.texture.source),
+    Number(first.source.data === copied),
+    Number(copied !== pixels),
+    Number(Array.isArray(copied)),
+    Number(!cube || (copied[0] === pixels[0] && copied[5] === pixels[5])),
+    image.width,
+    image.height,
+    image.depth,
+    first.magFilter,
+    first.version,
+    first.source.version,
+    src.texture.source.version - sourceVersion,
+    Number(Reflect.get(first, "renderTarget") === copy),
+  ];
+  copy.viewport.x = -1;
+  copy.scissor.y = -2;
+  first.magFilter = 1006;
+  copy.samples = 2;
+  return new ObservedEffect([
+    ...values,
+    src.viewport.x,
+    src.scissor.y,
+    src.texture.magFilter,
+    src.samples,
+    copy.samples,
+  ]);
 }
 
 function methodCase(
@@ -4208,6 +4352,20 @@ function methodCase(
       if (method.startsWith("setRotationFrom")) (target.rotation as Obj).x = 0.7;
       if (method === "clearGroups") (target.addGroup as Fn).call(target, 1, 2, 3);
       const args = list.make(ns);
+      if (className === "BatchedMesh" && (method === "addInstance" || method === "optimize")) {
+        const batch = target as unknown as import("three").BatchedMesh;
+        const result = measure(() => Reflect.apply(fn, target, args), target, "type");
+        if (method === "optimize")
+          return new ObservedEffect([Number(result === target), batch.instanceCount]);
+        if (typeof result !== "number") throw Error("missing batch instance id");
+        return new ObservedEffect([
+          result,
+          batch.instanceCount,
+          Number(batch.maxInstanceCount === undefined),
+          Number(batch.getVisibleAt(result)),
+          batch.getGeometryIdAt(result),
+        ]);
+      }
       if (className === "SphericalHarmonics3" && (method === "scale" || method === "toArray")) {
         const sh = target as unknown as Harmonics;
         sh.coefficients.forEach((v, i) => v.set(i + 1, -2 * i, i + 3));
@@ -4220,6 +4378,13 @@ function methodCase(
         }
         return new ObservedEffect(values);
       }
+      if (
+        method === "clone" &&
+        (className === "CubeRenderTarget" || className === "RenderTarget3D")
+      )
+        return layeredCloneEffect(target, className === "CubeRenderTarget", () =>
+          measure(() => Reflect.apply(fn, target, args), target, "width"),
+        );
       if (className === "LightProbe" && method === "clone") {
         const light = target as unknown as import("three").LightProbe;
         const copy = measure(() => Reflect.apply(fn, target, args), target) as typeof light;
@@ -6048,6 +6213,75 @@ function methodCases(
         }
         const one = methodCase(className, method, list, sample);
         if (!cases.has(one.id)) cases.set(one.id, one);
+        if (one.id === "RenderTarget3D.clone()" || one.id === "CubeRenderTarget.clone()") {
+          const id = one.id + " [two attachments]";
+          cases.set(id, {
+            id,
+            owner: className,
+            run(ns, measure) {
+              const cube = className === "CubeRenderTarget";
+              const options = { count: 2 };
+              const target = cube
+                ? neu(ns, className, 4, options)
+                : neu(ns, className, 4, 3, 2, options);
+              type Target = ObservedLayer;
+              const src = target as unknown as Target;
+              const extra = src.textures[1];
+              if (!extra) return new ObservedEffect([src.textures.length]);
+              extra.magFilter = 1003;
+              const version = extra.source.version;
+              const copy = measure(() => src.clone(), target, "width") as Target;
+              const next = copy.textures[1];
+              if (!next) return new ObservedEffect([src.textures.length, copy.textures.length]);
+              type Image = { width: number; height: number; depth: number; data?: unknown };
+              const original = extra.image as Image;
+              const image = next.image as Image;
+              const values = [
+                src.textures.length,
+                copy.textures.length,
+                Number(extra !== src.texture),
+                Number(next !== copy.texture),
+                Number(extra !== next),
+                Number(extra.constructor === next.constructor),
+                Number(extra.constructor === src.texture.constructor),
+                Number(Reflect.get(extra, "isData3DTexture") === true),
+                Number(Reflect.get(next, "isData3DTexture") === true),
+                Number(Reflect.get(extra, "isRenderTargetTexture") === true),
+                Number(Reflect.get(next, "isRenderTargetTexture") === true),
+                Number(Reflect.get(extra, "renderTarget") === src),
+                Number(Reflect.get(next, "renderTarget") === copy),
+                Number(extra.source !== next.source),
+                Number(image !== original),
+                Number(extra.source.data === original),
+                Number(next.source.data === image),
+                Number(image.data === null),
+                image.width,
+                image.height,
+                image.depth,
+                extra.source.version - version,
+                next.source.version,
+                next.version,
+                next.magFilter,
+              ];
+              next.magFilter = 1006;
+              copy.setSize(7, 5, 3);
+              return new ObservedEffect([
+                ...values,
+                extra.magFilter,
+                next.magFilter,
+                Number(next === copy.textures[1]),
+                Number(image === next.image),
+                image.width,
+                image.height,
+                image.depth,
+                original.width,
+                original.height,
+                original.depth,
+                Number(Reflect.get(next, "isArrayTexture") === true),
+              ]);
+            },
+          });
+        }
         if (one.id === "Object3D.copy(Object3D, true)") {
           const id = `${one.id} [metadata]`;
           cases.set(id, {
@@ -6733,6 +6967,47 @@ function fieldCases(
       owner: className,
       run: (ns, measure) => {
         const target = receiver(ns, className);
+        if (className === "CubeRenderTarget" || className === "RenderTarget3D") {
+          if (layeredFields.includes(field)) {
+            const held = measure(() => target[field], target, "width");
+            const changed = field === "samples" ? 4 : !value;
+            target[field] = changed;
+            const peer = receiver(ns, className);
+            return new ObservedEffect([
+              Number(held === value),
+              Number(target[field] === changed),
+              Number(peer[field] === value),
+            ]);
+          }
+          if (field === "textures") {
+            const held = measure(() => target[field], target, "width") as Obj[];
+            const texture = held[0];
+            if (!texture) throw Error("missing layered attachment");
+            texture.magFilter = 1003;
+            return new ObservedEffect([
+              held.length,
+              Number(held === target[field]),
+              Number(texture === target.texture),
+              Number(texture.renderTarget === target),
+              Number(texture.isRenderTargetTexture === true),
+              Number((target.texture as Obj).magFilter),
+              Number((receiver(ns, className).texture as Obj).magFilter),
+            ]);
+          }
+          if (field === "scissor" || field === "viewport") {
+            const rect = measure(() => target[field], target, "width") as import("three").Vector4;
+            const before = rect.toArray();
+            rect.set(3, 4, 5, 6);
+            const current = target[field] as import("three").Vector4;
+            const other = target[field === "viewport" ? "scissor" : "viewport"] as typeof current;
+            return new ObservedEffect([
+              ...before,
+              ...current.toArray(),
+              ...other.toArray(),
+              Number(rect === current),
+            ]);
+          }
+        }
         if (sample.isObject3D && field === "children") {
           return childrenEffect(ns, className, target, measure);
         }
@@ -7326,7 +7601,7 @@ function fieldCases(
         }
         if (
           sample.isTexture &&
-          /^(channel|internalFormat|matrixAutoUpdate|normalized|mipmapsAutoUpdate|isArrayTexture|isPMREMTexture)$/u.test(
+          /^(channel|internalFormat|matrixAutoUpdate|normalized|mipmapsAutoUpdate|premultiplyAlpha|isArrayTexture|isPMREMTexture)$/u.test(
             field,
           )
         ) {
@@ -8824,17 +9099,17 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
               const before = clip.blendMode;
               clip.blendMode = mode === 2500 ? 2501 : 2500;
               return new ObservedEffect([
-                Number(before),
+                Number(Object.is(before, mode)),
                 Number(clone !== clip),
-                Number(clone.blendMode),
-                Number(saved.blendMode),
-                Number(clip.blendMode),
+                Number(Object.is(clone.blendMode, mode)),
+                Number(Object.is(saved.blendMode, mode)),
+                Number(Object.is(clip.blendMode, mode === 2500 ? 2501 : 2500)),
               ]);
             },
           });
       }
     }
-    if (className === "BatchedMesh") cases.push(...batchQueries());
+    if (className === "BatchedMesh") cases.push(...batchQueries(), batchCompaction());
     if (className === "Skeleton") cases.push(skeletonCase("boneMatrices", true));
     if (className === "PerspectiveCamera" || className === "OrthographicCamera")
       for (const copy of [false, true])

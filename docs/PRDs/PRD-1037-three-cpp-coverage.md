@@ -523,6 +523,14 @@ Both targets went from 16,767 to 16,774 passes on the same 21,978 inputs (76.32%
 
 The player syntax check with TN_PLAYER_NATIVE_GLTF enabled found three stale texture member uses in image decoding that the disabled configuration missed. Updating the call to use texture source accessors passed both enabled and disabled syntax checks. A full player run remains open.
 
+### Batched mesh reservations, layered targets and image alpha
+
+Against ff37fa516f on the same 22,001 cases both runtimes gained 46 passes (35 mismatches, eight throws and three missing). Compared with the previous 21,978 inputs all passes and ordered observations remain, with 51 more paired passes overall. Now 16,825 paired, 264 gaps including probes, 922 unsupported, 3,134 class-blocked and 913 upstream refusals. Three missing deleteGeometry shapes became unsupported and receive no credit. Ordered observations 7,559, sampled routes 175 of 7,084 including addInstance and optimize, direct core bindings 1,393 of 2,727. Baseline check still exits 1, no baseline changes.
+
+RED then GREEN for active and recycled IDs after rejected reservations, attribute layout and capacity copying, layered clone source versions, multiple attachment types and owners, and premultiplied decoded uploads. Independent review found the allocation order, attachment lifetime and stale mip risks. Scene, ABI, V8, Wasm smoke, web host compilation, five registry tests and 13 locked software renderer checks passed, including transparent mip readback without modifying source bytes. Native fixtures 96 passed, 111 blocked. Debian three-native typecheck and units passed (927 passed, three skipped).
+
+Open work includes public combined batch buffers, pending and disposed errors, custom sorting, additional volume GPU copies and rendering options retained with unsupported diagnostics. The two acceptance criteria remain open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

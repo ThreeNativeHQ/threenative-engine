@@ -437,7 +437,7 @@ void Renderer::uploadMaterialTexture(WGPUTexture destination, const Texture& tex
         if (!textures_->copyExternal || texture.bytesPerTexel() != 4)
             throw std::runtime_error("TN_NATIVE_TEXTURE_UNSUPPORTED: a host image needs the host's copy and RGBA8");
         gpu_.sync();  // both uploads are queue work: ordered after any submit still on the GPU thread
-        if (!textures_->copyExternal(texture.external()->id, destination, texture.flipY))
+        if (!textures_->copyExternal(texture.external()->id, destination, texture.flipY, texture.premultiplyAlpha))
             throw std::runtime_error("TN_NATIVE_TEXTURE_UPLOAD_FAILED: the host could not copy its image");
     } else {
         // A DataArrayTexture is `layers` 2D images stored one after another, each with its own mip chain.
@@ -450,15 +450,8 @@ void Renderer::uploadMaterialTexture(WGPUTexture destination, const Texture& tex
         if (texture.dataReady() && texture.data().size() != expected)
             throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: RGBA image byte count");
         if (texture.dataReady()) {
-            std::vector<uint8_t> flipped;
-            const uint8_t* pixels = texture.data().data();
-            if (texture.flipY) {
-                const size_t row = size_t(texture.width()) * texture.bytesPerTexel();
-                flipped.resize(texture.data().size());
-                for (uint32_t y = 0; y < texture.height(); ++y)
-                    std::memcpy(flipped.data() + size_t(y) * row, texture.data().data() + size_t(texture.height() - 1 - y) * row, row);
-                pixels = flipped.data();
-            }
+            std::vector<uint8_t> staging;
+            const uint8_t* pixels = key.array ? texture.data().data() : texture.uploadRows(0, texture.height(), staging);
             gpu_.sync();  // the upload is queue work: ordered after any submit still on the GPU thread
             wgpuQueueWriteTexture(queue_, &image, pixels, texture.data().size(), &layout, &extent);
             counted();
@@ -871,17 +864,8 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
                 if (rows == 0) break;
                 bool uploaded = false;
                 account([&] {
-                    const size_t bytes = size_t(rows) * rowBytes;
-                    const uint8_t* pixels = texture.data().data() + size_t(record.uploadRow) * rowBytes;
-                    std::vector<uint8_t> flipped;
-                    if (texture.flipY) {
-                        flipped.resize(bytes);
-                        for (uint32_t y = 0; y < rows; ++y)
-                            std::memcpy(flipped.data() + size_t(y) * rowBytes,
-                                        texture.data().data() + size_t(key.height - 1 - record.uploadRow - y) * rowBytes,
-                                        rowBytes);
-                        pixels = flipped.data();
-                    }
+                    std::vector<uint8_t> staging;
+                    const auto* pixels = texture.uploadRows(record.uploadRow, rows, staging);
                     WGPUImageCopyTexture_Compat image = {};
                     image.texture = record.texture;
                     image.aspect = WGPUTextureAspect_All;

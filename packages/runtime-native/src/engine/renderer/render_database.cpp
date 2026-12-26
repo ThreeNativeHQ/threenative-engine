@@ -1629,8 +1629,9 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
             // three's BatchedMesh: each geometry's visible instances, drawn as one instanced mesh.
             // ponytail: never culled; three culls the whole batch and then each instance. Add when a
             // BatchedMesh scene draws mostly off screen.
+            const auto& draws = static_cast<BatchedMesh&>(object).drawBatches();
             cullExempt_ = true;
-            for (const auto& batch : static_cast<BatchedMesh&>(object).drawBatches())
+            for (const auto& batch : draws)
                 project(*batch, camera, items, lights, false, false, nullptr, false);
             cullExempt_ = false;
         } else if (mainPass) {

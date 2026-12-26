@@ -257,32 +257,114 @@ void InstancedMesh::computeBoundingSphere() {
 }
 
 // three's BatchedMesh (r185 objects/BatchedMesh.js): its refusals by its own messages.
-BatchedMesh::BatchedMesh(uint32_t instances, uint32_t vertices, uint32_t indices, std::shared_ptr<Material> m)
+BatchedMesh::BatchedMesh(std::optional<uint32_t> instances, uint32_t vertices, uint32_t indices, std::shared_ptr<Material> m)
     : Mesh(std::make_shared<BufferGeometry>(), std::move(m)), maxInstanceCount(instances), maxVertexCount(vertices), maxIndexCount(indices) {}
 
 uint32_t BatchedMesh::addGeometry(const BufferGeometry& geometry, int64_t reservedVertexCount, int64_t reservedIndexCount) {
-    const auto position = geometry.attributes.find("position");
-    if (position == geometry.attributes.end() || !position->second)
-        throw std::runtime_error("THREE.BatchedMesh: Added geometry missing \"position\". All geometries must have consistent attributes.");
-    if (!geometries_.empty() && (geometries_.front()->index != nullptr) != (geometry.index != nullptr))
+    TN_TRACE_OPERATION();
+    const auto requireAttribute = [&](const std::string& name) -> const BufferAttribute& {
+        const auto it = geometry.attributes.find(name);
+        if (it == geometry.attributes.end() || !it->second)
+            throw std::runtime_error("THREE.BatchedMesh: Added geometry missing \"" + name + "\". All geometries must have consistent attributes.");
+        return *it->second;
+    };
+    // r188 initializes the combined buffer layout before checking the reservation. Its
+    // attributes survive deletion, optimization and reuse of the first geometry ID.
+    if (!layout_.empty() && indexed_ != (geometry.index != nullptr))
         throw std::runtime_error("THREE.BatchedMesh: All geometries must consistently have \"index\".");
-    const uint64_t vertices = reservedVertexCount < 0 ? position->second->count() : uint64_t(reservedVertexCount);
+    for (const auto& field : layout_) {
+        const auto& attr = requireAttribute(field.name);
+        if (attr.itemSize != field.itemSize || attr.normalized != field.normalized)
+            throw std::runtime_error("THREE.BatchedMesh: Added geometry attribute \"" + field.name +
+                                     "\" has an inconsistent itemSize or normalized value.");
+    }
+    const auto& position = requireAttribute("position");
+    if (layout_.empty()) {
+        std::vector<BatchAttribute> layout;
+        for (const auto& name : geometry.attributeOrder) {
+            const auto& attr = requireAttribute(name);
+            layout.push_back({name, attr.itemSize, attr.normalized});
+        }
+        layout_ = std::move(layout);
+        indexed_ = geometry.index != nullptr;
+    } else if (geometry.attributeOrder.size() > layout_.size()) {
+        for (const auto& name : geometry.attributeOrder) requireAttribute(name);
+    }
+    const uint64_t vertices = reservedVertexCount < 0 ? position.count() : uint64_t(reservedVertexCount);
     const uint64_t indices = !geometry.index ? 0 : reservedIndexCount < 0 ? geometry.index->count() : uint64_t(reservedIndexCount);
     if ((geometry.index && nextIndex_ + indices > maxIndexCount) || nextVertex_ + vertices > maxVertexCount)
         throw std::runtime_error("THREE.BatchedMesh: Reserved space request exceeds the maximum buffer size.");
-    if (position->second->count() > vertices || (geometry.index && geometry.index->count() > indices))
+    // r188 allocates an active ID before checking the fit, advancing offsets only on success.
+    GeometrySlot slot{nullptr, uint32_t(vertices), uint32_t(indices)};
+    uint32_t id;
+    if (freeGeometries_.empty()) {
+        if (geometries_.size() >= UINT32_MAX) throw std::runtime_error("BatchedMesh geometry id limit reached");
+        id = uint32_t(geometries_.size());
+        geometries_.push_back(std::move(slot));
+    } else {
+        const auto lowest = std::min_element(freeGeometries_.begin(), freeGeometries_.end());
+        id = *lowest;
+        freeGeometries_.erase(lowest);
+        geometries_[id] = std::move(slot);
+    }
+    if (position.count() > vertices || (geometry.index && geometry.index->count() > indices))
         throw std::runtime_error("THREE.BatchedMesh: Reserved space not large enough for provided geometry.");
+    auto& data = geometries_[id].data;
+    data = geometry.clone();
+    // Only the first layout's attributes are copied into the batch in three.
+    if (geometry.attributeOrder.size() > layout_.size())
+        for (const auto& name : geometry.attributeOrder)
+            if (std::none_of(layout_.begin(), layout_.end(), [&](const auto& field) { return field.name == name; }))
+                data->deleteAttribute(name);
     nextVertex_ += vertices;
     nextIndex_ += indices;
-    geometries_.push_back(geometry.clone());
-    return uint32_t(geometries_.size() - 1);
+    dirty_ = true;
+    return id;
+}
+
+BufferGeometry& BatchedMesh::checkedGeometry(uint32_t id) const {
+    if (id >= geometries_.size() || !geometries_[id].data)
+        throw std::runtime_error("THREE.BatchedMesh: Invalid geometryId " + std::to_string(id) +
+                                 ". Geometry is either out of range or has been deleted.");
+    return *geometries_[id].data;
+}
+
+BatchedMesh& BatchedMesh::deleteGeometry(uint32_t id) {
+    TN_TRACE_OPERATION();
+    if (id >= geometries_.size() || !geometries_[id].active) return *this;
+    for (uint32_t i = 0; i < instances_.size(); ++i)
+        if (instances_[i].active && instances_[i].geometry == id) deleteInstance(i);
+    freeGeometries_.push_back(id);
+    geometries_[id].active = false;
+    geometries_[id].data.reset();
+    dirty_ = true;
+    return *this;
+}
+
+BatchedMesh& BatchedMesh::optimize() {
+    TN_TRACE_OPERATION();
+    // Each slot already owns packed vertex and index buffers. Reclaim the deleted
+    // ranges in the shared reservation budget without renumbering any live id.
+    nextVertex_ = nextIndex_ = 0;
+    for (const auto& slot : geometries_) {
+        if (!slot.active) continue;
+        nextVertex_ += slot.reservedVertices;
+        nextIndex_ += slot.reservedIndices;
+    }
+    dirty_ = true;
+    return *this;
+}
+
+uint32_t BatchedMesh::getGeometryIdAt(uint32_t id) const {
+    TN_TRACE_OPERATION();
+    return instance(id).geometry;
 }
 
 uint32_t BatchedMesh::addInstance(uint32_t geometryId) {
-    if (geometryId >= geometries_.size())
-        throw std::runtime_error("THREE.BatchedMesh: Invalid geometryId " + std::to_string(geometryId) +
-                                 ". Geometry is either out of range or has been deleted.");
-    if (instances_.size() >= maxInstanceCount && freeInstances_.empty())
+    TN_TRACE_OPERATION();
+    // r188 assigns the ID before resolving geometry. Only an explicit zero limit
+    // forbids the first instance; an omitted limit permits lazy reservations.
+    if (instances_.size() >= maxInstanceCount.value_or(UINT32_MAX) && freeInstances_.empty())
         throw std::runtime_error("THREE.BatchedMesh: Maximum item count reached.");
     Instance added;
     added.geometry = geometryId;
@@ -379,7 +461,7 @@ void BatchedMesh::computeBoundingBox() {
     Box3 box;
     for (const auto& item : instances_) {
         if (!item.active) continue;
-        boundingBox->unionWith(box.copy(batchBox(*geometries_[item.geometry])).applyMatrix4(item.matrix));
+        boundingBox->unionWith(box.copy(batchBox(checkedGeometry(item.geometry))).applyMatrix4(item.matrix));
     }
 }
 
@@ -390,7 +472,7 @@ void BatchedMesh::computeBoundingSphere() {
     Sphere sphere;
     for (const auto& item : instances_) {
         if (!item.active) continue;
-        auto& geom = *geometries_[item.geometry];
+        auto& geom = checkedGeometry(item.geometry);
         if (!geom.boundingSphere) {
             auto local = std::make_shared<Sphere>();
             batchBox(geom).getCenter(local->center);
@@ -406,11 +488,16 @@ void BatchedMesh::computeBoundingSphere() {
 }
 
 void BatchedMesh::copyBatch(const BatchedMesh& source) {
-    if (source.maxInstanceCount != maxInstanceCount || source.maxVertexCount != maxVertexCount ||
-        source.maxIndexCount != maxIndexCount)
-        throw std::runtime_error("THREE.BatchedMesh: copy needs the same maximum instance, vertex and index counts.");
+    if (this == &source) return;
+    maxInstanceCount = source.maxInstanceCount;
+    maxVertexCount = source.maxVertexCount;
+    maxIndexCount = source.maxIndexCount;
+    layout_ = source.layout_;
     geometries_.clear();
-    for (const auto& geometry : source.geometries_) geometries_.push_back(geometry->clone());
+    for (const auto& slot : source.geometries_)
+        geometries_.push_back({slot.data ? slot.data->clone() : nullptr, slot.reservedVertices, slot.reservedIndices, slot.active});
+    freeGeometries_ = source.freeGeometries_;
+    indexed_ = source.indexed_;
     boundingBox = source.boundingBox ? std::make_shared<Box3>(*source.boundingBox) : nullptr;
     boundingSphere = source.boundingSphere ? std::make_shared<Sphere>(*source.boundingSphere) : nullptr;
     instances_ = source.instances_;
@@ -450,7 +537,8 @@ bool BatchedMesh::dispose(bool (*listenerFailed)()) {
     // The native representation owns instanced buffers in place of Three's batch textures.
     batches_.clear();
     dirty_ = true;
-    for (const auto& geometry : geometries_) geometry->dispose();
+    const auto slots = geometries_;  // disposal listeners can delete a geometry
+    for (const auto& slot : slots) if (slot.data) slot.data->dispose();
     return true;
 }
 
@@ -459,11 +547,14 @@ const std::vector<std::shared_ptr<InstancedMesh>>& BatchedMesh::drawBatches() {
         // One instanced mesh per geometry, sized to its drawn instances; rebuilt only after a change.
         std::vector<std::vector<const Instance*>> drawn(geometries_.size());
         for (const Instance& each : instances_)
-            if (each.active && each.visible) drawn[each.geometry].push_back(&each);
+            if (each.active && each.visible) {
+                (void)checkedGeometry(each.geometry);
+                drawn[each.geometry].push_back(&each);
+            }
         batches_.clear();
         for (std::size_t g = 0; g < geometries_.size(); ++g) {
             if (drawn[g].empty()) continue;
-            auto batch = std::make_shared<InstancedMesh>(geometries_[g], material, uint32_t(drawn[g].size()));
+            auto batch = std::make_shared<InstancedMesh>(geometries_[g].data, material, uint32_t(drawn[g].size()));
             for (std::size_t i = 0; i < drawn[g].size(); ++i) {
                 batch->setMatrixAt(uint32_t(i), drawn[g][i]->matrix);
                 if (colored_) batch->setColorAt(uint32_t(i), drawn[g][i]->color);

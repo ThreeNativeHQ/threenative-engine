@@ -180,6 +180,7 @@ export function defineTextureSources(
       texture = new BaseData(pixels.data, pixels.width, pixels.height);
     }
     Object.setPrototypeOf(texture, target);
+    runtime.set(engineRef(texture) as IEngineRef, "__tnImagePixels", true);
     Object.assign(texture, IMAGE_DEFAULTS);
     sources.set(texture, image);
     holds(texture, image);

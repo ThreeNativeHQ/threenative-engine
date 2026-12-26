@@ -43,6 +43,15 @@ public:
     }
 
     // CubeRenderTarget and RenderTarget3D render a 2D pass into each face or slice of this destination.
+    struct LayerSettings {
+        bool depthBuffer = true, stencilBuffer = false;
+        bool resolveColorBuffer = true, resolveDepthBuffer = true, resolveStencilBuffer = true;
+        bool storeMultisampledColorBuffer = true, storeMultisampledDepthBuffer = true, storeMultisampledStencilBuffer = true;
+        bool multiview = false, useArrayDepthTexture = false;
+        double samples = 0;
+    } layerSettings;
+    void attachLayerTextures(const RenderTarget* source = nullptr);
+    void copyLayer(const RenderTarget& source);
     std::shared_ptr<Texture> layerTexture;
     uint32_t imageDepth = 1;  // a cube has six GPU layers independent of its public image depth
     bool setSize(uint32_t w, uint32_t h, uint32_t d);

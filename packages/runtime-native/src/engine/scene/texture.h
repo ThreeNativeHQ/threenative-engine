@@ -212,6 +212,9 @@ public:
     // A cross-class copy can read a property the source does not define.
     bool missingWrapR = false, missingCompareFunction = false;
     double unpackAlignment = 4;  // Texture metadata only. The owned WebGPU upload uses its own row layout.
+    bool premultiplyAlpha = false;
+    bool imagePixels = true;  // Decoded image or canvas. r188 uploads typed DataTexture buffers unchanged.
+    const uint8_t* uploadRows(uint32_t first, uint32_t count, std::vector<uint8_t>& staging) const;
     bool flipY = true; // TextureLoader images; DataTexture and GLTFLoader override false.
     bool generateMipmaps = true; // three's Texture default; DataTexture overrides false.
     double anisotropy = 1;       // three's Texture.DEFAULT_ANISOTROPY; used when every filter is linear
@@ -248,6 +251,8 @@ public:
      * `data`. Type-erased, so this layer does not depend on the target.
      */
     std::weak_ptr<void> renderTarget;
+    // Wrapper ownership only. A layered destination is sampled independently of its hidden pass.
+    std::weak_ptr<void> layerOwner;
     /** The host's decoded image, uploaded in place of `data` (empty then); width and height are its size. */
     std::shared_ptr<const ExternalImage>& external() const noexcept { return imageSource->external; }
 
@@ -432,6 +437,7 @@ private:
 class DataTexture final : public Texture {
 public:
     DataTexture() {
+        imagePixels = false;
         unpackAlignment = 1;
         flipY = false;
         generateMipmaps = false;

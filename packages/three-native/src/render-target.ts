@@ -427,7 +427,7 @@ const WEBGPU_COORDINATES = 2001; // three's WebGPUCoordinateSystem
 function setTextureOptions(texture: ITargetTexture, options: ITargetOptions): void {
   texture.type = options.type ?? UNSIGNED_BYTE_TYPE;
   texture.minFilter = options.minFilter ?? LINEAR_FILTER;
-  texture.magFilter = options.magFilter ?? LINEAR_FILTER;
+  if (options.magFilter !== undefined) texture.magFilter = options.magFilter;
   texture.generateMipmaps = options.generateMipmaps ?? false;
   texture.isRenderTargetTexture = true;
 }
@@ -450,6 +450,7 @@ export function defineLayeredTargets(
       Constructor
     >
   >,
+  markLayerOwner?: (texture: object, pass: object) => void,
 ) {
   const Vector4 = classes.Vector4 as new (
     x: number,
@@ -464,6 +465,8 @@ export function defineLayeredTargets(
   ) => {
     readonly width: number;
     readonly height: number;
+    readonly __tnLayerTextures: ITargetTexture[];
+    __tnCopyLayer(source: object): void;
     setSize(width: number, height: number, depth: number): boolean;
     dispose(): void;
   };
@@ -490,7 +493,35 @@ export function defineLayeredTargets(
     far: number,
   ) => ICubeFaceCamera;
 
+  const layerFields = [
+    "depthBuffer",
+    "stencilBuffer",
+    "resolveColorBuffer",
+    "resolveDepthBuffer",
+    "resolveStencilBuffer",
+    "storeMultisampledColorBuffer",
+    "storeMultisampledDepthBuffer",
+    "storeMultisampledStencilBuffer",
+    "multiview",
+    "useArrayDepthTexture",
+    "samples",
+  ] as const;
+
   class LayeredTarget extends Dispatcher {
+    static {
+      for (const field of layerFields) {
+        const key = `__tnLayer_${field}`;
+        Object.defineProperty(LayeredTarget.prototype, field, {
+          configurable: true,
+          get(this: LayeredTarget) {
+            return Reflect.get(this.#layer, key);
+          },
+          set(this: LayeredTarget, value: unknown) {
+            Reflect.set(this.#layer, key, value);
+          },
+        });
+      }
+    }
     readonly isRenderTarget = true;
     readonly texture: ITargetTexture;
     readonly viewport: InstanceType<typeof Vector4>;
@@ -502,7 +533,8 @@ export function defineLayeredTargets(
     // Three allows assigning the public dimensions without reallocating attachments.
     #width: number | undefined;
     #height: number | undefined;
-    readonly #image: { width: number; height: number; depth: number };
+    #image: { width: number; height: number; depth: number };
+    #textures?: ITargetTexture[];
 
     constructor(
       width: number,
@@ -536,14 +568,83 @@ export function defineLayeredTargets(
       if (cube) Object.defineProperty(this.texture, "images", { configurable: true, value: data });
       Object.defineProperty(this.texture, "isArrayTexture", {
         configurable: true,
-        get: () => cube && image.depth > 1,
+        get: () => cube && this.#depth > 1,
       });
+      const pass: Record<string, unknown> = { ...options };
+      for (const field of layerFields) delete pass[field];
       this.#layer = new RenderTarget(width, height, {
-        ...options,
+        ...pass,
         generateMipmaps: false,
         __tnLayerTexture: this.texture,
       });
+      for (const field of layerFields)
+        if (options[field] !== undefined) Reflect.set(this, field, options[field]);
+      // The public owner is the layered wrapper. Its hidden pass owns the native attachment.
+      this.#attach(this.texture);
+      if (Number(options.count) > 1) void this.textures;
       layered.set(this, { layer: this.#layer, layers: cube ? 6 : depth });
+    }
+
+    #attach(texture: ITargetTexture) {
+      Object.defineProperty(texture, "renderTarget", {
+        configurable: true,
+        writable: true,
+        value: this,
+      });
+      markLayerOwner?.(texture, this.#layer);
+    }
+
+    get textures(): ITargetTexture[] {
+      if (this.#textures) return this.#textures;
+      const textures = this.#layer.__tnLayerTextures;
+      for (const texture of textures.slice(1)) {
+        const image = { ...this.#image };
+        if (!this.#cube) texture.image = image;
+        texture.isRenderTargetTexture = true;
+        Object.defineProperty(texture, "image", { configurable: true, value: image });
+        if (texture.source)
+          Object.defineProperty(texture.source, "data", { configurable: true, value: image });
+        Object.defineProperty(texture, "isArrayTexture", {
+          configurable: true,
+          get: () => this.#cube && this.#depth > 1,
+        });
+        this.#attach(texture);
+      }
+      this.#textures = textures;
+      return textures;
+    }
+
+    clone(): this {
+      const result = new (this.constructor as new () => this)();
+      result.#layer.__tnCopyLayer(this.#layer);
+      result.#depth = this.#depth;
+      result.#width = this.#width;
+      result.#height = this.#height;
+      result.scissorTest = this.scissorTest;
+      for (const key of ["viewport", "scissor"] as const) {
+        const { x, y, z, w } = this[key];
+        result[key].set(x, y, z, w);
+      }
+      // r188 RenderTarget.copy shallow-copies image into a fresh record. Cube
+      // records retain the six face references, while a volume owns its dimensions.
+      if (this.#cube) {
+        const image = Object.assign({}, this.texture.image);
+        result.#image = this.#image;
+        for (const key of ["images", "image"])
+          Object.defineProperty(result.texture, key, { configurable: true, value: image });
+        if (result.texture.source)
+          Object.defineProperty(result.texture.source, "data", {
+            configurable: true,
+            value: image,
+          });
+      } else Object.assign(result.#image, this.#image);
+      for (let i = 1; i < (this.#textures?.length ?? 0); ++i) {
+        const src = this.textures[i]?.image;
+        const dst = result.textures[i]?.image;
+        if (src && dst) Object.assign(dst, src);
+      }
+      layered.set(result, { layer: result.#layer, layers: this.#cube ? 6 : this.#depth });
+      return result;
     }
 
     get width(): number {
@@ -577,6 +678,8 @@ export function defineLayeredTargets(
         this.#width = this.#height = undefined;
         this.#depth = depth;
         Object.assign(this.#image, { width, height, depth });
+        for (const texture of this.#textures?.slice(1) ?? [])
+          if (texture.image) Object.assign(texture.image, { width, height, depth });
         layered.set(this, { layer: this.#layer, layers: this.#cube ? 6 : depth });
         this.dispatchEvent({ type: "dispose" });
       }

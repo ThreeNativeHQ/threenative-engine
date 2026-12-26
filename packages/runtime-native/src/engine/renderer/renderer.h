@@ -878,7 +878,7 @@ public:
      * How the host copies its decoded image (Texture::external) into level 0 of `texture`, flipped
      * when `flipY`: the web host's copyExternalImageToTexture. Returns false when it cannot.
      */
-    using ExternalImageCopy = std::function<bool(uint32_t image, WGPUTexture texture, bool flipY)>;
+    using ExternalImageCopy = std::function<bool(uint32_t image, WGPUTexture texture, bool flipY, bool premultiplyAlpha)>;
     void setExternalImageCopy(ExternalImageCopy copy) { textures_->copyExternal = std::move(copy); }
     /**
      * Called before each texture upload, new geometry buffer and program build, on the thread that does it: the work

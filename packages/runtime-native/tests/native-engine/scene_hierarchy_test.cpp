@@ -1377,6 +1377,85 @@ void batched_mesh() {
         try { call(); } catch (const std::exception& error) { return std::string(error.what()) == message; }
         return false;
     };
+    BatchedMesh failed(2, 48, 72, nullptr);
+    const char* tooSmall = "THREE.BatchedMesh: Reserved space not large enough for provided geometry.";
+    CHECK(refused([&] { failed.addGeometry(*makeBoxGeometry(), 23, 36); }, tooSmall));
+    CHECK(failed.addGeometry(*makeBoxGeometry()) == 1);
+    failed.deleteGeometry(0);
+    CHECK(refused([&] { failed.addGeometry(*makeBoxGeometry(), 24, 35); }, tooSmall));
+    CHECK(failed.addGeometry(*makeBoxGeometry()) == 2);
+    // r188 reserves an instance before the geometry exists. Dereference only a live slot.
+    BatchedMesh pending(2, 54, 80, nullptr);
+    const auto early = pending.addInstance(1);
+    CHECK(early == 0 && pending.instanceCount() == 1 && pending.getVisibleAt(early));
+    const char* missing = "THREE.BatchedMesh: Invalid geometryId 1. Geometry is either out of range or has been deleted.";
+    CHECK(refused([&] { pending.computeBoundingBox(); }, missing));
+    CHECK(refused([&] { pending.computeBoundingSphere(); }, missing));
+    CHECK(refused([&] { pending.drawBatches(); }, missing));
+    CHECK(pending.addGeometry(*makeBoxGeometry(), 30, 44) == 0);
+    CHECK(pending.addGeometry(*makeBoxGeometry()) == 1);
+    CHECK(pending.drawBatches().size() == 1);
+    CHECK(pending.addInstance(0) == 1 && pending.getGeometryIdAt(early) == 1);
+    CHECK(&pending.deleteGeometry(0) == &pending && pending.instanceCount() == 1);
+    CHECK(&pending.deleteGeometry(0) == &pending && pending.instanceCount() == 1);
+    CHECK(refused([&] { pending.addGeometry(*makeBoxGeometry()); },
+                  "THREE.BatchedMesh: Reserved space request exceeds the maximum buffer size."));
+    BatchedMesh retained(2, 54, 80, nullptr);
+    retained.copyBatch(pending);
+    CHECK(&pending.optimize().optimize() == &pending);
+    CHECK(pending.addGeometry(*makeBoxGeometry(), 30, 44) == 0);
+    CHECK(pending.addInstance(0) == 1 && pending.drawBatches().size() == 2);
+    CHECK(retained.optimize().addGeometry(*makeBoxGeometry(), 30, 44) == 0);
+    CHECK(retained.instanceCount() == 1 && retained.getGeometryIdAt(early) == 1);
+    CHECK(&pending.deleteGeometry(1) == &pending);
+    CHECK(pending.addInstance(1) == early);
+    CHECK(refused([&] { pending.drawBatches(); }, missing));
+    CHECK(pending.optimize().addGeometry(*makeBoxGeometry()) == 1);
+    CHECK(pending.drawBatches().size() == 2);
+    // r188 initializes the layout before checking capacity and retains it after the last deletion.
+    BufferGeometry tri;
+    tri.setAttribute("position", BufferAttribute::fromFloats({0, 0, 0, 1, 0, 0, 0, 1, 0}, 3));
+    tri.setAttribute("uv", BufferAttribute::fromFloats({0, 0, 1, 0, 0, 1}, 2));
+    tri.setIndex(BufferAttribute::fromIndices({0, 1, 2}));
+    BatchedMesh source(2, 3, 3, nullptr);
+    CHECK(refused([&] { source.addGeometry(tri, 4); },
+                  "THREE.BatchedMesh: Reserved space request exceeds the maximum buffer size."));
+    auto candidate = tri.clone();
+    candidate->deleteAttribute("uv");
+    const char* noUV = "THREE.BatchedMesh: Added geometry missing \"uv\". All geometries must have consistent attributes.";
+    const bool keptLayout = refused([&] { source.addGeometry(*candidate); }, noUV);
+    CHECK(keptLayout);
+    if (keptLayout) {
+        const auto shape = source.addGeometry(tri);
+        source.addInstance(shape);
+        source.deleteGeometry(shape).optimize();
+        BatchedMesh destination(0, 0, 0, nullptr);
+        std::string error;
+        const bool copied = copyObject(destination, source, false, error);
+        CHECK(copied && error.empty());
+        if (copied) {
+            CHECK(destination.maxInstanceCount == 2 && destination.maxVertexCount == 3 && destination.maxIndexCount == 3);
+            CHECK(destination.geometry && destination.geometry != source.geometry);
+            CHECK(refused([&] { destination.addGeometry(*candidate); }, noUV));
+            candidate->setAttribute("uv", BufferAttribute::fromFloats({0, 1, 0}, 1));
+            const char* badUV = "THREE.BatchedMesh: Added geometry attribute \"uv\" has an inconsistent itemSize or normalized value.";
+            CHECK(refused([&] { destination.addGeometry(*candidate); }, badUV));
+            candidate->setAttribute("uv", BufferAttribute::fromFloats({0, 0, 1, 0, 0, 1}, 2, true));
+            CHECK(refused([&] { destination.addGeometry(*candidate); }, badUV));
+            tri.setAttribute("extra", BufferAttribute::fromFloats({4, 5, 6}, 1));
+            CHECK(destination.addGeometry(tri) == shape);
+            CHECK(destination.addInstance(shape) == 0);
+            CHECK(destination.drawBatches().size() == 1 && !destination.drawBatches()[0]->geometry->hasAttribute("extra"));
+            CHECK(source.instanceCount() == 0 && source.drawBatches().empty());
+            BatchedMesh unsized(std::nullopt, 0, 0, nullptr);
+            CHECK(copyObject(unsized, destination, false, error));
+            CHECK(unsized.maxInstanceCount == 2 && unsized.instanceCount() == 1 && unsized.getGeometryIdAt(0) == shape);
+        }
+    }
+
+    BatchedMesh zero(0, 0, 0, nullptr);
+    CHECK(refused([&] { zero.addInstance(0); }, "THREE.BatchedMesh: Maximum item count reached."));
+
     const uint32_t box = batch.addGeometry(*makeBoxGeometry());  // 24 vertices, 36 indices
     CHECK(refused([&] { batch.addGeometry(*makeBoxGeometry()); },
                   "THREE.BatchedMesh: Reserved space request exceeds the maximum buffer size."));

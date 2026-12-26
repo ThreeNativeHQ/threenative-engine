@@ -160,6 +160,7 @@ void Texture::copyOptions(const Texture& other) {
     isArrayTexture = other.isArrayTexture;
     isPMREMTexture = other.isPMREMTexture;
     unpackAlignment = other.unpackAlignment;
+    premultiplyAlpha = other.premultiplyAlpha;
     flipY = other.flipY;
     generateMipmaps = other.generateMipmaps;
     mipmapsAutoUpdate = other.mipmapsAutoUpdate;
@@ -171,6 +172,30 @@ void Texture::copyOptions(const Texture& other) {
     center = other.center;
     matrix = other.matrix;
     renderTarget = other.renderTarget;
+}
+
+// Both full uploads and budgeted slices stage transformed rows. Clones can request different
+// alpha handling over the same Source, so keep its original bytes intact.
+const uint8_t* Texture::uploadRows(uint32_t first, uint32_t count, std::vector<uint8_t>& staging) const {
+    const auto stride = size_t(width()) * bytesPerTexel();
+    if (width() > SIZE_MAX / bytesPerTexel() || !stride || !count || first > height() || count > height() - first || data().size() / stride < height())
+        throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: image upload rows");
+    const bool multiply = premultiplyAlpha && imagePixels && type == kTextureUnsignedByteType && !compressed();
+    const auto* pixels = data().data() + size_t(first) * stride;
+    if (!flipY && !multiply) return pixels;
+    staging.resize(size_t(count) * stride);
+    if (flipY) {
+        for (uint32_t y = 0; y < count; ++y)
+            std::memcpy(staging.data() + size_t(y) * stride, data().data() + size_t(height() - 1 - first - y) * stride, stride);
+    } else {
+        std::memcpy(staging.data(), pixels, staging.size());
+    }
+    if (multiply) {
+        for (size_t i = 0; i < staging.size(); i += 4)
+            for (size_t c = i; c < i + 3; ++c)
+                staging[c] = static_cast<uint8_t>((staging[c] * staging[i + 3] + 127) / 255);
+    }
+    return staging.data();
 }
 
 Texture& Texture::copy(const Texture& other, bool deferUpload) {
@@ -292,6 +317,72 @@ void RenderTarget::releaseGpuState() {
     for (const auto& attachment : more) attachment->releaseGpuState();
 }
 
+// Copy into the fresh private pass of a layered clone. Keep its GPU identity,
+// texture sources and event listeners independent of the original.
+void RenderTarget::attachLayerTextures(const RenderTarget* source) {
+    const auto owner = weak_from_this();
+    layerTexture->layerOwner = owner;
+    // Constructing an empty layer registers its image without a public upload.
+    // Cloning also starts a fresh Source, with only the texture itself marked dirty.
+    layerTexture->imageSource->version = 0;
+    if (!source) layerTexture->setVersion(0);
+    for (size_t i = 0; i < more.size(); ++i) {
+        auto& attachment = *more[i];
+        // CubeRenderTarget replaces only texture[0]. RenderTarget3D replaces every attachment.
+        if (layerTexture->volume) {
+            const auto& model = source ? *source->more[i]->layerTexture : *layerTexture;
+            auto output = std::make_shared<DataTexture>();
+            output->volume = true;
+            output->copyOptions(model);
+            output->width() = model.width();
+            output->height() = model.height();
+            output->depth() = attachment.imageDepth = model.depth();
+            attachment.layerTexture = std::move(output);
+        }
+        auto& texture = attachment.layerTexture ? *attachment.layerTexture : *attachment.texture;
+        texture.layerOwner = owner;
+        if (source) {
+            const auto& original = *source->more[i];
+            ++(original.layerTexture ? original.layerTexture : original.texture)->imageSource->version;
+            texture.setVersion(1);
+        }
+    }
+}
+
+void RenderTarget::copyLayer(const RenderTarget& src) {
+    TN_TRACE_OPERATION();
+    if (this == &src || !layerTexture || !src.layerTexture || layerTexture == src.layerTexture ||
+        layerTexture->cube != src.layerTexture->cube || layerTexture->imageSource == src.layerTexture->imageSource ||
+        gpu || !layerTexture->data().empty() || !src.layerTexture->data().empty())
+        throw std::invalid_argument("expected independent empty layered render targets");
+    layerSettings = src.layerSettings;
+    layers = src.layers;
+    imageDepth = src.imageDepth;
+    setSize(src.width, src.height);
+    texture->copyOptions(*src.texture);
+    texture->renderTarget = shared_from_this();
+    texture->depth() = layers;
+    texture->array = src.texture->array;
+    layerTexture->copyOptions(*src.layerTexture);
+    layerTexture->width() = src.layerTexture->width();
+    layerTexture->height() = src.layerTexture->height();
+    layerTexture->depth() = src.layerTexture->depth();
+    // Texture.clone marks its source dirty before r188 RenderTarget.copy detaches it.
+    ++src.layerTexture->imageSource->version;
+    layerTexture->setVersion(1);
+    more.clear();
+    for (const auto& extra : src.more) {
+        auto attachment = make(width, height, extra->texture->type);
+        attachment->layers = extra->layers;
+        attachment->texture->copyOptions(*extra->texture);
+        attachment->texture->renderTarget = attachment;
+        attachment->texture->array = extra->texture->array;
+        attachment->texture->depth() = extra->texture->depth();
+        more.push_back(std::move(attachment));
+    }
+    attachLayerTextures(&src);
+}
+
 void RenderTarget::dispose() {
     TN_TRACE_OPERATION();
     releaseGpuState();
@@ -311,6 +402,8 @@ bool RenderTarget::setSize(uint32_t w, uint32_t h, uint32_t d) {
     output.height() = h;
     imageDepth = d;
     if (!output.cube) output.depth() = d;
+    for (const auto& attachment : more)
+        if (attachment->layerTexture) attachment->setSize(w, h, d);
     // RenderTarget.dispose notifies the target, not the attached texture (r188 RenderTarget.js:405).
     output.retireView(true, false);
     return true;

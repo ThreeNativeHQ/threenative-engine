@@ -1077,6 +1077,57 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "deleteGeometry",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "geometryId",
+                  "type": "number",
+                  "optional": false
+                }
+              ],
+              "returns": "this"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "getGeometryIdAt",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "instanceId",
+                  "type": "number",
+                  "optional": false
+                }
+              ],
+              "returns": "number"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "optimize",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "this"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
         }
       ]
     },
@@ -25957,6 +26008,15 @@
         },
         {
           "name": "isPMREMTexture",
+          "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "premultiplyAlpha",
           "type": "boolean",
           "mutable": true,
           "lifetime": "owned",

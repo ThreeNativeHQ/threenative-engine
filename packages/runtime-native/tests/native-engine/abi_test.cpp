@@ -4222,7 +4222,7 @@ void texture_metadata(tn_context_t* ctx, Diag& d) {
         const bool mipmaps = std::string_view(cls) != "Storage3DTexture";
         const auto check = [&](tn_handle_t handle, bool edited) {
             tn_value_t result{};
-            for (const char* key : {"isArrayTexture", "isPMREMTexture"}) {
+            for (const char* key : {"isArrayTexture", "isPMREMTexture", "premultiplyAlpha"}) {
                 CHECK(tn_get(handle, key, &result, &d.value) == TN_OK);
                 CHECK(result.kind == TN_VALUE_BOOL && bool(result.boolean) == edited);
             }
@@ -4241,6 +4241,7 @@ void texture_metadata(tn_context_t* ctx, Diag& d) {
             const auto channel = num(edited ? 2 : 0), format = edited ? stringValue("RGBA8") : tn_value_t{};
             const auto matrix = boolean(!edited), normalized = boolean(edited), mip = boolean(mipmaps != edited);
             CHECK(tn_set(texture, "isArrayTexture", &normalized, &d.value) == TN_OK);
+            CHECK(tn_set(texture, "premultiplyAlpha", &normalized, &d.value) == TN_OK);
             CHECK(tn_set(texture, "isPMREMTexture", &normalized, &d.value) == TN_OK);
             CHECK(tn_set(texture, "channel", &channel, &d.value) == TN_OK);
             CHECK(tn_set(texture, "internalFormat", &format, &d.value) == TN_OK);
@@ -4292,6 +4293,8 @@ void texture_copy_sources(tn_context_t* ctx, Diag& d) {
         const auto dst = make(1), src = make(2);
         if (!dst.type || !src.type) continue;
         const auto id = engineObject<tn::engine::Texture>(dst)->ident.value();
+        const auto premultiply = boolean(true);
+        CHECK(tn_set(src, "premultiplyAlpha", &premultiply, &d.value) == TN_OK);
         const auto prior = member(dst, "source"), next = member(src, "source");
         const auto offset = member(dst, "offset"), matrix = member(dst, "matrix");
         const auto x = num(0.25), pmrem = num(4), version = num(7);
@@ -4317,6 +4320,8 @@ void texture_copy_sources(tn_context_t* ctx, Diag& d) {
         for (int step = 1; step <= 2; ++step) {
             const auto from = ref(step == 1 ? src : dst); // self-copy still publishes one update
             CHECK(tn_invoke(dst, "copy", &from, 1, &result, &d.value) == TN_OK && same(result.handle, dst));
+            CHECK(tn_get(dst, "premultiplyAlpha", &result, &d.value) == TN_OK && result.kind == TN_VALUE_BOOL && result.boolean);
+            CHECK(tn_get(held, "premultiplyAlpha", &result, &d.value) == TN_OK && result.kind == TN_VALUE_BOOL && !result.boolean);
             CHECK(!same(prior, next) && same(member(dst, "source"), next) && same(member(held, "source"), prior));
             CHECK(read(prior, "version") == priorVersion && read(next, "version") == nextVersion + step);
             CHECK(read(src, "version") == inputVersion && read(dst, "version") == 7 + step && read(dst, "pmremVersion") == 4);
@@ -4421,6 +4426,29 @@ void data_texture_bytes() {
     tn_context_t* ctx = nullptr;
     Diag d;
     CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    {
+        tn::engine::Texture image;
+        image.width() = 1;
+        image.height() = 2;
+        const std::vector<uint8_t> original{255, 127, 1, 128, 21, 23, 99, 0};
+        image.data() = original;
+        const auto shared = image.clone();
+        image.premultiplyAlpha = true;
+        std::vector<uint8_t> staging;
+        const auto* pixels = image.uploadRows(0, 2, staging);
+        CHECK(pixels == staging.data());
+        CHECK((staging == std::vector<uint8_t>{0, 0, 0, 0, 128, 64, 1, 128}));
+        image.uploadRows(1, 1, staging);
+        CHECK((staging == std::vector<uint8_t>{128, 64, 1, 128}));
+        image.flipY = false;
+        image.uploadRows(0, 1, staging);
+        CHECK((staging == std::vector<uint8_t>{128, 64, 1, 128}));
+        CHECK(shared->data() == original && !shared->premultiplyAlpha);
+        tn::engine::DataTexture raw;
+        raw.imageSource = image.imageSource;
+        raw.premultiplyAlpha = true;
+        CHECK(raw.uploadRows(0, 2, staging) == raw.data().data() && raw.data() == original);
+    }
     texture_metadata(ctx, d);
     texture_copy_sources(ctx, d);
     // A copy of a sized, empty image can receive its pixels later through either alias.
@@ -4579,12 +4607,48 @@ void data_texture_bytes() {
         const tn_value_t volumeArgs[] = {{}, num(2), num(3), num(4)};
         CHECK(tn_construct(ctx, "Data3DTexture", volumeArgs, 4, &destination, &d.value) == TN_OK);
         const tn_value_t key{TN_VALUE_STRING, 0, 0, {}, 0, "__tnLayerTexture", 16, {}};
-        const tn_value_t passArgs[] = {num(2), num(3), key, ref(destination)};
-        CHECK(tn_construct(ctx, "RenderTarget", passArgs, 4, &pass, &d.value) == TN_OK);
+        const tn_value_t countKey{TN_VALUE_STRING, 0, 0, {}, 0, "count", 5, {}};
+        const tn_value_t passArgs[] = {num(2), num(3), key, ref(destination), countKey, num(2)};
+        CHECK(tn_construct(ctx, "RenderTarget", passArgs, 6, &pass, &d.value) == TN_OK);
         auto* layer = pass.type ? engineObject<tn::engine::RenderTarget>(pass) : nullptr;
         const auto* output = destination.type ? engineObject<tn::engine::DataTexture>(destination) : nullptr;
         CHECK(layer && output && layer->layerTexture.get() == output);
         if (layer && output) {
+            tn_handle_t other{}, clone{};
+            CHECK(tn_construct(ctx, "Data3DTexture", volumeArgs, 4, &other, &d.value) == TN_OK);
+            const tn_value_t otherArgs[] = {num(2), num(3), key, ref(other)};
+            CHECK(tn_construct(ctx, "RenderTarget", otherArgs, 4, &clone, &d.value) == TN_OK);
+            tn_value_t observed{};
+            CHECK(tn_get(pass, "__tnLayerTextures", &observed, &d.value) == TN_OK &&
+                  observed.kind == TN_VALUE_ARRAY && observed.count == 2 && ::same(observed.values[0].handle, destination));
+            CHECK(::same(tn::abi::soleHolder(destination, {}), pass));
+            if (observed.kind == TN_VALUE_ARRAY && observed.count == 2) {
+                const auto extra = observed.values[1].handle;
+                CHECK(extra.type == destination.type && !::same(extra, destination));
+                CHECK(::same(tn::abi::soleHolder(extra, {}), pass));
+                CHECK(!tn::abi::holdsAlone(clone, extra));
+            }
+            const auto disabled = boolean(false), four = num(4), src = ref(pass);
+            CHECK(tn_get(pass, "__tnLayer_depthBuffer", &observed, &d.value) == TN_OK && observed.boolean);
+            CHECK(tn_set(pass, "__tnLayer_depthBuffer", &disabled, &d.value) == TN_OK);
+            CHECK(tn_set(pass, "__tnLayer_samples", &four, &d.value) == TN_OK);
+            CHECK(tn_invoke(clone, "__tnCopyLayer", &src, 1, &observed, &d.value) == TN_OK);
+            CHECK(tn_get(clone, "__tnLayer_depthBuffer", &observed, &d.value) == TN_OK && !observed.boolean);
+            CHECK(tn_get(clone, "__tnLayer_samples", &observed, &d.value) == TN_OK && observed.number == 4);
+            CHECK(tn_get(clone, "__tnLayerTextures", &observed, &d.value) == TN_OK &&
+                  observed.kind == TN_VALUE_ARRAY && observed.count == 2 && ::same(observed.values[0].handle, other));
+            CHECK(::same(tn::abi::soleHolder(other, {}), clone));
+            if (observed.kind == TN_VALUE_ARRAY && observed.count == 2) {
+                const auto extra = observed.values[1].handle;
+                CHECK(extra.type == other.type && !::same(extra, other));
+                CHECK(::same(tn::abi::soleHolder(extra, {}), clone));
+                CHECK(!tn::abi::holdsAlone(pass, extra));
+            }
+            const auto* copied = engineObject<tn::engine::DataTexture>(other);
+            CHECK(copied && copied->imageSource != output->imageSource && copied->ident.value() != output->ident.value());
+            CHECK(copied && copied->imageSource->version == 0 && copied->uploadVersion() == 1);
+            CHECK(output->imageSource->version == 1 && output->uploadVersion() == 0);
+            CHECK(tn_invoke(pass, "__tnCopyLayer", &src, 1, &observed, &d.value) == TN_ERROR_UNSUPPORTED);
             const auto initial = output->ident.value();
             const auto version = output->uploadVersion(), shared = output->imageSource->version;
             layer->gpu = std::make_shared<int>(42);
@@ -4596,6 +4660,9 @@ void data_texture_bytes() {
             CHECK(tn_invoke(pass, "setSize", resize, 3, &result, &d.value) == TN_OK && result.boolean);
             const auto next = output->ident.value();
             CHECK(!layer->gpu && next != initial && layer->width == 5 && output->width() == 5 && output->depth() == 2);
+            CHECK(layer->more.size() == 1 && layer->more[0]->layerTexture &&
+                  layer->more[0]->layerTexture->volume && layer->more[0]->layerTexture->width() == 5 &&
+                  layer->more[0]->layerTexture->depth() == 2);
             CHECK(tn_invoke(pass, "setSize", resize, 3, &result, &d.value) == TN_OK && !result.boolean);
             CHECK(output->ident.value() == next && output->uploadVersion() == version && output->imageSource->version == shared);
         }
@@ -7096,6 +7163,19 @@ void object_dispose() {
     const tn_value_t sizes[] = {num(1), num(3), num(3), ref(material)};
     CHECK(tn_construct(ctx, "BatchedMesh", sizes, 4, &batch, &d.value) == TN_OK);
     tn_value_t out{};
+    {
+        tn_handle_t unsized{};
+        CHECK(tn_construct(ctx, "BatchedMesh", nullptr, 0, &unsized, &d.value) == TN_OK);
+        CHECK(tn_get(unsized, "maxInstanceCount", &out, &d.value) == TN_OK && out.kind == TN_VALUE_UNDEFINED);
+        for (int i = 0; i < 3; ++i) {
+            const auto shape = num(2 - i), id = num(i);
+            CHECK(tn_invoke(unsized, "addInstance", &shape, 1, &out, &d.value) == TN_OK && out.number == i);
+            CHECK(tn_invoke(unsized, "getGeometryIdAt", &id, 1, &out, &d.value) == TN_OK && out.number == 2 - i);
+        }
+        CHECK(tn_invoke(unsized, "optimize", nullptr, 0, &out, &d.value) == TN_OK && same(out.handle, unsized));
+        CHECK(tn_get(unsized, "instanceCount", &out, &d.value) == TN_OK && out.number == 3);
+        CHECK(tn_object_release(unsized, &d.value) == TN_OK);
+    }
     const auto member = [&](tn_handle_t h, const char* name) {
         CHECK(tn_get(h, name, &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
         return out.handle;

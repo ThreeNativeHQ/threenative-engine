@@ -172,6 +172,12 @@ boundingSphere: Sphere | null;
   computeBoundingBox(): void;
 
   computeBoundingSphere(): void;
+
+  deleteGeometry(geometryId: number): this;
+
+  getGeometryIdAt(instanceId: number): number;
+
+  optimize(): this;
 }
 
 /** Catalog partial (native-not-implemented): three/Blending. */
@@ -3280,6 +3286,7 @@ mipmapsAutoUpdate: boolean;
 normalized: boolean;
 isArrayTexture: boolean;
 isPMREMTexture: boolean;
+premultiplyAlpha: boolean;
   /** callback listener: EventListener */
   addEventListener(type: string, listener: EventListener): void;
 

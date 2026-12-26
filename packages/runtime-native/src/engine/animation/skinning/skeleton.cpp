@@ -812,6 +812,8 @@ bool copyObject(Object3D& target, const Object3D& source, bool recursive, std::s
         if (!dynamic_cast<Sprite*>(mesh)) {
             mesh->missingGeometry = !from || from->missingGeometry;
             mesh->geometry = from ? from->geometry : nullptr;
+            if (mesh->geometry && dynamic_cast<BatchedMesh*>(mesh) && dynamic_cast<const BatchedMesh*>(from))
+                mesh->geometry = mesh->geometry->clone();
             mesh->hasInfluences = from && from->hasInfluences;
             if (from) mesh->morphTargetInfluences = from->morphTargetInfluences;
             else mesh->morphTargetInfluences.clear();

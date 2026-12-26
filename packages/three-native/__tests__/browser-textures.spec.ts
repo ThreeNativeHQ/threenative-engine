@@ -560,12 +560,13 @@ describe("browser texture sources", () => {
   });
 
   it("uploads an image's pixels for new Texture(image), and refuses what it cannot read", () => {
-    const { bound, constructed } = recording();
+    const { bound, constructed, writes } = recording();
     const Texture = bound.Texture as Ctor;
     new Texture();
     expect(constructed.at(-1)).toEqual(["Texture", []]);
     new Texture({ data: new Uint8ClampedArray([1, 2, 3, 4]), width: 1, height: 1 });
     expect(constructed.at(-1)).toEqual(["DataTexture", [[1, 2, 3, 4], 1, 1]]);
+    expect(writes.map((entry) => entry.slice(1))).toContainEqual(["__tnImagePixels", true]);
     // A decoded ImageBitmap is drawn once into an OffscreenCanvas and read back.
     vi.stubGlobal(
       "OffscreenCanvas",

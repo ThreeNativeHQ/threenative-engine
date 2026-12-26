@@ -262,7 +262,7 @@ class InstancedMesh : public Mesh {
  */
 class BatchedMesh : public Mesh {
   public:
-    BatchedMesh(uint32_t maxInstanceCount, uint32_t maxVertexCount, uint32_t maxIndexCount,
+    BatchedMesh(std::optional<uint32_t> maxInstanceCount, uint32_t maxVertexCount, uint32_t maxIndexCount,
                 std::shared_ptr<Material> material);
 
     [[nodiscard]] std::string_view type() const override { return "BatchedMesh"; }
@@ -277,6 +277,9 @@ class BatchedMesh : public Mesh {
                          int64_t reservedIndexCount = -1);
     /** three's addInstance: an identity-matrix, white, visible instance of `geometryId`, a freed id first. */
     uint32_t addInstance(uint32_t geometryId);
+    [[nodiscard]] uint32_t getGeometryIdAt(uint32_t instanceId) const;
+    BatchedMesh& deleteGeometry(uint32_t geometryId);
+    BatchedMesh& optimize();
     void deleteInstance(uint32_t instanceId);
     BatchedMesh& setMatrixAt(uint32_t instanceId, const Matrix4& matrix);
     Matrix4& getMatrixAt(uint32_t instanceId, Matrix4& target) const;
@@ -287,14 +290,15 @@ class BatchedMesh : public Mesh {
     /** three's instanceCount: the active instances. */
     [[nodiscard]] uint32_t instanceCount() const;
 
-    /** three's BatchedMesh.copy: geometries, instances and flags of `source`, which must reserve the same buffer sizes. */
+    /** three's BatchedMesh.copy: adopt the source capacities, layout, geometries, instances and flags. */
     void copyBatch(const BatchedMesh& source);
     bool dispose(bool (*listenerFailed)() = nullptr);
 
     /** The per-geometry instanced meshes the renderer draws, rebuilt after an instance changed. */
     const std::vector<std::shared_ptr<InstancedMesh>>& drawBatches();
 
-    const uint32_t maxInstanceCount, maxVertexCount, maxIndexCount;
+    std::optional<uint32_t> maxInstanceCount;
+    uint32_t maxVertexCount, maxIndexCount;
     bool perObjectFrustumCulled = true;
     bool sortObjects = true;
 
@@ -309,7 +313,21 @@ class BatchedMesh : public Mesh {
     Instance& instance(uint32_t instanceId);
     [[nodiscard]] const Instance& instance(uint32_t instanceId) const;
 
-    std::vector<std::shared_ptr<BufferGeometry>> geometries_;
+    struct GeometrySlot {
+        std::shared_ptr<BufferGeometry> data;
+        uint32_t reservedVertices, reservedIndices;
+        bool active = true;
+    };
+    [[nodiscard]] BufferGeometry& checkedGeometry(uint32_t id) const;
+    std::vector<GeometrySlot> geometries_;
+    std::vector<uint32_t> freeGeometries_;
+    struct BatchAttribute {
+        std::string name;
+        int itemSize;
+        bool normalized;
+    };
+    std::vector<BatchAttribute> layout_;
+    bool indexed_ = false;
     std::vector<Instance> instances_;
     std::vector<uint32_t> freeInstances_;
     uint64_t nextVertex_ = 0, nextIndex_ = 0;

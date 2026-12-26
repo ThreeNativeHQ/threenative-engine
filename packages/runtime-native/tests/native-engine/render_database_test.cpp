@@ -5042,7 +5042,8 @@ void gpuMipmaps() {
     hosted->external() = std::make_shared<const ExternalImage>(3, 16, 16, nullptr);
     hosted->needsUpdate();
     std::vector<uint32_t> copied;
-    renderer.setExternalImageCopy([&](uint32_t image, WGPUTexture gpu, bool flipY) {
+    hosted->premultiplyAlpha = true;
+    renderer.setExternalImageCopy([&](uint32_t image, WGPUTexture gpu, bool flipY, bool premultiplyAlpha) {
         copied.push_back(image);
         WGPUImageCopyTexture_Compat destination = {};
         destination.texture = gpu;
@@ -5052,7 +5053,7 @@ void gpuMipmaps() {
         layout.rowsPerImage = 16;
         const WGPUExtent3D extent = {16, 16, 1};
         wgpuQueueWriteTexture(context.getQueue(), &destination, map->data().data(), map->data().size(), &layout, &extent);
-        return !flipY;
+        return !flipY && premultiplyAlpha;
     });
     material->maps["map"] = hosted;
     database.render(renderer, scene, camera, {0, 0, 0, 1});
@@ -5073,6 +5074,13 @@ void gpuMipmaps() {
     const auto fromClear = read(renderer, events);
     std::fprintf(stderr, "gpu mipmaps: clear texels read %d\n", fromClear[(1 * 4 + 1) * 4]);
     for (size_t i = 0; i < fromClear.size(); i += 4) CHECK(std::abs(int(fromClear[i]) - 71) <= 2);
+    const auto original = clear->data();
+    clear->premultiplyAlpha = true;
+    clear->needsUpdate();
+    database.render(renderer, scene, camera, {0, 0, 0, 1});
+    const auto multiplied = read(renderer, events);
+    CHECK(multiplied.size() == 4 * 4 * 4 && clear->data() == original);
+    for (size_t i = 0; i < multiplied.size(); i += 4) CHECK(multiplied[i] == 0);
     material->maps["map"] = hosted;
     Renderer bare(context.getInstance(), context.getDevice(), context.getQueue(), events);
     bare.setSize(4, 4);

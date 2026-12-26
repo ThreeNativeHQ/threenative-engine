@@ -22,6 +22,7 @@ import {
   type TnAbiModule,
   createWasmRuntime,
   defineBrowserClasses,
+  engineRef,
 } from "./browser-backend.js";
 import { LOADERS } from "./browser-loaders.js";
 import { ColorManagement } from "./browser-math.js";
@@ -270,7 +271,14 @@ export async function bindWebEngine(
   // three's GridHelper over the engine LineSegments (grid-helper.ts), shared with the V8 player.
   bound.GridHelper = defineGridHelper(classes as never);
   // three's CubeRenderTarget, RenderTarget3D and CubeCamera (render-target.ts), shared with the V8 player.
-  Object.assign(bound, defineLayeredTargets(classes as never));
+  Object.assign(
+    bound,
+    defineLayeredTargets(classes as never, (texture, pass) => {
+      // Ask soleHolders about this nested constructor option at the next safe point.
+      const ref = engineRef(texture);
+      if (ref) ref.taker = new WeakRef(pass);
+    }),
+  );
   // three's EdgesGeometry, Box2, typed BufferAttributes and AnimationUtils: JS ports shared with V8.
   bound.EdgesGeometry = defineEdgesGeometry(classes as never);
   bound.Box2 = defineBox2(classes as never);

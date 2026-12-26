@@ -1472,6 +1472,79 @@ it("checks depth construction before GPU use, including omitted extents and exac
   }
 });
 
+it("detects stale layered settings, detached texture lists and shared clone state", () => {
+  const upstream = { CubeRenderTarget, RenderTarget3D };
+  const { cases } = buildCases(
+    upstream,
+    new Map(
+      Object.keys(upstream).map((name) => [
+        name,
+        {
+          name,
+          kind: "class",
+          constructor: [],
+          methods: [{ name: "clone", overloads: [{ parameters: [] }] }],
+        },
+      ]),
+    ),
+  );
+  class Stale extends CubeRenderTarget {
+    constructor() {
+      super();
+      Object.defineProperty(this, "samples", { get: () => 0, set() {} });
+    }
+  }
+  class Detached extends RenderTarget3D {
+    constructor() {
+      super();
+      const attachments = this.textures;
+      Object.defineProperty(this, "textures", { get: () => attachments.slice() });
+    }
+  }
+  class Shared extends CubeRenderTarget {
+    override clone(): this {
+      const result = super.clone();
+      result.viewport = this.viewport;
+      return result;
+    }
+  }
+  class Lost extends RenderTarget3D {
+    override clone(): this {
+      const result = super.clone();
+      result.samples = 0;
+      return result;
+    }
+  }
+  class LostExtra extends RenderTarget3D {
+    override clone(): this {
+      const result = super.clone();
+      result.textures.pop();
+      return result;
+    }
+  }
+  class WrongOwner extends CubeRenderTarget {
+    override clone(): this {
+      const result = super.clone();
+      const extra = result.textures[1];
+      if (extra) Reflect.set(extra, "renderTarget", this);
+      return result;
+    }
+  }
+  for (const [id, broken] of [
+    ["CubeRenderTarget.samples (read)", { CubeRenderTarget: Stale }],
+    ["CubeRenderTarget.clone() [two attachments]", { CubeRenderTarget: WrongOwner }],
+    ["RenderTarget3D.clone() [two attachments]", { RenderTarget3D: LostExtra }],
+    ["RenderTarget3D.textures (read)", { RenderTarget3D: Detached }],
+    ["CubeRenderTarget.clone()", { CubeRenderTarget: Shared }],
+    ["RenderTarget3D.clone()", { RenderTarget3D: Lost }],
+  ] as const) {
+    const probe = cases.filter((c) => c.id === id);
+    expect(probe).toHaveLength(1);
+    expect(runCases(probe, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(runCases(probe, upstream, () => broken).outcomes[id]).toBe("mismatch");
+  }
+});
+
 it("observes layered resize dimensions, attached images, rectangles and disposal order", () => {
   const upstream = { CubeRenderTarget, RenderTarget3D };
   const parameters = ["width", "height", "depth"].map((name) => ({
@@ -2262,11 +2335,11 @@ it("observes texture metadata, live UV vectors and source identity across clones
     Storage3DTexture,
   };
   const selected = buildCases(upstream, new Map()).cases.filter(({ id }) =>
-    /\.(channel|internalFormat|matrixAutoUpdate|normalized|mipmapsAutoUpdate|source|offset|repeat|center) \(read\)$/u.test(
+    /\.(channel|internalFormat|matrixAutoUpdate|normalized|mipmapsAutoUpdate|premultiplyAlpha|source|offset|repeat|center) \(read\)$/u.test(
       id,
     ),
   );
-  expect(selected).toHaveLength(63);
+  expect(selected).toHaveLength(70);
   expect(Object.values(runCases(selected, upstream, () => upstream).outcomes)).toEqual(
     selected.map(() => "pass"),
   );
@@ -2277,6 +2350,7 @@ it("observes texture metadata, live UV vectors and source identity across clones
       copy.internalFormat = null;
       copy.matrixAutoUpdate = true;
       copy.normalized = false;
+      copy.premultiplyAlpha = false;
       copy.mipmapsAutoUpdate = true;
       Object.assign(copy, {
         source: new Texture().source,
@@ -2288,7 +2362,7 @@ it("observes texture metadata, live UV vectors and source identity across clones
     }
   }
   const texture = selected.filter(({ id }) => id.startsWith("Texture."));
-  expect(texture).toHaveLength(9);
+  expect(texture).toHaveLength(10);
   expect(
     Object.values(runCases(texture, upstream, () => ({ ...upstream, Texture: Broken })).outcomes),
   ).toEqual(texture.map(() => "mismatch"));
@@ -2610,6 +2684,46 @@ it("detects shared or transient scene metadata and animation lists", () => {
       expect(
         runCases(selected, upstream, () => ({ ...upstream, Object3D: candidate })).outcomes[id],
       ).toBe("mismatch");
+  }
+});
+
+it("detects lost pending batch IDs and a no-op optimization after geometry deletion", () => {
+  const upstream = { BatchedMesh, BoxGeometry, Matrix4 };
+  const parameters = [{ name: "geometryId", type: "number", optional: false }];
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "BatchedMesh",
+        {
+          name: "BatchedMesh",
+          kind: "class",
+          constructor: [],
+          methods: [{ name: "addInstance", overloads: [{ parameters }] }],
+        },
+      ],
+    ]),
+  );
+  class WrongId extends BatchedMesh {
+    override addInstance(geometryId: number) {
+      return super.addInstance(geometryId + 1);
+    }
+  }
+  class NoCompaction extends BatchedMesh {
+    override optimize() {
+      return this;
+    }
+  }
+  for (const [id, candidate] of [
+    ["BatchedMesh.addInstance(1)", WrongId],
+    ["BatchedMesh.optimize() [deleted reservations]", NoCompaction],
+  ] as const) {
+    const selected = cases.filter((one) => one.id === id);
+    expect(selected).toHaveLength(1);
+    expect(runCases(selected, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(
+      runCases(selected, upstream, () => ({ ...upstream, BatchedMesh: candidate })).outcomes[id],
+    ).toBe("mismatch");
   }
 });
 

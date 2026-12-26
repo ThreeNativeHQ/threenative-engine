@@ -41,6 +41,7 @@
 #include "engine/scene/raycaster.h"
 #include "engine/abi/tsl_call.h"
 #include "engine/scene/material.h"
+#include "engine/scene/render_target.h"
 #include "engine/abi/bindings.h"
 #include "engine/foundation/handles.h"
 
@@ -124,11 +125,14 @@ bool holdsObjects(const tn::binding::Object& object) {
     return object.holdsObjects != 0;
 }
 
-enum HolderKind : int8_t { kOther, kNode, kMesh, kMixer };
+enum HolderKind : int8_t { kOther, kNode, kMesh, kMixer, kTexture, kTarget };
 HolderKind holderKind(const tn::binding::Object& object) {
     if (object.holderKind < 0) {
         object.holderKind = kOther;
         if (object.cls == "AnimationMixer") object.holderKind = kMixer;
+        else if (object.cls == "RenderTarget") object.holderKind = kTarget;
+        else if (object.cls == "Texture" || object.cls == "Data3DTexture" || object.cls == "CubeTexture")
+            object.holderKind = kTexture;
         else if (tn::binding::isObject3DClass(object.cls))
             object.holderKind = dynamic_cast<tn::engine::Mesh*>(static_cast<tn::engine::Object3D*>(object.ptr.get())) != nullptr ? kMesh : kNode;
     }
@@ -936,6 +940,15 @@ bool holdsAlone(tn_handle_t holder, tn_handle_t handle) {
     if (holderKind(*kept) == kNode || holderKind(*kept) == kMesh)
         if (const auto* parent = static_cast<const engine::Object3D*>(kept->ptr.get())->parent) return parent == by->ptr.get();
     if (holderKind(*by) == kMixer) return &static_cast<const engine::animation::AnimationMixer*>(by->ptr.get())->getRoot() == kept->ptr.get();
+    if (holderKind(*by) == kTarget && holderKind(*kept) == kTexture) {
+        const auto& pass = *static_cast<const engine::RenderTarget*>(by->ptr.get());
+        // Check membership as well as the weak hint. A texture cloned separately may carry a stale hint.
+        if (!pass.layerTexture) return false;
+        if (pass.layerTexture.get() == kept->ptr.get()) return true;
+        for (const auto& extra : pass.more)
+            if ((extra->layerTexture ? extra->layerTexture : extra->texture).get() == kept->ptr.get()) return true;
+        return false;
+    }
     if (holderKind(*by) != kMesh) return false;
     const auto* mesh = static_cast<const engine::Mesh*>(static_cast<const engine::Object3D*>(by->ptr.get()));
     return mesh->geometry.get() == kept->ptr.get() || mesh->material.get() == kept->ptr.get();
@@ -956,6 +969,13 @@ tn_handle_t soleHolder(tn_handle_t handle, tn_handle_t candidate) {
             const auto known = context->records_.find(parent);
             if (known == context->records_.end()) return {};
             candidate = known->second.primary;
+        }
+    // The layer destination comes through a nested option, outside the adapter's direct argument list.
+    if (object && holderKind(*object) == kTexture)
+        if (auto pass = static_cast<const engine::Texture*>(object->ptr.get())->layerOwner.lock()) {
+            const tn_context* context = contextFor(handle.context);
+            const auto known = context->records_.find(pass.get());
+            if (known != context->records_.end()) candidate = known->second.primary;
         }
     return holdsAlone(candidate, handle) ? candidate : tn_handle_t{};
 }
