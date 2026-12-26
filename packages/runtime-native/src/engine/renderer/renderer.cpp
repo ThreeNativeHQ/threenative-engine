@@ -2,6 +2,9 @@
 #include "engine/renderer/renderer_internal.h"
 #include "engine/renderer/compile_meter.h"
 #include "engine/renderer/shadows/lamp_resolution.h"
+#if defined(MYSTRAL_WEBGPU_DAWN) && !defined(__EMSCRIPTEN__)
+#include "dawn/native/DawnNative.h"
+#endif
 
 namespace tn::engine {
 
@@ -745,6 +748,23 @@ bool Renderer::sharedViewEnabled() {
 bool Renderer::persistentGpuSceneEnabled() {
     return flagEnabledOrLog(flags::read<flags::PersistentGpuScene>(),
                             "TN_PERSISTENT_GPU_SCENE=0: legacy storage same-bytes scan enabled", diagnostics_);
+}
+
+// Dawn d14ae3d9 keeps 9 clear values for a render pass and writes one per attachment, resolve targets included: five 4x
+// colours, their resolves and the depth are 11, and the rest lands on the attachment count (a driver crash). The device asks
+// for dynamic rendering, which has no such array, but Dawn forces that off on Intel Gen9 and older.
+std::size_t Renderer::maxResolvedColours() {
+    if (maxResolvedColours_) return maxResolvedColours_;
+    maxResolvedColours_ = kMaxColourTargets;
+#if defined(MYSTRAL_WEBGPU_DAWN) && !defined(__EMSCRIPTEN__)
+    const auto toggles = dawn::native::GetTogglesUsed(device_);
+    if (std::none_of(toggles.begin(), toggles.end(),
+                     [](const char* name) { return std::string_view(name) == "vulkan_use_dynamic_rendering"; })) {
+        maxResolvedColours_ = 4;
+        diagnostics_.push_back("TN_MSAA_AUX_SPLIT: no dynamic rendering here, so a 4x scene pass resolves 4 colours at most");
+    }
+#endif
+    return maxResolvedColours_;
 }
 
 bool Renderer::unifiedAuxEnabled() {
