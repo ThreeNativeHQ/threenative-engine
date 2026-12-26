@@ -44,7 +44,7 @@ export async function packageHud(sourceGame) {
     }
     return undefined;
   }
-  // A game without a separate UI tree (Omaha's page shell) has no HUD to stage.
+  // A game without a separate UI tree (a page shell) has no HUD to stage.
   if(!existsSync(join(root,"src/ui"))&&!existsSync(join(root,"src/ui-css")))return undefined;
   const {stageHud}=await import("./hud.mjs");
   const fn=(out,game)=>({...stageHud(out,game,existsSync(join(root,"src/ui/GameUi.tsx"))||existsSync(join(root,"src/ui-css/GameUi.tsx"))),web:true});

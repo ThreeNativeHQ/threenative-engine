@@ -15,17 +15,17 @@
 | rts | 21.90 to 12.72 M, 42% less | 12.71 to 12.39 M, 2.5% less |
 | open-world | 70.30 to 26.11 M, 63% less | 26.04 to 26.06 M, no change |
 | collectathon | 15.76 to 15.99 M, inside the noise | 15.66 to 15.43 M, inside the noise |
-| Omaha, boat | 142.9 to 143.2 M, no change | not measured |
-| Omaha, first 65 s of the beach | 122.2 to 121.5 M, no change | not measured |
-| Omaha web build on the desktop RTX, boat, beach, village | median of two runs each: 70.4 to 67.1 M (4.7% less), 57.0 to 56.9 M, 54.5 to 54.0 M | not measured |
+| Outdoor game, boat | 142.9 to 143.2 M, no change | not measured |
+| Outdoor game, first 65 s of the beach | 122.2 to 121.5 M, no change | not measured |
+| Outdoor game web build on the desktop RTX, boat, beach, village | median of two runs each: 70.4 to 67.1 M (4.7% less), 57.0 to 56.9 M, 54.5 to 54.0 M | not measured |
 
-4. **The kit gains do not carry over to Omaha.** The open-world gain comes from one fault, X099: a kit with only the old physics package needs 70 M again. The section "Omaha beach profile" shows why Omaha gains nothing.
-5. **Wave 2 on the desktop engine, Omaha** (coordinator, two runs each, develop `63d14cbaa5` against wave 2 `940ba05515`): 27.3 and 27.9 M down to 25.1 and 25.4 M for each frame in the steady part, 8.6% less. Beach and village are lower too, but host load makes the size uncertain. The boat part was higher, 45.5 and 55.0 M against 56.4 and 61.6 M, and is too short to decide. Memory shows no difference.
+4. **The kit gains do not carry over to the outdoor game.** The open-world gain comes from one fault, X099: a kit with only the old physics package needs 70 M again. The section "Outdoor game beach profile" shows why the outdoor game gains nothing.
+5. **Wave 2 on the desktop engine, the outdoor game** (coordinator, two runs each, develop `63d14cbaa5` against wave 2 `940ba05515`): 27.3 and 27.9 M down to 25.1 and 25.4 M for each frame in the steady part, 8.6% less. Beach and village are lower too, but host load makes the size uncertain. The boat part was higher, 45.5 and 55.0 M against 56.4 and 61.6 M, and is too short to decide. Memory shows no difference.
 6. **Phones:** the counters were read on the Android emulator, before and after. Not measured: a real phone and an iOS device.
 
 All rows of table A except X028 are on develop. The branches are removed: their commit ids name the work before the squash.
 
-## Omaha beach profile
+## Outdoor game beach profile
 
 Measured on 2026-12-25: web build of game commit 10a9448 with engine 63d14cbaa5, 40 s of the beach, CachyOS laptop, 30.9 s busy and 9.7 s idle. The profiler makes many small calls look larger than they are, so read the shares as a rank.
 
@@ -45,7 +45,7 @@ Measured on 2026-12-25: web build of game commit 10a9448 with engine 63d14cbaa5,
 - **Uploads:** 524 KB a frame on the beach, 66 KB in open-world. The large buffers change on nearly every write. The upload call takes 0.5% of the busy time.
 - **C++ draw recording:** `renderPrepared` is the largest single function with 4.9%. No other C++ function is above 1.6%.
 
-The wave 1 and wave 2 fixes remove work that Omaha has little of. X099 needs characters on the physics package, and Omaha has its own simulation.
+The wave 1 and wave 2 fixes remove work that the outdoor game has little of. X099 needs characters on the physics package, and the outdoor game has its own simulation.
 
 ## How the order works
 
@@ -74,7 +74,7 @@ Impact and effort are judgments from the evidence in this file, not measurements
 | 11 | D1 | dispose() of instanced or batched meshes and lights fires no event on native | Correctness bug | low | on develop | `fix/static-root-release`, `a11cf9fd74` |
 | 12 | K (X039, X052) | Lost clip repair, track copies, rig bounds | Bug fix. Rig bounds 17.8 to 0.5 ms per model load in a probe | low | on develop | `fix/keyframe-track-copies`, `d54be65037`, `76b6f0feda`, test `3b27d5c746` |
 | 13 | X089 | The mesh pool keeps the geometry of released models | Leak, source only | very low | on develop | `fix/static-root-release`, `527c387c97` |
-| 14 | X001 | Camera cull walks the camera subtree a second time | About 1.4% of an Omaha web camera turn | very low | on develop | `perf/camera-cull-one-walk`, `144e4f0f86` |
+| 14 | X001 | Camera cull walks the camera subtree a second time | About 1.4% of an outdoor game web camera turn | very low | on develop | `perf/camera-cull-one-walk`, `144e4f0f86` |
 | 15 | O3 | posedBounds uses the C++ envelope build | First call 16 to 2.4 ms. No kit calls it. In Chromium (Iris Xe, 10,000 vertices, 30 bones, 7 new rigs a run, 3 runs): 93 to 117 ms down to 6.6 to 7.5 ms | low | on develop | `audit/cpp-bridge-opportunities`, `5ce51f1311` |
 | 16 | A1 (X006) | A silent voice costs a bridge read each frame | 8.1 to 0.95 µs for 48 voices. In Chromium the 48 voices cost 37 ms in 20 s before and 15 ms after, with about 25 ms of noise, so the web gain is not proven | low | on develop | `perf/idle-voices`, `114102b585` |
 | 17 | T1 | Profiler stopped on a page with a blocked worker | Tool fix | low | on develop | `fix/profile-blocked-worker`, `c9e896e332` |
@@ -165,7 +165,7 @@ Owner, 2026-12-25: "i need all holes found on the reports fixed". Each row ends 
 | 61 | X013 | Bone palettes are composed one rig at a time on the main thread | CLOSED: the job pool cannot pay. One 65-bone palette takes 0.99 to 1.03 us, so the 13 people of open-world cost 13 us a frame, and a held pose composes none (PRD-878) | none | 1.0 us a rig | unchanged |
 | 62 | X034 | Phones: render pipelines and layouts are never released | FIXED (blend state copies stay, about 24 bytes a target) | 4d31825459 | 33 pipelines held after 32 were dropped | 1 pipeline, 0 bind group layouts |
 | 62 | X034 | The same, found in review: a live pipeline layout at exit | FIXED | d8593ff2f2 | 1 layout left at exit | 0 |
-| 63 | X056 | The native player has none of the web's read caches for hierarchy, labels and numbers | CLOSED: small ceiling. A saved Omaha run (start1.log) has 7.5 M crossings, and names, children, parent, material numbers and action fields are under 2% of them. One read costs 0.1 to 0.2 us, a list of 4 children 0.6 to 0.9 us: about 0.05 s of a 40 s run (estimate) | none | 0.1 to 0.9 us a read | unchanged |
+| 63 | X056 | The native player has none of the web's read caches for hierarchy, labels and numbers | CLOSED: small ceiling. A saved outdoor game run (start1.log) has 7.5 M crossings, and names, children, parent, material numbers and action fields are under 2% of them. One read costs 0.1 to 0.2 us, a list of 4 children 0.6 to 0.9 us: about 0.05 s of a 40 s run (estimate) | none | 0.1 to 0.9 us a read | unchanged |
 | 64 | X062 | Native: one added or removed object makes the host re-check every object handle | FIXED | `11c8d5e4a8` | one spawn a frame checks all handles: 890 to 1,470 us with 10,000 handles, 1,700 to 1,970 us with 30,000 | 45 to 54 us; 100 to 121 us. A full round takes 16 frames, live handles stay at the old level |
 | 65 | M3 | Weighted animation transitions read the same state twice | CLOSED: getEffectiveWeight is a field read; it saves 2-3 reads a fading rig a frame, and reuse needs an `enabled` read to stay equal | none | not timed | unchanged |
 | 66 | X031 | Each streamed GPU placement goes through the updateRanges proxy, and scattered writes cost quadratic time | FIXED | 215cef2155 | 204 upload marks for a streamed block | 1 mark, 3 ranges |
@@ -260,12 +260,12 @@ PRD-1032 owns these rows.
 | X096 | A sky, or one two-sided transparent object, moves the whole draw list each frame | At most 0.5% of busy time in 4 kit play profiles |
 | X025 | The C++ physics pose writer exists, but no game reaches it | Merged into M4 |
 | W1 | Skip merged meshes in the C++ matrix walk | Rejected in review: a merged mesh can be a light target or take a raycast. K1 replaces it |
-| M2 | One sphere test for each mesh in the texture mip scan | The Omaha trace shows that this scan is not the cause. No gain shown |
+| M2 | One sphere test for each mesh in the texture mip scan | The outdoor game trace shows that this scan is not the cause. No gain shown |
 | - | Precise `Box3.setFromObject` on native | Already one engine call: 2.5 ms for 10,201 vertices. |
 | - | StressLab writes 2,000 matrices each frame | It writes 100. |
 | - | Attribute reads on native, attribute writes on web, animation and grounding batches | Shipped: #1013, PRD-860, PRD-898, PRD-899, PRD-877, #1017. |
-| - | Omaha menu, hitch, render bundle and startup work | Owned by the Omaha lanes. |
-| - | Bridge crossing count as a ranking | All crossings of the Omaha run cost about 0.4 s of 40 s (estimated from the measured cost of each call). CPU profiles rank the work instead. |
+| - | Outdoor game menu, hitch, render bundle and startup work | Owned by the outdoor game lanes. |
+| - | Bridge crossing count as a ranking | All crossings of the outdoor game run cost about 0.4 s of 40 s (estimated from the measured cost of each call). CPU profiles rank the work instead. |
 
 **Owned by other work**
 
@@ -340,7 +340,7 @@ Behavior changes, all toward the correct answer: Points below a model no longer 
 
 Source: `packages/three-native/src/audio.ts` (`updateAudio`), used by the browser and the native player. `AudioBus` (`packages/core/src/audio.ts`) parks up to 48 idle voices in the scene. Each one paid a `parent` read across the bridge on every frame.
 
-**Measured** on the native V8 player, one pinned core: 48 idle voices go from 8.1 to 0.95 µs a frame. 40 idle and 8 playing voices go from about 15 to about 7 µs. In Omaha play this read took 0.9% of the sampled time. A kit gains only a few µs a frame on native.
+**Measured** on the native V8 player, one pinned core: 48 idle voices go from 8.1 to 0.95 µs a frame. 40 idle and 8 playing voices go from about 15 to about 7 µs. In outdoor game play this read took 0.9% of the sampled time. A kit gains only a few µs a frame on native.
 
 - [x] Failing test first: 50 parent reads in 50 frames, now 0.
 - [x] three-native and core audio tests: 787 passed, 2 skipped. Typecheck and lint are clean.
@@ -377,7 +377,7 @@ Accepted limit: a view that starts off a 4-byte boundary is copied for a moment 
 
 ### X001: camera walk
 
-Source: `packages/core/src/render-camera-cull.ts` (`#prepareCamera`). The survey measured three walks of the camera subtree, 4.4% of an Omaha web camera turn. Only the walk in `apply` (about 1.4%) is safe to remove, because the matrix pass runs just before it. Rig bands, `beforeRender` callbacks and LOD selection read the result of the other two.
+Source: `packages/core/src/render-camera-cull.ts` (`#prepareCamera`). The survey measured three walks of the camera subtree, 4.4% of an outdoor game web camera turn. Only the walk in `apply` (about 1.4%) is safe to remove, because the matrix pass runs just before it. Rig bands, `beforeRender` callbacks and LOD selection read the result of the other two.
 
 - [x] Failing test first: 2 walks in one frame, now 1.
 - [x] Core test suite.
@@ -550,7 +550,7 @@ A counter from `Area3D` removed the walk between contacts, with tests. The walk 
 ### P1: CPU profiles of real kits
 
 - **Done, existing records (Astra):** one current profile covers a kit path, the Strata forest walk of 2026-12-15 on browser WebGPU. The five largest engine JS functions together take 2.2% of busy time. The largest, `CellPlacements.addPlacements` (`packages/core/src/world-cell-placements.ts`), takes 0.83% on 25 samples. PRD-882 owns that path.
-- **Lead used:** `PositionalAudio.sync` and its caller took 2.8% of 11 s of Omaha play on native. This became A1.
+- **Lead used:** `PositionalAudio.sync` and its caller took 2.8% of 11 s of outdoor game play on native. This became A1.
 - **Load profiles, 2026-12-24:** collectathon, rts and open-world on the Debian laptop, with a Wasm pair built from this exact source (stamp `4210f5d994f4`). Collectathon gave L1. In rts, 36 to 45% of the busy load time is the kit's own ground painting in JS. In open-world no JS function exceeds 3.6%.
 - **Open:** the shooter load bench timed out after 180 s, because its page runs in a worker.
 - **Play profiles, 2026-12-24**, same laptop, 60 fps. CPU work for each frame: shooter 6.21 ms, open-world 4.99, collectathon 4.36, rts 2.59.
@@ -567,7 +567,7 @@ A counter from `Area3D` removed the walk between contacts, with tests. The walk 
 Source: `packages/runtime-native/src/engine/player/core-three.mjs`, `packages/runtime-native/src/engine/abi/bindings_geometry.cpp`, `packages/runtime-native/src/engine/abi/bindings_scene.cpp`. The web version shipped with PRD-860 (`packages/three-native/src/browser-attribute-sync.ts`).
 
 - **Measured, one call:** `setMatrixAt` 968 to 1,048 ns, against 26 to 29 ns in JS. `setColorAt` 601 to 676 ns against 14 to 16. `setXYZ` 169 to 190 ns against 1 to 2.
-- **Measured, count:** 681,391 of 3,322,781 crossings (20.5%) in one Omaha run of 40 s.
+- **Measured, count:** 681,391 of 3,322,781 crossings (20.5%) in one outdoor game run of 40 s.
 - **Estimated:** 0.27 to 0.32 s in that run. Astra showed that about 10 s of it come after the ready mark, so this is not a pure load gain. StressLab: about 0.1 ms of a 7.76 ms frame.
 - **Design answer (Astra, confirmed in source):** a write through the raw view tells the engine nothing. Partial uploads and the caches that watch `BufferStore::writes()` need a small C++ call, `markWritten(offset, length)`. There is no safe version in JS only.
 - **Shipped in wave 2:** `89c66779e4`, see rank 20.
@@ -594,7 +594,7 @@ Line numbers refer to `c8a7d69bd6`. Paths that start with `core/` or `runtime-na
 - **Proposal:** The content classes already solve this: a geometry whose bytes moved once is marked contentStreamed_ and is never hashed again (projection/plan.h:470-486). Use the same mark here: build once, and stop when the positions change. A streamed caster then draws its full mesh in the shadow pass. For a static mesh with a large count, build on the job pool.
 - **Risk:** low
 - **Uncertainty:** No recorded profile contains such a caster, so the number of affected games is unknown. The shadow pass draws more triangles for streamed casters.
-- **Related work:** No entry. FS1 and the play entry (2026-11-10) are about the page-level sync walk, not this builder. The manager found (2026-12-24) that the Omaha lane has edited shadow_lod_auto.cpp, so coordinate there first.
+- **Related work:** No entry. FS1 and the play entry (2026-11-10) are about the page-level sync walk, not this builder. The manager found (2026-12-24) that the outdoor game lane has edited shadow_lod_auto.cpp, so coordinate there first.
 - **Test:** Red: autoShadowLodBuilds() grows by one per position version. Green: at most two builds. The unit file already reads that counter (render_database_test.cpp:14483-14492).
 
 ### X058: Native: each shader node scans all live shader nodes when it is made
@@ -609,14 +609,14 @@ Line numbers refer to `c8a7d69bd6`. Paths that start with `core/` or `runtime-na
 ### X016: Native: the first asset request reads and hashes the whole game package on the main thread
 
 - **Host:** native. **Evidence type:** isolated C++ probe plus a native start profile.
-- **Evidence:** Omaha native start profile: one block of 1.70 s at second 1.3, inside the first loadAsset call. proofs/x016-package: the engine's SHA-256 runs at 333 MB/s on one core and OpenSSL with the CPU's SHA instructions at 2,099 MB/s, same digest.
+- **Evidence:** outdoor game native start profile: one block of 1.70 s at second 1.3, inside the first loadAsset call. proofs/x016-package: the engine's SHA-256 runs at 333 MB/s on one core and OpenSSL with the CPU's SHA instructions at 2,099 MB/s, same digest.
 - **Benefit:** Most of 1.7 s in that game's start, and one package size less private memory.
 - **Path:** loadAsset reads the complete .tnpk into a vector (up to 2 GiB), then verifyPackage hashes every entry on the job pool while the main thread waits. The bytes stay in memory for the life of the game, and each asset copies its part again.
 - **Source:** packages/runtime-native/src/engine/player/v8_main.cpp:728-750; packages/runtime-native/src/engine/assets/package.cpp:118-143; assets/sha256.cpp:28-60
 - **Proposal:** 1. Use the SHA instructions (x86 SHA-NI, ARMv8 crypto) behind a CPU check, with the current code as the fallback. 2. Map the file instead of copying it. 3. Start both on a worker while the engine boots. 4. Owner decision: check each entry at its first use instead of all at start.
 - **Risk:** low for the hash kernel, medium for on-demand checks
 - **Uncertainty:** The package size of that run was not recorded, and the split between file read and hash is not measured. Step 4 changes when a damaged unused entry is reported, so it is not a pure speed change. Steps 1 to 3 keep the check as it is.
-- **Related work:** No entry in PERFORMANCE-LEARNINGS or the PRDs. The code comment names a mapped file as the later step. Coordinate with the Omaha v8-player-web-loading lane.
+- **Related work:** No entry in PERFORMANCE-LEARNINGS or the PRDs. The code comment names a mapped file as the later step. Coordinate with the outdoor game v8-player-web-loading lane.
 - **Test:** Digest equality on the published SHA-256 vectors for both kernels; a corrupt entry still fails with TN_PACKAGE_HASH; TN_FIRST_FRAME paired runs.
 
 ### X005: A change to the interpolated body set costs quadratic time
@@ -804,7 +804,7 @@ Line numbers refer to `c8a7d69bd6`. Paths that start with `core/` or `runtime-na
 - **Proposal:** On Emscripten only, encode writes u32 records to a scratch buffer and one EM_JS import replays them per bundle. Resources use a dense handle table filled when a buffer, group or pipeline is created. Native keeps the direct Dawn calls.
 - **Risk:** medium
 - **Uncertainty:** Mock encoder in Node, not Chrome. The browser's own setBindGroup and setVertexBuffer time (337 ms) stays.
-- **Related work:** Not in learnings. FM5 (web shadow bundles, REJECT) and PRD-754 are about when to record, not the cost of a command. Renderer files are Omaha-owned: coordinate.
+- **Related work:** Not in learnings. FM5 (web shadow bundles, REJECT) and PRD-754 are about when to record, not the cost of a command. Renderer files are owned by the outdoor game lanes: coordinate.
 - **Test:** Red: a counter of glue calls per bundle. Green: one. Parity: web conformance pixels; resource release while a bundle holds it. Performance: paired camera-turn trace.
 
 ### X012: Draw recording finds each vertex buffer by name and by hash, once per attribute per draw
@@ -836,7 +836,7 @@ Line numbers refer to `c8a7d69bd6`. Paths that start with `core/` or `runtime-na
 ### X017: Native: model decode blocks the main thread
 
 - **Host:** native. **Evidence type:** measured share, one native start profile.
-- **Evidence:** Omaha native start profile: __tnLoadGltf 1,298 ms and later loadAsset calls about 1,300 ms, with single blocks of 551, 221 and 196 ms.
+- **Evidence:** outdoor game native start profile: __tnLoadGltf 1,298 ms and later loadAsset calls about 1,300 ms, with single blocks of 551, 221 and 196 ms.
 - **Benefit:** The loading screen stays alive and several models decode at once. A model loaded during play stops costing a hitch.
 - **Path:** assets.model() returns a promise, but gltf::load runs inside the synchronous binding. Image and meshopt decodes use the job pool while the main thread waits; accessor copies, skin weight loops and node building are serial.
 - **Source:** packages/runtime-native/src/engine/player/v8_main.cpp:664-712,760-790; assets/gltf/loader.cpp:742-765,1235-1270
@@ -864,7 +864,7 @@ Line numbers refer to `c8a7d69bd6`. Paths that start with `core/` or `runtime-na
 - **Proposal:** Track the last group 2 and offset, and skip an equal one. Keep the vertex and index tracking across pipelines. Reset all of it only where a new pass or bundle starts.
 - **Risk:** low
 - **Uncertainty:** The number of equal rebinds was not counted. encode() must still reset state at each pass and bundle start: check every place that sets bound = nullptr.
-- **Related work:** No entry. Same file as the Omaha renderer lane: hand over, do not edit in parallel.
+- **Related work:** No entry. Same file as the outdoor game renderer lane: hand over, do not edit in parallel.
 - **Test:** Red: count SetBindGroup(2) for 3 draws of one view (3 now, 1 after). Dawn validation on, conformance pixels equal.
 
 ### X029: Phones: a scaled or sRGB canvas creates and drops a full-size texture every frame
@@ -1366,7 +1366,7 @@ Line numbers refer to `c8a7d69bd6`. Paths that start with `core/` or `runtime-na
 ### X001: Camera update walks the whole camera subtree 3+ times a frame
 
 - **Host:** web + native. **Evidence type:** measured share, one web profile.
-- **Evidence:** turn.cpuprofile (Omaha, web threads Wasm 0.3.45-393fd364e1, RTX 2080 desktop, camera turning, 7.26 s, 6.21 s busy): Object3D::updateMatrixWorld(bool) inclusive 343.6 ms. #prepareCamera from prepareAnimation 96.3, updateModelLods 89.6, #prepareCamera from apply 87.0 = 273 ms = 4.4% of busy main-thread time. Function names come from a size-aligned named build (5,853 of 6,023 mapped).
+- **Evidence:** turn.cpuprofile (outdoor game, web threads Wasm 0.3.45-393fd364e1, RTX 2080 desktop, camera turning, 7.26 s, 6.21 s busy): Object3D::updateMatrixWorld(bool) inclusive 343.6 ms. #prepareCamera from prepareAnimation 96.3, updateModelLods 89.6, #prepareCamera from apply 87.0 = 273 ms = 4.4% of busy main-thread time. Function names come from a size-aligned named build (5,853 of 6,023 mapped).
 - **Benefit:** Up to 4.4% of main-thread time in a first-person game. About zero for a camera with no children.
 - **Path:** core calls camera.updateMatrixWorld(), which in three and in Camera::updateMatrixWorld recurses into every child. A first-person camera carries a skinned viewmodel, so each call recomposes all its bones. MatrixWorldPass has already walked (or will walk) that subtree in the same frame.
 - **Source:** packages/core/src/render-camera-cull.ts:671; packages/core/src/model-lod.ts:1712,1767; packages/core/src/particles.ts:279,523; packages/core/src/displaced-surface.ts:177; packages/runtime-native/src/engine/scene/camera.cpp:59; packages/runtime-native/src/engine/abi/bindings_scene.cpp:1181 (__boundsInView); packages/runtime-native/src/engine/renderer/projection/instanced_batch.cpp:389; packages/runtime-native/src/engine/renderer/render_database.cpp:2525; packages/runtime-native/src/engine/renderer/visibility/camera_cull.cpp:49
@@ -1379,14 +1379,14 @@ Line numbers refer to `c8a7d69bd6`. Paths that start with `core/` or `runtime-na
 ### X008: Native: text and data URLs are decoded one character at a time in JavaScript
 
 - **Host:** native. **Evidence type:** isolated Node probe of the shipped polyfill, plus a native start profile.
-- **Evidence:** proofs/x008-text (real fetch-polyfill.js in a Node 24.22.1 context): TextDecoder 192 ms per MB against 0.4 ms for the platform; TextEncoder 11 ms per MB; a base64 data URL 269 ms per MB against 22 ms. Omaha native start profile: decodeUtf8 224 ms and decodePercentBytes 244 ms, both pure JS frames. readGltf runs twice for one file (externalFiles and assignExtras), 114 and 110 ms. GARBAGE COLLECTION, added later: 943 ms of the 1,685 ms of collection in the same native start comes directly after this data URL path (20 + 6 collections, up to 189 ms each). proofs/x008-text/gc.mjs confirms the cause: decoding 24 MB of data URLs with the shipped polyfill causes 38 collections (about 150 ms, up to 39 ms each) and takes 6.1 s, a platform decoder causes none and takes about 11 ms. The legacy WebSocket polyfill also decodes each received text frame and encodes each sent string with the same JavaScript codec (websocket-polyfill.js:92,187), so it runs per network message, not only at start.
-- **Benefit:** Up to about 1.4 s of the profiled Omaha native start: 470 ms of decoding and about 940 ms of collection after it. Pause length depends on heap size, so confirm with a start trace.
+- **Evidence:** proofs/x008-text (real fetch-polyfill.js in a Node 24.22.1 context): TextDecoder 192 ms per MB against 0.4 ms for the platform; TextEncoder 11 ms per MB; a base64 data URL 269 ms per MB against 22 ms. outdoor game native start profile: decodeUtf8 224 ms and decodePercentBytes 244 ms, both pure JS frames. readGltf runs twice for one file (externalFiles and assignExtras), 114 and 110 ms. GARBAGE COLLECTION, added later: 943 ms of the 1,685 ms of collection in the same native start comes directly after this data URL path (20 + 6 collections, up to 189 ms each). proofs/x008-text/gc.mjs confirms the cause: decoding 24 MB of data URLs with the shipped polyfill causes 38 collections (about 150 ms, up to 39 ms each) and takes 6.1 s, a platform decoder causes none and takes about 11 ms. The legacy WebSocket polyfill also decodes each received text frame and encodes each sent string with the same JavaScript codec (websocket-polyfill.js:92,187), so it runs per network message, not only at start.
+- **Benefit:** Up to about 1.4 s of the profiled outdoor game native start: 470 ms of decoding and about 940 ms of collection after it. Pause length depends on heap size, so confirm with a start trace.
 - **Path:** The V8 player installs fetch-polyfill, whose TextDecoder pushes one string per byte and joins them. A data URL is percent-decoded into a boxed array, rebuilt as a string by appending, then base64-decoded in 4-character slices.
 - **Source:** packages/runtime-native/src/runtime-scripts/fetch-polyfill.js:119-145,743-809; packages/runtime-native/src/engine/player/v8_main.cpp:121
 - **Proposal:** Bind one C++ decode and one encode (V8 NewFromUtf8 after a strict UTF-8 check) and one base64 decode, and let the polyfill classes call them. Keep the JS as the fallback for hosts without the binding. Parse one glTF header once and pass it on.
 - **Risk:** low
 - **Uncertainty:** Streaming, fatal and BOM semantics must stay the same as the polyfill, which has its own strict tests.
-- **Related work:** No performance entry. networking/EXECUTION.md 4c-utf8 owns the strict semantics. The Omaha v8-player-web-loading lane works near this startup path: coordinate.
+- **Related work:** No performance entry. networking/EXECUTION.md 4c-utf8 owns the strict semantics. The outdoor game v8-player-web-loading lane works near this startup path: coordinate.
 - **Test:** Run the existing strict UTF-8 and fetch shim suites against the binding. Red: ms per MB bound in a ctest or a node test.
 
 ### X028: Phones: every drawn frame blocks the main thread until the GPU finishes the work submitted before it
@@ -1568,7 +1568,7 @@ Do not search these again without new evidence.
 | X-N05 | Vector3.unproject costs 1.4% of a camera turn | Refuted: the profiler put the game's own inlined beach code under that name. Its children are game functions and an attribute flush. |
 | X-N06 | Spell pools and small effect loops as C++ kernels | CPU loops are bounded by small pools: 16 lights, at most 16 ground probes (async readback, one at a time), a few shockwave slots. Particles and fluids run on the GPU. Correction, 2026-12-24: this holds for the spell pools only. The volumetric effects fill whole grids in JavaScript per frame; see X087. |
 | X-N07 | Native: each sound that starts evaluates two scripts | createBufferSource evaluates audio-param.js and audio-source-properties.js again and makes about ten functions. proofs/xn07-audio-voice: 12 us median for the scripts, about 310 us the first time. Voices are pooled, so only the source node is new. At 20 sounds a second that is about 0.02% of a core. The native function part is not in this number. |
-| X-N08 | Garbage collection as a frame problem of its own | Omaha camera turn 0.4% (longest 1.1 ms). Kit loads 1.9 to 3.1%. Native Omaha start 5.0%, of which more than half is X008. Strata walk 6.1%, and three large collections (57, 52 and 41 ms) are 150 of its 188 ms. They land in unrelated small functions, so a CPU profile cannot name the owner. |
+| X-N08 | Garbage collection as a frame problem of its own | Outdoor game camera turn 0.4% (longest 1.1 ms). Kit loads 1.9 to 3.1%. Native outdoor game start 5.0%, of which more than half is X008. Strata walk 6.1%, and three large collections (57, 52 and 41 ms) are 150 of its 188 ms. They land in unrelated small functions, so a CPU profile cannot name the owner. |
 | X-N09 | Hardware ray tracing: a scene update waits for the GPU and allocates scratch memory | The Vulkan updateTLAS allocates a scratch buffer, submits, and calls vkQueueWaitIdle. The DXR and Metal traceRays functions also wait, and the binding refuses traceRays before it reaches a back end. No game or engine package calls updateTLAS or the trace functions: only conformance scenes do. Reopen when a shipped GI path traces rays each frame. |
 | X-N10 | Shadow proxy parts read geometry.groups once for each part, and each read parses JSON | proofs/x032-groups-read/result.txt: 32 parts 0.26 ms, 128 parts 4.33 ms for each proxy call, against 0.008 ms and 0.031 ms with one read. |
 | X-N11 | A localStorage write does two fsync calls on the frame thread | runtime.cpp:1790-1793 flushes at most once a frame and only when a value changed. local_storage.cpp:363-455 syncs the file and its folder. |
