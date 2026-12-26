@@ -2875,6 +2875,30 @@ void material_events() {
         CHECK(tn_invoke(material, "dispose", nullptr, 0, &result, &d.value) == TN_OK);
         CHECK(disposed.invoked == 1);
     }
+    // three's RenderTarget.dispose (r188): one event, on the target. Its textures and further attachments send none, and
+    // what samples one looks at it again.
+    const auto target = tn::engine::RenderTarget::make(2, 3, 1009, 2);
+    const auto count = [](const tn::engine::Event&, void* data) { ++*static_cast<int*>(data); };
+    int targetEvents = 0, otherEvents = 0;
+    target->addEventListener("dispose", count, &targetEvents);
+    CHECK(target->more.size() == 1);
+    for (const auto& attachment : target->more) attachment->addEventListener("dispose", count, &otherEvents);
+    const auto textures = tn::engine::RenderTarget::texturesOf(*target);
+    CHECK(textures.size() == 2);
+    std::vector<uint32_t> versions;
+    for (const auto& texture : textures) {
+        texture->addEventListener("dispose", count, &otherEvents);
+        versions.push_back(texture->version());
+    }
+    target->gpu = std::make_shared<int>(1);
+    for (const auto& attachment : target->more) attachment->gpu = std::make_shared<int>(2);
+    target->dispose();
+    CHECK(targetEvents == 1 && otherEvents == 0);
+    CHECK(!target->gpu);
+    for (const auto& attachment : target->more) CHECK(!attachment->gpu);
+    for (size_t i = 0; i < textures.size(); ++i) CHECK(textures[i]->version() != versions[i]);
+    textures[0]->dispose();
+    CHECK(targetEvents == 1 && otherEvents == 1);
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
