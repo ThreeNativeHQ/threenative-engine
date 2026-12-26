@@ -1474,6 +1474,25 @@ void objectRings(bool jsMath) {
     expect("globalThis.action = (() => { const mixer = playing(mark(new Group(), 'actor')); mixer.tag = 7; return mixer.existingAction(globalThis.clip ?? new AnimationClip('none', 1, [])) ?? mixer.clipAction(new AnimationClip('kept', 1, [])); })(); 'ok'", "ok");
     safePoints();
     expect("lost(action.getRoot(), 'actor')", "");
+    // The game keeps a member of the top and a leaf: the top is in use, and so is what is between. A JS position is no
+    // part of the top, which goes, and the leaf has no parent then.
+    expect("globalThis.kept = (() => { const top = new Group(), middle = mark(new Group(), 'middle'), leaf = new Object3D(); top.add(middle); middle.add(leaf); return { position: top.position, leaf }; })(); 'ok'", "ok");
+    safePoints();
+    expect("kept.leaf.parent && lost(kept.leaf.parent, 'middle')", jsMath ? "null" : "");
+    // A safe point runs no JS: a promise job could collect or change what it decides for.
+    expect("globalThis.kept = null; globalThis.jobs = 0; (() => { const [first, second] = [new Group(), new Group()]; scene.add(first, second); first.add(mark(new Object3D(), 'waits')); })(); 'ok'", "ok");
+    safePoints();
+    expect("(() => { const child = scene.getObjectByName('waits'); scene.children.at(-1).add(child); })(); 'ok'", "ok");
+    rt.isolate->EnqueueMicrotask(v8::Function::New(ctx, [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+        const auto context = info.GetIsolate()->GetCurrentContext();
+        context->Global()->Set(context, v8::String::NewFromUtf8Literal(info.GetIsolate(), "jobs"), v8::Integer::New(info.GetIsolate(), 1)).Check();
+    }).ToLocalChecked());
+    ctx->Exit();
+    adapter.collect();
+    ctx->Enter();
+    CHECK(ctx->Global()->GetRealNamedProperty(ctx, v8::String::NewFromUtf8Literal(rt.isolate, "jobs")).ToLocalChecked().As<v8::Integer>()->Value() == 0);
+    expect("jobs", "0");  // it runs when this script ends
+    expect("jobs", "1");
     // The last things the game held go with it.
     expect("globalThis.scene = globalThis.action = null; 'ok'", "ok");
     safePoints();
@@ -1483,6 +1502,47 @@ void objectRings(bool jsMath) {
 void objectRings() {
     objectRings(false);
     objectRings(true);
+}
+
+// Random scene work against a model of what must live (ring_fuzz.js, the web runs it too). TN_RING_FUZZ=1-100 runs more seeds.
+void objectRingFuzz() {
+    Runtime& rt = runtime();
+    v8::Isolate::Scope isolateScope(rt.isolate);
+    std::ifstream file(TN_RING_FUZZ_JS);
+    std::string source{std::istreambuf_iterator<char>(file), {}};
+    CHECK(!source.empty());
+    const char* asked = std::getenv("TN_RING_FUZZ");
+    std::string seeds = asked ? asked : "1-6";
+    std::replace(seeds.begin(), seeds.end(), '-', ',');
+    source += ";globalThis.fuzz = ringFuzz(globalThis, " + seeds + ", print);";
+    for (const bool jsMath : {false, true}) {
+        Adapter adapter(rt.isolate, rt.context);
+        adapter.setJsMath(jsMath);
+        v8::HandleScope scope(rt.isolate);
+        v8::Local<v8::Context> ctx = v8::Context::New(rt.isolate);
+        v8::Context::Scope contextScope(ctx);
+        adapter.install(ctx, ctx->Global());
+        const auto name = [&](const char* text) { return v8::String::NewFromUtf8(rt.isolate, text).ToLocalChecked(); };
+        ctx->Global()->Set(ctx, name("print"), v8::Function::New(ctx, [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+            std::fprintf(stderr, "%s\n", *v8::String::Utf8Value(info.GetIsolate(), info[0]));
+        }).ToLocalChecked()).Check();
+        v8::Script::Compile(ctx, name(source.c_str())).ToLocalChecked()->Run(ctx).ToLocalChecked();
+        v8::Local<v8::Script> step = v8::Script::Compile(ctx, name("(() => { const { done, value } = fuzz.next(); return done ? String(value) : value; })()")).ToLocalChecked();
+        for (unsigned collections = 0;;) {
+            v8::HandleScope inner(rt.isolate);
+            const v8::Local<v8::Value> next = step->Run(ctx).ToLocalChecked();
+            if (next->IsNumber()) {
+                ctx->Exit();
+                for (int i = next.As<v8::Integer>()->Value(); i > 0; --i) adapter.collect();
+                ctx->Enter();
+                continue;
+            }
+            const std::string text = *v8::String::Utf8Value(rt.isolate, next);
+            if (text != "gc") { CHECK(text == "true"); break; }
+            if (++collections % 3 == 0) rt.isolate->RequestGarbageCollectionForTesting(v8::Isolate::kMinorGarbageCollection);
+            else { rt.isolate->ClearKeptObjects(); rt.isolate->LowMemoryNotification(); }
+        }
+    }
 }
 
 // PRD-573 v1.11 step 1: a safe point decides only for wrappers made or held by a call since the last one,
@@ -2775,7 +2835,7 @@ void animationPose() {
 
 }  // namespace
 
-TN_TEST_MAIN({"animation_tick", animationTick}, {"animation_pose", animationPose}, {"gc_telemetry", gcTelemetry}, {"template_material", templateMaterial}, {"template_bounds", templateBounds}, {"template_ranges", templateRanges}, {"handles", handles}, {"fast_paths", fastPaths}, {"structure_stamp", structureStamp}, {"crossing_histogram", crossingHistogram}, {"collect_visits", collectVisits}, {"native_matrix_world", nativeMatrixWorld}, {"native_projection_report", nativeProjectionReport}, {"unsupported", unsupported}, {"gc_release", gcRelease},
+TN_TEST_MAIN({"animation_tick", animationTick}, {"animation_pose", animationPose}, {"gc_telemetry", gcTelemetry}, {"template_material", templateMaterial}, {"template_bounds", templateBounds}, {"template_ranges", templateRanges}, {"handles", handles}, {"fast_paths", fastPaths}, {"structure_stamp", structureStamp}, {"crossing_histogram", crossingHistogram}, {"collect_visits", collectVisits}, {"object_ring_fuzz", objectRingFuzz}, {"native_matrix_world", nativeMatrixWorld}, {"native_projection_report", nativeProjectionReport}, {"unsupported", unsupported}, {"gc_release", gcRelease},
              {"runtime_churn", runtimeChurn}, {"fog_node", fogNode}, {"node_material_fragment", nodeMaterialFragment},
              {"crossing_bench", crossingBench},
              {"scene", scene}, {"raycaster_lod", raycasterLOD}, {"object_raycast", objectRaycast},

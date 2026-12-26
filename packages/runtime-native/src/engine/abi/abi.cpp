@@ -529,6 +529,12 @@ void tn_object_sole_holders(const tn_handle_t* objects, const tn_handle_t* candi
     for (uint32_t i = 0; i < count; ++i) out_holders[i] = tn::abi::soleHolder(objects[i], candidates[i]);
 }
 
+uint32_t tn_object_drawn_under(tn_handle_t root, tn_handle_t* out_drawn, uint32_t capacity) {
+    const std::vector<tn_handle_t> drawn = tn::abi::drawnUnder(root);
+    if (out_drawn) std::copy_n(drawn.begin(), std::min<size_t>(drawn.size(), capacity), out_drawn);
+    return static_cast<uint32_t>(drawn.size());
+}
+
 tn_status_t tn_object_release(tn_handle_t object, tn_diagnostic_t* diagnostic) {
     tn_context* context = contextFor(object.context);
     if (!context) return report(diagnostic, TN_ERROR_INVALID_HANDLE, 0, "TN_HANDLE_CONTEXT: no live context owns this handle");
@@ -930,7 +936,14 @@ bool holdsAlone(tn_handle_t holder, tn_handle_t handle) {
     return mesh->geometry.get() == kept->ptr.get() || mesh->material.get() == kept->ptr.get();
 }
 
+bool partOf(tn_handle_t handle, tn_handle_t owner) {
+    const tn::binding::Object* part = objectOf(handle);
+    const tn::binding::Object* whole = objectOf(owner);
+    return part && whole && part != whole && tn_context::sameOwner(part->ptr, whole->ptr);
+}
+
 tn_handle_t soleHolder(tn_handle_t handle, tn_handle_t candidate) {
+    if (partOf(handle, candidate)) return candidate;
     const tn::binding::Object* object = objectOf(handle);
     if (object && (holderKind(*object) == kNode || holderKind(*object) == kMesh))
         if (const auto* parent = static_cast<const engine::Object3D*>(object->ptr.get())->parent) {

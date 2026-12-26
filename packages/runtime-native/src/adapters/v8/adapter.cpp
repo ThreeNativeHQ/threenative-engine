@@ -46,6 +46,7 @@ struct Adapter::Wrapper {
     tn_handle_t handle;
     v8::Global<v8::Object> object;
     bool held = false;                // strong: another engine object references this one
+    bool part = false;                // a member inside its owner's object: each wrapper keeps the other, so no root
     bool undecided = false;           // queued in Adapter::undecided_ for the next safe point
     Wrapper* holder = nullptr;        // the wrapper that keeps this one, which is no root then (Adapter::keepBy)
     size_t at = 0;                    // its place in Adapter::order_
@@ -812,13 +813,27 @@ void Adapter::tookBy(v8::Local<v8::Value> value, tn_handle_t holder) {
     if (unwrap(value, h)) static_cast<Wrapper*>(value.As<v8::Object>()->GetAlignedPointerFromInternalField(0))->candidate = holder;
 }
 
+void Adapter::partOf(v8::Local<v8::Value> value, v8::Local<v8::Object> owner, tn_handle_t handle) {
+    tn_handle_t h{};
+    if (!unwrap(value, h) || !tn::abi::partOf(h, handle)) return;
+    static_cast<Wrapper*>(value.As<v8::Object>()->GetAlignedPointerFromInternalField(0))->part = true;
+    value.As<v8::Object>()->SetInternalField(kKeepsField, owner);
+}
+
 void Adapter::visit(Wrapper* w) {
     ++collectVisits_;
     w->undecided = false;
+    if (w->part) {
+        if (w->held) weak(w);
+        return;
+    }
     const uint32_t references = tn::abi::engineReferences(w->handle);
     if (references == 1 && w->holder != nullptr && !w->held) return;  // a call that moved it made it a root (recheck)
     Wrapper* holder = references == 1 ? holderOf(w) : nullptr;
     const bool root = references > 0 && holder == nullptr;
+    // keepBy writes a JS list, which can collect: neither of these may go before the end.
+    v8::HandleScope scope(isolate_);
+    [[maybe_unused]] const v8::Local<v8::Object> kept = w->object.Get(isolate_), keeper = holder ? holder->object.Get(isolate_) : v8::Local<v8::Object>();
     if (root) strong(w);
     keepBy(w, holder);
     if (!root && w->held) weak(w);
@@ -835,6 +850,8 @@ void Adapter::visit(Wrapper* w) {
 // The other direction cannot be late: promote() holds what the engine took before any collection.
 void Adapter::collect() {
     constexpr unsigned kFullEvery = 512;
+    // The list writes of keepBy end no JS call that may run promise jobs: one could collect or change what visit() reads.
+    v8::Isolate::SuppressMicrotaskExecutionScope noJobs(isolate_);
     drainArrayViews();
     if (math_) math_->drain();
     const uint64_t epoch = tn::abi::ownershipEpoch();
@@ -886,7 +903,7 @@ void Adapter::promote(v8::Isolate*, v8::GCType, v8::GCCallbackFlags, void* data)
     // One that its holder keeps is not asked: recheck() ran in the call that could change it. To ask 50,000 of them
     // here cost 12 to 20 ms in each young collection.
     for (Wrapper* w : a->order_) {
-        if (!w->held && w->holder == nullptr && tn::abi::engineReferences(w->handle) > 0) a->strong(w);
+        if (!w->held && !w->part && w->holder == nullptr && tn::abi::engineReferences(w->handle) > 0) a->strong(w);
     }
 }
 
@@ -1579,10 +1596,12 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                         }
                         v8::Local<v8::Value> value = fromValue(*d->adapter, result);
                         if (d->taken) d->adapter->tookBy(value, h);
+                        const bool kept = owner || (d->slot == 0 && !d->cache.IsEmpty());
+                        if (kept) d->adapter->partOf(value, self, h);
                         if (owner) {
                             self->SetInternalField(d->slot, value);
                             if (d->own) adopt(isolate, ctx, self, d->name, value);
-                        } else if (d->slot == 0 && !d->cache.IsEmpty()) self->SetPrivate(ctx, d->cache.Get(isolate), value).Check();
+                        } else if (kept) self->SetPrivate(ctx, d->cache.Get(isolate), value).Check();
                         info.GetReturnValue().Set(value);
                     },
                     v8::External::New(isolate_, data)),

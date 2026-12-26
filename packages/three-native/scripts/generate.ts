@@ -416,11 +416,14 @@ TN_EXPORT void tn_object_engine_references(const tn_handle_t *objects, uint32_t 
  * changed, so a language that polled them can skip its settled wrappers (PRD-898 J5). */
 TN_EXPORT uint32_t tn_ownership_epoch(void);
 /* For each object that one engine object alone holds, that holder: its parent, or candidates[i] when that is the mesh
- * whose geometry or material it is, or the mixer it is the root of (a zero handle names no candidate). A zero handle
- * for any other object. A language keeps such a wrapper from the holder's wrapper and not as a root, so its collector
+ * whose geometry or material it is, the mixer it is the root of, or the object it is a part of, as mesh.position is
+ * (a zero handle names no candidate). A zero handle for any other object. A language keeps such a wrapper from the holder's wrapper and not as a root, so its collector
  * sees a ring that goes through the engine. */
 TN_EXPORT void tn_object_sole_holders(const tn_handle_t *objects, const tn_handle_t *candidates, uint32_t count,
                                       tn_handle_t *out_holders);
+/* The geometries and materials under a scene object that have a handle: what a clone or a copy of it shares and does
+ * not name. Writes at most capacity of them and returns how many there are. */
+TN_EXPORT uint32_t tn_object_drawn_under(tn_handle_t root, tn_handle_t *out_drawn, uint32_t capacity);
 
 /* A value crossing the generic binding calls. One flat struct, no union: only the fields its
  * kind names are read. Strings and number arrays a call returns are owned by the context and stay

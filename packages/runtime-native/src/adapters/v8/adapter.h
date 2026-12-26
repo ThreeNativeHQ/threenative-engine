@@ -101,6 +101,8 @@ private:
     /** The live wrapper of the one engine object that keeps `wrapper`'s, or null. */
     Wrapper* holderOf(Wrapper* wrapper);
     size_t unlist(Wrapper* wrapper);
+    /** `value`, a fixed member just read from `owner`: a part of its object keeps it, and is no root (PRD-1036). */
+    void partOf(v8::Local<v8::Value> value, v8::Local<v8::Object> owner, tn_handle_t handle);
     /** Moves the JS edge that keeps `wrapper` to `holder`'s wrapper; null takes it away. */
     void keepBy(Wrapper* wrapper, Wrapper* holder);
     /** `value` was given to `holder` as an argument or read from it: holderOf asks there. */
