@@ -215,7 +215,10 @@ struct tn_context : tn::binding::Store {
     const std::pair<const std::string, tn::binding::Method>* lastMethod = nullptr;
     // A nested callback can grow this deque without moving its caller's arguments.
     struct Scratch {
-        tn::binding::Args generic, numbers[4], handle, floats;
+        tn::binding::Args generic;
+#ifndef __EMSCRIPTEN__
+        tn::binding::Args numbers[4], handle, floats;
+#endif
     };
     std::deque<Scratch> scratchArgs;
     size_t argumentDepth = 0;
@@ -692,6 +695,8 @@ void fromBinding(tn_context* context, tn_handle_t self, V&& in, tn_value_t* out,
 // Keep the common shapes constructed. Each depth owns its slots, including a nested call of the same shape.
 const tn::binding::Args* methodArguments(tn_context* context, tn_context::Scratch& scratch,
                                          const tn_value_t* args, uint32_t count) {
+    // The additional typed slots passed the desktop gate only. Wasm reuses the generic vector.
+#ifndef __EMSCRIPTEN__
     using Kind = tn::binding::Value::Kind;
     if (!count) return &scratch.generic;
     if (count <= 4 && args[0].kind == TN_VALUE_NUMBER) {
@@ -736,6 +741,7 @@ const tn::binding::Args* methodArguments(tn_context* context, tn_context::Scratc
         return &values;
     }
 generic:
+#endif
     if (!toBinding(context, args, count, scratch.generic)) return nullptr;
     numberArguments(scratch.generic);
     return &scratch.generic;

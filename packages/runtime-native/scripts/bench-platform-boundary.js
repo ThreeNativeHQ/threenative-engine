@@ -44,9 +44,9 @@ async function replay() {
   };
   try {
     await bus.unlock();
-    const inputSamples = [],
-      audioSamples = [],
-      frames = [];
+    const inputSamples = [];
+    const audioSamples = [];
+    const frames = [];
     // Instrument one burst. Restore the actual device calls before the timed repetitions.
     let trace;
     for (let i = -1; i < 1500; i++) {

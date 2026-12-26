@@ -385,7 +385,8 @@ int main(int argc, char** argv) {
     if (mixed) {
         // The detailed frame and the exclusive timer run outside the uninstrumented series.
         tn_boundary_sample(-2);
-        if (!game.step(0, error) || tn_boundary_sample(1) != 7.0 * o.objects || tn_boundary_sample(2) != o.objects)
+        if (!game.step(0, error) || tn_boundary_sample(1) != 7.0 * o.objects || tn_boundary_sample(2) != o.objects ||
+            tn_boundary_sample(3) != 3.0 * sizeof(float) * o.objects)
             return std::fprintf(stderr, "TN_HOST_SCRIPT: mixed trace mismatch %s\n", error.c_str()), 1;
         boundary << "  \"calls\": " << tn_boundary_sample(1) << ", \"callbacks\": " << tn_boundary_sample(2)
                  << ", \"argumentBytes\": " << tn_boundary_sample(3) << ", \"temporaryBuffers\": " << tn_boundary_sample(4)

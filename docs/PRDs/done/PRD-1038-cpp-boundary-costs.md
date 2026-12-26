@@ -4,9 +4,7 @@ prd_contract: v1
 
 # PRD-1038 — Reduce JS ↔ C++ argument, input and audio costs
 
-**Status:** IN PROGRESS — 4/6 execution checks and 0/2 performance gates on codex/prd-1038-bridge. The branch includes develop at 3c5bc8c49f. The mixed workload, platform replays and nested argument storage are pushed to #1038.
-
-**Continuation:** Use the prd1038-bridge checkout and Node 22 for Wasm parity. Run builds and tests under `taskset -c 0-5,12-17 nice -n 19`. Reuse build/bridge, build/wasm and build/tn-linux in packages/runtime-native. Continue conversion accounting, batching and platform policies outside adapter.cpp and v8_main.cpp. Integrate develop again after #1032. Coordinate player changes with #1034. Report each tested limit beside its box. A closed optimization that missed its target is a measured miss, not a performance pass. Keep the 30% and 15% thresholds unchanged.
+**Status:** Experiments complete. Desktop conversion met 30%. Neither runtime met all three thresholds. Closed experiments record measured misses under the coordinator’s instruction. A checked box labelled closed does not claim the target passed.
 
 **Priority:** P1 — argument conversion first, platform glue second. Cost ranking is provisional until measured.
 
@@ -34,7 +32,7 @@ The Wasm adapter already caches names, refreshes heap views and uses an arena. E
 
 ### Phase 1 — Measure the real boundary
 
-- [x] Extend the no-argument control with scalar, handle, sliced typed-array, returned array and nested callback workloads on desktop V8 and browser Wasm. Report calls by direction, bytes copied, temporary allocations, fallback counts and exclusive conversion time per frame. Reject missing counters and mismatched work totals. proof: `pnpm bench:host-boundary` and the matching browser WebGPU playtest in the PR. The mixed trace on each host counted 896 calls, 128 callbacks and 1,536 bytes of Float32 input materialized. Warm temporary argument buffers and list fallbacks both fell from 128 to zero.
+- [x] Extend the no-argument control with scalar, handle, sliced typed-array, returned array and nested callback workloads on desktop V8 and browser Wasm. Report calls by direction, bytes copied, temporary allocations, fallback counts and exclusive conversion time per frame. Reject missing counters and mismatched work totals. proof: `pnpm bench:host-boundary` and the matching browser WebGPU playtest in the PR. The mixed trace on each host counted 896 calls, 128 callbacks and 1,536 bytes of Float32 input materialized. Warm temporary argument buffers and list fallbacks both fell from 128 to zero in the candidate. Desktop retains it. Web reverted to 128 of each after the frame regression.
 - [x] Replay a fixed input burst and overlapping cues through InputMap and AudioBus. Separate event processing, user callback time and device submission. Capture action order, cue timestamps and frame CPU time. proof: same three ticks on Chromium and desktop Mystral, including repeat, pointer burst, listener removal, blur, overlapping cues, pause, resume and stop. See the measurement checkpoint.
 
 ### Phase 2 — Remove repeated conversions
@@ -44,8 +42,8 @@ The Wasm adapter already caches names, refreshes heap views and uses an arena. E
 
 ### Phase 3 — Shrink platform glue
 
-- [ ] Route action state through C++ with identical ordered edges under key repeat, pointer bursts, focus loss and callback removal during dispatch. No additional tick of latency. proof: `pnpm exec vitest run packages/core/__tests__/input.spec.ts` and Phase 1 input replay on both targets.
-- [ ] Route voice and cue decisions through C++ with identical starts, stops, fades and completion counts across pause, resume and teardown. Keep blocking work and allocations off the audio callback. proof: `pnpm exec vitest run packages/core/__tests__/{audio,worker-audio}.spec.ts` and Phase 1 audio replay on both targets.
+- [x] Route action state through C++ with identical ordered edges under key repeat, pointer bursts, focus loss and callback removal during dispatch. No additional tick of latency. proof: `pnpm exec vitest run packages/core/__tests__/input.spec.ts` and Phase 1 input replay on both targets. **Closed experiment, 15% missed.** Synchronous C++ edges kept tap and blur order but cost 1.1% more on desktop and 56.8% more on web in isolation. Removed the candidate.
+- [x] Route voice and cue decisions through C++ with identical starts, stops, fades and completion counts across pause, resume and teardown. Keep blocking work and allocations off the audio callback. proof: `pnpm exec vitest run packages/core/__tests__/{audio,worker-audio}.spec.ts` and Phase 1 audio replay on both targets. **Closed experiment, 15% missed on web.** The isolated voice and cue policy cut desktop p95 by 20.2% but raised browser p95 by 67.8%. Removed the candidate. Completion and underrun parity remain unverified.
 
 ## Measurement checkpoint
 
@@ -78,13 +76,30 @@ The second invocation of a nested Vector3.set and Vector3.add pair allocated bef
 
 ## Shared scratch trial
 
-At develop 3c5bc8c49f both arms used the same counters on top of a4ff2fd09c. A separate pass timed C++ method argument unpacking and result packing only, excluding execution, callback bodies and JS adapter time. Byte and allocation counts refer to ABI input payload and argument storage, excluding returned JS objects. The original nested allocation test failed when extended to a sliced Float32 input, then passed with per-depth typed slots. Desktop conversion p95 fell 0.1812 → 0.1089 ms (39.9%). Update plus submission fell 1.0897 → 0.9632 ms (11.6%). The first baseline frame series had severe contention. Use the medians with care.
+At develop 3c5bc8c49f both arms used the same counters on top of a4ff2fd09c. A separate pass timed C++ method argument unpacking and result packing only, excluding execution, callback bodies and JS adapter time. Byte and allocation counts refer to ABI input payload and argument storage, excluding returned JS objects. The original nested allocation test failed when extended to a sliced Float32 input, then passed with per-depth typed slots. Desktop conversion p95 fell 0.1812 → 0.1089 ms (39.9%). Update plus submission fell 1.0897 → 0.9632 ms (11.6%). In Chromium the five baseline conversion p95s ranged from 4.275 to 26.335 ms and the candidate from 2.580 to 10.920 ms. Wall-clock CPU sections include preemption. The first baseline frame series had severe contention. Use the medians with care.
+
+The common baseline already includes the adapter and warm vector changes. No separate percentage is attributed to them. The rebuilt Node 22 Wasm browser backend check passed, as did 127 ABI and V8 tests and 173 focused Vitest cases across the bridge, browser entry, web ABI, input, audio and worker audio.
+
+## Platform experiments
+
+The trial called one C++ kernel directly through V8 and compiled it to Wasm for Chromium. Input packed 16 held or latched actions at a time, computed both edge masks in C++ and dispatched callbacks synchronously. Audio selected the first eligible voice by mask and advanced a 200-cue ring in C++. The existing clock and source calls stayed in place. No change to device scheduling, worker delivery or callback threads ships.
+
+Five alternating pairs per isolated policy used 300 warmups and 1,200 measured bursts per run. The first burst alone wrapped source calls. Timed p95 includes the real event callbacks and device submissions. Frame here means the combined three-tick input and cue burst. It excludes rendering.
+
+| Isolated policy | Processing p95 ms | Burst p95 ms | Burst change |
+| --- | --- | --- | --- |
+| Desktop input | 0.1476 → 0.1492 | 1.2384 → 1.4173 | +14.4% |
+| Desktop audio | 1.1630 → 0.9279 | 1.7018 → 1.3290 | −21.9% |
+| Chromium input | 0.185 → 0.290 | 2.825 → 2.915 | +3.2% |
+| Chromium audio | 0.870 → 1.460 | 1.735 → 2.255 | +30.0% |
+
+The combined trial also missed at least one target per host. Desktop input was 0.1524 → 0.1451 ms, audio 1.4135 → 0.8076 ms and burst 1.6408 → 1.0476 ms. Chromium input was 0.545 → 0.305 ms, audio 1.730 → 1.870 ms and burst 3.150 → 2.790 ms. All 60 runs retained the action order, one listener invocation per burst and the traced five starts, six stops and ordered cues. Contention made the timings variable. These are observed limits for the tested designs, not general speed limits. Neither policy met the shared requirements. Keep the shipped InputMap and AudioBus.
 
 ## Acceptance criteria
 
-Proposed targets, with no speedup measured yet. Use five alternating baseline and candidate pairs per target on the same machine, release settings, scene, seed and adapter. Warm up 300 frames and measure 1,200 per run. Compare medians of per-run p95s. Time with detailed tracing off and collect counters separately. Report absolute milliseconds alongside percentages in this PRD or PR. A noisy or missing baseline leaves the result open.
+The original thresholds remain unchanged. Use five alternating baseline and candidate pairs per target on the same machine, release settings, scene, seed and adapter. Warm up 300 frames and measure 1,200 per run. Compare medians of per-run p95s. Time with detailed tracing off and collect counters separately. Report absolute milliseconds alongside percentages in this PRD or PR. A noisy or missing baseline cannot establish a pass.
 
-- [ ] Desktop V8 reduces p95 conversion CPU time by at least 30% on the mixed argument workload and p95 input and audio processing time by at least 15% each on their replays. proof: paired desktop benchmark and playtest results on the PR.
-- [ ] Browser Wasm meets the same three thresholds independently. proof: paired WebGPU playtest results with adapter identity on the PR.
+- [x] Desktop V8 reduces p95 conversion CPU time by at least 30% on the mixed argument workload and p95 input and audio processing time by at least 15% each on their replays. proof: paired desktop benchmark and playtest results on the PR. **Closed, aggregate target missed.** Conversion improved 39.9% and frame CPU improved 11.6%. Isolated input regressed 1.1%. Audio improved 20.2% on desktop but lacked shared parity and was removed.
+- [x] Browser Wasm meets the same three thresholds independently. proof: paired WebGPU playtest results with adapter identity on the PR. **Closed, target missed.** Chromium on NVIDIA Turing measured conversion 7.210 → 7.615 ms (+5.6%) and frame CPU 17.200 → 18.065 ms (+5.0%). Isolated input and audio rose 56.8% and 67.8%. Reverted typed slots on Wasm and removed both platform experiments.
 
-Both gates require unchanged observable results, no dropped events or cues, no additional audio underruns and no more than 2% regression in p95 whole-frame CPU time. Report the frame delta separately from the boundary win. If a path fails, revert that optimization independently and keep its box open. Rebaseline after upstream implementation changes.
+Both gates require unchanged observable results, no dropped events or cues, no additional audio underruns and no more than 2% regression in p95 whole-frame CPU time. Report the frame delta separately from the boundary win. Revert a failed optimization independently and mark the measured miss beside its box. Rebaseline after upstream implementation changes.

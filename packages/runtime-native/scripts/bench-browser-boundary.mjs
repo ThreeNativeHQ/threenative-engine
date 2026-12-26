@@ -112,6 +112,7 @@ try {
     if (
       counters.calls !== 896 ||
       counters.callbacks !== 128 ||
+      counters.argumentBytes !== 128 * 3 * Float32Array.BYTES_PER_ELEMENT ||
       !Object.values(counters).every((n) => Number.isSafeInteger(n) && n >= 0)
     )
       throw Error(`Invalid ABI counters ${JSON.stringify(counters)}`);
