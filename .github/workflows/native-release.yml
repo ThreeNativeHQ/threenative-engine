@@ -459,7 +459,7 @@ jobs:
           TN_PLAYTEST_ALLOW_SOFTWARE: "1"
           TN_UI_PAGE_ENGINE: webkitgtk
         run: |
-          for page in overlay resize select; do
+          for page in overlay resize select quit; do
             node "tests/native-engine/player-ui-$page.mjs" "build/tn-engine-ui/${{ matrix.player }}"
           done
       # PRD-859: the game thread wins the CPU. Windows reads THREAD_PRIORITY_ABOVE_NORMAL on the frame-critical

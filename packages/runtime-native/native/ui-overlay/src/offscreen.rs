@@ -370,6 +370,8 @@ pub struct Shared {
     /// Whether the page holds the keyboard: a focused input, textarea, select or the open list.
     /// Reported by the page on every focus change, read by the game loop before it forwards a key.
     keyboard_captured: AtomicBool,
+    /// How often the game asked for messages and had them all: at least once in each of its frames.
+    asked: AtomicU64,
     /// The web thread already has a wake for the commands in the queue.
     woken: AtomicBool,
 }
@@ -458,9 +460,27 @@ impl Shared {
     pub fn take_inbound(&self) -> Option<String> {
         let mut queue = self.inbound.lock().unwrap_or_else(|error| error.into_inner());
         if queue.is_empty() {
+            self.asked.fetch_add(1, Ordering::Release);
             return None;
         }
         Some(queue.remove(0))
+    }
+
+    /// Runs `then` on the web thread when the game still runs a moment after its page's process died. A signal to the
+    /// whole process group ends that process first, and the player is about to quit: it asks for no more messages,
+    /// however long it takes to close.
+    pub(crate) fn when_the_game_goes_on(self: &Arc<Self>, then: impl FnOnce() + 'static) {
+        let (shared, mut then) = (Arc::clone(self), Some(then));
+        let asked = shared.asked.load(Ordering::Acquire);
+        gtk::glib::timeout_add_local(Duration::from_millis(300), move || {
+            if shared.asked.load(Ordering::Acquire) - asked < 3 {
+                return gtk::glib::ControlFlow::Continue;
+            }
+            if let Some(then) = then.take() {
+                then();
+            }
+            gtk::glib::ControlFlow::Break
+        });
     }
 }
 
@@ -582,7 +602,7 @@ fn web_thread(
         std::env::remove_var(FILM);
     }
     if why != "TN_UI_WPE=0" {
-        eprintln!("TN_UI_PAGE_SLOW: the HUD runs on the slower WebKitGTK page: {why}.{repair}");
+        eprintln!("Warning: TN_UI_PAGE_SLOW: the HUD runs on the slower WebKitGTK page: {why}.{repair}");
     }
     println!("TN_UI_PAGE:{{\"engine\":\"webkitgtk\",\"why\":{why:?}}}");
     if gtk::init().is_err() {
@@ -743,13 +763,17 @@ fn web_thread(
         gtk::glib::ControlFlow::Continue
     });
 
-    let (gone, revival) = (Arc::clone(&shared), RefCell::new(Revival::default()));
+    let (gone, revival) = (Arc::clone(&shared), Rc::new(RefCell::new(Revival::default())));
     view.connect_web_process_terminated(move |view, reason| {
-        eprintln!("TN_UI_PAGE_DIED: {reason:?}");
         gone.page_is_gone();
-        if let Some(uri) = revival.borrow_mut().next(Instant::now()) {
-            view.load_uri(uri);
-        }
+        let (view, revival) = (view.downgrade(), Rc::clone(&revival));
+        gone.when_the_game_goes_on(move || {
+            eprintln!("TN_UI_PAGE_DIED: {reason:?}");
+            let next = revival.borrow_mut().next(Instant::now());
+            if let (Some(view), Some(uri)) = (view.upgrade(), next) {
+                view.load_uri(uri);
+            }
+        });
     });
     view.load_uri(PAGE);
 

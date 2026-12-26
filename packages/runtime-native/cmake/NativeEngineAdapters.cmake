@@ -399,6 +399,11 @@ if(TN_NODE_EXECUTABLE)
                 COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-select.mjs
                     $<TARGET_FILE:tn-native-engine-player-v8>)
             set_tests_properties(native_engine_player_ui_select PROPERTIES LABELS "native-engine" TIMEOUT 300)
+            # A stop of the whole process group is no page that died.
+            add_test(NAME native_engine_player_ui_quit
+                COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-quit.mjs
+                    $<TARGET_FILE:tn-native-engine-player-v8>)
+            set_tests_properties(native_engine_player_ui_quit PROPERTIES LABELS "native-engine" TIMEOUT 300)
             add_test(NAME native_engine_player_real_input_ui
                 COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-real-input.mjs
                     $<TARGET_FILE:tn-native-engine-player-v8> --ui)

@@ -115,7 +115,7 @@ assert.equal([...logged.matchAll(/^TN_UI_PAGE:\{"engine":"(?:wpe|webkitgtk)"/gmu
 assert.doesNotMatch(logged, /-CRITICAL \*\*/u, `GTK or GLib logged a fault: ${why}`);
 // The player says once that the slower page runs, unless the user asked for it.
 const slow = logged.includes('TN_UI_PAGE:{"engine":"webkitgtk"') && process.env.TN_UI_WPE !== "0" ? 1 : 0;
-assert.equal([...logged.matchAll(/^TN_UI_PAGE_SLOW: the HUD runs on the slower WebKitGTK page: \S/gmu)].length, slow, `the warning of the slower page: ${why}`);
+assert.equal([...logged.matchAll(/^Warning: TN_UI_PAGE_SLOW: the HUD runs on the slower WebKitGTK page: \S/gmu)].length, slow, `the warning of the slower page: ${why}`);
 if (process.env.TN_UI_PAGE_ENGINE) assert.ok(logged.includes(`TN_UI_PAGE:{"engine":"${process.env.TN_UI_PAGE_ENGINE}"`), `another page than ${process.env.TN_UI_PAGE_ENGINE} ran: ${why}`);
 if (process.env.TN_UI_PICTURES === "shared") {
   const pictures = [...logged.matchAll(/TN_UI_WPE:\{"pictures":"(\w+)"[^\n]*/gu)].map((line) => line[0]);

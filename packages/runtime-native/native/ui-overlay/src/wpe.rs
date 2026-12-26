@@ -502,7 +502,7 @@ impl Page {
                     let layout =
                         unsafe { (self.api.wpe_buffer_dma_buf_get_modifier)(buffer as Ptr) };
                     eprintln!(
-                        "TN_UI_WPE_REFUSED: the game's graphics device cannot read the page's picture (layout {layout:#x}). Another graphics card draws the page, or the driver has no import. The pictures go through memory."
+                        "Warning: TN_UI_WPE_REFUSED: the game's graphics device cannot read the page's picture (layout {layout:#x}). Another graphics card draws the page, or the driver has no import. The pictures go through memory."
                     );
                 }
                 self.read(buffer as Ptr);
@@ -954,25 +954,33 @@ unsafe extern "C" fn message(_manager: Ptr, value: Ptr, focus: Ptr) {
 /// The page's process is gone, and the page with it. `reason` is a number in the place of the pointer.
 pub(crate) unsafe extern "C" fn terminated(_view: Ptr, reason: Ptr, _: Ptr) {
     DRAWN.store(0, Ordering::Release); // no present waits for it
-    eprintln!(
-        "TN_UI_WPE_PAGE_DIED: {}",
-        ["crashed", "used too much memory", "was ended"]
-            .get(reason as usize)
-            .unwrap_or(&"?")
-    );
-    let next = Page::with(|page| {
+    let reason = reason as usize;
+    let shared = Page::with(|page| {
         page.shared.page_is_gone();
         page.buttons = 0;
-        Some((
-            page.api.webkit_web_view_load_uri,
-            page.view,
-            page.revival.next(Instant::now())?,
-        ))
+        Arc::clone(&page.shared)
     });
-    // Outside the borrow: it calls back into the page.
-    if let Some((load, view, uri)) = next.flatten() {
-        load(view, CString::new(uri).unwrap_or_default().as_ptr());
-    }
+    let Some(shared) = shared else { return };
+    shared.when_the_game_goes_on(move || {
+        eprintln!(
+            "TN_UI_WPE_PAGE_DIED: {}",
+            ["crashed", "used too much memory", "was ended"]
+                .get(reason)
+                .unwrap_or(&"?")
+        );
+        let next = Page::with(|page| {
+            Some((
+                page.api.webkit_web_view_load_uri,
+                page.view,
+                page.revival.next(Instant::now())?,
+            ))
+        });
+        // Outside the borrow: it calls back into the page.
+        if let Some((load, view, uri)) = next.flatten() {
+            // SAFETY: the view lives as long as the page, and the loop that runs this ends before both.
+            unsafe { load(view, CString::new(uri).unwrap_or_default().as_ptr()) };
+        }
+    });
 }
 
 unsafe extern "C" fn serve(request: Ptr, _: Ptr) {
