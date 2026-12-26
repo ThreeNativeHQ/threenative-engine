@@ -201,4 +201,16 @@ void laneSelect() {
     if (std::getenv("TN_TEST_DUMP")) std::fprintf(stderr, "%s\n", wgsl.code.c_str());
     CHECK(wgsl.ok() && wgsl.code.find("select(") != std::string::npos && wgsl.code.find("if (") == std::string::npos);
 }
-TN_TEST_MAIN({"shared", [] { shared(); probe(); mixedCompare(); laneSelect(); callOnce(); normalSharesSlots(); hoistedInputsFirst(); }}, {"scopes", scopes})
+// The memoized uniform list of a graph whose root is itself a uniform must not own that root: a node that
+// owns its own memo is never freed (LeakSanitizer found it on every material accessor).
+void uniformRoot() {
+    std::weak_ptr<const g::NodeData> alive;
+    {
+        const g::Node root = g::uniform("limit", Type::f32(), {4});
+        alive = root;
+        CHECK(g::uniformList(root).size() == 1);
+        CHECK(g::uniformNodes(root).size() == 1);
+    }
+    CHECK(alive.expired());
+}
+TN_TEST_MAIN({"uniform_root", uniformRoot}, {"shared", [] { shared(); probe(); mixedCompare(); laneSelect(); callOnce(); normalSharesSlots(); hoistedInputsFirst(); }}, {"scopes", scopes})
