@@ -1659,3 +1659,85 @@ no COOP/COEP); that lane is open.
 - Result: in the 8 s after a jump into dense plants, frames over 16.7 ms went from 62 to 19, and the 99th percentile from `23.4` to `18.3` and `19.6 ms` (two passes).
 - Lesson for games: a field builds at least one tile per update whatever its budget says. Twelve fields updated in one frame are twelve builds. Update them in turns.
 - The same game had a loop over all pairs of 106 agents that read each agent's properties: `94 µs`. With the positions in two flat arrays it is `9.7 µs`, and as a C++ kernel `8.9 µs`, all three with the same result. Change the data layout before the language.
+
+### 2026-12-26 — Bulk native geometry reads and indexed merge — CANDIDATE
+
+- Baseline b994567a, Linux GCC 14.2, one pinned cloud Xeon CPU; three A/A and five alternating pairs.
+- Reading 2.36M raw values: 41.399 → 11.238 ms (3.68×); assembling twelve indexed meshes:
+  65.124 → 32.476 ms (2.01×). All five pairs beat noise in each workload; identical checksums
+  of all returned values and merged positions/indexes. The generic per-scalar bounds/pull/type
+  path was redundant once a regular buffer's full window was validated.
+- Twelve geometry edge cases pass on both arms, including raw normalized reads, limited counts,
+  unusual index layouts, nonfinite values and a deferred store that pulls once.
+- Candidate only: full native coverage and matched hardware game load remain open. No FPS claim.
+  Reproducer and raw timings: [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-26 — Bulk material-group index windows — CANDIDATE
+
+- `RenderDatabase::projectGroups` calls `BufferGeometry::groupViews`; on cache rebuild it read
+  each index through the generic accessor. Regular U16/U32 ranges can be read directly; unusual
+  layouts keep the original path, and group clipping, width selection and cache ownership stay intact.
+- Twelve meshes, six groups each, forced cache misses: 4,096 vertices/mesh **8.449 → 0.465 ms
+  (18.18×)**; 32,768 vertices/mesh **64.429 → 5.116 ms (12.59×)**. Each workload won five
+  alternating pairs beyond A/A noise; all output checksums matched.
+- Float transform batching: rejected after smaller workload failed repeatability; no such production
+  change retained. Hardware gameplay and native coverage remain open.
+  Reproducer and raw timings: [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-26 — Precompute triangle BVH partition keys — CANDIDATE
+
+- `TriangleBVH` used the scalar attribute getters while building bounds and repeatedly recalculated
+  the same centroid inside the partition comparator. The existing grouped XYZ reader and one cached
+  split key per triangle per partition remove that repeated work without changing the comparator.
+- Grid rebuilds at 2,048 / 8,192 / 32,768 triangles: **1.51 → 0.80**, **6.72 → 4.71**,
+  **29.42 → 19.92 ms**. Five alternating pairs beyond A/A noise per workload; full tree hashes match.
+  Small early screening was noisy (3/5 wins); preserved in the PRD. All existing binary64 ray and
+  LOD oracles, brute-force comparisons and invalidation tests passed on both arms, zero differences.
+- This is first-pick tree construction, not steady-state ray or gameplay FPS. Candidate until
+  native coverage and production game qualification. [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-26 — Frustum and plane distance call overhead — CANDIDATE
+
+- StressLab Extended's scene projection and lamp/shadow selection use plane tests. Keeping the
+  binary64 dot expression inside `Plane::distanceToPoint` enables the compiler to inline it in
+  frustum loops; box scratch is local rather than shared.
+- Mixed 1k / 4k / 16k object sweeps: **0.056 → 0.021**, **0.344 → 0.201**, **1.525 → 1.130 ms**.
+  Isolated 4k sphere, box and point tests: **3.94×, 1.87×, 4.08×**. All six workloads won 5/5
+  paired medians beyond A/A noise, every visibility verdict hashed. Camera-cull oracle 17 scenes
+  and expanded edge comparisons pass baseline and candidate. No graphics quality change.
+- Skipping unchanged world-matrix copies was rejected after four workloads failed repeatability.
+- No hardware StressLab measurement on this cloud host. [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-26 — Allocation-free world-space box transforms — CANDIDATE
+
+- `Box3::applyMatrix4` used a temporary heap vector and out-of-line calls for all eight corners.
+  Accumulate directly in the same corner order, preserving projection, signed zero, NaNs and empty boxes.
+- 1k / 4k / 16k moving boxes per sweep: **0.150 → 0.099**, **0.627 → 0.407**,
+  **2.543 → 1.682 ms**. 4/5, 5/5, 5/5 paired wins beyond noise; 240 paired output hashes match.
+  Existing 17-scene camera oracle and 2,560 exact corner-transform cases pass both arms.
+- Component evidence only, not measured StressLab FPS. [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-26 — Borrow material roots while binding uniforms — CANDIDATE
+
+- The uniform binding path copied 20 shared graph pointers per draw. Read-only binding can borrow
+  those roots in identical order, while generic callers keep snapshot semantics; values and conflicts
+  are still evaluated live.
+- 128 simple / 1k simple / 1k rich / 4k rich material sweeps: **0.0124 → 0.0108**,
+  **0.0988 → 0.0813**, **0.1884 → 0.1633**, **0.8220 → 0.7229 ms**. 4/5, 5/5, 5/5, 5/5
+  wins beyond noise; 1,280 complete paired hashes match. Earlier noisy screen retained.
+- No measured frame or hardware claim. [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-26 — Omaha spike: reuse clean child spans during projected-cull rebuilds — CANDIDATE
+
+- Actual scene churn used to rebuild every cull-walk entry even when only one chunk changed.
+  Retain only exact-version immediate-child spans on large trees, preserve order, rebase subtree ends,
+  and discard old attribute lookup state. 5,000-mesh/80-frame full-walk comparison including camera
+  swaps, reparent, hide and destruction passes; reuse counter proves the fast path executed.
+- 10k meshes/1 or 25 transient edits: **0.489 → 0.427** and **0.490 → 0.450 ms** per cull apply,
+  five and four of five pairs beyond noise. Smaller and steady controls are within A/A noise.
+  All 640 hashes match. No whole-game claim.
+- Added debug-only successful geometry-copy reason and explicit compile-vs-other-sync byte totals;
+  pinned Dawn Null backend fixture passed. This is attribution, not a startup speedup. Real Omaha
+  hardware trace is required before selecting a GPU allocation sharing/usage policy.
+  [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md),
+  [spike](https://github.com/ThreeNativeHQ/threenative-engine/pull/1036).

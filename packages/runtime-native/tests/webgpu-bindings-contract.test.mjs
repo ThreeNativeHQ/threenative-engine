@@ -417,10 +417,19 @@ test("descriptor snapshot ownership is explicit for V8, QuickJS, and JSC", () =>
     implementation,
     /for \(auto it = protectedExpectedValues\.rbegin\(\)[\s\S]*engine->freeHandle\(\*it\)/u,
   );
-  assert.doesNotMatch(
-    blockBetween(jsc, "bool setProperty(JSValueHandle obj", "JSValueHandle getProperty"),
-    /JSObjectSetProperty/u,
+  // X085: a plain set only where no setter can run (a host object with the name nowhere on its
+  // prototype chain); every other set defines an own data property. The JS engine contract test
+  // runs the inherited-setter case on JSC through javascriptcoregtk-4.1 on Linux.
+  const jscSetProperty = blockBetween(
+    jsc,
+    "bool setProperty(JSValueHandle obj",
+    "JSValueHandle getProperty",
   );
+  assert.match(
+    jscSetProperty,
+    /JSValueIsObjectOfClass\(context_, object, ordinaryObjectClass_\) &&\s*!JSObjectHasProperty\(context_, object, nameStr\)\) \{[\s\S]*JSObjectSetProperty\(/u,
+  );
+  assert.match(jscSetProperty, /return defineOwnDataProperty\(/u);
   assert.match(
     nativeControl,
     /setProperty\(revoked[\s\S]*engine->gc\(\);[\s\S]*engine->getException\(\)/u,
@@ -833,6 +842,35 @@ test("GPU video fallback rejects missing binding state before callback registrat
     () => assert.match(withoutFactoryGuard, /if \(!bindingsState\)/u),
     /bindingsState/u,
   );
+});
+
+test("the GPU readback recorder queue stops at 2 GB and reports the drops (X-N32)", () => {
+  const fallback = read("src/video/gpu_readback_recorder.cpp");
+  const drain = functionBody(fallback, "void processPendingBuffers()");
+  assert.match(fallback, /static constexpr size_t kMaxQueuedBytes = size_t\(2\) << 30;/u);
+  // The limit is read before the frame copy, and a full queue takes the dropped-frame branch.
+  const limit = drain.search(/> kMaxQueuedBytes/u);
+  const copy = drain.indexOf("frame.pixels.resize");
+  const push = drain.indexOf("frameQueue_.push");
+  assert.ok(limit >= 0 && limit < copy && copy < push, "the queue limit is checked before the copy");
+  assert.match(drain, /queueFull\s*\?\s*nullptr[\s\S]*if \(!mappedData\) \{[\s\S]*?droppedFrames_\+\+;/u);
+  assert.match(
+    functionBody(fallback, "VideoRecorderStats getStats() const override"),
+    /stats\.droppedFrames = droppedFrames_\.load\(\);/u,
+  );
+  // A dropped frame leaves a gap in time: each callback takes a frame number before any drop,
+  // and the encoder stamps a frame from its number, so a slow encoder keeps the video speed.
+  const capture = functionBody(fallback, "void onVideoCaptureCallback(WGPUTexture texture");
+  const numbered = capture.indexOf("const int frameNumber = frameNumber_++;");
+  assert.ok(numbered >= 0 && numbered < capture.indexOf("droppedFrames_++"), "number before drop");
+  const encode = functionBody(fallback, "bool encodeFrame(const CapturedFrame& frame)");
+  assert.match(encode, /const int timestampMs = frame\.frameNumber \* frameDurationMs_;/u);
+  assert.match(encode, /WebPAnimEncoderAdd\(encoder_, &pic, timestampMs, &config\)/u);
+  assert.doesNotMatch(encode, /timestampMs_ \+= frameDurationMs_/u);
+  // The MP4 keeps that time too: the lengths come from the finished WebP, whose encoder joins equal pictures
+  // (tests/video_frame_gaps_test.cpp runs the function).
+  assert.match(functionBody(fallback, "bool finalizeWebP()"), /pictureLengths_\.push_back\([^;]*picture\.duration/u);
+  assert.match(fallback, /video::holdPictures\(tempDir, pictureLengths\);/u);
 });
 
 test("the missing-state video guard is wired to a native executable", () => {

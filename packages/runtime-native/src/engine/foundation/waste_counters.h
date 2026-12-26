@@ -36,6 +36,10 @@ namespace tn::engine::waste {
     X(gateAttempts) X(gateDeclinedCapacity) X(gateDeclinedAge) \
     X(bufferCreatedBytes) X(textureCreatedBytes) X(bufferFreedBytes) X(textureFreedBytes) \
     X(bufferUploadBytes) X(textureUploadBytes) X(bindGroups) X(pipelineCompiles) X(pipelineDeferredDraws) \
+    X(geometryNewCopies) X(geometryNewBytes) X(geometryWidenCopies) X(geometryWidenBytes) \
+    X(geometryResizeCopies) X(geometryResizeBytes) X(geometryReleaseCopies) X(geometryReleaseBytes) \
+    X(geometryCompileCopies) X(geometryCompileBytes) X(geometrySyncCopies) X(geometrySyncBytes) \
+    X(cullWalkRebuilds) X(cullWalkReusedNodes) X(cullWalkBuiltNodes) \
     X(sceneDirtyMarks) X(sceneVisits) X(sceneAdds) X(sceneRemoves) X(queueSubmits) \
     X(readbackMaps) X(readbackBytes) X(timestampResolves) X(timestampSamplesDelivered) X(gpuTimestampUnrequestedSamples) \
     X(velocityCandidates) X(velocitySkipped) X(temporalActiveFrames) X(temporalInvalidFrames) X(temporalRejectedPixels) \

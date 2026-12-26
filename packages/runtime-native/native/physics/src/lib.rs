@@ -394,7 +394,8 @@ pub struct Simulation {
     vehicles: BTreeMap<u32, VehicleEntry>,
     collision_events: CollisionEventCollector,
     events: VecDeque<[u32; EVENT_WIDTH]>,
-    query_dirty: bool,
+    /// Colliders added, moved or reshaped since the query tree last held them.
+    query_stale: Vec<ColliderHandle>,
 }
 
 impl Simulation {
@@ -423,7 +424,7 @@ impl Simulation {
             vehicles: BTreeMap::new(),
             collision_events: CollisionEventCollector::default(),
             events: VecDeque::new(),
-            query_dirty: true,
+            query_stale: Vec::new(),
         })
     }
 
@@ -480,7 +481,7 @@ impl Simulation {
         // Rapier wakes the bodies touching a collider whose shape changed; the test holds it to that.
         collider.set_shape(shape.clone());
         entry.shape = shape;
-        self.query_dirty = true;
+        self.query_stale.push(entry.collider);
         true
     }
 
@@ -610,7 +611,7 @@ impl Simulation {
                 shape,
             },
         );
-        self.query_dirty = true;
+        self.query_stale.push(collider);
         true
     }
 
@@ -862,7 +863,7 @@ impl Simulation {
         body.set_angvel(Vector::zeros(), true);
         self.bodies
             .propagate_modified_body_positions_to_colliders(&mut self.colliders);
-        self.query_dirty = true;
+        self.query_stale.push(entry.collider);
         true
     }
 
@@ -882,7 +883,6 @@ impl Simulation {
         self.vehicles.retain(|_, vehicle| vehicle.body_id != id);
         self.joints
             .retain(|_, handle| self.impulse_joints.contains(*handle));
-        self.query_dirty = true;
         true
     }
 
@@ -1011,7 +1011,7 @@ impl Simulation {
         body.set_next_kinematic_translation(vector![x, y, z]);
         self.bodies
             .propagate_modified_body_positions_to_colliders(&mut self.colliders);
-        self.query_dirty = true;
+        self.query_stale.push(entry.collider);
         true
     }
 
@@ -1109,6 +1109,11 @@ impl Simulation {
     fn apply_kinematic(&mut self, values: &[f32], delta_time: f32) -> bool {
         if values.len() % TRANSFORM_WIDTH != 0 || !values.iter().all(|value| value.is_finite()) {
             return false;
+        }
+        // A character added or teleported since the last step is not in the tree yet, and a walker
+        // that cannot see it walks into it and then stays in the overlap.
+        if !values.is_empty() {
+            self.refresh_query_pipeline();
         }
         for record in values.chunks_exact(TRANSFORM_WIDTH) {
             let id_value = record[0];
@@ -1414,7 +1419,7 @@ impl Simulation {
                 self.events.push_back([smaller, larger, u32::from(started), 1]);
             }
         }
-        self.query_dirty = false;
+        self.query_stale.clear();
         true
     }
 
@@ -1486,21 +1491,20 @@ impl Simulation {
             .map(|entry| (id, entry))
     }
 
+    /// Puts each stale collider in the query tree where it is now; a removed one is skipped. Only
+    /// these: a streamed world adds one collider a step to thousands. `set_aabb` leaves the new pairs
+    /// to the broad phase of the next step: an update here found them first, and its events, which
+    /// the narrow phase needs to make a contact, were dropped.
     fn refresh_query_pipeline(&mut self) {
-        if !self.query_dirty {
-            return;
+        for handle in self.query_stale.drain(..) {
+            let Some(collider) = self.colliders.get(handle) else {
+                continue;
+            };
+            if collider.is_enabled() {
+                let aabb = collider.compute_broad_phase_aabb(&self.integration, &self.bodies);
+                self.broad_phase.set_aabb(&self.integration, handle, aabb);
+            }
         }
-        let modified: Vec<_> = self.entries.values().map(|entry| entry.collider).collect();
-        let mut events = Vec::new();
-        self.broad_phase.update(
-            &self.integration,
-            &self.colliders,
-            &self.bodies,
-            &modified,
-            &[],
-            &mut events,
-        );
-        self.query_dirty = false;
     }
 
     fn write_character_states(&self, output: &mut [f32]) -> Option<usize> {
@@ -3465,6 +3469,115 @@ mod tests {
         // Both sweeps see the old positions, so a tick may overlap. They must not pass each other.
         let (left, right) = run(0.65, 0.05, -0.05, 16);
         assert!(left < right - 0.4, "walked through: {left} and {right}");
+    }
+
+    /// A body of `body_type` (3 is a character capsule) for the tests below.
+    fn test_body(id: u32, body_type: u32, x: f32, y: f32, size: [f32; 3]) -> TnPhysicsBodyOptions {
+        TnPhysicsBodyOptions {
+            id,
+            body_type,
+            shape_type: if body_type == 3 { 2 } else { 0 },
+            position_x: x,
+            position_y: y,
+            position_z: 0.0,
+            rotation_x: 0.0,
+            rotation_y: 0.0,
+            rotation_z: 0.0,
+            rotation_w: 1.0,
+            shape_x: size[0],
+            shape_y: size[1],
+            shape_z: size[2],
+            mass: if body_type == 0 { 1.0 } else { 0.0 },
+            collision_layer: 1,
+            collision_mask: u16::MAX.into(),
+            sensor: false,
+            continuous_collision: true,
+        }
+    }
+
+    #[test]
+    fn a_character_added_or_teleported_before_the_step_blocks_the_first_move() {
+        // A walker asks for 5 cm a tick towards a capsule 1 cm away. A capsule that the query tree
+        // did not hold yet let it walk 4 cm into the other one, and there it stood for good.
+        for teleported in [false, true] {
+            let mut simulation = Simulation::new(TnPhysicsWorldOptions {
+                gravity_x: 0.0,
+                gravity_y: 0.0,
+                gravity_z: 0.0,
+            })
+            .unwrap();
+            let character = |simulation: &mut Simulation, id: u32, x: f32| {
+                assert!(simulation.add_body(test_body(id, 3, x, 0.92, [0.6, 0.3, 0.0])));
+                assert!(simulation.configure_character(TnPhysicsCharacterOptions {
+                    id,
+                    offset: 0.01,
+                    max_slope_climb_angle: std::f32::consts::FRAC_PI_4,
+                    autostep_enabled: true,
+                    autostep_max_height: 0.4,
+                    autostep_min_width: 0.2,
+                    autostep_include_dynamic_bodies: false,
+                    snap_to_ground_enabled: true,
+                    snap_to_ground: 0.3,
+                    one_way_layers: 0,
+                    pushes_dynamic_bodies: false,
+                }));
+            };
+            assert!(simulation.add_body(test_body(1, 1, 0.0, -0.5, [50.0, 0.5, 50.0])));
+            character(&mut simulation, 2, 0.0);
+            if teleported {
+                character(&mut simulation, 3, 10.0);
+            }
+            assert!(simulation.step(1.0 / 60.0, &[]));
+            if teleported {
+                assert!(simulation.set_body_transform(3, 0.61, 0.92, 0.0));
+            } else {
+                character(&mut simulation, 3, 0.61);
+            }
+            let at = |simulation: &Simulation| {
+                *simulation.bodies[simulation.entries[&2].body].translation()
+            };
+            for _ in 0..10 {
+                let p = at(&simulation);
+                let input = [2.0, p.x + 0.05, p.y - 0.03, 0.0, 0.0, 0.0, 0.0, 1.0];
+                assert!(simulation.step(1.0 / 60.0, &input));
+            }
+            let x = at(&simulation).x;
+            assert!(x < 0.011, "teleported {teleported}: walked to {x}");
+        }
+    }
+
+    #[test]
+    fn a_query_before_the_first_step_keeps_the_new_contacts() {
+        // A query brings the tree up to date before the step. The pairs it finds must still reach
+        // the step, or a box falls through the floor it was added on.
+        let mut simulation = Simulation::new(TnPhysicsWorldOptions {
+            gravity_x: 0.0,
+            gravity_y: -9.81,
+            gravity_z: 0.0,
+        })
+        .unwrap();
+        assert!(simulation.add_body(test_body(1, 1, 0.0, -0.5, [50.0, 0.5, 50.0])));
+        assert!(simulation.add_body(test_body(2, 0, 0.0, 0.5, [0.5, 0.5, 0.5])));
+        let hit = simulation
+            .intersect_ray(TnPhysicsRayQuery {
+                from_x: 0.0,
+                from_y: 5.0,
+                from_z: 0.0,
+                to_x: 0.0,
+                to_y: -5.0,
+                to_z: 0.0,
+                collision_mask: u32::MAX,
+                hit_from_inside: 0,
+            })
+            .ok()
+            .flatten()
+            .map(|hit| hit.body_id);
+        assert_eq!(hit, Some(2));
+        for _ in 0..120 {
+            assert!(simulation.step(1.0 / 60.0, &[]));
+        }
+        let y = simulation.bodies[simulation.entries[&2].body].translation().y;
+        assert!(y > 0.4, "the box fell to {y}");
     }
 
     #[test]

@@ -2368,6 +2368,7 @@
 "renderer.firstWorldFrame?(): IStartupImageState",
 "renderer.warmUpWorldPass?( scene: Object3D, camera: Camera, targetScene?: Object3D, afterDraw?: () => void, ): void | Promise<void>",
 "renderer.alphaAntialiasing?: () => IAlphaAntialiasingReport",
+"renderer.convertCutouts?(scene: Object3D): void",
 "renderer.softwareAdapter?: string",
 "renderer.gpuClass?: IGpuClassification",
 "renderer.beginFrame?(): void",
@@ -2388,8 +2389,7 @@
 "renderer.renderChainUsesPerObjectVelocity?: () => boolean",
 "renderer.setRenderChainVelocityEnabled?: (enabled: boolean) => void",
 "renderer.setOutputNode: RenderOutputSetter",
-"renderer.createResolutionSubrect?: () => IResolutionSubrect",
-"+28 more in node_modules/@threenative/core/dist/look/environment-preset.d.ts"
+"+29 more in node_modules/@threenative/core/dist/look/environment-preset.d.ts"
 ],
 "signature": "export function applyEnvironment( scene: Scene, renderer: IRendererLike, config: IEnvironmentConfig, ): IEnvironmentHandle { … }",
 "situations": [

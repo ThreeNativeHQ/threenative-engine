@@ -41,13 +41,14 @@ struct TriangleBVH {
 
     TriangleBVH(const std::shared_ptr<BufferAttribute>& p, const std::shared_ptr<BufferAttribute>& ix,
                 const DrawRange& range, double start, double end) : position(p), index(ix), drawRange(range) {
-        struct Triangle { double start; Box3 bounds; };
+        struct Triangle { double start; Box3 bounds; double center = 0; };
         std::vector<Triangle> triangles;
         for (double i = start; i < end; i += 3) {
             Triangle triangle{i, {}};
             for (int j = 0; j < 3; ++j) {
                 const auto at = uint64_t(ix ? ix->getX(uint64_t(i + j)) : i + j);
-                const Vector3 v{p->getX(at), p->getY(at), p->getZ(at)};
+                Vector3 v;
+                p->getXYZ(at, v);
                 if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) {
                     triangle.bounds.min.setScalar(-std::numeric_limits<double>::infinity());
                     triangle.bounds.max.setScalar(std::numeric_limits<double>::infinity());
@@ -70,12 +71,13 @@ struct TriangleBVH {
                 Vector3 extent; bounds.getSize(extent);
                 const int axis = extent.x >= extent.y && extent.x >= extent.z ? 0 : extent.y >= extent.z ? 1 : 2;
                 const size_t middle = begin + (end - begin) / 2;
-                const auto center = [&](const Triangle& t) {
-                    const double value = component(t.bounds.min, axis) * 0.5 + component(t.bounds.max, axis) * 0.5;
-                    return std::isnan(value) ? 0 : value;
-                };
+                for (size_t i = begin; i < end; ++i) {
+                    auto& triangle = triangles[i];
+                    const double center = component(triangle.bounds.min, axis) * 0.5 + component(triangle.bounds.max, axis) * 0.5;
+                    triangle.center = std::isnan(center) ? 0 : center;
+                }
                 std::nth_element(triangles.begin() + begin, triangles.begin() + middle, triangles.begin() + end,
-                    [&](const Triangle& a, const Triangle& b) { return center(a) < center(b); });
+                    [](const Triangle& a, const Triangle& b) { return a.center < b.center; });
                 const size_t left = self(self, begin, middle), right = self(self, middle, end);
                 nodes[node].left = left; nodes[node].right = right;
             }

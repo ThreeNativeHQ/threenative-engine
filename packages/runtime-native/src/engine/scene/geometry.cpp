@@ -452,10 +452,38 @@ BufferAttribute& BufferAttribute::transformDirection(const Matrix4& m) {
     return *this;
 }
 
+namespace {
+
+// The caller has already bounded the complete window against its store. Resolve the deferred
+// bytes once, dispatch on the scalar once, and keep the same element-to-double conversion.
+template <typename T, typename Convert>
+void appendNumbers(std::vector<double>& values, const std::byte* bytes, uint64_t count, Convert convert) {
+    for (uint64_t i = 0; i < count; ++i) {
+        T value;
+        std::memcpy(&value, bytes + i * sizeof(T), sizeof(T));
+        values.push_back(convert(static_cast<double>(value)));
+    }
+}
+
+}  // namespace
+
 std::vector<double> BufferAttribute::toNumbers() const {
     std::vector<double> values;
-    values.reserve(store->count());
-    for (uint64_t i = 0; i < store->count(); ++i) values.push_back(raw(i));
+    const uint64_t count = store->count();
+    if (count == 0) return values;
+    values.reserve(count);
+    const std::byte* bytes = std::as_const(*store).data();
+    const auto rawNumber = [](double value) { return value; };
+    switch (store->scalar()) {
+        case Scalar::F32: appendNumbers<float>(values, bytes, count, rawNumber); break;
+        case Scalar::F64: appendNumbers<double>(values, bytes, count, rawNumber); break;
+        case Scalar::I8: appendNumbers<int8_t>(values, bytes, count, rawNumber); break;
+        case Scalar::U8: appendNumbers<uint8_t>(values, bytes, count, rawNumber); break;
+        case Scalar::I16: appendNumbers<int16_t>(values, bytes, count, rawNumber); break;
+        case Scalar::U16: appendNumbers<uint16_t>(values, bytes, count, rawNumber); break;
+        case Scalar::I32: appendNumbers<int32_t>(values, bytes, count, rawNumber); break;
+        case Scalar::U32: appendNumbers<uint32_t>(values, bytes, count, rawNumber); break;
+    }
     return values;
 }
 
@@ -792,8 +820,24 @@ const std::vector<std::shared_ptr<BufferGeometry>>& BufferGeometry::groupViews()
         view->attributes = attributes;
         std::vector<uint32_t> slice;
         slice.reserve(static_cast<std::size_t>(last - first));
-        for (auto at = static_cast<uint64_t>(first); at < static_cast<uint64_t>(last); ++at)
-            slice.push_back(index ? static_cast<uint32_t>(index->getX(at)) : static_cast<uint32_t>(at));
+        const auto begin = static_cast<uint64_t>(first), end = static_cast<uint64_t>(last);
+        if (index && end > begin && index->itemSize == 1 && !index->normalized &&
+            (index->store->scalar() == Scalar::U16 || index->store->scalar() == Scalar::U32)) {
+            const std::byte* bytes = std::as_const(*index->store).data();
+            if (index->store->scalar() == Scalar::U16) {
+                for (uint64_t at = begin; at < end; ++at) {
+                    uint16_t value;
+                    std::memcpy(&value, bytes + at * sizeof(value), sizeof(value));
+                    slice.push_back(value);
+                }
+            } else {
+                slice.resize(end - begin);
+                std::memcpy(slice.data(), bytes + begin * sizeof(uint32_t), slice.size() * sizeof(uint32_t));
+            }
+        } else {
+            for (auto at = begin; at < end; ++at)
+                slice.push_back(index ? static_cast<uint32_t>(index->getX(at)) : static_cast<uint32_t>(at));
+        }
         view->index = BufferAttribute::fromIndices(slice);
         view->boundingBox = boundingBox;
         view->boundingSphere = boundingSphere;
@@ -875,7 +919,20 @@ std::string BufferGeometry::mergeFrom(const std::vector<const BufferGeometry*>& 
             const auto position = part->attributes.find("position");
             if (part->index == nullptr || position == part->attributes.end()) return "?";
             const BufferAttribute& source = *part->index;
-            for (uint64_t j = 0, count = source.count(); j < count; ++j) values.push_back(source.getX(j) + offset);
+            const uint64_t count = source.count();
+            // Standard index buffers have one unnormalized unsigned integer per item. The other
+            // layouts keep getX's component and normalization semantics, including shortened counts.
+            if (count != 0 && source.itemSize == 1 && !source.normalized &&
+                (source.store->scalar() == Scalar::U16 || source.store->scalar() == Scalar::U32)) {
+                const std::byte* bytes = std::as_const(*source.store).data();
+                const auto shifted = [offset](double value) { return value + offset; };
+                if (source.store->scalar() == Scalar::U16)
+                    appendNumbers<uint16_t>(values, bytes, count, shifted);
+                else
+                    appendNumbers<uint32_t>(values, bytes, count, shifted);
+            } else {
+                for (uint64_t j = 0; j < count; ++j) values.push_back(source.getX(j) + offset);
+            }
             offset += static_cast<double>(position->second->count());
         }
         const bool wide = std::any_of(values.begin(), values.end(), [](double v) { return v >= 65535; });

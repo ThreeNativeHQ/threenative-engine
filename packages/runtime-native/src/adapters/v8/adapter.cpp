@@ -83,7 +83,8 @@ Adapter* adapterOf(const v8::FunctionCallbackInfo<v8::Value>& info) {
 // up to eight plain numbers or engine objects. They cross as a stack array, with none of the containers
 // the general converter builds.
 constexpr int kFastArguments = 8;
-bool fastArguments(Adapter& a, const v8::FunctionCallbackInfo<v8::Value>& info, tn_value_t (&out)[kFastArguments]) {
+bool fastArguments(Adapter& a, const v8::FunctionCallbackInfo<v8::Value>& info, tn_value_t (&out)[kFastArguments],
+                   float (&slice)[16]) {
     const int count = info.Length();
     if (count > kFastArguments) return false;
     for (int i = 0; i < count; ++i) {
@@ -91,6 +92,18 @@ bool fastArguments(Adapter& a, const v8::FunctionCallbackInfo<v8::Value>& info, 
         if (info[i]->IsNumber()) {
             out[i].kind = TN_VALUE_NUMBER;
             out[i].number = info[i].As<v8::Number>()->Value();
+        } else if (info[i]->IsBoolean()) {
+            out[i].kind = TN_VALUE_BOOL;
+            out[i].boolean = info[i]->IsTrue();
+        } else if (count == 1 && info[i]->IsFloat32Array()) {
+            // A vector or matrix slice. CopyContents respects byteOffset and keeps the snapshot local to this call.
+            const auto view = info[i].As<v8::Float32Array>();
+            const size_t bytes = view->ByteLength();
+            if (!bytes || bytes > sizeof(slice) || view->CopyContents(slice, bytes) != bytes) return false;
+            out[i].kind = TN_VALUE_BYTES;
+            out[i].text = "Float32Array";
+            out[i].bytes = slice;
+            out[i].count = bytes / sizeof(float);
         } else if (a.unwrapForCall(info[i], out[i].handle)) {
             out[i].kind = TN_VALUE_HANDLE;
         } else {
@@ -274,7 +287,7 @@ bool toValues(Adapter& a, const v8::FunctionCallbackInfo<v8::Value>& info, std::
                 : array->IsInt32Array() ? "Int32Array" : array->IsFloat64Array() ? "Float64Array" : nullptr;
         } else if (arg->IsObject() && !arg->IsFunction() && arg.As<v8::Object>()->InternalFieldCount() == 0) {
             // A plain options object (`{ depth, bevelEnabled }`): own enumerable keys whose values are
-            // numbers, booleans, strings, numeric arrays or native objects. An undefined value is left out, as three
+            // numbers, booleans, strings, native objects, or arrays of numbers or of native objects. An undefined value is left out, as three
             // reads `options.x !== undefined`; anything else is refused.
             v8::Local<v8::Object> object = arg.As<v8::Object>();
             v8::Local<v8::Array> keys;
@@ -296,14 +309,23 @@ bool toValues(Adapter& a, const v8::FunctionCallbackInfo<v8::Value>& info, std::
                 } else if (e->IsArray()) {
                     const auto array = e.As<v8::Array>();
                     arrays.emplace_back();
+                    values.emplace_back();
                     auto& numbers = arrays.back();
+                    auto& objects = values.back();  // a shadow's `lod` command lists the geometries of its rungs
                     numbers.reserve(array->Length());
                     for (uint32_t i = 0; i < array->Length(); ++i) {
                         v8::Local<v8::Value> element;
-                        if (!array->Get(ctx, i).ToLocal(&element) || !element->IsNumber()) return false;
-                        numbers.push_back(element.As<v8::Number>()->Value());
+                        if (!array->Get(ctx, i).ToLocal(&element)) return false;
+                        if (element->IsNumber()) numbers.push_back(element.As<v8::Number>()->Value());
+                        else if (a.unwrap(element, h)) {
+                            tn_value_t object{};
+                            object.kind = TN_VALUE_HANDLE; object.handle = h;
+                            objects.push_back(object);
+                        } else return false;
                     }
-                    field.kind = TN_VALUE_NUMBERS; field.numbers = numbers.data(); field.count = numbers.size();
+                    if (objects.empty()) { field.kind = TN_VALUE_NUMBERS; field.numbers = numbers.data(); field.count = numbers.size(); }
+                    else if (numbers.empty()) { field.kind = TN_VALUE_ARRAY; field.values = objects.data(); field.count = objects.size(); }
+                    else return false;
                 } else if (a.unwrap(e, h)) { field.kind = TN_VALUE_HANDLE; field.handle = h; a.holdIfCallback(h); }
                 else if (stand != nullptr && a.math() != nullptr && a.math()->standIn(e, *stand, field)) {}
                 else return false;
@@ -1062,7 +1084,8 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                    return;
                                }
                                tn_value_t fast[kFastArguments];
-                               if (!d->intersections && fastArguments(*d->adapter, info, fast)) {
+                               float slice[16];
+                               if (!d->intersections && fastArguments(*d->adapter, info, fast, slice)) {
                                    tn_value_t result{};
                                    tn_diagnostic_t diagnostic{nullptr, 0};
                                    const OwnershipNote note(*d->adapter, info);

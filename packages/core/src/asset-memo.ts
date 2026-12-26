@@ -194,7 +194,13 @@ export function decodeMemo(buffer: ArrayBuffer): Record<string, MemoArray> {
     const byteLength = length * Ctor.BYTES_PER_ELEMENT;
     if (!Number.isSafeInteger(byteLength) || offset + byteLength > buffer.byteLength)
       throw invalid("stored entry is truncated.");
-    result[entry.name] = new Ctor(buffer, offset, length);
+    // A defined own key: an assignment to "__proto__" would set the prototype and drop the array.
+    Object.defineProperty(result, entry.name, {
+      configurable: true,
+      enumerable: true,
+      value: new Ctor(buffer, offset, length),
+      writable: true,
+    });
     offset = align8(offset + byteLength);
   }
   return result;

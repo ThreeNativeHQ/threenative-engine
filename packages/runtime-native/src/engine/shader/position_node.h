@@ -78,13 +78,18 @@ struct MaterialNodes {
                           maskNode.get(),     envNode.get(),
                           alphaTestNode.get(), maskShadowNode.get()};
     }
+    auto graphSlots() const {
+        return std::array<const graph::Node*, 20>{
+            &colorNode, &positionNode, &normalNode, &emissiveNode, &roughnessNode,
+            &metalnessNode, &opacityNode, &vertexNode, &fragmentNode,
+            &scaleNode, &rotationNode, &depthNode, &aoNode, &irradianceNode,
+            &fogNode, &castShadowPositionNode, &maskNode, &envNode, &alphaTestNode, &maskShadowNode};
+    }
     auto graphs() const {
-        return std::array{colorNode,     positionNode, normalNode, emissiveNode, roughnessNode,
-                          metalnessNode, opacityNode,  vertexNode, fragmentNode,
-                          scaleNode,     rotationNode, depthNode,
-                          aoNode,        irradianceNode, fogNode, castShadowPositionNode,
-                          maskNode,      envNode,
-                          alphaTestNode, maskShadowNode};
+        std::array<graph::Node, 20> result;
+        const auto slots = graphSlots();
+        for (std::size_t i = 0; i < slots.size(); ++i) result[i] = *slots[i];
+        return result;
     }
     /** Every graph a material owns: the fixed slots, then the custom MRT slots, in one walk. */
     template <typename Fn>

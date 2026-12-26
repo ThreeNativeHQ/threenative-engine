@@ -15,6 +15,8 @@
 #include "engine/scene/camera.h"
 #include "engine/scene/geometries.h"
 #include "engine/scene/material.h"
+#include "engine/scene/light_walk.h"
+#include "engine/scene/lights.h"
 #include "engine/scene/nodes.h"
 #include "engine/scene/object3d.h"
 #include "engine/scene/raycaster.h"
@@ -1536,7 +1538,99 @@ void concurrent_ids() {
     }
 }
 
-TN_TEST_MAIN({"resting_batches_keep_their_revision", restingBatchesKeepTheirRevision}, {"batch_hidden", batch_hidden}, {"debug_scene_counts", debug_scene_counts}, {"pruned_walk", pruned_walk}, {"hierarchy", hierarchy}, {"alias", alias}, {"revision", revision}, {"upstream", upstream},
+static std::vector<Object3D*> lightOracle(Object3D& root) {
+    std::vector<Object3D*> lights;
+    auto visit = [&](auto& self, Object3D& node) -> void {
+        if (node.type() == "DirectionalLight" || node.type() == "SpotLight" ||
+            node.type() == "PointLight" || node.type() == "AmbientLight" ||
+            node.type() == "HemisphereLight") lights.push_back(&node);
+        for (auto* child : node.children) if (child) self(self, *child);
+    };
+    visit(visit, root);
+    return lights;
+}
+
+static void checkLights(LightWalk& walk, Object3D& root) {
+    CHECK(walk.collect(root) == lightOracle(root));
+}
+
+void lightWalkReusesUnchangedBranches() {
+    Scene scene, other;
+    LightWalk walk;
+    std::vector<std::shared_ptr<Group>> groups;
+    for (int i = 0; i < 100; ++i) {
+        auto group = std::make_shared<Group>();
+        groups.push_back(group);
+        scene.add(*group);
+        for (int j = 0; j < 50; ++j) group->add(*std::make_shared<Object3D>());
+    }
+    DirectionalLight sun;
+    PointLight point;
+    SpotLight spot;
+    AmbientLight ambient;
+    HemisphereLight hemi;
+    Light unsupported;
+    scene.add(sun);
+    groups[5]->add(point);
+    groups[6]->add(spot);
+    groups[7]->add(ambient);
+    groups[8]->add(hemi);
+    groups[9]->add(unsupported);
+    checkLights(walk, scene);
+    checkLights(walk, sun);
+    checkLights(walk, scene);
+    struct CountedNode : Object3D {
+        mutable unsigned calls = 0;
+        [[nodiscard]] std::string_view type() const override {
+            ++calls;
+            return "Object3D";
+        }
+    } untouched, changed;
+    groups[0]->add(untouched);
+    groups[1]->add(changed);
+    walk.collect(scene);
+    const unsigned untouchedCalls = untouched.calls;
+    const unsigned changedCalls = changed.calls;
+    groups[1]->add(*std::make_shared<Object3D>());
+    walk.collect(scene);
+    CHECK(untouched.calls == untouchedCalls);
+    CHECK(changed.calls > changedCalls);
+    checkLights(walk, scene);
+    groups[5]->setVisible(false);
+    checkLights(walk, scene);
+    groups[1]->add(point);
+    checkLights(walk, scene);
+    groups[6]->remove(spot);
+    checkLights(walk, scene);
+    groups[8]->add(*std::make_shared<SpotLight>());
+    checkLights(walk, scene);
+    scene.remove(*groups[8]);
+    groups[8].reset();
+    checkLights(walk, scene);
+    auto replacement = std::make_shared<Group>();
+    replacement->add(*std::make_shared<AmbientLight>());
+    scene.add(*replacement);
+    checkLights(walk, scene);
+    other.add(hemi);
+    checkLights(walk, other);
+    checkLights(walk, scene);
+    scene.remove(*groups[3]);
+    scene.add(*groups[3]);
+    checkLights(walk, scene);
+    for (int i = 0; i < 150; ++i) {
+        PointLight temporary;
+        auto& group = *groups[(i % 7)];
+        group.add(temporary);
+        checkLights(walk, scene);
+        if (i % 3 == 0) groups[6]->add(temporary);
+        checkLights(walk, scene);
+        group.add(*std::make_shared<Object3D>());
+        temporary.removeFromParent();
+        checkLights(walk, scene);
+    }
+}
+
+TN_TEST_MAIN({"light_walk_reuses_unchanged_branches", lightWalkReusesUnchangedBranches}, {"resting_batches_keep_their_revision", restingBatchesKeepTheirRevision}, {"batch_hidden", batch_hidden}, {"debug_scene_counts", debug_scene_counts}, {"pruned_walk", pruned_walk}, {"hierarchy", hierarchy}, {"alias", alias}, {"revision", revision}, {"upstream", upstream},
              {"rotation_sync", rotation_sync}, {"teardown", teardown}, {"batched_mesh", batched_mesh},
              {"transform_layout", transform_layout}, {"transform_lease", transform_lease},
              {"raw_writes", raw_writes}, {"needs_update_setter", needs_update_setter},

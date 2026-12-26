@@ -2846,8 +2846,11 @@ int main(int argc, char** argv) {
         configured.uiFrame = [&game] { game.uiFrame(); };
         configured.uiDraw = [](Renderer& renderer) {
             mystral::platform::UiOverlayFrame ui;
-            if (mystral::platform::uiOverlayFrame(ui))
-                renderer.setOverlay(ui.pixels, ui.width, ui.height, ui.counter, ui.stride, !ui.isRgba);
+            if (!mystral::platform::uiOverlayFrame(ui)) return;
+            std::vector<GpuResources::TextureRect> dirty;
+            for (size_t i = 0; i < ui.dirtyCount; ++i)
+                dirty.push_back({ui.dirty[i].x, ui.dirty[i].y, ui.dirty[i].width, ui.dirty[i].height});
+            renderer.setOverlay(ui.pixels, ui.width, ui.height, ui.counter, ui.stride, !ui.isRgba, std::move(dirty), ui.base);
         };
         configured.uiPointer = [](const char* type, float x, float y, int buttons) {
             // A long turn of the script takes presses but not the page's frames: get its newest hit regions first.
