@@ -75,8 +75,9 @@ function readPixels(bytes: Uint8Array, width: number, height: number): Uint8Arra
   const scanline = new Uint8Array(4 * width);
   let offset = 0;
   let pos = 0;
-  for (let row = 0; row < height && pos < bytes.length; ++row) {
-    if (pos + 4 > bytes.length) fail("read error");
+  // A file that ends early is refused: three keeps the missing rows as zeros, a black band in the sky.
+  for (let row = 0; row < height; ++row) {
+    if (pos + 4 > bytes.length) fail("file ends before the last scanline");
     if (
       bytes[pos] !== 2 ||
       bytes[pos + 1] !== 2 ||
@@ -85,11 +86,13 @@ function readPixels(bytes: Uint8Array, width: number, height: number): Uint8Arra
       fail("bad rgbe scanline format");
     pos += 4;
     let ptr = 0;
-    while (ptr < scanline.length && pos < bytes.length) {
+    while (ptr < scanline.length) {
+      if (pos >= bytes.length) fail("file ends inside a scanline");
       let count = bytes[pos++] ?? 0;
       const run = count > 128;
       if (run) count -= 128;
       if (count === 0 || ptr + count > scanline.length) fail("bad scanline data");
+      if (pos + (run ? 1 : count) > bytes.length) fail("file ends inside a scanline");
       if (run) {
         scanline.fill(bytes[pos++] ?? 0, ptr, ptr + count);
       } else {

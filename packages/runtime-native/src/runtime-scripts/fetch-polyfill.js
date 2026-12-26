@@ -114,48 +114,58 @@ if (typeof TextDecoder === "undefined") {
     return { incomplete: false, point };
   }
 
-  // The text of the decoded UTF-16 units, in parts an engine takes as arguments. One string for each
-  // character made a glTF of a few MB cost hundreds of ms and a garbage collection.
+  // Decoded UTF-16 units go to a block of this size, and each block becomes one string part: an
+  // engine takes 8,192 arguments, and the scratch stays bounded instead of twice the input size. One
+  // string for each character made a glTF of a few MB cost hundreds of ms and a garbage collection.
+  const BLOCK_UNITS = 8192;
+
+  function flushUnits(out) {
+    if (out.length === 0) return;
+    out.parts.push(String.fromCharCode.apply(null, out.units.subarray(0, out.length)));
+    out.length = 0;
+  }
+
   function textOf(out) {
-    const parts = [];
-    for (let at = 0; at < out.length; at += 8192)
-      parts.push(
-        String.fromCharCode.apply(null, out.units.subarray(at, Math.min(at + 8192, out.length))),
-      );
-    return parts.join("");
+    flushUnits(out);
+    return out.parts.join("");
   }
 
   // Decodes bytes as UTF-8. Returns { text, rest }: rest is the incomplete
   // trailing sequence a streaming caller keeps for the next chunk, or null
   // when everything was consumed (a truncated tail on flush is an error).
   function decodeUtf8(bytes, fatal, stream) {
-    // No sequence has more UTF-16 units than bytes.
-    const out = { units: new Uint16Array(bytes.length), length: 0 };
+    // No sequence has more UTF-16 units than bytes. A chunk of BLOCK_UNITS - 3 bytes can end in a
+    // sequence of 4, so it writes at most BLOCK_UNITS units.
+    const out = { units: new Uint16Array(Math.min(bytes.length, BLOCK_UNITS)), length: 0, parts: [] };
     const cursor = { index: 0 };
     while (cursor.index < bytes.length) {
-      const lead = bytes[cursor.index];
-      if (lead <= 0x7f) {
-        out.units[out.length] = lead;
-        out.length += 1;
-        cursor.index += 1;
-        continue;
-      }
-      const plan = sequencePlan(lead);
-      if (plan === null) {
-        malformed(fatal, out);
-        cursor.index += 1;
-        continue;
-      }
-      const step = consumeSequence(bytes, cursor, plan, fatal, out, stream);
-      if (step.incomplete) return { text: textOf(out), rest: bytes.slice(cursor.index) };
-      if (step.point === null) continue;
-      if (step.point > 0xffff) {
-        out.units[out.length] = 0xd7c0 + (step.point >> 10);
-        out.units[out.length + 1] = 0xdc00 + (step.point & 0x3ff);
-        out.length += 2;
-      } else {
-        out.units[out.length] = step.point;
-        out.length += 1;
+      flushUnits(out);
+      const stop = Math.min(bytes.length, cursor.index + BLOCK_UNITS - 3);
+      while (cursor.index < stop) {
+        const lead = bytes[cursor.index];
+        if (lead <= 0x7f) {
+          out.units[out.length] = lead;
+          out.length += 1;
+          cursor.index += 1;
+          continue;
+        }
+        const plan = sequencePlan(lead);
+        if (plan === null) {
+          malformed(fatal, out);
+          cursor.index += 1;
+          continue;
+        }
+        const step = consumeSequence(bytes, cursor, plan, fatal, out, stream);
+        if (step.incomplete) return { text: textOf(out), rest: bytes.slice(cursor.index) };
+        if (step.point === null) continue;
+        if (step.point > 0xffff) {
+          out.units[out.length] = 0xd7c0 + (step.point >> 10);
+          out.units[out.length + 1] = 0xdc00 + (step.point & 0x3ff);
+          out.length += 2;
+        } else {
+          out.units[out.length] = step.point;
+          out.length += 1;
+        }
       }
     }
     const rest = cursor.index < bytes.length ? bytes.slice(cursor.index, bytes.length) : null;
