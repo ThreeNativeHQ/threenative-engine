@@ -8680,6 +8680,27 @@
 },
 {
 "aliases": [],
+"constraints": [
+"await between bounded pieces of work, since one synchronous piece cannot be interrupted",
+"before reveal the host can advance without a rendered frame"
+],
+"example": "for (const tile of tiles) { buildTile(tile); await yieldForLoading(); }",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/core",
+"signature": "export function yieldForLoading(): Promise<void> | undefined { … }",
+"situations": [
+"yield between pieces of loading work while building a scene",
+"keep input responsive during procedural asset preparation"
+],
+"source": "node_modules/@threenative/core/src/streaming.ts",
+"summary": "Share the streaming frame budget between custom asset builders, yielding only when spent.",
+"supersedes": [],
+"symbol": "yieldForLoading"
+},
+{
+"aliases": [],
 "constraints": ["use the returned value as a validation oracle; the rendered path samples the LUT"],
 "example": "const zenith = zenithTransmittance({ rayleigh, mie, ozone, planetRadius, atmosphereRadius });",
 "importPath": "@threenative/core",

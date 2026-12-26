@@ -148,6 +148,7 @@ const LOOP_FRAME_WAIT_MS = 250;
  */
 const loopFrames = {
   visible: false,
+  workStarted: undefined as number | undefined,
   budgetMs: DEFAULT_SLICE_BUDGET_MS,
   waiters: [] as Array<() => void>,
 };
@@ -160,6 +161,7 @@ const loopFrames = {
  */
 export function noteSliceFrame(frameMs: number, targetFps: number, visible: boolean): void {
   loopFrames.visible = visible;
+  loopFrames.workStarted = undefined;
   loopFrames.budgetMs =
     targetFps > 0
       ? Math.min(
@@ -183,16 +185,36 @@ export function endSliceFrames(): void {
 
 const nextLoopFrame = (): Promise<void> =>
   new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, LOOP_FRAME_WAIT_MS);
-    loopFrames.waiters.push(() => {
+    const resume = (): void => {
       clearTimeout(timer);
       resolve();
-    });
+    };
+    const timer = setTimeout(() => {
+      // A hidden tab can time out many times. Never spend resumed frames on stale work.
+      const index = loopFrames.waiters.indexOf(resume);
+      if (index !== -1) loopFrames.waiters.splice(index, 1);
+      resolve();
+    }, LOOP_FRAME_WAIT_MS);
+    loopFrames.waiters.push(resume);
   }).then(yieldToHost);
 
 const yieldSlice = (): Promise<void> => (loopFrames.visible ? nextLoopFrame() : yieldToHost());
 const sliceBudget = (): number =>
   loopFrames.visible ? loopFrames.budgetMs : DEFAULT_SLICE_BUDGET_MS;
+
+/**
+ * Call between bounded pieces of asset preparation. All builders see one elapsed window.
+ * On a visible frame they queue alongside attachments, before reveal only the host must run.
+ * No callback can interrupt a single oversized piece.
+ */
+export function yieldForLoading(): Promise<void> | undefined {
+  const time = now();
+  loopFrames.workStarted ??= time;
+  if (time - loopFrames.workStarted < sliceBudget()) return undefined;
+  return yieldSlice().then(() => {
+    loopFrames.workStarted = now();
+  });
+}
 
 function assertWholeAtLeastOne(value: number, name: string, code: string): void {
   if (!Number.isInteger(value) || value < 1) {

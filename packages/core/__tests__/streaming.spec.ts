@@ -1,6 +1,12 @@
 import { describe, expect, test, vi } from "vitest";
 
-import { addInSlices, endSliceFrames, loadAll, noteSliceFrame } from "../src/streaming.js";
+import {
+  addInSlices,
+  endSliceFrames,
+  loadAll,
+  noteSliceFrame,
+  yieldForLoading,
+} from "../src/streaming.js";
 
 /**
  * Two load-time wins measured in a real game, promoted here so no game writes them again.
@@ -641,4 +647,77 @@ describe("addInSlices yield", () => {
       if (previous !== undefined) scope.scheduler = previous;
     }
   });
+});
+
+describe("yieldForLoading", () => {
+  test("custom builders share frame headroom and the attachment queue", async () => {
+    const clock = fakeClock();
+    try {
+      noteSliceFrame(13, 60, true);
+      expect(yieldForLoading()).toBeUndefined();
+      clock.advance(2);
+      const order: string[] = [];
+      const first = Promise.resolve(yieldForLoading()).then(() => order.push("builder"));
+      const other = addInSlices([1, 2], (item) => order.push(String(item)), {
+        sliceSize: 1,
+        marker: false,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(order).toEqual(["1"]);
+      noteSliceFrame(13, 60, true);
+      await first;
+      expect(order).toEqual(["1", "builder"]);
+      expect(yieldForLoading()).toBeUndefined();
+      endSliceFrames();
+      await other;
+      expect(order).toEqual(["1", "builder", "2"]);
+    } finally {
+      endSliceFrames();
+      clock.restore();
+    }
+  });
+
+  test("a loading curtain needs no frame pump and a stopped loop forgets its budget", async () => {
+    const clock = fakeClock();
+    try {
+      endSliceFrames();
+      expect(yieldForLoading()).toBeUndefined();
+      clock.advance(9);
+      const pending = yieldForLoading();
+      expect(pending).toBeInstanceOf(Promise);
+      await pending;
+      expect(yieldForLoading()).toBeUndefined();
+      clock.advance(100);
+      endSliceFrames();
+      expect(yieldForLoading()).toBeUndefined();
+    } finally {
+      endSliceFrames();
+      clock.restore();
+    }
+  });
+});
+
+test("a timed out waiter does not take a resumed frame from another builder", async () => {
+  vi.useFakeTimers();
+  try {
+    noteSliceFrame(13, 60, true);
+    yieldForLoading();
+    vi.advanceTimersByTime(3);
+    const stale = yieldForLoading();
+    await vi.advanceTimersByTimeAsync(260);
+    await stale;
+    vi.advanceTimersByTime(3);
+    let completed = false;
+    const live = yieldForLoading();
+    expect(live).toBeInstanceOf(Promise);
+    void Promise.resolve(live).then(() => {
+      completed = true;
+    });
+    noteSliceFrame(13, 60, true);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(completed).toBe(true);
+  } finally {
+    endSliceFrames();
+    vi.useRealTimers();
+  }
 });

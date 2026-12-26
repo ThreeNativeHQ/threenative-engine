@@ -1562,6 +1562,15 @@ export type { IVirtualShadowOptions, IVirtualShadowStats } from "./render/virtua
  * });
  */
 export { addInSlices } from "./streaming.js";
+/**
+ * Share the streaming frame budget between custom asset builders, yielding only when spent.
+ * @situation yield between pieces of loading work while building a scene
+ * @situation keep input responsive during procedural asset preparation
+ * @constraint await between bounded pieces of work, since one synchronous piece cannot be interrupted
+ * @constraint before reveal the host can advance without a rendered frame
+ * @example for (const tile of tiles) { buildTile(tile); await yieldForLoading(); }
+ */
+export { yieldForLoading } from "./streaming.js";
 export type {
   IAddInSlicesOptions,
   IAddInSlicesProgress,
