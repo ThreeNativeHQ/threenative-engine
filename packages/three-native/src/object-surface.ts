@@ -12,6 +12,7 @@ export interface ISurfaceClasses {
   readonly bufferGeometry: Constructor;
   readonly indexClasses?: Readonly<Record<16 | 32, Constructor>>;
   readonly geometries: readonly Constructor[];
+  readonly curves?: readonly Constructor[];
   readonly shape?: Constructor;
   readonly lod?: Constructor;
   readonly raycaster?: Constructor;
@@ -688,6 +689,56 @@ function defineLevelView(lod: Constructor) {
   }
 }
 
+// The ABI copies numeric arrays. Both reads must expose one JS array until C++ rebuilds the cache.
+function defineCurveCache(ctor: Constructor) {
+  const prototype = ctor.prototype;
+  const field = Object.getOwnPropertyDescriptor(prototype, "cacheArcLengths");
+  const method = Object.getOwnPropertyDescriptor(prototype, "getLengths");
+  if (!field?.get || !method?.value) return;
+  const read = field.get;
+  const held = new WeakMap<object, { revision: number; array: number[] }>();
+  type Curve = { readonly __arcRevision: number; __editArcLengths(values: number[]): void };
+  function expose(curve: Curve, array: number[] | null) {
+    if (array === null) return null;
+    const revision = curve.__arcRevision;
+    const cached = held.get(curve);
+    if (cached && cached.revision === revision) return cached.array;
+    // A retained array from an earlier revision must not overwrite a recomputed cache.
+    function sync() {
+      if (curve.__arcRevision !== revision) return;
+      const snapshot = Array.from(values, Number);
+      if (curve.__arcRevision === revision) curve.__editArcLengths(snapshot);
+    }
+    const values = array;
+    const view = new Proxy(values, {
+      defineProperty(target, key, descriptor) {
+        const changed = Reflect.defineProperty(target, key, descriptor);
+        if (changed) sync();
+        return changed;
+      },
+      deleteProperty(target, key) {
+        const changed = Reflect.deleteProperty(target, key);
+        if (changed) sync();
+        return changed;
+      },
+    });
+    held.set(curve, { revision, array: view });
+    return view;
+  }
+  Object.defineProperty(prototype, "cacheArcLengths", {
+    ...field,
+    get(this: Curve) {
+      return expose(this, read.call(this));
+    },
+  });
+  Object.defineProperty(prototype, "getLengths", {
+    ...method,
+    value(this: Curve, ...args: unknown[]) {
+      return expose(this, method.value.apply(this, args));
+    },
+  });
+}
+
 /** Attaches the shared views to a back end's engine classes. */
 export function defineObjectSurface(classes: ISurfaceClasses): void {
   defineGeometrySurface(
@@ -696,6 +747,7 @@ export function defineObjectSurface(classes: ISurfaceClasses): void {
     classes.bufferAttribute,
     classes.indexClasses,
   );
+  for (const curve of classes.curves ?? []) defineCurveCache(curve);
   if (classes.lod !== undefined) defineLevelView(classes.lod);
   if (classes.shape !== undefined) defineShapeHoles(classes.shape);
   if (classes.skeleton !== undefined) defineSkeletonPalette(classes.skeleton);

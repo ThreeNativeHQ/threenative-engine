@@ -371,7 +371,13 @@ v8::Local<v8::Value> fromValue(Adapter& a, const tn_value_t& v, MathBridge::Stan
         case TN_VALUE_ARRAY: {
             // One bulk construction: an element-by-element CreateDataProperty dominated the profile of a scene walk.
             std::vector<v8::Local<v8::Value>> items(v.count);
-            for (uint32_t i = 0; i < v.count; ++i) items[i] = fromValue(a, v.values[i], stand, vectors);
+            // A closed curve can end with the very same handle. Convert that math value only once.
+            const bool closed = v.count > 1 && v.values[0].kind == TN_VALUE_HANDLE &&
+                v.values[v.count - 1].kind == TN_VALUE_HANDLE &&
+                std::memcmp(&v.values[0].handle, &v.values[v.count - 1].handle, sizeof(tn_handle_t)) == 0;
+            for (uint32_t i = 0; i < v.count - unsigned(closed); ++i)
+                items[i] = fromValue(a, v.values[i], stand, vectors);
+            if (closed) items.back() = items.front();
             return v8::Array::New(isolate, items.data(), items.size());
         }
         case TN_VALUE_RECORD: {

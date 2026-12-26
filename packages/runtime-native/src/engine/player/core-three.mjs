@@ -672,6 +672,8 @@ defineObjectSurface({
   indexClasses: { 16: Uint16BufferAttribute, 32: Uint32BufferAttribute },
   bufferAttribute: BufferAttribute,
   geometries,
+  curves: [ArcCurve, CatmullRomCurve3, CubicBezierCurve, CubicBezierCurve3, CurvePath, EllipseCurve,
+    LineCurve, LineCurve3, Path, QuadraticBezierCurve, QuadraticBezierCurve3, Shape, SplineCurve],
   shape: Shape,
   lod: LOD,
   raycaster: Raycaster,

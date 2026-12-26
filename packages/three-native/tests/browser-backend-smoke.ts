@@ -656,6 +656,7 @@ engine.collect();
     "EllipseCurve",
     "ArcCurve",
     "SplineCurve",
+    "CatmullRomCurve3",
     "CurvePath",
   ])) as Record<string, unknown>;
   const make = (kind: string, ...args: unknown[]): Dyn =>
@@ -736,6 +737,16 @@ engine.collect();
       ),
     "2D and 3D curves on Wasm",
   );
+  const badArc = make("CatmullRomCurve3", [v3(0, 0, 0), v3(1, 1, 0), v3(2, 0, 0)]);
+  const lengths = badArc.getLengths();
+  lengths[lengths.length - 1] = -1;
+  let invalidSample = false;
+  try {
+    badArc.getPointAt(0.5);
+  } catch (error) {
+    invalidSample = String(error).includes("TN_SPLINE_POINT_OUT_OF_RANGE");
+  }
+  check(invalidSample, "invalid curve mapping is refused before indexing control points");
   const edge = make("LineCurve", v2(0, 0), v2(2, 0));
   const edited = edge.clone();
   edited.v2.x = 9;

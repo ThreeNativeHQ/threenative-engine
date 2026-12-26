@@ -1469,6 +1469,111 @@ function pathDrawingEffect(target: Obj, missingCenter: boolean, invoke: () => un
   );
 }
 
+const CURVE_SAMPLE = /^(getPoint(At|s)?|getTangent(At)?|getSpacedPoints|getLengths)$/u;
+
+// The bare lines and Beziers have all controls at zero. Exercise the interior separately,
+// without replacing empty paths, zero divisions or any reference refusal.
+function seedCurve(ns: Ns, curve: Obj) {
+  if (typeof curve.add === "function") {
+    const { Vector2 } = ns as typeof import("three");
+    const path = curve as unknown as import("three").CurvePath;
+    path.add(neu(ns, "LineCurve", new Vector2(), new Vector2(3, 4)));
+    path.add(neu(ns, "LineCurve", new Vector2(3, 4), new Vector2(3, 7)));
+    path.autoClose = true;
+  } else if (curve.xRadius !== undefined) {
+    curve.xRadius = 3;
+    curve.yRadius = curve.isArcCurve ? 3 : 2;
+  } else {
+    for (const [i, key] of ["v0", "v1", "v2", "v3"].entries()) {
+      const control = curve[key] as Obj | undefined;
+      if (!control) continue;
+      control.x = 2 * i - 1;
+      control.y = i % 2 ? -i : i + 1;
+      if (control.z !== undefined) control.z = 3 - i;
+    }
+  }
+}
+
+function curveSampleEffect(target: Obj, method: string, args: unknown[], measure: Measure) {
+  const read = () => (target[method] as Fn).apply(target, args);
+  const result = measure(read, target, "type");
+  const values: number[] = [];
+  const point = (value: unknown) => {
+    if (value === null) {
+      values.push(0);
+      return;
+    }
+    const v = value as Obj;
+    values.push(
+      1,
+      Number(v.isVector2 === true),
+      Number(v.isVector3 === true),
+      v.x as number,
+      v.y as number,
+    );
+    values.push(Number(v.z !== undefined));
+    if (v.z !== undefined) values.push(v.z as number);
+  };
+  if (method === "getLengths") {
+    if (!Array.isArray(result)) return result;
+    values.push(
+      result.length,
+      ...result,
+      Number(result === target.cacheArcLengths),
+      Number(result === read()),
+    );
+    const control = target.v1 as { x: number } | undefined;
+    if (control) control.x += 7;
+    if (typeof target.xRadius === "number") target.xRadius += 2;
+    target.needsUpdate = true;
+    const refreshed = read();
+    if (!Array.isArray(refreshed)) return refreshed;
+    values.push(
+      Number(refreshed === result),
+      Number(refreshed === target.cacheArcLengths),
+      Number(Object.is(target.needsUpdate, false)),
+      refreshed.length,
+      ...refreshed,
+    );
+    result[0] = 99;
+    values.push((read() as [number, ...number[]])[0]);
+    refreshed.pop();
+    const restored = read();
+    if (!Array.isArray(restored)) return restored;
+    values.push(Number(restored === refreshed), restored.length, ...restored);
+    if (!args.length && !target.curves) {
+      restored[restored.length - 1] = 73;
+      values.push((target.getLength as Fn).call(target) as number);
+    }
+  } else if (method === "getPoints" || method === "getSpacedPoints") {
+    if (!Array.isArray(result)) return result;
+    values.push(result.length);
+    for (const entry of result) {
+      values.push(result.indexOf(entry));
+      point(entry);
+    }
+    const again = read();
+    if (!Array.isArray(again)) return again;
+    values.push(Number(again === result), again.length);
+    for (const entry of again) {
+      values.push(result.indexOf(entry), again.indexOf(entry));
+      point(entry);
+    }
+  } else {
+    point(result);
+    if (args.length > 1) {
+      values.push(Number(result === args[1]));
+      point(args[1]);
+    } else {
+      const next = read();
+      values.push(Number(next === result));
+      point(next);
+    }
+  }
+  // Zero divisions and out-of-range mappings can produce NaN. Compare its exact slots.
+  return new ObservedEffect(values.flatMap((n) => (Number.isNaN(n) ? [1, 0] : [0, n])));
+}
+
 function methodCase(
   className: string,
   method: string,
@@ -1637,6 +1742,10 @@ function methodCase(
           Number(result === target),
           ...objects.flatMap((o) => axes.map((key) => o[key] as number)),
         ]);
+      }
+      if (typeof sample.getLengths === "function" && CURVE_SAMPLE.test(method)) {
+        if (populated) seedCurve(ns, target);
+        return curveSampleEffect(target, method, args, measure);
       }
       const path = typeof sample.getCurveLengths === "function";
       if (method === "updateArcLengths" || (path && method === "getLength")) {
@@ -2245,6 +2354,26 @@ function methodCases(
     }
     for (const parameters of signatures)
       for (const list of typedLists(`${className}.${method}`, parameters, ungenerated)) {
+        if (
+          typeof sample.getLengths === "function" &&
+          CURVE_SAMPLE.test(method) &&
+          /^1(, Vector[23])?$/u.test(list.label)
+        ) {
+          const input = /s$/u.test(method) ? 4 : 0.375;
+          const seeded = methodCase(
+            className,
+            method,
+            {
+              label: String(input) + list.label.slice(1),
+              make: (ns) => [input, ...list.make(ns).slice(1)],
+            },
+            sample,
+            false,
+            false,
+            true,
+          );
+          cases.set(seeded.id, seeded);
+        }
         if (sample.isBufferGeometry && method === "computeTangents" && !list.label) {
           for (const shape of ["default", "grouped", "resize", "unindexed"] as const) {
             if (className !== "BufferGeometry" && (shape === "resize" || shape === "unindexed"))

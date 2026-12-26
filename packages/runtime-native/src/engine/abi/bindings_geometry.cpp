@@ -1125,6 +1125,22 @@ std::string curveTypeArg(const Value& v) {
     return v.text;
 }
 
+template <typename C>
+void bindArcCache(ClassBinding& b) {
+    b.getters["__arcRevision"] = [](void* self) { return Value::of(double(as<C>(self)->arcRevision())); };
+    b.getters["cacheArcLengths"] = [](void* self) {
+        auto* curve = as<C>(self);
+        return curve->arcRevision() ? Value::list(curve->cachedArcLengths()) : Value{};
+    };
+    b.methods["__editArcLengths"] = [](void* self, const Args& args, Store&) {
+        const auto& v = args.at(0);
+        if (!as<C>(self)->arcRevision() || v.kind != Value::Kind::Numbers || !v.bytes.empty())
+            throw Unsupported{"expected a current arc-length cache and numeric array"};
+        as<C>(self)->editArcLengths(v.numbers);
+        return Value{};
+    };
+}
+
 template <typename CurveType>
 void registerCurve3(ClassBinding& b) {
     b.getters["type"] = [](void* self) { return string(as<CurveType>(self)->type); };
@@ -1134,11 +1150,7 @@ void registerCurve3(ClassBinding& b) {
     };
     b.getters["needsUpdate"] = [](void* self) { return Value::of(as<CurveType>(self)->needsUpdate); };
     b.setters["needsUpdate"] = [](void* self, const Value& v) { as<CurveType>(self)->needsUpdate = flag(v); };
-    // three's null until the first arc-length request, then the array it computed.
-    b.getters["cacheArcLengths"] = [](void* self) {
-        const auto& cache = as<CurveType>(self)->cachedArcLengths();
-        return cache.empty() ? Value{} : Value::list(cache);
-    };
+    bindArcCache<CurveType>(b);
     b.methods["getPoint"] = [](void* self, const Args& a, Store& store) {
         return vectorAnswer(as<CurveType>(self)->getPoint(number(a.at(0))), a, 1, store);
     };
@@ -1412,12 +1424,6 @@ void registerPath(ClassBinding& b) {
         as<P>(self)->closePath();
         return chain();
     };
-    b.methods["getPoints"] = [](void* self, const Args& a, Store& store) {
-        std::vector<Value> out;
-        for (const Vector2& p : as<P>(self)->getPoints(optional(a, 0, 12)))
-            out.push_back(store.adopt("Vector2", std::make_shared<Vector2>(p)));
-        return Value::array(std::move(out));
-    };
     bindPointComponents<P>(b, "currentPoint", &P::currentPoint);
     fixedMember(b, "currentPoint", [](void* self, const Args&, Store& store) {
         return store.adoptAlias("Vector2", &as<P>(self)->currentPoint, self);
@@ -1464,11 +1470,7 @@ void registerCurve2(ClassBinding& b) {
     b.setters["arcLengthDivisions"] = [](void* self, const Value& v) { as<C>(self)->arcLengthDivisions = number(v); };
     b.getters["needsUpdate"] = [](void* self) { return Value::of(as<C>(self)->needsUpdate); };
     b.setters["needsUpdate"] = [](void* self, const Value& v) { as<C>(self)->needsUpdate = flag(v); };
-    // three's null until the first arc-length request, then the array it computed.
-    b.getters["cacheArcLengths"] = [](void* self) {
-        const auto& cache = as<C>(self)->cachedArcLengths();
-        return cache.empty() ? Value{} : Value::list(cache);
-    };
+    bindArcCache<C>(b);
     b.methods["getPoint"] = [](void* self, const Args& a, Store& store) {
         return vector2Answer(as<C>(self)->getPoint(number(a.at(0))), a, 1, store);
     };
@@ -1732,25 +1734,28 @@ void bindCurvePath(ClassBinding& b) {
     b.methods["getLengths"] = [](void* self, const Args& a, Store&) {
         const auto* path = as<P>(self);
         const double divisions = optional(a, 0, path->arcLengthDivisions);
-        if (path->curves.empty() && !(divisions >= 1)) return numbers(std::vector<double>{0});
+        if (path->curves.empty() && !(divisions >= 1)) (void)path->getCurveLengths();
         return numbers(path->getLengths(divisions));
     };
     b.methods["getPoints"] = [](void* self, const Args& a, Store& store) {
-        return vector2List(as<P>(self)->getPoints(optional(a, 0, 12)), store);
+        bool appendedFirst;
+        auto points = as<P>(self)->getPoints(optional(a, 0, 12), appendedFirst);
+        if (appendedFirst) points.pop_back();
+        auto result = vector2List(points, store);
+        if (appendedFirst) result.items.push_back(result.items.front());
+        return result;
     };
     b.methods["getSpacedPoints"] = [](void* self, const Args& a, Store& store) {
         // three pushes null for a point past the path, so an empty path answers nulls, not a refusal.
         const auto* path = as<P>(self);
-        const double divisions = optional(a, 0, 40);
+        std::vector<bool> missing;
+        const auto points = path->getSpacedPoints(optional(a, 0, 40), &missing);
         std::vector<Value> out;
-        for (double i = 0; i <= divisions; i += 1) {
-            try {
-                out.push_back(store.adopt("Vector2", std::make_shared<Vector2>(path->getPoint(i / divisions))));
-            } catch (const std::out_of_range&) {
-                out.push_back(Value{});
-            }
+        for (size_t i = 0; i < points.size(); ++i) {
+            if (path->autoClose && i + 1 == points.size()) out.push_back(out.front());
+            else if (missing[i]) out.push_back(Value{});
+            else out.push_back(store.adopt("Vector2", std::make_shared<Vector2>(points[i])));
         }
-        if (path->autoClose && !out.empty()) out.push_back(out.front());
         return Value::array(std::move(out));
     };
 }

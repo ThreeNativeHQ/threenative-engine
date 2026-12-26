@@ -316,6 +316,7 @@
     "ArcCurve": {
       "constructor": true,
       "methods": [
+        "__editArcLengths",
         "clone",
         "getLength",
         "getLengths",
@@ -329,6 +330,7 @@
         "updateArcLengths"
       ],
       "getters": [
+        "__arcRevision",
         "aClockwise",
         "aEndAngle",
         "aRotation",
@@ -1691,6 +1693,7 @@
     "CatmullRomCurve3": {
       "constructor": true,
       "methods": [
+        "__editArcLengths",
         "clone",
         "computeFrenetFrames",
         "getLength",
@@ -1705,6 +1708,7 @@
         "updateArcLengths"
       ],
       "getters": [
+        "__arcRevision",
         "arcLengthDivisions",
         "cacheArcLengths",
         "closed",
@@ -2173,6 +2177,7 @@
     "CubicBezierCurve": {
       "constructor": true,
       "methods": [
+        "__editArcLengths",
         "clone",
         "getLength",
         "getLengths",
@@ -2186,6 +2191,7 @@
         "updateArcLengths"
       ],
       "getters": [
+        "__arcRevision",
         "arcLengthDivisions",
         "cacheArcLengths",
         "isCubicBezierCurve",
@@ -2225,6 +2231,7 @@
     "CubicBezierCurve3": {
       "constructor": true,
       "methods": [
+        "__editArcLengths",
         "clone",
         "computeFrenetFrames",
         "getLength",
@@ -2239,6 +2246,7 @@
         "updateArcLengths"
       ],
       "getters": [
+        "__arcRevision",
         "arcLengthDivisions",
         "cacheArcLengths",
         "isCubicBezierCurve3",
@@ -2286,6 +2294,7 @@
     "CurvePath": {
       "constructor": true,
       "methods": [
+        "__editArcLengths",
         "add",
         "clone",
         "closePath",
@@ -2302,6 +2311,7 @@
         "updateArcLengths"
       ],
       "getters": [
+        "__arcRevision",
         "arcLengthDivisions",
         "autoClose",
         "cacheArcLengths",
@@ -3152,6 +3162,7 @@
     "EllipseCurve": {
       "constructor": true,
       "methods": [
+        "__editArcLengths",
         "clone",
         "getLength",
         "getLengths",
@@ -3165,6 +3176,7 @@
         "updateArcLengths"
       ],
       "getters": [
+        "__arcRevision",
         "aClockwise",
         "aEndAngle",
         "aRotation",
@@ -5396,6 +5408,7 @@
     "LineCurve": {
       "constructor": true,
       "methods": [
+        "__editArcLengths",
         "clone",
         "getLength",
         "getLengths",
@@ -5409,6 +5422,7 @@
         "updateArcLengths"
       ],
       "getters": [
+        "__arcRevision",
         "arcLengthDivisions",
         "cacheArcLengths",
         "isLineCurve",
@@ -5429,6 +5443,7 @@
     "LineCurve3": {
       "constructor": true,
       "methods": [
+        "__editArcLengths",
         "clone",
         "computeFrenetFrames",
         "getLength",
@@ -5443,6 +5458,7 @@
         "updateArcLengths"
       ],
       "getters": [
+        "__arcRevision",
         "arcLengthDivisions",
         "cacheArcLengths",
         "isLineCurve3",
@@ -8525,6 +8541,7 @@
     "Path": {
       "constructor": true,
       "methods": [
+        "__editArcLengths",
         "absarc",
         "absellipse",
         "add",
@@ -8551,6 +8568,7 @@
         "updateArcLengths"
       ],
       "getters": [
+        "__arcRevision",
         "arcLengthDivisions",
         "autoClose",
         "cacheArcLengths",
@@ -9841,6 +9859,7 @@
     "QuadraticBezierCurve": {
       "constructor": true,
       "methods": [
+        "__editArcLengths",
         "clone",
         "getLength",
         "getLengths",
@@ -9854,6 +9873,7 @@
         "updateArcLengths"
       ],
       "getters": [
+        "__arcRevision",
         "arcLengthDivisions",
         "cacheArcLengths",
         "isQuadraticBezierCurve",
@@ -9888,6 +9908,7 @@
     "QuadraticBezierCurve3": {
       "constructor": true,
       "methods": [
+        "__editArcLengths",
         "clone",
         "computeFrenetFrames",
         "getLength",
@@ -9902,6 +9923,7 @@
         "updateArcLengths"
       ],
       "getters": [
+        "__arcRevision",
         "arcLengthDivisions",
         "cacheArcLengths",
         "isQuadraticBezierCurve3",
@@ -10554,6 +10576,7 @@
     "Shape": {
       "constructor": true,
       "methods": [
+        "__editArcLengths",
         "absarc",
         "absellipse",
         "add",
@@ -10580,6 +10603,7 @@
         "updateArcLengths"
       ],
       "getters": [
+        "__arcRevision",
         "arcLengthDivisions",
         "autoClose",
         "cacheArcLengths",
@@ -11289,6 +11313,7 @@
     "SplineCurve": {
       "constructor": true,
       "methods": [
+        "__editArcLengths",
         "clone",
         "getLength",
         "getLengths",
@@ -11301,7 +11326,14 @@
         "getUtoTmapping",
         "updateArcLengths"
       ],
-      "getters": ["arcLengthDivisions", "cacheArcLengths", "isSplineCurve", "needsUpdate", "type"],
+      "getters": [
+        "__arcRevision",
+        "arcLengthDivisions",
+        "cacheArcLengths",
+        "isSplineCurve",
+        "needsUpdate",
+        "type"
+      ],
       "setters": ["arcLengthDivisions", "needsUpdate", "points"],
       "members": ["points"],
       "callbacks": [],

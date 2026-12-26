@@ -17,6 +17,7 @@ import {
   Quaternion,
   Shape,
   Texture,
+  Vector2,
   Vector3,
 } from "three";
 import { Uint16BufferAttribute, Uint32BufferAttribute } from "three/webgpu";
@@ -1380,6 +1381,85 @@ it("checks path joins, relative centers, omitted defaults, current point and win
     const wrong = runCases(group, upstream, () => ({ ...upstream, Path: Candidate }));
     expect(wrong.outcomes[`Path.${suffix}`]).toBe("mismatch");
   }
+});
+
+it("observes curve targets, fresh samples, exact NaN slots and retained length caches", () => {
+  const upstream = { LineCurve, Vector2, CurvePath };
+  const methods = [
+    "getPoint",
+    "getPointAt",
+    "getTangent",
+    "getTangentAt",
+    "getPoints",
+    "getSpacedPoints",
+    "getLengths",
+  ].map((name) => ({
+    name,
+    overloads: [
+      {
+        parameters: name.endsWith("s")
+          ? [{ name: "divisions", type: "number", optional: true }]
+          : [
+              { name: "t", type: "number", optional: false },
+              { name: "target", type: "Vector2", optional: true },
+            ],
+      },
+    ],
+  }));
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      ["LineCurve", { kind: "class", name: "LineCurve", constructor: [], methods }],
+      ["CurvePath", { kind: "class", name: "CurvePath", constructor: [], methods }],
+    ]),
+  );
+  class Detached extends LineCurve {
+    override getPoint(t: number, target?: Vector2) {
+      return super.getPoint(t, target).clone();
+    }
+    override getLengths(divisions?: number) {
+      return super.getLengths(divisions).slice();
+    }
+  }
+  class Constant extends LineCurve {
+    override getTangent(_t: number, target = new Vector2()) {
+      return target.set(0, 0);
+    }
+  }
+  class Shared extends LineCurve {
+    override getSpacedPoints(divisions?: number) {
+      const points = super.getSpacedPoints(divisions);
+      return points.map(() => points[0] as Vector2);
+    }
+    override getPoints(divisions?: number) {
+      const points = super.getPoints(divisions);
+      if (points[0]) points[0].x = 0;
+      return points;
+    }
+  }
+  for (const [call, Candidate] of [
+    ["getPoint(1, Vector2)", Detached],
+    ["getPointAt(0, Vector2)", Detached],
+    ["getTangent(0.375) [populated]", Constant],
+    ["getTangentAt(0.375, Vector2) [populated]", Constant],
+    ["getSpacedPoints(2)", Shared],
+    ["getPoints(0)", Shared],
+    ["getLengths(4) [populated]", Detached],
+  ] as const) {
+    const id = `LineCurve.${call}`;
+    const selected = cases.filter((c) => c.id === id);
+    expect(runCases(selected, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(
+      runCases(selected, upstream, () => ({ ...upstream, LineCurve: Candidate })).outcomes[id],
+    ).toBe("mismatch");
+  }
+  const empty = cases.filter(
+    (c) => c.id === "CurvePath.getPoint(1)" || c.id === "CurvePath.getLengths(1)",
+  );
+  expect(runCases(empty, upstream, () => upstream).outcomes).toEqual({
+    "CurvePath.getPoint(1)": "pass",
+    "CurvePath.getLengths(1)": "upstream-refused",
+  });
 });
 
 it("rejects stale arc lengths and empty paths that return a numeric length", () => {

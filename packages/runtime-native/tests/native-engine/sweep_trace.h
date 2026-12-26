@@ -44,13 +44,20 @@ inline const char* sweepTrace(bool start) {
             const auto root = path.rfind("/engine/");
             // A fluent return type can have the same namespace as the method.
             const auto function = signature.substr(0, signature.find('('));
-            const auto start = function.rfind("tn::engine::");
+            // Ignore namespaces inside a class template's arguments (CurveT<tn::engine::Vector2>).
+            const auto args = function.rfind(">::");
+            const auto open = args == function.npos ? function.npos : function.rfind('<', args);
+            const auto start = function.rfind("tn::engine::", open);
             if (root == path.npos || start == signature.npos) return;
             const auto name = function.substr(start + sizeof("tn::engine::") - 1);
             sites += receiver && receiver == dispatch && receiver == self ? "@self " : "@body ";
             sites += path.substr(root + 1);
             sites += ":" + std::to_string(at.line()) + " ";
-            sites += name;
+            if (open == function.npos) sites += name;
+            else {
+                sites += name.substr(0, name.rfind('<'));
+                sites += function.substr(args + 1);
+            }
             sites += '\n';
         };
     } else {

@@ -209,6 +209,7 @@ export async function bindWebEngine(
   if (classes.BufferGeometry !== undefined)
     defineObjectSurface({
       bufferGeometry: classes.BufferGeometry,
+      curves: Object.values(classes).filter((cls) => Object.hasOwn(cls.prototype, "getLengths")),
       indexClasses: { 16: index16, 32: index32 },
       // Every geometry class that binds its own setAttribute, not only BufferGeometry's children.
       geometries: Object.values(classes).filter(

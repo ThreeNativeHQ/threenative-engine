@@ -255,6 +255,12 @@ C++ now tracks the transition band and both visible levels, accounts for camera 
 
 Paired passes reached 10,545 with all previous cases retained. Ordered C++ matches reached 5,660 across 73 sampled method IDs, leaving 7,011 unsampled. Raw core reached 1,299/2,727. Each target retains 765 gaps. Both acceptance conditions remain open.
 
+### Curve sampling and mutable arc lengths
+
+With the expanded observer, the previous build failed 52 length-cache and three endpoint identity checks on each target. V8 also released a repeated closing handle too early in three spaced samples. C++ now tracks cache replacements and closed path samples. Shared array views send edits to the current revision. Independent review prompted tests for edits, invalidation, repeated closure and malformed Catmull-Rom mappings. The trace collector keeps the template declaration name when an argument carries its own namespace.
+
+The same 20,319 cases now give 11,033 paired passes, up 58 against that RED. All prior passing IDs remain. Of 611 curve sampling cases, 506 passed and 105 upstream refusals remain visible. Wasm smoke, three native ABI groups, eight V8 groups and 227 focused tests passed. Native fixtures retained 96 passes and 111 blocked. Each target still has 765 gaps. The 5,782 ordered matches sample 88 method IDs with 6,996 unsampled. Raw core remains 1,299/2,727. Both acceptance checks stay open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.
