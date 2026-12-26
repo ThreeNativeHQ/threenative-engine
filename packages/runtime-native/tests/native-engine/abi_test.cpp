@@ -1077,6 +1077,20 @@ void lifetime() {
     CHECK(tn_set(mesh, "name", &meshName, &d.value) == TN_OK);
     const tn_value_t meshRef = ref(mesh);
     CHECK(tn_invoke(scene, "add", &meshRef, 1, &out, &d.value) == TN_OK);
+    // Who alone holds each: the parent is read, any other holder must be named and hold it, and a second one ends it.
+    const auto holder = [](tn_handle_t object, tn_handle_t candidate) {
+        tn_handle_t answer{9, 9, 9, 9};
+        tn_object_sole_holders(&object, &candidate, 1, &answer);
+        return answer.generation == 0 ? 0u : answer.index;
+    };
+    CHECK(holder(mesh, {}) == scene.index && holder(scene, {}) == 0);
+    CHECK(holder(geometry, mesh) == mesh.index && holder(material, mesh) == mesh.index);
+    CHECK(holder(geometry, {}) == 0 && holder(geometry, scene) == 0 && holder(geometry, material) == 0);
+    tn_handle_t second{};
+    CHECK(tn_construct(ctx, "Mesh", parts, 1, &second, &d.value) == TN_OK);
+    CHECK(holder(geometry, mesh) == 0 && holder(material, mesh) == mesh.index);
+    CHECK(tn_object_release(second, &d.value) == TN_OK);
+    CHECK(holder(geometry, mesh) == mesh.index);
     CHECK(tn_object_release(mesh, &d.value) == TN_OK);
     CHECK(tn_object_release(geometry, &d.value) == TN_OK);
     CHECK(tn_object_release(material, &d.value) == TN_OK);

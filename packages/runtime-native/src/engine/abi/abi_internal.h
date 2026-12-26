@@ -24,6 +24,21 @@ tn::binding::Object* objectOf(tn_handle_t handle);
  * 0 for a dead handle.
  */
 uint32_t engineReferences(tn_handle_t handle);
+/**
+ * Whether `holder`'s object is the only engine object that keeps `handle`'s: its parent, the mesh whose geometry or
+ * material it is, or the mixer it is the root of. False when in doubt.
+ */
+bool holdsAlone(tn_handle_t holder, tn_handle_t handle);
+/** Whether `handle` names a member inside `owner`'s object (`mesh.position`), which lives and dies with it. */
+bool partOf(tn_handle_t handle, tn_handle_t owner);
+/**
+ * The live handle of the object holdsAlone names, or a zero handle. The parent is read from the object. No geometry,
+ * material or mixer root knows its holder, so the caller names the one it last saw take it: `candidate`, or zero.
+ * A part of the candidate has it as its holder too.
+ */
+tn_handle_t soleHolder(tn_handle_t handle, tn_handle_t candidate);
+/** The live handles of the geometries and materials under `root`: what a clone or a copy of it shares without naming it. */
+std::vector<tn_handle_t> drawnUnder(tn_handle_t root);
 /** How many object addresses the context keeps a record of: none without a live handle. */
 size_t handleRecords(const tn_context_t* context);
 

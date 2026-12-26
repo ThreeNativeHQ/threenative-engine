@@ -72,6 +72,13 @@ export function packedRef(ref: IEngineRef): IPackedRef {
 export interface IEngineRef {
   readonly key: string;
   readonly type: number;
+  /**
+   * On a wrapper's own ref: the wrapper that keeps this one, so it is no root of its own (browser-backend.ts `keep`).
+   * Null for a part (`mesh.position`), which its owner keeps as a property for life.
+   */
+  holder?: WeakRef<object> | null;
+  /** On a geometry's, a material's or a mixer root's own ref: the wrapper of who last took it. */
+  taker?: WeakRef<object>;
 }
 
 export function isRef(value: unknown): value is IEngineRef {
@@ -115,6 +122,17 @@ export interface IBrowserRuntime {
   release(self: IEngineRef): void;
   /** For each ref, how many references other engine objects hold to its object; one call a batch. */
   engineReferences?(refs: readonly IEngineRef[]): ArrayLike<number>;
+  /**
+   * For each ref whose object one engine object alone holds, that holder: its parent, or the candidate given for it
+   * when that is its mesh, its mixer or the object it is a part of (`tn_object_sole_holders`). Null for any other;
+   * one call a batch.
+   */
+  soleHolders?(
+    refs: readonly IEngineRef[],
+    candidates: readonly (IEngineRef | undefined)[],
+  ): (IEngineRef | null)[];
+  /** The geometries and materials that a clone or a copy of a scene object shares (`tn_object_drawn_under`). */
+  drawnUnder?(root: IEngineRef): IEngineRef[];
   /** PRD-898 J5: moves whenever an `engineReferences` count may have changed (`tn_ownership_epoch`). */
   ownershipEpoch?(): number;
   /**
@@ -234,6 +252,8 @@ export type TnAbiModule = Record<AbiCall, (...args: number[]) => number> &
       | "_tnw_attribute_view"
       | "_tnw_attribute_view_release"
       | "_tn_ownership_epoch"
+      | "_tn_object_sole_holders"
+      | "_tn_object_drawn_under"
       | "_tn_update_matrix"
       | "_tnw_web_texture_image"
       | "_tnw_web_error",

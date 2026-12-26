@@ -204,7 +204,8 @@ export interface IValueViews {
   /** The loans not yet copied back, from `lend` to `repay`. */
   readonly loans: [IValueLanes, IValueLanes, IValueClass][];
   repay(mark: number, returned: unknown): unknown;
-  toEngineArgs(args: readonly unknown[]): EngineValue[];
+  /** `reads`: a call that keeps none of its arguments, so none is held. */
+  toEngineArgs(args: readonly unknown[], reads?: boolean): EngineValue[];
   defineValueView(
     name: string,
     accessors: Record<string, unknown>,
@@ -229,12 +230,15 @@ export function defineValueViews(host: IValueViewHost): IValueViews {
   const valueClasses = new Map<object, IValueClass>(); // JS prototype -> its engine side
   const loans: [IValueLanes, IValueLanes, IValueClass][] = [];
   let borrowing = false;
-  const toEngineArgs = (args: readonly unknown[]): EngineValue[] => {
+  let holding = true;
+  const toEngineArgs = (args: readonly unknown[], reads = false): EngineValue[] => {
     borrowing = true;
+    holding = !reads;
     try {
       return args.map(toEngine);
     } finally {
       borrowing = false;
+      holding = true;
     }
   };
   // A plan's member-vector arguments (Box3's two, Sphere's one) are native temporaries: the engine
@@ -592,7 +596,7 @@ export function defineValueViews(host: IValueViewHost): IValueViews {
     }
     if (typeof value === "object" && REF in value) {
       // A wrapper passed into the engine is held until the next safe point decides (collect()).
-      hold(value);
+      if (holding) hold(value);
       return (value as IWrapped)[REF];
     }
     // An options object (`new ExtrudeGeometry(shape, { depth })`) crosses as a record of scalars and
