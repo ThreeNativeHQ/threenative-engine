@@ -154,10 +154,25 @@ void geometryQuickIdentity(GpuResources& gpu) {
     auto* first = std::construct_at(reinterpret_cast<BufferStore*>(storage), Scalar::U32, 4);
     const Handle old = cache.sync(*first, WGPUBufferUsage_Vertex);
     std::destroy_at(first);
-    auto* second = std::construct_at(reinterpret_cast<BufferStore*>(storage), Scalar::U32, 4);
+    auto* second = std::construct_at(reinterpret_cast<BufferStore*>(storage), Scalar::F32, 5);
+    bool refused = false;
+    try { (void)cache.resolved(*second); }
+    catch (const std::runtime_error& error) {
+        refused = std::string_view(error.what()).starts_with("TN_RENDER_THREAD_UNSYNCED");
+    }
+    CHECK(refused);
     const Handle fresh = cache.syncIfMissing(*second, WGPUBufferUsage_Vertex);
+    const auto resolvedFresh = cache.resolved(*second);
+    CHECK(resolvedFresh.buffer.index == fresh.index && resolvedFresh.buffer.generation == fresh.generation);
+    CHECK(resolvedFresh.bytes == 20 && resolvedFresh.scalar == Scalar::F32);
     CHECK(old.index != fresh.index || old.generation != fresh.generation);
     CHECK(cache.sync(*second, WGPUBufferUsage_Vertex).generation == fresh.generation);
+    // Encode must read the synced frame, not live CPU storage that JavaScript has resized.
+    second->resize(9);
+    CHECK(cache.resolved(*second).bytes == 20);
+    const auto resized = cache.sync(*second, WGPUBufferUsage_Vertex);
+    CHECK(cache.resolved(*second).bytes == 36);
+    CHECK(cache.resolved(*second).buffer.generation == resized.generation);
     cache.forget(*second);
     std::destroy_at(second);
     auto* third = std::construct_at(reinterpret_cast<BufferStore*>(storage), Scalar::U32, 4);
@@ -196,6 +211,9 @@ void geometryQuickIdentity(GpuResources& gpu) {
         for (std::size_t i = 0; i < stores.size(); ++i) {
             const auto actual = cache.sync(*stores[i], WGPUBufferUsage_Vertex);
             CHECK(actual.index == handles[i].index && actual.generation == handles[i].generation);
+            const auto resolved = cache.resolved(*stores[i]);
+            CHECK(resolved.buffer.index == actual.index && resolved.buffer.generation == actual.generation);
+            CHECK(resolved.bytes == 16 && resolved.scalar == Scalar::U32);
         }
     }
     stores[512].reset();

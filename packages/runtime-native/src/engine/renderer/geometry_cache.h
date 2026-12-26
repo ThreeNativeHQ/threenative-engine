@@ -41,8 +41,8 @@ public:
         return sync(store, usage);
     }
     /**
-     * What encode needs of a synced store, read from the cache and never from the store: the
-     * render thread (PRD-613) encodes while JavaScript may still write the store. Throws for a
+     * What encode needs of a synced store, read from the cache using only the store's immutable id:
+     * the render thread (PRD-613) encodes while JavaScript may still write the store. Throws for a
      * store this frame's sync pass did not reach.
      */
     struct Resolved {

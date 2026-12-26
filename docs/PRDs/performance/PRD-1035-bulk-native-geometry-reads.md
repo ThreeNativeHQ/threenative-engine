@@ -314,6 +314,32 @@ Reproducer: `bash benchmark/geometry-cpu/run-streaming-cull.sh /tmp/streaming-cu
    [repeat](../../../benchmark/geometry-cpu/results-node-stages-repeat-2026-12-26.json),
    [rejected factored one-stage writer screen](../../../benchmark/geometry-cpu/results-node-stages-screen-2026-12-26.json).
 
+6. Geometry resolution during draw preparation and encode: reuse the read-only identity slots
+   already populated by sync rather than hash the store pointer again. Only the immutable id
+   is read from the store; allocation metadata is read from the published cache. The fallback
+   map now also checks identity. The old path returned a dead buffer for a fresh unsynced
+   store at a reused address, and replacement cleared the newly set scalar/size metadata.
+   Actual Dawn Null red/green proves both; collision, resize, eviction and frame-snapshot
+   regressions ensure encode never reads the live mutable size. The renderer thread already
+   joins before the next prepare; no encode writes or new cache allocations.
+
+   | Stores / visitation | Before (ms) | After (ms) | Pairs beyond noise |
+   | --- | ---: | ---: | ---: |
+   | 64 / sequential | 0.000882 | 0.000764 | 5/5 |
+   | 256 / sequential | 0.004344 | 0.003753 | 4/5 |
+   | 1,024 / sequential | 0.033108 | 0.016348 | 5/5 |
+   | 4,096 / sequential | 0.121429 | 0.093844 | 5/5 |
+   | 1,024 / shuffled | 0.037613 | 0.019337 | 5/5 |
+   | 4,096 / shuffled | 0.153590 | 0.133994 | 3/5 |
+   | 8,192 / shuffled | 0.437078 | 0.339693 | 5/5 |
+
+   Three passes, 64 repeats per sample, 32 samples per process, 3 A/A and 5 alternating
+   pairs. All 1,120 paired hashes of resolved handle, byte length and scalar match;
+   no uploads during timing. 4,096 shuffled is noisy; the other six clear the pair bar.
+   This is read-only cache lookup CPU time (Dawn Null), not actual draw encode or frame FPS.
+   Reproduce: `bash benchmark/geometry-cpu/run-resolved-cache.sh /tmp/resolved-cache 3 /path/to/pinned-dawn`.
+   [Raw observations](../../../benchmark/geometry-cpu/results-resolved-cache-2026-12-26.json).
+
 Remaining work: current hardware first-use trace; per-store content duplicate and use chronology;
 actual settlement A/B; draw-plan miss counters and targeted reuse; image
 staging only if the real trace warrants it. Keep other open PR owners' changes separate.
