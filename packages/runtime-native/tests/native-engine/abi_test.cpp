@@ -2154,6 +2154,17 @@ void geometry_shapes() {
     tn_handle_t box{};
     CHECK(tn_construct(ctx, "BoxGeometry", nullptr, 0, &box, &d.value) == TN_OK);
     tn_value_t result{};
+    const tn_value_t group[] = {num(1), num(2), num(3)};
+    CHECK(tn_invoke(box, "clearGroups", nullptr, 0, &result, &d.value) == TN_OK);
+    CHECK(result.kind == TN_VALUE_UNDEFINED);
+    CHECK(tn_invoke(box, "addGroup", group, 3, &result, &d.value) == TN_OK);
+    CHECK(result.kind == TN_VALUE_UNDEFINED);
+    CHECK(tn_get(box, "groups", &result, &d.value) == TN_OK);
+    CHECK(result.kind == TN_VALUE_STRING && text(result) == R"([{"count":2,"materialIndex":3,"start":1}])");
+    CHECK(tn_invoke(box, "setDrawRange", group, 2, &result, &d.value) == TN_OK);
+    CHECK(result.kind == TN_VALUE_UNDEFINED);
+    CHECK(tn_get(box, "drawRange.start", &result, &d.value) == TN_OK && result.number == 1);
+    CHECK(tn_get(box, "drawRange.count", &result, &d.value) == TN_OK && result.number == 2);
     CHECK(tn_get(box, "__attributes", &result, &d.value) == TN_OK);
     CHECK(result.kind == TN_VALUE_RECORD && result.count == 3);  // position, normal, uv
     if (result.kind != TN_VALUE_RECORD) return;

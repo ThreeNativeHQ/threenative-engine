@@ -817,15 +817,15 @@ void registerBufferGeometry(ClassBinding& b) {
         // passes it through), and the numbers stay JS numbers.
         as<BufferGeometry>(self)->addGroup(number(a.at(0)), optional(a, 1, std::numeric_limits<double>::infinity()),
                                            optional(a, 2, 0));
-        return chain();
+        return Value::undefined();
     };
     b.methods["clearGroups"] = [](void* self, const Args&, Store&) {
         as<BufferGeometry>(self)->clearGroups();
-        return chain();
+        return Value::undefined();
     };
     b.methods["setDrawRange"] = [](void* self, const Args& a, Store&) {
         as<BufferGeometry>(self)->setDrawRange(number(a.at(0)), number(a.at(1)));
-        return chain();
+        return Value::undefined();
     };
     b.methods["setIndirect"] = [](void* self, const Args& a, Store& store) {
         BufferGeometry* geometry = as<BufferGeometry>(self);

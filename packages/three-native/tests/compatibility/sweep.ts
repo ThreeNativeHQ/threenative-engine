@@ -373,6 +373,29 @@ class ObservedEffect {
   constructor(readonly values: readonly number[]) {}
 }
 
+function observedEffect(method: string, target: Obj): ObservedEffect | undefined {
+  if (method === "addGroup" || method === "clearGroups") {
+    const groups = target.groups as { start: number; count: number; materialIndex: number }[];
+    return new ObservedEffect([
+      groups.length,
+      ...groups.flatMap((g) => [g.start, g.count, g.materialIndex]),
+    ]);
+  }
+  if (method === "setDrawRange") {
+    const range = target.drawRange as { start: number; count: number };
+    return new ObservedEffect([range.start, range.count]);
+  }
+  if (method === "lookAt") {
+    const { x, y, z, w } = target.quaternion as Record<"x" | "y" | "z" | "w", number>;
+    return new ObservedEffect([x, y, z, w]);
+  }
+  if (method === "updateMatrixWorld") {
+    const matrix = target.matrixWorld as { elements: ArrayLike<number> };
+    return new ObservedEffect(Array.from(matrix.elements));
+  }
+  return undefined;
+}
+
 function methodCase(className: string, method: string, list: IArgumentList): ICase {
   return {
     id: `${className}.${method}(${list.label})`,
@@ -383,16 +406,9 @@ function methodCase(className: string, method: string, list: IArgumentList): ICa
       if (typeof fn !== "function")
         throw new Error(`TN_SWEEP_MISSING: ${className}.${method} is not a function`);
       if (method === "updateMatrixWorld") (target.position as Obj).x = 3;
+      if (method === "clearGroups") (target.addGroup as Fn).call(target, 1, 2, 3);
       const answer = (fn as Fn).apply(target, list.make(ns));
-      if (answer === undefined && method === "lookAt") {
-        const { x, y, z, w } = target.quaternion as Record<"x" | "y" | "z" | "w", number>;
-        return new ObservedEffect([x, y, z, w]);
-      }
-      if (answer === undefined && method === "updateMatrixWorld") {
-        const matrix = target.matrixWorld as { elements: ArrayLike<number> };
-        return new ObservedEffect(Array.from(matrix.elements));
-      }
-      return answer;
+      return answer === undefined ? observedEffect(method, target) : answer;
     },
   };
 }
@@ -554,7 +570,7 @@ function compareCase(one: ICase, expected: unknown, ns: Ns): IGap | null {
         expected.values.every((v, i) => Number.isFinite(v) && same(v, actual.values[i]))
       )
         return null;
-      return { id: one.id, kind: "mismatch", detail: "void return or transform differs" };
+      return { id: one.id, kind: "mismatch", detail: "void return or receiver state differs" };
     }
     if (
       same(scalar(expected), scalar(actual)) &&

@@ -47,6 +47,7 @@ The current `packages/three-native/tests/compatibility/sweep.ts` can report a fa
 - The Wasm ABI test module now exports the memory the facade reads. The sweep records per-case outcomes separately from receiver probes. Unobserved effects and generic object matches remain unresolved. Independent review caught constructor ID collisions, unobserved effects, numeric edge cases and unsafe baseline replacement.
 - After fixing Object3D.lookAt and updateMatrixWorld return values, 230 of 16,385 Wasm cases moved from mismatch to pass with matching transforms. No other outcome changed. The check remains red with 1,498 gaps including 70 failed class probes. There were 6,740 unsupported comparisons, 4,562 class-blocked cases, 405 refusals and 240 untyped methods. All 45 historical binding overlaps reproduced.
 - Both native ABI return checks failed before the fix and passed afterward with the transform assertions. Native fixtures retained 96 passes and 111 blocks. The full native signature sweep, route execution traces, CI base comparison and clean final parity remain open.
+- The next batch changed BufferGeometry.addGroup, clearGroups and setDrawRange to return undefined. Native geometry_shapes failed three return checks before the fix and passed afterward with group contents and draw range checked. The same 16,385 Wasm cases showed 299 more passes and no other verdict changes, reducing gaps from 1,498 to 1,199. The registry and all 207 native fixture outcomes stayed unchanged. The full sweep still fails.
 
 ## Iteration contract
 
