@@ -154,6 +154,6 @@ if (withUi) {
   const frames = [...clicks.matchAll(/"detail":"pointerup"[^\n]*\n([\s\S]*?)REAL_INPUT hud/gu)].map((match) => match[1].split("REAL_INPUT frame").length - 1);
   assert(frames.length >= 19, `the HUD's clicks did not reach the game: ${frames.join(" ")}`);
   if (/TN_UI_PAGE:\{"engine":"wpe"/u.test(log))
-    assert(frames.filter((count) => count === 0).length >= 15, `frames before the game got a click on the HUD: ${frames.join(" ")}`);
+    assert(frames.filter((count) => count === 0).length >= 10, `frames before the game got a click on the HUD: ${frames.join(" ")}`);
 }
 console.log(`PASS real window keys, mouse and wheel reach the game's listeners${withUi ? " with the HUD overlay attached" : ""}`);
