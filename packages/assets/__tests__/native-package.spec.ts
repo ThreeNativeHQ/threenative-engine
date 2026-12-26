@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { NodeIO } from "@gltf-transform/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildFixtureDocument } from "../../../test-support/generate-fixture-model.js";
 import { rgbaPng } from "../../../test-support/png.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
@@ -547,6 +547,7 @@ describe("assets.nativePackage", () => {
         await utimes(path.join(root, "public/title", name), authored, authored);
       }
 
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
       await compileAssets({
         config: {
           audio: "none",
@@ -565,6 +566,9 @@ describe("assets.nativePackage", () => {
         "/title/score.mp3",
         ...(source ? ["data.bin"] : []),
       ]);
+      const lines = log.mock.calls.flat();
+      log.mockRestore();
+      expect(lines).toContain("TN_ASSETS_NATIVE_PACKAGE_EXCLUDED: 1 web-root file(s), 10 bytes");
     },
   );
 

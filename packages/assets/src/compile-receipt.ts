@@ -490,8 +490,9 @@ export async function nativePackageEntries(
   entries: Readonly<Record<string, IAssetManifestEntry>>,
   cookOutputs: ReadonlySet<string>,
   exclude: readonly string[] = [],
-): Promise<{ entries: INativePackageEntry[]; skipped: number }> {
+): Promise<{ entries: INativePackageEntry[]; excluded: number[]; skipped: number }> {
   const specs: INativePackageEntry[] = [];
+  const excluded: number[] = [];
   const shared = new Set<string>();
   let skipped = 0;
   for (const logical of Object.keys(entries).sort()) {
@@ -539,7 +540,10 @@ export async function nativePackageEntries(
   ]);
   for (const relative of (await walkOutputFiles(outputRoot)).sort()) {
     if (bookkeeping.has(relative) || cookOutputs.has(relative) || isLeftover(relative)) continue;
-    if (exclude.some((glob) => globMatch(glob, relative))) continue;
+    if (exclude.some((glob) => globMatch(glob, relative))) {
+      excluded.push((await stat(path.join(outputRoot, relative))).size);
+      continue;
+    }
     const data = await readFile(path.join(outputRoot, relative));
     const name = `/${relative}`;
     // An empty web-root file stays: the web serves it as 0 bytes and the game fetches it (a world with no placements).
@@ -555,7 +559,7 @@ export async function nativePackageEntries(
     );
   }
   specs.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  return { entries: specs, skipped };
+  return { entries: specs, excluded, skipped };
 }
 
 /**
@@ -569,6 +573,11 @@ export async function writeNativePackageOutput(
   exclude: readonly string[] = [],
 ): Promise<IBakeReceiptOutput | undefined> {
   const native = await nativePackageEntries(outputRoot, entries, cookOutputs, exclude);
+  // The web build still serves these files, so a glob that is too wide shows only here.
+  if (native.excluded.length > 0)
+    console.log(
+      `TN_ASSETS_NATIVE_PACKAGE_EXCLUDED: ${native.excluded.length} web-root file(s), ${native.excluded.reduce((sum, bytes) => sum + bytes, 0)} bytes`,
+    );
   const nativeAbsolute = path.join(outputRoot, NATIVE_PACKAGE_NAME);
   if (native.entries.length === 0) {
     // The bake owns this fixed path whenever the option is on. A package left by an earlier
