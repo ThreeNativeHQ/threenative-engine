@@ -304,7 +304,7 @@ jobs:
           - key: darwin-arm64
             published: false
             platform: macOS
-            runner: macos-15
+            runner: macos-26
             preset: tn-macos
             executable: mystral
             asset: threenative-runtime-darwin-arm64
@@ -704,7 +704,7 @@ jobs:
       needs.validate-tag.outputs.proof_run == '' &&
       ((github.ref_type != 'tag' && needs.gates.result == 'success') ||
       (github.ref_type == 'tag' && needs.validate-tag.outputs.candidate_sha == github.sha)) }}
-    runs-on: macos-15
+    runs-on: macos-26
     # 90, not 60: run 46504632654 hit the job limit while the verifier was still running. Its
     # runner was about 6x slower than attempt 2 everywhere — checkout 77s against 21s, install 81s
     # against 7s, the dependency build 25.5min against 4min — so a slow runner plus a 45-minute
@@ -1397,7 +1397,7 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.publish.result == 'success' && needs.validate-tag.outputs.candidate_sha == github.sha &&
       needs.validate-tag.outputs.proof_run == '' && needs.validate-tag.outputs.override != 'true' }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
