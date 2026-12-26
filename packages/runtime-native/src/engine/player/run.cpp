@@ -1127,9 +1127,9 @@ struct Session {
     /** A present behind a new game state waits for the page's picture of it, while the next vblank is far enough. */
     void awaitUiState() {
         const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window.handle));
-        if (!surfaceConfig().vsync || !mode || mode->refresh_rate <= 0 || vblankNs == 0) return;
+        if (!game.uiAwait || !surfaceConfig().vsync || !mode || mode->refresh_rate <= 0 || vblankNs == 0) return;
         const std::chrono::nanoseconds next(vblankNs + static_cast<int64_t>(1e9 / mode->refresh_rate));
-        mystral::platform::awaitUiState(std::chrono::steady_clock::time_point(next - std::chrono::milliseconds(3)));
+        game.uiAwait(std::chrono::steady_clock::time_point(next - std::chrono::milliseconds(3)));
     }
     Window window;
     std::unique_ptr<mystral::webgpu::Context> context;
