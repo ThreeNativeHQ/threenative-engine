@@ -1126,6 +1126,21 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
     expect(p.getY(0)).toBe(7);
   });
 
+  it("keeps storage shadows out of geometry uploads", () => {
+    const { classes, writes } = facade();
+    const Geometry = classes.BufferGeometry as unknown as new () => IGeometry;
+    const Attribute = attributeClass(classes);
+    const geometry = new Geometry();
+    for (const flag of ["isStorageBufferAttribute", "isStorageInstancedBufferAttribute"]) {
+      const item = Object.assign(new Attribute(new Float32Array([1, 2, 3]), 3), { [flag]: true });
+      geometry.setAttribute(flag, item);
+      expect(item.array[0]).toBe(1);
+    }
+    writes.length = 0;
+    geometry.translate(1, 0, 0);
+    expect(writes).toEqual([]);
+  });
+
   it("follows a geometry translate in a retained position array, both edits included", () => {
     const { classes } = facade();
     const Geometry = classes.BufferGeometry as unknown as new () => IGeometry;

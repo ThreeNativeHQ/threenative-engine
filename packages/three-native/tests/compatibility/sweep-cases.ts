@@ -632,6 +632,78 @@ function cameraEffect(target: Obj, held: unknown): ObservedEffect {
   );
 }
 
+function expandGeometry(ns: Ns, target: Obj, mode: string, invoke: () => unknown) {
+  const { BufferGeometry, BufferAttribute } = ns as typeof import("three");
+  const source = target as unknown as import("three").BufferGeometry;
+  const vector = (start: number) =>
+    new BufferAttribute(
+      Float32Array.from({ length: 9 }, (_, i) => start + i),
+      3,
+    );
+  const position = vector(-4);
+  const color = new BufferAttribute(new Uint8Array([0, 255, 128, 64, 3, 9]), 2, true);
+  source.setAttribute("position", position);
+  source.setAttribute("color", color);
+  source.setIndex(mode === "flat" ? null : [2, 0, 1, 1, 0, 2]);
+  source.clearGroups();
+  source.addGroup(0, 3, 2);
+  source.addGroup(3, 3, 1);
+  source.morphAttributes.position = [vector(3), vector(11)];
+  source.morphAttributes.normal = [vector(-9)];
+  source.morphTargetsRelative = mode === "relative";
+  const original = source.index;
+  if (original && mode === "relative") {
+    const indices = original.array;
+    const positions = position.array;
+    const normal = source.morphAttributes.normal[0]?.array;
+    // Cross the bridge before editing retained arrays, so a one-shot upload cannot hide stale data.
+    source.setDrawRange(0, 6);
+    indices[0] = 1;
+    positions[3] = 29;
+    if (!normal) throw Error("missing morph normal");
+    normal[3] = -37;
+  }
+  const output = invoke() as import("three").BufferGeometry;
+  const values = [
+    Number(output === source),
+    Number(output.constructor === BufferGeometry),
+    Number(output.index === null),
+    Number(source.index === original),
+    ...(original?.array ?? []),
+    Number(output.morphTargetsRelative),
+    ...(
+      output.groups as unknown as { start: number; count: number; materialIndex: number }[]
+    ).flatMap((g) => [g.start, g.count, g.materialIndex ?? -1]),
+  ];
+  const attributes = (g: import("three").BufferGeometry) => [
+    g.getAttribute("position"),
+    g.getAttribute("color"),
+    ...(g.morphAttributes.position ?? []),
+    ...(g.morphAttributes.normal ?? []),
+  ];
+  const inputs = attributes(source);
+  const outputs = attributes(output);
+  values.push(
+    output.morphAttributes.position?.length ?? 0,
+    output.morphAttributes.normal?.length ?? 0,
+  );
+  for (const [i, attr] of outputs.entries()) {
+    const input = inputs[i];
+    values.push(
+      Number(attr === input),
+      Number(attr.array === input?.array),
+      Number(attr.array instanceof Uint8Array),
+      Number(attr.array instanceof Float32Array),
+      Number(attr.normalized),
+      attr.itemSize,
+      attr.count,
+      ...attr.array,
+    );
+  }
+  for (const attr of inputs) values.push(...attr.array);
+  return new ObservedEffect(values);
+}
+
 function geometryTransform(ns: Ns, target: Obj, invoke: () => unknown) {
   const { Float32BufferAttribute } = ns as typeof import("three");
   const buffer = target as unknown as import("three").BufferGeometry;
@@ -1302,6 +1374,8 @@ function methodCase(
             (args[0] === undefined || args[1] === undefined),
           () => measure(() => (fn as Fn).apply(target, args), target, "type"),
         );
+      if (sample.isBufferGeometry && method === "toNonIndexed")
+        return expandGeometry(ns, target, list.label, invoke);
       if (sample.isBufferGeometry && method === "setIndex") {
         const buffer = target as unknown as import("three").BufferGeometry;
         const input = args[0] as import("three").BufferAttribute | number[] | null;
@@ -1927,6 +2001,13 @@ function methodCases(
       cases.set(sized.id, sized);
     }
     // Include a nontrivial range even when the previous catalog lacks the typed method.
+    if (sample.isBufferGeometry && method === "toNonIndexed") {
+      for (const label of ["relative", "flat"]) {
+        const test = methodCase(className, method, { label, make: () => [] }, sample);
+        const id = `${className}.toNonIndexed() [${label}]`;
+        cases.set(id, { ...test, id });
+      }
+    }
     if (sample.isTexture && method === "addUpdateRange") {
       const test = methodCase(className, method, { label: "3, 7", make: () => [3, 7] }, sample);
       cases.set(test.id, test);

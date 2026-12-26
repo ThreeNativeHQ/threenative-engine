@@ -912,10 +912,32 @@ export function defineBrowserClasses(
     }
     return found;
   };
-  const uploadGeometry = (geometry: object): void => {
-    for (const attribute of geometryAttributes(geometry)) {
+  const storageAttribute = (attribute: object): boolean => {
+    const flags = attribute as {
+      isStorageBufferAttribute?: boolean;
+      isStorageInstancedBufferAttribute?: boolean;
+    };
+    return (
+      flags.isStorageBufferAttribute === true || flags.isStorageInstancedBufferAttribute === true
+    );
+  };
+  const uploadGeometry = (geometry: object, method: string): void => {
+    const attributes = geometryAttributes(geometry);
+    if (method === "toNonIndexed") {
+      // A retained view can change again after the pending write was flushed.
+      const source = geometry as {
+        index: object | null;
+        morphAttributes: { position?: object[]; normal?: object[] };
+      };
+      const index = source.index;
+      if (!index) return;
+      const morph = source.morphAttributes;
+      attributes.push(index, ...(morph.position ?? []), ...(morph.normal ?? []));
+    }
+    for (const attribute of attributes) {
       const entry = arrays.get(attribute);
-      if (entry !== undefined) attributeWrite?.call(runtime, refOf(attribute), entry.array);
+      if (entry !== undefined && !storageAttribute(attribute))
+        attributeWrite?.call(runtime, refOf(attribute), entry.array);
     }
   };
   const refreshGeometry = (geometry: object): void => {
@@ -1189,7 +1211,7 @@ export function defineBrowserClasses(
             const entry = arrays.get(this);
             if (entry !== undefined) attributeWrite?.call(runtime, refOf(this), entry.array);
           }
-          if (geometryWrite) uploadGeometry(this);
+          if (geometryWrite || method === "toNonIndexed") uploadGeometry(this, method);
           if (method === "computeLineDistances") {
             // The line reads its geometry's retained positions and replaces its distance attribute.
             const geometry = (this as { geometry: { getAttribute(name: string): object | null } })
@@ -2124,15 +2146,7 @@ export function defineBrowserClasses(
           }
           // A storage attribute's array is its initial contents: a kernel writes the GPU copy, never this array,
           // so reading it is not an edit, and writing it back would overwrite the kernel's result.
-          const flags = this as {
-            isStorageBufferAttribute?: boolean;
-            isStorageInstancedBufferAttribute?: boolean;
-          };
-          if (
-            !flags.isStorageBufferAttribute &&
-            !flags.isStorageInstancedBufferAttribute &&
-            !pending.has(this)
-          ) {
+          if (!storageAttribute(this) && !pending.has(this)) {
             // This read makes the next engine call send the whole array, so the census counts it as a crossing.
             // ponytail: one crossing whatever the array's size; weigh it by bytes if a large array read a few
             // times a frame ever goes unnamed.

@@ -237,6 +237,12 @@ All 184 setIndex cases pass on both targets. The initial run and the stronger cl
 
 The paired pass count is 10,418/20,104. All previous IDs and passes remain. Matching ordered C++ signatures increased by 184 to 5,540 across 69 sampled method IDs. There are still 7,015 unsampled IDs. TypeScript, 222 focused tests, eight V8 checks and three ABI checks passed. Native fixtures stayed at 96 passes and 111 blocked. The sweep remains red with 767 gaps per target. Raw core stayed at 1,296/2,727.
 
+### Deindexing and retained arrays
+
+All 69 toNonIndexed cases now match on native and Wasm. Both targets initially lost morph data on 46 cases. The stronger retained-array check then exposed 23 stale Wasm reads after a flush. C++ now expands morph positions and normals using the same raw component copies as ordinary attributes, preserves relative mode and handles partial trailing items. The browser sends retained source edits without uploading storage shadows. The storage test failed before the guard. GPU behavior is unverified.
+
+The paired pass count is 10,487/20,150. Ordered C++ matches reached 5,609 across 70 method IDs. All earlier cases and passes remain. TypeScript, 239 focused tests, six native geometry checks, three ABI cases and eight V8 checks passed. Native fixtures stayed at 96 passes and 111 blocked. Each target still has 767 gaps, 4,992 class-blocked cases, 3,259 unsupported and 715 upstream refusals.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

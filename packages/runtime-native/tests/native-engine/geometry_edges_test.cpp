@@ -86,7 +86,16 @@ void normalized() {
     BufferGeometry geometry;
     geometry.setAttribute("position", position);
     geometry.setIndexFromArray({0, 0});
+    geometry.morphPositions = {position, position->clone()};
+    geometry.morphNormals = {BufferAttribute::fromFloats({1, -2, 3}, 3)};
+    geometry.morphTargetsRelative = true;
     const auto flat = geometry.toNonIndexed();
+    CHECK(flat->morphTargetsRelative && flat->morphPositions.size() == 2 && flat->morphNormals.size() == 1);
+    if (flat->morphPositions.size() != 2 || flat->morphNormals.size() != 1) return;
+    for (const auto& target : flat->morphPositions) {
+        CHECK(target->store != position->store && target->normalized && target->raw(3) == 32768);
+    }
+    CHECK(flat->morphNormals.front()->toNumbers() == std::vector<double>({1, -2, 3, 1, -2, 3}));
     const auto copied = flat->getAttribute("position");
     CHECK(copied->normalized && copied->raw(0) == 32768 && copied->raw(3) == 32768);
 }
@@ -150,6 +159,11 @@ void floatsMatchComponents() {
 void outOfRange() {
     auto a = std::make_shared<BufferAttribute>(Scalar::F32, 6, 3);
     CHECK(std::isnan(a->getX(1000000000)));
+    BufferGeometry geometry;
+    geometry.setAttribute("position", BufferAttribute::fromFloats({1, 2, 3, 4}, 3));
+    geometry.setIndexFromArray({1, 9});
+    const auto expanded = geometry.toNonIndexed()->getAttribute("position");
+    CHECK(expanded->raw(0) == 4 && std::isnan(expanded->raw(1)) && std::isnan(expanded->raw(3)));
     a->setX(1000000000, 1);
     uint64_t at = 0;
     CHECK(!a->element(UINT64_MAX / 3 + 1, 0, at));

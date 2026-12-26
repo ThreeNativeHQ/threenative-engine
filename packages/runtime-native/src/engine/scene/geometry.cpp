@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 #if defined(__SSE2__) || defined(_M_X64)
@@ -977,34 +978,46 @@ void BufferGeometry::dispose() {
 }
 
 std::shared_ptr<BufferGeometry> BufferGeometry::toNonIndexed() const {
+    TN_TRACE_OPERATION();
     if (index == nullptr) return nullptr;
     auto geometry = std::make_shared<BufferGeometry>();
     const std::vector<double> indices = index->toNumbers();
-    for (const auto& [name, attribute] : attributes) {
+    const auto expand = [&indices](const std::shared_ptr<BufferAttribute>& attribute) {
         // Raw element copies, as three's convertBufferAttribute does (array2[i] = array[j]): reading
         // through getComponent would denormalize and fromDoubles would not re-normalize.
+        const uint64_t elementBytes = scalarSize(attribute->store->scalar());
+        if (attribute->itemSize <= 0) throw std::invalid_argument("toNonIndexed needs a positive itemSize");
         const uint64_t size = static_cast<uint64_t>(attribute->itemSize);
+        const uint64_t itemBytes = size * elementBytes;
+        if (indices.size() > std::numeric_limits<size_t>::max() / itemBytes)
+            throw std::length_error("toNonIndexed attribute exceeds addressable storage");
         auto copy = std::make_shared<BufferAttribute>(attribute->store->scalar(), indices.size() * size,
                                                       attribute->itemSize, attribute->normalized);
         copy->store->setClamped(attribute->store->clamped());
-        // An in-range item is its bytes; only an index past the end goes element by element.
-        const uint64_t elementBytes = scalarSize(attribute->store->scalar());
-        const uint64_t itemBytes = size * elementBytes;
-        const uint64_t items = attribute->count();
+        const double count = static_cast<double>(attribute->store->count());
         std::byte* to = copy->store->data();
         const std::byte* from = std::as_const(*attribute->store).data();
         uint64_t out = 0;
         for (const double vertex : indices) {
-            const auto item = static_cast<uint64_t>(vertex);
-            if (item < items) {
-                std::memcpy(to + out * elementBytes, from + item * itemBytes, itemBytes);
+            const double first = vertex * static_cast<double>(size);
+            if (first >= 0 && first + size <= count && std::floor(first) == first) {
+                std::memcpy(to + out * elementBytes, from + static_cast<uint64_t>(first) * elementBytes, itemBytes);
                 out += size;
             } else {
-                for (uint64_t j = 0; j < size; ++j) copy->setRaw(out++, attribute->raw(item * size + j));
+                // Three still reads the available components of a partial last item.
+                for (uint64_t j = 0; j < size; ++j) {
+                    const double at = first + j;
+                    copy->setRaw(out++, at >= 0 && at < count && std::floor(at) == at
+                        ? attribute->raw(static_cast<uint64_t>(at)) : std::numeric_limits<double>::quiet_NaN());
+                }
             }
         }
-        geometry->setAttribute(name, copy);
-    }
+        return copy;
+    };
+    for (const auto& [name, attribute] : attributes) geometry->setAttribute(name, expand(attribute));
+    for (const auto& target : morphPositions) geometry->morphPositions.push_back(expand(target));
+    for (const auto& target : morphNormals) geometry->morphNormals.push_back(expand(target));
+    geometry->morphTargetsRelative = morphTargetsRelative;
     for (const GeometryGroup& group : groups) {
         geometry->addGroup(group.start, group.count, group.materialIndex);
     }

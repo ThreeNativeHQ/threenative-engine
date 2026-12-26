@@ -1765,3 +1765,29 @@ it("detects altered event identity, listener membership and empty-list cleanup",
   }
   for (const mutant of [Cloned, Absent, Stale]) expect(outcome(mutant)).toBe("mismatch");
 });
+
+it("requires independent morph attributes, raw arrays and groups after deindexing", () => {
+  const upstream = { BufferGeometry, BufferAttribute };
+  const cases = buildCases(upstream, new Map()).cases.filter((c) =>
+    c.id.startsWith("BufferGeometry.toNonIndexed("),
+  );
+  expect(cases).toHaveLength(3);
+  const outcome = (ctor: unknown) =>
+    runCases(cases, upstream, () => ({ ...upstream, BufferGeometry: ctor })).outcomes;
+  expect(Object.values(outcome(BufferGeometry))).toEqual(["pass", "pass", "pass"]);
+  class Lost extends BufferGeometry {
+    override toNonIndexed() {
+      const result = super.toNonIndexed();
+      Object.setPrototypeOf(result, Lost.prototype);
+      result.morphAttributes.normal = [];
+      return result;
+    }
+  }
+  class Same extends BufferGeometry {
+    override toNonIndexed() {
+      return this;
+    }
+  }
+  for (const ctor of [Lost, Same])
+    expect(outcome(ctor)["BufferGeometry.toNonIndexed() [relative]"]).toBe("mismatch");
+});
