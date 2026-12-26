@@ -33,6 +33,11 @@ pub struct TnUiFrame {
     pub height: u32,
     pub stride: u32,
     pub counter: u64,
+    /// `dirty_count` rectangles that changed since the frame `base`: a reader that shows `base` copies
+    /// only those. They live as long as `pixels`.
+    pub dirty: *const crate::offscreen::Rect,
+    pub dirty_count: usize,
+    pub base: u64,
 }
 
 /// Attach the offscreen web view, serving the built UI from `ui_root`.
@@ -96,7 +101,7 @@ pub extern "C" fn tn_ui_overlay_post(frame: *const c_char) -> c_int {
     };
     OVERLAY.with(|slot| match slot.borrow().as_ref() {
         Some(overlay) => {
-            overlay.shared.push_command(Command::Post(frame.to_string()));
+            overlay.shared.send(Command::Post(frame.to_string()));
             0
         }
         None => -1,
@@ -152,6 +157,9 @@ pub extern "C" fn tn_ui_overlay_frame(out: *mut TnUiFrame) -> c_int {
                 height,
                 stride,
                 counter,
+                dirty,
+                dirty_count,
+                base,
             }) => {
                 unsafe {
                     *out = TnUiFrame {
@@ -161,6 +169,9 @@ pub extern "C" fn tn_ui_overlay_frame(out: *mut TnUiFrame) -> c_int {
                         height,
                         stride,
                         counter,
+                        dirty,
+                        dirty_count,
+                        base,
                     };
                 }
                 1
@@ -187,7 +198,7 @@ pub extern "C" fn tn_ui_overlay_set_bounds(_x: i32, _y: i32, width: u32, height:
     }
     OVERLAY.with(|slot| match slot.borrow().as_ref() {
         Some(overlay) => {
-            overlay.shared.push_command(Command::Resize { width, height });
+            overlay.shared.send(Command::Resize { width, height });
             0
         }
         None => -1,
@@ -245,7 +256,7 @@ pub extern "C" fn tn_ui_overlay_inject_pointer(
                 // worker is still catching up with the corresponding DOM blur.
                 overlay.shared.set_keyboard_captured(false);
             }
-            overlay.shared.push_command(Command::Pointer {
+            overlay.shared.send(Command::Pointer {
                 kind: kind.to_string(),
                 nx,
                 ny,
@@ -266,7 +277,7 @@ pub extern "C" fn tn_ui_overlay_inject_key(
     if keycode > u16::MAX as u32 || group > 3 || !(0..=1).contains(&down) { return -5; }
     OVERLAY.with(|slot| match slot.borrow().as_ref() {
         Some(overlay) => {
-            overlay.shared.push_command(Command::Key { keycode, modifiers, group, time, down: down != 0 });
+            overlay.shared.send(Command::Key { keycode, modifiers, group, time, down: down != 0 });
             0
         }
         None => -1,

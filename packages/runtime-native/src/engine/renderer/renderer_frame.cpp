@@ -1943,7 +1943,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         ? limits.maxColorAttachmentBytesPerSample
         : 32u;
     const bool unifiedAux = unifiedAuxEnabled() && (sampleCount_ == 1 || sampleCount_ == 4) && auxTotal > 0 &&
-        (1 + auxTotal <= maxAttachments) && bytesPerSample <= maxBytesPerSample;
+        (1 + auxTotal <= maxAttachments) && bytesPerSample <= maxBytesPerSample &&
+        (sampleCount_ == 1 || 1 + auxTotal <= maxResolvedColours());
     uint64_t mainAuxKey = 0;
     if (unifiedAux) {
         mainAuxKey = hashBytes(&auxMask, sizeof(auxMask)) ^ 0x9e3779b97f4a7c15ull;

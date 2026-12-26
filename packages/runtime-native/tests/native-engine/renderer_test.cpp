@@ -4597,6 +4597,81 @@ void auxRoutesWrittenNormals() {
 }
 
 void auxTargetsOnePass() { auxTargets(false, 0, 1); }
+// Dawn's render pass route (no dynamic rendering: Dawn forces it off on Intel Gen9 and older) keeps 9 clear values for a
+// pass, and a 4x pass with five resolved colours writes 11: it overwrote its own attachment count and the driver crashed.
+// On such a device the scene pass holds four colours at most at 4x, and the post targets take their own pass.
+void auxTargetsWithoutDynamicRendering() {
+#if defined(MYSTRAL_WEBGPU_DAWN)
+    mystral::webgpu::Context context;
+    const bool initialized = context.initializeHeadless();
+    CHECK(initialized);
+    if (!initialized) return;
+    WGPUAdapter adapter = nullptr;  // an adapter gives one device, and the context took it
+    WGPURequestAdapterCallbackInfo adapterCallback{};
+    adapterCallback.mode = WGPUCallbackMode_AllowProcessEvents;
+    adapterCallback.userdata1 = &adapter;
+    adapterCallback.callback = [](WGPURequestAdapterStatus, WGPUAdapter a, WGPUStringView, void* user, void*) {
+        *static_cast<WGPUAdapter*>(user) = a;
+    };
+    wgpuInstanceRequestAdapter(context.getInstance(), nullptr, adapterCallback);
+    wgpuInstanceProcessEvents(context.getInstance());
+    CHECK(adapter != nullptr);
+    if (!adapter) return;
+    WGPULimits limits{};
+    wgpuAdapterGetLimits(adapter, &limits);
+    const char* const off = "vulkan_use_dynamic_rendering";
+    WGPUDawnTogglesDescriptor toggles{};
+    toggles.chain.sType = WGPUSType_DawnTogglesDescriptor;
+    toggles.disabledToggleCount = 1;
+    toggles.disabledToggles = &off;
+    WGPUDeviceDescriptor descriptor{};
+    descriptor.nextInChain = &toggles.chain;
+    descriptor.requiredLimits = &limits;
+    WGPUDevice device = nullptr;
+    WGPURequestDeviceCallbackInfo callback{};
+    callback.mode = WGPUCallbackMode_AllowProcessEvents;
+    callback.userdata1 = &device;
+    callback.callback = [](WGPURequestDeviceStatus, WGPUDevice d, WGPUStringView, void* user, void*) {
+        *static_cast<WGPUDevice*>(user) = d;
+    };
+    wgpuAdapterRequestDevice(adapter, &descriptor, callback);
+    wgpuInstanceProcessEvents(context.getInstance());
+    CHECK(device != nullptr);
+    if (!device) return;
+    WGPUQueue queue = wgpuDeviceGetQueue(device);
+    const auto auxPasses = [&](uint32_t samples) {
+        EventQueue events;
+        Renderer renderer(context.getInstance(), device, queue, events);
+        renderer.setSize(16, 16);
+        renderer.setSampleCount(samples);
+        namespace g = shader::graph;
+        const auto lane = [](const char* name) { return g::swizzle(g::texture(name, g::uv()), "x"); };
+        renderer.setPostGraph(g::bloom(g::vec4({lane("normal"), lane("metalness"), lane("albedo"), lane("emissive")}), 0, 0, 0));
+        const auto geometry = plane(4, 4);
+        const float facing[12] = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+        geometry->normals.resize(12);
+        geometry->normals.write(0, facing, sizeof facing);
+        shader::StandardMaterial material;
+        DrawItem item;
+        item.key = item.id = 1;
+        item.kind = MaterialKind::Standard;
+        item.positions = &geometry->positions; item.normals = &geometry->normals; item.indices = &geometry->indices;
+        item.material = &material;
+        item.matrixWorld = {1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+        for (int frame = 0; frame < 3; ++frame)
+            renderer.render(std::span<const DrawItem>(&item, 1), camera(1), LightState{}, {0,0,0,0});
+        CHECK(renderer.deviceLimits().maxColorAttachmentBytesPerSample >= 34);  // else the bytes limit answers, not Dawn's
+        return renderer.lastFrame().auxPasses;
+    };
+    const uint32_t single = auxPasses(1), multisampled = auxPasses(4);
+    std::printf("without dynamic rendering: %u aux pass(es) at 1x, %u at 4x\n", single, multisampled);
+    CHECK(single == 0);
+    CHECK(multisampled == 1);
+    wgpuQueueRelease(queue);
+    wgpuDeviceRelease(device);
+    wgpuAdapterRelease(adapter);
+#endif
+}
 void auxTargetsAlphaTested() {
     auxTargets(false, 0.5f, 1);
     auxTargets(false, 0.5f, 0.4f);
@@ -5974,7 +6049,7 @@ void velocityAndShadowGroupCaches() {
 
 }  // namespace
 
-TN_TEST_MAIN({"history_depth_rows", historyDepthRows}, {"raw_target_scene_only", rawTargetOmitsUnusedOutput}, {"resize_readback", resizeReadback}, {"camera_turn_records", cameraTurnRecords}, {"order_bound_draw_ends_rows", orderBoundDrawEndsRows}, {"main_pass_records_changed_blocks", mainPassRecordsChangedBlocks}, {"coplanar_keeps_winner", coplanarKeepsWinner}, {"cull_keeps_main_bundle", cullKeepsMainBundle}, {"emissive_target", emissiveTarget}, {"indirect_target", indirectTarget}, {"aux_targets_one_pass", auxTargetsOnePass}, {"aux_targets_alpha_tested", auxTargetsAlphaTested}, {"aux_targets_normal_node", auxTargetsNormalNode}, {"aux_routes_written_normals", auxRoutesWrittenNormals}, {"unified_basepass_mrt", unifiedBasepassMrt}, {"denoise_face_normal", denoiseFaceNormal}, {"emissive_validation", emissiveValidation}, {"output_ramp", outputRamp},
+TN_TEST_MAIN({"history_depth_rows", historyDepthRows}, {"aux_targets_without_dynamic_rendering", auxTargetsWithoutDynamicRendering}, {"raw_target_scene_only", rawTargetOmitsUnusedOutput}, {"resize_readback", resizeReadback}, {"camera_turn_records", cameraTurnRecords}, {"order_bound_draw_ends_rows", orderBoundDrawEndsRows}, {"main_pass_records_changed_blocks", mainPassRecordsChangedBlocks}, {"coplanar_keeps_winner", coplanarKeepsWinner}, {"cull_keeps_main_bundle", cullKeepsMainBundle}, {"emissive_target", emissiveTarget}, {"indirect_target", indirectTarget}, {"aux_targets_one_pass", auxTargetsOnePass}, {"aux_targets_alpha_tested", auxTargetsAlphaTested}, {"aux_targets_normal_node", auxTargetsNormalNode}, {"aux_routes_written_normals", auxRoutesWrittenNormals}, {"unified_basepass_mrt", unifiedBasepassMrt}, {"denoise_face_normal", denoiseFaceNormal}, {"emissive_validation", emissiveValidation}, {"output_ramp", outputRamp},
              {"traa_alpha", traaAlpha},
              {"traa_reset_seed", traaResetSeed},
              {"traa_resolve_blend", traaResolveBlend},

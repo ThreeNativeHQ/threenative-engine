@@ -138,13 +138,14 @@ export function observeAnimationRates(
  * pairs, so a frame finds each state by index instead of walking the roots in JS.
  */
 const engineRateIds = new WeakMap<Object3D, number>();
-const engineRateStates: (IAnimationRateState | undefined)[] = [];
+// Weak: a state reaches its player and the whole rig, and a game may drop a character without disposing its player.
+const engineRateStates: (WeakRef<IAnimationRateState> | undefined)[] = [];
 /** The live entries of {@link engineRateStates}: with none, a frame makes no band call at all. */
 let engineRateRigs = 0;
 
 function setEngineRateState(id: number, state: IAnimationRateState | undefined): void {
   engineRateRigs += (state === undefined ? 0 : 1) - (engineRateStates[id] === undefined ? 0 : 1);
-  engineRateStates[id] = state;
+  engineRateStates[id] = state && new WeakRef(state);
 }
 
 interface IEngineRateRig {
@@ -542,7 +543,7 @@ export class RenderCameraCull {
         setEngineRateState(id, undefined);
         continue;
       }
-      const state = engineRateStates[id];
+      const state = engineRateStates[id]?.deref();
       if (state === undefined) continue;
       state.rate = rate;
       state.source = this;

@@ -308,6 +308,7 @@ void Renderer::setSize(uint32_t width, uint32_t height) {
     const auto inputWidth = std::max(uint32_t(std::ceil(double(width) * 0.25)), uint32_t(std::round(double(width) * scale)));
     const auto inputHeight = std::max(uint32_t(std::ceil(double(height) * 0.25)), uint32_t(std::round(double(height) * scale)));
     if (width == width_ && height == height_ && inputWidth == inputWidth_ && inputHeight == inputHeight_) return;
+    if (beforeTargetsChange) beforeTargetsChange();
     gpu_.sync();  // a posted blit still reads the targets released here
     releaseTargets();
     width_ = width;
@@ -957,7 +958,7 @@ WGPUCommandBuffer Renderer::encodeBlit(BlitPlan& plan, WGPUTextureView target) {
 }
 
 void Renderer::setOverlay(const uint8_t* pixels, uint32_t width, uint32_t height, uint64_t version, uint32_t stride,
-                          bool bgra) {
+                          bool bgra, std::vector<GpuResources::TextureRect> dirty, uint64_t base) {
     // overlayView_ is set exactly while overlay_ names a live texture.
     const auto release = [this] {
         if (!overlayView_) return;
@@ -984,14 +985,12 @@ void Renderer::setOverlay(const uint8_t* pixels, uint32_t width, uint32_t height
         overlayWidth_ = width;
         overlayHeight_ = height;
         overlayBgra_ = bgra;
+        dirty.clear();
+    } else if (base != overlayVersion_) {
+        dirty.clear();  // the change is against a frame this texture does not hold
     }
-    const uint32_t row = width * 4;
-    if (stride != 0 && stride != row) {
-        overlayRows_.resize(size_t(row) * height);
-        for (uint32_t y = 0; y < height; ++y) std::memcpy(overlayRows_.data() + size_t(y) * row, pixels + size_t(y) * stride, row);
-        pixels = overlayRows_.data();
-    }
-    gpu_.writeTexture(overlay_, pixels, uint64_t(row) * height, true);  // a full-screen copy per HUD change was 4% of Midway
+    // A full-screen copy per HUD change was 4% of Midway.
+    gpu_.writeTextureParts(overlay_, pixels, stride ? stride : width * 4, std::move(dirty));
     overlayVersion_ = version;
     ++overlayUploads_;
 }
