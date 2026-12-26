@@ -11,9 +11,9 @@ targets could not be built and are named below.
 | `src/audio/` | 1874 | 1646 | 87.83% |
 | `src/canvas/` | 1443 | 1190 | 82.47% |
 | `src/cli/` | 1691 | 1243 | 73.51% |
-| `src/engine/` | 57073 | 47298 | 82.87% |
+| `src/engine/` | 57073 | 47295 | 82.87% |
 | `src/fs/` | 249 | 212 | 85.14% |
-| `src/http/` | 630 | 581 | 92.22% |
+| `src/http/` | 634 | 585 | 92.27% |
 | `src/js/` | 2870 | 2264 | 78.89% |
 | `src/platform/` | 1660 | 1191 | 71.75% |
 | `src/raytracing/` | 643 | 543 | 84.45% |
@@ -22,13 +22,13 @@ targets could not be built and are named below.
 | `src/storage/` | 645 | 565 | 87.60% |
 | `src/utils/` | 0 | 0 | 0.00% |
 | `src/vfs/` | 267 | 223 | 83.52% |
-| `src/webgpu/` | 10341 | 7945 | 76.83% |
+| `src/webgpu/` | 10341 | 7948 | 76.86% |
 | `src/websocket/` | 491 | 444 | 90.43% |
-| `src/webtransport/` | 1391 | 1088 | 78.22% |
-| `src/workers/` | 641 | 560 | 87.36% |
-| **TOTAL** | **84733** | **69135** | **81.59%** |
+| `src/webtransport/` | 1391 | 1079 | 77.57% |
+| `src/workers/` | 641 | 557 | 86.90% |
+| **TOTAL** | **84737** | **69127** | **81.58%** |
 
-Source digest: `sha256:dee7027eb9712cddd4a584add895d03995f11cd0f84ba0d566bb8b5aba897030`
+Source digest: `sha256:e9b4da1e368b8d7eca6668753f8f2998ba05d48e9eee905308f0b5837f52c5fb`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
@@ -42,7 +42,7 @@ change requires this opt-in command to refresh the record.
 | `src/cli/` | 70.94% |
 | `src/engine/` | 82.22% |
 | `src/fs/` | 80.14% |
-| `src/http/` | 87.22% |
+| `src/http/` | 87.27% |
 | `src/js/` | 74.50% |
 | `src/platform/` | 66.75% |
 | `src/raytracing/` | 81.55% |
