@@ -271,7 +271,7 @@ function prototypeMethods(instance: object): string[] {
 
 /** Methods a sweep must not call: they need a GPU, a network, a DOM or an async settle. */
 const SKIP_METHOD =
-  /^(load|loadAsync|parse|parseAsync|compileAsync|renderAsync|init|setPath|setResourcePath|setCrossOrigin|setRequestHeader|setWithCredentials|toJSON|fromJSON|customProgramCacheKey|dispatchEvent|onBeforeRender|onAfterRender|onBeforeShadow|onAfterShadow|raycast|updateMorphTargets|build|setup|setup[A-Z]\w*|setDefaultValues)$/u;
+  /^(load|loadAsync|parse|parseAsync|compileAsync|renderAsync|init|setPath|setResourcePath|setCrossOrigin|setRequestHeader|setWithCredentials|toJSON|fromJSON|customProgramCacheKey|onBeforeRender|onAfterRender|onBeforeShadow|onAfterShadow|raycast|updateMorphTargets|build|setup|setup[A-Z]\w*|setDefaultValues)$/u;
 const SKIP_CLASS =
   /(Loader|Renderer|Backend|Node|Pass|Helper|Controls|Audio|Exporter|Generator|Manager|Pipeline|Shader|Storage|Info|Bindings|Library|Utils|Builder)$|^(Material|Light|Curve|Clock|Timer|Cache|Source|Uniform|ImageBitmapLoader|PropertyBinding|Interpolant|WebGLRenderTarget|RenderTarget|CubeTexture|CubeCamera|VideoTexture|CanvasTexture|CompressedTexture|ArrayCamera|StereoCamera)$/u;
 
@@ -1130,6 +1130,72 @@ function vectorMutation(name: string, method: string) {
   );
 }
 
+function eventEffect(target: Obj, type: string, method: string, measure: Measure) {
+  type Payload = { type: string; target?: unknown };
+  const emitter = target as unknown as {
+    addEventListener(name: string, fn: Fn): void;
+    removeEventListener(name: string, fn: Fn): void;
+    hasEventListener(name: string, fn: Fn): boolean;
+    dispatchEvent(event: Payload): void;
+  };
+  const calls: number[] = [];
+  const event: Payload = { type };
+  function late() {
+    calls.push(3);
+  }
+  function second() {
+    calls.push(2);
+  }
+  function first(this: unknown, value: unknown) {
+    calls.push(
+      1,
+      Number(this === target),
+      Number(value === event),
+      Number(event.target === target),
+    );
+    emitter.removeEventListener(type, second);
+    emitter.addEventListener(type, late);
+  }
+  const has = (name = type) => {
+    const value = emitter.hasEventListener(name, first);
+    return value === true ? 1 : value === false ? 0 : -1;
+  };
+  const before = has();
+  if (method !== "addEventListener") emitter.addEventListener(type, first);
+  let result: unknown;
+  if (method === "dispatchEvent") {
+    emitter.addEventListener(type, second);
+    result = measure(() => emitter.dispatchEvent(event));
+  } else {
+    result = measure(() => (target[method] as Fn).call(target, type, first));
+    emitter.dispatchEvent(event);
+  }
+  const after = has();
+  const scope = has(`${type}-other`);
+  const initial = [calls.length, ...calls, Number(event.target === null)];
+  calls.length = 0;
+  emitter.removeEventListener(type, first);
+  emitter.removeEventListener(type, late);
+  emitter.removeEventListener(type, second);
+  const empty: Payload = { type };
+  emitter.dispatchEvent(empty);
+  const removed = [has(), calls.length, Number(empty.target === null)];
+  emitter.addEventListener(type, first);
+  emitter.addEventListener(type, first);
+  emitter.addEventListener(type, second);
+  emitter.dispatchEvent(event);
+  emitter.dispatchEvent(event);
+  return new ObservedEffect([
+    before,
+    after,
+    scope,
+    Number(result === undefined),
+    ...initial,
+    ...removed,
+    ...calls,
+  ]);
+}
+
 function pathDrawingEffect(target: Obj, missingCenter: boolean, invoke: () => unknown) {
   const path = target as unknown as import("three").Path;
   path.moveTo(-3, 5);
@@ -1215,6 +1281,8 @@ function methodCase(
       if (method.startsWith("setRotationFrom")) (target.rotation as Obj).x = 0.7;
       if (method === "clearGroups") (target.addGroup as Fn).call(target, 1, 2, 3);
       const args = list.make(ns);
+      if (method === "addEventListener" || method === "removeEventListener")
+        return eventEffect(target, String(args[0]), method, measure);
       const invoke = () =>
         measure(
           () => (fn as Fn).apply(target, args),
@@ -1676,6 +1744,15 @@ function methodCases(
   for (const method of prototypeMethods(sample)) {
     if (SKIP_METHOD.test(method) && !(className === "Skeleton" && method === "init")) {
       ungenerated.push(`method ${className}.${method}`);
+      continue;
+    }
+    if (method === "dispatchEvent") {
+      const id = `${className}.dispatchEvent({ type: 'a' })`;
+      cases.set(id, {
+        id,
+        owner: className,
+        run: (ns, measure) => eventEffect(receiver(ns, className), "a", method, measure),
+      });
       continue;
     }
     if (sample.isObject3D && method === "getObjectById") {

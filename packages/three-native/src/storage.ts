@@ -4,6 +4,8 @@
  * `attributeArray` over the engine's `storage` node, and `renderer.getArrayBufferAsync`'s result forms.
  * An attribute holds the buffer's initial contents; the engine owns the GPU copy a kernel writes.
  */
+import { Dispatcher } from "./render-target.js";
+
 interface IStorageNode {
   [key: string]: unknown;
 }
@@ -61,25 +63,14 @@ function padded(array: StorageArray, itemSize: number): [StorageArray, number] {
  * three's ReadbackBuffer (renderers/common/ReadbackBuffer.js): the caller-owned target of
  * `renderer.getArrayBufferAsync(attribute, target)`, which assigns `target.buffer` the bytes.
  */
-export class ReadbackBuffer {
+export class ReadbackBuffer extends Dispatcher {
   isReadbackBuffer = true;
   name = "";
   buffer: ArrayBuffer | null = null;
   readonly maxByteLength: number;
-  #listeners = new Map<string, Set<(event: object) => void>>();
   constructor(maxByteLength: number) {
+    super();
     this.maxByteLength = maxByteLength;
-  }
-  addEventListener(type: string, listener: (event: object) => void): void {
-    if (!this.#listeners.has(type)) this.#listeners.set(type, new Set());
-    this.#listeners.get(type)?.add(listener);
-  }
-  removeEventListener(type: string, listener: (event: object) => void): void {
-    this.#listeners.get(type)?.delete(listener);
-  }
-  dispatchEvent(event: { type: string }): void {
-    for (const listener of [...(this.#listeners.get(event.type) ?? [])])
-      listener.call(this, { ...event, target: this });
   }
   release(): void {
     this.dispatchEvent({ type: "release" });

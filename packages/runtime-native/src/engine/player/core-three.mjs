@@ -63,6 +63,7 @@ export const {
   EquirectangularReflectionMapping,
   EquirectangularRefractionMapping,
   Euler,
+  EventDispatcher,
   ExtrudeGeometry,
   Float32BufferAttribute,
   FloatType,

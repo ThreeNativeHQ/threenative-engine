@@ -109,6 +109,29 @@ describe("browser back end object surface", () => {
       );
   });
 
+  it("re-arms native graph events once and leaves unknown event payloads untouched", () => {
+    const runtime = sceneRuntime(new Map(), new Set());
+    const callback = vi.spyOn(runtime, "setCallback");
+    const { classes } = defineBrowserClasses(registry, runtime, catalog);
+    const node = new (classes.Group as Constructor)() as unknown as import("three").Group;
+    const listener = vi.fn();
+    const event = { type: "added" } as const;
+    node.dispatchEvent(event);
+    expect(event).not.toHaveProperty("target");
+    node.addEventListener("added", listener);
+    node.removeEventListener("added", listener);
+    node.dispatchEvent(event);
+    expect(event).toHaveProperty("target", null);
+    node.addEventListener("added", listener);
+    node.addEventListener("added", listener);
+    expect(callback.mock.calls.map(([, name, fn]) => [name, fn !== null])).toEqual([
+      ["added", true],
+      ["added", false],
+      ["added", true],
+    ]);
+    expect(listener).not.toHaveBeenCalled();
+  });
+
   it("fires three's dispose event from Object3D.dispose(), so a subclass's super.dispose() works", () => {
     const { classes } = defineBrowserClasses(registry, sceneRuntime(new Map(), new Set()), catalog);
     // WorldCells extends Group and ends its dispose() with super.dispose(), as three r187 allows.

@@ -937,7 +937,7 @@ void Adapter::eventListener(const v8::FunctionCallbackInfo<v8::Value>& info) {
     tn_diagnostic_t diagnostic{nullptr, 0};
     if (d->name == "addEventListener") {
         if (at >= 0) return;
-        if (list.IsEmpty()) {
+        if (list.IsEmpty() || list->Length() == 0) {
             list = v8::Array::New(isolate);
             // The engine calls back for a native event type only once something listens to it.
             if (native.contains(type)) {
@@ -958,11 +958,9 @@ void Adapter::eventListener(const v8::FunctionCallbackInfo<v8::Value>& info) {
     auto rest = v8::Array::New(isolate);
     for (uint32_t i = 0; i < list->Length(); ++i)
         if (static_cast<int>(i) != at) rest->Set(ctx, rest->Length(), list->Get(ctx, i).ToLocalChecked()).Check();
-    if (rest->Length() > 0) {
-        table->Set(ctx, info[0], rest).Check();
-        return;
-    }
-    table->Delete(ctx, info[0]).Check();
+    // Three still clears event.target on dispatch after the last listener is removed.
+    table->Set(ctx, info[0], rest).Check();
+    if (rest->Length() > 0) return;
     if (native.contains(type) && tn_set_callback(h, type.c_str(), nullptr, nullptr, nullptr, &diagnostic) != TN_OK)
         throwStatus(isolate, diagnostic);
 }
@@ -1619,7 +1617,7 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                     info.GetReturnValue().Set(holder);
                 }, v8::External::New(isolate_, tails)));
         }
-        if (!binding.events.empty()) {
+        if (!binding.events.empty() || name == "EventDispatcher") {
             if (listenersKey_.IsEmpty()) listenersKey_.Reset(isolate_, v8::Private::New(isolate_, str(isolate_, "tn:listeners")));
             for (const char* method : {"addEventListener", "removeEventListener", "hasEventListener", "dispatchEvent"}) {
                 auto* data = keep(new MethodData{this, method, {}});

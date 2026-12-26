@@ -1960,7 +1960,7 @@ export function defineBrowserClasses(
     }
     // three's EventDispatcher, as the V8 adapter keeps it: listeners live in JS, and the engine
     // calls back once per native event type something listens to; `target` is set while they run.
-    if (binding.methods.includes("addEventListener")) {
+    if (name === "EventDispatcher" || binding.methods.includes("addEventListener")) {
       const native = new Set(binding.events ?? []);
       type Listener = (this: object, event: Record<string, unknown>) => void;
       const listeners = new WeakMap<object, Map<string, Listener[]>>();
@@ -1985,7 +1985,7 @@ export function defineBrowserClasses(
             const table = listeners.get(this) ?? new Map<string, Listener[]>();
             listeners.set(this, table);
             let list = table.get(type as string);
-            if (list === undefined) {
+            if (!list?.length) {
               list = [];
               table.set(type as string, list);
               if (native.has(type as string)) {
@@ -2029,7 +2029,7 @@ export function defineBrowserClasses(
             if (table === undefined || list === undefined || !list.includes(listener)) return;
             list.splice(list.indexOf(listener), 1);
             if (list.length > 0) return;
-            table.delete(type as string);
+            // Keep the empty list so dispatch still clears event.target, as in three.
             if (native.has(type as string)) {
               const ref = refOf(this);
               runtime.setCallback(ref, type as string, null);

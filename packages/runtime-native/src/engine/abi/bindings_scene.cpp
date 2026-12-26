@@ -3836,6 +3836,8 @@ void registerObject3DBindings(ClassBinding& b) {
 }
 
 void registerSceneBindings(Registry& classes) {
+    // Standalone dispatchers have no engine-originated events. The adapters retain JS callbacks.
+    classes["EventDispatcher"].ctor = [](const Args&, Store&) { return std::make_shared<EventDispatcher>(); };
     for (const auto* name : {"project", "unproject"}) {
         classes["Vector3"].methods[name] = [name](void* self, const Args& a, Store& store) {
             const auto* camera = dynamic_cast<Camera*>(&objectArg(store, a.at(0)));

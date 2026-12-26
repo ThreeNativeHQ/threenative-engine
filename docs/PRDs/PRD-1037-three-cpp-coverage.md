@@ -225,6 +225,12 @@ Replaying the expanded signatures on the previous binaries found 49 missing meth
 
 Both renderer translation units compiled with the WebGPU headers for their platforms. The native compile used the installed Dawn include path and backend define because the isolated V8 build omits them. Post-upload clearing remains unverified on GPU. Typecheck, 219 package tests, four ABI checks, both V8 texture tests and six native range assertions passed. Fixtures retained 96 passes and 111 blocked. Direct core bindings rose to 1,294 of 2,727. Paired passes reached 9,992 of 19,865 with 767 gaps on each target. Of the original 1,728 Wasm gaps, 976 pass on both. Ordered C++ matches reached 5,356 across 68 sampled method IDs, leaving 7,016 without samples. Both acceptance checks remain open.
 
+### Event dispatch and listener identity
+
+The same 19,989 signatures went from 9,998 to 10,234 paired passes. Both targets repaired 234 mismatches, one missing ReadbackBuffer event path and the blocked standalone dispatch. The C++ EventDispatcher constructor is now bound. The four callback methods remain language-side and receive no C++ execution credit. Native callback removal and re-registration passed on graph events. The sweep checks payload and target identity, duplicate listeners, reentrant edits and empty-list cleanup. The browser surface check requires all four methods by exact name.
+
+Local checks passed for eight V8 cases, three ABI cases, TypeScript and 221 focused tests. Native fixtures still have 96 passes and 111 blocked. The global sweep stays red with 767 gaps on each target, 4,992 class-blocked cases, 3,351 unsupported and 715 upstream refusals. Raw core is 1,296/2,727. Ordered C++ evidence remains 5,356 signatures across 68 sampled method IDs. Both acceptance checks remain open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

@@ -78,7 +78,7 @@ type Listener = (event: { type: string; target?: unknown }) => void;
 const listeners = new WeakMap<object, Map<string, Listener[]>>();
 
 /** three's EventDispatcher (core/EventDispatcher.js, r187): the base the JS-defined layered targets share, as RenderTarget has it. */
-class Dispatcher {
+export class Dispatcher {
   addEventListener(type: string, listener: Listener): void {
     const map = listeners.get(this) ?? new Map<string, Listener[]>();
     listeners.set(this, map);

@@ -6617,8 +6617,7 @@
       "kind": "class",
       "source": "three",
       "status": {
-        "kind": "partial",
-        "gaps": ["native-not-implemented"]
+        "kind": "supported"
       },
       "extends": null,
       "constructor": [],
@@ -6644,7 +6643,11 @@
               ],
               "returns": "void"
             }
-          ]
+          ],
+          "status": {
+            "kind": "partial",
+            "gaps": ["native-not-bound"]
+          }
         },
         {
           "name": "hasEventListener",
@@ -6666,7 +6669,11 @@
               ],
               "returns": "boolean"
             }
-          ]
+          ],
+          "status": {
+            "kind": "partial",
+            "gaps": ["native-not-bound"]
+          }
         },
         {
           "name": "removeEventListener",
@@ -6688,7 +6695,11 @@
               ],
               "returns": "void"
             }
-          ]
+          ],
+          "status": {
+            "kind": "partial",
+            "gaps": ["native-not-bound"]
+          }
         },
         {
           "name": "dispatchEvent",
@@ -6704,7 +6715,11 @@
               ],
               "returns": "void"
             }
-          ]
+          ],
+          "status": {
+            "kind": "partial",
+            "gaps": ["native-not-bound"]
+          }
         }
       ]
     },

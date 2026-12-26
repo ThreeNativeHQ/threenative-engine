@@ -97,6 +97,10 @@ describe("the browser-JS back end", () => {
         ...binding.members.filter((key) => !key.includes(".")),
         ...binding.callbacks,
         ...language,
+        // Standalone dispatchers have no native event types. All four callback methods are required.
+        ...(name === "EventDispatcher"
+          ? ["addEventListener", "removeEventListener", "hasEventListener", "dispatchEvent"]
+          : []),
         // A write-only setter (`needsUpdate`) is a property of its own, or the write never lands.
         ...binding.setters.filter((key) => !key.includes(".")),
         // A dotted setter whose head is no member or getter (`morphAttributes.position`) exposes its

@@ -1648,3 +1648,29 @@ it("keeps unobserved signatures and aliases open when a shared method is sampled
     methodEvidence([...ids, "three/webgpu methods Base.move"], upstream, cases, samples).sampled,
   ).toEqual({});
 });
+
+it("detects altered event identity, listener membership and empty-list cleanup", () => {
+  const upstream = { Object3D };
+  const id = "Object3D.dispatchEvent({ type: 'a' })";
+  const cases = buildCases(upstream, new Map()).cases.filter((c) => c.id === id);
+  const outcome = (ctor: unknown) =>
+    runCases(cases, upstream, () => ({ Object3D: ctor })).outcomes[id];
+  expect(outcome(Object3D)).toBe("pass");
+  class Cloned extends Object3D {
+    override dispatchEvent(event: { type: "added" }) {
+      super.dispatchEvent({ ...event });
+    }
+  }
+  class Absent extends Object3D {
+    override hasEventListener() {
+      return false;
+    }
+  }
+  class Stale extends Object3D {
+    override dispatchEvent(event: { type: "added"; target?: unknown }) {
+      super.dispatchEvent(event);
+      event.target = this;
+    }
+  }
+  for (const mutant of [Cloned, Absent, Stale]) expect(outcome(mutant)).toBe("mismatch");
+});

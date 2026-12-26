@@ -853,7 +853,7 @@ export type EulerTuple = [ x: number, y: number, z: number, order?: EulerOrder ]
 /** Catalog partial (native-not-implemented): three/Event. */
 export type Event = { type: string; target: unknown; };
 
-/** Catalog partial (native-not-implemented): three/EventDispatcher. */
+/** Catalog supported: three/EventDispatcher. */
 export declare class EventDispatcher {
 constructor();
   /** callback listener: EventListener */

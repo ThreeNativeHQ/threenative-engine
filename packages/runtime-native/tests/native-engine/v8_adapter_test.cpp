@@ -1674,10 +1674,18 @@ void skeletal() {
         check(custom===mixer, 'dispatchEvent');
         // three's graph events on Object3D (PRD-553): core tracks LOD and clustered meshes with them.
         const graph = []; const parentNode = new Object3D(); const childNode = new Object3D();
+        let addedCount = 0;
+        const onAdded = () => ++addedCount;
+        childNode.addEventListener('added', onAdded);
+        childNode.removeEventListener('added', onAdded);
+        parentNode.add(childNode); parentNode.remove(childNode);
+        check(addedCount === 0, 'native listener removed');
+        childNode.addEventListener('added', onAdded);
         const tag = (o) => o===parentNode ? 'parent' : o===childNode ? 'child' : '?';
         for (const node of [parentNode, childNode]) for (const type of ['added', 'removed', 'childadded', 'childremoved'])
             node.addEventListener(type, (e) => graph.push(e.type + ':' + tag(e.target) + (e.child ? '>' + tag(e.child) : '')));
         parentNode.add(childNode); parentNode.remove(childNode);
+        check(addedCount === 1, 'native listener re-armed once');
         check(graph.join(' ')==='added:child childadded:parent>child removed:child childremoved:parent>child', 'graph events ' + graph.join(' '));
         // Each fresh clone may grow the wrapper table during event conversion.
         const sourceNode = new Object3D(), copiedNode = new Object3D(), delivered = [];
