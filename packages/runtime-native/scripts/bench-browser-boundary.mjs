@@ -93,7 +93,16 @@ try {
       updateP95Ms: samples.sort((a, b) => a - b)[1139],
     };
   });
-  console.log(JSON.stringify({ adapter, ...result }));
+  const platform = await build({
+    entryPoints: [resolve(import.meta.dirname, "bench-platform-boundary.js")],
+    bundle: true,
+    write: false,
+    format: "iife",
+  });
+  await page.mouse.click(10, 10);
+  await page.addScriptTag({ content: platform.outputFiles[0].text });
+  const replay = await page.evaluate(() => globalThis.platformReplay);
+  console.log(JSON.stringify({ adapter, ...result, replay }));
 } finally {
   await browser.close();
 }

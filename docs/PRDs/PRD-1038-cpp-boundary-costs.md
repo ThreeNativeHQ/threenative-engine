@@ -33,7 +33,7 @@ The Wasm adapter already caches names, refreshes heap views and uses an arena. E
 ### Phase 1 — Measure the real boundary
 
 - [ ] Extend the no-argument control with scalar, handle, sliced typed-array, returned array and nested callback workloads on desktop V8 and browser Wasm. Report calls by direction, bytes copied, temporary allocations, fallback counts and exclusive conversion time per frame. Reject missing counters and mismatched work totals. proof: `pnpm bench:host-boundary` and the matching browser WebGPU playtest in the PR.
-- [ ] Replay a fixed input burst and overlapping cues through InputMap and AudioBus. Separate event processing, user callback time and device submission. Capture action order, cue timestamps and frame CPU time. proof: browser and desktop playtest traces for the same scripted ticks.
+- [x] Replay a fixed input burst and overlapping cues through InputMap and AudioBus. Separate event processing, user callback time and device submission. Capture action order, cue timestamps and frame CPU time. proof: same three ticks on Chromium and desktop Mystral, including repeat, pointer burst, listener removal, blur, overlapping cues, pause, resume and stop. See the measurement checkpoint.
 
 ### Phase 2 — Remove repeated conversions
 
@@ -60,6 +60,17 @@ Each update checks 128 sliced inputs, 128 returned arrays and 128 synchronous ca
 Before integrating 3c5bc8c49f, five alternating desktop pairs on RTX 2080 Vulkan gave mixed update p95 0.7730 → 0.7015 ms (−9.2%) and update plus submission 0.9390 → 0.8670 ms (−7.7%). The candidate recorded zero generic argument conversions in a separate run. Chromium on NVIDIA Turing varied from 0.7 to 5.3 ms across initial runs. These are noisy whole updates. Exclusive conversion timing, complete allocation and copy counts, full browser frames and the platform replays remain open. Repeat after upstream changes.
 
 The V8 slice test failed on the generic conversion count before the stack path. The Wasm test failed on the copied pointer before borrowing. Both passed after the changes. The real Wasm smoke passed under Node 20.19.6. Node 24.22.1 exposes an existing Float16 difference, also reproduced with the unmodified attribute class (11878 versus 11880). Attribute parity belongs to #1037.
+
+The browser command above also runs the platform replay. For the desktop replay, run the same bundle on Mystral with the desktop audio session available.
+
+```sh
+packages/runtime-native/node_modules/.bin/esbuild packages/runtime-native/scripts/bench-platform-boundary.js --bundle --outfile=packages/runtime-native/build/bench-platform.js
+XDG_RUNTIME_DIR=/run/user/$(id -u) SDL_AUDIO_DRIVER=pipewire sh scripts/xvfb.sh packages/runtime-native/build/tn-linux/mystral run packages/runtime-native/build/bench-platform.js --headless
+```
+
+Both replays produced pressed → released, pointer down → up, one callback, five source starts and six stops (the fade and teardown both stop the stolen source). Cue labels were first → second → third. The desktop PipeWire trace recorded cue times 545/546/547 ms, 1.150 ms input, 0.003 ms callback, 2.321 ms audio, 0.014 ms source submission and 3.488 ms total. Chromium recorded 1687/1687/1688 ms, 0.700 ms input, 1.500 ms audio and 2.200 ms total. Callback and source submission were below browser timer resolution. These are single scripted bursts with silent PCM. Submission measures the synchronous start/stop calls only. They do not measure audio thread underruns or establish a speedup.
+
+After the develop merge, 127 native ABI and V8 tests and 173 focused Vitest cases passed. The second five-pair Chromium sample gave 3.2 → 2.0 ms median update p95 but individual runs varied from 1.5 to 4.9 ms. No threshold is claimed.
 
 ## Acceptance criteria
 
