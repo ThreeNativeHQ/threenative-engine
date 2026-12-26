@@ -393,6 +393,36 @@ Reproducer: `bash benchmark/geometry-cpu/run-streaming-cull.sh /tmp/streaming-cu
   steady selection did not reproducibly improve ordinary and mixed rows. A storage usage lookup
   cache also regressed larger workloads and is not shipped.
 
+- [x] Specialize the glTF loader's interleaved accessor copy for common byte widths (proof:
+  `bash benchmark/geometry-cpu/run-interleaved-assets.sh /tmp/interleaved-assets 3`).
+  Quantized positions and normals are frequently six-byte records in padded buffers.
+  Dispatch once per validated accessor rather than calling a variable-width memcpy for every
+  item. Keep packed copy and arbitrary-width fallback; sparse overrides still follow the copy
+  unchanged. No storage sharing, semantic conversion or upload scheduling changes.
+
+  | Shipped asset / interleaved payload | Before (ms) | After (ms) | Pairs beyond noise |
+  | --- | ---: | ---: | ---: |
+  | Terrain fir-c-lod2, 12 accessors / 633,368 bytes | 0.420399 | 0.066588 | 5/5 |
+  | Mannequin, 4 accessors / 91,464 bytes | 0.051212 | 0.007511 | 5/5 |
+
+  These use the actual GLB buffer views, component widths, offsets and strides from the two
+  checked-in assets, not generated vertex arrays. Identical 240 paired payload digests.
+  The 3,072 exact width/stride/count/alignment/canary cases pass optimized and ASan/UBSan
+  (leak detection disabled), and the loader plus native hierarchy test syntax compile against
+  the locked cgltf 1.15 header. The oracle is also included in the normal hierarchy test;
+  the full loader test and hardware launch remain open. This is only accessor-copy CPU cost
+  (about 0.35 ms saved for the measured tree), not complete model-load time.
+  [Raw observations](../../../benchmark/geometry-cpu/results-interleaved-assets-2026-12-26.json).
+
+  Fresh real-clip screening rejected quaternion dot-angle caching despite synthetic gains:
+  actual 195-track walk, jog, and idle mannequin clips failed to establish broad improvement.
+  The x86 Matrix4 multiply screen also had a small/inconclusive aggregate win. Neither ships.
+
+  The revised outdoor-game spike #1036 independently rejected first-use buffer content sharing,
+  broader light-list reuse and another draw-decision cache on hardware. Its image throttle did
+  not reduce queued bytes. Upload pacing is separately owned by #1039. Do not repeat these
+  hypotheses without new evidence. Existing component gains above do not establish a frame-time win.
+
 Remaining work: current hardware first-use trace; per-store content duplicate and use chronology;
 actual settlement A/B; draw-plan miss counters and targeted reuse; image
 staging only if the real trace warrants it. Keep other open PR owners' changes separate.

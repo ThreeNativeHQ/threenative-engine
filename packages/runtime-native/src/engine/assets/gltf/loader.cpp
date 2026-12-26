@@ -23,6 +23,7 @@
 #endif
 #include "engine/animation/skinning/skeleton.h"
 #include "engine/assets/gltf/image_decode.h"
+#include "engine/assets/gltf/accessor_copy.h"
 #include "engine/foundation/job_pool.h"
 #include "engine/foundation/json.h"
 #include "engine/scene/geometry.h"
@@ -823,9 +824,7 @@ class Builder {
                 return false;
             }
             const std::size_t stride = a.buffer_view->stride ? a.buffer_view->stride : itemBytes;
-            if (stride == itemBytes) std::memcpy(out, base + a.offset, a.count * itemBytes);
-            else
-                for (std::size_t i = 0; i < a.count; ++i) std::memcpy(out + i * itemBytes, base + a.offset + i * stride, itemBytes);
+            copyAccessorItems(out, base + a.offset, a.count, stride, itemBytes);
         }
         if (a.is_sparse) {
             const cgltf_accessor_sparse& s = a.sparse;
