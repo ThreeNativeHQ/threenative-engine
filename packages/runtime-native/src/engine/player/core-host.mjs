@@ -119,11 +119,11 @@ let turnBegan = globalThis.performance.now();
 const turnWaiters = [];
 const openTurn = () => {
   turnTicks = 0;
-  turnBegan = globalThis.performance.now();
+  turnBegan = undefined; // set by the turn's first load: the game's own work must not spend the budget of every turn
   for (const go of turnWaiters.splice(0)) go();
 };
 globalThis.__tnTurn = async () => {
-  while (globalThis.performance.now() - turnBegan > TURN_BUDGET_MS) await new Promise((go) => turnWaiters.push(go));
+  while (globalThis.performance.now() - (turnBegan ??= globalThis.performance.now()) > TURN_BUDGET_MS) await new Promise((go) => turnWaiters.push(go));
 };
 const fetchEmbedded = globalThis.__tnFetchEmbedded;
 delete globalThis.__tnFetchEmbedded;
