@@ -75,6 +75,12 @@ After syncing develop through 3c5bc8c49f, both storage texture clones threw on b
 
 The 15 sweep tests passed. Optional, null and undefined forms added 1,794 IDs and preserved all 16,565 prior verdicts. The 18,359 IDs now include 4,096 paired passes. The additional inputs revealed 15 more gaps on each target, leaving 1,048 Wasm gaps and 1,009 native gaps, including 70 failed constructor probes per target. There are 7,848 unsupported Wasm and 7,899 unsupported native comparisons, 4,752 class-blocked cases and 673 upstream refusals per target. The generator separately reports 240 untyped methods and 1,501 ungenerated classes, methods or signatures. The full sweep remains red.
 
+### Geometry bounds and normals
+
+Both targets failed 88 checks for geometry bounds and normals. The shared bindings now return undefined. Empty WireframeGeometry leaves position absent. The sweep checks bounds, normal values, attribute identity and version changes. Independent review identified two additional morph cases. Both failed before the sphere calculation included absolute and relative morph positions. On 18,361 identical IDs, 90 mismatches became passes per target with no other verdict changes. The 4,186 paired passes still leave 960 Wasm and 921 native gaps, plus unsupported and blocked cases.
+
+A partial position update moved a relative morph endpoint to X = 15 outside a sphere ending at 10. The regression failed before the grow shortcut deferred to full recomputation. All 11 native geometry checks and 63 focused TypeScript tests passed. The package typecheck passed.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

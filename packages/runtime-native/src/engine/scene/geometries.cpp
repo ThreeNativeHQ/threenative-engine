@@ -1394,7 +1394,8 @@ std::shared_ptr<BufferGeometry> makeTetrahedronGeometry(double radius, double de
 std::shared_ptr<BufferGeometry> makeWireframeGeometry(const BufferGeometry* source) {
     auto geometry = std::make_shared<BufferGeometry>();
     geometry->type = "WireframeGeometry";
-    const auto position = source ? source->getAttribute("position") : nullptr;
+    if (!source) return geometry;
+    const auto position = source->getAttribute("position");
     std::vector<double> vertices;
     if (position) {
         std::unordered_set<std::string> edges;

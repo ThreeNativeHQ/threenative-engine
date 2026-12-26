@@ -411,6 +411,44 @@ function observedEffect(
   return undefined;
 }
 
+function geometryEffect(
+  method: string,
+  geometry: import("three").BufferGeometry,
+  before?: unknown,
+  version = 0,
+): ObservedEffect {
+  if (method === "computeBoundingBox") {
+    const box = geometry.boundingBox;
+    if (!box) throw Error("missing geometry boundingBox");
+    const { min, max } = box;
+    // Empty boxes use signed infinities. Preserve signs without accepting NaN.
+    return new ObservedEffect(
+      [min.x, min.y, min.z, max.x, max.y, max.z].flatMap((value) =>
+        value === Number.POSITIVE_INFINITY
+          ? [1, 0]
+          : value === Number.NEGATIVE_INFINITY
+            ? [-1, 0]
+            : [0, value],
+      ),
+    );
+  }
+  if (method === "computeBoundingSphere") {
+    const sphere = geometry.boundingSphere;
+    if (!sphere) throw Error("missing geometry boundingSphere");
+    const { center, radius } = sphere;
+    return new ObservedEffect([center.x, center.y, center.z, radius]);
+  }
+  const normal = geometry.getAttribute("normal");
+  if (!normal) return new ObservedEffect([Number(normal === undefined)]);
+  return new ObservedEffect([
+    Number(before === normal),
+    (normal as import("three").BufferAttribute).version - version,
+    normal.count,
+    normal.itemSize,
+    ...Array.from(normal.array),
+  ]);
+}
+
 function batchBounds(method: string, populated: boolean): ICase {
   return {
     id: `BatchedMesh.${method}()${populated ? " [transformed instances]" : ""}`,
@@ -504,9 +542,15 @@ function methodCase(
   className: string,
   method: string,
   list: IArgumentList,
-  object3D: boolean,
+  sample: Obj,
   rotated = false,
 ): ICase {
+  const object3D = sample.isObject3D === true;
+  const geometry =
+    sample.isBufferGeometry === true &&
+    /^(computeBoundingBox|computeBoundingSphere|computeVertexNormals|normalizeNormals)$/u.test(
+      method,
+    );
   return {
     id: `${className}.${method}(${rotated ? "rotated " : ""}${list.label})`,
     owner: className,
@@ -585,6 +629,16 @@ function methodCase(
             : Number(copy.wrapR === undefined),
         ]);
       }
+      if (geometry) {
+        const buffer = target as unknown as import("three").BufferGeometry;
+        const normal = buffer.getAttribute("normal") as import("three").BufferAttribute | undefined;
+        if (method === "normalizeNormals" || method === "computeVertexNormals") {
+          if (normal && normal.count > 0) normal.setXYZ(0, 3, 4, 0);
+        }
+        const version = normal?.version ?? 0;
+        const answer = measure(() => (fn as Fn).apply(target, args));
+        return answer === undefined ? geometryEffect(method, buffer, normal, version) : answer;
+      }
       const answer = measure(() => (fn as Fn).apply(target, args));
       return answer === undefined ? observedEffect(method, target, object3D) : answer;
     },
@@ -626,13 +680,36 @@ function methodCases(
           }
           continue;
         }
-        const one = methodCase(className, method, list, sample.isObject3D === true);
+        if (className === "BufferGeometry" && method === "computeBoundingSphere" && !list.label) {
+          for (const relative of [false, true]) {
+            const id = `BufferGeometry.computeBoundingSphere() [${relative ? "relative" : "absolute"} morph]`;
+            cases.set(id, {
+              id,
+              owner: className,
+              run: (ns, measure) => {
+                const { BufferGeometry, Float32BufferAttribute } = ns as typeof import("three");
+                const buffer = new BufferGeometry();
+                buffer.setAttribute(
+                  "position",
+                  new Float32BufferAttribute(new Float32Array([0, 2, 0, 2, 0, 0]), 3),
+                );
+                buffer.morphAttributes.position = [
+                  new Float32BufferAttribute(new Float32Array([0, 1, 0, 10, 4, 0]), 3),
+                ];
+                buffer.morphTargetsRelative = relative;
+                const result = measure(() => buffer.computeBoundingSphere());
+                return result === undefined ? geometryEffect(method, buffer) : result;
+              },
+            });
+          }
+        }
+        const one = methodCase(className, method, list, sample);
         if (!cases.has(one.id)) cases.set(one.id, one);
         if (
           sample.isObject3D &&
           /^(applyMatrix4|setRotationFrom(AxisAngle|Matrix|Quaternion))$/u.test(method)
         ) {
-          const rotated = methodCase(className, method, list, true, true);
+          const rotated = methodCase(className, method, list, sample, true);
           cases.set(rotated.id, rotated);
         }
       }

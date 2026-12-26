@@ -1,6 +1,6 @@
 // PRD-960: the parity sweep's case generator. The sweep itself runs as the
 // `native_engine_wasm_api_sweep` ctest over the Wasm ABI module; this spec pins how it expands types.
-import { Object3D, Quaternion } from "three";
+import { BufferGeometry, Float32BufferAttribute, Object3D, Quaternion } from "three";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -276,4 +276,43 @@ it("retains null, explicit undefined and omitted trailing arguments as distinct 
       { name: "second", type: "boolean", optional: true },
     ]),
   ).toEqual(expect.arrayContaining(["true, true", "true", "false", ""]));
+});
+
+it("rejects a matching void return when normal values, identity or version differ", () => {
+  class Triangle extends BufferGeometry {
+    get currentNormal() {
+      const normal = this.getAttribute("normal");
+      if (!normal) throw Error("missing normal");
+      return normal;
+    }
+    constructor() {
+      super();
+      this.setAttribute("normal", new Float32BufferAttribute(new Float32Array([1, 0, 0]), 3));
+    }
+  }
+  class NoOp extends Triangle {
+    override normalizeNormals() {}
+  }
+  class Replaced extends Triangle {
+    override normalizeNormals() {
+      super.normalizeNormals();
+      this.setAttribute("normal", this.currentNormal.clone());
+    }
+  }
+  class ExtraUpload extends Triangle {
+    override normalizeNormals() {
+      super.normalizeNormals();
+      this.currentNormal.needsUpdate = true;
+    }
+  }
+  const upstream = { Triangle };
+  const { cases } = buildCases(upstream, new Map());
+  const normals = cases.filter(({ id }) => id === "Triangle.normalizeNormals()");
+  for (const candidate of [NoOp, Replaced, ExtraUpload])
+    expect(runCases(normals, upstream, () => ({ Triangle: candidate })).outcomes).toEqual({
+      "Triangle.normalizeNormals()": "mismatch",
+    });
+  expect(runCases(normals, upstream, () => upstream).outcomes).toEqual({
+    "Triangle.normalizeNormals()": "pass",
+  });
 });

@@ -843,19 +843,19 @@ void registerBufferGeometry(ClassBinding& b) {
     };
     b.methods["computeBoundingBox"] = [](void* self, const Args&, Store&) {
         as<BufferGeometry>(self)->computeBoundingBox();
-        return chain();
+        return Value::undefined();
     };
     b.methods["computeBoundingSphere"] = [](void* self, const Args&, Store&) {
         as<BufferGeometry>(self)->computeBoundingSphere();
-        return chain();
+        return Value::undefined();
     };
     b.methods["computeVertexNormals"] = [](void* self, const Args&, Store&) {
         as<BufferGeometry>(self)->computeVertexNormals();
-        return chain();
+        return Value::undefined();
     };
     b.methods["normalizeNormals"] = [](void* self, const Args&, Store&) {
         as<BufferGeometry>(self)->normalizeNormals();
-        return chain();
+        return Value::undefined();
     };
     b.methods["applyMatrix4"] = [](void* self, const Args& a, Store& store) {
         as<BufferGeometry>(self)->applyMatrix4(store.ref<Matrix4>(a.at(0), "Matrix4"));

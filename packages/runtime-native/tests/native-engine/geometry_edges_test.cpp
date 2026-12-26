@@ -124,6 +124,21 @@ void plainBounds() {
                     CHECK(same(c.center.x, d.center.x) && same(c.center.y, d.center.y) && same(c.center.z, d.center.z));
                     CHECK(same(c.radius, d.radius));
                 }
+
+    // A base vertex can stay inside the old sphere while its relative target moves outside.
+    BufferGeometry moving;
+    auto position = BufferAttribute::fromFloats({0, 0, 0}, 3);
+    moving.setAttribute("position", position);
+    moving.morphTargetsRelative = true;
+    moving.morphPositions.push_back(BufferAttribute::fromFloats({10, 0, 0}, 3));
+    moving.computeBoundingSphere();
+    CHECK(moving.boundingSphere->center.x == 5 && moving.boundingSphere->radius == 5);
+    const auto version = position->version();
+    position->setXYZ(0, 5, 0, 0);
+    position->addUpdateRange(0, 3);
+    position->setNeedsUpdate();
+    if (!moving.growBoundingSphere(version)) moving.computeBoundingSphere();
+    CHECK(moving.boundingSphere->center.x + moving.boundingSphere->radius >= 15);
 }
 
 // fromDoubles is the bulk path of every `new BufferAttribute(array, n)`: it must store exactly what

@@ -599,13 +599,13 @@ void BufferGeometry::computeBoundingSphere() {
     if (position == nullptr) return;
     Vector3& center = boundingSphere->center;
     Box3 box;
-    box.setFromBufferAttribute(*position);
+    boxWithMorphs(*this, *position, box);
     Vector3 point;
     const uint64_t vertices = position->count();
     box.getCenter(center);
     double maxRadiusSq = 0;
     if (const float* at = plainPositions(*position); at != nullptr && vertices > 0 &&
-                                                     std::isfinite(center.x + center.y + center.z)) {
+                                                     morphPositions.empty() && std::isfinite(center.x + center.y + center.z)) {
         const double cx = center.x, cy = center.y, cz = center.z;
         for (uint64_t i = 0; i < vertices; ++i, at += position->itemSize) {
             const double dx = cx - at[0], dy = cy - at[1], dz = cz - at[2], d = dx * dx + dy * dy + dz * dz;
@@ -614,16 +614,28 @@ void BufferGeometry::computeBoundingSphere() {
         boundingSphere->radius = std::sqrt(maxRadiusSq);
         return;
     }
-    for (uint64_t i = 0; i < vertices; ++i) {
-        position->getXYZ(i, point);
+    const auto includePoint = [&] {
         // Math.max propagates NaN; std::max would drop it and report a finite radius.
         const double d = center.distanceToSquared(point);
         maxRadiusSq = std::isnan(maxRadiusSq) || std::isnan(d) ? std::numeric_limits<double>::quiet_NaN() : std::max(maxRadiusSq, d);
+    };
+    for (uint64_t i = 0; i < vertices; ++i) {
+        position->getXYZ(i, point);
+        includePoint();
+    }
+    Vector3 offset;
+    for (const auto& morph : morphPositions) {
+        for (uint64_t i = 0; i < morph->count(); ++i) {
+            morph->getXYZ(i, point);
+            if (morphTargetsRelative) point.add(position->getXYZ(i, offset));
+            includePoint();
+        }
     }
     boundingSphere->radius = std::sqrt(maxRadiusSq);
 }
 
 bool BufferGeometry::growBoundingSphere(uint32_t version) {
+    if (morphTargetsRelative && !morphPositions.empty()) return false;
     const std::shared_ptr<BufferAttribute> position = getAttribute("position");
     if (boundingSphere == nullptr || position == nullptr || position->itemSize != 3 || position->version() != version + 1) return false;
     const auto ranges = position->updateRanges();
