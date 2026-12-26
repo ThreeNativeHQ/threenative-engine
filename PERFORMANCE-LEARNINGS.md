@@ -1716,3 +1716,13 @@ no COOP/COEP); that lane is open.
   **2.543 → 1.682 ms**. 4/5, 5/5, 5/5 paired wins beyond noise; 240 paired output hashes match.
   Existing 17-scene camera oracle and 2,560 exact corner-transform cases pass both arms.
 - Component evidence only, not measured StressLab FPS. [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-26 — Borrow material roots while binding uniforms — CANDIDATE
+
+- The uniform binding path copied 20 shared graph pointers per draw. Read-only binding can borrow
+  those roots in identical order, while generic callers keep snapshot semantics; values and conflicts
+  are still evaluated live.
+- 128 simple / 1k simple / 1k rich / 4k rich material sweeps: **0.0124 → 0.0108**,
+  **0.0988 → 0.0813**, **0.1884 → 0.1633**, **0.8220 → 0.7229 ms**. 4/5, 5/5, 5/5, 5/5
+  wins beyond noise; 1,280 complete paired hashes match. Earlier noisy screen retained.
+- No measured frame or hardware claim. [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).

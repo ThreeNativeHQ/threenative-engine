@@ -26,6 +26,8 @@ engines. This is a load/assembly lever, not evidence of a per-frame rendering bo
 
 - [x] Remove per-box allocation and out-of-line corner calls in world-space bound transforms. proof: three paired workloads, exact corner checksums and 2,560 scalar-reference transforms.
 
+- [x] Borrow material graph roots in per-draw uniform binding without shared-pointer copies. proof: four paired material workloads, exact values, existing shader uniform tests and expanded slot-order controls.
+
 ### Phase 2 — qualify the engine change
 
 - [x] Run all twelve existing geometry edge cases on both arms, including expanded controls. proof: standalone build of `geometry_edges_test.cpp`, 12/12 on both; ASan/UBSan 12/12 on the candidate (LeakSanitizer unavailable under sandbox ptrace).
@@ -163,6 +165,34 @@ Component result only: actual StressLab frame impact remains unmeasured.
 
 Reproducer: `bash benchmark/geometry-cpu/run-box.sh /tmp/box-results 3`.
 [Raw rows](../../../benchmark/geometry-cpu/results-box-2026-12-26.json).
+
+### Follow-up: shared-pointer-free material uniform root walks
+
+Every node-material binding walked 20 fixed graph slots by first copying their shared pointers.
+Read-only uniform binding now borrows the material slots directly, including the same custom MRT
+order; generic graph-walk callers retain their prior snapshot semantics. The fixed slot order
+is centralized, and every value is still read live. Conflict and collision checks are unchanged.
+
+Baseline `be4c0dbb82df97e3499d121c1f09a2230550d199`; 3 A/A, 5 alternating pairs, 64 iterations
+of 16 complete draw sweeps per process. A material with nodes has one uniform (simple) or five
+(rich), and 25% of materials have no node graphs; each draw resolves nine fields.
+
+| Materials / graph load | Baseline (ms) | Candidate (ms) | Speedup | Pairs beyond noise |
+| --- | ---: | ---: | ---: | ---: |
+| 128 simple | 0.01239 | 0.01082 | 1.15× | 4/5 |
+| 1,000 simple | 0.09883 | 0.08126 | 1.22× | 5/5 |
+| 1,000 rich | 0.18844 | 0.16328 | 1.15× | 5/5 |
+| 4,000 rich | 0.82202 | 0.72291 | 1.14× | 5/5 |
+
+Every one of 1,280 paired output hashes matches. The 24-iteration screening round was
+inconclusive for 1,000 simple draws (1/5); retained separately. The confirmation used the same
+binaries with more observations, not a changed workload or relaxed threshold. Existing
+material uniform suite tests include graph-slot order, live mutation, conflict and shadow field
+identity. This is CPU binding work in isolation, not measured frame time.
+
+Reproducer: `bash benchmark/geometry-cpu/run-uniform.sh /tmp/uniform-results 3`.
+[Confirmation](../../../benchmark/geometry-cpu/results-uniform-2026-12-26.json) and
+[screening](../../../benchmark/geometry-cpu/results-uniform-screen-2026-12-26.json).
 
 ## Reproduce
 
