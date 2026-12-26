@@ -684,16 +684,20 @@ async function shipNamedPublicFiles(output: string, publicRoot: string): Promise
       ? `${path.relative(entry.parentPath, output).split(path.sep).join("/") || "."}/`
       : "./";
     const text = await readFile(file, "utf8");
-    // At least one folder or a full file name: "/" alone begins every file.
-    const named = text.replace(/(?<=["'`(])\/([\w@.-][\w@./-]*)/gu, (address, name: string) => {
-      const matches = files.includes(name)
-        ? [name]
-        : name.includes("/")
-          ? files.filter((candidate) => candidate.startsWith(name))
-          : [];
-      for (const match of matches) shipped.add(match);
-      return matches.length === 0 ? address : `${base}${name}`;
-    });
+    // At least one folder or a full file name: "/" alone begins every file. An address inside a Tailwind
+    // class (`bg-[url(/title/bar.webp)]`) is part of a name, and its style rule carries the real one.
+    const named = text.replace(
+      /(?<=["'`(])(?<!\[url\(["']?)\/([\w@.-][\w@./-]*)/gu,
+      (address, name: string) => {
+        const matches = files.includes(name)
+          ? [name]
+          : name.includes("/")
+            ? files.filter((candidate) => candidate.startsWith(name))
+            : [];
+        for (const match of matches) shipped.add(match);
+        return matches.length === 0 ? address : `${base}${name}`;
+      },
+    );
     if (named !== text) await writeFile(file, named);
   }
   for (const name of shipped) {
