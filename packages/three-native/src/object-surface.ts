@@ -1071,7 +1071,11 @@ function defineClippingPlanes(group: Constructor): void {
   };
   let warned = false;
   const publish = (owner: object, array: object[]) => {
-    const sent = Array.from(array);
+    // An assigned array can already contain holes. Retain its present planes in order,
+    // keeping explicit undefined entries for the binding to reject. The view keeps the holes.
+    const sent: object[] = [];
+    for (let i = 0; i < array.length; ++i)
+      if (Object.hasOwn(array, i)) sent.push(array[i] as object);
     write.call(owner, sent);
     views.set(owner, { array, sent });
     if (!warned && sent.length) {

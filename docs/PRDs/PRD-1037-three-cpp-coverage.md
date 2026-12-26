@@ -415,6 +415,12 @@ Twelve new comparisons failed on each target before the C++ geometry operations 
 - The Wasm wrapper now reads the current lane when accessing retained Matrix4 elements or their descriptors, matching Matrix3. The shared-memory fast path stays unchanged. All 16 lanes updated without a readDoubles call on the heap-backed path. TypeScript, 396 focused tests, Wasm smoke and GC passed.
 - The paired sweep gained 104 passes without new gaps or lost matches. Both targets pass 14,088/20,926 with 421 gaps including probes, 1,307 unsupported, 4,431 blocked and 745 refused. Ordered C++ matches remain 6,576 across 140 sampled IDs. The JS orientation calculations still need C++ execution proof. Neither acceptance condition is met.
 
+### Layer masks and sparse clipping arrays
+
+- The old binding rejected a caller-assigned plane array with holes on both targets. The wrapper keeps that array and sends the occupied planes to C++ in order. Explicit invalid entries still fail atomically. Filling all holes republishes the full list on read. GPU clipping remains unsupported.
+- All 27 inherited and Raycaster layer reads match on both targets, including signed masks, index wrapping, assignment, peer isolation and independent graph clones. These tests do not establish C++ ownership of layer operations.
+- TypeScript and 377 focused tests passed. Both targets gained 28 passes with one new case, reaching 14,116/20,927 with 421 gaps including probes, 1,280 unsupported, 4,431 blocked and 745 refused. No lost cases or ordered proofs. The preceding matrix commit passed 877 package tests with three skips on CachyOS. Both acceptance conditions stay open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

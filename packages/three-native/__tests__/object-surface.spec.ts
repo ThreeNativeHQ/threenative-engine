@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   Material,
   createGraphMetadata,
@@ -107,6 +107,66 @@ it("stages shadow camera metadata once before changing the native destination", 
 });
 
 describe("defineObjectSurface", () => {
+  it("retains assigned sparse clipping views and refuses invalid occupied slots atomically", () => {
+    class Plane {}
+    class Clip {
+      stored: object[] = [];
+      get clippingPlanes() {
+        return this.stored.slice();
+      }
+      set clippingPlanes(next: object[]) {
+        for (const item of next)
+          if (!(item instanceof Plane)) throw new TypeError("Expected Plane");
+        this.stored = next.slice();
+      }
+    }
+    defineObjectSurface({
+      bufferGeometry: class extends BufferGeometry {},
+      geometries: [],
+      materials: [],
+      clippingGroup: Clip,
+    });
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const group = new Clip();
+      const first = new Plane();
+      const last = new Plane();
+      const initial = group.clippingPlanes;
+      initial.push(first);
+      const empty = new Array<Plane>(2);
+      group.clippingPlanes = empty;
+      expect(group.stored).toEqual([]);
+      expect(group.clippingPlanes).toBe(empty);
+      const sparse = new Array<Plane>(3);
+      sparse[2] = last;
+      group.clippingPlanes = sparse;
+      initial.push(last);
+      expect(group.stored).toHaveLength(1);
+      expect(group.stored[0]).toBe(last);
+      expect(group.clippingPlanes).toBe(sparse);
+      expect(0 in group.clippingPlanes).toBe(false);
+      for (const invalid of [undefined, null, {}]) {
+        const bad = new Array<unknown>(3);
+        bad[1] = invalid;
+        expect(() => {
+          group.clippingPlanes = bad as object[];
+        }).toThrow("Expected Plane");
+        expect(group.clippingPlanes).toBe(sparse);
+        expect(group.stored[0]).toBe(last);
+      }
+      sparse[1] = last;
+      sparse[0] = first;
+      expect(group.clippingPlanes).toBe(sparse);
+      expect(group.stored).toHaveLength(3);
+      expect(group.stored[0]).toBe(first);
+      expect(group.stored[1]).toBe(last);
+      expect(group.stored[2]).toBe(last);
+      expect(warning).toHaveBeenCalledTimes(1);
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
   it("forwards draw range writes and reads engine-side changes through the retained view", () => {
     class Ranged extends BufferGeometry {
       state = { start: 0, count: Number.POSITIVE_INFINITY };

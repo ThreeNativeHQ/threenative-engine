@@ -20,6 +20,7 @@ import {
   Frustum,
   InstancedMesh,
   LOD,
+  Layers,
   LightShadow,
   Line,
   Line3,
@@ -2205,6 +2206,33 @@ it("compares zero-argument group constructors independently of availability prob
   }
 });
 
+it("distinguishes sparse clipping assignment from copies and in-place hole filling", () => {
+  const upstream = { ClippingGroup, Plane };
+  const id = "ClippingGroup.clippingPlanes = Array<Plane> [sparse]";
+  const cases = buildCases(upstream, new Map()).cases.filter((one) => one.id === id);
+  expect(cases).toHaveLength(1);
+  expect(runCases(cases, upstream, () => upstream).outcomes[id]).toBe("pass");
+  for (const copy of [false, true]) {
+    class Wrong extends ClippingGroup {
+      constructor() {
+        super();
+        let planes: Plane[] = [];
+        Object.defineProperty(this, "clippingPlanes", {
+          get: () => planes,
+          set(value: Plane[]) {
+            planes = copy ? value.slice() : value;
+            if (!copy)
+              for (let i = 0; i < planes.length; ++i) if (!(i in planes)) planes[i] = new Plane();
+          },
+        });
+      }
+    }
+    expect(
+      runCases(cases, upstream, () => ({ ...upstream, ClippingGroup: Wrong })).outcomes[id],
+    ).toBe("mismatch");
+  }
+});
+
 it("keeps ClippingGroup settings on copy and resets them on new graph clones", () => {
   const upstream = { ClippingGroup, Frustum, Group, Plane };
   const { cases } = buildCases(upstream, new Map());
@@ -2830,6 +2858,33 @@ it("requires local-axis displacement and in-place coordinate conversion", () => 
       "mismatch",
     );
     expect(runCases(group, upstream, () => upstream).outcomes[id]).toBe("pass");
+  }
+});
+
+it("distinguishes retained layer masks from snapshots and shared slots", () => {
+  const upstream = { Object3D, Raycaster, Layers };
+  const { cases } = buildCases(upstream, new Map());
+  for (const [name, Base] of [
+    ["Object3D", Object3D],
+    ["Raycaster", Raycaster],
+  ] as const) {
+    const id = `${name}.layers (read)`;
+    const single = cases.filter((c) => c.id === id);
+    expect(single).toHaveLength(1);
+    expect(runCases(single, upstream, () => upstream).outcomes[id]).toBe("pass");
+    for (const shared of [true, false]) {
+      const layer = new Layers();
+      const Candidate = new Proxy(Base, {
+        construct(target, args) {
+          const node = Reflect.construct(target, args);
+          Object.defineProperty(node, "layers", { get: () => (shared ? layer : new Layers()) });
+          return node;
+        },
+      });
+      expect(
+        runCases(single, upstream, () => ({ ...upstream, [name]: Candidate })).outcomes[id],
+      ).toBe("mismatch");
+    }
   }
 });
 

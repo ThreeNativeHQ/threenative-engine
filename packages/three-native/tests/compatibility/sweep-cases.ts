@@ -4988,6 +4988,36 @@ function fieldCases(
           }
           return new ObservedEffect([...values, Number(held === target[field])]);
         }
+        if (field === "layers" && (sample.isObject3D || className === "Raycaster")) {
+          const { Layers } = ns as typeof import("three");
+          const held = measure(() => target.layers, target) as import("three").Layers;
+          const peer = receiver(ns, className).layers as typeof held;
+          const node = target as unknown as import("three").Object3D;
+          const values = [
+            Number(held instanceof Layers),
+            Number(held !== peer),
+            held.mask,
+            peer.mask,
+          ];
+          held.set(31);
+          values.push(node.layers.mask, Number(node.layers.isEnabled(31)), Number(peer.test(held)));
+          node.layers.enable(0);
+          values.push(held.mask, Number(held.test(peer)));
+          held.toggle(33);
+          node.layers.disable(-1);
+          values.push(held.mask, Number(held === node.layers));
+          node.layers.mask = 13.5;
+          values.push(held.mask, Number(held.isEnabled(2)), peer.mask);
+          if (sample.isObject3D) {
+            const clone = node.clone();
+            values.push(Number(clone.layers !== held), clone.layers.mask);
+            clone.layers.disableAll();
+            values.push(held.mask, clone.layers.mask);
+          }
+          held.enableAll();
+          values.push(node.layers.mask, peer.mask);
+          return new ObservedEffect(values);
+        }
         if (sample.isObject3D && (field === "rotation" || field === "quaternion"))
           return objectOrientationEffect(ns, className, target, field, measure);
         if (className === "ClippingGroup" && field === "clippingPlanes") {
@@ -5975,6 +6005,71 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
         });
     }
     if (className === "ClippingGroup") {
+      cases.push({
+        owner: className,
+        id: "ClippingGroup.clippingPlanes = Array<Plane> [sparse]",
+        run(ns, measure) {
+          const { ClippingGroup, Plane } = ns as typeof import("three/webgpu");
+          const group = new ClippingGroup();
+          const initial = group.clippingPlanes;
+          const first = new Plane();
+          const last = new Plane();
+          initial.push(first);
+          const sparse = new Array<InstanceType<typeof Plane>>(3);
+          sparse[2] = last;
+          measure(
+            () => {
+              group.clippingPlanes = sparse;
+            },
+            group as unknown as Obj,
+          );
+          initial.pop();
+          const held = group.clippingPlanes;
+          const values = [
+            Number(held === sparse),
+            held.length,
+            Number(0 in held),
+            Number(1 in held),
+            Number(held[2] === last),
+          ];
+          sparse[1] = last;
+          values.push(
+            Number(group.clippingPlanes === held),
+            Number(group.clippingPlanes[1] === last),
+            Number(0 in held),
+          );
+          held[0] = first;
+          const filled = group.clippingPlanes;
+          last.constant = -13;
+          values.push(
+            Number(filled === sparse),
+            filled.length,
+            Number(filled[0] === first),
+            Number(filled[1] === last),
+            Number(filled[2] === last),
+            filled[1]?.constant ?? Number.NaN,
+          );
+          const empty = new Array<InstanceType<typeof Plane>>(2);
+          group.clippingPlanes = empty;
+          sparse.pop();
+          const current = group.clippingPlanes;
+          values.push(
+            Number(current === empty),
+            current.length,
+            Number(0 in current),
+            Number(1 in current),
+          );
+          empty[1] = first;
+          empty[0] = last;
+          const restored = group.clippingPlanes;
+          values.push(
+            Number(restored === empty),
+            Number(restored[0] === last),
+            Number(restored[1] === first),
+          );
+          return new ObservedEffect(values);
+        },
+      });
       for (const copy of [false, true])
         cases.push({
           owner: className,
