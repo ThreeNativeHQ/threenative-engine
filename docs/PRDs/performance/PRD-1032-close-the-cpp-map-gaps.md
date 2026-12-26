@@ -20,8 +20,8 @@
 
 ### Phase 2: holes in the proof
 
-- [ ] **Phones.** The counters of X027, X029, X041, X043, X044, X081 and X083 are read on the Android emulator, before and after. proof: the logcat lines, in this box.
-- [ ] **Games.** The kit scenarios of shooter, rts, open-world and squad-commander pass on the web, and shooter, rts and open-world run in the native player. proof: `packages/playtest` runs.
+- [x] **Phones.** The counters of X027, X029, X041, X043, X044, X081 and X083 are read on the Android emulator, before and after. proof: the logcat lines, in this box. Result, 3 minutes on `threenative_api35`, `6c792c66a5` to `e13f5a14fd`: X027 2.05 to 1.05 clock reads a record, X029 599 to 1 textures, X041 20.7 to 16.9 handles an event, X043 the one read left the game thread, X044 181.6 to 2.3 ms of sweeps, X081 805 to 0 sleeps, X083 the same 1 MiB on both.
+- [ ] **Games.** The kit scenarios of shooter, rts, open-world and squad-commander pass on the web, and shooter, rts and open-world run in the native player. proof: `packages/playtest` runs. Result on the Iris Xe: shooter 38 of 39, rts 9 of 10, open-world 18 of 19, squad-commander 11 of 12. Each kit fails only its frame time budget (23 to 38 ms at p95 on this chip). The three native runs of 60 s on the NVIDIA card had no game error. Open: the four budget scenarios on the NVIDIA card.
 - [ ] **Numbers.** Load time of the shooter (X101, X102, X103), web time of A1 and O3, memory of a long open-world walk (heap samples), and play profiles of the kits that have none. A new hot spot becomes a new row with an end state. proof: the table in the map.
 - [x] **S-4**: older Intel chips no longer crash on the first picture with 4x smoothing (`9d7f3446cf`). proof: `aux_targets_without_dynamic_rendering`, exit 139 on the old code, passes now; HD 620 laptop: the lab ran 602 s, 16,682 ticks, 0 faults, memory flat at 694 MB from minute 3.
 - [x] **S-7**: the frame meter reads the heap at most once in 50 ms (`02cc80a8b6`). proof: `frame-budget-stages.spec.ts`, 60 reads on the old code, 12 now. The gain in a real profile is not measured.
