@@ -242,7 +242,7 @@ export function withUpdateRanges(
           configurable: true,
           ...(get === undefined ? {} : { get: () => get.call(owner) }),
           set(value: unknown) {
-            if (value && serialize(target) !== mirror) {
+            if (value === true && serialize(target) !== mirror) {
               // Keep any ranges appended through the native method since the last array read.
               if (texture) refresh();
               write();

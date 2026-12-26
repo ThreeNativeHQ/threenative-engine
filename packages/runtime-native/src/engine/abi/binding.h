@@ -29,7 +29,7 @@ namespace tn::binding {
 
 #ifdef TN_TEST_BINDING_SITES
 // Isolated differential builds only. Record the binding that actually ran, not the ABI lookup.
-inline thread_local void (*bindingSite)(std::source_location, const void*) = nullptr;
+inline thread_local void (*bindingSite)(std::source_location, const void*, bool) = nullptr;
 #endif
 
 struct Value {
@@ -167,10 +167,11 @@ public:
         auto f = [fn = std::move(original), at](A... args) mutable -> R {
             if (bindingSite) {
                 const void* self = nullptr;
-                if constexpr (std::is_same_v<std::tuple<A...>, std::tuple<void*>> ||
+                constexpr bool setter = std::is_same_v<std::tuple<A...>, std::tuple<void*, const Value&, Store&>>;
+                if constexpr (setter || std::is_same_v<std::tuple<A...>, std::tuple<void*>> ||
                               std::is_same_v<std::tuple<A...>, std::tuple<void*, const Args&, Store&>>)
                     self = std::get<0>(std::forward_as_tuple(args...));
-                bindingSite(at, self);
+                bindingSite(at, self, setter);
             }
             return fn(std::forward<A>(args)...);
         };
@@ -243,7 +244,11 @@ public:
     template <typename F,
               typename = std::enable_if_t<std::is_invocable_v<F&, void*, const Value&> ||
                                           std::is_invocable_v<F&, void*, const Value&, Store&>>>
+#ifdef TN_TEST_BINDING_SITES
+    Setter(F fn, std::source_location at = std::source_location::current()) : fn_(wrap(std::move(fn)), at) {}
+#else
     Setter(F fn) : fn_(wrap(std::move(fn))) {}
+#endif
 
     void operator()(void* self, const Value& value, Store& store) const { fn_(self, value, store); }
     explicit operator bool() const { return static_cast<bool>(fn_); }
@@ -251,9 +256,9 @@ public:
 private:
     /** A three-argument callable is kept as-is; a two-argument one ignores the store it is handed. */
     template <typename F>
-    static Fn<void(void*, const Value&, Store&)> wrap(F fn) {
+    static auto wrap(F fn) {
         if constexpr (std::is_invocable_v<F&, void*, const Value&, Store&>) {
-            return Fn<void(void*, const Value&, Store&)>(std::move(fn));
+            return fn;
         } else {
             return [fn = std::move(fn)](void* self, const Value& value, Store&) { fn(self, value); };
         }

@@ -138,6 +138,14 @@ std::shared_ptr<Texture> Texture::clone() const {
     return copy;
 }
 
+void Texture::needsUpdate(bool dirty) {
+    TN_TRACE_OPERATION();
+    if (!dirty) return;
+    ++version_;
+    ++revision_;
+    ++imageSource->version;
+}
+
 void Texture::needsPMREMUpdate(bool dirty) {
     TN_TRACE_OPERATION();
     if (dirty) setPmremVersion(pmremVersion_ + 1);

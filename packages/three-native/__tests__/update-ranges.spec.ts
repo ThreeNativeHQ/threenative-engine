@@ -30,7 +30,7 @@ class FakeAttribute {
   }
   version = 0;
   set needsUpdate(value: boolean) {
-    if (value) this.version += 1;
+    if (value === true) this.version += 1;
   }
 }
 /** The engine's own members, before the facade wraps them. */
@@ -77,6 +77,9 @@ describe("updateRanges on the web facade", () => {
     const last = ranges(attribute)[0] as { start: number; count: number };
     last.count = 12;
     last.start = 0;
+    Reflect.set(attribute, "needsUpdate", 1);
+    expect(attribute.ranges).toEqual([{ start: 0, count: 4 }]);
+    expect(attribute.version).toBe(0);
     attribute.needsUpdate = true;
     expect(attribute.ranges).toEqual([{ start: 0, count: 12 }]);
     expect(attribute.version).toBe(1);

@@ -200,6 +200,8 @@ describe("browser texture sources", () => {
     expect(texture.image).toEqual({ width: 8, height: 8 });
     const fine = new Uint8Array(64);
     (mipmaps[0] as { data: Uint8Array | null }).data = fine;
+    texture.needsUpdate = 1;
+    expect(writes.splice(1)).toEqual([[writes[0]?.[0], "needsUpdate", 1]]);
     texture.needsUpdate = true;
     expect(writes.slice(1).map(([, field, value]) => [field, value])).toEqual([
       ["mipmaps.0.data", Array.from(fine)],

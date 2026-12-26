@@ -147,7 +147,7 @@ void registerMaterialBase(ClassBinding& b) {
         as<Material>(self)->name = v.text;
     };
     b.setters["needsUpdate"] = [](void* self, const Value& v) {
-        if (flag(v)) as<Material>(self)->requestUpdate();
+        if (v.kind == Value::Kind::Bool && v.flag) as<Material>(self)->requestUpdate();
     };
 
     materialBool(b, "transparent", &Material::transparent);
@@ -954,7 +954,7 @@ void registerTextureFields(ClassBinding& b, std::string cls) {
     registerEventBindings(b, [](void* self) -> EventDispatcher* { return static_cast<EventDispatcher*>(as<Texture>(self)); },
                           {"dispose"});
     b.setters["needsUpdate"] = [](void* self, const Value& v) {
-        if (flag(v)) as<Texture>(self)->needsUpdate();
+        as<Texture>(self)->needsUpdate(v.kind == Value::Kind::Bool && v.flag);
     };
     b.getters["pmremVersion"] = [](void* self) { return Value::of(double(as<Texture>(self)->pmremVersion())); };
     b.setters["needsPMREMUpdate"] = [](void* self, const Value& v) {
@@ -1232,7 +1232,7 @@ void registerTextureBindings(Registry& classes) {
     };
     source.getters["version"] = [](void* self) { return Value::of(double(as<TextureSource>(self)->version)); };
     source.setters["needsUpdate"] = [](void* self, const Value& v) {
-        if (flag(v)) ++as<TextureSource>(self)->version;
+        if (v.kind == Value::Kind::Bool && v.flag) ++as<TextureSource>(self)->version;
     };
     source.getters["dataReady"] = [](void* self) { return Value::of(as<TextureSource>(self)->dataReady); };
     source.setters["dataReady"] = [](void* self, const Value& v) { as<TextureSource>(self)->dataReady = flag(v); };

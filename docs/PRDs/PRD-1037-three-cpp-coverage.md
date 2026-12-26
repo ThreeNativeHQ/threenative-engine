@@ -315,6 +315,12 @@ The stronger comparison reproduced 158 failures per target across parameter reco
 
 Both targets matched 138 constructor shapes including vertex data, indices, groups and isolation, 21 parameter reads and 138 draw-range cases. Paired passes rose by 182 to 11,882/20,500. Each target has 707 gaps, 2,189 unsupported and 5,077 class-blocked cases. All 5,859 ordered method matches across 100 method IDs remain. Reading parameters for shallow copies added crossings on 21 clones, leaving 4,956 single-site matches. Type checking, 242 focused tests, four ABI groups, eight V8 groups and Wasm smoke passed. Native fixtures retained 96 passes and 111 blocked. The baseline check remains red. GPU checks including progress under repeated PMREM updates remain open. Neither acceptance condition is complete.
 
+### Strict upload flags and setter execution evidence
+
+Numeric 1 incorrectly published an update on 31 shapes per target. Two focused tests caught premature range and mipmap writes. The shared C++ setters and upload hooks now require boolean true. Independent review caught a missed first write in the observer and an invalid header trace. A negative control reproduced the former and the engine now traces the texture implementation in material.cpp under the existing source validation.
+
+The test build distinguishes setter dispatch from method calls and requires both targets to agree on the receiver, ordered site, implementation and declaring accessor. It found 41 matched setter shapes on two Texture accessors alongside the previous 5,859 method matches across 100 IDs. DataTexture.needsUpdate = true still has two binding sites and receives no execution credit. The 77 extra probes added 38 paired passes and 39 class-blocked cases. Paired parity is 11,920/20,577, with 707 gaps, 2,189 unsupported and 5,116 class-blocked per target. Type checking, 283 focused tests, five native ABI groups, eight V8 groups and Wasm smoke passed. Fixtures retained 96 passes and 111 blocked. The sweep baseline check remains red. Neither acceptance condition is complete.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

@@ -816,6 +816,8 @@ engine.collect();
     const fields = new A(new Float32Array(12), 3);
     fields.version = 5;
     out.push(fields.version);
+    fields.needsUpdate = 1;
+    out.push(fields.version);
     fields.needsUpdate = true;
     out.push(fields.version);
     fields.normalized = true;
@@ -965,6 +967,9 @@ engine.collect();
       texture.image === canvas,
     "CanvasTexture carries three's Texture defaults",
   );
+  const version = texture.version;
+  texture.needsUpdate = 1;
+  check(reads === 1 && texture.version === version, "numeric flag leaves canvas pixels pending");
   texture.needsUpdate = true;
   check(reads === 2, "CanvasTexture re-reads its canvas on needsUpdate");
 }

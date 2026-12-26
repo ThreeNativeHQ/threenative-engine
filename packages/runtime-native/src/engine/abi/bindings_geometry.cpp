@@ -465,7 +465,7 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
         as<BufferAttribute>(self)->name = v.text;
     };
     b.setters["needsUpdate"] = [](void* self, const Value& v) {
-        if (flag(v)) as<BufferAttribute>(self)->setNeedsUpdate();
+        if (v.kind == Value::Kind::Bool && v.flag) as<BufferAttribute>(self)->setNeedsUpdate();
     };
 
     // three's copy(source): this attribute takes a copy of the source's array and settings.

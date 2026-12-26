@@ -236,7 +236,7 @@ function attributeKeepingSource(Native) {
   Object.defineProperty(Native.prototype, "needsUpdate", {
     configurable: true,
     set(value) {
-      if (value) syncAttributeSource(this);
+      if (value === true) syncAttributeSource(this);
       nativeNeedsUpdate.call(this, value);
     },
   });

@@ -348,6 +348,19 @@ it("detects a world update delegated to a different object", () => {
   expect(runCases(world, upstream, () => ({ Object3D: Wrong })).outcomes[id]).toBe("mismatch");
 });
 
+it("detects the first ignored texture update even when later writes work", () => {
+  class Late extends Texture {
+    private first = true;
+    override set needsUpdate(value: boolean) {
+      if (!this.first) super.needsUpdate = value;
+      this.first = false;
+    }
+  }
+  const id = "Texture.needsUpdate = true";
+  const cases = buildCases({ Texture }, new Map()).cases.filter((one) => one.id === id);
+  expect(runCases(cases, { Texture }, () => ({ Texture: Late })).outcomes[id]).toBe("mismatch");
+});
+
 it("distinguishes PMREM regeneration from uploading a texture or ignoring the setter", () => {
   const upstream = { Texture };
   class Upload extends Texture {
@@ -366,8 +379,9 @@ it("distinguishes PMREM regeneration from uploading a texture or ignoring the se
   const cases = buildCases(upstream, new Map()).cases.filter((one) =>
     one.id.includes(".needsPMREMUpdate = "),
   );
-  expect(cases).toHaveLength(2);
+  expect(cases).toHaveLength(3);
   expect(Object.values(runCases(cases, upstream, () => upstream).outcomes)).toEqual([
+    "pass",
     "pass",
     "pass",
   ]);
@@ -375,6 +389,7 @@ it("distinguishes PMREM regeneration from uploading a texture or ignoring the se
     [Upload, true],
     [Ignored, true],
     [Always, false],
+    [Always, 1],
   ] as const)
     expect(
       runCases(cases, upstream, () => ({ Texture: candidate })).outcomes[
@@ -2558,6 +2573,120 @@ it("detects a substituted array type and a getter that repairs a stale held view
     expect(runCases(selected, upstream, () => ({ Attribute: candidate })).outcomes[id]).toBe(
       "mismatch",
     );
+});
+
+it("distinguishes setter dispatch from ordinary sites and nested writes", () => {
+  const upstream = { Texture };
+  const id = "Texture.needsPMREMUpdate = 1";
+  const cases = buildCases(upstream, new Map()).cases.filter((one) => one.id === id);
+  const site = "engine/abi/bindings_material.cpp:960";
+  const body = "engine/scene/material.cpp:142 Texture::needsPMREMUpdate";
+  const trace = (tag: string, prefix: string[] = []) =>
+    runCases(
+      cases,
+      upstream,
+      () => upstream,
+      () =>
+        [
+          ...prefix,
+          "@call needsPMREMUpdate",
+          `${tag} ${site}`,
+          `@self ${body}`,
+          "needsPMREMUpdate",
+        ].join("\n"),
+    );
+  const web = trace("@setsite");
+  const pair = (native: typeof web) => pairedImplementations(upstream, web, native, "ordered");
+  expect(pair(trace("@setsite"))).toEqual({ [id]: { site, body, setter: true } });
+  expect(pair(trace("@site"))).toEqual({});
+  expect(pair(trace("@setsite", ["@call helper", "@site engine/abi/helper.cpp:1"]))).toEqual({});
+});
+
+it("pairs only ordered writes to the same receiver and inherited setter on both targets", () => {
+  class Child extends Texture {}
+  const upstream = { Child, Texture };
+  const id = "Child.needsUpdate = true";
+  const site = "engine/abi/bindings_material.cpp:956";
+  const body = "engine/scene/material.cpp:140 Texture::needsUpdate";
+  const dispatch = { method: "needsUpdate", site, setter: true as const };
+  const report = {
+    outcomes: { [id]: "pass" as const },
+    crossings: { [id]: ["needsUpdate"] },
+    sites: { [id]: [site] },
+    bodies: { [id]: [body] },
+    sameReceiver: { [id]: true },
+    dispatches: { [id]: dispatch },
+  } satisfies Parameters<typeof pairedImplementations>[1];
+  const match = (peer: Partial<Parameters<typeof pairedImplementations>[1]>) =>
+    pairedImplementations(upstream, report, { ...report, ...peer }, "ordered");
+  expect(pairedImplementations(upstream, report, report)).toEqual({});
+  expect(match({})).toEqual({ [id]: { site, body, setter: true } });
+  expect(match({ outcomes: { [id]: "mismatch" } })).toEqual({});
+  expect(match({ sameReceiver: { [id]: false } })).toEqual({});
+  expect(match({ crossings: { [id]: ["needsUpdate", "helper"] } })).toEqual({});
+  expect(match({ sites: { [id]: [site, site] } })).toEqual({});
+  expect(match({ bodies: { [id]: [body.replace("Texture", "Child")] } })).toEqual({});
+  expect(match({ bodies: { [id]: [body.replace("140", "141")] } })).toEqual({});
+  expect(match({ dispatches: { [id]: { method: "needsUpdate", site } } })).toEqual({});
+  expect(match({ dispatches: { [id]: { ...dispatch, method: "other" } } })).toEqual({});
+  expect(
+    match({ dispatches: { [id]: { ...dispatch, site: site.replace("956", "957") } } }),
+  ).toEqual({});
+});
+
+it("joins exact setter shapes only to the unique declaring accessor, retaining misses", () => {
+  class Child extends Texture {}
+  class Shadow extends Texture {}
+  Object.defineProperty(Shadow.prototype, "needsUpdate", { get: () => true });
+  const upstream = { Texture, Child, Shadow, Alias: Child };
+  const route = "three accessors Texture.needsUpdate";
+  const ids = [
+    route,
+    "three classes Texture",
+    "three/webgpu classes Child",
+    "three classes Shadow",
+    "three classes Alias",
+    "three fields Texture.needsUpdate",
+    "three methods Texture.needsUpdate",
+  ];
+  const sample = {
+    site: "engine/abi/bindings_material.cpp:956",
+    body: "engine/scene/material.cpp:140 Texture::needsUpdate",
+    setter: true as const,
+  };
+  const writes = ["Child.needsUpdate = true", "Child.needsUpdate = false", "Child.needsUpdate = 1"];
+  const misses = [
+    "Child.needsUpdate = 0",
+    "Child.needsUpdate = 1.0",
+    "Child.needsUpdate = true extra",
+    "Child.needsUpdate(true)",
+    "Child.needsUpdate (read)",
+    "Alias.needsUpdate = true",
+    "Shadow.needsUpdate = true",
+  ];
+  const cases = [...writes, ...misses];
+  const samples = Object.fromEntries(cases.map((id) => [id, sample]));
+  const evidence = methodEvidence(ids, upstream, cases, samples);
+  expect(evidence.sampled).toEqual({ [route]: writes });
+  expect(evidence.unproven).toEqual(misses);
+  expect(evidence.withoutSample).toEqual(ids.slice(1));
+  for (const inventory of [
+    ids.slice(1),
+    ids.filter((id) => !id.endsWith("classes Child")),
+    ids.filter((id) => !id.endsWith("classes Texture")),
+    [...ids, "three classes Child"],
+    [...ids, "three/webgpu classes Texture"],
+    [...ids, "three/webgpu accessors Texture.needsUpdate"],
+    [...ids.slice(1), "three/webgpu accessors Texture.needsUpdate"],
+  ]) {
+    expect(methodEvidence(inventory, upstream, cases, samples).sampled).toEqual({});
+  }
+  const id = "Child.needsUpdate = true";
+  expect(
+    methodEvidence(ids, upstream, writes, { [id]: { site: sample.site, body: sample.body } })
+      .sampled,
+  ).toEqual({});
+  expect(methodEvidence(ids, upstream, writes, { [id]: sample }).unproven).toEqual(writes.slice(1));
 });
 
 it("keeps unobserved signatures and aliases open when a shared method is sampled", () => {

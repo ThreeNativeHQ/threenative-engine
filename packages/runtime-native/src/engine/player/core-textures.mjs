@@ -64,7 +64,7 @@ for (const Native of [NativeDataTexture, NativeCanvasTexture, NativeVolumeTextur
     needsUpdate: {
       configurable: true,
       set(value) {
-        const image = value ? sources.get(this) : undefined;
+        const image = value === true ? sources.get(this) : undefined;
         if (image) nativeImage.call(this).data = image.getContext ? canvasPixels(image) : image.data;
         nativeNeedsUpdate.call(this, value);
       },

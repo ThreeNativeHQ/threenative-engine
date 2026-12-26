@@ -3428,13 +3428,15 @@ function fieldCases(
   ) {
     for (const field of ["needsUpdate", "needsPMREMUpdate"]) {
       if (!(field in sample)) continue;
-      for (const flag of [false, true])
+      for (const flag of [false, true, 1])
         cases.push({
           id: `${className}.${field} = ${flag}`,
           owner: className,
           run(ns, measure) {
             const target = receiver(ns, className);
             const source = sample.isTexture ? (target.source as Obj) : undefined;
+            const initial = Number(target.version);
+            const initialSource = Number(source?.version);
             target[field] = true;
             const before = Number(target.version);
             const shared = Number(source?.version);
@@ -3443,11 +3445,13 @@ function fieldCases(
               () => {
                 target[field] = flag;
               },
-              target,
+              Object.hasOwn(sample, field) ? undefined : target,
               "version",
             );
             return new ObservedEffect([
               Number(target[field] === undefined),
+              before - initial,
+              ...(source ? [shared - initialSource] : []),
               Number(target.version) - before,
               ...(source
                 ? [Number(source === target.source), Number(source.version) - shared]
@@ -3775,7 +3779,7 @@ export function runCases(cases: readonly ICase[], upstream: Ns, engine: () => Ns
   const gaps: IGap[] = [];
   const crossings: Record<string, string[]> = {};
   const sites: Record<string, string[]> = {};
-  const dispatches: Record<string, { method: string; site: string }> = {};
+  const dispatches: Record<string, { method: string; site: string; setter?: true }> = {};
   const sameReceiver: Record<string, boolean> = {};
   const bodies: Record<string, string[]> = {};
   const probes: Outcomes = Object.create(null);
@@ -3838,12 +3842,22 @@ export function runCases(cases: readonly ICase[], upstream: Ns, engine: () => Ns
         ) {
           dispatches[one.id] = { method: call.slice(6), site: site.slice(6) };
         }
+        // A setter must be the sole binding, immediately followed by its own implementation.
+        if (
+          sameReceiver[one.id] &&
+          first === 2 &&
+          call?.startsWith("@call ") &&
+          site?.startsWith("@setsite ") &&
+          lines.filter((line) => /^@(call|site|setsite) /u.test(line)).length === 2
+        ) {
+          dispatches[one.id] = { method: call.slice(6), site: site.slice(9), setter: true };
+        }
         bodies[one.id] = lines
           .filter((line) => line.startsWith("@body ") || line.startsWith("@self "))
           .map((line) => line.slice(6));
         sites[one.id] = lines
-          .filter((line) => line.startsWith("@site "))
-          .map((line) => line.slice(6));
+          .filter((line) => line.startsWith("@site ") || line.startsWith("@setsite "))
+          .map((line) => line.slice(line.indexOf(" ") + 1));
       }
     };
     const gap = compareCase(one, expected, ns, measure);

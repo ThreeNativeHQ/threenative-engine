@@ -129,7 +129,7 @@ export function defineTextureSources(
       needsUpdate: {
         configurable: true,
         set(this: object, value: unknown) {
-          const image = value ? sources.get(this) : undefined;
+          const image = value === true ? sources.get(this) : undefined;
           const empty =
             (name === "Data3DTexture" || name === "DataArrayTexture") &&
             (image as { data?: unknown } | undefined)?.data === null;

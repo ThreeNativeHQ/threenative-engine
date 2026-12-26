@@ -29,13 +29,13 @@ inline const char* sweepTrace(bool start) {
             sites += name;
             sites += '\n';
         };
-        tn::binding::bindingSite = [](std::source_location at, const void* self) {
+        tn::binding::bindingSite = [](std::source_location at, const void* self, bool setter) {
             ++bindings;
             dispatch = self;
             const std::string_view path(at.file_name());
             const auto root = path.rfind("engine/abi/");
             if (root == path.npos || path.ends_with("binding.h")) return;
-            sites += "@site ";
+            sites += setter ? "@setsite " : "@site ";
             sites += path.substr(root);
             sites += ":" + std::to_string(at.line()) + "\n";
         };

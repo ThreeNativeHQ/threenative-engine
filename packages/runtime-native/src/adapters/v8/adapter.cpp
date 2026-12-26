@@ -1784,7 +1784,7 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
             // A range record is an ordinary JS object; copy edits before needsUpdate publishes it.
             const update = Object.getOwnPropertyDescriptor(prototype, "needsUpdate").set;
             Object.defineProperty(owner, "needsUpdate", { configurable: true, set(value) {
-                if (value) {
+                if (value === true) {
                     refresh();
                     if (!texture || JSON.stringify(target, ["count", "start"]) !== snapshot) write();
                 }

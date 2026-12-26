@@ -237,32 +237,51 @@ type Dispatch = Pick<
   Report,
   "outcomes" | "sites" | "bodies" | "crossings" | "sameReceiver" | "dispatches"
 >;
-function methodOwner(upstream: Ns, receiver: string, method: string) {
-  let prototype = (upstream[receiver] as { prototype?: object } | undefined)?.prototype;
+function operation(upstream: Ns, id: string) {
+  const write = /^(\w+)\.(needsUpdate|needsPMREMUpdate) = (?:true|false|1)$/u.exec(id);
+  const [, receiver, method] = write ?? /^(\w+)\.(\w+)\(/u.exec(id) ?? [];
+  if (!receiver || !method) return;
+  const ctor = upstream[receiver] as { prototype?: object; name?: string } | undefined;
+  let prototype = ctor?.prototype;
   while (prototype && !Object.hasOwn(prototype, method))
     prototype = Object.getPrototypeOf(prototype);
-  if (prototype && typeof Object.getOwnPropertyDescriptor(prototype, method)?.value === "function")
-    return prototype.constructor.name;
-  return undefined;
+  if (!prototype) return;
+  const descriptor = Object.getOwnPropertyDescriptor(prototype, method);
+  const owner = prototype.constructor?.name;
+  if (!owner) return;
+  if (write) {
+    // Resolve the nearest write-only descriptor. A shadow, alias or hidden base is not evidence.
+    if (
+      ctor?.name !== receiver ||
+      ctor.prototype?.constructor !== ctor ||
+      typeof descriptor?.set !== "function" ||
+      descriptor.get !== undefined ||
+      upstream[owner] !== prototype.constructor ||
+      prototype.constructor.prototype !== prototype
+    )
+      return;
+  } else if (typeof descriptor?.value !== "function") return;
+  return { receiver, owner, method, setter: !!write };
 }
+
 export function pairedImplementations(
   upstream: Ns,
   wasm: Dispatch,
   native: Dispatch,
   mode: "single" | "ordered" = "single",
 ) {
-  const matches: Record<string, { site: string; body: string }> = {};
+  const matches: Record<string, { site: string; body: string; setter?: true }> = {};
   for (const [id, result] of Object.entries(wasm.outcomes)) {
     if (result !== "pass" || native.outcomes[id] !== "pass") continue;
-    const [, receiver, method] = /^(\w+)\.(\w+)\(/u.exec(id) ?? [];
-    if (!receiver || !method) continue;
-    const owner = methodOwner(upstream, receiver, method);
-    if (!owner) continue;
+    const op = operation(upstream, id);
+    if (!op || (op.setter && mode !== "ordered")) continue;
+    const { owner, method, setter } = op;
     const site = mode === "ordered" ? wasm.dispatches[id]?.site : wasm.sites[id]?.[0];
     const body = wasm.bodies[id]?.[0];
     if (
       !site ||
       !/^engine\/abi\/[\w/]+\.cpp:[1-9]\d*$/u.test(site) ||
+      (setter && !/^engine\/scene\/material\.cpp:[1-9]\d* \w+::\w+$/u.test(body ?? "")) ||
       !body?.endsWith(` ${owner}::${method}`)
     )
       continue;
@@ -273,6 +292,8 @@ export function pairedImplementations(
           (mode === "ordered"
             ? r.dispatches[id]?.method === method &&
               r.dispatches[id]?.site === site &&
+              r.dispatches[id]?.setter === (setter ? true : undefined) &&
+              (!setter || (r.crossings[id]?.length === 1 && r.sites[id]?.length === 1)) &&
               r.crossings[id]?.includes(method) &&
               r.sites[id]?.includes(site)
             : r.crossings[id]?.length === 1 &&
@@ -282,7 +303,7 @@ export function pairedImplementations(
           r.bodies[id]?.[0] === body,
       )
     )
-      matches[id] = { site, body };
+      matches[id] = setter ? { site, body, setter: true } : { site, body };
   }
   return matches;
 }
@@ -326,7 +347,7 @@ function receipt(target: string, report: Report, known: string[], peer?: Outcome
   };
 }
 
-/** Join actual ordered method entries to declared owners, retaining the receiver in each case ID.
+/** Join actual ordered method and setter entries to declared owners, retaining the receiver in each case ID.
  * A sampled ID can still have unexercised receivers, overloads and dispatch paths. */
 export function methodEvidence(
   ids: readonly string[],
@@ -351,15 +372,20 @@ export function methodEvidence(
   const sampled: Record<string, string[]> = {};
   const unproven: string[] = [];
   for (const signature of cases) {
-    const [, receiver, method] = /^(\w+)\.(\w+)\(/u.exec(signature) ?? [];
-    const body = ordered[signature]?.body;
-    if (!receiver || !method || !body || !resolve("classes", receiver)) {
+    const op = operation(upstream, signature);
+    const sample = ordered[signature];
+    if (!op || !sample?.body || !resolve("classes", op.receiver)) {
       unproven.push(signature);
       continue;
     }
-    const owner = methodOwner(upstream, receiver, method);
-    const route = owner && resolve("methods", `${owner}.${method}`);
-    if (!route || !body.endsWith(` ${owner}::${method}`)) {
+    const { owner, method, setter } = op;
+    const route = resolve(setter ? "accessors" : "methods", `${owner}.${method}`);
+    if (
+      !route ||
+      sample.setter !== (setter ? true : undefined) ||
+      (setter && resolve("classes", owner) !== `${route.split(" ")[0]} classes ${owner}`) ||
+      !sample.body.endsWith(` ${owner}::${method}`)
+    ) {
       unproven.push(signature);
       continue;
     }

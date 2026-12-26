@@ -242,7 +242,7 @@ public:
     [[nodiscard]] std::span<const UpdateRange> updateRanges() const { return pending_.ranges; }
 
     /** three.js `texture.needsUpdate`: a GPU record rebuilds when its counter moves. */
-    void needsUpdate() { ++version_; ++revision_; ++imageSource->version; }
+    void needsUpdate(bool dirty = true);
     void needsPMREMUpdate(bool dirty);
     void setPmremVersion(uint32_t value) {
         if (value != pmremVersion_) ++pmremRevision_;
