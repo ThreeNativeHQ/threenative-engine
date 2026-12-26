@@ -22,8 +22,10 @@ import {
   Object3D,
   Path,
   PerspectiveCamera,
+  PlaneGeometry,
   Quaternion,
   Shape,
+  SphereGeometry,
   Sprite,
   SpriteMaterial,
   Texture,
@@ -378,6 +380,109 @@ it("distinguishes PMREM regeneration from uploading a texture or ignoring the se
       runCases(cases, upstream, () => ({ Texture: candidate })).outcomes[
         `Texture.needsPMREMUpdate = ${flag}`
       ],
+    ).toBe("mismatch");
+});
+
+it("checks every box, plane and sphere constructor and independent parameter records", () => {
+  const upstream = { BoxGeometry, PlaneGeometry, SphereGeometry };
+  const signatures = {
+    BoxGeometry: ["width", "height", "depth", "widthSegments", "heightSegments", "depthSegments"],
+    PlaneGeometry: ["width", "height", "widthSegments", "heightSegments"],
+    SphereGeometry: [
+      "radius",
+      "widthSegments",
+      "heightSegments",
+      "phiStart",
+      "phiLength",
+      "thetaStart",
+      "thetaLength",
+    ],
+  };
+  const { cases } = buildCases(
+    upstream,
+    new Map(
+      Object.entries(signatures).map(([name, keys]) => [
+        name,
+        {
+          name,
+          kind: "class",
+          constructor: keys.map((key) => ({ name: key, type: "number", optional: true })),
+        },
+      ]),
+    ),
+  );
+  const selected = cases.filter(
+    (c) => c.id.startsWith("new ") || c.id.endsWith(".parameters (read)"),
+  );
+  expect(selected).toHaveLength(138 + 3);
+  expect(Object.values(runCases(selected, upstream, () => upstream).outcomes)).toEqual(
+    selected.map(() => "pass"),
+  );
+  class WrongVertex extends SphereGeometry {
+    constructor(...args: ConstructorParameters<typeof SphereGeometry>) {
+      super(...args);
+      this.getAttribute("position")?.setX(2, 42);
+    }
+  }
+  class WrongIndex extends BoxGeometry {
+    constructor() {
+      super();
+      this.index?.setX(0, 3);
+    }
+  }
+  class WrongNaN extends PlaneGeometry {
+    constructor(...args: ConstructorParameters<typeof PlaneGeometry>) {
+      super(...args);
+      this.getAttribute("uv")?.setX(0, 0);
+    }
+  }
+  class WrongWidth extends BoxGeometry {
+    constructor(...args: ConstructorParameters<typeof BoxGeometry>) {
+      super(...args);
+      Object.assign(this.parameters, { width: 42 });
+    }
+  }
+  const position = new BoxGeometry().getAttribute("position");
+  class SharedVertex extends BoxGeometry {
+    constructor() {
+      super();
+      if (position) this.setAttribute("position", position);
+    }
+  }
+  const shared = new BoxGeometry().parameters;
+  class Shared extends BoxGeometry {
+    constructor() {
+      super();
+      Object.assign(this, { parameters: shared });
+    }
+  }
+  class Fresh extends BoxGeometry {
+    constructor() {
+      super();
+      let params = this.parameters;
+      Object.defineProperty(this, "parameters", {
+        get: () => ({ ...params }),
+        set: (value) => {
+          params = value;
+        },
+      });
+    }
+  }
+  for (const [id, wrong] of [
+    ["new SphereGeometry()", { SphereGeometry: WrongVertex }],
+    ["new PlaneGeometry(1, 1, 0)", { PlaneGeometry: WrongNaN }],
+    ["new BoxGeometry(2)", { BoxGeometry: WrongWidth }],
+    ["new BoxGeometry()", { BoxGeometry: WrongIndex }],
+    ["new BoxGeometry()", { BoxGeometry: SharedVertex }],
+    ["BoxGeometry.parameters (read)", { BoxGeometry: Shared }],
+    ["BoxGeometry.parameters (read)", { BoxGeometry: Fresh }],
+  ] as const)
+    expect(
+      runCases(
+        selected.filter((c) => c.id === id),
+        upstream,
+        () => ({ ...upstream, ...wrong }),
+      ).outcomes[id],
     ).toBe("mismatch");
 });
 
@@ -1483,6 +1588,71 @@ it("observes precise Box3 vertices, retained bounds and return identity", () => 
     expect(runCases(group, upstream, () => ({ ...upstream, Box3: wrong })).outcomes[id]).toBe(
       "mismatch",
     );
+  }
+});
+
+it("requires one live draw range per geometry through both field writes and setDrawRange", () => {
+  const upstream = { BufferGeometry };
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "BufferGeometry",
+        {
+          name: "BufferGeometry",
+          kind: "class",
+          constructor: [],
+          methods: [
+            {
+              name: "setDrawRange",
+              overloads: [
+                {
+                  parameters: ["start", "count"].map((name) => ({
+                    name,
+                    type: "number",
+                    optional: false,
+                  })),
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    ]),
+  );
+  const read = "BufferGeometry.drawRange (read)";
+  const selected = cases.filter(
+    (c) => c.id === read || c.id.startsWith("BufferGeometry.setDrawRange("),
+  );
+  expect(selected).toHaveLength(6);
+  expect(Object.values(runCases(selected, upstream, () => upstream).outcomes)).toEqual(
+    selected.map(() => "pass"),
+  );
+  class Replaced extends BufferGeometry {
+    override setDrawRange(start: number, count: number) {
+      this.drawRange = { start, count };
+    }
+  }
+  class Snapshot extends BufferGeometry {
+    constructor() {
+      super();
+      const held = this.drawRange;
+      Object.defineProperty(this, "drawRange", { get: () => ({ ...held }) });
+    }
+  }
+  class LostWrite extends BufferGeometry {
+    constructor() {
+      super();
+      const range = this.drawRange;
+      Object.defineProperty(range, "count", {
+        get: () => Number.POSITIVE_INFINITY,
+        set: () => undefined,
+      });
+    }
+  }
+  for (const wrong of [Replaced, Snapshot, LostWrite]) {
+    const { outcomes } = runCases(selected, upstream, () => ({ BufferGeometry: wrong }));
+    expect(Object.values(outcomes)).toEqual(selected.map(() => "mismatch"));
   }
 });
 

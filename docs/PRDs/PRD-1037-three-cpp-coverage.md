@@ -309,6 +309,12 @@ Added true and false writes for prototype update flags. The first comparison exp
 
 All 76 runnable flag cases passed. The expanded sweep gained 90 paired passes without losing a previous pass, reaching 11,700/20,500. It also identified 85 additional class-blocked cases. There are 708 gaps, 2,370 unsupported and 5,077 class-blocked cases per backend. Ordered method matches stayed at 5,859 across 100 method IDs. Raw core reached 1,307/2,727. Type checking, 239 focused tests, four ABI groups, eight V8 groups and Wasm smoke passed. Native fixtures retained 96 passes and 111 blocked. Both renderer objects and the native lifetime regression compiled. The GPU re-bake test has not run. Neither acceptance condition is complete.
 
+### Generated geometry, parameters and draw ranges
+
+The stronger comparison reproduced 158 failures per target across parameter records, retained draw ranges and setDrawRange. The C++ engine keeps the wireframe source and lathe points. The shared view preserves shallow copies and forwards range edits to the engine. Independent review caught an empty-profile crash (reproduced in the fixture driver), first-read copy differences (reproduced on Wasm) and missing constructor isolation checks. Empty profiles now produce empty indexed geometry. The fixture driver serializes live Vector2 references and the original lathe fixture passes unchanged.
+
+Both targets matched 138 constructor shapes including vertex data, indices, groups and isolation, 21 parameter reads and 138 draw-range cases. Paired passes rose by 182 to 11,882/20,500. Each target has 707 gaps, 2,189 unsupported and 5,077 class-blocked cases. All 5,859 ordered method matches across 100 method IDs remain. Reading parameters for shallow copies added crossings on 21 clones, leaving 4,956 single-site matches. Type checking, 242 focused tests, four ABI groups, eight V8 groups and Wasm smoke passed. Native fixtures retained 96 passes and 111 blocked. The baseline check remains red. GPU checks including progress under repeated PMREM updates remain open. Neither acceptance condition is complete.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

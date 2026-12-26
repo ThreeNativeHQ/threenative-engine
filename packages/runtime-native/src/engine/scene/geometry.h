@@ -223,6 +223,9 @@ public:
     /** Times a skinned mesh measured it. */
     mutable uint64_t skinReachScans = 0;
     std::map<std::string, std::string> parameters;  // already-JSON values, keyed by parameter name
+    // Constructor references cannot round-trip through parametersJson().
+    std::shared_ptr<BufferGeometry> wireSource;
+    std::shared_ptr<const std::vector<std::shared_ptr<Vector2>>> lathePoints;
     std::shared_ptr<const ShapeGeometryParams> shapeParameters;
     std::shared_ptr<const ExtrudeGeometryParams> extrudeParameters;
     std::shared_ptr<const TubeGeometryData> tubeData;

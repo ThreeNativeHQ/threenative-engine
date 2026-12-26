@@ -795,6 +795,7 @@ engine.collect();
     "TetrahedronGeometry",
     "PolyhedronGeometry",
     "WireframeGeometry",
+    "LatheGeometry",
     "BoxGeometry",
     "CubeRenderTarget",
     "RenderTarget3D",
@@ -865,6 +866,17 @@ engine.collect();
       Array.from(g.getAttribute("position").array),
       Array.from(g.getAttribute("normal")?.array ?? []),
     ];
+    const profile = new (T("LatheGeometry"))();
+    const cloned = profile.clone();
+    const copiedProfile = new (T("LatheGeometry"))().copy(new (T("BoxGeometry"))(7));
+    const empty = new (T("LatheGeometry"))([]);
+    out.push([
+      cloned.parameters !== profile.parameters,
+      cloned.parameters.points === profile.parameters.points,
+      copiedProfile.parameters.width,
+      empty.getIndex().count,
+      empty.getAttribute("position").count,
+    ]);
     out.push(geometry(new (T("TetrahedronGeometry"))(2, 1)));
     out.push(
       geometry(

@@ -967,6 +967,8 @@ std::shared_ptr<BufferGeometry> BufferGeometry::clone() const {
     auto geometry = std::make_shared<BufferGeometry>();
     geometry->type = type;
     geometry->parameters = parameters;
+    geometry->wireSource = wireSource;
+    geometry->lathePoints = lathePoints;
     geometry->shapeParameters = shapeParameters;
     geometry->extrudeParameters = extrudeParameters;
     geometry->tubeData = tubeData;

@@ -345,6 +345,100 @@ function typedLists(name: string, parameters: readonly IParameter[], ungenerated
   );
 }
 
+function geometryParameters(parameters: Obj): number[] {
+  const keys = Object.keys(parameters).sort();
+  const values = [keys.length];
+  for (const key of keys) {
+    values.push(key.length, ...Array.from(key, (c) => c.charCodeAt(0)));
+    const value = parameters[key];
+    if (typeof value === "number") values.push(1, value);
+    else if (typeof value === "boolean") values.push(2, Number(value));
+    else if (value === null) values.push(3);
+    else if (Array.isArray(value)) {
+      values.push(4, value.length);
+      for (const item of value) {
+        if (typeof item === "number") values.push(1, item);
+        else values.push(2, Number(item.isVector2 === true), item.x, item.y);
+      }
+    } else if (key === "path" || key === "shapes") {
+      const curve = value as import("three").Shape | import("three").QuadraticBezierCurve3;
+      const points = curve.getPoints(4);
+      values.push(
+        5,
+        curve.type.length,
+        ...Array.from(curve.type, (c) => c.charCodeAt(0)),
+        points.length,
+      );
+      for (const p of points) values.push(p.x, p.y, ...("z" in p ? [p.z] : []));
+    } else if (key === "options" && value && typeof value === "object")
+      values.push(6, ...geometryParameters(value as Obj));
+    else throw Error(`unobserved geometry parameter ${key}`);
+  }
+  return values;
+}
+
+function generatedGeometry(
+  ns: Ns,
+  className: string,
+  result: Obj,
+  peer: import("three").BufferGeometry,
+) {
+  const geometry = result as unknown as import("three").BufferGeometry;
+  const values = [
+    Number(geometry.isBufferGeometry === true),
+    Number(geometry.type === className),
+    Number(geometry.constructor === ns[className]),
+    ...geometryParameters(result.parameters as Obj),
+    Object.keys(geometry.attributes).length,
+  ];
+  for (const name of ["position", "normal", "uv", "index"]) {
+    const attribute = name === "index" ? geometry.getIndex() : geometry.getAttribute(name);
+    if (!attribute) throw Error(`missing ${name}`);
+    const other = name === "index" ? peer.getIndex() : peer.getAttribute(name);
+    if (!other) throw Error(`missing peer ${name}`);
+    const array = attribute.array;
+    const b = other.array;
+    // Wasm views may share a heap. Only overlapping byte ranges alias.
+    values.push(
+      Number(attribute === other),
+      Number(
+        array.buffer === b.buffer &&
+          array.byteOffset < b.byteOffset + b.byteLength &&
+          b.byteOffset < array.byteOffset + array.byteLength,
+      ),
+      Number(attribute === (name === "index" ? geometry.index : geometry.attributes[name])),
+      Number(array instanceof Float32Array),
+      Number(array instanceof Uint16Array),
+      Number(array instanceof Uint32Array),
+      attribute.count,
+      attribute.itemSize,
+      Number(attribute.normalized),
+      array.length,
+      ...array,
+    );
+  }
+  const vertex = geometry.getAttribute("position");
+  const sibling = peer.getAttribute("position");
+  if (!vertex || !sibling) throw Error("missing vertex");
+  vertex.setX(0, 37);
+  values.push(vertex.getX(0), sibling.getX(0));
+  values.push(geometry.groups.length);
+  for (const group of result.groups as { start: number; count: number; materialIndex: number }[])
+    values.push(group.start, group.count, Number(group.materialIndex));
+  // Zero segment counts in Box and Plane produce NaNs in specific position and UV lanes.
+  return new ObservedEffect(
+    values.flatMap((v) =>
+      Number.isNaN(v)
+        ? [1, 0]
+        : v === Number.POSITIVE_INFINITY
+          ? [2, 0]
+          : v === Number.NEGATIVE_INFINITY
+            ? [-2, 0]
+            : [0, v],
+    ),
+  );
+}
+
 function constructorCases(
   className: string,
   entry: ICatalogClass | undefined,
@@ -365,6 +459,13 @@ function constructorCases(
     run: (ns: Ns, measure: Measure) => {
       const args = list.make(ns);
       const result = measure(() => neu(ns, className, ...args));
+      if (/^(Box|Plane|Sphere)Geometry$/u.test(className))
+        return generatedGeometry(
+          ns,
+          className,
+          result as Obj,
+          neu(ns, className, ...args) as unknown as import("three").BufferGeometry,
+        );
       if (className === "DepthTexture") {
         const texture = result as import("three").DepthTexture &
           StorageProbe & {
@@ -479,10 +580,6 @@ function observedEffect(
       groups.length,
       ...groups.flatMap((g) => [g.start, g.count, g.materialIndex]),
     ]);
-  }
-  if (method === "setDrawRange") {
-    const range = target.drawRange as { start: number; count: number };
-    return new ObservedEffect([range.start, range.count]);
   }
   if (method === "lookAt" || method.startsWith("setRotationFrom")) {
     const { x, y, z, w } = target.quaternion as Record<"x" | "y" | "z" | "w", number>;
@@ -2120,6 +2217,20 @@ function methodCase(
         );
       if (sample.isBufferGeometry && method === "toNonIndexed")
         return expandGeometry(ns, target, list.label, invoke);
+      if (sample.isBufferGeometry && method === "setDrawRange") {
+        const geometry = target as unknown as import("three").BufferGeometry;
+        const held = geometry.drawRange;
+        const answer = invoke();
+        if (answer !== undefined) return answer;
+        const range = geometry.drawRange;
+        return new ObservedEffect([
+          range.start,
+          range.count,
+          Number(held === range),
+          held.start,
+          held.count,
+        ]);
+      }
       if (sample.isBufferGeometry && method === "setIndex") {
         const buffer = target as unknown as import("three").BufferGeometry;
         const input = args[0] as import("three").BufferAttribute | number[] | null;
@@ -3354,7 +3465,56 @@ function fieldCases(
       owner: className,
       run: (ns, measure) => {
         const target = receiver(ns, className);
+        if (sample.isBufferGeometry && field === "drawRange") {
+          const geometry = target as unknown as import("three").BufferGeometry;
+          const { range, values } = measure(() => {
+            const range = geometry.drawRange;
+            return {
+              range,
+              values: [range.start, Number(range.count === Number.POSITIVE_INFINITY)],
+            };
+          }, target) as { range: typeof geometry.drawRange; values: number[] };
+          const other = receiver(ns, className) as unknown as import("three").BufferGeometry;
+          values.push(Number(range === geometry.drawRange), Number(range === other.drawRange));
+          range.start = 3;
+          values.push(
+            geometry.drawRange.start,
+            Number(geometry.drawRange.count === Number.POSITIVE_INFINITY),
+          );
+          range.count = 6;
+          values.push(
+            geometry.drawRange.start,
+            geometry.drawRange.count,
+            other.drawRange.start,
+            Number(other.drawRange.count === Number.POSITIVE_INFINITY),
+          );
+          geometry.setDrawRange(4, 7);
+          values.push(range.start, range.count, Number(range === geometry.drawRange));
+          return new ObservedEffect(values);
+        }
         const result = measure(() => target[field]);
+        if (sample.isBufferGeometry && field === "parameters") {
+          const params = result as Obj;
+          const values = geometryParameters(params);
+          const other = receiver(ns, className);
+          const mark = {};
+          params.marker = mark;
+          values.push(
+            Number(target.parameters === params),
+            Number(other.parameters === params),
+            Number((target.parameters as Obj).marker === mark),
+            Number((other.parameters as Obj).marker === undefined),
+          );
+          const cloned = (target.clone as Fn).call(target) as Obj;
+          (other.copy as Fn).call(other, target);
+          for (const copy of [cloned, other]) {
+            const copied = copy.parameters as Obj;
+            values.push(Number(copied !== params), Number(copied.marker === mark));
+            copied.marker = undefined;
+            values.push(Number(params.marker === mark));
+          }
+          return new ObservedEffect(values);
+        }
         if (field === "type" && (className === "BatchedMesh" || className === "InstancedMesh")) {
           // Three exposes "Mesh" but lookup must still return the original specialized wrapper.
           const matches = (target.getObjectsByProperty as Fn).call(target, "type", value) as Obj[];

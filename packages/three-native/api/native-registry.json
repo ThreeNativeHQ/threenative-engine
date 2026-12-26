@@ -4896,7 +4896,6 @@
         "indirectOffset",
         "morphTargetsRelative",
         "name",
-        "parameters",
         "parameters.arc",
         "parameters.capSegments",
         "parameters.depth",
@@ -4950,7 +4949,8 @@
         "index",
         "indirect",
         "morphAttributes.normal",
-        "morphAttributes.position"
+        "morphAttributes.position",
+        "parameters"
       ],
       "callbacks": [],
       "events": ["dispose"],
@@ -13319,7 +13319,6 @@
         "indirectOffset",
         "morphTargetsRelative",
         "name",
-        "parameters",
         "parameters.arc",
         "parameters.capSegments",
         "parameters.depth",
@@ -13373,7 +13372,8 @@
         "index",
         "indirect",
         "morphAttributes.normal",
-        "morphAttributes.position"
+        "morphAttributes.position",
+        "parameters"
       ],
       "callbacks": [],
       "events": ["dispose"],

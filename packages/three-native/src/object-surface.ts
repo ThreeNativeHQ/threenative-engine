@@ -62,6 +62,8 @@ function defineGeometrySurface(
   bufferAttribute?: ISurfaceClasses["bufferAttribute"],
   indexClasses?: ISurfaceClasses["indexClasses"],
 ): void {
+  const parameters = new WeakMap<object, object>();
+  const drawRanges = new WeakMap<object, object>();
   const attributeViews = new WeakMap<object, object>();
   // An index created from numbers has a typed subclass. Preserve the prototype of a supplied attribute.
   const viewed = new WeakSet<object>();
@@ -80,6 +82,71 @@ function defineGeometrySurface(
   }
   for (const geometry of [BufferGeometry, ...geometries]) {
     const prototype = geometry.prototype as Prototype & IGeometry;
+    // The engine supplies constructor values. Three exposes one mutable record and
+    // shallow-copies that record (including user edits) without rebuilding vertices.
+    const descriptor = Object.getOwnPropertyDescriptor(prototype, "parameters");
+    const readParameters = descriptor?.get;
+    if (geometry !== BufferGeometry && readParameters) {
+      Object.defineProperty(prototype, "parameters", {
+        ...descriptor,
+        get(this: object) {
+          const known = parameters.get(this);
+          if (known) return known;
+          const value = readParameters.call(this);
+          if (value) parameters.set(this, value);
+          return value;
+        },
+      });
+      for (const method of ["copy", "clone"]) {
+        const original = Object.getOwnPropertyDescriptor(prototype, method);
+        if (typeof original?.value !== "function") continue;
+        Object.defineProperty(prototype, method, {
+          ...original,
+          value(this: object, ...args: object[]) {
+            const source = (method === "clone" ? this : args[0]) as
+              | { parameters?: object; type?: string }
+              | undefined;
+            // Read before copying so nested objects are shared even on the first access.
+            const params =
+              source?.type === "InstancedBufferGeometry" ? undefined : source?.parameters;
+            const result = original.value.apply(this, args);
+            if (params) parameters.set(result, { ...params });
+            else parameters.delete(result);
+            return result;
+          },
+        });
+      }
+    }
+    // Keep one live holder per geometry. Direct field writes use the same
+    // C++ method as setDrawRange so revisions and dependent caches stay current.
+    const readRange = Object.getOwnPropertyDescriptor(prototype, "drawRange")?.get;
+    const writeRange = prototype.setDrawRange;
+    if (readRange && typeof writeRange === "function")
+      Object.defineProperty(prototype, "drawRange", {
+        configurable: true,
+        get(this: object) {
+          const known = drawRanges.get(this);
+          if (known) return known;
+          const owner = this;
+          const range = readRange.call(this) as { start: number; count: number };
+          const view = {
+            get start() {
+              return range.start;
+            },
+            set start(start: number) {
+              writeRange.call(owner, start, range.count);
+            },
+            get count() {
+              return range.count;
+            },
+            set count(count: number) {
+              writeRange.call(owner, range.start, count);
+            },
+          };
+          drawRanges.set(this, view);
+          return view;
+        },
+      });
     const index = Object.getOwnPropertyDescriptor(prototype, "index");
     const getIndex = Object.getOwnPropertyDescriptor(prototype, "getIndex");
     if (indexClasses && index?.get && getIndex?.value) {

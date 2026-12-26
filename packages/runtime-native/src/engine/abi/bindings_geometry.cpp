@@ -916,6 +916,12 @@ void registerBufferGeometry(ClassBinding& b) {
         if (found == nullptr || !found->cls.ends_with("Geometry")) throw Unsupported{"copy takes a BufferGeometry"};
         const auto& source = *static_cast<const BufferGeometry*>(found->ptr.get());
         auto& geometry = *as<BufferGeometry>(self);
+        if (geometry.type == "WireframeGeometry") {
+            for (auto* input = source.wireSource.get(); input; input = input->wireSource.get())
+                if (input == &geometry) throw Unsupported{"cyclic WireframeGeometry parameters"};
+            geometry.wireSource = source.wireSource;
+        }
+        geometry.lathePoints = source.lathePoints;
         geometry.copy(source);
         geometry.parameters = source.parameters;  // a generator's copy() keeps its parameters
         geometry.shapeParameters = source.shapeParameters;
@@ -1072,7 +1078,14 @@ void registerGeometryGenerators(Registry& classes) {
             return std::static_pointer_cast<void>(makeWireframeGeometry(nullptr));
         const BufferGeometry& source = geometryArg(store, a.at(0));
         if (!source.getAttribute("position")) throw Unsupported{"WireframeGeometry needs a geometry with a position attribute"};
-        return std::static_pointer_cast<void>(makeWireframeGeometry(&source));
+        auto geometry = makeWireframeGeometry(&source);
+        geometry->wireSource = std::static_pointer_cast<BufferGeometry>(store.find(a.at(0))->ptr);
+        return std::static_pointer_cast<void>(geometry);
+    };
+    wireframe.getters.erase("parameters");
+    wireframe.members["parameters"] = [](void* self, const Args&, Store& store) {
+        const auto& source = as<BufferGeometry>(self)->wireSource;
+        return Value::record({{"geometry", source ? store.share(source->type, source) : Value{}}});
     };
     registerGenerator(classes, "TorusGeometry", [](const Args& a) {
         return makeTorusGeometry(optional(a, 0, 1), optional(a, 1, 0.4), optional(a, 2, 12),
@@ -1092,14 +1105,32 @@ void registerGeometryGenerators(Registry& classes) {
     ClassBinding& lathe = classes["LatheGeometry"];
     registerBufferGeometry(lathe);
     lathe.ctor = [](const Args& a, Store& store) {
-        std::vector<Vector2> points{{0, -0.5}, {0.5, 0}, {0, 0.5}};
-        if (!a.empty() && a.at(0).kind != Value::Kind::Undefined) {
-            points.clear();
-            for (const Value& ref : refsOf(a.at(0))) points.push_back(store.ref<Vector2>(ref, "Vector2"));
-            if (points.size() == 1) throw Unsupported{"LatheGeometry needs at least two points"};
+        auto refs = std::make_shared<std::vector<std::shared_ptr<Vector2>>>();
+        if (a.empty() || a.at(0).kind == Value::Kind::Undefined) {
+            for (Vector2 point : {Vector2{0, -0.5}, Vector2{0.5, 0}, Vector2{0, 0.5}})
+                refs->push_back(std::make_shared<Vector2>(point));
+        } else {
+            for (const Value& ref : refsOf(a.at(0))) refs->push_back(store.shared<Vector2>(ref, "Vector2"));
+            if (refs->size() == 1) throw Unsupported{"LatheGeometry needs at least two points"};
         }
-        return std::static_pointer_cast<void>(
-            makeLatheGeometry(points, optional(a, 1, 12), optional(a, 2, 0), optional(a, 3, 6.283185307179586)));
+        std::vector<Vector2> points;
+        for (const auto& point : *refs) points.push_back(*point);
+        auto geometry = makeLatheGeometry(points, optional(a, 1, 12), optional(a, 2, 0), optional(a, 3, 6.283185307179586));
+        geometry->lathePoints = refs;
+        return std::static_pointer_cast<void>(geometry);
+    };
+    lathe.getters.erase("parameters");
+    lathe.members["parameters"] = [](void* self, const Args&, Store& store) {
+        const auto& geometry = *as<BufferGeometry>(self);
+        if (!geometry.lathePoints) throw Unsupported{"missing LatheGeometry profile"};
+        std::vector<Value> points;
+        for (const auto& point : *geometry.lathePoints) points.push_back(store.share("Vector2", point));
+        auto params = Value::record({});
+        for (const auto& [key, text] : geometry.parameters) {
+            size_t at = 0;
+            params.fields.emplace_back(key, key == "points" ? Value::array(std::move(points)) : parameterValue(text, at));
+        }
+        return params;
     };
 }
 

@@ -72,6 +72,37 @@ it("skips child enumeration before graph metadata is used or when copying shallo
 });
 
 describe("defineObjectSurface", () => {
+  it("forwards draw range writes and reads engine-side changes through the retained view", () => {
+    class Ranged extends BufferGeometry {
+      state = { start: 0, count: Number.POSITIVE_INFINITY };
+      get drawRange() {
+        const owner = this;
+        return {
+          get start() {
+            return owner.state.start;
+          },
+          get count() {
+            return owner.state.count;
+          },
+        };
+      }
+      setDrawRange(start: number, count: number) {
+        this.state = { start, count };
+      }
+    }
+    defineObjectSurface({ bufferGeometry: Ranged, geometries: [], materials: [] });
+    const geometry = new Ranged();
+    const held = geometry.drawRange as { start: number; count: number };
+    held.start = 3;
+    expect(geometry.state).toEqual({ start: 3, count: Number.POSITIVE_INFINITY });
+    held.count = 9;
+    expect(geometry.state).toEqual({ start: 3, count: 9 });
+    geometry.state = { start: 2, count: 5 };
+    expect(geometry.drawRange).toBe(held);
+    expect(held).toEqual(geometry.state);
+    expect(new Ranged().drawRange).not.toBe(held);
+  });
+
   it("enumerates geometry.attributes, so Object.entries works on an engine geometry", () => {
     class MeshStandardMaterial {}
     defineObjectSurface({

@@ -2681,8 +2681,19 @@ void attribute_fields_copy() {
     const tn_value_t badArgs[2] = {numberList(vertices, 12), numberList(outOfRange, 3)};
     tn_handle_t refused{};
     CHECK(tn_construct(ctx, "PolyhedronGeometry", badArgs, 2, &refused, &d.value) != TN_OK);  // an index naming no vertex
+    tn_value_t emptyProfile{};
+    emptyProfile.kind = TN_VALUE_ARRAY;
+    tn_handle_t lathe{};
+    CHECK(tn_construct(ctx, "LatheGeometry", &emptyProfile, 1, &lathe, &d.value) == TN_OK);
+    CHECK(tn_invoke(lathe, "getAttribute", &positionName, 1, &result, &d.value) == TN_OK);
+    CHECK(read(result.handle, "count") == 0);
+    CHECK(tn_invoke(lathe, "getIndex", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+    CHECK(read(result.handle, "count") == 0);
     const tn_value_t wireSource = ref(tetrahedron);
     CHECK(tn_construct(ctx, "WireframeGeometry", &wireSource, 1, &wireframe, &d.value) == TN_OK);
+    CHECK(tn_get(wireframe, "parameters", &result, &d.value) == TN_OK);
+    CHECK(result.kind == TN_VALUE_RECORD && result.count == 1 && text(result.values[0]) == "geometry" &&
+          result.values[1].kind == TN_VALUE_HANDLE && same(result.values[1].handle, tetrahedron));
     CHECK(tn_invoke(wireframe, "getAttribute", &positionName, 1, &result, &d.value) == TN_OK);
     CHECK(read(result.handle, "count") == 12);  // a tetrahedron's six edges, two vertices each
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);

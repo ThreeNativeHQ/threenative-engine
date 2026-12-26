@@ -691,6 +691,10 @@ std::shared_ptr<BufferGeometry> makeLatheGeometry(const std::vector<Vector2>& po
     segments = std::floor(segments);
     phiLength = std::clamp(phiLength, 0.0, kTwoPi);
     const double inverseSegments = 1.0 / segments;
+    if (points.empty()) {
+        finish(*geometry, Builder{});
+        return geometry;
+    }
     const size_t last = points.size() - 1;
     // Pre-compute the normals of the initial meridian.
     std::vector<double> initNormals;
