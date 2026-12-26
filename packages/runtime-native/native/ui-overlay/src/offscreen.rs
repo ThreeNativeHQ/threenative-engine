@@ -2233,6 +2233,44 @@ requestAnimationFrame(next);
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+    /// WebKit ends the whole process when its sandbox does not start, so such a system keeps the WebKitGTK page.
+    #[test]
+    #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]
+    fn a_system_without_the_sandbox_keeps_the_webkitgtk_page() {
+        use std::time::{Duration, Instant};
+        if std::env::var_os("TN_TEST_NO_SANDBOX").is_none() {
+            // The same system, but its bwrap is an empty file.
+            let output = std::process::Command::new("/usr/bin/bwrap")
+                .args(["--dev-bind", "/", "/", "--ro-bind", "/dev/null", "/usr/bin/bwrap", "--die-with-parent", "--"])
+                .arg(std::env::current_exe().unwrap())
+                .args(["--ignored", "--nocapture", "a_system_without_the_sandbox_keeps_the_webkitgtk_page"])
+                .env("TN_TEST_NO_SANDBOX", "1")
+                .env("TN_UI_WPE", "1")
+                .env("LIBGL_ALWAYS_SOFTWARE", "1")
+                .output()
+                .unwrap();
+            let log = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{}: {log}", output.status);
+            assert!(log.contains("TN_UI_WPE_REFUSED: WebKit's sandbox"), "{log}");
+            return;
+        }
+        let directory = std::env::temp_dir().join(format!("tn-ui-sandbox-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(
+            directory.join("index.html"),
+            "<!doctype html><script>setTimeout(() => window.webkit.messageHandlers.tnHost.postMessage('here'), 300)</script>",
+        )
+        .unwrap();
+        let mut overlay = super::spawn(directory.clone(), 640, 360).expect("the page must start");
+        let start = Instant::now();
+        while overlay.shared.take_inbound().is_none() {
+            assert!(start.elapsed() < Duration::from_secs(10), "the page must answer");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        overlay.detach();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     /// WPE has its own font and hinting, so small text was narrower than in the WebKitGTK page.
     #[test]
     #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]

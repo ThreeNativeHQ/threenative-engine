@@ -241,6 +241,8 @@ struct Page {
     size: (u32, u32),
     buttons: i32,
     counter: u64,
+    /// The number of the newest picture that went through memory.
+    read: u64,
     /// Set for good by the first picture that the graphics card cannot share.
     in_memory: Option<WholePictures>,
     main_loop: glib::MainLoop,
@@ -265,6 +267,8 @@ impl Page {
         // SAFETY: WebKit passes a live buffer of this view.
         unsafe {
             gobject::g_object_ref(buffer.cast());
+            self.counter += 1;
+            gobject::g_object_set_data(buffer.cast(), c"tn-picture".as_ptr(), self.counter as Ptr);
             if self.in_memory.is_some()
                 || gobject::g_type_check_instance_is_a(
                     buffer.cast(),
@@ -275,7 +279,6 @@ impl Page {
                 self.read(buffer);
                 return self.release(buffer as u64, -1);
             }
-            self.counter += 1;
             let mut memory =
                 gobject::g_object_get_data(buffer.cast(), c"tn-memory".as_ptr()) as u64;
             if memory == 0 {
@@ -331,6 +334,11 @@ impl Page {
 
     /// Publish a picture as the WebKitGTK page does, through memory.
     fn read(&mut self, buffer: Ptr) {
+        // SAFETY: the buffer is live, and `rendered` set its number.
+        let picture = unsafe { gobject::g_object_get_data(buffer.cast(), c"tn-picture".as_ptr()) } as u64;
+        if !is_newest(&mut self.read, picture) {
+            return;
+        }
         let pictures = self.in_memory.get_or_insert_with(|| {
             println!("TN_UI_WPE:{{\"pictures\":\"memory\"}}");
             WholePictures::default()
@@ -674,6 +682,28 @@ unsafe fn connect(
     gobject::g_signal_connect_data(object.cast(), signal.as_ptr(), Some(handler), data, None, 0);
 }
 
+/// Whether `picture` is newer than all before it. The game may refuse a picture after a newer one was read,
+/// and a still page would keep the old one on the screen.
+fn is_newest(newest: &mut u64, picture: u64) -> bool {
+    let newer = picture > *newest;
+    *newest = picture.max(*newest);
+    newer
+}
+
+/// Whether WebKit's sandbox starts here. WPE has no page without it, and ends the whole game when it fails.
+fn sandbox_starts(bwrap: &str) -> bool {
+    // The namespaces of WebKit's page process and of its bus proxy.
+    std::process::Command::new(bwrap)
+        .args(["--unshare-uts", "--unshare-pid", "--unshare-ipc", "--unshare-net", "--new-session"])
+        .args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"])
+        .args(["--", "/usr/bin/xdg-dbus-proxy", "--version"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
 /// Whether this system can show the page this way. Nothing of WPE is started when it answers no.
 pub fn wanted() -> bool {
     std::env::var("TN_UI_WPE").is_ok_and(|value| value == "1")
@@ -701,6 +731,10 @@ pub fn web_thread(
             "TN_UI_WPE_REFUSED: WPE WebKit {}.{} is older than 2.54",
             version.0, version.1
         );
+        return None;
+    }
+    if !sandbox_starts("/usr/bin/bwrap") {
+        eprintln!("TN_UI_WPE_REFUSED: WebKit's sandbox (bwrap, xdg-dbus-proxy) does not start here");
         return None;
     }
     gtk::init().ok()?; // the display and its keyboard layout, no widget
@@ -851,6 +885,7 @@ pub fn web_thread(
                 size: (width, height),
                 buttons: 0,
                 counter: 0,
+                read: 0,
                 in_memory: None,
                 main_loop: main_loop.clone(),
             });
@@ -884,4 +919,21 @@ pub fn web_thread(
         unsafe { (page.api.webkit_web_view_stop_loading)(page.view) }
     });
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_picture_that_is_refused_late_does_not_replace_a_newer_one() {
+        let mut newest = 0;
+        // The game refuses picture 2 after 3 was read through memory.
+        let shown = [1, 3, 2, 4].map(|picture| super::is_newest(&mut newest, picture));
+        assert_eq!(shown, [true, true, false, true]);
+    }
+
+    #[test]
+    fn a_system_without_the_sandbox_is_seen_before_wpe_starts() {
+        assert!(!super::sandbox_starts("/nonexistent/bwrap"));
+        assert!(!super::sandbox_starts("false"));
+    }
 }
