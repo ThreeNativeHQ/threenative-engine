@@ -1238,3 +1238,27 @@ describe("InputMap", () => {
     input.dispose();
   });
 });
+
+it("consumes the resume action until release without swallowing the next click or other actions", () => {
+  const target = new EventTarget();
+  const input = new InputMap({ fire: { mouseButtons: [0] }, jump: { keys: ["Space"] } }, target);
+  try {
+    target.dispatchEvent(pointerEvent("pointerdown", 1, 10, 10));
+    target.dispatchEvent(keyEvent("keydown", "Space"));
+    input.tick();
+    expect(input.justPressed("fire")).toBe(true);
+    input.suppressUntilRelease("fire");
+    expect(input.justPressed("fire")).toBe(false);
+    expect(input.justPressed("jump")).toBe(true);
+    input.tick();
+    expect(input.pressed("fire")).toBe(false);
+    target.dispatchEvent(pointerEvent("pointerup", 1, 10, 10));
+    input.tick();
+    expect(input.justReleased("fire")).toBe(false);
+    target.dispatchEvent(pointerEvent("pointerdown", 1, 10, 10));
+    input.tick();
+    expect(input.justPressed("fire")).toBe(true);
+  } finally {
+    input.dispose();
+  }
+});

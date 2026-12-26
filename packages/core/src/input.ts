@@ -507,6 +507,7 @@ export class InputMap {
   #padKeys: Array<string | undefined> = [];
   #padKeyIds: Array<string | undefined> = [];
   #previousPressed = new Map<string, boolean>();
+  #suppressed = new Set<string>();
   #justPressed = new Set<string>();
   #justReleased = new Set<string>();
   /**
@@ -847,7 +848,20 @@ export class InputMap {
     return true;
   }
 
+  /** Consume the current action across a menu or camera cut, including latched taps. */
+  suppressUntilRelease(name: string): void {
+    if (this.#bindings[name] === undefined) return;
+    this.#justPressed.delete(name);
+    this.#justReleased.delete(name);
+    this.#previousPressed.delete(name);
+    if (this.#held(name) || this.#latchedPressed(name)) this.#suppressed.add(name);
+  }
+
   pressed(name: string): boolean {
+    return !this.#suppressed.has(name) && this.#held(name);
+  }
+
+  #held(name: string): boolean {
     const binding = this.#bindings[name];
     if (binding === undefined) return false;
     if (
@@ -898,7 +912,11 @@ export class InputMap {
       // A press that came and went inside this frame still counts as a press. `pressed()` stays
       // instantaneous — it answers "is it down right now" — while the edge is latched, so a tap
       // reports justPressed on this frame and justReleased on the next one.
-      const current = this.pressed(name) || this.#latchedPressed(name);
+      const current = this.#held(name) || this.#latchedPressed(name);
+      if (this.#suppressed.has(name)) {
+        if (!current) this.#suppressed.delete(name);
+        continue;
+      }
       const previous = this.#previousPressed.get(name) ?? false;
       if (current && !previous) this.#justPressed.add(name);
       if (!current && previous) this.#justReleased.add(name);
@@ -933,6 +951,7 @@ export class InputMap {
     this.#pinchSample = 0;
     this.#activePadSlot = -1;
     this.#previousPressed.clear();
+    this.#suppressed.clear();
     this.#justPressed.clear();
     this.#justReleased.clear();
   }

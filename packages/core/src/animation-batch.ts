@@ -213,3 +213,41 @@ export function demo(): string {
     (globalThis as { [EXECUTOR_KEY]?: unknown })[EXECUTOR_KEY] = saved;
   }
 }
+
+type PoseRequest<M> =
+  | ((elapsed: number, mixers: M[]) => void)
+  | ((elapsed: number, mixers: M[]) => () => void);
+
+/** Keep only the latest simulation step's requests and pose them once before rendering. */
+export function createPoseBatch<M extends IPosableMixer = IPosableMixer>(
+  ctx: Pick<import("./scene.js").ICtx, "beforeRender">,
+): { beginStep(dt: number): void; push(request: PoseRequest<M>): void; dispose(): void } {
+  let pending: PoseRequest<M>[] = [];
+  let elapsed = 0;
+  const off = ctx.beforeRender(() => {
+    const dt = elapsed;
+    elapsed = 0;
+    if (pending.length === 0) return;
+    // Detach first so a pose callback can start another step without changing this one.
+    const due = pending;
+    pending = [];
+    const mixers: M[] = [];
+    const after = due.map((prepare) => prepare(dt, mixers));
+    poseMixers(mixers);
+    for (const settle of after) settle?.();
+  });
+  return {
+    beginStep(dt) {
+      pending.length = 0;
+      elapsed += dt;
+    },
+    push(request) {
+      pending.push(request);
+    },
+    dispose() {
+      off();
+      pending.length = 0;
+      elapsed = 0;
+    },
+  };
+}

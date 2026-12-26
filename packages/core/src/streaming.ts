@@ -421,3 +421,69 @@ export async function loadAll<TIn, TOut>(
   }
   return results;
 }
+
+type ProgressManager = Pick<import("three").LoadingManager, "onProgress">;
+type ProgressObserver = {
+  previous: ProgressManager["onProgress"];
+  notify: NonNullable<ProgressManager["onProgress"]>;
+  scopes: Set<() => void>;
+};
+
+const observers = new WeakMap<ProgressManager, ProgressObserver>();
+
+function observeFiles(manager: ProgressManager, count: () => void): () => void {
+  let observer = observers.get(manager);
+  if (!observer || observer.notify !== manager.onProgress) {
+    const previous = manager.onProgress;
+    const scopes = new Set<() => void>();
+    const notify = (url: string, loaded: number, total: number): void => {
+      for (const increment of scopes) increment();
+      previous?.call(manager, url, loaded, total);
+    };
+    observer = { previous, notify, scopes };
+    observers.set(manager, observer);
+    manager.onProgress = notify;
+  }
+  const current = observer;
+  current.scopes.add(count);
+  return () => {
+    current.scopes.delete(count);
+    if (current.scopes.size || observers.get(manager) !== current) return;
+    if (manager.onProgress === current.notify) manager.onProgress = current.previous;
+    observers.delete(manager);
+  };
+}
+
+/** Report external file completions and custom work to an existing startup hold. */
+export function trackStartupLoads(
+  startup: Pick<import("./scene.js").IStartupStatus, "hold">,
+  manager: ProgressManager,
+  label: string,
+  budgetMs?: number,
+): { readonly files: number; advance(): void; finish(): void } {
+  let files = 0;
+  let chunks = 0;
+  let finished = false;
+  let resolve!: () => void;
+  const done = new Promise<void>((complete) => {
+    resolve = complete;
+  });
+  startup.hold(label, done, budgetMs, () => files + chunks);
+  const detach = observeFiles(manager, () => {
+    files += 1;
+  });
+  return {
+    get files() {
+      return files;
+    },
+    advance() {
+      if (!finished) chunks += 1;
+    },
+    finish() {
+      if (finished) return;
+      finished = true;
+      detach();
+      resolve();
+    },
+  };
+}
