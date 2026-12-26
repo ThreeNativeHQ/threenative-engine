@@ -5,6 +5,7 @@
 #include "engine/scene/geometry.h"
 
 #include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -64,6 +65,42 @@ void normalized() {
 
 // The whole-attribute read answers what `getComponent` answers, for each array type and for a shortened count.
 void floatsMatchComponents() {
+    // Whole raw storage is independent of item size, count limit and normalization.
+    for (const Scalar scalar : {Scalar::F32, Scalar::F64, Scalar::I8, Scalar::U8, Scalar::I16, Scalar::U16, Scalar::I32, Scalar::U32}) {
+        const std::vector<double> samples = {0.0, -0.0, -1, 0.5, 65535, 4294967295.0, std::nan(""), INFINITY, -INFINITY};
+        auto attribute = BufferAttribute::fromDoubles(scalar, samples, 3, true);
+        attribute->setCount(1);
+        const auto before = attribute->store->writes();
+        const auto numbers = attribute->toNumbers();
+        CHECK(numbers.size() == samples.size());
+        for (uint64_t i = 0; i < numbers.size(); ++i) {
+            const double expected = attribute->raw(i);
+            CHECK(std::isnan(expected) ? std::isnan(numbers[i]) :
+                (numbers[i] == expected && std::signbit(numbers[i]) == std::signbit(expected)));
+        }
+        CHECK(attribute->store->writes() == before);
+    }
+    BufferAttribute empty(Scalar::U16, 0, 1);
+    CHECK(empty.toNumbers().empty());
+    int pulls = 0;
+    static int* pullCount = nullptr;
+    pullCount = &pulls;
+    BufferStore::pullHook = [](const BufferStore&, std::byte* data) -> uint64_t {
+        ++*pullCount;
+        const uint16_t values[] = {17, 65535, 3};
+        std::memcpy(data, values, sizeof(values));
+        return 3;
+    };
+    {
+        BufferAttribute deferred(Scalar::U16, 4, 1);
+        deferred.store->defer();
+        const auto writes = deferred.store->writes();
+        CHECK(deferred.toNumbers() == std::vector<double>({17, 65535, 3, 0}));
+        CHECK(deferred.toNumbers() == std::vector<double>({17, 65535, 3, 0}));
+        CHECK(pulls == 1 && deferred.store->writes() == writes);
+    }
+    BufferStore::pullHook = nullptr;
+    pullCount = nullptr;
     for (const Scalar scalar : {Scalar::F32, Scalar::F64, Scalar::I8, Scalar::U8, Scalar::I16, Scalar::U16, Scalar::I32, Scalar::U32})
         for (const bool normalize : {false, true}) {
             if (normalize && scalar == Scalar::F64) continue;  // refused when an attribute is made
@@ -260,10 +297,47 @@ void readsLeaveWrites() {
     CHECK(position->store->writes() != start);
 }
 
+// Group views preserve draw clipping, index width, and unusual layouts, without marking reads dirty.
+void groupViewSlices() {
+    for (const Scalar scalar : {Scalar::U16, Scalar::U32, Scalar::F32})
+        for (const int size : {1, 2})
+            for (const bool normalized : {false, true}) {
+                BufferGeometry g;
+                auto index = BufferAttribute::fromDoubles(scalar, {0, 1, 65535, 3, 4, 5, 6, 7, 8, 9, 10, 11}, size, normalized);
+                index->setCount(5);
+                g.setIndex(index);
+                g.addGroup(0, 4, 0);
+                g.addGroup(4, INFINITY, 1);
+                g.addGroup(9, 1, 2);
+                g.setDrawRange(1, 4);
+                const auto writes = index->store->writes();
+                const auto& views = g.groupViews();
+                CHECK(views.size() == 3 && views[0] && views[1] && !views[2]);
+                CHECK(views[0]->index->count() == 3 && views[1]->index->count() == 1);
+                for (uint64_t k = 0; k < 3; ++k)
+                    CHECK(views[0]->index->raw(k) == static_cast<uint32_t>(index->getX(k + 1)));
+                CHECK(views[1]->index->raw(0) == static_cast<uint32_t>(index->getX(4)));
+                CHECK(index->store->writes() == writes);
+                const bool wide = views[0]->index->raw(0) >= 65535 || views[0]->index->raw(1) >= 65535 || views[0]->index->raw(2) >= 65535;
+                CHECK(views[0]->index->store->scalar() == (wide ? Scalar::U32 : Scalar::U16));
+                const auto cached = views[0];
+                CHECK(g.groupViews()[0] == cached);
+                g.setDrawRange(2, 1);
+                const auto& regenerated = g.groupViews();
+                CHECK(regenerated[0] != cached && regenerated[0]->index->count() == 1);
+                CHECK(regenerated[0]->index->raw(0) == static_cast<uint32_t>(index->getX(2)));
+            }
+    BufferGeometry unindexed;
+    unindexed.setAttribute("position", BufferAttribute::fromFloats(std::vector<double>(15, 0), 3));
+    unindexed.addGroup(2, INFINITY, 0);
+    CHECK(unindexed.groupViews()[0]->index->toNumbers() == std::vector<double>({2, 3, 4}));
+}
+
 // three's BufferGeometryUtils.mergeGeometries, as node prints it for the same parts: each index
 // offset by the vertices before it (Uint32 from 65535 up), each attribute concatenated, and
 // mergeAttributes' first mismatch (array type, itemSize, normalized, gpuType) named with the attribute.
 void mergeFrom() {
+    groupViewSlices();
     const auto part = [](uint64_t vertices, std::vector<uint32_t> index, Scalar uv = Scalar::F32) {
         auto g = std::make_shared<BufferGeometry>();
         std::vector<double> xyz(vertices * 3);
@@ -284,6 +358,26 @@ void mergeFrom() {
     CHECK(position->store->scalar() == Scalar::F32 && position->itemSize == 3 && position->count() == 7);
     CHECK(position->raw(8) == 8.5 && position->raw(9) == 0.5 && position->raw(20) == 11.5);
     CHECK(merged.getAttribute("uv")->gpuType == 1009 && merged.getAttribute("uv")->count() == 7);
+
+    // Merging reads only the active index count, including unusual index layouts.
+    auto shortened = part(4, {3, 2, 1, 0});
+    shortened->index->setCount(2);
+    const auto indexWrites = shortened->index->store->writes();
+    BufferGeometry limited;
+    CHECK(limited.mergeFrom({a.get(), shortened.get()}, true, {"position"}).empty());
+    CHECK(limited.index->toNumbers() == std::vector<double>({0, 1, 2, 6, 5}));
+    CHECK(shortened->index->store->writes() == indexWrites);
+    auto interleaved = part(4, {});
+    interleaved->setIndex(BufferAttribute::fromDoubles(Scalar::U16, {3, 9, 1, 9}, 2));
+    BufferGeometry unusual;
+    CHECK(unusual.mergeFrom({a.get(), interleaved.get()}, true, {"position"}).empty());
+    CHECK(unusual.index->toNumbers() == std::vector<double>({0, 1, 2, 6, 4}));
+    auto normalizedIndex = part(4, {});
+    normalizedIndex->setIndex(BufferAttribute::fromDoubles(Scalar::U16, {0, 65535}, 1, true));
+    BufferGeometry normalizedMerge;
+    CHECK(normalizedMerge.mergeFrom({a.get(), normalizedIndex.get()}, true, {"position"}).empty());
+    CHECK(normalizedMerge.index->toNumbers() == std::vector<double>({0, 1, 2, 3, 4}));
+
 
     BufferGeometry wide;
     CHECK(wide.mergeFrom({part(3, {0, 1, 2}).get(), part(70000, {0, 69999, 1}).get()}, true, {"position"}).empty());

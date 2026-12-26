@@ -224,6 +224,24 @@ static inline bool shadowMasked(const shader::StandardMaterial& material, const 
 // resolution itself is material_uniforms.h, which resolves a field by the name hash the stage was laid
 // out with instead of comparing every field's name against every value: those string compares were 59%
 // of the shooter's frame memcmp time (#574).
+inline void putBoundNodes(std::vector<uint8_t>& block, size_t base,
+              std::span<const shader::UniformField* const> fields,
+              std::span<const shader::BoundUniform> values, const LightState& lights) {
+    for (const shader::UniformField* fieldPtr : fields) {
+        const auto& field = *fieldPtr;
+        if (field.shadowLightId != shader::kNoShadowLight) {
+            put(block, base, &field, lights.shadowMatrix(field.shadowLightId));
+            continue;
+        }
+        const shader::BoundUniform* found = shader::findBoundUniform(values, field);
+        if (found == nullptr) continue;
+        if (field.type.scalar == shader::Type::Scalar::Bool ||
+            found->values.size() != size_t(field.type.rows) * field.type.cols)
+            throw std::runtime_error("TN_TSL_UNIFORM_TYPE: " + field.name);
+        shader::writeUniform(std::span(block).subspan(base), field, found->values);
+    }
+}
+
 inline void putNodes(std::vector<uint8_t>& block, size_t base,
               std::span<const shader::UniformField* const> fields,
               const shader::MaterialNodes& nodes, float time, float delta, const LightState& lights) {
@@ -244,6 +262,27 @@ inline void putNodes(std::vector<uint8_t>& block, size_t base,
             throw std::runtime_error("TN_TSL_UNIFORM_TYPE: " + field.name);
         shader::writeUniform(std::span(block).subspan(base), field, found->values);
     }
+}
+
+// Both stages see the same live material and frame clock. Resolve that graph once per draw,
+// then write each stage's own layout. Keep the single-stage path for draws with only one stage.
+inline void putNodesPair(std::vector<uint8_t>& block,
+              size_t firstBase, std::span<const shader::UniformField* const> first,
+              size_t secondBase, std::span<const shader::UniformField* const> second,
+              const shader::MaterialNodes& nodes, float time, float delta, const LightState& lights) {
+    if (first.empty()) {
+        putNodes(block, secondBase, second, nodes, time, delta, lights);
+        return;
+    }
+    if (second.empty()) {
+        putNodes(block, firstBase, first, nodes, time, delta, lights);
+        return;
+    }
+    thread_local std::vector<shader::BoundUniform> values;
+    const std::array<double, 2> clock{time, delta};
+    shader::bindMaterialUniforms(values, nodes, clock);
+    putBoundNodes(block, firstBase, first, values, lights);
+    putBoundNodes(block, secondBase, second, values, lights);
 }
 
 inline void putNodes(std::vector<uint8_t>& block, size_t base, const shader::StageModule& stage,
@@ -379,9 +418,13 @@ inline BufferStore* vertexSourceOf(const DrawItem& item, const shader::VertexAtt
 // Bit i set: the vertex stage's attribute i is one of the draw's InstancedBufferAttributes.
 inline uint64_t instanceStepMask(const shader::StageModule& vertex, const DrawItem& item) {
     uint64_t mask = 0;
-    for (std::size_t i = 0; i < vertex.attributes.size() && i < 64; ++i)
-        for (const DrawItem::CustomAttribute& custom : *item.attributes)
-            if (custom.perInstance && custom.name == vertex.attributes[i].name) mask |= uint64_t(1) << i;
+    // Regular (per-vertex) attributes cannot set a bit. Visit the usually sparse
+    // instanced attributes first instead of scanning every regular attribute for each slot.
+    for (const DrawItem::CustomAttribute& custom : *item.attributes) {
+        if (!custom.perInstance) continue;
+        for (std::size_t i = 0; i < vertex.attributes.size() && i < 64; ++i)
+            if (custom.name == vertex.attributes[i].name) mask |= uint64_t(1) << i;
+    }
     return mask;
 }
 

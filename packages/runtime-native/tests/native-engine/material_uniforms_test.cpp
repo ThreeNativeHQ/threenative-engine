@@ -30,10 +30,40 @@ const UniformField* fieldNamed(const StageModule& stage, const std::string& name
     return nullptr;
 }
 
+// A borrowed walk must visit exactly the previous fixed-slot order and custom MRT slots.
+void materialGraphOrder() {
+    MaterialNodes nodes;
+    nodes.colorNode = graph::uniform("color", Type::f32(), {1});
+    nodes.positionNode = graph::uniform("position", Type::f32(), {2});
+    nodes.fogNode = graph::uniform("fog", Type::f32(), {3});
+    nodes.maskShadowNode = graph::uniform("shadow", Type::f32(), {4});
+    nodes.mrt = {{"a", graph::uniform("mrtA", Type::f32(), {5})}, {"b", {}}};
+    std::vector<const graph::NodeData*> expected{
+        nodes.colorNode.get(), nodes.positionNode.get(), nullptr, nullptr, nullptr,
+        nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+        nodes.fogNode.get(), nullptr, nullptr, nullptr, nullptr, nodes.maskShadowNode.get(),
+        nodes.mrt[0].node.get(), nullptr};
+    std::vector<const graph::NodeData*> actual;
+    nodes.forEachGraph([&](const graph::Node& node) { actual.push_back(node.get()); });
+    CHECK(actual == expected);
+    const auto fixed = nodes.graphs();
+    CHECK(fixed.size() == 20);
+    for (std::size_t i = 0; i < fixed.size(); ++i) CHECK(fixed[i].get() == expected[i]);
+    std::vector<BoundUniform> bindings;
+    const std::array<double, 2> clock{1.0, 0.016};
+    bindMaterialUniforms(bindings, nodes, clock);
+    CHECK(bindings.size() == 7);
+    graph::setUniformValues(nodes.colorNode, {17});
+    bindMaterialUniforms(bindings, nodes, clock);
+    UniformField color("color", Type::f32(), 0, 4);
+    CHECK(findBoundUniform(bindings, color)->values[0] == 17);
+}
+
 // One draw resolves its material against a stage field by field. Both sides carry the name's hash, so a
 // field the draw does not bind costs a word compare and only a bound field compares names. Before this
 // every field compared its name against every bound value (59% of the shooter's frame memcmp time, #574).
 void materialUniformsResolveByNameHash() {
+    materialGraphOrder();
     const StageModule stage = stageOf({
         {"nodeTint", Type::vec(3)}, {"time", Type::f32()},  {"roughness", Type::f32()},
         {"metalness", Type::f32()}, {"diffuse", Type::vec(3)}, {"emissive", Type::vec(3)},
