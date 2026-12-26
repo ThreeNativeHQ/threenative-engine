@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 type Ptr = *mut c_void;
 
@@ -517,7 +518,11 @@ unsafe extern "C" fn explicit_sync(_display: Ptr) -> c_int {
 }
 thread_local! {
     static FORMATS: std::cell::Cell<Ptr> = const { std::cell::Cell::new(null_mut()) };
+    /// When the last picture was, or will be, answered as shown.
+    static SHOWN: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
 }
+/// A little below the page's own clock of 60 a second, so a page that draws on that clock is not held back.
+const PICTURE_INTERVAL: Duration = Duration::from_millis(15);
 
 unsafe extern "C" fn render_buffer(
     view: Ptr,
@@ -527,9 +532,16 @@ unsafe extern "C" fn render_buffer(
     _: *mut *mut g::GError,
 ) -> c_int {
     Page::with(|page| page.rendered(buffer));
-    // The page draws its next picture on its own clock of 60 a second, as the WebKitGTK page does.
+    // This answer starts the next picture of a CSS animation, which has no other clock: at once, a page with one
+    // drew 190 pictures a second, and none but the newest reached the game. A change after a pause waits for nothing.
+    let now = Instant::now();
+    let due = SHOWN.with(|shown| {
+        let due = shown.get().map_or(now, |last| (last + PICTURE_INTERVAL).max(now));
+        shown.set(Some(due));
+        due
+    });
     let (view, buffer) = (view as usize, gobject::g_object_ref(buffer.cast()) as usize);
-    glib::source::idle_add_full(glib::Priority::HIGH, move || {
+    glib::source::timeout_add_local_full(due - now, glib::Priority::HIGH, move || {
         Page::with(|page| (page.api.wpe_view_buffer_rendered)(view as Ptr, buffer as Ptr));
         gobject::g_object_unref(buffer as *mut gobject::GObject);
         glib::ControlFlow::Break

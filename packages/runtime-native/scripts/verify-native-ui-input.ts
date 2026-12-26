@@ -39,7 +39,12 @@ try {
     "ordinary_controls_use_native_focus_and_editing",
     "a_page_frame_is_read_as_soon_as_webkit_commits_it",
     "a_page_that_keeps_talking_does_not_hold_the_exit",
-    ...(wpe ? ["a_page_whose_pictures_cannot_be_shared_is_shown_and_does_not_grow"] : []),
+    ...(wpe
+      ? [
+          "a_page_whose_pictures_cannot_be_shared_is_shown_and_does_not_grow",
+          "a_css_animation_draws_no_more_than_the_page_clock",
+        ]
+      : []),
   ])
     await run("cargo", [
       "test",

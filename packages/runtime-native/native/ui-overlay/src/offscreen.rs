@@ -2206,6 +2206,28 @@ requestAnimationFrame(next);
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+    /// Nothing paced a CSS animation in WPE: it drew three times the pictures the game could show.
+    #[test]
+    #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]
+    fn a_css_animation_draws_no_more_than_the_page_clock() {
+        use std::time::Duration;
+        std::env::set_var("TN_UI_WPE", "1");
+        std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+        let directory = std::env::temp_dir().join(format!("tn-ui-pace-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("index.html"), r#"<!doctype html>
+<style>@keyframes go { to { transform: translateX(200px) } }</style>
+<div style="width:64px;height:64px;background:red;animation:go 1s linear infinite alternate"></div>"#).unwrap();
+        let mut overlay = super::spawn(directory.clone(), 320, 180).expect("WPE WebKit must start");
+        std::thread::sleep(Duration::from_secs(2));
+        let before = overlay.shared.frames.published();
+        std::thread::sleep(Duration::from_secs(3));
+        let drawn = overlay.shared.frames.published() - before;
+        assert!((120..=210).contains(&drawn), "{drawn} pictures in 3 s, not 180");
+        overlay.detach();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     /// GDK's own 60 Hz clock stood between the page's frame and its read: 33 ms at the median, now 3.
     #[test]
     #[ignore = "requires an X11 display with WebKitGTK; run through test:ui-native"]
