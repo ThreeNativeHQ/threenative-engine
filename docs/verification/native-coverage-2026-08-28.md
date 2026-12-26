@@ -28,7 +28,7 @@ targets could not be built and are named below.
 | `src/workers/` | 641 | 560 | 87.36% |
 | **TOTAL** | **86324** | **70375** | **81.52%** |
 
-Source digest: `sha256:334cf033e1848d29091b0bd4fc9ced3de5b37173ba770224e4d59958fa2d50eb`
+Source digest: `sha256:143c714fa3c84af64077c1742e2fcf021549b0284bd5ac0c7036eed08e4d9d9e`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
@@ -94,6 +94,12 @@ change requires this opt-in command to refresh the record.
 - `threenative-physics-actuation-bindings-test`: TN_ENABLE_NATIVE_PHYSICS=OFF
 - `threenative-video-recorder-state-test`: TN_ENABLE_VIDEO=OFF
 <!-- native-coverage-generated:end -->
+
+The 2026-12-26 Windows priority probe update carries forward the Linux measurements from
+`ba71421d` (digest `334cf033e1848d29091b0bd4fc9ced3de5b37173ba770224e4d59958fa2d50eb`).
+Only the `_WIN32` branch of the player and its Windows/macOS Node probe changed among
+the hashed inputs. Neither runs in the Linux coverage suite. The input digest was refreshed
+without a new coverage run.
 
 ## Floor changes
 

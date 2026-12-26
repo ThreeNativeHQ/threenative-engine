@@ -941,13 +941,15 @@ struct ThreadPlacement {
 struct ThreadPlacement {
     bool priority = false;
     DWORD game = 0;
+    bool gameMmcss = false;
     std::chrono::steady_clock::time_point lastSweep{};
     std::string reported;
 
     void start() {
         game = GetCurrentThreadId();
         priority = surfaceConfig().priority;
-        if (priority && mystral::platform::joinGamesTask()) ++gMmcssJoined;
+        gameMmcss = priority && mystral::platform::joinGamesTask();
+        if (gameMmcss) ++gMmcssJoined;
         sweep();
     }
     /** This process and its descendants (WebView2's) run in HIGH_PRIORITY_CLASS; a child does not inherit it. */
@@ -994,6 +996,8 @@ struct ThreadPlacement {
         // The highest background value is reported: every other background thread reads at or below it.
         const std::string line = "game=" + text(readGame) + " render=" + text(readRender) + " present=" + text(readPresent) +
                                  " background=" + text(background) + " source=" + (priority ? "SetThreadPriority" : "none") +
+                                 " gameTid=" + std::to_string(game) + " renderTid=" + std::to_string(render) +
+                                 " presentTid=" + std::to_string(present) + " gameMmcss=" + (gameMmcss ? "1" : "0") +
                                  (priority ? " mmcss=" + std::to_string(gMmcssJoined.load()) + "/" +
                                                  std::to_string(1 + (present != 0) + (render != 0))
                                            : std::string()) +
