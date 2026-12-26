@@ -286,6 +286,34 @@ Reproducer: `bash benchmark/geometry-cpu/run-streaming-cull.sh /tmp/streaming-cu
    Compact draw sorting was screened separately. The candidate had small-cohort regression or
    inconsistent gains beyond noise, so the original draw ordering implementation remains unchanged.
 
+5. A draw whose program reads authored material uniforms in both vertex and fragment stages
+   now walks the live graph once, sharing the bound values while still writing each stage's
+   own offsets and keeping conflict and type checks. The one-stage writer is unchanged;
+   no material data survives a draw. Used immediately adjacent in the primary draw and fast-quad
+   paths, not across passes or callbacks. Portable test on the actual renderer helpers proves
+   one fewer redundant conflict comparison (baseline 4, candidate 3), live edits, conflicts,
+   both one-stage orders, missing fields, untouched padding and type rejection. Production
+   renderer TU syntax checked on the pinned Dawn headers.
+
+   | Draws / stage contents | Before (ms) | After (ms) | Pairs beyond noise | Repeat before → after (ms) / pairs |
+   | --- | ---: | ---: | ---: | ---: |
+   | 64 / fragment only | 0.003536 | 0.003354 | 0/5 | 0.003935 → 0.004278 / 1/5 |
+   | 1,000 / fragment only | 0.079881 | 0.067597 | 4/5 | 0.069187 → 0.062614 / 0/5 |
+   | 1,000 / both | 0.122355 | 0.087520 | 5/5 | 0.118503 → 0.092383 / 5/5 |
+   | 4,000 / both | 0.472836 | 0.409155 | 3/5 | 0.413563 → 0.345342 / 4/5 |
+   | 4,000 / richer both | 0.939178 | 0.736552 | 1/5 | 0.896502 → 0.664031 / 2/5 |
+
+   The 1,000-draw two-stage lane saves 22–28% in two independent runs, both 5/5 beyond
+   A/A spread. Large lanes directionally improve but are noisy; do not claim those as stable
+   gains. Single-stage controls do not establish a gain or regression; the original fragment-only
+   writer was restored after the first refactoring screen regressed it. Each final run uses the
+   same binaries, three A/A processes and five alternating pairs per row; 1,600 matching paired
+   output hashes combined. This measures uniform CPU binding, excluding actual draw/GPU execution.
+   Reproduce: `bash benchmark/geometry-cpu/run-node-stages.sh /tmp/node-stages 3 /path/to/pinned-dawn`.
+   [Final observations](../../../benchmark/geometry-cpu/results-node-stages-2026-12-26.json),
+   [repeat](../../../benchmark/geometry-cpu/results-node-stages-repeat-2026-12-26.json),
+   [rejected factored one-stage writer screen](../../../benchmark/geometry-cpu/results-node-stages-screen-2026-12-26.json).
+
 Remaining work: current hardware first-use trace; per-store content duplicate and use chronology;
 actual settlement A/B; draw-plan miss counters and targeted reuse; image
 staging only if the real trace warrants it. Keep other open PR owners' changes separate.

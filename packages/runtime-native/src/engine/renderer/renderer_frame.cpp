@@ -2219,8 +2219,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             if (field.name == "spriteNoAttenuation") put(frameUniforms_, v, &field,
                 std::array<double, 1>{!item.spriteSizeAttenuation && camera.projectionMatrix[11] == -1 ? 1.0 : 0.0});
         }
-        putNodes(frameUniforms_, v, program.vertexNodeUniforms, *item.nodes, frameTime_, frameDelta_, lights);
-        putNodes(frameUniforms_, f, program.fragmentNodeUniforms, *item.nodes, frameTime_, frameDelta_, lights);
+        putNodesPair(frameUniforms_, v, program.vertexNodeUniforms, f, program.fragmentNodeUniforms,
+                     *item.nodes, frameTime_, frameDelta_, lights);
         std::size_t gpuCullPlanIndex = 0;
         if (!compilation && mainGpuCulled[opaqueIdx]) {
             // PRD-914 Phase 3: the draw keeps its full packed store; the compute pass writes its surviving original
@@ -6243,10 +6243,9 @@ bool Renderer::encodeFastQuad(const Mesh& mesh, std::array<double, 4> clear) {
     if (!fastQuad_.vertexNodeUniforms.empty() || !fastQuad_.fragmentNodeUniforms.empty()) {
         static const LightState kEmptyLights{};
         frameUniforms_ = fastQuad_.baseUniforms;
-        putNodes(frameUniforms_, fastQuad_.vertexOffset, fastQuad_.vertexNodeUniforms, mesh.material->nodes, frameTime_,
-                 frameDelta_, kEmptyLights);
-        putNodes(frameUniforms_, fastQuad_.fragmentOffset, fastQuad_.fragmentNodeUniforms, mesh.material->nodes,
-                 frameTime_, frameDelta_, kEmptyLights);
+        putNodesPair(frameUniforms_, fastQuad_.vertexOffset, fastQuad_.vertexNodeUniforms,
+                     fastQuad_.fragmentOffset, fastQuad_.fragmentNodeUniforms, mesh.material->nodes,
+                     frameTime_, frameDelta_, kEmptyLights);
         const uint64_t bytes = frameUniforms_.size();
         if (bytes > 0 && (uploadedUniforms_.size() != bytes ||
                           std::memcmp(frameUniforms_.data(), uploadedUniforms_.data(), bytes) != 0)) {
