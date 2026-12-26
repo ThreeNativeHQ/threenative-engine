@@ -21,19 +21,18 @@
 //! little-endian host is `B,G,R,A` — premultiplied, because cairo's ARGB32 is. The composite side
 //! uploads it as `BGRA8Unorm` and blends with `src = One`, which is what premultiplied means.
 //!
-//! **The web view must not use accelerated compositing.** A `GtkOffscreenWindow` has no `GdkWindow`
-//! to host a GL surface, and WebKit does not fall back from that — it aborts the process with
-//! "GDK is not able to create a GL context: The current backend does not support OpenGL" (measured;
-//! `probe-gtk-offscreen` with `TN_GTK_COMPOSITING=1` exits 134). So `hardware_acceleration_policy`
-//! is pinned to `Never` and the page rasterizes on the CPU inside the web process. That is the
-//! measured cost this backend carries, and the reason the snapshot cadence below is demand-driven
-//! rather than a fixed 60 Hz.
+//! **The page composites on the graphics card and hands its frames over in shared memory.** A
+//! `GtkOffscreenWindow` cannot host a GL surface, and WebKit's older GL path aborts on one ("GDK is
+//! not able to create a GL context"). Its DMA-BUF renderer forced to shared memory needs no GL in
+//! this process: the web process draws with the card and the frame arrives as pixels. On the CPU a
+//! full-screen menu with moving layers reached 3 to 6 pictures a second; on the card it reaches 60.
+//! Where that path is off (`gpu_compositing`) the page rasterizes on the CPU, as before.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -41,7 +40,7 @@ use std::time::{Duration, Instant};
 use gtk::prelude::*;
 use javascriptcore::ValueExt as _;
 use webkit2gtk::{
-    SettingsExt, SnapshotOptions, SnapshotRegion, URISchemeRequestExt, UserContentManagerExt,
+    SettingsExt, SnapshotOptions, SnapshotRegion, URISchemeRequestExt, URISchemeResponseExt, UserContentManagerExt,
     WebContextExt, WebView, WebViewExt,
 };
 
@@ -50,6 +49,20 @@ use webkit2gtk::{
 fn compositor_capture_enabled() -> bool {
     std::env::var("TN_UI_OVERLAY_CAPTURE").map_or(true, |value| value != "snapshot")
 }
+
+/// Whether the page composites on the graphics card. From WebKitGTK 2.54 (the version this was
+/// measured on) the web process does so without a window and hands the frames over in shared memory;
+/// `abi.rs` asks for that. A caller who turns WebKit's DMA-BUF renderer off gets the CPU path.
+fn gpu_compositing() -> bool {
+    std::env::var("WEBKIT_DISABLE_DMABUF_RENDERER").map_or(true, |value| value == "0")
+        // SAFETY: two getters of the loaded library, no state.
+        && unsafe { (webkit2gtk::ffi::webkit_get_major_version(), webkit2gtk::ffi::webkit_get_minor_version()) } >= (2, 54)
+}
+
+/// WebKitGTK 2.54 paints a composited `::before` or `::after` at `z-index:-1`, that has only a border
+/// image, behind its parent's own background: a button's animated glow was gone until a hover. An
+/// outline nobody sees keeps the order. A page's own outline still wins over this user style.
+pub const LAYER_ORDER_STYLE: &str = "*::before,*::after{outline:1px solid transparent}";
 
 /// The private script-message channel the page reports keyboard focus on.
 ///
@@ -75,31 +88,32 @@ const IDLE_INTERVAL: Duration = Duration::from_millis(250);
 /// How often the web thread looks for work from the game. This is the ceiling on pointer latency.
 const SERVICE_INTERVAL: Duration = Duration::from_millis(8);
 
-/// The compositor capture's coverage layer: a full-viewport, near-invisible plate (alpha 1/255).
+/// The compositor capture's coverage plate: a full-viewport, near-invisible layer (alpha 1/255).
 ///
-/// WebKitGTK's compositor hands the host a buffer holding only the region it repainted when the
-/// view background is not opaque, so a frame is complete only if the whole surface was damaged. This
-/// layer is that damage: `will-change: transform` makes it a layer of its own and the `data-tn-fx`
-/// attribute moves it by 0.01 px, which repaints the surface each time `COMPOSITOR_NUDGE` runs. It
-/// overhangs the surface by 1 px: at `inset:0` the moved layer left pixel (0,0) uncovered, every
-/// second capture read as partial, and three in a row dropped the overlay to `get_snapshot` for
-/// good (about 200 ms a frame, measured on a HUD). An
-/// attribute rather than a class or a custom property, because a page that rewrites `className`
-/// drops a class and a custom property on the root does not repaint the layer. Every pixel the
-/// layer covers is non-zero, so a zero word in a buffer means the buffer is partial. It sits over
-/// everything and takes no input.
+/// WebKitGTK's compositor hands the host a buffer that holds only the region it repainted, and zero
+/// everywhere else, while GTK reports the whole surface as damaged. The plate makes the difference
+/// readable: every pixel WebKit repaints is non-zero, a cleared one too, so a zero word means "not
+/// repainted, keep the pixel from before". It overhangs the surface by 1 px so that its moved copy
+/// still covers pixel (0,0), sits over everything and takes no input.
+///
+/// It stands still. Moving it repaints the whole page on the CPU, 130 to 280 ms for a full-screen
+/// menu at 1920x1080, and it was moved for every capture: a hover showed seconds late.
+/// `COMPOSITOR_NUDGE` moves it once, when there is no picture to keep pixels from. An attribute
+/// rather than a class or a custom property, because a page that rewrites `className` drops a class
+/// and a custom property on the root repaints nothing.
 const COMPOSITOR_STYLE: &str = "html::before{content:'';position:fixed;inset:-1px;pointer-events:none;\
-background:rgba(0,0,0,.004);will-change:transform;z-index:2147483647}\
+background:rgba(0,0,0,.004);z-index:2147483647}\
 html[data-tn-fx]::before{transform:translateX(.01px)}";
 
-/// Moves the coverage layer, so the next compositor frame covers the whole surface.
+/// Moves the coverage plate, so the next compositor frame covers the whole surface.
 const COMPOSITOR_NUDGE: &str = "document.documentElement.toggleAttribute('data-tn-fx')";
 
 /// What the coverage layer leaves on a pixel nothing else touched: premultiplied BGRA, alpha 1.
 const COVERAGE_PIXEL: u32 = 0x0100_0000;
 
-/// How long a compositor capture may wait for a complete frame before it counts as missed.
-const COMPOSITOR_TIMEOUT: Duration = Duration::from_millis(250);
+/// How long a request for a complete frame may wait before it counts as missed. A full-screen page
+/// takes up to 300 ms to paint on a free core, and the first one paints while the game loads.
+const COMPOSITOR_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Consecutive missed captures after which the overlay goes back to `get_snapshot` for good.
 const COMPOSITOR_MISS_LIMIT: u32 = 3;
@@ -111,6 +125,64 @@ const PACE_MARGIN: Duration = Duration::from_millis(8);
 /// Attach waits this long for the web thread to say whether it came up.
 const READY_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// A rectangle of the picture in pixels.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Which 64 x 64 tiles of a picture changed. A HUD changes a few small places far from each other, so
+/// one rectangle around them would be the whole screen.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Tiles {
+    columns: usize,
+    rows: usize,
+    set: Vec<bool>,
+}
+
+impl Tiles {
+    const SIDE: usize = 64;
+
+    fn new(width: usize, height: usize, set: bool) -> Self {
+        let (columns, rows) = (width.div_ceil(Self::SIDE), height.div_ceil(Self::SIDE));
+        Self { columns, rows, set: vec![set; columns * rows] }
+    }
+
+    fn any(&self) -> bool {
+        self.set.contains(&true)
+    }
+
+    fn add(&mut self, other: &Self) {
+        debug_assert_eq!((self.columns, self.rows), (other.columns, other.rows));
+        for (tile, more) in self.set.iter_mut().zip(&other.set) {
+            *tile |= more;
+        }
+    }
+
+    /// The changed tiles as rectangles inside `width` x `height`: neighbors in a row of tiles are one.
+    fn rects(&self, width: usize, height: usize) -> Vec<Rect> {
+        let mut rects = Vec::new();
+        for (row, tiles) in self.set.chunks_exact(self.columns.max(1)).enumerate() {
+            let mut column = 0;
+            while let Some(start) = tiles[column..].iter().position(|set| *set).map(|at| at + column) {
+                column = tiles[start..].iter().position(|set| !*set).map_or(self.columns, |at| at + start);
+                let (x, y) = (start * Self::SIDE, row * Self::SIDE);
+                rects.push(Rect {
+                    x: x as u32,
+                    y: y as u32,
+                    width: ((column * Self::SIDE).min(width) - x) as u32,
+                    height: ((y + Self::SIDE).min(height) - y) as u32,
+                });
+            }
+        }
+        rects
+    }
+}
+
 /// One completed web-view frame, shared between the web thread and the game thread.
 ///
 /// The pixels are behind an `Arc` so publishing never copies: the web thread compares the buffer it
@@ -121,6 +193,10 @@ struct Frame {
     height: u32,
     stride: u32,
     counter: u64,
+    /// What changed since the frame `base`, so the game copies only that to the graphics card.
+    dirty: Tiles,
+    base: u64,
+    published_at: Instant,
 }
 
 /// The newest frame, and the buffer the game is already looking at.
@@ -139,7 +215,7 @@ static EPOCH: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::n
 #[derive(Default)]
 pub struct Mailbox {
     state: Mutex<MailboxState>,
-    held: Mutex<Option<Frame>>,
+    held: Mutex<(Option<Frame>, Vec<Rect>)>,
     /// When the game last took a frame, and how long its frames take (moving average), in
     /// microseconds since `EPOCH`. Zero until the game has taken two. The web thread paces its
     /// captures against these: a frame it makes sooner than the game takes one is overwritten
@@ -147,6 +223,9 @@ pub struct Mailbox {
     last_acquire_us: AtomicU64,
     frame_us: AtomicU64,
     counter: AtomicU64,
+    /// Distinct frames the game took, and how old the last one was when it took it.
+    taken: AtomicU64,
+    age_us: AtomicU64,
 }
 
 /// What the game thread is told about the frame it is currently holding.
@@ -160,11 +239,26 @@ pub struct FrameView {
     pub height: u32,
     pub stride: u32,
     pub counter: u64,
+    /// What changed since the frame `base`. It lives as long as `pixels`.
+    pub dirty: *const Rect,
+    pub dirty_count: usize,
+    pub base: u64,
 }
 
 impl Mailbox {
-    fn publish(&self, pixels: Arc<Vec<u8>>, width: u32, height: u32, stride: u32) {
+    /// `dirty` is what changed since the frame published before this one.
+    fn publish(&self, pixels: Arc<Vec<u8>>, width: u32, height: u32, stride: u32, mut dirty: Tiles) {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        // A frame the game never took leaves its own change to this one.
+        let base = match state.pending.take() {
+            Some(missed) => {
+                if (missed.width, missed.height) == (width, height) {
+                    dirty.add(&missed.dirty);
+                }
+                missed.base
+            }
+            None => state.published,
+        };
         state.published += 1;
         state.pending = Some(Frame {
             pixels,
@@ -172,6 +266,9 @@ impl Mailbox {
             height,
             stride,
             counter: state.published,
+            dirty,
+            base,
+            published_at: Instant::now(),
         });
         self.counter.store(state.published, Ordering::Release);
     }
@@ -179,6 +276,11 @@ impl Mailbox {
     /// How many frames the web view has published. Monotonic for the life of the overlay.
     pub fn published(&self) -> u64 {
         self.counter.load(Ordering::Acquire)
+    }
+
+    /// Pictures published, pictures the game took, and how old the last one was then, in microseconds.
+    pub fn counts(&self) -> (u64, u64, u64) {
+        (self.published(), self.taken.load(Ordering::Relaxed), self.age_us.load(Ordering::Relaxed))
     }
 
     /// Time since the game last took a frame, and how long its frames take.
@@ -211,21 +313,27 @@ impl Mailbox {
             .pending
             .take()
         {
-            *held = Some(pending);
+            self.taken.fetch_add(1, Ordering::Relaxed);
+            self.age_us.store(pending.published_at.elapsed().as_micros() as u64, Ordering::Relaxed);
+            held.1 = pending.dirty.rects(pending.width as usize, pending.height as usize);
+            held.0 = Some(pending);
         }
-        held.as_ref().map(|frame| FrameView {
+        held.0.as_ref().map(|frame| FrameView {
             pixels: frame.pixels.as_ptr(),
             length: frame.pixels.len(),
             width: frame.width,
             height: frame.height,
             stride: frame.stride,
             counter: frame.counter,
+            dirty: held.1.as_ptr(),
+            dirty_count: held.1.len(),
+            base: frame.base,
         })
     }
 
     /// Drop the retained frame. Detach only; the game does not release between frames.
     pub fn release(&self) {
-        *self.held.lock().unwrap_or_else(|error| error.into_inner()) = None;
+        self.held.lock().unwrap_or_else(|error| error.into_inner()).0 = None;
     }
 }
 
@@ -253,6 +361,8 @@ pub enum Command {
 #[derive(Default)]
 pub struct Shared {
     pub frames: Mailbox,
+    /// The pictures of a WPE page, which stay on the graphics card.
+    pub pictures: crate::wpe::SharedFrames,
     commands: Mutex<VecDeque<Command>>,
     inbound: Mutex<Vec<String>>,
     /// Set when the web thread could not start at all, so attach can report it rather than hang.
@@ -260,10 +370,43 @@ pub struct Shared {
     /// Whether the page holds the keyboard: a focused input, textarea, select or the open list.
     /// Reported by the page on every focus change, read by the game loop before it forwards a key.
     keyboard_captured: AtomicBool,
+    /// How often the game asked for messages and had them all: at least once in each of its frames.
+    asked: AtomicU64,
+    /// The web thread already has a wake for the commands in the queue.
+    woken: AtomicBool,
+}
+
+thread_local! {
+    /// The web thread's driver, for a wake from another thread.
+    static DRIVER: RefCell<std::rc::Weak<RefCell<Driver>>> = const { RefCell::new(std::rc::Weak::new()) };
+    /// The page committed a frame that the driver has not read yet.
+    static FRAME_WAITS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl Shared {
-    pub fn push_command(&self, command: Command) {
+    /// Queue a command, and wake the web thread for it. Its timer alone let a state of the game wait up
+    /// to `SERVICE_INTERVAL` before the page heard of it, half a picture at 60 Hz.
+    pub fn send(self: &Arc<Self>, command: Command) {
+        if matches!(command, Command::Post(_)) {
+            crate::wpe::POSTED.fetch_add(1, Ordering::Release);
+        }
+        self.push_command(command);
+        if self.woken.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let shared = Arc::clone(self);
+        gtk::glib::source::idle_add_full(gtk::glib::Priority::DEFAULT, move || {
+            shared.woken.store(false, Ordering::Release);
+            let driver = DRIVER.with(|driver| driver.borrow().upgrade());
+            match driver {
+                Some(driver) => Driver::service(&driver),
+                None => crate::wpe::service(),
+            }
+            gtk::glib::ControlFlow::Break
+        });
+    }
+
+    fn push_command(&self, command: Command) {
         let mut queue = self
             .commands
             .lock()
@@ -282,7 +425,7 @@ impl Shared {
         }
     }
 
-    fn take_command(&self) -> Option<Command> {
+    pub(crate) fn take_command(&self) -> Option<Command> {
         self.commands
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -302,6 +445,12 @@ impl Shared {
         self.keyboard_captured.store(captured, Ordering::Release);
     }
 
+    /// The page's process is gone. The keys and presses are the game's again until the next page asks for them.
+    pub(crate) fn page_is_gone(&self) {
+        self.set_keyboard_captured(false);
+        self.push_inbound(r#"{"type":"tn:hit-regions","regions":[]}"#.to_string());
+    }
+
     /// Whether the page holds the keyboard. Called on the game thread.
     pub fn keyboard_captured(&self) -> bool {
         self.keyboard_captured.load(Ordering::Acquire)
@@ -311,27 +460,72 @@ impl Shared {
     pub fn take_inbound(&self) -> Option<String> {
         let mut queue = self.inbound.lock().unwrap_or_else(|error| error.into_inner());
         if queue.is_empty() {
+            self.asked.fetch_add(1, Ordering::Release);
             return None;
         }
         Some(queue.remove(0))
+    }
+
+    /// Runs `then` on the web thread when the game still runs a moment after its page's process died. A signal to the
+    /// whole process group ends that process first, and the player is about to quit: it asks for no more messages,
+    /// however long it takes to close.
+    pub(crate) fn when_the_game_goes_on(self: &Arc<Self>, then: impl FnOnce() + 'static) {
+        let (shared, mut then) = (Arc::clone(self), Some(then));
+        let asked = shared.asked.load(Ordering::Acquire);
+        gtk::glib::timeout_add_local(Duration::from_millis(300), move || {
+            if shared.asked.load(Ordering::Acquire) - asked < 3 {
+                return gtk::glib::ControlFlow::Continue;
+            }
+            if let Some(then) = then.take() {
+                then();
+            }
+            gtk::glib::ControlFlow::Break
+        });
+    }
+}
+
+/// The page that a player with a HUD shows, and the empty one that takes a dead HUD off the screen.
+pub(crate) const PAGE: &str = "threenative://localhost/index.html";
+const NO_PAGE: &str = "about:blank";
+
+/// What to load after the page's process died. A page that dies at once each time must not hold a core for ever.
+#[derive(Default)]
+pub(crate) struct Revival {
+    died: Vec<Instant>,
+}
+
+impl Revival {
+    /// The page again, up to 3 times a minute. Then the empty page, once.
+    pub(crate) fn next(&mut self, now: Instant) -> Option<&'static str> {
+        self.died.retain(|at| now.duration_since(*at) < Duration::from_secs(60));
+        self.died.push(now);
+        match self.died.len() {
+            1..=3 => Some(PAGE),
+            4 => {
+                eprintln!("TN_UI_PAGE_GONE: the HUD's page died 4 times in a minute, so the game goes on without it");
+                Some(NO_PAGE)
+            }
+            _ => None,
+        }
     }
 }
 
 /// The attached overlay: the web thread, and what the game talks to.
 pub struct Overlay {
     pub shared: Arc<Shared>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    /// Says that the web thread has closed the page.
+    closed: Option<Receiver<()>>,
 }
 
 impl Overlay {
     pub fn detach(&mut self) {
-        self.shared.push_command(Command::Stop);
+        self.shared.send(Command::Stop);
         self.shared.frames.release();
-        if let Some(thread) = self.thread.take() {
-            // Bounded: the web thread sees `Stop` on its next service tick. Joining rather than
-            // detaching because a wrecked web view outliving its window is worse than a bounded
-            // wait at shutdown.
-            let _ = thread.join();
+        if let Some(closed) = self.closed.take() {
+            // The web thread sees `Stop` at once. Waited for, because a wrecked web view outliving
+            // its window is worse than a short wait at shutdown.
+            // A page that is still on its way up answers late, and a plugin that hangs never lets it.
+            let _ = closed.recv_timeout(READY_TIMEOUT);
         }
     }
 }
@@ -342,19 +536,32 @@ impl Drop for Overlay {
     }
 }
 
-/// Start the web view on its own thread and wait until it is up.
+/// Start the web view on its own thread, and wait until it is known which page can come up. The page itself comes
+/// later: the first start on a PC lets GStreamer read every plugin, for seconds, and the game does not wait for that.
 pub fn spawn(ui_root: PathBuf, width: u32, height: u32) -> Result<Overlay, ()> {
     let shared = Arc::new(Shared::default());
     let (ready_tx, ready_rx) = channel::<bool>();
     let thread_shared = Arc::clone(&shared);
+    let (closing, closed) = channel();
     let thread = std::thread::Builder::new()
         .name("tn-ui-web".to_string())
-        .spawn(move || web_thread(ui_root, width, height, thread_shared, ready_tx))
+        .spawn(move || {
+            if !web_thread(ui_root, width, height, thread_shared, ready_tx) {
+                return;
+            }
+            let _ = closing.send(());
+            // WebKit can deadlock when the thread of its run loop exits: a message that arrives then
+            // takes the same two locks in the other order, and the game never quit. GTK runs on one
+            // thread for the life of a process, so this one sleeps until the process ends.
+            loop {
+                std::thread::park();
+            }
+        })
         .map_err(|_| ())?;
     match ready_rx.recv_timeout(READY_TIMEOUT) {
         Ok(true) => Ok(Overlay {
             shared,
-            thread: Some(thread),
+            closed: Some(closed),
         }),
         Ok(false) | Err(_) => {
             cancel_startup(&shared, thread);
@@ -374,17 +581,36 @@ fn cancel_startup(shared: &Shared, thread: std::thread::JoinHandle<()>) {
 }
 
 /// The web thread: GDK init, one web view, one main loop, and nothing else ever touches it.
+/// Answers whether GTK started here.
 fn web_thread(
     ui_root: PathBuf,
     width: u32,
     height: u32,
     shared: Arc<Shared>,
     ready: Sender<bool>,
-) {
+) -> bool {
+    let (why, repair) = match crate::wpe::refused() {
+        Some(why) => (why.to_string(), ""),
+        None => match crate::wpe::web_thread(ui_root.clone(), width, height, Arc::clone(&shared), &ready) {
+            Ok(()) => return true,
+            Err(why) => (why, " WPE WebKit 2.54 or later repairs it. Arch: pacman -S wpewebkit. Debian 14 or later: apt install libwpewebkit-2.0-1 bubblewrap xdg-dbus-proxy. Debian 13, Ubuntu 24.04 and Fedora have no such version."),
+        },
+    };
+    // The player set this for a WPE page (v8_main.cpp). Here it only costs a film 20 % of a core more. A value from
+    // outside stays. Other threads run by now, but a removal moves entries in place, unlike a new one.
+    const FILM: &str = "WEBKIT_GST_DISABLE_GL_SINK";
+    let outside = std::fs::read("/proc/self/environ").unwrap_or_default();
+    if !outside.split(|byte| *byte == 0).any(|entry| entry.starts_with(FILM.as_bytes())) {
+        std::env::remove_var(FILM);
+    }
+    if why != "TN_UI_WPE=0" {
+        eprintln!("Warning: TN_UI_PAGE_SLOW: the HUD runs on the slower WebKitGTK page: {why}.{repair}");
+    }
+    println!("TN_UI_PAGE:{{\"engine\":\"webkitgtk\",\"why\":{why:?}}}");
     if gtk::init().is_err() {
         shared.failed.store(true, Ordering::Release);
         let _ = ready.send(false);
-        return;
+        return false;
     }
     // A replay pins `prefers-reduced-motion` for the page. WebKitGTK answers it from GTK's
     // `gtk-enable-animations`, which otherwise follows the desktop: 0 is no preference, 1 is reduce.
@@ -395,7 +621,12 @@ fn web_thread(
         settings.set_gtk_enable_animations(pin != "1");
     }
     if shared.failed.load(Ordering::Acquire) {
-        return;
+        return true;
+    }
+
+    // From here on nothing falls back, so the game goes on. See `spawn`.
+    if ready.send(true).is_err() {
+        return true;
     }
 
     let context = webkit2gtk::WebContext::new();
@@ -442,6 +673,16 @@ fn web_thread(
         &[],
     ));
 
+    if gpu_compositing() {
+        content_manager.add_style_sheet(&webkit2gtk::UserStyleSheet::new(
+            LAYER_ORDER_STYLE,
+            webkit2gtk::UserContentInjectedFrames::AllFrames,
+            webkit2gtk::UserStyleLevel::User,
+            &[],
+            &[],
+        ));
+    }
+
     let compositor = compositor_capture_enabled();
     if compositor {
         content_manager.add_style_sheet(&webkit2gtk::UserStyleSheet::new(
@@ -454,11 +695,21 @@ fn web_thread(
     }
 
     let settings = webkit2gtk::Settings::new();
-    // See the module comment: accelerated compositing aborts the process on an offscreen window.
-    settings.set_hardware_acceleration_policy(webkit2gtk::HardwareAccelerationPolicy::Never);
+    // See the module comment.
+    settings.set_hardware_acceleration_policy(if gpu_compositing() {
+        webkit2gtk::HardwareAccelerationPolicy::Always
+    } else {
+        webkit2gtk::HardwareAccelerationPolicy::Never
+    });
+
+    // The page is the player's own program, so its sound waits for no gesture, as wry's own views do.
+    let policies = webkit2gtk::WebsitePolicies::builder()
+        .autoplay(webkit2gtk::AutoplayPolicy::Allow)
+        .build();
 
     let view = webkit2gtk::WebView::builder()
         .web_context(&context)
+        .website_policies(&policies)
         .user_content_manager(&content_manager)
         .settings(&settings)
         .build();
@@ -466,9 +717,27 @@ fn web_thread(
     // so nothing the page forgets to style arrives as an opaque plate over the world.
     view.set_background_color(&gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
 
+    // Without an audio sink the web process aborts on the first media element it loads, so such a
+    // system keeps WebKit's media switched off by leaving the view out of any on-screen window, and
+    // the page is told: `play()` rejects, as a browser's does for a film it cannot decode.
+    let media = gstreamer_has(c"autoaudiosink");
+    if !media {
+        eprintln!("{MEDIA_UNAVAILABLE}");
+        content_manager.add_script(&webkit2gtk::UserScript::new(
+            "HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException('no media backend', 'NotSupportedError'));",
+            webkit2gtk::UserContentInjectedFrames::AllFrames,
+            webkit2gtk::UserScriptInjectionTime::Start,
+            &[],
+            &[],
+        ));
+    }
     let window = gtk::OffscreenWindow::new();
     window.set_size_request(width as i32, height as i32);
-    window.add(&view);
+    if media {
+        enter_window_unseen(&view, &window);
+    } else {
+        window.add(&view);
+    }
     window.show_all();
 
     let driver = Rc::new(RefCell::new(Driver::new(
@@ -480,15 +749,11 @@ fn web_thread(
         compositor,
     )));
 
-    // The compositor capture reads the view when WebKit commits a frame. `try_borrow_mut`: a frame
-    // committed while the driver is mid-service is read at the next one, the request still waits.
-    let damaged = Rc::clone(&driver);
-    window.connect_damage_event(move |_, _| {
-        if let Ok(mut driver) = damaged.try_borrow_mut() {
-            driver.damaged();
-        }
-        false
-    });
+    DRIVER.with(|slot| *slot.borrow_mut() = Rc::downgrade(&driver));
+
+    if compositor {
+        read_frames_as_committed(&window);
+    }
 
     let loaded = Rc::clone(&driver);
     let loaded_handler = view.connect_load_changed(move |_, event| {
@@ -505,14 +770,26 @@ fn web_thread(
         gtk::glib::ControlFlow::Continue
     });
 
-    view.load_uri("threenative://localhost/index.html");
+    let (gone, revival) = (Arc::clone(&shared), Rc::new(RefCell::new(Revival::default())));
+    view.connect_web_process_terminated(move |view, reason| {
+        gone.page_is_gone();
+        let (view, revival) = (view.downgrade(), Rc::clone(&revival));
+        gone.when_the_game_goes_on(move || {
+            eprintln!("TN_UI_PAGE_DIED: {reason:?}");
+            let next = revival.borrow_mut().next(Instant::now());
+            if let (Some(view), Some(uri)) = (view.upgrade(), next) {
+                view.load_uri(uri);
+            }
+        });
+    });
+    view.load_uri(PAGE);
 
     let main_loop = gtk::glib::MainLoop::new(None, false);
     {
         let mut borrowed = driver.borrow_mut();
         borrowed.main_loop = Some(main_loop.clone());
     }
-    if !shared.failed.load(Ordering::Acquire) && ready.send(true).is_ok() {
+    if !shared.failed.load(Ordering::Acquire) {
         main_loop.run();
     }
     service.remove();
@@ -522,11 +799,104 @@ fn web_thread(
     // No service or load callback can query this window after destruction. Detaching the view
     // first leaves any outstanding snapshot callback with a live view of its own.
     unsafe { window.destroy() };
+    true
+}
+
+/// Reads each frame of the page as soon as WebKit commits it.
+///
+/// GDK paints an offscreen window on a 60 Hz clock of its own, out of step with the page's: a frame
+/// waited 10 ms on average and up to 17 ms for it, and a faster page lost frames. The driver draws the
+/// view itself, so GDK is told to paint nothing, and its notice of the change starts the read.
+fn read_frames_as_committed(window: &gtk::OffscreenWindow) {
+    use gtk::glib::translate::ToGlibPtr;
+    unsafe extern "C" fn committed(_: *mut gtk::gdk::ffi::GdkWindow, _: *mut gtk::cairo::ffi::cairo_region_t) {
+        if FRAME_WAITS.replace(true) {
+            return;
+        }
+        gtk::glib::source::idle_add_local_full(gtk::glib::Priority::HIGH_IDLE, || {
+            FRAME_WAITS.set(false);
+            if let Some(driver) = DRIVER.with(|driver| driver.borrow().upgrade()) {
+                driver.borrow_mut().committed();
+            }
+            gtk::glib::ControlFlow::Break
+        });
+    }
+    let window = window.window().expect("a shown window has a GDK window");
+    // SAFETY: a live window of this thread, and a handler that only queues work for the same thread.
+    unsafe { gtk::gdk::ffi::gdk_window_set_invalidate_handler(window.to_glib_none().0, Some(committed)) };
+    window.freeze_updates();
+}
+
+pub(crate) const MEDIA_UNAVAILABLE: &str = "TN_UI_MEDIA_UNAVAILABLE: the page's video and audio do not play: GStreamer has no autoaudiosink. \
+     Install gst-plugins-good and gst-plugins-base (Debian: gstreamer1.0-plugins-good, -base).";
+
+/// Whether GStreamer, which WebKitGTK plays media with and has already linked, has `element`.
+pub(crate) fn gstreamer_has(element: &std::ffi::CStr) -> bool {
+    use std::ffi::{c_char, c_int, c_void};
+    extern "C" {
+        fn dlopen(file: *const c_char, mode: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+    type Init = unsafe extern "C" fn(*mut c_int, *mut c_void, *mut c_void) -> c_int;
+    type Find = unsafe extern "C" fn(*const c_char) -> *mut c_void;
+    const RTLD_NOW: c_int = 2;
+    // SAFETY: the two symbols have these signatures in GStreamer 1.x; the factory reference that a
+    // hit returns is kept for the life of the process.
+    unsafe {
+        let library = dlopen(c"libgstreamer-1.0.so.0".as_ptr(), RTLD_NOW);
+        if library.is_null() {
+            return false;
+        }
+        let init = dlsym(library, c"gst_init_check".as_ptr());
+        let find = dlsym(library, c"gst_element_factory_find".as_ptr());
+        if init.is_null() || find.is_null() {
+            return false;
+        }
+        let init: Init = std::mem::transmute(init);
+        let find: Find = std::mem::transmute(find);
+        init(std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) != 0
+            && !find(element.as_ptr()).is_null()
+    }
+}
+
+/// WebKitGTK loads no media element of a view that is in no on-screen window, and it takes a
+/// `GtkOffscreenWindow` for none: a `<video>` or `<audio>` waits for ever and a `MediaSource` never
+/// opens. So the view first enters a window that is never shown, which WebKit counts, and leaves it
+/// without being told: the class's `hierarchy_changed` is taken away for that move.
+fn enter_window_unseen(view: &WebView, window: &gtk::OffscreenWindow) {
+    use gtk::glib::translate::ToGlibPtr;
+    let unseen = gtk::Window::new(gtk::WindowType::Toplevel);
+    // Realized and never mapped: WebKit asks its GdkWindow where it is.
+    unseen.realize();
+    unseen.add(view);
+    // WebKit queries the monitor when the view realizes. Give it a real GdkWindow
+    // first and preserve that window across the move to the offscreen container.
+    view.realize();
+    window.realize();
+    let widget: *mut gtk::ffi::GtkWidget = view.upcast_ref::<gtk::Widget>().to_glib_none().0;
+    // SAFETY: a live widget's first field is its class, a `GtkWidgetClass`; only this thread runs GTK.
+    unsafe {
+        let class = (*widget.cast::<gtk::glib::gobject_ffi::GTypeInstance>())
+            .g_class
+            .cast::<gtk::ffi::GtkWidgetClass>();
+        let notice = (*class).hierarchy_changed.take();
+        gtk::ffi::gtk_widget_reparent(widget, window.upcast_ref::<gtk::Widget>().to_glib_none().0);
+        (*class).hierarchy_changed = notice;
+    }
+    // An outstanding snapshot can keep the view alive after the main loop exits.
+    view.add_weak_ref_notify_local(move || unsafe { unseen.destroy() });
 }
 
 /// Answer one `threenative://` request out of the staged UI directory.
-fn serve(root: &Path, request: &webkit2gtk::URISchemeRequest) {
-    let path = request.path().map(|value| value.to_string()).unwrap_or_default();
+/// A file of the staged UI, as the page asked for it.
+pub(crate) struct StagedFile {
+    pub body: Vec<u8>,
+    pub content_type: &'static str,
+    /// Set when `body` is a part of the file.
+    pub content_range: Option<String>,
+}
+
+pub(crate) fn staged_file(root: &Path, path: &str, range: Option<&str>) -> Option<StagedFile> {
     let relative = path.trim_start_matches('/');
     let relative = if relative.is_empty() {
         "index.html"
@@ -541,21 +911,70 @@ fn serve(root: &Path, request: &webkit2gtk::URISchemeRequest) {
         .ok()
         .zip(root.canonicalize().ok())
         .is_some_and(|(file, root)| file.starts_with(root));
-    match (inside, std::fs::read(&target)) {
-        (true, Ok(body)) => {
+    if !inside {
+        return None;
+    }
+    let mut body = std::fs::read(&target).ok()?;
+    // WebKit's media source asks for byte ranges, and takes a whole file answered to one
+    // for an error: a page's `<audio src>` then never plays.
+    let total = body.len() as u64;
+    let range = range.and_then(|value| byte_range(value, total));
+    if let Some((first, last)) = range {
+        body.truncate(last as usize + 1);
+        body.drain(..first as usize);
+    }
+    Some(StagedFile {
+        body,
+        content_type: content_type(relative),
+        content_range: range.map(|(first, last)| format!("bytes {first}-{last}/{total}")),
+    })
+}
+
+fn serve(root: &Path, request: &webkit2gtk::URISchemeRequest) {
+    let path = request.path().map(|value| value.to_string()).unwrap_or_default();
+    let range = request.http_headers().and_then(|headers| headers.one("Range"));
+    match staged_file(root, &path, range.as_deref()) {
+        Some(file) => {
+            let body = gtk::glib::Bytes::from_owned(file.body);
             let length = body.len() as i64;
-            let stream =
-                gtk::gio::MemoryInputStream::from_bytes(&gtk::glib::Bytes::from_owned(body));
-            request.finish(&stream, length, Some(content_type(relative)));
+            let stream = gtk::gio::MemoryInputStream::from_bytes(&body);
+            let response = webkit2gtk::URISchemeResponse::new(&stream, length);
+            response.set_content_type(file.content_type);
+            let headers = soup::MessageHeaders::new(soup::MessageHeadersType::Response);
+            headers.append("Accept-Ranges", "bytes");
+            match &file.content_range {
+                Some(range) => {
+                    headers.append("Content-Range", range);
+                    response.set_status(206, Some("Partial Content"));
+                }
+                None => response.set_status(200, Some("OK")),
+            }
+            response.set_http_headers(headers);
+            request.finish_with_response(&response);
         }
-        _ => {
+        None => {
             let mut error = gtk::glib::Error::new(
                 gtk::gio::IOErrorEnum::NotFound,
-                &format!("threenative://{relative} is not in the staged UI"),
+                &format!("threenative://{path} is not in the staged UI"),
             );
             request.finish_error(&mut error);
         }
     }
+}
+
+/// The first and last byte that a `Range: bytes=…` header asks of `total` bytes: one range, open at
+/// either end. Anything else is answered with the whole file.
+fn byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
+    let (first, last) = header.strip_prefix("bytes=")?.split_once('-')?;
+    let end = total.checked_sub(1)?;
+    let (first, last) = if first.is_empty() {
+        (total.saturating_sub(last.parse().ok()?), end)
+    } else if last.is_empty() {
+        (first.parse().ok()?, end)
+    } else {
+        (first.parse().ok()?, last.parse::<u64>().ok()?.min(end))
+    };
+    (first <= last).then_some((first, last))
 }
 
 /// The page script that gives a `<select>` its list, because this host cannot.
@@ -578,8 +997,9 @@ fn serve(root: &Path, request: &webkit2gtk::URISchemeRequest) {
 /// it is a broken one.
 ///
 /// It reports whether the page holds the keyboard through the private `tnKeyFocus` channel, which
-/// is what lets the host forward keys to a focused control and leave every other key to the game.
-const NATIVE_SELECT_SCRIPT: &str = r#"
+/// is what lets the host forward keys to a focused control, or to a menu that set `data-tn-keyboard`
+/// on its root element, and leave every other key to the game.
+pub(crate) const NATIVE_SELECT_SCRIPT: &str = r#"
 (function () {
   var host = window.tnHost
     || (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.tnHost);
@@ -593,7 +1013,8 @@ const NATIVE_SELECT_SCRIPT: &str = r#"
 
   function reportKeyFocus() {
     var active = document.activeElement;
-    var holds = !!active && (active.isContentEditable
+    var holds = document.documentElement.hasAttribute('data-tn-keyboard')
+      || !!active && (active.isContentEditable
       || active.tagName === 'INPUT' || active.tagName === 'TEXTAREA'
       || active.tagName === 'SELECT' || active.hasAttribute('data-tn-native-select'));
     var handlers = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.tnKeyFocus;
@@ -711,6 +1132,9 @@ const NATIVE_SELECT_SCRIPT: &str = r#"
     }
   }, true);
 
+  // A menu asks for every key with <html data-tn-keyboard>, focused control or not.
+  new MutationObserver(reportKeyFocus).observe(document, { subtree: true, attributeFilter: ['data-tn-keyboard'] });
+  document.addEventListener('DOMContentLoaded', reportKeyFocus);
   document.addEventListener('focusin', reportKeyFocus, true);
   document.addEventListener('focusout', reportKeyFocus, true);
 })();
@@ -731,6 +1155,11 @@ fn content_type(path: &str) -> &'static str {
         Some("woff2") => "font/woff2",
         Some("woff") => "font/woff",
         Some("ttf") => "font/ttf",
+        Some("mp3") => "audio/mpeg",
+        Some("ogg" | "oga" | "opus") => "audio/ogg",
+        Some("wav") => "audio/wav",
+        Some("mp4" | "m4s") => "video/mp4",
+        Some("webm") => "video/webm",
         _ => "application/octet-stream",
     }
 }
@@ -842,7 +1271,7 @@ fn write_snapshot_line(line: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-fn emit_snapshot_line(line: &str) {
+pub fn emit_snapshot_line(line: &str) {
     if let Err(error) = write_snapshot_line(line) {
         use std::io::Write;
         let _ = writeln!(std::io::stderr().lock(), "UI snapshot diagnostic write failed: {error}");
@@ -890,11 +1319,15 @@ struct Driver {
     /// Time the last completion spent copying and comparing, so the trace can separate WebKit's
     /// raster/IPC from this thread's own read of it.
     last_read: Duration,
+    /// The parts of the last compositor read: WebKit drawing into the surface, then the copy out.
+    last_draw: Duration,
+    last_copy: Duration,
     last_report: Instant,
     /// The bytes published last, kept so an unchanged frame is not published at all.
     previous: Option<Arc<Vec<u8>>>,
-    /// Buffers to write the next snapshot into, so a static HUD is not an allocation per tick.
-    pool: Vec<Vec<u8>>,
+    /// Buffers to write the next picture into. The game reads the one it took last until it takes
+    /// another, so a few go round: a new one for each picture was 8 MB to fault in and to free.
+    pool: BufferPool,
     /// Force one full invalidation before the next snapshot.
     ///
     /// Only the first request after create, and the first after a resize: at those points the page
@@ -905,11 +1338,16 @@ struct Driver {
     force_draw: bool,
     /// Whether captures read the page's compositor frames rather than asking for a snapshot.
     /// Starts true unless `TN_UI_OVERLAY_CAPTURE=snapshot`, and goes false for good after
-    /// `COMPOSITOR_MISS_LIMIT` captures in a row that never produced a complete frame.
+    /// `COMPOSITOR_MISS_LIMIT` requests in a row that never produced a complete frame.
+    ///
+    /// The page drives this one: each frame it commits is merged into `previous`, a page that does
+    /// not change costs nothing, and only a driver without a `previous` asks for a whole frame.
     compositor: bool,
-    /// Compositor captures in a row that timed out, and frames dropped for being partial.
+    /// Requests in a row that timed out, and partial frames dropped for want of a `previous`.
     misses: u32,
     partial_frames: u64,
+    /// The last input or post the page has not answered with a frame yet.
+    woken_at: Option<Instant>,
     /// The surface the view is drawn into, kept between frames and replaced when the size changes.
     surface: Option<gtk::cairo::ImageSurface>,
     /// Moving average of a capture's round trip, which the pacing aims by.
@@ -941,13 +1379,16 @@ impl Driver {
             requests: 0,
             last_round_trip: Duration::ZERO,
             last_read: Duration::ZERO,
+            last_draw: Duration::ZERO,
+            last_copy: Duration::ZERO,
             last_report: Instant::now(),
             previous: None,
-            pool: Vec::new(),
+            pool: BufferPool::default(),
             force_draw: true,
             compositor,
             misses: 0,
             partial_frames: 0,
+            woken_at: None,
             surface: None,
             capture_time: Duration::ZERO,
             paced: std::env::var("TN_UI_OVERLAY_PACE").map_or(true, |value| value != "off"),
@@ -963,7 +1404,7 @@ impl Driver {
         let now = self.last_report;
         let waiting = in_flight_since.map(|at| at.elapsed().as_millis()).unwrap_or(0);
         emit_snapshot_line(&format!(
-            "TN_UI_SNAPSHOT:{{\"requests\":{},\"inFlight\":{},\"waitingMs\":{},\"lastRoundTripMs\":{},\"intervalMs\":{},\"quietMs\":{},\"counter\":{},\"capture\":\"{}\",\"partialFrames\":{},\"gameFrameMs\":{}}}",
+            "TN_UI_SNAPSHOT:{{\"requests\":{},\"inFlight\":{},\"waitingMs\":{},\"lastRoundTripMs\":{},\"intervalMs\":{},\"quietMs\":{},\"counter\":{},\"capture\":\"{}\",\"partialFrames\":{},\"gameFrameMs\":{},\"taken\":{},\"ageMs\":{:.1},\"drawMs\":{:.1},\"copyMs\":{:.1}}}",
             self.requests,
             in_flight_since.is_some(),
             waiting,
@@ -973,14 +1414,20 @@ impl Driver {
             self.shared.frames.published(),
             if self.compositor { "compositor" } else { "snapshot" },
             self.partial_frames,
-            self.shared.frames.game_pacing().1.as_millis()
+            self.shared.frames.game_pacing().1.as_millis(),
+            self.shared.frames.taken.load(Ordering::Relaxed),
+            self.shared.frames.age_us.load(Ordering::Relaxed) as f64 / 1000.0,
+            self.last_draw.as_secs_f64() * 1000.0,
+            self.last_copy.as_secs_f64() * 1000.0
         ));
     }
 
     fn loaded(&mut self) {
         self.loaded = true;
         // The first paint is worth asking for immediately: this is the frame that carries the
-        // loading screen, and the game is still compiling modules behind it.
+        // loading screen, and the game is still compiling modules behind it. A frame of the document
+        // before this one is nothing to keep pixels from.
+        self.previous = None;
         self.cadence.wake(Instant::now());
     }
 
@@ -1029,7 +1476,9 @@ impl Driver {
         }
         let waiting = this.in_flight.then_some(this.in_flight_since);
         this.report(waiting);
-        if this.loaded && !this.in_flight && this.cadence.due(Instant::now()) && this.pace_open() {
+        // The page commits its own frames to `committed`: polling it would only repaint what it shows.
+        let wanted = !this.compositor || this.previous.is_none();
+        if this.loaded && wanted && !this.in_flight && this.cadence.due(Instant::now()) && this.pace_open() {
             this.request(driver);
         }
     }
@@ -1127,7 +1576,9 @@ impl Driver {
 
     /// A request arrived from the game: the page is about to change, so stop backing off.
     fn wake(&mut self) {
-        self.cadence.wake(Instant::now());
+        let now = Instant::now();
+        self.woken_at = Some(now);
+        self.cadence.wake(now);
     }
 
     fn resize(&mut self, width: u32, height: u32) {
@@ -1138,8 +1589,10 @@ impl Driver {
         self.window.set_size_request(width as i32, height as i32);
         self.view.set_size_request(width as i32, height as i32);
         // The page has not painted at the new size, so the next snapshot needs one forced
-        // invalidation or it reads the old-size backing store.
+        // invalidation or it reads the old-size backing store. A frame of the old size, or of a
+        // turned one with as many bytes, is nothing to keep pixels from.
         self.force_draw = true;
+        self.previous = None;
         self.wake();
     }
 
@@ -1165,7 +1618,7 @@ impl Driver {
         trace_snapshot("request", self.requests, "");
     }
 
-    /// Ask the page for a frame that covers the whole surface. `damaged` takes it from there and
+    /// Ask the page for a frame that covers the whole surface. `committed` takes it from there and
     /// `service` gives up on it after `COMPOSITOR_TIMEOUT`.
     fn request_compositor(&mut self) {
         self.begin_request();
@@ -1206,22 +1659,34 @@ impl Driver {
         self.settle(read, now);
     }
 
-    /// A compositor frame was committed. Take it if a capture is waiting and the frame is whole.
-    fn damaged(&mut self) {
-        trace_snapshot("damage", self.requests, &format!(",\"waiting\":{}", self.in_flight));
-        if !self.compositor || !self.in_flight {
+    /// The page committed a frame: merge what it repainted into the picture, and publish a change.
+    fn committed(&mut self) {
+        trace_snapshot("commit", self.requests, &format!(",\"waiting\":{}", self.in_flight));
+        if !self.compositor {
             return;
         }
         let read_started = Instant::now();
-        let Some(read) = self.read_view() else {
+        // Also before the page has loaded: WebKit sends no next frame until this one is drawn.
+        let read = self.read_view();
+        if !self.loaded {
+            return;
+        }
+        let Some(read) = read else {
+            // With a picture to keep from, only a read that failed gets here, and what that frame
+            // repainted does not come again: `service` asks for a whole one.
             self.partial_frames += 1;
+            self.previous = None;
             return;
         };
+        let now = Instant::now();
+        // From the request, or from the input or post that the page answers with this frame.
+        let asked = self.in_flight.then_some(self.in_flight_since);
+        if let Some(asked) = asked.or(self.woken_at) {
+            self.last_round_trip = now.duration_since(asked);
+        }
+        self.woken_at = None;
         self.in_flight = false;
         self.misses = 0;
-        let now = Instant::now();
-        self.last_round_trip = self.in_flight_since.elapsed();
-        self.capture_time = (self.capture_time * 3 + self.last_round_trip) / 4;
         self.last_read = read_started.elapsed();
         self.settle(Some(read), now);
     }
@@ -1239,35 +1704,33 @@ impl Driver {
             ));
             self.compositor = false;
             self.force_draw = true;
+            if let Some(window) = self.window.window() {
+                window.thaw_updates();
+            }
         }
     }
 
     /// Publish what a capture read, or back off when it read nothing usable.
-    fn settle(&mut self, read: Option<(u32, u32, u32, Vec<u8>, bool)>, now: Instant) {
-        let Some((width, height, stride, buffer, unchanged)) = read else {
+    fn settle(&mut self, read: Option<Picture>, now: Instant) {
+        let Some(Picture { width, height, stride, pixels, dirty }) = read else {
             // A snapshot that failed or came back in a shape we cannot upload: try again, but not
             // in a tight loop, so a permanently broken web view cannot spin a core.
             self.cadence.settled(now, false);
             self.trace_settled(now, false);
             return;
         };
-        if unchanged {
-            self.pool.push(buffer);
-        } else {
-            let published = Arc::new(buffer);
-            self.shared
-                .frames
-                .publish(Arc::clone(&published), width, height, stride);
-            if let Some(previous) = self.previous.replace(published) {
-                // Only recyclable when nobody else is holding it: the mailbox keeps its own
-                // reference to whatever it published, and the game holds one across a frame.
-                if let Ok(recycled) = Arc::try_unwrap(previous) {
-                    self.pool.push(recycled);
-                }
+        let changed = dirty.any();
+        if changed {
+            self.pool.changed(&dirty);
+            if let Some(previous) = self.previous.replace(Arc::clone(&pixels)) {
+                self.pool.keep(previous, dirty.clone());
             }
+            self.shared.frames.publish(pixels, width, height, stride, dirty);
+        } else {
+            self.pool.keep(pixels, dirty);
         }
-        self.cadence.settled(now, !unchanged);
-        self.trace_settled(now, !unchanged);
+        self.cadence.settled(now, changed);
+        self.trace_settled(now, changed);
     }
 
     /// The decision this completion bought, in the durations the composite trace can be read against.
@@ -1294,7 +1757,7 @@ impl Driver {
     fn read(
         &mut self,
         result: Result<gtk::cairo::Surface, gtk::glib::Error>,
-    ) -> Option<(u32, u32, u32, Vec<u8>, bool)> {
+    ) -> Option<Picture> {
         let surface = result.ok()?;
         surface.flush();
         let mut image = gtk::cairo::ImageSurface::try_from(surface).ok()?;
@@ -1310,20 +1773,16 @@ impl Driver {
             return None;
         }
         let previous = self.previous.clone();
-        let mut buffer = self.pool.pop().unwrap_or_default();
+        let (mut pixels, _) = self.pool.take(width as usize, height as usize, stride as usize);
         let unchanged = copy_and_compare(
             &data[..length],
             stride as usize,
             previous.as_deref().map(Vec::as_slice),
-            &mut buffer,
+            Arc::get_mut(&mut pixels).expect("the pool hands out buffers nobody reads"),
         );
-        Some((
-            width as u32,
-            height as u32,
-            stride as u32,
-            buffer,
-            unchanged,
-        ))
+        let (width, height) = (width as u32, height as u32);
+        let dirty = Tiles::new(width as usize, height as usize, !unchanged);
+        Some(Picture { width, height, stride: stride as u32, pixels, dirty })
     }
 }
 
@@ -1338,8 +1797,11 @@ impl Driver {
     }
 
     /// Draw the view into the kept surface and copy it out, or `None` when the frame is partial.
-    fn read_view(&mut self) -> Option<(u32, u32, u32, Vec<u8>, bool)> {
+    fn read_view(&mut self) -> Option<Picture> {
         use gtk::cairo::{Context, Format, ImageSurface, Operator};
+        // A compositor commit can beat GTK's layout pass. Drawing the unallocated view
+        // raises a GTK critical, even if it still reports the previous frame's dimensions.
+        self.window.check_resize();
         let (width, height) = (self.view.allocated_width(), self.view.allocated_height());
         if width <= 0 || height <= 0 {
             return None;
@@ -1348,6 +1810,7 @@ impl Driver {
             self.surface = Some(ImageSurface::create(Format::ARgb32, width, height).ok()?);
         }
         let surface = self.surface.as_mut()?;
+        let drawing = Instant::now();
         {
             let context = Context::new(&*surface).ok()?;
             context.set_operator(Operator::Clear);
@@ -1356,25 +1819,115 @@ impl Driver {
             self.view.draw(&context);
         }
         surface.flush();
+        self.last_draw = drawing.elapsed();
+        // A frame of the size before a resize completes nothing.
+        if (width as u32, height as u32) != self.size {
+            return None;
+        }
+        let copying = Instant::now();
         let stride = surface.stride();
         let length = stride as usize * height as usize;
         let data = surface.data().ok()?;
-        let previous = self.previous.clone();
-        let mut buffer = self.pool.pop().unwrap_or_default();
-        let unchanged = copy_composited(
+        let (width, height, stride) = (width as usize, height as usize, stride as usize);
+        let previous = self.previous.clone().filter(|previous| previous.len() == length);
+        let (mut pixels, stale) = self.pool.take(width, height, stride);
+        let dirty = copy_composited(
             &data[..length],
-            stride as usize,
-            width as usize,
+            stride,
+            width,
             previous.as_deref().map(Vec::as_slice),
-            &mut buffer,
+            &stale,
+            Arc::get_mut(&mut pixels).expect("the pool hands out buffers nobody reads"),
         );
-        match unchanged {
-            Some(unchanged) => Some((width as u32, height as u32, stride as u32, buffer, unchanged)),
+        self.last_copy = copying.elapsed();
+        match dirty {
+            Some(dirty) => {
+                Some(Picture { width: width as u32, height: height as u32, stride: stride as u32, pixels, dirty })
+            }
             None => {
-                self.pool.push(buffer);
+                self.pool.keep(pixels, Tiles::new(width, height, true));
                 None
             }
         }
+    }
+}
+
+/// What a capture read: the whole picture, and what of it differs from the one before.
+struct Picture {
+    width: u32,
+    height: u32,
+    stride: u32,
+    pixels: Arc<Vec<u8>>,
+    dirty: Tiles,
+}
+
+/// Picture buffers that go round, each with the part in which it is older than the newest picture.
+#[derive(Default)]
+struct BufferPool {
+    idle: Vec<(Arc<Vec<u8>>, Tiles)>,
+}
+
+impl BufferPool {
+    /// The page's newest, the one the game reads, the one in the mailbox, and one to write.
+    const LIMIT: usize = 4;
+
+    /// A buffer that nobody else reads, and where it is old: everywhere, for a new one.
+    fn take(&mut self, width: usize, height: usize, stride: usize) -> (Arc<Vec<u8>>, Tiles) {
+        let whole = Tiles::new(width, height, true);
+        self.idle.retain(|(pixels, stale)| pixels.len() == stride * height && stale.columns == whole.columns);
+        match self.idle.iter_mut().position(|(pixels, _)| Arc::get_mut(pixels).is_some()) {
+            Some(free) => self.idle.swap_remove(free),
+            None => (Arc::new(vec![0; stride * height]), whole),
+        }
+    }
+
+    /// The newest picture moved on in `dirty`, and every buffer kept here did not.
+    fn changed(&mut self, dirty: &Tiles) {
+        self.idle.retain(|(_, stale)| (stale.columns, stale.rows) == (dirty.columns, dirty.rows));
+        for (_, stale) in &mut self.idle {
+            stale.add(dirty);
+        }
+    }
+
+    /// Keep a buffer that is `stale` against the newest picture, also while the game still reads it.
+    fn keep(&mut self, pixels: Arc<Vec<u8>>, stale: Tiles) {
+        if self.idle.len() < Self::LIMIT {
+            self.idle.push((pixels, stale));
+        }
+    }
+}
+
+/// Pictures that a page hands over whole, in memory.
+/// ponytail: a change uploads the whole picture. Compare by tile as `copy_composited` does if such a system is common.
+#[derive(Default)]
+pub struct WholePictures {
+    newest: Option<Arc<Vec<u8>>>,
+    pool: BufferPool,
+}
+
+impl WholePictures {
+    /// Publish `data`, `height` rows of BGRA, unless it is the picture before.
+    pub fn publish(&mut self, frames: &Mailbox, data: &[u8], width: u32, height: u32) {
+        if width == 0 || height == 0 || data.len() < width as usize * 4 * height as usize {
+            return;
+        }
+        let stride = data.len() / height as usize;
+        let data = &data[..stride * height as usize];
+        let whole = Tiles::new(width as usize, height as usize, true);
+        let (mut pixels, _) = self.pool.take(width as usize, height as usize, stride);
+        let unchanged = copy_and_compare(
+            data,
+            stride,
+            self.newest.as_deref().map(Vec::as_slice),
+            Arc::get_mut(&mut pixels).expect("the pool hands out buffers nobody reads"),
+        );
+        if unchanged {
+            return self.pool.keep(pixels, whole);
+        }
+        if let Some(older) = self.newest.replace(Arc::clone(&pixels)) {
+            self.pool.keep(older, whole.clone());
+        }
+        frames.publish(pixels, width, height, stride as u32, whole);
     }
 }
 
@@ -1412,42 +1965,71 @@ fn copy_and_compare(
     unchanged
 }
 
-/// Copy a compositor frame into `buffer`, or `None` when the frame is partial.
+/// Merge a compositor frame over `previous` into `buffer` and say where the picture changed, or `None`
+/// when the frame is partial and there is no `previous` to complete it.
 ///
-/// `width` is in pixels and `row` is the stride in bytes. A frame is complete only if no pixel is
-/// zero, because the coverage layer (`COMPOSITOR_STYLE`) leaves a non-zero word on every pixel it
-/// covers. The coverage word itself is written back as transparent, so what the game blends is the
-/// page. Equality against `previous` is decided in the same pass, as `copy_and_compare` does.
+/// `width` is in pixels and `row` is the stride in bytes. A zero pixel was not repainted, because the
+/// coverage plate (`COMPOSITOR_STYLE`) leaves a non-zero word on every pixel that was: it keeps the
+/// pixel of `previous`. The coverage word itself is written back as transparent, so what the game
+/// blends is the page. `buffer` is an older picture that differs from `previous` only in the `stale`
+/// tiles: a page that repaints one marker costs a scan for it and a copy of it, not a full picture.
 fn copy_composited(
     data: &[u8],
     row: usize,
     width: usize,
     previous: Option<&[u8]>,
-    buffer: &mut Vec<u8>,
-) -> Option<bool> {
-    buffer.clear();
-    buffer.resize(data.len(), 0);
-    let previous = previous.filter(|previous| previous.len() == data.len());
-    let mut unchanged = previous.is_some();
-    let mut start = 0;
-    while start < data.len() {
-        let end = (start + row).min(data.len());
-        let used = (start + width * 4).min(end);
-        let out = &mut buffer[start..end];
-        for (source, target) in data[start..used].chunks_exact(4).zip(out.chunks_exact_mut(4)) {
-            let word = u32::from_ne_bytes([source[0], source[1], source[2], source[3]]);
-            if word == 0 {
-                return None;
+    stale: &Tiles,
+    buffer: &mut [u8],
+) -> Option<Tiles> {
+    let height = data.len() / row;
+    let Some(previous) = previous else {
+        for (source, out) in data.chunks_exact(row).zip(buffer.chunks_exact_mut(row)) {
+            for (source, out) in source[..width * 4].chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+                match word(source) {
+                    0 => return None,
+                    COVERAGE_PIXEL => out.fill(0),
+                    _ => out.copy_from_slice(source),
+                }
             }
-            let word = if word == COVERAGE_PIXEL { 0 } else { word };
-            target.copy_from_slice(&word.to_ne_bytes());
         }
-        if unchanged && previous.is_some_and(|previous| out != &previous[start..end]) {
-            unchanged = false;
+        return Some(Tiles::new(width, height, true));
+    };
+    for rect in stale.rects(width, height) {
+        for y in rect.y as usize..(rect.y + rect.height) as usize {
+            let from = y * row + rect.x as usize * 4;
+            let to = from + rect.width as usize * 4;
+            buffer[from..to].copy_from_slice(&previous[from..to]);
         }
-        start = end;
     }
-    Some(unchanged)
+    let mut changed = Tiles::new(width, height, false);
+    for y in 0..height {
+        let line = y * row..y * row + width * 4;
+        let tiles = &mut changed.set[y / Tiles::SIDE * changed.columns..];
+        let parts = data[line.clone()].chunks(Tiles::SIDE * 4)
+            .zip(previous[line.clone()].chunks(Tiles::SIDE * 4))
+            .zip(buffer[line].chunks_mut(Tiles::SIDE * 4));
+        for (((source, kept), out), tile) in parts.zip(tiles) {
+            // Nothing repainted here, which is most of a HUD's frame.
+            if source.iter().fold(0, |sum, byte| sum | byte) == 0 {
+                continue;
+            }
+            // Without a branch for each pixel, so the compiler does several at once.
+            let mut differs = 0;
+            for ((source, kept), out) in source.chunks_exact(4).zip(kept.chunks_exact(4)).zip(out.chunks_exact_mut(4)) {
+                let (painted, old) = (word(source), word(kept));
+                let shown = if painted == COVERAGE_PIXEL { 0 } else { painted };
+                let new = if painted == 0 { old } else { shown };
+                differs |= new ^ old;
+                out.copy_from_slice(&new.to_ne_bytes());
+            }
+            *tile |= differs != 0;
+        }
+    }
+    Some(changed)
+}
+
+fn word(pixel: &[u8]) -> u32 {
+    u32::from_ne_bytes([pixel[0], pixel[1], pixel[2], pixel[3]])
 }
 
 /// Whether a capture started now lands just before the game takes its next frame.
@@ -1473,7 +2055,7 @@ fn pace_open(
 }
 
 /// A JSON string literal holding `frame`, so a quote or a newline in the payload cannot end it.
-fn serde_frame(frame: &str) -> String {
+pub(crate) fn serde_frame(frame: &str) -> String {
     let mut out = String::with_capacity(frame.len() + 2);
     out.push('"');
     for character in frame.chars() {
@@ -1574,17 +2156,21 @@ field.addEventListener('keydown', event => {
 button.addEventListener('click', () => send('done=' + field.value));
 send('loaded');
 </script>"#).unwrap();
-        let mut overlay = spawn(directory.clone(), 640, 360).expect("WebKit must start");
+        // A Gdk critical on startup fails the packaged starter even if its first frame renders.
+        let previous = glib::log_set_fatal_mask(Some("Gdk"), glib::LogLevels::LEVEL_CRITICAL);
+        let started = spawn(directory.clone(), 640, 360);
+        glib::log_set_fatal_mask(Some("Gdk"), previous);
+        let mut overlay = started.expect("WebKit must start");
         wait(&overlay.shared, "loaded");
         for (kind, buttons) in [("pointerdown", 1), ("pointerup", 0)] {
-            overlay.shared.push_command(Command::Pointer {
+            overlay.shared.send(Command::Pointer {
                 kind: kind.into(), nx: 0.1, ny: 0.08, buttons, pointer_id: 1,
             });
         }
         wait(&overlay.shared, "focused");
         let key = |keycode, modifiers, group| {
             for down in [true, false] {
-                overlay.shared.push_command(Command::Key {
+                overlay.shared.send(Command::Key {
                     keycode, modifiers, group, time: 0, down,
                 });
             }
@@ -1606,19 +2192,19 @@ send('loaded');
         key(53, 0, 0); // Cancelled X.
         wait(&overlay.shared, "cancelled");
         for (kind, buttons) in [("pointerdown", 1), ("pointerup", 0)] {
-            overlay.shared.push_command(Command::Pointer {
+            overlay.shared.send(Command::Pointer {
                 kind: kind.into(), nx: 0.4, ny: 0.08, buttons, pointer_id: 1,
             });
         }
         wait(&overlay.shared, "done=A");
         assert!(!overlay.shared.keyboard_captured());
         for (kind, buttons) in [("pointerdown", 1), ("pointerup", 0)] {
-            overlay.shared.push_command(Command::Pointer {
+            overlay.shared.send(Command::Pointer {
                 kind: kind.into(), nx: 0.1, ny: 0.08, buttons, pointer_id: 1,
             });
         }
         wait(&overlay.shared, "focused");
-        overlay.shared.push_command(Command::Pointer {
+        overlay.shared.send(Command::Pointer {
             kind: "pointercancel".into(), nx: 0.8, ny: 0.8, buttons: 0, pointer_id: 1,
         });
         wait(&overlay.shared, "blurred");
@@ -1626,50 +2212,492 @@ send('loaded');
         overlay.detach();
         std::fs::remove_dir_all(directory).unwrap();
     }
+
+    /// WebKit deadlocks when its thread exits while the page's messages arrive: the game never quit.
+    #[test]
+    #[ignore = "requires an X11 display with WebKitGTK; run through test:ui-native"]
+    fn a_page_that_keeps_talking_does_not_hold_the_exit() {
+        use std::time::{Duration, Instant};
+        std::env::set_var("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1");
+        let directory = std::env::temp_dir().join(format!("tn-ui-exit-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("index.html"), r#"<!doctype html>
+<div id="box" style="position:fixed;left:0;top:0;width:64px;height:64px"></div>
+<script>
+let frame = 0;
+const talk = () => window.webkit.messageHandlers.tnHost.postMessage('talk');
+const next = () => {
+  box.style.background = `rgb(${frame++ % 250},0,0)`;
+  talk();
+  requestAnimationFrame(next);
+};
+requestAnimationFrame(next);
+setInterval(talk, 0);
+</script>"#).unwrap();
+        let mut overlay = super::spawn(directory.clone(), 160, 90).expect("WebKit must start");
+        let start = Instant::now();
+        while overlay.shared.take_inbound().is_none() {
+            assert!(start.elapsed() < Duration::from_secs(10), "the page must talk");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let (done, exited) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            overlay.detach();
+            let _ = done.send(());
+        });
+        exited.recv_timeout(Duration::from_secs(5)).expect("the web thread must exit");
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// A picture that the graphics card cannot share was refused, and WebKit does not get a refused buffer back: it
+    /// made a new one for each picture, until the card was full. Such a picture goes through memory now.
+    #[test]
+    #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]
+    fn a_page_whose_pictures_cannot_be_shared_is_shown_and_does_not_grow() {
+        use std::time::{Duration, Instant};
+        std::env::set_var("TN_UI_WPE", "1");
+        std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+        let files = || {
+            let mut open = 0;
+            for process in std::fs::read_dir("/proc").unwrap().flatten() {
+                let path = process.path();
+                if std::fs::read_to_string(path.join("comm")).is_ok_and(|name| name.starts_with("WPEWebProcess")) {
+                    open = open.max(std::fs::read_dir(path.join("fd")).map_or(0, |files| files.count()));
+                }
+            }
+            open
+        };
+        let directory = std::env::temp_dir().join(format!("tn-ui-memory-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("index.html"), r#"<!doctype html>
+<div id="box" style="position:fixed;left:0;top:0;width:64px;height:64px"></div>
+<script>
+let frame = 0;
+const next = () => {
+  box.style.background = `rgb(${100 + frame++ % 100},20,40)`;
+  requestAnimationFrame(next);
+};
+requestAnimationFrame(next);
+</script>"#).unwrap();
+        let mut overlay = super::spawn(directory.clone(), 640, 360).expect("WPE WebKit must start");
+        let start = Instant::now();
+        let mut wait_for = |count: u64| {
+            while overlay.shared.frames.published() < count {
+                assert!(start.elapsed() < Duration::from_secs(15), "picture {count} must come");
+                overlay.shared.frames.acquire();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        wait_for(30);
+        let before = files();
+        assert!(before > 0, "the page's process must be found");
+        wait_for(210);
+        let after = files();
+        assert!(after < before + 20, "the page's process went from {before} to {after} open files");
+        let view = overlay.shared.frames.acquire().unwrap();
+        // SAFETY: the held frame lives until the next acquire, and it is BGRA.
+        let pixel = unsafe { std::slice::from_raw_parts(view.pixels.add(32 * view.stride as usize + 32 * 4), 4) };
+        assert!((pixel[0], pixel[1], pixel[3]) == (40, 20, 255) && pixel[2] >= 100, "the box is {pixel:?}");
+        overlay.detach();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Nothing paced a CSS animation in WPE: it drew three times the pictures the game could show.
+    #[test]
+    #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]
+    fn a_css_animation_draws_no_more_than_the_page_clock() {
+        a_moving_page_draws_once_a_refresh("");
+    }
+
+    /// The read of a committed picture came before GTK gave the view its new size, and GTK logged a critical fault.
+    /// A playtest counts that as an error of the game.
+    #[test]
+    #[ignore = "requires an X11 display with WebKitGTK; run through test:ui-native"]
+    fn a_page_is_drawn_only_after_gtk_gave_it_its_size() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::time::Duration;
+        static FAULTS: AtomicU32 = AtomicU32::new(0);
+        std::env::set_var("TN_UI_WPE", "0");
+        gtk::glib::log_set_default_handler(|domain, level, message| {
+            eprintln!("{} {level:?}: {message}", domain.unwrap_or(""));
+            if level == gtk::glib::LogLevel::Critical {
+                FAULTS.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        let directory = std::env::temp_dir().join(format!("tn-ui-size-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("index.html"), r#"<!doctype html>
+<style>@keyframes go { to { transform: translateX(200px) } }</style>
+<div style="width:64px;height:64px;background:red;animation:go 1s linear infinite alternate"></div>"#).unwrap();
+        let mut overlay = super::spawn(directory.clone(), 320, 180).expect("the page must start");
+        std::thread::sleep(Duration::from_secs(2));
+        for round in 1..=60 {
+            overlay.shared.send(Command::Resize { width: 320 + round % 2 * 64, height: 180 + round % 3 * 20 });
+            std::thread::sleep(Duration::from_millis(u64::from(30 + round % 17)));
+        }
+        overlay.detach();
+        std::fs::remove_dir_all(directory).unwrap();
+        assert_eq!(FAULTS.load(Ordering::Relaxed), 0, "GTK logged critical faults");
+    }
+
+    /// The page's script and the animation each drew a picture, 85 to 108 a second, and a slow graphics card lost a
+    /// fifth of the game's frames.
+    #[test]
+    #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]
+    fn a_css_animation_and_a_moving_hud_share_one_picture() {
+        a_moving_page_draws_once_a_refresh(
+            r#"<div id="marker" style="width:32px;height:32px;position:fixed;background:#2a2"></div>
+<script>let frame = 0; const next = () => { marker.style.left = `${frame++ % 100}px`; requestAnimationFrame(next); }; next();</script>"#,
+        );
+    }
+
+    fn a_moving_page_draws_once_a_refresh(more: &str) {
+        use std::time::Duration;
+        std::env::set_var("TN_UI_WPE", "1");
+        std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+        let directory = std::env::temp_dir().join(format!("tn-ui-pace-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let page = r#"<!doctype html>
+<style>@keyframes go { to { transform: translateX(200px) } }</style>
+<div style="width:64px;height:64px;background:red;animation:go 1s linear infinite alternate"></div>"#;
+        std::fs::write(directory.join("index.html"), format!("{page}{more}")).unwrap();
+        let mut overlay = super::spawn(directory.clone(), 320, 180).expect("WPE WebKit must start");
+        std::thread::sleep(Duration::from_secs(2));
+        let before = overlay.shared.frames.published();
+        std::thread::sleep(Duration::from_secs(3));
+        let drawn = overlay.shared.frames.published() - before;
+        assert!((120..=210).contains(&drawn), "{drawn} pictures in 3 s, not 180");
+        overlay.detach();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// The page drew on a 16 ms timer of its own, so a state of the game waited for it, and on 0 to 16 ms more. The
+    /// marker keeps the page drawing, as a HUD in a fight does.
+    #[test]
+    #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]
+    fn a_state_of_the_game_is_in_the_pages_next_picture_at_once() {
+        use std::time::{Duration, Instant};
+        std::env::set_var("TN_UI_WPE", "1");
+        std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+        let directory = std::env::temp_dir().join(format!("tn-ui-state-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("index.html"), r#"<!doctype html><style>div { position: fixed; width: 32px; height: 32px }</style>
+<div id="state" style="left:0;top:0;background:#000"></div><div id="marker" style="top:64px;background:#a22"></div>
+<script>
+let frame = 0;
+window.__tnUiReceive = (on) => { if (on === "still") frame = -1e9; else state.style.background = on === "on" ? "white" : "black"; };
+const next = () => { if (frame >= 0) { marker.style.left = `${frame++ % 100}px`; requestAnimationFrame(next); } };
+requestAnimationFrame(next);
+window.webkit.messageHandlers.tnHost.postMessage("ready");
+</script>"#).unwrap();
+        let mut overlay = super::spawn(directory.clone(), 160, 120).expect("WPE WebKit must start");
+        let start = Instant::now();
+        while overlay.shared.take_inbound().is_none() {
+            assert!(start.elapsed() < Duration::from_secs(15), "the page must talk");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        overlay.shared.send(Command::Post("off".to_string())); // nothing waits before the first state
+        std::thread::sleep(Duration::from_millis(500));
+        let mut waits: Vec<_> = (0..40u64).map(|round| {
+            // Every phase of a 16 ms clock.
+            std::thread::sleep(Duration::from_millis(100 + round * 7 % 16));
+            let on = round % 2 == 0;
+            let posted = Instant::now();
+            overlay.shared.send(Command::Post(if on { "on" } else { "off" }.to_string()));
+            assert!(!crate::wpe::state_drawn(), "state {round} is not on the page yet");
+            loop {
+                if let Some(view) = overlay.shared.frames.acquire() {
+                    // SAFETY: the held frame lives until the next acquire, and it is BGRA.
+                    let green = unsafe { *view.pixels.add(16 * view.stride as usize + 16 * 4 + 1) };
+                    if (green > 128) == on {
+                        // The present behind this state stops its wait.
+                        while !crate::wpe::state_drawn() {
+                            assert!(posted.elapsed() < Duration::from_secs(5), "state {round} must count as drawn");
+                            std::thread::sleep(Duration::from_micros(200));
+                        }
+                        break posted.elapsed();
+                    }
+                }
+                assert!(posted.elapsed() < Duration::from_secs(5), "state {round} must be drawn");
+                std::thread::sleep(Duration::from_micros(200));
+            }
+        }).collect();
+        waits.sort();
+        println!("a state is in the picture after {:?}, the slowest of 40 {:?}", waits[20], waits[39]);
+        assert!(waits[20] < Duration::from_millis(8), "{waits:?}");
+        // A hidden HUD gets states and draws nothing. After a few of them no present waits for it.
+        let post = |state: &str| {
+            overlay.shared.send(Command::Post(state.to_string()));
+            let drawn = crate::wpe::state_drawn();
+            std::thread::sleep(Duration::from_millis(100));
+            drawn
+        };
+        post("still");
+        assert!((0..6).map(|_| post("off")).last().unwrap(), "a page that draws nothing holds no present");
+        // It draws again, and the present waits for it again.
+        post("on");
+        assert!(!post("off"), "a page that draws is waited for");
+        // SAFETY: the function reads no pointer.
+        unsafe { crate::wpe::terminated(std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) };
+        assert!(crate::wpe::state_drawn(), "a page that died holds no present");
+        overlay.detach();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// WebKit ends the whole process when its sandbox does not start, so such a system keeps the WebKitGTK page.
+    #[test]
+    #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]
+    fn a_system_without_the_sandbox_keeps_the_webkitgtk_page() {
+        use std::time::{Duration, Instant};
+        if std::env::var_os("TN_TEST_NO_SANDBOX").is_none() {
+            // The same system, but its bwrap is an empty file.
+            let output = std::process::Command::new("/usr/bin/bwrap")
+                .args(["--dev-bind", "/", "/", "--ro-bind", "/dev/null", "/usr/bin/bwrap", "--die-with-parent", "--"])
+                .arg(std::env::current_exe().unwrap())
+                .args(["--ignored", "--nocapture", "a_system_without_the_sandbox_keeps_the_webkitgtk_page"])
+                .env("TN_TEST_NO_SANDBOX", "1")
+                .env("TN_UI_WPE", "1")
+                .env("LIBGL_ALWAYS_SOFTWARE", "1")
+                .output()
+                .unwrap();
+            let log = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{}: {log}", output.status);
+            assert!(log.contains("TN_UI_WPE_REFUSED: WebKit's sandbox"), "{log}");
+            return;
+        }
+        let directory = std::env::temp_dir().join(format!("tn-ui-sandbox-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(
+            directory.join("index.html"),
+            "<!doctype html><script>setTimeout(() => window.webkit.messageHandlers.tnHost.postMessage('here'), 300)</script>",
+        )
+        .unwrap();
+        let mut overlay = super::spawn(directory.clone(), 640, 360).expect("the page must start");
+        let start = Instant::now();
+        while overlay.shared.take_inbound().is_none() {
+            assert!(start.elapsed() < Duration::from_secs(10), "the page must answer");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        overlay.detach();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// WPE has its own font and hinting, so small text was narrower than in the WebKitGTK page.
+    #[test]
+    #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]
+    fn text_is_as_wide_in_both_pages() {
+        use std::time::{Duration, Instant};
+        if std::env::var_os("TN_TEST_WIDTHS").is_none() {
+            // One process for each page: the two WebKits have the same type names.
+            let widths = |wpe: &str| {
+                let output = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--ignored", "--nocapture", "text_is_as_wide_in_both_pages"])
+                    .env("TN_TEST_WIDTHS", "1")
+                    .env("TN_UI_WPE", wpe)
+                    .output()
+                    .unwrap();
+                let text = String::from_utf8_lossy(&output.stdout).into_owned();
+                text.lines().find_map(|line| line.split_once("WIDTHS ").map(|(_, widths)| widths.to_string())).expect("widths")
+            };
+            assert_eq!(widths("1"), widths("0"));
+            return;
+        }
+        std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+        let directory = std::env::temp_dir().join(format!("tn-ui-widths-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("index.html"), r#"<!doctype html><body><script>
+const width = (font) => {
+  const text = document.createElement("span");
+  text.style.cssText = `position:absolute;white-space:nowrap;font:${font}`;
+  text.textContent = "Soldat Helmut Kieserling 2 grenades";
+  document.body.append(text);
+  return text.getBoundingClientRect().width;
+};
+setTimeout(() => window.webkit.messageHandlers.tnHost.postMessage(
+  "WIDTHS " + ["11px system-ui", "13px system-ui", "700 18px monospace"].map(width).join(" ")), 300);
+</script>"#).unwrap();
+        let mut overlay = super::spawn(directory.clone(), 640, 360).expect("the page must start");
+        let start = Instant::now();
+        let widths = loop {
+            if let Some(widths) = overlay.shared.take_inbound() {
+                break widths;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "the page must answer");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        println!("{widths}");
+        overlay.detach();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// GDK's own 60 Hz clock stood between the page's frame and its read: 33 ms at the median, now 3.
+    #[test]
+    #[ignore = "requires an X11 display with WebKitGTK; run through test:ui-native"]
+    fn a_page_frame_is_read_as_soon_as_webkit_commits_it() {
+        use std::time::{Duration, Instant};
+        std::env::set_var("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1");
+        let directory = std::env::temp_dir().join(format!("tn-ui-commit-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        // Each frame says its number, and shows it as a shade of red.
+        std::fs::write(directory.join("index.html"), r#"<!doctype html>
+<div id="box" style="position:fixed;left:0;top:0;width:64px;height:64px"></div>
+<script>
+let frame = 0;
+const next = () => {
+  frame = (frame + 1) % 30;
+  box.style.background = `rgb(${8 + frame * 8},0,0)`;
+  window.webkit.messageHandlers.tnHost.postMessage(String(frame));
+  requestAnimationFrame(next);
+};
+requestAnimationFrame(next);
+</script>"#).unwrap();
+        let mut overlay = super::spawn(directory.clone(), 160, 90).expect("WebKit must start");
+        let (mut said, mut waits, mut counter) = ([None; 30], Vec::new(), 0);
+        let start = Instant::now();
+        while waits.len() < 300 && start.elapsed() < Duration::from_secs(20) {
+            while let Some(message) = overlay.shared.take_inbound() {
+                if let Ok(frame) = message.parse::<usize>() {
+                    said[frame] = Some(Instant::now());
+                }
+            }
+            if let Some(view) = overlay.shared.frames.acquire().filter(|view| view.counter != counter) {
+                counter = view.counter;
+                // SAFETY: the held frame lives until the next acquire, and it is BGRA.
+                let red = unsafe { *view.pixels.add(32 * view.stride as usize + 32 * 4 + 2) } as usize;
+                if let Some(at) = said.get_mut((red.max(8) - 8 + 4) / 8).and_then(Option::take) {
+                    waits.push(at.elapsed());
+                }
+            }
+            std::thread::sleep(Duration::from_micros(500));
+        }
+        // GDK paints nothing now, and a new size still reaches the page and comes back.
+        overlay.shared.send(super::Command::Resize { width: 320, height: 180 });
+        let resized = Instant::now();
+        while overlay.shared.frames.acquire().map(|view| (view.width, view.height)) != Some((320, 180)) {
+            assert!(resized.elapsed() < Duration::from_secs(5), "no picture of the new size");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        overlay.detach();
+        std::fs::remove_dir_all(directory).unwrap();
+        assert!(waits.len() >= 300, "the page showed {} frames in 20 s", waits.len());
+        waits.sort();
+        let median = waits[waits.len() / 2];
+        println!("a frame of the page is read {median:?} after its script, p95 {:?}", waits[waits.len() * 95 / 100]);
+        assert!(median < Duration::from_millis(12), "a frame of the page waited {median:?}");
+    }
     use super::*;
 
     fn words(values: &[u32]) -> Vec<u8> {
         values.iter().flat_map(|word| word.to_ne_bytes()).collect()
     }
 
+    /// Merge into a new buffer: what is shown, and whether anything changed.
+    fn merge(data: &[u8], row: usize, width: usize, previous: Option<&[u8]>) -> Option<(Vec<u8>, bool)> {
+        let mut buffer = vec![0; data.len()];
+        let whole = Tiles::new(width, data.len() / row, true);
+        copy_composited(data, row, width, previous, &whole, &mut buffer).map(|dirty| (buffer, dirty.any()))
+    }
+
     #[test]
     fn a_complete_compositor_frame_loses_the_coverage_pixel_and_keeps_the_page() {
         let page = 0x80_40_20_10u32;
         let data = words(&[COVERAGE_PIXEL, page, COVERAGE_PIXEL, 0xff_00_00_00]);
-        let mut buffer = Vec::new();
-        assert_eq!(copy_composited(&data, 8, 2, None, &mut buffer), Some(false));
-        assert_eq!(buffer, words(&[0, page, 0, 0xff_00_00_00]));
+        assert_eq!(merge(&data, 8, 2, None), Some((words(&[0, page, 0, 0xff_00_00_00]), true)));
     }
 
     #[test]
-    fn a_compositor_frame_with_an_undamaged_pixel_is_partial() {
-        let data = words(&[COVERAGE_PIXEL, 0, COVERAGE_PIXEL, COVERAGE_PIXEL]);
-        assert_eq!(copy_composited(&data, 8, 2, None, &mut Vec::new()), None);
+    fn a_partial_compositor_frame_keeps_what_it_did_not_repaint() {
+        let (old, new) = (0x80_40_20_10u32, 0xff_01_02_03u32);
+        // Repainted: pixel 1 has a new color, pixel 2 is now clear. Pixels 0 and 3 were not touched.
+        let data = words(&[0, new, COVERAGE_PIXEL, 0]);
+        let previous = words(&[old; 4]);
+        assert_eq!(merge(&data, 8, 2, None), None, "nothing to keep from");
+        assert_eq!(merge(&data, 8, 2, Some(&previous)), Some((words(&[old, new, 0, old]), true)));
+        assert_eq!(merge(&words(&[0; 4]), 8, 2, Some(&previous)), Some((previous.clone(), false)));
     }
 
     #[test]
     fn a_compositor_frame_is_unchanged_only_against_the_same_page() {
         let data = words(&[COVERAGE_PIXEL, 0x80_40_20_10]);
-        let mut buffer = Vec::new();
-        copy_composited(&data, 8, 2, None, &mut buffer).unwrap();
-        let published = buffer.clone();
-        assert_eq!(copy_composited(&data, 8, 2, Some(&published), &mut buffer), Some(true));
-        let moved = words(&[COVERAGE_PIXEL, 0x80_40_20_11]);
-        assert_eq!(copy_composited(&moved, 8, 2, Some(&published), &mut buffer), Some(false));
-        assert_eq!(
-            copy_composited(&data, 8, 2, Some(&published[..4]), &mut buffer),
-            Some(false),
-            "a frame of another size is never unchanged"
-        );
+        let (published, _) = merge(&data, 8, 2, None).unwrap();
+        assert!(!merge(&data, 8, 2, Some(&published)).unwrap().1);
+        assert!(merge(&words(&[COVERAGE_PIXEL, 0x80_40_20_11]), 8, 2, Some(&published)).unwrap().1);
     }
 
     #[test]
     fn padding_after_the_last_pixel_of_a_row_is_not_a_hole() {
         // Two pixels of 4 bytes in a 12-byte stride: the last word is padding and may be zero.
         let data = words(&[COVERAGE_PIXEL, 0x80_40_20_10, 0, COVERAGE_PIXEL, 0xff_00_00_00, 0]);
-        let mut buffer = Vec::new();
-        assert_eq!(copy_composited(&data, 12, 2, None, &mut buffer), Some(false));
-        assert_eq!(&buffer[..8], &words(&[0, 0x80_40_20_10])[..]);
+        let (shown, changed) = merge(&data, 12, 2, None).unwrap();
+        assert!(changed);
+        assert_eq!(&shown[..8], &words(&[0, 0x80_40_20_10])[..]);
+    }
+
+    /// A 200 x 130 page, 4 x 3 tiles, on which only the pixels at `at` are painted.
+    fn painted(at: &[(usize, usize, u32)]) -> Vec<u8> {
+        let mut page = vec![0; 200 * 130 * 4];
+        for (x, y, color) in at {
+            page[(y * 200 + x) * 4..][..4].copy_from_slice(&color.to_ne_bytes());
+        }
+        page
+    }
+
+    #[test]
+    fn two_far_parts_of_a_hud_are_two_small_rectangles() {
+        let old = vec![0; 200 * 130 * 4];
+        let mut buffer = old.clone();
+        let nothing = Tiles::new(200, 130, false);
+        // Two neighbors in the first row of tiles, and the last pixel, whose tile the picture cuts off.
+        let data = painted(&[(63, 0, 7), (64, 63, 7), (199, 129, 7), (10, 100, COVERAGE_PIXEL)]);
+        let dirty = copy_composited(&data, 800, 200, Some(&old), &nothing, &mut buffer).unwrap();
+        assert_eq!(
+            dirty.rects(200, 130),
+            [Rect { x: 0, y: 0, width: 128, height: 64 }, Rect { x: 192, y: 128, width: 8, height: 2 }],
+            "a repaint that shows the same pixel is no change"
+        );
+        assert_eq!(buffer, painted(&[(63, 0, 7), (64, 63, 7), (199, 129, 7)]));
+    }
+
+    /// The driver's own round: each picture is written into a buffer that is some pictures old, while the
+    /// game holds one and the mailbox another. Every one must be whole, and no buffer is made after the first few.
+    #[test]
+    fn recycled_buffers_catch_up_with_the_pictures_they_missed() {
+        let (mut pool, mailbox) = (BufferPool::default(), Mailbox::default());
+        let (mut truth, mut shown) = (vec![0; 200 * 130 * 4], vec![0; 200 * 130 * 4]);
+        let mut previous = Arc::new(truth.clone());
+        let (mut buffers, mut version) = (std::collections::HashSet::new(), 0);
+        for step in 0..60usize {
+            let (x, y) = (step * 37 % 200, step * 53 % 130);
+            let data = painted(&[(x, y, step as u32 + 1)]);
+            truth[(y * 200 + x) * 4..][..4].copy_from_slice(&(step as u32 + 1).to_ne_bytes());
+            let (mut pixels, stale) = pool.take(200, 130, 800);
+            let dirty = copy_composited(&data, 800, 200, Some(&previous), &stale, Arc::get_mut(&mut pixels).unwrap()).unwrap();
+            assert!(*pixels == truth, "picture {step}");
+            buffers.insert(pixels.as_ptr());
+            pool.changed(&dirty);
+            pool.keep(std::mem::replace(&mut previous, Arc::clone(&pixels)), dirty.clone());
+            mailbox.publish(pixels, 200, 130, 800, dirty);
+            // The game takes two of three pictures, and copies only what it is told.
+            if step % 3 == 2 {
+                continue;
+            }
+            let view = mailbox.acquire().unwrap();
+            assert_eq!(view.base, version);
+            version = view.counter;
+            // SAFETY: `view` is what the mailbox holds until the next acquire.
+            let (rects, from) = unsafe {
+                (std::slice::from_raw_parts(view.dirty, view.dirty_count), std::slice::from_raw_parts(view.pixels, view.length))
+            };
+            for rect in rects {
+                for line in rect.y as usize..(rect.y + rect.height) as usize {
+                    let span = (line * 200 + rect.x as usize) * 4..(line * 200 + (rect.x + rect.width) as usize) * 4;
+                    shown[span.clone()].copy_from_slice(&from[span]);
+                }
+            }
+            assert!(shown == truth, "what the game shows at picture {step}");
+        }
+        assert!(buffers.len() <= BufferPool::LIMIT + 1, "{} buffers", buffers.len());
     }
 
     #[test]
@@ -1820,8 +2848,8 @@ send('loaded');
         let mailbox = Mailbox::default();
         assert_eq!(mailbox.published(), 0);
         assert!(mailbox.acquire().is_none());
-        mailbox.publish(Arc::new(vec![1, 2, 3, 4]), 1, 1, 4);
-        mailbox.publish(Arc::new(vec![5, 6, 7, 8]), 1, 1, 4);
+        mailbox.publish(Arc::new(vec![1, 2, 3, 4]), 1, 1, 4, Tiles::new(1, 1, true));
+        mailbox.publish(Arc::new(vec![5, 6, 7, 8]), 1, 1, 4, Tiles::new(1, 1, true));
         assert_eq!(mailbox.published(), 2, "every published frame is counted");
         let first = mailbox.acquire().expect("a frame is retained");
         assert_eq!(first.counter, 2, "latest wins");
@@ -1838,7 +2866,7 @@ send('loaded');
     #[test]
     fn a_frame_carries_its_own_geometry_and_not_the_requested_size() {
         let mailbox = Mailbox::default();
-        mailbox.publish(Arc::new(vec![0; 8 * 2 * 4]), 8, 2, 32);
+        mailbox.publish(Arc::new(vec![0; 8 * 2 * 4]), 8, 2, 32, Tiles::new(8, 2, true));
         let frame = mailbox.acquire().expect("a frame is retained");
         assert_eq!((frame.width, frame.height, frame.stride), (8, 2, 32));
     }
@@ -1858,7 +2886,7 @@ send('loaded');
             std::thread::spawn(move || {
                 let mut value = 0u8;
                 while !stop.load(Ordering::Acquire) {
-                    mailbox.publish(std::sync::Arc::new(vec![value; 4]), 1, 1, 4);
+                    mailbox.publish(std::sync::Arc::new(vec![value; 4]), 1, 1, 4, Tiles::new(1, 1, true));
                     value = value.wrapping_add(1);
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
@@ -1893,6 +2921,20 @@ send('loaded');
 
         stop.store(true, Ordering::Release);
         publisher.join().expect("publisher");
+    }
+
+    /// The web thread sleeps in its main loop between two timer ticks. A command must end that sleep.
+    #[test]
+    fn a_command_wakes_the_web_thread_once_until_it_is_served() {
+        let shared = Arc::new(Shared::default());
+        let context = gtk::glib::MainContext::default();
+        for _ in 0..2 {
+            assert!(!context.pending());
+            shared.send(Command::Post("first".to_string()));
+            shared.send(Command::Post("second".to_string()));
+            assert!(context.iteration(false), "nothing woke the main loop");
+            assert!(!context.pending(), "one wake serves the whole queue");
+        }
     }
 
     #[test]
@@ -1991,6 +3033,12 @@ send('loaded');
         assert_eq!(content_type("assets/index.js"), "text/javascript; charset=utf-8");
         assert_eq!(content_type("index.html"), "text/html; charset=utf-8");
         assert_eq!(content_type("thing.unknown"), "application/octet-stream");
+        assert_eq!(byte_range("bytes=2-", 10), Some((2, 9)));
+        assert_eq!(byte_range("bytes=2-4", 10), Some((2, 4)));
+        assert_eq!(byte_range("bytes=2-99", 10), Some((2, 9)));
+        assert_eq!(byte_range("bytes=-3", 10), Some((7, 9)));
+        assert_eq!(byte_range("bytes=10-", 10), None);
+        assert_eq!(byte_range("items=1-2", 10), None);
     }
 
     #[test]

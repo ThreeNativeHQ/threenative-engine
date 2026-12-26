@@ -67,6 +67,86 @@ const allowedProductionCreators = new Map<string, string>([
     "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
   ],
   [
+    "packages/runtime-native/tests/native-engine/player-uniform-hooks.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-attribute-reads.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-exports.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-focus-input.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-handles.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-start-screen.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-ui-keyboard.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-late-pipelines.mjs",
+    "the process exit handler removes the bundled game's private directory",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-ui-rate.mjs",
+    "the process exit handler removes the test page's private directory",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-ui-quit.mjs",
+    "the process exit handler removes the test page's private directory",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-ui-start.mjs",
+    "the process exit handler removes the test page's private directory",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-ui-resize.mjs",
+    "the process exit handler removes the test page's private directory",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-ui-select.mjs",
+    "the process exit handler removes the test page's private directory",
+  ],
+  [
+    "packages/runtime-native/tests/core-assets-exports.test.mjs",
+    "The test removes its import directory in the finally block after bundling each name.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-target-change.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-ui-latency.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-ui-upload.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-warm-post-pipelines.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-web-loading.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-ui-video.mjs",
+    "The film fixture works under the package's untracked build directory and removes it on a passing exit; a failure keeps its films to look at.",
+  ],
+  [
     "packages/runtime-native/tests/native-engine/player-surface-size.mjs",
     "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
   ],
@@ -134,6 +214,11 @@ const allowedProductionCreators = new Map<string, string>([
   ["scripts/bake-floor-assets.ts", "The forest-floor bake removes its scratch in finally."],
   ["scripts/verify-forest-playtest.ts", "The forest proof gate removes its root in finally."],
   ["scripts/verify-golden-path.ts", "The production golden-path gate removes roots in finally."],
+  ["scripts/lib/cook-model.ts", "The library seeder removes its cook folder in finally."],
+  [
+    "packages/runtime-native/tests/physics-web-parity.node.mjs",
+    "The standalone node:test parity run removes its scratch folder in finally.",
+  ],
   ["scripts/verify-one-template.ts", "The production template gate owns its cleanup."],
   [
     "scripts/engine-page-gate.ts",
@@ -231,6 +316,10 @@ const allowedProductionCreators = new Map<string, string>([
     "The CTest probe stages its bundle and fixtures under the package's untracked build directory, not the OS temp directory.",
   ],
   [
+    "packages/runtime-native/tests/native-engine/player-item-writes.mjs",
+    "The CTest probe stages its bundle and fixtures under the package's untracked build directory, not the OS temp directory.",
+  ],
+  [
     "packages/runtime-native/tests/native-engine/player-render-target.mjs",
     "The CTest probe stages its bundle and fixtures under the package's untracked build directory, not the OS temp directory.",
   ],
@@ -272,6 +361,10 @@ const allowedProductionCreators = new Map<string, string>([
   ],
   [
     "packages/runtime-native/tests/native-engine/player-window-title.mjs",
+    "The CTest probe stages its bundle and fixtures under the package's untracked build directory, not the OS temp directory.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-compile-overlap.mjs",
     "The CTest probe stages its bundle and fixtures under the package's untracked build directory, not the OS temp directory.",
   ],
   [
@@ -337,6 +430,10 @@ const allowedProductionCreators = new Map<string, string>([
   [
     "scripts/unreal-look/giLocks.ts",
     "The offline compare root links a capture folder into a scratch root removed in finally.",
+  ],
+  [
+    "packages/three-native/scripts/cpp-coverage.test.mjs",
+    "the test's after hook removes its private directory",
   ],
   [
     "packages/three-native/tests/compatibility/run-native.ts",

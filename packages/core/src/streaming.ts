@@ -148,6 +148,8 @@ const LOOP_FRAME_WAIT_MS = 250;
  */
 const loopFrames = {
   visible: false,
+  epoch: 0,
+  workStarted: undefined as number | undefined,
   budgetMs: DEFAULT_SLICE_BUDGET_MS,
   waiters: [] as Array<() => void>,
 };
@@ -160,6 +162,8 @@ const loopFrames = {
  */
 export function noteSliceFrame(frameMs: number, targetFps: number, visible: boolean): void {
   loopFrames.visible = visible;
+  loopFrames.epoch += 1;
+  loopFrames.workStarted = undefined;
   loopFrames.budgetMs =
     targetFps > 0
       ? Math.min(
@@ -183,16 +187,60 @@ export function endSliceFrames(): void {
 
 const nextLoopFrame = (): Promise<void> =>
   new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, LOOP_FRAME_WAIT_MS);
-    loopFrames.waiters.push(() => {
+    const resume = (): void => {
       clearTimeout(timer);
       resolve();
-    });
+    };
+    const timer = setTimeout(() => {
+      // A hidden tab can time out many times. Never spend resumed frames on stale work.
+      const index = loopFrames.waiters.indexOf(resume);
+      if (index !== -1) loopFrames.waiters.splice(index, 1);
+      resolve();
+    }, LOOP_FRAME_WAIT_MS);
+    loopFrames.waiters.push(resume);
   }).then(yieldToHost);
 
 const yieldSlice = (): Promise<void> => (loopFrames.visible ? nextLoopFrame() : yieldToHost());
 const sliceBudget = (): number =>
   loopFrames.visible ? loopFrames.budgetMs : DEFAULT_SLICE_BUDGET_MS;
+
+function loadingBudgetSpent(): boolean {
+  const time = now();
+  loopFrames.workStarted ??= time;
+  return time - loopFrames.workStarted >= sliceBudget();
+}
+
+async function waitForWindow(): Promise<void> {
+  const epoch = loopFrames.epoch;
+  await yieldSlice();
+  // With no frame pump, a host yield or timeout must still allow progress. Only
+  // the first waiter from that window can open another. A late continuation
+  // must respect work already admitted since the frame pulse or another wake.
+  if (epoch === loopFrames.epoch) {
+    loopFrames.epoch += 1;
+    loopFrames.workStarted = undefined;
+  }
+}
+
+async function waitForLoadingBudget(): Promise<void> {
+  do {
+    await waitForWindow();
+  } while (loadingBudgetSpent());
+}
+
+/**
+ * Call between bounded pieces of asset preparation. All builders see one elapsed window.
+ * On a visible frame they queue alongside attachments, before reveal only the host must run.
+ * No callback can interrupt a single oversized piece.
+ */
+export function yieldForLoading(): Promise<void> | undefined {
+  return loadingBudgetSpent() ? waitForLoadingBudget() : undefined;
+}
+
+function initialSliceBudget(options: IAddInSlicesOptions): number | undefined {
+  if (options.sliceSize !== undefined) return undefined;
+  return options.yieldFrame === undefined ? sliceBudget() : DEFAULT_SLICE_BUDGET_MS;
+}
 
 function assertWholeAtLeastOne(value: number, name: string, code: string): void {
   if (!Number.isInteger(value) || value < 1) {
@@ -227,9 +275,8 @@ export async function addInSlices<T>(
     assertWholeAtLeastOne(sliceSize, "sliceSize", "TN_ADD_SLICES_SLICE_INVALID");
   }
   const countSlices = sliceSize !== undefined;
-  // A game's own yield keeps the fixed budget: the frame pulse paces only the engine's yield.
-  const nextBudget = options.yieldFrame === undefined ? sliceBudget : () => DEFAULT_SLICE_BUDGET_MS;
-  let sliceBudgetMs = countSlices ? undefined : nextBudget();
+  const shared = !countSlices && options.yieldFrame === undefined;
+  let sliceBudgetMs = initialSliceBudget(options);
   const yieldFrame = options.yieldFrame ?? yieldSlice;
   const shouldContinue = options.while;
   const startedAt = now();
@@ -245,39 +292,41 @@ export async function addInSlices<T>(
   let stopped = false;
   let sliceStartedAt = now();
 
-  const flush = async (yieldAfter: boolean): Promise<void> => {
+  const reportSlice = (): void => {
+    if (added === reported) return;
     slices += 1;
     reported = added;
     options.onProgress?.({ added, total });
-    if (yieldAfter) {
-      await yieldFrame();
-      // The presented frame is not part of the next slice's work.
-      if (sliceBudgetMs !== undefined) {
-        sliceBudgetMs = nextBudget();
-        sliceStartedAt = now();
-      }
-    }
   };
 
-  /** A slice ends on the count the game gave, or on the budget this run has spent. */
-  const sliceSpent = (): boolean =>
+  // Explicit counts and caller-owned yields retain their own slice boundaries.
+  const overrideSpent = (): boolean =>
     sliceSize !== undefined
       ? added % sliceSize === 0
-      : now() - sliceStartedAt >= Number(sliceBudgetMs);
+      : now() - sliceStartedAt >= DEFAULT_SLICE_BUDGET_MS;
 
-  for (let index = 0; index < total; index += 1) {
-    if (shouldContinue !== undefined && !shouldContinue()) {
+  while (added < total) {
+    if (shouldContinue?.() === false) {
       stopped = true;
       break;
     }
-    add(list[index] as T, index);
+    // Another builder may already have spent this frame, even before item zero.
+    // Recheck cancellation and headroom after every asynchronous boundary.
+    if (shared && loadingBudgetSpent()) {
+      reportSlice();
+      await waitForWindow();
+      sliceBudgetMs = sliceBudget();
+      continue;
+    }
+    add(list[added] as T, added);
     added += 1;
-    // Never after the final object: the caller is about to render anyway, and one more empty frame
-    // would only be added to the load. The clock is read per object, because `performance.now()` is
-    // cheap beside the game's own `add` and a fixed count cannot see what that `add` costs.
-    if (added < total && sliceSpent()) await flush(true);
+    if (!shared && added < total && overrideSpent()) {
+      reportSlice();
+      await yieldFrame();
+      sliceStartedAt = now();
+    }
   }
-  if (added > reported) await flush(false);
+  reportSlice();
 
   const report: IAddInSlicesReport = {
     added,
@@ -371,4 +420,76 @@ export async function loadAll<TIn, TOut>(
     );
   }
   return results;
+}
+
+type ProgressManager = Pick<import("three").LoadingManager, "onProgress">;
+type ProgressObserver = {
+  previous: ProgressManager["onProgress"];
+  notify: NonNullable<ProgressManager["onProgress"]>;
+  scopes: Set<() => void>;
+};
+
+const observers = new WeakMap<ProgressManager, ProgressObserver>();
+
+function observeFiles(manager: ProgressManager, count: () => void): () => void {
+  let observer = observers.get(manager);
+  if (!observer || observer.notify !== manager.onProgress) {
+    const previous = manager.onProgress;
+    const scopes = new Set<() => void>();
+    const notify = (url: string, loaded: number, total: number): void => {
+      for (const increment of scopes) increment();
+      previous?.call(manager, url, loaded, total);
+    };
+    observer = { previous, notify, scopes };
+    observers.set(manager, observer);
+    manager.onProgress = notify;
+  }
+  const current = observer;
+  current.scopes.add(count);
+  return () => {
+    current.scopes.delete(count);
+    if (current.scopes.size || observers.get(manager) !== current) return;
+    if (manager.onProgress === current.notify) manager.onProgress = current.previous;
+    observers.delete(manager);
+  };
+}
+
+/** Report external file completions and custom work to an existing startup hold. */
+export function trackStartupLoads(
+  startup: Pick<import("./scene.js").IStartupStatus, "hold">,
+  manager: ProgressManager,
+  label: string,
+  budgetMs?: number,
+): { readonly files: number; advance(): void; finish(): void } {
+  let files = 0;
+  let chunks = 0;
+  let finished = false;
+  let resolve!: () => void;
+  const done = new Promise<void>((complete) => {
+    resolve = complete;
+  });
+  const detach = observeFiles(manager, () => {
+    files += 1;
+  });
+  const finish = (): void => {
+    if (finished) return;
+    finished = true;
+    detach();
+    resolve();
+  };
+  try {
+    startup.hold(label, done, budgetMs, () => files + chunks, finish);
+  } catch (error) {
+    finish();
+    throw error;
+  }
+  return {
+    get files() {
+      return files;
+    },
+    advance() {
+      if (!finished) chunks += 1;
+    },
+    finish,
+  };
 }

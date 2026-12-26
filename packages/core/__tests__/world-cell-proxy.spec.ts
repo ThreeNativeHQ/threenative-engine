@@ -16,7 +16,7 @@ import {
   TextureUtils,
   UnsignedByteType,
 } from "three";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { markEngineRenderHook } from "../src/engine-render-hook.js";
 import {
   CellProxySelection,
@@ -130,6 +130,26 @@ describe("fixed cell proxy material and transform qualification", () => {
     b.envMapRotation.copy(a.envMapRotation);
     a.roughness = 0.25;
     expect(cellProxyMaterialMatches(a, b)).toBe(false);
+    a.dispose();
+    b.dispose();
+  });
+  it("compares two materials without building a descriptor string", () => {
+    const map = new DataTexture(new Uint8Array(16), 2, 2);
+    const a = new MeshStandardMaterial({ map, side: 2 });
+    const b = a.clone();
+    const copy = map.clone();
+    copy.repeat.set(2, 2);
+    const stringify = vi.spyOn(JSON, "stringify");
+    expect(cellProxyMaterialMatches(a, b)).toBe(true);
+    b.roughness = 0.5;
+    expect(cellProxyMaterialMatches(a, b)).toBe(false);
+    b.roughness = a.roughness;
+    b.map = copy;
+    expect(cellProxyMaterialMatches(a, b)).toBe(false);
+    b.map = null;
+    expect(cellProxyMaterialMatches(a, b)).toBe(false);
+    expect(stringify).not.toHaveBeenCalled();
+    stringify.mockRestore();
     a.dispose();
     b.dispose();
   });

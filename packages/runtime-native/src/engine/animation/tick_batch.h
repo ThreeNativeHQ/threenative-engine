@@ -94,8 +94,25 @@ class TickBatch {
      * tick with `stepMixer` false only measures; a tick with it true advances the mixer by the elapsed
      * time it has banked, with the action scaled to its own banked advance, so a rate that changed
      * inside the interval is integrated rather than the last rate owning the whole of it.
+     *
+     * The mixer steps run on the job pool under `poseMixers`' conditions; the events they queue are
+     * dispatched here afterwards, in the order of `rigs`. Answers whether the pool ran them.
      */
-    void run(const std::vector<TickRig>& rigs, std::vector<TickStatus>& status, const TickPolicy& policy = {});
+    bool run(const std::vector<TickRig>& rigs, std::vector<TickStatus>& status, const TickPolicy& policy = {});
 };
+
+/**
+ * Steps every mixer by `delta` and composes the world matrices under its root (`updateMatrixWorld(true)`), so
+ * a caller that owns each rig's clip time can read the whole crowd's bones after one call. The rigs run on
+ * the job pool; events are dispatched on the calling thread afterwards, in the order of `mixers`.
+ *
+ * Rigs that share objects (a mixer given twice, one root under another, an action that poses a root of its
+ * own) run in order on the calling thread instead, with the result of one call per mixer. So does a batch
+ * under `kParallelRigs`, and any batch while a pose observer or the mixer clock is on. Answers whether the
+ * pool ran it.
+ */
+bool poseMixers(const std::vector<AnimationMixer*>& mixers, double delta);
+/** Below this many rigs a wake of the pool costs more than it saves. */
+inline constexpr std::size_t kParallelRigs = 4;
 
 }  // namespace tn::engine::animation

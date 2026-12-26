@@ -68,6 +68,7 @@ MathBridge::~MathBridge() {
         delete entry;
     }
     cache_.clear();
+    colorViews_.clear();
     drain();
 }
 
@@ -92,6 +93,7 @@ bool MathBridge::install(v8::Local<v8::Context> context, v8::Local<v8::Object> t
         delete entry;
     }
     cache_.clear();
+    colorViews_.clear();
     v8::TryCatch tryCatch(isolate_);
     const auto fail = [&](const char* what) {
         v8::String::Utf8Value message(isolate_, tryCatch.Exception());
@@ -122,6 +124,12 @@ bool MathBridge::install(v8::Local<v8::Context> context, v8::Local<v8::Object> t
         !bridge->Get(context, literal(isolate_, "bytes")).ToLocal(&bytes) || !bytes->IsObject())
         return fail("the installer answered no views");
     link_.Reset(isolate_, link.As<v8::Function>());
+    for (std::size_t k = 0; k < vectors_.size(); ++k) {
+        v8::Local<v8::Value> cls;
+        if (!target->Get(context, literal(isolate_, k == 0 ? "Vector2" : "Vector3")).ToLocal(&cls) || !cls->IsFunction())
+            return fail("a vector class is missing");
+        vectors_[k].Reset(isolate_, cls.As<v8::Function>());
+    }
     tags_.fill(-1);
     const v8::Local<v8::Array> names = kinds.As<v8::Array>();
     for (uint32_t tag = 0; tag < names->Length() && tag < tags_.size(); ++tag) {
@@ -157,7 +165,7 @@ bool MathBridge::kindOf(v8::Local<v8::Value> value, MathKind& kind) {
 
 // ----------------------------------------------------------------------------------------- views
 
-v8::Local<v8::Value> MathBridge::build(MathKind kind, const void* address, tn::abi::ViewClaim* claim) {
+v8::Local<v8::Value> MathBridge::build(MathKind kind, const void* address, tn::abi::ViewClaim* claim, v8::Local<v8::Value> target) {
     v8::EscapableHandleScope scope(isolate_);
     auto backing = v8::ArrayBuffer::NewBackingStore(const_cast<void*>(address), bytes_[static_cast<std::size_t>(kind)],
                                                     queueClaim, claim);
@@ -168,10 +176,10 @@ v8::Local<v8::Value> MathBridge::build(MathKind kind, const void* address, tn::a
         auto storage = v8::ArrayBuffer::NewBackingStore(flags, 3, queueClaim, metadataClaim);
         metadata = v8::ArrayBuffer::New(isolate_, std::move(storage));
     }
-    v8::Local<v8::Value> arguments[3] = {buffer, v8::Integer::New(isolate_, 0), metadata};
+    v8::Local<v8::Value> arguments[] = {buffer, v8::Integer::New(isolate_, 0), metadata, target};
     v8::Local<v8::Context> context = jsContext_.Get(isolate_);
     v8::Local<v8::Value> made;
-    if (!makers_[static_cast<std::size_t>(kind)].Get(isolate_)->Call(context, v8::Undefined(isolate_), 3, arguments).ToLocal(&made))
+    if (!makers_[static_cast<std::size_t>(kind)].Get(isolate_)->Call(context, v8::Undefined(isolate_), target.IsEmpty() ? 3 : 4, arguments).ToLocal(&made))
         return {};
     return scope.Escape(made);
 }
@@ -189,6 +197,7 @@ void MathBridge::remember(MathKind kind, const void* address, v8::Local<v8::Valu
         Entry* gone = info.GetParameter();
         gone->view.Reset();
         gone->bridge->cache_.erase(gone->key);
+        if (gone->key.kind == MathKind::Color) gone->bridge->colorViews_.erase(gone->key.address);
         delete gone;
     }, v8::WeakCallbackType::kParameter);
     cache_[entry->key] = entry;
@@ -214,7 +223,67 @@ void MathBridge::pair(v8::Local<v8::Value> view, int column, const void* address
     (void)link_.Get(isolate_)->Call(jsContext_.Get(isolate_), v8::Undefined(isolate_), 2, arguments).ToLocal(&ignored);
 }
 
-v8::MaybeLocal<v8::Value> MathBridge::view(tn_handle_t handle) {
+// Unlike a temporary math argument, a directly assigned Color remains live after
+// the call. Use the same storage and lifetime claim as every other engine view.
+bool MathBridge::retainColor(v8::Local<v8::Value> value, tn_value_t& out) {
+    MathKind kind;
+    {
+        v8::TryCatch caught(isolate_);
+        const bool math = kindOf(value, kind);
+        if (caught.HasCaught()) {
+            caught.ReThrow();
+            return true;
+        }
+        if (!math || kind != MathKind::Color) return false;
+    }
+    // A proxy can intercept individual descriptor writes, making atomic promotion impossible.
+    if (value->IsProxy()) {
+        isolate_->ThrowException(v8::Exception::TypeError(literal(isolate_, "Cannot retain a proxied Color")));
+        return true;
+    }
+    const auto js = value.As<v8::Object>();
+    const auto ctx = isolate_->GetCurrentContext();
+    const auto key = v8::Private::ForApi(isolate_, literal(isolate_, "tn:colorView"));
+    v8::Local<v8::Value> identity;
+    if (!js->GetPrivate(ctx, key).ToLocal(&identity)) return true;
+    std::shared_ptr<void> color;
+    if (identity->IsExternal()) {
+        const void* address = identity.As<v8::External>()->Value();
+        const auto it = colorViews_.find(address);
+        if (it != colorViews_.end() && cached(kind, address) == value) color = it->second.lock();
+    }
+    if (!color) {
+        // Read in property order and stop at the first JS exception. A retained
+        // Color must never substitute NaN for a failed getter or conversion.
+        double channels[3];
+        for (int i = 0; i < 3; ++i) {
+            v8::Local<v8::Value> channel;
+            if (!js->Get(ctx, this->key(kR + i)).ToLocal(&channel) || !channel->NumberValue(ctx).To(&channels[i]))
+                return true;
+        }
+        color = std::make_shared<engine::Color>(channels[0], channels[1], channels[2]);
+        const auto handle = tn::abi::shareObject(context_, "Color", color);
+        bool failed = false;
+        {
+            v8::TryCatch caught(isolate_);
+            failed = view(handle, js).IsEmpty();
+            if (failed) tn::abi::dropHandle(handle);
+            if (caught.HasCaught()) {
+                caught.ReThrow();
+                return true;
+            }
+        }
+        if (failed) {
+            isolate_->ThrowException(v8::Exception::TypeError(literal(isolate_, "Cannot retain Color storage")));
+            return true;
+        }
+    }
+    out.kind = TN_VALUE_HANDLE;
+    out.handle = tn::abi::shareObject(context_, "Color", std::move(color));
+    return true;
+}
+
+v8::MaybeLocal<v8::Value> MathBridge::view(tn_handle_t handle, v8::Local<v8::Value> target) {
     if (!installed_) return {};
     std::size_t k = 0;
     while (k < kMathKinds && types_[k] != handle.type) ++k;
@@ -233,12 +302,28 @@ v8::MaybeLocal<v8::Value> MathBridge::view(tn_handle_t handle) {
     int column = -1;
     tn::abi::ViewClaim* claim = tn::abi::claimView(handle, claimed, column);
     if (claim == nullptr) return {};
-    v8::Local<v8::Value> made = build(kind, address, claim);
+    const std::weak_ptr<void> owner = object->ptr;
+    v8::Local<v8::Value> made = build(kind, address, claim, target);
     if (made.IsEmpty()) return {};
+    if (kind == MathKind::Color) {
+        const auto key = v8::Private::ForApi(isolate_, literal(isolate_, "tn:colorView"));
+        if (!made.As<v8::Object>()->SetPrivate(isolate_->GetCurrentContext(), key,
+                                        v8::External::New(isolate_, const_cast<void*>(address))).FromMaybe(false)) return {};
+        colorViews_[address] = owner;
+    }
     remember(kind, address, made);
     if (column == 2 || column == 3) pair(made, column, address);
     tn::abi::dropHandle(handle);
     return made;
+}
+
+v8::MaybeLocal<v8::Value> MathBridge::vector(const double* numbers, uint64_t count) {
+    if (!installed_ || (count != 2 && count != 3)) return {};
+    v8::Local<v8::Value> lanes[3];
+    for (uint64_t k = 0; k < count; ++k) lanes[k] = v8::Number::New(isolate_, numbers[k]);
+    v8::Local<v8::Object> made;
+    if (!vectors_[count - 2].Get(isolate_)->NewInstance(isolate_->GetCurrentContext(), int(count), lanes).ToLocal(&made)) return {};
+    return made.As<v8::Value>();
 }
 
 void MathBridge::drain() {

@@ -1,11 +1,19 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { copyFile, cp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import * as zlib from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import { linkConfigLoader } from "../../../test-support/config-loader.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { bundleNativeEngine } from "../../runtime-native/scripts/bundle-native-engine.mjs";
+import {
+  GSTREAMER_PLUGINS,
+  collectGstreamer,
+  downloadGstreamer,
+  // @ts-expect-error The collector is a plain .mjs script with no declaration file.
+} from "../../runtime-native/scripts/collect-gstreamer.mjs";
 import {
   launchConfig,
   launcher,
@@ -430,4 +438,145 @@ describe("packageEngineDesktop", () => {
       ),
     ).rejects.toThrow(/TN_UI_BUNDLE_MISSING/u);
   });
+});
+
+describe("a UI page with video or audio on a Linux desktop package", () => {
+  it.each([
+    ["title/film-0.m4s", true],
+    ["audio/shot.ogg", true],
+    ["logo.webp", false],
+  ])("carries the GStreamer plugins beside game.js for %s: %s", async (file, carries) => {
+    const root = await temp("threenative-gstreamer-");
+    await mkdir(path.join(root, "ui", path.dirname(file)), { recursive: true });
+    await writeFile(path.join(root, "ui/index.html"), "<!doctype html>");
+    await writeFile(path.join(root, "ui", file), "x");
+    await mkdir(path.join(root, "plugins"));
+    await writeFile(path.join(root, "plugins/libgstisomp4.so"), "plugin");
+    await writeFile(path.join(root, "player"), "player");
+    const output = path.join(root, "out");
+    await packageEngineDesktop(
+      {
+        project: root,
+        entry: "game.ts",
+        player: path.join(root, "player"),
+        ui: path.join(root, "ui"),
+        output,
+      },
+      {
+        bundle: async ({ outfile }: { outfile: string }) => writeFile(outfile, ""),
+        cook: async () => {},
+        platform: "linux",
+        plugins: async () => path.join(root, "plugins"),
+      },
+    );
+    expect(existsSync(path.join(output, "gstreamer-1.0/libgstisomp4.so"))).toBe(carries);
+  });
+});
+
+// The installed Node types are older than zstd in node:zlib (22.15).
+const { zstdCompressSync } = zlib as unknown as {
+  zstdCompressSync: (contents: Buffer) => Buffer;
+};
+const unable =
+  process.platform !== "linux" || process.arch !== "x64"
+    ? "needs Linux x64"
+    : typeof zstdCompressSync === "function"
+      ? ""
+      : "needs zstdCompressSync, Node 22.15";
+
+describe(`the GStreamer plugins of a version that no release has published${unable && ` (${unable})`}`, () => {
+  it.skipIf(unable)(
+    "come from Ubuntu's archive, verified, and do not replace the system's libraries",
+    async () => {
+      const root = await temp("threenative-gstreamer-ubuntu-");
+      const lib = path.join(root, "tree/usr/lib/x86_64-linux-gnu");
+      await mkdir(path.join(lib, "gstreamer-1.0"), { recursive: true });
+      await mkdir(path.join(root, "text/usr/share/common-licenses"), { recursive: true });
+      await writeFile(path.join(root, "text/usr/share/common-licenses/LGPL-2.1"), "the licence");
+      await writeFile(path.join(root, "a.c"), "int carried(void) { return 1; }");
+      await writeFile(
+        path.join(root, "b.c"),
+        "int carried(void); int plugin(void) { return carried(); }",
+      );
+      execFileSync("cc", [
+        "-shared",
+        "-fPIC",
+        "-Wl,-soname,libmpg123.so.0",
+        "-o",
+        path.join(lib, "libmpg123.so.0"),
+        path.join(root, "a.c"),
+      ]);
+      execFileSync("cc", [
+        "-shared",
+        "-fPIC",
+        "-o",
+        path.join(root, "plugin.so"),
+        path.join(root, "b.c"),
+        path.join(lib, "libmpg123.so.0"),
+      ]);
+      for (const name of GSTREAMER_PLUGINS)
+        await copyFile(
+          path.join(root, "plugin.so"),
+          path.join(lib, `gstreamer-1.0/libgst${name}.so`),
+        );
+
+      const member = (name: string, contents: Buffer) =>
+        Buffer.concat([
+          Buffer.from(`${name.padEnd(48)}${String(contents.length).padEnd(10)}\`\n`),
+          contents,
+          Buffer.alloc(contents.length % 2),
+        ]);
+      const served = Object.fromEntries(
+        ["tree", "text"].map((name) => {
+          const tar = zstdCompressSync(
+            execFileSync("tar", ["-cf", "-", "-C", path.join(root, name), "."]),
+          );
+          return [
+            `${name}.deb`,
+            Buffer.concat([
+              Buffer.from("!<arch>\n"),
+              member("debian-binary", Buffer.from("2.0")),
+              member("data.tar.zst", tar),
+            ]),
+          ];
+        }),
+      );
+      const packages = Object.fromEntries(
+        Object.entries(served).map(([file, deb]) => [
+          file,
+          createHash("sha256").update(deb).digest("hex"),
+        ]),
+      );
+      const request = async (url: string) =>
+        new Response(new Uint8Array(served[path.basename(url)] ?? []));
+
+      const out = await downloadGstreamer(path.join(root, "out"), { packages, request });
+      expect(await readFile(path.join(out, "NOTICE.txt"), "utf8")).toContain("the licence");
+      // Under its own name an older copy cannot replace the library that the system's plugins need.
+      const linked = execFileSync("ldd", [path.join(out, "libgstmpg123.so")], {
+        encoding: "utf8",
+        env: { ...process.env, LD_LIBRARY_PATH: out },
+      });
+      expect(linked).toContain(`tn_mpg123.so.0 => ${path.join(out, "tn_mpg123.so.0")}`);
+      expect(linked).not.toContain("libmpg123");
+      expect(existsSync(path.join(out, "libmpg123.so.0"))).toBe(false);
+
+      await expect(
+        downloadGstreamer(path.join(root, "bad"), {
+          packages: { ...packages, "text.deb": "0".repeat(64) },
+          request,
+        }),
+      ).rejects.toThrow(/TN_GSTREAMER_CHECKSUM_MISMATCH: text\.deb/u);
+
+      // A name that is only the end of a longer string keeps the system's library in use.
+      const plugin = path.join(lib, "gstreamer-1.0/libgstmpg123.so");
+      await writeFile(
+        plugin,
+        Buffer.concat([await readFile(plugin), Buffer.from("\0longer-libmpg123.so.0\0")]),
+      );
+      expect(() =>
+        collectGstreamer(path.join(root, "tail"), path.dirname(plugin), path.join(root, "tree")),
+      ).toThrow(/TN_GSTREAMER_RENAME_FAILED: libgstmpg123\.so still names libmpg123\.so\.0/u);
+    },
+  );
 });

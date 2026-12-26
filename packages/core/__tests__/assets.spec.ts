@@ -9,8 +9,11 @@ import {
   CompressedTexture,
   Group,
   ImageBitmapLoader,
+  InstancedBufferAttribute,
+  InstancedMesh,
   InterleavedBuffer,
   InterleavedBufferAttribute,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
@@ -23,7 +26,9 @@ import {
   SRGBColorSpace,
   Skeleton,
   SkinnedMesh,
+  Sphere,
   Texture,
+  Vector3,
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
@@ -123,6 +128,33 @@ describe("IAssetLoader", () => {
     expect(assets.release("texture", "albedo.png")).toBe(true);
     expect(assets.release("texture", "albedo.png")).toBe(false);
     expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends a model's pictures to the graphics card when it arrives while the game starts, and not after", async () => {
+    const initTexture = vi.fn();
+    let starting = true;
+    const model = async () => {
+      const map = new Texture();
+      map.image = { height: 1, width: 1 };
+      return { scene: new Mesh(undefined, new MeshStandardMaterial({ map })) };
+    };
+    const assets = createAssetLoader({
+      texture: async () => Object.assign(new Texture(), { image: { height: 1, width: 1 } }),
+      model,
+      renderer: { initTexture },
+      uploadWhile: () => starting,
+    });
+    const { scene } = await assets.model<{ scene: Mesh<never, MeshStandardMaterial> }>("tree.glb");
+    await vi.waitFor(() => expect(initTexture.mock.calls).toEqual([[scene.material.map]]));
+    // A texture goes too when its settings are known; without them the caller still sets the color space.
+    await assets.texture("bare.png");
+    const sand = await assets.texture("sand.png", { data: true });
+    await vi.waitFor(() => expect(initTexture.mock.calls).toEqual([[scene.material.map], [sand]]));
+    starting = false;
+    await assets.model("rock.glb");
+    await assets.texture("mud.png", { data: true });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(initTexture).toHaveBeenCalledTimes(2);
   });
 
   it("should dispose model geometry, material, and material textures once on clear", async () => {
@@ -1387,11 +1419,16 @@ describe("IAssetLoader compressed textures", () => {
     const scene = new Group();
     scene.add(mesh);
     mesh.position.set(100, 0, -2);
+    // A second mesh on the same material: one scan reads that material's slots once.
+    const slot = vi.fn(() => null);
+    Object.defineProperty(mesh.material, "clearcoatNormalMap", { get: slot });
+    scene.add(mesh.clone());
     const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
     camera.updateMatrixWorld();
     scene.updateMatrixWorld(true);
     await assets.startBackgroundFill();
     assets.updateTextureMips?.(scene, camera, 2048);
+    expect(slot).toHaveBeenCalledTimes(1);
     expect(host.ranges).toHaveLength(1);
 
     clock = 101;
@@ -1401,6 +1438,100 @@ describe("IAssetLoader compressed textures", () => {
     await vi.waitFor(() => expect(texture.image.width).toBe(initialWidth * 2));
     expect(host.ranges).toHaveLength(2);
     expect(host.ranges[1]).not.toMatch(/^bytes=0-/u);
+    assets.dispose();
+  });
+
+  it("projects a mesh once for a mip scan, however many streamed textures it has", async () => {
+    const host = ktx2Host(wholeKtx2(2048, 12, 0), { ranges: true });
+    vi.stubGlobal("fetch", host.read);
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    const map = (await assets.texture("rock.png")) as CompressedTexture;
+    const width = map.image.width;
+    const bumpMap = await assets.texture("rock.png", { repeat: 3, wrap: RepeatWrapping });
+    const mesh = new Mesh(new BoxGeometry(), new MeshStandardMaterial({ bumpMap, map }));
+    mesh.position.z = -2;
+    mesh.updateMatrixWorld(true);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+    await assets.startBackgroundFill();
+    const projected = vi.spyOn(Sphere.prototype, "applyMatrix4");
+    assets.updateTextureMips?.(mesh, camera, 2048);
+    const projections = projected.mock.calls.length;
+    projected.mockRestore();
+    expect(projections).toBe(1);
+    await vi.waitFor(() => expect(map.image.width).toBeGreaterThan(width));
+    assets.dispose();
+  });
+
+  it("sizes a streamed texture by where an instanced mesh's instances are", async () => {
+    const host = ktx2Host(wholeKtx2(2048, 12, 0), { ranges: true });
+    vi.stubGlobal("fetch", host.read);
+    const clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    const texture = (await assets.texture("rock.png")) as CompressedTexture;
+    const width = texture.image.width;
+    // The field's node sits behind the camera; its two instances stand right in front of it.
+    const field = new InstancedMesh(new BoxGeometry(), new MeshBasicMaterial({ map: texture }), 2);
+    field.position.z = 100;
+    field.setMatrixAt(0, new Matrix4().makeTranslation(-1, 0, -102));
+    field.setMatrixAt(1, new Matrix4().makeTranslation(1, 0, -102));
+    field.updateMatrixWorld(true);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+    await assets.startBackgroundFill();
+    assets.updateTextureMips?.(field, camera, 2048);
+    await vi.waitFor(() => expect(texture.image.width).toBeGreaterThan(width));
+    assets.dispose();
+  });
+
+  it.each([
+    ["a replaced matrix attribute at the same version and count", true, false],
+    ["a replaced matrix attribute and authored sphere", true, true],
+    ["a replaced authored sphere alone", false, true],
+  ])("sizes a streamed texture again after %s", async (_name, replaceMatrix, authored) => {
+    const host = ktx2Host(wholeKtx2(2048, 12, 0), { ranges: true });
+    vi.stubGlobal("fetch", host.read);
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    const texture = (await assets.texture("rock.png")) as CompressedTexture;
+    const width = texture.image.width;
+    const field = new InstancedMesh(new BoxGeometry(), new MeshBasicMaterial({ map: texture }), 1);
+    field.setMatrixAt(0, new Matrix4().makeTranslation(0, 0, replaceMatrix ? 100 : -2));
+    if (authored) field.boundingSphere = new Sphere(new Vector3(0, 0, 100), 1);
+    field.updateMatrixWorld(true);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+    await assets.startBackgroundFill();
+    assets.updateTextureMips?.(field, camera, 2048);
+    expect(texture.image.width).toBe(width);
+    const moved = new InstancedBufferAttribute(new Float32Array(16), 16);
+    new Matrix4().makeTranslation(0, 0, -2).toArray(moved.array);
+    moved.version = field.instanceMatrix.version;
+    if (replaceMatrix) field.instanceMatrix = moved;
+    if (authored) field.boundingSphere = new Sphere(new Vector3(0, 0, -2), 1);
+    clock += 1000;
+    assets.updateTextureMips?.(field, camera, 2048);
+    await vi.waitFor(() => expect(texture.image.width).toBeGreaterThan(width));
     assets.dispose();
   });
 

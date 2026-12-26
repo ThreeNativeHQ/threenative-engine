@@ -272,7 +272,7 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCookResult
     // Nothing to cook, but a web root of hand-placed files (Midway's `public/assets`) still ships
     // to the native engine, and the receipt names the package so a later bake can remove it.
     const native = layout.nativePackage
-      ? await writeNativePackageOutput(layout.outputRoot, {}, writtenBefore)
+      ? await writeNativePackageOutput(layout.outputRoot, {}, writtenBefore, layout.exclude)
       : undefined;
     if (native !== undefined) await writeReceipt(layout.outputRoot, [native]);
     return { concurrencyUsed: 1, passCosts: [], skipped: 0, skippedCompression: [], written: 0 };
@@ -1091,6 +1091,7 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCookResult
       layout.outputRoot,
       entries,
       new Set([...writtenBefore, ...receiptOutputs.map((output) => output.path)]),
+      layout.exclude,
     );
     if (output !== undefined) receiptOutputs.push(output);
   }

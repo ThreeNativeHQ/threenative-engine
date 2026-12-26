@@ -52,6 +52,8 @@ const {
   Matrix4,
   Mesh,
   MeshBasicNodeMaterial,
+  MeshLambertNodeMaterial,
+  MeshPhongNodeMaterial,
   MeshStandardMaterial,
   PerspectiveCamera,
   Quaternion,
@@ -78,7 +80,70 @@ v.x = 7;
 check(v.x === 7, "a setter reaches the engine");
 
 const material = new MeshStandardMaterial();
+{
+  const tint = new Color().setRGB(0.25, 0.5, 0.75);
+  const dst = new MeshStandardMaterial();
+  const old = dst.blendColor;
+  dst.blendColor = tint;
+  tint.r = 0.875;
+  check(dst.blendColor === tint && dst.clone().blendColor.r === 0.875, "blendColor assignment");
+  dst.setValues({ blendColor: 0x00ff00 });
+  check(dst.blendColor === tint && tint.g === 1 && old.g === 0, "blendColor setValues");
+  const src = new MeshStandardMaterial();
+  src.blendColor.b = 0.375;
+  dst.copy(src);
+  check(dst.blendColor === tint && tint.b === 0.375, "blendColor copy preserves assigned view");
+}
+
 const mesh = new Mesh(new BoxGeometry(1, 1, 1), material);
+// A world query needs current transforms, but must leave unrelated vertex edits for the next consumer.
+{
+  const { AnimationClip, AnimationMixer, Bone, NumberKeyframeTrack, Raycaster } =
+    engine.classes as unknown as typeof THREE;
+  const bone = new Bone();
+  const parent = new Group();
+  parent.add(bone);
+  const Track = NumberKeyframeTrack as unknown as new (
+    name: string,
+    times: number[],
+    values: number[],
+  ) => THREE.NumberKeyframeTrack;
+  const clip = new AnimationClip("slide", 2, [new Track(".position[x]", [0, 2], [0, 20])]);
+  const mixer = new AnimationMixer(bone);
+  const action = mixer.clipAction(clip);
+  action.play();
+  check(action.getClip() === clip && action.getRoot() === bone, "initial action references");
+  const out = new Vector3();
+  bone.getWorldPosition(out);
+  mixer.update(0.5);
+  parent.position.x = 3;
+  check(bone.getWorldPosition(out).x === 8, "bone sees this tick's animation and moved parent");
+  mixer.stopAllAction();
+  mixer.uncacheClip(clip);
+  const next = mixer.clipAction(clip);
+  check(
+    next !== action && next.getClip() === clip && next.getRoot() === bone,
+    "fresh action after uncache",
+  );
+  const box = new Mesh(new BoxGeometry(1, 1, 1), material);
+  const position = box.geometry.getAttribute("position");
+  if (position === null) throw new Error("box is missing its position attribute");
+  const ref = engineRef(position) as IEngineRef;
+  const first = position.array[0] as number;
+  const ray = new Raycaster(new Vector3(0, 0, 3), new Vector3(0, 0, -1));
+  engine.flush();
+  for (const consumer of ["draw", "raycast"]) {
+    const before = runtime.attributeArray?.(ref)[0];
+    const after = consumer === "draw" ? first + 1 : first;
+    position.array[0] = after;
+    bone.getWorldPosition(out);
+    check(runtime.attributeArray?.(ref)[0] === before, "bone query defers vertex upload");
+    if (consumer === "draw") engine.flush();
+    else ray.intersectObject(box);
+    check(runtime.attributeArray?.(ref)[0] === after, `vertex upload reaches ${consumer}`);
+  }
+}
+
 // A dotted getter with no setter is still a holder (rain's lightning reads geometry.drawRange.count).
 // three's CustomBlending state and premultipliedAlpha reach the engine (PRD-777: the spell port's OIT accumulation).
 {
@@ -311,6 +376,18 @@ engine.collect();
   camera.add(listener as never);
   scene.add(camera);
   camera.position.set(0, 1, 5);
+  const emptyMesh = Reflect.construct(web.Mesh, [undefined, null]);
+  check(
+    emptyMesh.geometry?.isBufferGeometry && emptyMesh.material === null,
+    "only geometry defaults",
+  );
+  let rejectedNullGeometry = false;
+  try {
+    Reflect.construct(web.Mesh, [null]);
+  } catch (error) {
+    rejectedNullGeometry = String(error).includes("geometry");
+  }
+  check(rejectedNullGeometry, "explicit null does not construct a mesh with missing geometry");
   const boat = new web.Mesh();
   scene.add(boat);
   const voice = new sound.PositionalAudio(listener);
@@ -608,6 +685,7 @@ engine.collect();
     "EllipseCurve",
     "ArcCurve",
     "SplineCurve",
+    "CatmullRomCurve3",
     "CurvePath",
   ])) as Record<string, unknown>;
   const make = (kind: string, ...args: unknown[]): Dyn =>
@@ -688,6 +766,16 @@ engine.collect();
       ),
     "2D and 3D curves on Wasm",
   );
+  const badArc = make("CatmullRomCurve3", [v3(0, 0, 0), v3(1, 1, 0), v3(2, 0, 0)]);
+  const lengths = badArc.getLengths();
+  lengths[lengths.length - 1] = -1;
+  let invalidSample = false;
+  try {
+    badArc.getPointAt(0.5);
+  } catch (error) {
+    invalidSample = String(error).includes("TN_SPLINE_POINT_OUT_OF_RANGE");
+  }
+  check(invalidSample, "invalid curve mapping is refused before indexing control points");
   const edge = make("LineCurve", v2(0, 0), v2(2, 0));
   const edited = edge.clone();
   edited.v2.x = 9;
@@ -724,6 +812,7 @@ engine.collect();
     "TetrahedronGeometry",
     "PolyhedronGeometry",
     "WireframeGeometry",
+    "LatheGeometry",
     "BoxGeometry",
     "CubeRenderTarget",
     "RenderTarget3D",
@@ -743,6 +832,8 @@ engine.collect();
     // Item 2: the fields three leaves writable. `version` is what needsUpdate bumps.
     const fields = new A(new Float32Array(12), 3);
     fields.version = 5;
+    out.push(fields.version);
+    fields.needsUpdate = 1;
     out.push(fields.version);
     fields.needsUpdate = true;
     out.push(fields.version);
@@ -794,6 +885,17 @@ engine.collect();
       Array.from(g.getAttribute("position").array),
       Array.from(g.getAttribute("normal")?.array ?? []),
     ];
+    const profile = new (T("LatheGeometry"))();
+    const cloned = profile.clone();
+    const copiedProfile = new (T("LatheGeometry"))().copy(new (T("BoxGeometry"))(7));
+    const empty = new (T("LatheGeometry"))([]);
+    out.push([
+      cloned.parameters !== profile.parameters,
+      cloned.parameters.points === profile.parameters.points,
+      copiedProfile.parameters.width,
+      empty.getIndex().count,
+      empty.getAttribute("position").count,
+    ]);
     out.push(geometry(new (T("TetrahedronGeometry"))(2, 1)));
     out.push(
       geometry(
@@ -882,6 +984,9 @@ engine.collect();
       texture.image === canvas,
     "CanvasTexture carries three's Texture defaults",
   );
+  const version = texture.version;
+  texture.needsUpdate = 1;
+  check(reads === 1 && texture.version === version, "numeric flag leaves canvas pixels pending");
   texture.needsUpdate = true;
   check(reads === 2, "CanvasTexture re-reads its canvas on needsUpdate");
 }
@@ -989,6 +1094,7 @@ engine.collect();
   // biome-ignore lint/suspicious/noExplicitAny: engine objects typed as three's at runtime only
   type Obj = Record<string, any>;
   const web = (await bindWebEngine(createTnAbi, [
+    "BundleGroup",
     "SkeletonUtils",
     "Group",
     "Bone",
@@ -997,11 +1103,37 @@ engine.collect();
     "BoxGeometry",
     "MeshStandardMaterial",
   ])) as Record<
-    "Group" | "Bone" | "SkinnedMesh" | "Skeleton" | "BoxGeometry" | "MeshStandardMaterial",
+    | "BundleGroup"
+    | "Group"
+    | "Bone"
+    | "SkinnedMesh"
+    | "Skeleton"
+    | "BoxGeometry"
+    | "MeshStandardMaterial",
     new (
       ...args: unknown[]
     ) => Obj
   > & { SkeletonUtils: Obj };
+  const bundle = new web.BundleGroup();
+  const child = new web.BundleGroup();
+  child.userData.nested = { marker: 19 };
+  const clip = {};
+  child.animations = [clip];
+  bundle.add(child);
+  bundle.needsUpdate = true;
+  for (const copy of [bundle.clone(), web.SkeletonUtils.clone(bundle)]) {
+    const nested = copy.children[0];
+    check(
+      copy.version === 0 &&
+        nested instanceof web.BundleGroup &&
+        nested !== child &&
+        nested.userData.nested !== child.userData.nested &&
+        nested.userData.nested.marker === 19 &&
+        nested.animations !== child.animations &&
+        nested.animations[0] === clip,
+      "cloned bundle metadata and animations",
+    );
+  }
   const root: Obj = new web.Group();
   const hip: Obj = new web.Bone();
   hip.name = "hip";
@@ -1142,6 +1274,11 @@ engine.collect();
     "LOD",
     "Scene",
     "Group",
+    "MeshLambertNodeMaterial",
+    "MeshPhongNodeMaterial",
+    "NodeMaterial",
+    "MeshLambertMaterial",
+    "MeshPhongMaterial",
   ];
   const web = (await bindWebEngine(createTnAbi, flagged)) as Record<string, new () => object>;
   const flags = (name: string) => {
@@ -1163,6 +1300,21 @@ engine.collect();
     check(flags(name)(`is${name}`) && flags(name)(inherited), `${name} flags`);
   for (const name of ["Bone", "Sprite", "LOD", "Scene", "Group"])
     check(flags(name)(`is${name}`), `${name} flag`);
+  for (const name of ["MeshLambertNodeMaterial", "MeshPhongNodeMaterial"]) {
+    const Node = web.NodeMaterial;
+    const Classic = web[name.replace("Node", "")];
+    const Lit = web[name];
+    if (!Node || !Classic || !Lit) throw Error(`Missing ${name} hierarchy`);
+    const instance = new Lit();
+    check(
+      flags(name)("isNodeMaterial") &&
+        instance instanceof Node &&
+        !(instance instanceof Classic) &&
+        flags(name)(`is${name}`) &&
+        flags(name)(`is${name.replace("Node", "")}`),
+      `${name} flags`,
+    );
+  }
   check(!flags("Group")("isLight") && !flags("Bone")("isMesh"), "flags stay on their own classes");
 }
 // three's attribute.array is the attribute's own JS typed array (PRD-540): of its scalar type, one
@@ -1345,6 +1497,16 @@ engine.collect();
   const copy = box.clone();
   (copy.getAttribute("position") as InstanceType<typeof THREE.BufferAttribute>).setX(0, 9);
   box.dispose();
+  check(
+    box.morphAttributes.normal === undefined && !Object.hasOwn(box.morphAttributes, "normal"),
+    "unassigned morph normal must be absent",
+  );
+  const empty: THREE.BufferAttribute[] = [];
+  box.morphAttributes.normal = empty;
+  check(
+    box.morphAttributes.normal === empty,
+    "explicit empty morph normal must retain its identity",
+  );
   const morphs = box.morphAttributes as { position: unknown[]; normal: unknown[] };
   const got = [
     copy instanceof web.BoxGeometry,
@@ -1567,6 +1729,11 @@ if (runtime.tsl !== undefined) {
   const nodeMat = new MeshBasicNodeMaterial();
   nodeMat.colorNode = sample;
   check(nodeMat.colorNode === sample, "MeshBasicNodeMaterial.colorNode setter and getter match");
+  for (const Type of [MeshLambertNodeMaterial, MeshPhongNodeMaterial]) {
+    const lit = new Type();
+    lit.colorNode = sample;
+    check(lit.colorNode === sample, `${Type.name} color node identity`);
+  }
 
   // 3. writes uniform.value through to the engine: numbers at once, edited vectors each frame
   const clk = tsl.uniform(0);
@@ -1741,6 +1908,61 @@ if (runtime.tsl !== undefined) {
     const mrtMaterial = new MeshBasicNodeMaterial() as unknown as Record<string, unknown>;
     mrtMaterial.mrtNode = outputs;
     check(mrtMaterial.mrtNode === outputs, "material.mrtNode takes an mrt() of named outputs");
+    for (const Type of [MeshLambertNodeMaterial, MeshPhongNodeMaterial]) {
+      interface ILit {
+        opacity: number;
+        colorNode: unknown;
+        mrtNode: unknown;
+        copy(source: object): ILit;
+        clone(): ILit;
+      }
+      const lit = new Type() as unknown as ILit;
+      lit.colorNode = sample;
+      lit.mrtNode = outputs;
+      const classic = new MeshStandardMaterial();
+      classic.opacity = 0.75;
+      check(lit.copy(classic) === lit && lit.opacity === 0.75, `${Type.name} classic copy`);
+      check(
+        lit.colorNode === sample && lit.mrtNode === outputs,
+        `${Type.name} classic copy retains nodes`,
+      );
+      const duplicate = lit.clone();
+      check(duplicate !== lit && duplicate.mrtNode === outputs, `${Type.name} cloned MRT`);
+      lit.copy(new Type());
+      check(
+        lit.colorNode === null && lit.mrtNode === null && duplicate.mrtNode === outputs,
+        `${Type.name} node copy clears slots`,
+      );
+    }
+    interface IPhongSlots {
+      colorNode: unknown;
+      shininessNode: unknown;
+      specularNode: unknown;
+      copy(source: object): IPhongSlots;
+      clone(): IPhongSlots;
+    }
+    const phong = new MeshPhongNodeMaterial() as unknown as IPhongSlots;
+    check(phong.shininessNode === null && phong.specularNode === null, "Phong node defaults");
+    const gloss = tsl.uniform(17);
+    const tint = tsl.vec3(0.1, 0.2, 0.4);
+    phong.shininessNode = gloss;
+    phong.specularNode = tint;
+    const lambert = new MeshLambertNodeMaterial();
+    lambert.colorNode = sample;
+    phong.copy(lambert);
+    check(
+      phong.shininessNode === gloss && phong.specularNode === tint && phong.colorNode === sample,
+      "Lambert copy updates shared slots and preserves Phong overrides",
+    );
+    const clonedPhong = phong.clone();
+    phong.copy(new MeshPhongNodeMaterial());
+    check(
+      phong.shininessNode === null &&
+        phong.specularNode === null &&
+        clonedPhong.shininessNode === gloss &&
+        clonedPhong.specularNode === tint,
+      "Phong copy clears its own slots without clearing the clone",
+    );
     let mrtThrew = false;
     try {
       mrtMaterial.mrtNode = tsl.vec4(1, 0, 0, 1);
@@ -3157,4 +3379,5 @@ if (runtime.tsl !== undefined) {
   const [got, want] = [probe(web), probe(upstream)];
   check(got === want, `PRD-961 Phase 3 parity mismatch:\nweb   ${got}\nthree ${want}`);
 }
+await (await import("./compute-tangents.js")).checkTangents(createTnAbi);
 process.stdout.write("TN_BROWSER_BACKEND_OK\n");

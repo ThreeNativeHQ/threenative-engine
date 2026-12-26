@@ -3,15 +3,18 @@
 // compared against gltf_reference.json (written by gltf-reference.ts from the real loader).
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstring>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "engine/animation/skinning/skeleton.h"
 #include "engine/assets/gltf/image_decode.h"
+#include "engine/assets/gltf/accessor_copy.h"
 #include "engine/assets/gltf/loader.h"
 #include "engine/foundation/job_pool.h"
 #include "engine/foundation/json.h"
@@ -204,9 +207,31 @@ std::string firstDifference(const Value& a, const Value& b, const std::string& a
     return json::stringify(a) == json::stringify(b) ? "" : at + ": " + json::stringify(a) + " vs " + json::stringify(b);
 }
 
+// The loader copies validated GLB views into packed typed arrays. Test all widths through
+// the same dispatch, with quantized and float layouts, packed tails and unaligned offsets.
+bool accessorCopiesMatch() {
+    for (std::size_t item = 1; item <= 64; ++item)
+        for (const std::size_t stride : {item, item + 1, item + 4, item + 19})
+            for (const std::size_t count : {std::size_t(1), std::size_t(2), std::size_t(17), std::size_t(257)})
+                for (const std::size_t align : {std::size_t(0), std::size_t(1), std::size_t(3)}) {
+                    std::vector<uint8_t> src(align + (count - 1) * stride + item);
+                    for (std::size_t i = 0; i < src.size(); ++i) src[i] = uint8_t((i * 71 + item * 13) % 256);
+                    std::vector<std::byte> expected(count * item + align + 8, std::byte(0x55)), actual = expected;
+                    for (std::size_t i = 0; i < count; ++i)
+                        std::memcpy(expected.data() + align + i * item, src.data() + align + i * stride, item);
+                    gltf::copyAccessorItems(actual.data() + align, src.data() + align, count, stride, item);
+                    if (expected != actual) return false;
+                }
+    return true;
+}
+
 } // namespace
 
 int main() {
+    if (!accessorCopiesMatch()) {
+        std::puts("FAIL: packed accessor copy differs from the reference");
+        return 1;
+    }
     Value reference;
     json::Error error;
     if (!json::parse(readFile(TN_GLTF_REFERENCE), reference, error)) {
@@ -491,10 +516,10 @@ int main() {
     const Texture* base = imageMesh && imageMesh->material && imageMesh->material->maps.count("map") ? imageMesh->material->maps.at("map").get() : nullptr;
     const Texture* emissive = imageMesh && imageMesh->material && imageMesh->material->maps.count("emissiveMap") ? imageMesh->material->maps.at("emissiveMap").get() : nullptr;
     const std::vector<uint8_t> pngPixels = {255,0,0,255, 0,255,0,128, 0,0,255,255, 10,20,30,40};
-    if (!images.error.empty() || !base || !emissive || !base->hasImage() || base->width != 2 || base->height != 2 ||
-        base->data != pngPixels || base->wrapS != 1001 || base->wrapT != 1002 || base->magFilter != 1003 ||
-        base->minFilter != 1008 || !emissive->hasImage() || emissive->width != 3 || emissive->height != 1 ||
-        emissive->data.size() != 12 || emissive->wrapS != 1000 || emissive->wrapT != 1000 ||
+    if (!images.error.empty() || !base || !emissive || !base->hasImage() || base->width() != 2 || base->height() != 2 ||
+        base->data() != pngPixels || base->wrapS != 1001 || base->wrapT != 1002 || base->magFilter != 1003 ||
+        base->minFilter != 1008 || !emissive->hasImage() || emissive->width() != 3 || emissive->height() != 1 ||
+        emissive->data().size() != 12 || emissive->wrapS != 1000 || emissive->wrapT != 1000 ||
         emissive->magFilter != 1006 || emissive->minFilter != 1008) {
         std::printf("image textures: PNG/JPEG not decoded or sampler not applied: %s\n", images.error.c_str()); ++differ;
     }
@@ -513,8 +538,8 @@ int main() {
         auto* mesh = hosted.scene ? dynamic_cast<Mesh*>(hosted.scene->children.empty() ? nullptr : hosted.scene->children[0]) : nullptr;
         const Texture* map = mesh && mesh->material ? mesh->material->maps.at("map").get() : nullptr;
         const Texture* glow = mesh && mesh->material ? mesh->material->maps.at("emissiveMap").get() : nullptr;
-        if (!hosted.error.empty() || !map || !glow || !map->external || map->external->id != 7 || !map->data.empty() ||
-            !map->hasImage() || map->width != 2 || map->height != 2 || glow->external || glow->data.size() != 12 || !released.empty()) {
+        if (!hosted.error.empty() || !map || !glow || !map->external() || map->external()->id != 7 || !map->data().empty() ||
+            !map->hasImage() || map->width() != 2 || map->height() != 2 || glow->external() || glow->data().size() != 12 || !released.empty()) {
             std::printf("image textures: a host image was not taken by index (%s)\n", hosted.error.c_str()); ++differ;
         }
     }
@@ -545,7 +570,7 @@ int main() {
         auto read = gltf::load(bytes, options);
         auto* mesh = read.scene ? dynamic_cast<Mesh*>(read.scene->children.empty() ? nullptr : read.scene->children[0]) : nullptr;
         const Texture* map = mesh && mesh->material && mesh->material->maps.count("map") ? mesh->material->maps.at("map").get() : nullptr;
-        if (!read.error.empty() || !map || !map->hasImage() || map->width != 2 || map->height != 2 || map->data != pngPixels ||
+        if (!read.error.empty() || !map || !map->hasImage() || map->width() != 2 || map->height() != 2 || map->data() != pngPixels ||
             asked != "pictures/pixel one.png") {
             std::printf("image textures: an image named by uri was not read through the host (%s, asked '%s')\n", read.error.c_str(), asked.c_str()); ++differ;
         }
@@ -616,8 +641,8 @@ int main() {
         const auto pairMap = [&](const char* slot) -> const Texture* {
             return pairMesh && pairMesh->material && pairMesh->material->maps.count(slot) ? pairMesh->material->maps.at(slot).get() : nullptr;
         };
-        if (!both.error.empty() || !pairMap("map") || !pairMap("emissiveMap") || pairMap("map")->data != pngPixels ||
-            pairMap("emissiveMap")->data != pngPixels || pooled != expectedPooled) {
+        if (!both.error.empty() || !pairMap("map") || !pairMap("emissiveMap") || pairMap("map")->data() != pngPixels ||
+            pairMap("emissiveMap")->data() != pngPixels || pooled != expectedPooled) {
             std::printf("image textures: a model's two images did not decode on the job pool (%llu items, %s)\n",
                         static_cast<unsigned long long>(pooled), both.error.c_str()); ++differ;
         }
@@ -669,11 +694,45 @@ int main() {
         level->second->getX(1) != 1 || level->second->getX(2) != 0) {
         std::printf("detail chain: not carried to the host (%s)\n", lod.error.c_str()); ++differ;
     }
+    // extras reach the host as three assigns them: the mesh's to its mesh, then the node's own, then the scene's.
+    const std::string extrasJson = R"({"asset":{"version":"2.0"},"meshes":[],
+      "nodes":[{"name":"plant","extras":{"kind":"oak"}},{"name":"plain"}],
+      "scenes":[{"nodes":[0,1],"extras":{"seed":7}}],"scene":0})";
+    auto extras = gltf::load(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(extrasJson.data()), extrasJson.size()));
+    if (!extras.error.empty() || extras.extras.size() != 2 ||
+        extras.extras[0].object.get() != extras.scene->getObjectByName("plant") || extras.extras[0].json != R"({"kind":"oak"})" ||
+        extras.extras[1].object.get() != extras.scene.get() || extras.extras[1].json != R"({"seed":7})") {
+        std::printf("extras: not carried to the host (%s)\n", extras.error.c_str()); ++differ;
+    }
     for (const Value& expected : reference.find("files")->items()) {
         const std::string file = expected.find("file")->string();
         const std::string bytes = readFile(std::string(TN_REPO_ROOT) + "/" + file);
-        gltf::LoadResult loaded =
-            gltf::load(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));
+        // As the player and the web host load: on their own thread, while the game thread makes, moves and
+        // drops objects. A ThreadSanitizer build of this test reports state that the two share.
+        gltf::LoadResult loaded;
+        std::atomic<bool> done{false};
+        const auto load = [&] {
+            loaded = gltf::load(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));
+            done = true;
+        };
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+        load();  // a web build without `-pthread` cannot start a thread
+#else
+        std::thread loader(load);
+#endif
+        do {
+            const auto root = std::make_shared<Scene>();
+            const auto mesh = std::make_shared<Mesh>();
+            mesh->geometry = std::make_shared<BufferGeometry>();
+            mesh->material = std::make_shared<Material>(MaterialType::Standard);
+            root->add(*mesh);
+            mesh->position.x = 1;
+            root->updateMatrixWorld(true);
+            root->remove(*mesh);
+        } while (!done);
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+        loader.join();
+#endif
         ++files;
         if (!loaded.error.empty() || !loaded.scene) {
             std::printf("  %s: %s\n", file.c_str(), loaded.error.c_str());

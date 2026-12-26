@@ -171,6 +171,7 @@ const CLICK_TIMEOUT_MS = 300_000;
 const SOFTWARE = /swiftshader|llvmpipe|lavapipe|softwarerasterizer|software adapter|basic render/iu;
 
 const FRAME_SAMPLES = 601;
+const WORKER_ANSWER_MS = 1_000;
 
 /**
  * The thread the game draws on: the worker holding the platform source a worker host installs
@@ -178,7 +179,12 @@ const FRAME_SAMPLES = 601;
  */
 async function gameThread(page: Page) {
   for (const worker of page.workers()) {
-    if ((await worker.evaluate("typeof globalThis.__tnGamePlatform")) !== "object") continue;
+    // An engine thread sleeps in `Atomics.wait` between jobs and answers nothing: not the game's.
+    const platform = await Promise.race([
+      worker.evaluate("typeof globalThis.__tnGamePlatform"),
+      new Promise((resolve) => setTimeout(resolve, WORKER_ANSWER_MS)),
+    ]);
+    if (platform !== "object") continue;
     // The page's init script shims tsx's `__name`; a worker gets no init script.
     await worker.evaluate("globalThis.__name = (fn) => fn;");
     return { kind: "worker" as const, realm: worker };

@@ -112,6 +112,8 @@ function sceneRuntime(clock: { ms: number }) {
       }
       if (method === "__walk") return walk(self);
       if (method === "clipAction") return make("AnimationAction");
+      if (method === "getClip") return make("AnimationClip");
+      if (method === "getRoot") return make("Group");
       if (method === "isScheduled") return true;
       if (method === "computeBoundingSphere")
         values.get(self.key)?.set("boundingSphere", make("Sphere"));
@@ -185,6 +187,8 @@ function scene(clock = { ms: 0 }) {
     update(dt: number): unknown;
     stopAllAction(): unknown;
     clipAction(clip: string): {
+      getClip(): object;
+      getRoot(): object;
       isScheduled(): boolean;
       stop(): unknown;
       setEffectiveWeight(w: number): unknown;
@@ -251,6 +255,9 @@ describe("bridge reads the back end keeps", () => {
     expect(count("call Group.__walk")).toBe(1);
     const other = new Group();
     other.add(key);
+    expect(first.length).toBe(0);
+    expect(root.children).toBe(first);
+    expect(count("get Group.children")).toBe(2);
     expect(root.children).toEqual([]);
     expect(other.children[0]).toBe(key);
     expect(key.parent).toBe(other);
@@ -275,6 +282,23 @@ describe("bridge reads the back end keeps", () => {
     expect(revisionOf(root)).not.toBe(first);
     expect(revisionOf(other)).toBe(revisionOf(root));
     expect(count("get Group.__hierarchyRevision")).toBe(3);
+  });
+
+  it("reads the clip and root once per action across weight changes and mixer updates", () => {
+    const { Group, Mixer, count } = scene();
+    const mixer = new Mixer(new Group());
+    const action = mixer.clipAction("walk");
+    const clip = action.getClip();
+    const root = action.getRoot();
+    for (let step = 0; step < 50; step++) {
+      action.setEffectiveWeight(step / 50);
+      mixer.update(0.016);
+      expect(action.getClip()).toBe(clip);
+      expect(action.getRoot()).toBe(root);
+    }
+    expect(count("call AnimationAction.getClip")).toBe(1);
+    expect(count("call AnimationAction.getRoot")).toBe(1);
+    expect(count("call AnimationAction.setEffectiveWeight")).toBe(50);
   });
 
   it("asks an action whether it is scheduled once, until its own play/stop or a mixer-wide call", () => {
@@ -367,25 +391,30 @@ describe("bridge reads the back end keeps", () => {
 
   it("crosses for every read with the knob off, the A/B arm", () => {
     host.__THREENATIVE_BRIDGE_CACHE__ = false;
-    const { Light, Group, count, collect } = scene();
+    const { Light, Group, Mixer, count, collect } = scene();
     collect();
     const root = new Group();
     const key = new Light(0xffffff, 3);
     root.add(key);
+    const action = new Mixer(root).clipAction("walk");
     for (let read = 0; read < 10; read++) {
       void key.intensity;
       void root.children;
       void key.parent;
+      action.getClip();
+      action.getRoot();
     }
     expect(count("get DirectionalLight.intensity")).toBe(10);
     expect(count("get Group.children")).toBe(10);
     expect(count("get DirectionalLight.parent")).toBe(10);
+    expect(count("call AnimationAction.getClip")).toBe(10);
+    expect(count("call AnimationAction.getRoot")).toBe(10);
   });
 });
 
 describe("the bridge census", () => {
-  /** Runs frames that each read the key light's intensity `reads` times; the clock moves 16 ms a frame. */
-  function frames(reads: number, observer = false) {
+  /** Runs frames that each read the key light's intensity `reads` times; the clock moves `ms` a frame. */
+  function frames(reads: number, observer = false, ms = 16) {
     const clock = { ms: 0 };
     vi.spyOn(performance, "now").mockImplementation(() => clock.ms);
     const warnings: string[] = [];
@@ -402,27 +431,34 @@ describe("the bridge census", () => {
     for (let frame = 0; frame < WARMUP_FRAMES + WINDOW_FRAMES * 2; frame++) {
       collect();
       validateControls();
-      clock.ms += 16;
+      clock.ms += ms;
     }
     return warnings.filter((line) => line.startsWith(BRIDGE_WARNING_MARKER));
   }
 
   it("names the redundant read and its caller when the cache cannot keep it", () => {
     host.__THREENATIVE_BRIDGE_CACHE__ = false;
-    const warnings = frames(500);
+    const warnings = frames(600);
     expect(warnings.length).toBeGreaterThan(0);
     const verdict = JSON.parse((warnings[0] as string).slice(BRIDGE_WARNING_MARKER.length + 1)) as {
       top: { name: string; redundant: number; caller: string }[];
       share: number;
     };
     expect(verdict.top[0]?.name).toBe("get DirectionalLight.intensity");
-    expect(verdict.top[0]?.redundant).toBe(499);
+    expect(verdict.top[0]?.redundant).toBe(599);
     expect(verdict.top[0]?.caller).toContain("validateControls");
     expect(verdict.share).toBeGreaterThan(1 / 50);
   });
 
+  it("stays silent on a repeated read too cheap to matter, however short the frame", () => {
+    // 98 lines in 30 days of telemetry: 72 cost under 0.34 ms and fired only because the frame was short.
+    host.__THREENATIVE_BRIDGE_CACHE__ = false;
+    expect(frames(351, false, 5)).toEqual([]);
+    expect(frames(600, false, 5).length).toBeGreaterThan(0);
+  });
+
   it("stays silent on the same frames with the cache on", () => {
-    expect(frames(500)).toEqual([]);
+    expect(frames(600)).toEqual([]);
   });
 
   it("judges a census frame by its own length, so a scene rebuild is not steady waste", () => {
@@ -439,7 +475,7 @@ describe("the bridge census", () => {
     const { Light, collect } = scene(clock);
     const key = new Light(0xffffff, 3);
     const read = () => {
-      for (let at = 0; at < 500; at++) if (!(key.intensity >= 0)) throw new Error("bad");
+      for (let at = 0; at < 600; at++) if (!(key.intensity >= 0)) throw new Error("bad");
     };
     const census = (safePoint: number) =>
       safePoint > WARMUP_FRAMES && safePoint % WINDOW_FRAMES === 0;

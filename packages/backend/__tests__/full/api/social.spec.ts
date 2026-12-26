@@ -60,6 +60,7 @@ describe("social API (PRD-082)", () => {
               characterId: "char-2",
               status: "accepted",
               online: true,
+              name: "",
             },
           ],
         }),

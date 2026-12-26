@@ -4,6 +4,8 @@
  * `attributeArray` over the engine's `storage` node, and `renderer.getArrayBufferAsync`'s result forms.
  * An attribute holds the buffer's initial contents; the engine owns the GPU copy a kernel writes.
  */
+import { Dispatcher } from "./render-target.js";
+
 interface IStorageNode {
   [key: string]: unknown;
 }
@@ -61,25 +63,14 @@ function padded(array: StorageArray, itemSize: number): [StorageArray, number] {
  * three's ReadbackBuffer (renderers/common/ReadbackBuffer.js): the caller-owned target of
  * `renderer.getArrayBufferAsync(attribute, target)`, which assigns `target.buffer` the bytes.
  */
-export class ReadbackBuffer {
+export class ReadbackBuffer extends Dispatcher {
   isReadbackBuffer = true;
   name = "";
   buffer: ArrayBuffer | null = null;
   readonly maxByteLength: number;
-  #listeners = new Map<string, Set<(event: object) => void>>();
   constructor(maxByteLength: number) {
+    super();
     this.maxByteLength = maxByteLength;
-  }
-  addEventListener(type: string, listener: (event: object) => void): void {
-    if (!this.#listeners.has(type)) this.#listeners.set(type, new Set());
-    this.#listeners.get(type)?.add(listener);
-  }
-  removeEventListener(type: string, listener: (event: object) => void): void {
-    this.#listeners.get(type)?.delete(listener);
-  }
-  dispatchEvent(event: { type: string }): void {
-    for (const listener of [...(this.#listeners.get(event.type) ?? [])])
-      listener.call(this, { ...event, target: this });
   }
   release(): void {
     this.dispatchEvent({ type: "release" });
@@ -98,41 +89,46 @@ export function defineStorage(
   },
   BufferAttribute: new (
     array: ArrayBufferView,
-    itemSize: number,
+    itemSize?: number,
   ) => { count: number; itemSize: number; needsUpdate: boolean },
+  InstancedBufferAttribute: typeof BufferAttribute,
 ) {
-  // `flags`: the type flags three's class chain carries — `IndirectStorageBufferAttribute` extends
-  // `StorageBufferAttribute`, so an indirect record buffer is a storage buffer too. `Default` is the array
-  // a class allocates when the caller passes a count: an indirect record is uint32 words.
-  const make = (flags: readonly string[], Default: TypedArrayClass = Float32Array) => {
-    const Attribute = class extends BufferAttribute {
+  const make = (Base: typeof BufferAttribute, flag: string) => {
+    const Attribute = class extends Base {
       constructor(
         count: number | StorageArray,
         itemSize: number,
-        typeClass: TypedArrayClass = Default,
+        typeClass: TypedArrayClass = Float32Array,
       ) {
         const array = ArrayBuffer.isView(count)
           ? (count as StorageArray)
           : (new typeClass(count * itemSize) as StorageArray);
-        const [stored, stride] = padded(array, itemSize);
-        super(stored, stride);
-        // The contents reach the engine now (the Wasm facade holds a handed array until its next engine call),
-        // so no later write-back lands over what a kernel has written.
-        this.needsUpdate = true;
+        // Three retains the array even if its item width was omitted.
+        if (itemSize === undefined) super(array);
+        else super(...padded(array, itemSize));
+      }
+      clone(): this {
+        // The engine clones the backing BufferAttribute. Restore its storage subclass on the wrapper.
+        const copy = Reflect.get(Base.prototype, "clone").call(this);
+        return Object.setPrototypeOf(copy, Object.getPrototypeOf(this));
       }
     };
-    for (const flag of flags) Object.defineProperty(Attribute.prototype, flag, { value: true });
+    Object.defineProperty(Attribute.prototype, flag, { value: true });
     return Attribute;
   };
-  const StorageBufferAttribute = make(["isStorageBufferAttribute"]);
-  const StorageInstancedBufferAttribute = make(["isStorageInstancedBufferAttribute"]);
-  // three's IndirectStorageBufferAttribute (renderers/common/IndirectStorageBufferAttribute.js): a
-  // uint32 storage attribute a kernel fills with indirect draw records, and the attribute a geometry's
-  // `setIndirect` takes. Its flag matters to the renderer that reads `geometry.indirect`.
-  const IndirectStorageBufferAttribute = make(
-    ["isIndirectStorageBufferAttribute", "isStorageBufferAttribute"],
-    Uint32Array,
+  const StorageBufferAttribute = make(BufferAttribute, "isStorageBufferAttribute");
+  const StorageInstancedBufferAttribute = make(
+    InstancedBufferAttribute,
+    "isStorageInstancedBufferAttribute",
   );
+  class IndirectStorageBufferAttribute extends StorageBufferAttribute {
+    get isIndirectStorageBufferAttribute() {
+      return true;
+    }
+    constructor(count: number | StorageArray, itemSize: number) {
+      super(count, itemSize, Uint32Array);
+    }
+  }
 
   const storage = (
     value: {

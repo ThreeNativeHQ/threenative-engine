@@ -30,6 +30,7 @@
     "scripts/apply-three-patch.mjs",
     "scripts/ensure-mcp.mjs",
     "scripts/postinstall.mjs",
+    "scripts/require-scaffold.mjs",
     "patches",
     "capabilities.json",
     "README.md",

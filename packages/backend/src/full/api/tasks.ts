@@ -3,7 +3,7 @@
 
 import { fromBinary } from "@bufbuild/protobuf";
 import type { Auth } from "../auth.js";
-import { MmoError } from "../errors.js";
+import { BackendFullError } from "../errors.js";
 import { TaskUpdatedEventSchema, type TaskView as TaskViewProto } from "../gen/tasks_pb.js";
 import { request } from "../http.js";
 import { Emitter } from "./events.js";
@@ -161,13 +161,15 @@ export class Tasks extends Emitter<TasksEvents> {
     }
   }
 
-  private authed(method: string, path: string): Promise<unknown> {
+  private async authed(method: string, path: string): Promise<unknown> {
     if (this.auth === null) {
-      return Promise.reject(new MmoError("unavailable", "tasks HTTP API is not configured"));
+      return Promise.reject(
+        new BackendFullError("unavailable", "tasks HTTP API is not configured"),
+      );
     }
     return request(`${this.apiUrl}${path}`, {
       method,
-      token: this.auth.loginToken,
+      token: await this.auth.freshToken(),
     });
   }
 }

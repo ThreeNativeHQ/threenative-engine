@@ -42,6 +42,7 @@ export {
   createAssetsWatchPlugin,
   threenative,
 } from "./kit-plugins.js";
+export { compileKernel } from "./kernels.js";
 export { defineAssetStory } from "./asset-story.js";
 export { webRuntimeDecoders } from "./web-engine.js";
 
@@ -1171,8 +1172,35 @@ async function authoringContext(game: string, root: string) {
   return { kit: await gameKit(game, stamp, root), stamp };
 }
 
+/**
+ * Refuses a game that installed create-threenative by hand (owner, 2026-12-24). `game.start()` asks
+ * only for the config and the plugin, so such a game ran on web and had no UI page on native, no
+ * agent instructions and no playtests. Core's postinstall refuses the same game one step earlier,
+ * where the package manager runs install scripts. The engine checkout's examples are no kits.
+ */
+export async function assertScaffoldedGame(
+  game: string,
+  { installed = templateRoot().split(path.sep).includes("node_modules") } = {},
+): Promise<void> {
+  if (!installed) return;
+  // The stamp dates from PRD-829. Older scaffolds carry `kit.json`, the skills or the router title.
+  const evidence = [AUTHORING_STAMP, "kit.json", ".agents/skills/threenative-capabilities"];
+  const has = (file: string): boolean => existsSync(path.join(game, file));
+  if (evidence.some(has)) return;
+  // A project derived from a kit carries no record, but it has the kit's two portable entries. A
+  // hand-made page has neither: its game and its HUD live in src/main.ts and index.html.
+  if (has("src/game.ts") && has("src/ui/main.tsx")) return;
+  // "the platformer kit", not any title that ends in a genre: agents write "# Crystal platformer".
+  const router = await readFile(path.join(game, "AGENTS.md"), "utf8").catch(() => "");
+  const kit = KIT_TITLE.exec(router.split("\n", 1)[0] ?? "")?.[1];
+  if (kit !== undefined && discoverTemplateNames(templateRoot()).includes(kit)) return;
+  throw new Error(
+    `TN_SCAFFOLD_REQUIRED: '${game}' was not made by create-threenative, so it lacks the wiring every kit has: the portable game entry (src/game.ts), the React UI page native builds load (src/ui/main.tsx), the agent instructions, the MCP servers and the playtests.\nRun \`npx -y create-threenative@latest my-game\`, then move this game's src/, public/ and assets/ into the new project. Add \`--template <name>\` or \`--genre <name>\` to pick a kit; \`--help\` lists them. Do not add the missing files by hand.\nIf create-threenative did make this game, restore its .threenative/agent-files.json from Git. For one HTML file with no npm install, use https://threenative.com/docs/zero-build/ instead.`,
+  );
+}
+
 const NO_KIT =
-  'no stamp, kit.json or kit router title names a kit; write {"kit": "<kit>"} to .threenative/agent-files.json';
+  "no stamp, kit.json or kit router title names a kit; restore .threenative/agent-files.json from Git, or run `npx -y create-threenative@latest my-game` and move this game's src/, public/ and assets/ into it";
 
 /** The one command that moves create-threenative and the engine packages to one release. */
 const ENGINE_PAIR_UPGRADE = "pnpm up --latest create-threenative @threenative/*";
@@ -1237,6 +1265,10 @@ export async function fixAuthoringLayer(
   options: { readonly force: boolean },
   root = templateRoot(),
 ): Promise<IAuthoringLayerFix> {
+  // The layer it writes is what marks a scaffolded game, so a hand-wired one would pass after this.
+  await assertScaffoldedGame(game, {
+    installed: root.split(path.sep).includes("node_modules"),
+  });
   // Before any write: a layer rendered for another release is a layer that does not run.
   await assertEnginePair(game);
   assertMcpShims(game);

@@ -2,9 +2,10 @@
 // Desktop package for a game with `engine: "threenative"`: the V8 engine player, the game bundled on the
 // engine's own three, its cooked assets and its built UI, in one directory with a launcher. The
 // player reads `native/assets.tnpk` and `ui/index.html` beside the bundle, so the layout is the contract.
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { readFileSync, readdirSync, chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { bundleNativeEngine, cookNativeEngineAssets } from "./bundle-native-engine.mjs";
@@ -84,9 +85,36 @@ function samePath(left, right) {
   return resolvedPath(left) === resolvedPath(right);
 }
 
+const MEDIA_FILE = /\.(?:aac|flac|m4a|m4s|mov|mp3|mp4|oga|ogg|ogv|opus|wav|webm)$/iu;
+
+/**
+ * The directory of GStreamer plugins a Linux package carries, so that a page's video and audio play on
+ * a system without them: `THREENATIVE_GSTREAMER_PLUGINS`, an engine checkout's `build/gstreamer-1.0`
+ * (`collect-gstreamer.mjs`), the release asset, checksum-verified like the player, or, for a version
+ * that no release has published, the same files from Ubuntu's archive.
+ */
+async function releasedPlugins() {
+  const local = process.env.THREENATIVE_GSTREAMER_PLUGINS
+    || fileURLToPath(new URL("../build/gstreamer-1.0", import.meta.url));
+  if (existsSync(local)) return local;
+  const { ensureNativeBinary } = await import("./install-prebuilt.mjs");
+  const staging = mkdtempSync(join(tmpdir(), "tn-gstreamer-"));
+  let archive;
+  try {
+    archive = await ensureNativeBinary({ gstreamer: true });
+  } catch (unpublished) {
+    // ponytail: 4 MB for each build of an unpublished version, a cache if that matters.
+    console.warn(`The release has no media plugins for this version, so Ubuntu's files are taken: ${unpublished.message}`);
+    const { downloadGstreamer } = await import("./collect-gstreamer.mjs");
+    return downloadGstreamer(staging).catch((error) => { throw new Error(`${unpublished.message}; ${error.message}`); });
+  }
+  execFileSync("tar", ["-xzf", archive, "-C", staging]);
+  return join(staging, "gstreamer-1.0");
+}
+
 export async function packageEngineDesktop(
   { project, entry, player, ui, output, buildReceipt, width = 1280, height = 720, title, priority = "game", fullscreen = true, maximized = false, resizable = true, gpu = "discrete", gameName, engine },
-  { bundle = bundleNativeEngine, cook = cookNativeEngineAssets } = {},
+  { bundle = bundleNativeEngine, cook = cookNativeEngineAssets, plugins = releasedPlugins, platform = process.platform } = {},
 ) {
   // An older CLI passes the canonical cache path without ever downloading it: this packager can
   // fill that cache itself, through the same locked entry point a build uses, instead of sending
@@ -140,6 +168,16 @@ export async function packageEngineDesktop(
     if (!existsSync(join(ui, "index.html")))
       throw new Error(`TN_UI_BUNDLE_MISSING: ${ui} has no index.html, which is the page the overlay loads.`);
     cpSync(ui, join(output, "ui"), { recursive: true });
+    // WebKitGTK plays a page's media with GStreamer, and not every Linux system has the plugins.
+    if (platform === "linux" && readdirSync(ui, { recursive: true }).some((file) => MEDIA_FILE.test(String(file)))) {
+      try {
+        cpSync(await plugins(), join(output, "gstreamer-1.0"), { recursive: true, dereference: true });
+      } catch (error) {
+        console.warn(
+          `TN_GSTREAMER_PLUGINS_MISSING: the package carries no GStreamer plugins, so its video and audio play only where the player's system has them. Set THREENATIVE_GSTREAMER_PLUGINS to a directory from collect-gstreamer.mjs. (${error instanceof Error ? error.message : error})`,
+        );
+      }
+    }
   }
   // Windows cannot run the POSIX launcher, and the raw player exits without its bundle: a `.cmd`
   // beside the player is what a person double-clicking the folder can actually start.

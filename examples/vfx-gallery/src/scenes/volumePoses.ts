@@ -43,6 +43,7 @@ export const VOLUME_POSES = {
   forestfire: { eye: [15, 11, 25], at: [0, 1.5, 0], fov: 40 },
   cityfire: { eye: [15, 11, 25], at: [0, 1.5, 0], fov: 40 },
   magma: { eye: [1.2, 3.6, 7.4], at: [0, 0.2, 0], fov: 38 },
+  smoke: { eye: [0, 2, 330], at: [12, 58, 0], fov: 30 },
 } as const satisfies Record<string, IVolumePose>;
 
 export type VolumeId = keyof typeof VOLUME_POSES;

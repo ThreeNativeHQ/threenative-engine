@@ -34,6 +34,23 @@ If the cause is still unclear, compare against a freshly generated project with 
 2. Do not install with `--ignore-scripts`. Core's postinstall writes the project's MCP
    configuration.
 
+## Install fails with TN_SCAFFOLD_REQUIRED
+
+1. Run `pnpm create threenative my-game`. `@threenative/core` does not install on its own.
+2. Move the existing `src/`, `public/` and `assets/` into the new project.
+3. For one HTML file with no npm install, use [Zero Build](zero-build.md).
+
+`vite` and `threenative build` stop with the same code when a project added `create-threenative` by
+hand. If `create-threenative` did make the game, restore `.threenative/agent-files.json` from Git.
+
+## The menu or HUD is missing on native (TN_UI_ENTRY_MISSING)
+
+The menu and HUD are in `index.html` or DOM calls. The web game works, `vite` warns, and a native
+build stops because it has no page to load for them.
+
+1. Move the UI to `src/ui/` and mount it from `src/ui/main.tsx`, as every kit with a React HUD does.
+2. If the scene draws the whole UI, set `ui: { renderer: "native" }` in `threenative.config.ts`.
+
 ## A type or export is missing
 
 1. Run `pnpm exec threenative doctor --text` and look for version mismatches.

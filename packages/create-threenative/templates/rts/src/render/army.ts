@@ -53,7 +53,12 @@ const MARKER_LIFE = 0.8;
 const POSE_SLOTS = 4096;
 const POSE = 5;
 
+/** What places one drawn copy: `x, y, z, angle, roll, rise`. */
+const COPY = 6;
+
 interface IBatch {
+  /** `COPY` numbers for each copy as last written, so a batch that stands still is not uploaded. */
+  readonly drawn: Float64Array;
   readonly list: IEntity[];
   readonly parts: InstancedMesh[];
 }
@@ -184,7 +189,7 @@ export function createArmy(
     if (found !== undefined) return found;
     const parts = models.parts(type as IEntity["type"], team).map((part) => {
       const mesh = new InstancedMesh(part.geometry, part.material, CAPACITY);
-      mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+      // Not DynamicDrawUsage: three sends such a buffer whole in each draw that sets no range.
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
@@ -192,7 +197,8 @@ export function createArmy(
       receivers.added?.(mesh);
       return mesh;
     });
-    const made: IBatch = { list: [], parts };
+    const drawn = new Float64Array(CAPACITY * COPY).fill(Number.NaN);
+    const made: IBatch = { drawn, list: [], parts };
     batches.set(key, made);
     return made;
   };
@@ -322,31 +328,46 @@ export function createArmy(
         batch(entity.type, entity.team).list.push(entity);
       }
       for (const entry of batches.values()) {
-        const list = entry.list;
+        const { drawn, list } = entry;
+        let moved = false;
         for (let index = 0; index < list.length; index++) {
           const entity = list[index];
           if (entity === undefined) continue;
           const at = pose(entity);
-          _dummy.position.set(
-            at.x,
-            terrainHeight(at.x, at.z) + at.altitude + bob(entity, time),
-            at.z,
-          );
-          _dummy.rotation.set(
-            0,
-            at.angle,
-            entity.air && entity.moving ? Math.sin(time + entity.id) * 0.025 : 0,
-          );
+          const y = terrainHeight(at.x, at.z) + at.altitude + bob(entity, time);
+          const roll = entity.air && entity.moving ? Math.sin(time + entity.id) * 0.025 : 0;
           // A site under construction grows out of the ground instead of appearing whole, which
           // is the only honest way to show progress on something you cannot put a health bar on.
           const rise = entity.built ? 1 : 0.08 + entity.progress * 0.92;
+          const slot = index * COPY;
+          if (
+            drawn[slot] === at.x &&
+            drawn[slot + 1] === y &&
+            drawn[slot + 2] === at.z &&
+            drawn[slot + 3] === at.angle &&
+            drawn[slot + 4] === roll &&
+            drawn[slot + 5] === rise
+          )
+            continue;
+          moved = true;
+          drawn[slot] = at.x;
+          drawn[slot + 1] = y;
+          drawn[slot + 2] = at.z;
+          drawn[slot + 3] = at.angle;
+          drawn[slot + 4] = roll;
+          drawn[slot + 5] = rise;
+          _dummy.position.set(at.x, y, at.z);
+          _dummy.rotation.set(0, at.angle, roll);
           _dummy.scale.set(1, rise, 1);
           _dummy.updateMatrix();
           for (const part of entry.parts) part.setMatrixAt(index, _dummy.matrix);
         }
+        // The upload covers the live copies only, so a copy that comes back later is written again.
+        const end = list.length * COPY;
+        if (!Number.isNaN(drawn[end])) drawn.fill(Number.NaN, end);
         for (const part of entry.parts) {
           part.count = list.length;
-          if (part.count === 0) continue;
+          if (!moved) continue;
           // No bound is recomputed here: every part mesh is `frustumCulled = false`, so nothing
           // reads one — and on the native engine the call crosses the bridge and walks every
           // instance in the batch.

@@ -8,8 +8,11 @@
 #include <cstring>
 #include <cmath>
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <limits>
+#include <thread>
 #include <vector>
 
 namespace mystral {
@@ -364,10 +367,22 @@ BiquadFilterNode::BiquadFilterNode(AudioContext* context)
     : AudioNode(context) {}
 
 bool BiquadFilterNode::setType(const std::string& value) {
-    // `lowpass` is the only type `AudioBus` ever asks for. Accepting a name and then not
-    // filtering that way is the silent failure this whole node exists to remove, so the other
-    // five Web Audio types are refused and the caller finds out at the call.
-    return value == "lowpass";
+    // Accepting a name and then not filtering that way is the silent failure this whole node
+    // exists to remove, so the Web Audio types without a formula below are refused, and the caller
+    // finds out at the call.
+    if (value == "lowpass") type_ = Type::Lowpass;
+    else if (value == "lowshelf") type_ = Type::Lowshelf;
+    else if (value == "highshelf") type_ = Type::Highshelf;
+    else return false;
+    return true;
+}
+
+std::string BiquadFilterNode::type() const {
+    switch (type_.load()) {
+    case Type::Lowshelf: return "lowshelf";
+    case Type::Highshelf: return "highshelf";
+    default: return "lowpass";
+    }
 }
 
 void BiquadFilterNode::process(float* output, size_t numFrames, int numChannels) {
@@ -375,7 +390,7 @@ void BiquadFilterNode::process(float* output, size_t numFrames, int numChannels)
     const double sampleRate = std::max(context_->sampleRate(), 1.0f);
     const double startTime = context_->currentTime();
 
-    // RBJ low-pass, with the corner clamped below Nyquist: an unfiltered corner would divide by
+    // RBJ filters, with the corner clamped below Nyquist: an unfiltered corner would divide by
     // zero in the coefficient and emit a full-scale oscillation. Coefficients are computed once
     // per block from the block's opening values — the same hoist `GainNode` does, for the same
     // reason. A retune mid-block is picked up on the next one, which is under 23 ms at 44.1 kHz.
@@ -384,13 +399,31 @@ void BiquadFilterNode::process(float* output, size_t numFrames, int numChannels)
     const double nyquist = sampleRate * 0.5;
     const double f0 = std::clamp(static_cast<double>(hz), 1.0, std::max(nyquist - 1.0, 1.0));
     const double w0 = 2.0 * 3.14159265358979323846 * f0 / sampleRate;
-    const double alpha = std::sin(w0) / (2.0 * static_cast<double>(q));
-    const double a0 = 1.0 + alpha;
-    const double b0 = ((1.0 - std::cos(w0)) / 2.0) / a0;
-    const double b1 = (1.0 - std::cos(w0)) / a0;
-    const double b2 = b0;  // A low-pass is symmetric: b0 == b2.
-    const double a1 = (-2.0 * std::cos(w0)) / a0;
-    const double a2 = (1.0 - alpha) / a0;
+    double b0, b1, b2, a1, a2;
+    if (const Type type = type_; type == Type::Lowpass) {
+        const double alpha = std::sin(w0) / (2.0 * static_cast<double>(q));
+        const double a0 = 1.0 + alpha;
+        b0 = ((1.0 - std::cos(w0)) / 2.0) / a0;
+        b1 = (1.0 - std::cos(w0)) / a0;
+        b2 = b0;  // A low-pass is symmetric: b0 == b2.
+        a1 = (-2.0 * std::cos(w0)) / a0;
+        a2 = (1.0 - alpha) / a0;
+    } else {
+        // A high shelf is the low shelf mirrored around half of Nyquist: the cosine and the odd
+        // coefficients change sign. Web Audio fixes the slope at 1 and does not read Q.
+        const double side = type == Type::Highshelf ? -1.0 : 1.0;
+        const double cosine = side * std::cos(w0);
+        const double amplitude = std::pow(10.0, static_cast<double>(gain_.valueAtTime(startTime)) / 40.0);
+        const double slope = std::sqrt(2.0 * amplitude) * std::sin(w0);
+        const double up = amplitude + 1.0;
+        const double down = amplitude - 1.0;
+        const double a0 = up + down * cosine + slope;
+        b0 = amplitude * (up - down * cosine + slope) / a0;
+        b1 = side * 2.0 * amplitude * (down - up * cosine) / a0;
+        b2 = amplitude * (up - down * cosine - slope) / a0;
+        a1 = side * -2.0 * (down + up * cosine) / a0;
+        a2 = (up + down * cosine - slope) / a0;
+    }
 
     // The delay line is per channel and lives for the life of the node, so a voice that keeps its
     // filter keeps its filter memory instead of restarting from silence on every cue.
@@ -759,57 +792,166 @@ size_t liveContextCount() {
     return contextRegistry().size();
 }
 
-AudioContext::AudioContext() {
-    destination_ = std::make_unique<AudioDestinationNode>(this);
+#if defined(__linux__) && !defined(__ANDROID__)
+constexpr bool kOutputThread = true;
+#else
+constexpr bool kOutputThread = false;
+#endif
 
-    // Initialize SDL audio
-    if (!SDL_WasInit(SDL_INIT_AUDIO)) {
-        if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+/**
+ * The device calls of one context. SDL keeps the lock of a device while it opens it or moves its streams to
+ * another one, and a headset that drops or a sound server that hangs can hold that up for as long as it
+ * likes. So on Linux a thread of its own makes the calls, and a caller only leaves the state it wants.
+ */
+class AudioContext::Output : public std::enable_shared_from_this<AudioContext::Output> {
+public:
+    explicit Output(AudioContext* context) : context_(context), sampleRate_(static_cast<int>(context->sampleRate_)) {}
+
+    void start() {
+        // SDL takes the first thread that starts it for the main one.
+        if (!SDL_WasInit(SDL_INIT_EVENTS)) SDL_InitSubSystem(SDL_INIT_EVENTS);
+        if (!kOutputThread) return open();
+        // The thread owns the output too: a call that never returns may outlive the context.
+        thread_ = std::thread([self = shared_from_this()] { self->serve(); });
+    }
+
+    /** The context goes away. After this no callback reads it, whatever the device does. */
+    void release() {
+        close();
+        {
+            std::lock_guard<std::mutex> lock(contextMutex_);
+            context_ = nullptr;
+        }
+        if (!thread_.joinable()) return;
+        std::unique_lock<std::mutex> lock(mutex_);
+        // A sound server that hangs does not hold up the end of the game.
+        const bool finished = changed_.wait_for(lock, std::chrono::milliseconds(500), [this] { return finished_; });
+        lock.unlock();
+        if (finished) thread_.join();
+        else thread_.detach();
+    }
+
+    bool isOpen() const { return stream_.load(std::memory_order_acquire) != nullptr; }
+
+    void play(bool wanted) {
+        if (!kOutputThread) return apply(wanted);
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            wanted_ = wanted;
+        }
+        changed_.notify_all();
+    }
+
+    void close() {
+        if (!kOutputThread) return destroy();
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            closing_ = true;
+        }
+        changed_.notify_all();
+    }
+
+private:
+    void serve() {
+        open();
+        bool playing = false;
+        std::unique_lock<std::mutex> lock(mutex_);
+        while (true) {
+            changed_.wait(lock, [&] { return closing_ || wanted_ != playing; });
+            if (closing_) break;
+            playing = wanted_;
+            lock.unlock();
+            apply(playing);
+            lock.lock();
+        }
+        lock.unlock();
+        destroy();
+        lock.lock();
+        finished_ = true;
+        changed_.notify_all();
+    }
+
+    static void feed(void* userdata, SDL_AudioStream* stream, int additionalAmount, int totalAmount) {
+        auto* output = static_cast<Output*>(userdata);
+        std::lock_guard<std::mutex> lock(output->contextMutex_);
+        if (output->context_) sdlAudioCallback(output->context_, stream, additionalAmount, totalAmount);
+    }
+
+    static bool startSdlAudio() {
+        // SDL counts a subsystem as started before its start has ended, so a second context waits here.
+        static std::mutex starting;
+        std::lock_guard<std::mutex> lock(starting);
+        return SDL_WasInit(SDL_INIT_AUDIO) || SDL_InitSubSystem(SDL_INIT_AUDIO);
+    }
+
+    void open() {
+        if (!startSdlAudio()) {
             std::cerr << "[Audio] Failed to init SDL audio: " << SDL_GetError() << std::endl;
             return;
         }
-    }
 
-    // Create audio stream
-    SDL_AudioSpec spec;
-    spec.freq = static_cast<int>(sampleRate_);
-    spec.format = SDL_AUDIO_F32;
-    spec.channels = 2;
-
-    audioStream_ = SDL_OpenAudioDeviceStream(
-        SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
-        &spec,
-        sdlAudioCallback,
-        this
-    );
-
-    if (!audioStream_) {
-        // A machine with no sound card is an environment fact, not a runtime failure: the context
-        // degrades to silence and the game keeps running either way. Report the two cases in
-        // different words, because they are different events and the logs are read by machines.
-        // The Windows CI runner has no audio device, and the desktop core gate scrapes this log
-        // for "failed to" — so calling an absent device a failure failed a run that had rendered
-        // all 300 frames and presented each exactly once.
-        int playbackDeviceCount = 0;
-        SDL_AudioDeviceID* playbackDevices = SDL_GetAudioPlaybackDevices(&playbackDeviceCount);
-        if (playbackDevices) SDL_free(playbackDevices);
-        if (playbackDeviceCount <= 0) {
-            std::cout << "[Audio] No audio playback device on this machine; continuing in silence."
-                      << std::endl;
-        } else {
-            std::cerr << "[Audio] Failed to open audio device: " << SDL_GetError() << std::endl;
+        SDL_AudioSpec spec;
+        spec.freq = sampleRate_;
+        spec.format = SDL_AUDIO_F32;
+        spec.channels = 2;
+        SDL_AudioStream* stream =
+            SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, feed, this);
+        if (!stream) {
+            // A machine with no sound card is an environment fact, not a runtime failure: the context
+            // degrades to silence and the game keeps running either way. Report the two cases in
+            // different words, because they are different events and the logs are read by machines.
+            // The Windows CI runner has no audio device, and the desktop core gate scrapes this log
+            // for "failed to" — so calling an absent device a failure failed a run that had rendered
+            // all 300 frames and presented each exactly once.
+            int playbackDeviceCount = 0;
+            SDL_AudioDeviceID* playbackDevices = SDL_GetAudioPlaybackDevices(&playbackDeviceCount);
+            if (playbackDevices) SDL_free(playbackDevices);
+            if (playbackDeviceCount <= 0) {
+                std::cout << "[Audio] No audio playback device on this machine; continuing in silence."
+                          << std::endl;
+            } else {
+                std::cerr << "[Audio] Failed to open audio device: " << SDL_GetError() << std::endl;
+            }
+            return;
         }
-        return;
+        stream_.store(stream, std::memory_order_release);
+        std::cout << "[Audio] AudioContext created (sample rate: " << sampleRate_ << " Hz)" << std::endl;
     }
+
+    void apply(bool playing) {
+        SDL_AudioStream* stream = stream_.load(std::memory_order_acquire);
+        if (!stream) return;
+        if (playing) SDL_ResumeAudioStreamDevice(stream);
+        else SDL_PauseAudioStreamDevice(stream);
+    }
+
+    // SDL waits for a running callback before it lets the stream go.
+    void destroy() {
+        if (SDL_AudioStream* stream = stream_.exchange(nullptr)) SDL_DestroyAudioStream(stream);
+    }
+
+    std::mutex contextMutex_;
+    AudioContext* context_;
+    const int sampleRate_;
+    std::atomic<SDL_AudioStream*> stream_{nullptr};
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    bool wanted_ = false;
+    bool closing_ = false;
+    bool finished_ = false;
+    std::thread thread_;
+};
+
+AudioContext::AudioContext() {
+    destination_ = std::make_unique<AudioDestinationNode>(this);
+    output_ = std::make_shared<Output>(this);
+    output_->start();
 
     // Publish only after every field the lifecycle watch can touch is initialized. The watch is
     // synchronous on SDL's event-sending thread, so publishing `this` at constructor entry would
-    // let a background event observe a partially constructed stream or state.
-    {
-        std::lock_guard<std::mutex> lock(contextRegistryMutex());
-        contextRegistry().push_back(this);
-    }
-    std::cout << "[Audio] AudioContext created (sample rate: " << sampleRate_ << " Hz)" << std::endl;
+    // let a background event observe a partially constructed output or state.
+    std::lock_guard<std::mutex> lock(contextRegistryMutex());
+    contextRegistry().push_back(this);
 }
 
 AudioContext::~AudioContext() {
@@ -819,7 +961,10 @@ AudioContext::~AudioContext() {
         contexts.erase(std::remove(contexts.begin(), contexts.end(), this), contexts.end());
     }
     close();
+    output_->release();
 }
+
+bool AudioContext::hasOutput() const { return output_->isOpen(); }
 
 double AudioContext::currentTime() const {
     return static_cast<double>(sampleCount_.load(std::memory_order_acquire)) / sampleRate_;
@@ -905,9 +1050,7 @@ void AudioContext::resume() {
 
 void AudioContext::resumeLocked() {
     if (state_ == State::Closed) return;
-    if (audioStream_) {
-        SDL_ResumeAudioStreamDevice(audioStream_);
-    }
+    output_->play(true);
     state_ = State::Running;
     std::cout << "[Audio] AudioContext resumed" << std::endl;
 }
@@ -919,9 +1062,7 @@ void AudioContext::suspend() {
 
 void AudioContext::suspendLocked() {
     if (state_ == State::Closed) return;
-    if (audioStream_) {
-        SDL_PauseAudioStreamDevice(audioStream_);
-    }
+    output_->play(false);
     state_ = State::Suspended;
 }
 
@@ -955,11 +1096,7 @@ void AudioContext::closeLocked() {
     // Signal callback to stop processing first
     shuttingDown_.store(true, std::memory_order_release);
 
-    if (audioStream_) {
-        // Destroy the audio stream - SDL will wait for callbacks to finish
-        SDL_DestroyAudioStream(audioStream_);
-        audioStream_ = nullptr;
-    }
+    output_->close();
 
     state_ = State::Closed;
 }

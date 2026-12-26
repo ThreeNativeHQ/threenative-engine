@@ -55,7 +55,7 @@ so it gets its own PRD that waits on PRD-640.
 - No reservoir, resampling or ReSTIR code exists in `packages/` (`rg -i "reservoir|restir" packages`,
   2026-10-21).
 
-- ThreeRT ([`pathtrace.wgsl`](https://github.com/meshy-dev/ThreeRT/blob/8964dc407c4412a6f717c3ac7805ed791becdd9d/renderer/shaders/pathtrace.wgsl), MIT, checked 2026-11-13) has RIS many-light sampling but no spatial or temporal reservoir reuse. It is not a ReSTIR reference. Unreal stays the only source for this PRD.
+- ThreeRT ([`reservoirs_passes.wgsl`](https://github.com/meshy-dev/ThreeRT/blob/05266768a57a6e2f4016d973b5c5a2ae23f755b3/renderer/shaders/kernel/reservoirs_passes.wgsl), MIT, `0526676`, checked 2026-12-23) now reuses reservoirs over time and from neighbours, for direct light and for the first diffuse bounce. It merges them with pairwise MIS weights, and with the solid-angle Jacobian for the bounce. It is a second, MIT-licensed WGSL reference for this PRD. Unreal stays the source for the defaults and guards.
 
 ## Solution
 

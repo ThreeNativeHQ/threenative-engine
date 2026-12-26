@@ -1,0 +1,92 @@
+{
+  "name": "meadow-grows-on-the-gpu-and-changes-style-live",
+  "target": "web",
+  "schemaVersion": 1,
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 30,
+  "subject": "meadow",
+  "artifacts": {
+    "screenshots": "before-after"
+  },
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "settled",
+      "waitTicks": 90,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "walk",
+      "press": "KeyW",
+      "holdTicks": 60,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "lawn",
+      "press": "KeyE",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "spring",
+      "press": "KeyR",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "restyled",
+      "waitTicks": 90,
+      "release": true
+    }
+  ],
+  "assert": {
+    "components": [
+      {
+        "entity": "meadow",
+        "component": "style",
+        "equals": "lawn"
+      },
+      {
+        "entity": "meadow",
+        "component": "season",
+        "equals": "spring"
+      },
+      {
+        "entity": "meadow",
+        "component": "blades",
+        "gte": 50000,
+        "allowTrivial": "the field must stay drawn by the GPU through the walk and both live restyles"
+      },
+      {
+        "entity": "meadow",
+        "component": "heads",
+        "lte": 0,
+        "changed": true
+      },
+      {
+        "entity": "meadow",
+        "component": "leaves",
+        "gte": 50000,
+        "allowTrivial": "the field must stay drawn by the GPU through the walk and both live restyles"
+      },
+      {
+        "entity": "meadow",
+        "component": "stems",
+        "gte": 500,
+        "allowTrivial": "the field must stay drawn by the GPU through the walk and both live restyles"
+      }
+    ],
+    "diagnostics": {
+      "runtimeReady": true,
+      "noConsoleErrors": true,
+      "noRuntimeDiagnostics": true
+    }
+  }
+}

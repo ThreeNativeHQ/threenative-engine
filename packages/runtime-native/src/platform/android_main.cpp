@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <thread>
+#include <future>
 #include <chrono>
 #include <climits>
 #include <cerrno>
@@ -86,10 +87,10 @@ static std::string readAsset(const std::string& assetPath) {
 }
 
 /**
- * PRD-859: the game thread wins the CPU on Android. The game thread (this SDL thread) takes nice -4 (NORMAL - 4,
- * Unreal's TPri_Highest) and an ADPF hint session (API 33+, resolved at run time so older devices still load) that
- * hears each frame's work time against the frame target. Every other thread the process owns takes SCHED_BATCH and
- * nice +10 (Unreal's TPri_Lowest), except the Java main thread, the HWUI and binder threads and SDL's audio threads.
+ * PRD-859: the game thread wins the CPU on Android. The game thread (this SDL thread) takes nice -10 (above the
+ * -8 of Android's own urgent display threads) and an ADPF hint session (API 33+, resolved at run time so older devices still load) that
+ * hears each frame's work time against the frame target. Every other thread the process owns runs at nice 0,
+ * under the frame and not under other apps, except the Java main thread, the HWUI and binder threads and SDL's audio threads.
  * `display.priority: "normal"` turns both off. One logcat line reports what the OS applied after each change.
  */
 namespace mystral::platform {
@@ -110,6 +111,7 @@ struct GameThreadPriority {
     std::chrono::steady_clock::time_point lastEnd{}, lastSweep{};
 };
 GameThreadPriority g_priority;
+std::future<void> g_sweep;  // the one sweep in flight; it owns its thread
 
 int niceOf(int tid) {
     errno = 0;
@@ -145,7 +147,6 @@ void openSession(int64_t targetNs) {
 }
 
 void sweep() {
-    g_priority.lastSweep = std::chrono::steady_clock::now();
     int lowest = INT_MAX, batch = 0, background = 0;
     if (DIR* tasks = opendir("/proc/self/task")) {
         while (const dirent* entry = readdir(tasks)) {
@@ -161,11 +162,7 @@ void sweep() {
             if (keeps(tid, comm)) continue;
             ++background;
             if (g_priority.enabled) {
-                if (sched_getscheduler(tid) != SCHED_BATCH) {
-                    const sched_param param{0};
-                    sched_setscheduler(tid, SCHED_BATCH, &param);
-                }
-                if (const int value = niceOf(tid); value != INT_MIN && value < 10) setpriority(PRIO_PROCESS, static_cast<id_t>(tid), 10);
+                if (const int value = niceOf(tid); value != INT_MIN && value != 0) setpriority(PRIO_PROCESS, static_cast<id_t>(tid), 0);
             }
             if (sched_getscheduler(tid) == SCHED_BATCH) ++batch;
             lowest = std::min(lowest, niceOf(tid));
@@ -186,8 +183,9 @@ void sweep() {
 void startGameThreadPriority(bool enabled) {
     g_priority.enabled = enabled;
     g_priority.game = gettid();
+    g_priority.lastSweep = std::chrono::steady_clock::now();
     if (enabled) {
-        if (setpriority(PRIO_PROCESS, static_cast<id_t>(g_priority.game), -4) == 0) g_priority.source = "setpriority";
+        if (setpriority(PRIO_PROCESS, static_cast<id_t>(g_priority.game), -10) == 0) g_priority.source = "setpriority";
         else g_priority.source = std::string("none reason=") + (errno == EACCES ? "EACCES" : errno == EPERM ? "EPERM" : std::to_string(errno));
     }
     sweep();
@@ -204,7 +202,18 @@ void noteGameFrameWork(int64_t targetNs) {
         if (g_priority.lastEnd != std::chrono::steady_clock::time_point{})
             g_priority.report(g_priority.session, std::chrono::duration_cast<std::chrono::nanoseconds>(now - g_priority.lastEnd).count());
     }
-    if (now - g_priority.lastSweep >= std::chrono::seconds(1)) sweep();
+    // The sweep reads /proc for every thread, about half a millisecond on a desktop: off this thread.
+    // A sweep still running is left to end: two would race on `g_priority.reported`.
+    if (now - g_priority.lastSweep >= std::chrono::seconds(1) &&
+        (!g_sweep.valid() || g_sweep.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
+        g_priority.lastSweep = now;
+        g_sweep = std::async(std::launch::async, sweep);
+    }
+}
+
+/** At teardown, on the game thread: the sweep in flight ends before the runtime does. */
+void stopGameThreadPriority() {
+    if (g_sweep.valid()) g_sweep.wait();
 }
 
 /** From the presentation pacing: the wait for the next present ended; the next frame's work starts now. */
@@ -440,6 +449,7 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char* a
     mystral::platform::startGameThreadPriority(gamePriority);
     runtime->run();
     LOGI("run() returned");
+    mystral::platform::stopGameThreadPriority();
 
     LOGI("Main loop exited");
     return 0;

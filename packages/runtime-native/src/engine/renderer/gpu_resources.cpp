@@ -18,6 +18,10 @@
 #endif
 #endif
 
+#if defined(MYSTRAL_WEBGPU_DAWN) && defined(__linux__) && !defined(__ANDROID__)
+#include <unistd.h>
+#endif
+
 #if !WGPU_BUFFER_MAP_USES_CALLBACK_INFO
 #error "the native engine needs the callback-info WebGPU API (Dawn or wgpu-native 25+)"
 #endif
@@ -28,9 +32,14 @@ namespace {
 
 constexpr uint32_t kBytesPerPixel = 4;
 
+constexpr size_t kMappedUploads = 3;  // one filled, one in flight, one spare
 // Idle readback leases kept per owner; a readback of another size is a different lease.
 constexpr size_t kMaxIdleStaging = 4;
 constexpr uint64_t kMaxIdleStagingBytes = 8u << 20;
+// Dawn serves a small write from a ring of staging memory that it keeps. A larger one, and each buffer that is mapped at
+// its creation, gets memory of its own: 1545 buffers with 203 MB took a browser 740 to 870 ms mapped, 59 to 116 ms in
+// writes of 1 MB, 54 to 82 ms in writes of 256 KB, and 54 to 74 ms in writes of this size.
+constexpr uint64_t kInitialWriteBytes = 128u << 10;
 
 // The formats this table uploads: RGBA8 (4 bytes), RGBA16Float (8) and RGBA32Float (16). Anything
 // else keeps 4 so a new format fails its size check rather than writing a wrong row pitch.
@@ -164,8 +173,9 @@ Handle GpuResources::createBuffer(uint64_t size, WGPUBufferUsage usage, const vo
     WGPUBufferDescriptor desc = {};
     desc.size = size;
     desc.usage = usage;
-    // Mapped creation needs a whole number of words; the mapped memory starts zeroed.
-    desc.mappedAtCreation = bytes > 0 && bytes <= size && size % 4 == 0;
+    // Both ways need a whole number of words, and leave the bytes behind the data zero.
+    const bool filled = bytes > 0 && bytes <= size && size % 4 == 0;
+    desc.mappedAtCreation = filled && !(usage & WGPUBufferUsage_CopyDst);
     WGPUBuffer buffer = wgpuDeviceCreateBuffer(device_, &desc);
     if (!buffer) return Handle{};
     if (desc.mappedAtCreation) {
@@ -176,12 +186,23 @@ Handle GpuResources::createBuffer(uint64_t size, WGPUBufferUsage usage, const vo
             wgpuBufferRelease(buffer);
             return Handle{};
         }
+    } else if (filled) {
+        // Nothing submitted so far can read a new buffer, so these writes wait for no posted job.
+        const auto* from = static_cast<const uint8_t*>(data);
+        const uint64_t words = bytes & ~uint64_t{3};
+        for (uint64_t at = 0; at < words; at += kInitialWriteBytes)
+            wgpuQueueWriteBuffer(queue_, buffer, at, from + at, std::min(kInitialWriteBytes, words - at));
+        if (words < bytes) {
+            uint8_t last[4] = {};
+            std::memcpy(last, from + words, bytes - words);
+            wgpuQueueWriteBuffer(queue_, buffer, words, last, sizeof last);
+        }
     }
     const Handle handle = handles_.allocate(kBuffer);
     if (records_.size() <= handle.index) records_.resize(handle.index + 1);
     records_[handle.index] = Record{buffer, nullptr, size, 0, 0};
     waste::debugAdd(waste::counters().bufferCreatedBytes, size);
-    if (desc.mappedAtCreation) waste::debugAdd(waste::counters().bufferUploadBytes, bytes);
+    if (filled) waste::debugAdd(waste::counters().bufferUploadBytes, bytes);
     return handle;
 }
 
@@ -243,7 +264,26 @@ GpuStatus GpuResources::writeBuffer(Handle buffer, uint64_t offset, const void* 
     return GpuStatus::Ok;
 }
 
-GpuStatus GpuResources::writeTexture(Handle texture, const void* pixels, uint64_t size, bool borrowed) {
+bool GpuResources::copyBuffer(Handle from, Handle to, uint64_t offset, uint64_t size) {
+    GpuStatus status;
+    Record* source = record(from, kBuffer, status);
+    Record* target = record(to, kBuffer, status);
+    if (!source || !target || size == 0 || size % 4 != 0 || offset % 4 != 0) return false;
+    if (offset > source->size || size > source->size - offset || offset > target->size || size > target->size - offset) return false;
+    if (!(wgpuBufferGetUsage(source->buffer) & WGPUBufferUsage_CopySrc) ||
+        !(wgpuBufferGetUsage(target->buffer) & WGPUBufferUsage_CopyDst)) return false;
+    WGPUCommandEncoderDescriptor encoderDesc = {};
+    WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device_, &encoderDesc);
+    wgpuCommandEncoderCopyBufferToBuffer(encoder, source->buffer, offset, target->buffer, offset, size);
+    WGPUCommandBufferDescriptor commandDesc = {};
+    WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, &commandDesc);
+    wgpuCommandEncoderRelease(encoder);
+    submit(commands);
+    flushSubmits();  // the copy reaches the queue before the writes that follow it
+    return true;
+}
+
+GpuStatus GpuResources::writeTexture(Handle texture, const void* pixels, uint64_t size) {
     GpuStatus status;
     Record* target = record(texture, kTexture, status);
     if (!target) return status;
@@ -256,13 +296,7 @@ GpuStatus GpuResources::writeTexture(Handle texture, const void* pixels, uint64_
     layout.bytesPerRow = target->width * target->bytesPerPixel;
     layout.rowsPerImage = target->height;
     const WGPUExtent3D extent = {target->width, target->height, 1};
-    if (shared_->thread && borrowed) {
-        wgpuTextureAddRef(destination.texture);
-        shared_->thread->post([queue = queue_, destination, layout, extent, pixels, size] {
-            wgpuQueueWriteTexture(queue, &destination, pixels, size, &layout, &extent);
-            wgpuTextureRelease(destination.texture);
-        });
-    } else if (shared_->thread) {
+    if (shared_->thread) {
         // Posted with its own copy, like writeBuffer.
         wgpuTextureAddRef(destination.texture);
         std::vector<uint8_t> bytes(static_cast<const uint8_t*>(pixels), static_cast<const uint8_t*>(pixels) + size);
@@ -277,8 +311,293 @@ GpuStatus GpuResources::writeTexture(Handle texture, const void* pixels, uint64_
     return GpuStatus::Ok;
 }
 
+GpuStatus GpuResources::writeTextureParts(Handle texture, const uint8_t* pixels, uint32_t stride, std::vector<TextureRect> parts) {
+    GpuStatus status;
+    Record* target = record(texture, kTexture, status);
+    if (!target) return status;
+    const uint32_t pixel = target->bytesPerPixel;
+    if (uint64_t(stride) < uint64_t(target->width) * pixel) return GpuStatus::OutOfRange;
+    const auto padded = [pixel](const TextureRect& part) { return ((uint64_t(part.width) * pixel + 255) & ~uint64_t{255}) * part.height; };
+    const TextureRect whole{0, 0, target->width, target->height};
+    const uint64_t room = padded(whole);
+    uint64_t packed = 0, bytes = 0;
+    for (const TextureRect& part : parts) {
+        if (part.width == 0 || part.height == 0 || uint64_t(part.x) + part.width > whole.width || uint64_t(part.y) + part.height > whole.height)
+            return GpuStatus::OutOfRange;
+        packed += padded(part);
+        bytes += uint64_t(part.width) * pixel * part.height;
+    }
+    if (parts.empty() || packed > room) {
+        parts.assign(1, whole);
+        bytes = uint64_t(whole.width) * pixel * whole.height;
+    }
+    flushSubmits();
+    const auto destination = [texture = target->texture](const TextureRect& part) {
+        WGPUImageCopyTexture_Compat to = {};
+        to.texture = texture;
+        to.aspect = WGPUTextureAspect_All;
+        to.origin = {part.x, part.y, 0};
+        return to;
+    };
+    const auto write = [destination, pixels, stride, pixel](WGPUQueue queue, const std::vector<TextureRect>& rects) {
+        for (const TextureRect& part : rects) {
+            const WGPUImageCopyTexture_Compat to = destination(part);
+            WGPUTextureDataLayout_Compat layout = {};
+            layout.bytesPerRow = stride;
+            layout.rowsPerImage = part.height;
+            const WGPUExtent3D extent = {part.width, part.height, 1};
+            wgpuQueueWriteTexture(queue, &to, pixels + size_t(part.y) * stride + size_t(part.x) * pixel,
+                                  size_t(part.height - 1) * stride + size_t(part.width) * pixel, &layout, &extent);
+        }
+    };
+    if (shared_->thread) {
+        wgpuTextureAddRef(target->texture);
+        shared_->thread->post([shared = std::weak_ptr<Shared>(shared_), instance = instance_, device = device_, queue = queue_,
+                               held = target->texture, destination, write, pixels, stride, pixel, room, parts = std::move(parts)] {
+            // A queue write holds the device lock while it copies: 3 ms for a full-screen page, which the
+            // game thread waited out in its next WebGPU call. Copied into a mapped buffer, only the short
+            // copy command takes the lock.
+            const auto owner = shared.lock();
+            WGPUBuffer staging = owner ? leaseMappedUpload(owner, instance, device, room) : nullptr;
+            auto* mapped = staging ? static_cast<uint8_t*>(wgpuBufferGetMappedRange(staging, 0, room)) : nullptr;
+            if (!mapped) {
+                if (staging) wgpuBufferRelease(staging);
+                write(queue, parts);
+                wgpuTextureRelease(held);
+                return;
+            }
+            WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+            std::vector<WGPUImageCopyBuffer_Compat> sources;
+            uint64_t at = 0;
+            for (const TextureRect& part : parts) {
+                WGPUImageCopyBuffer_Compat source = {};
+                source.buffer = staging;
+                source.layout.offset = at;
+                source.layout.bytesPerRow = (part.width * pixel + 255) & ~uint32_t{255};
+                source.layout.rowsPerImage = part.height;
+                for (uint32_t y = 0; y < part.height; ++y, at += source.layout.bytesPerRow)
+                    std::memcpy(mapped + at, pixels + size_t(part.y + y) * stride + size_t(part.x) * pixel, size_t(part.width) * pixel);
+                sources.push_back(source);
+            }
+            wgpuBufferUnmap(staging);
+            for (size_t i = 0; i < parts.size(); ++i) {
+                const WGPUImageCopyTexture_Compat to = destination(parts[i]);
+                const WGPUExtent3D extent = {parts[i].width, parts[i].height, 1};
+                wgpuCommandEncoderCopyBufferToTexture(encoder, &sources[i], &to, &extent);
+            }
+            WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, nullptr);
+            wgpuCommandEncoderRelease(encoder);
+            wgpuQueueSubmit(queue, 1, &commands);
+            wgpuCommandBufferRelease(commands);
+            wgpuTextureRelease(held);
+            remapUpload(owner, staging, room);
+        });
+    } else {
+        write(queue_, parts);
+    }
+    texturePartBytes_ += bytes;
+    waste::debugAdd(waste::counters().textureUploadBytes, bytes);
+    return GpuStatus::Ok;
+}
+
+#if defined(MYSTRAL_WEBGPU_DAWN) && defined(__linux__) && !defined(__ANDROID__)
+struct GpuResources::SharedImports {
+    struct Import {
+        uint64_t name = 0;
+        WGPUSharedTextureMemory memory = nullptr;
+        WGPUTexture texture = nullptr;
+    };
+    static constexpr int kNotCopied = -2;  // the page hands this picture and the next ones over in memory
+    static constexpr size_t kKept = 8;  // the writer goes round fewer, and an import holds its memory
+    std::vector<Import> imports;        // oldest first
+    uint32_t width = 0, height = 0;
+    ~SharedImports() { clear(); }
+    void clear() {
+        for (const Import& import : imports) release(import);
+        imports.clear();
+    }
+    static void release(const Import& import) {
+        if (import.texture) wgpuTextureRelease(import.texture);
+        if (import.memory) wgpuSharedTextureMemoryRelease(import.memory);
+    }
+
+    /** The memory's texture, imported once. Another size means another set of buffers. */
+    Import& find(WGPUDevice device, const SharedPicture& picture) {
+        if (picture.width != width || picture.height != height) clear();
+        width = picture.width;
+        height = picture.height;
+        for (Import& known : imports)
+            if (known.name == picture.memory) return known;
+        if (imports.size() == kKept) {
+            release(imports.front());
+            imports.erase(imports.begin());
+        }
+        Import& import = imports.emplace_back();
+        import.name = picture.memory;
+        WGPUSharedTextureMemoryDmaBufPlane plane = {};
+        plane.fd = picture.fd;
+        plane.offset = picture.offset;
+        plane.stride = picture.stride;
+        WGPUSharedTextureMemoryDmaBufDescriptor dmaBuf = WGPU_SHARED_TEXTURE_MEMORY_DMA_BUF_DESCRIPTOR_INIT;
+        dmaBuf.size = {width, height, 1};
+        dmaBuf.drmFormat = 0x34325241;  // DRM_FORMAT_ARGB8888
+        dmaBuf.drmModifier = picture.modifier;
+        dmaBuf.planeCount = 1;
+        dmaBuf.planes = &plane;
+        WGPUSharedTextureMemoryDescriptor descriptor = WGPU_SHARED_TEXTURE_MEMORY_DESCRIPTOR_INIT;
+        descriptor.nextInChain = &dmaBuf.chain;
+        import.memory = wgpuDeviceImportSharedTextureMemory(device, &descriptor);
+        WGPUTextureDescriptor texture = WGPU_TEXTURE_DESCRIPTOR_INIT;
+        texture.usage = WGPUTextureUsage_CopySrc;
+        texture.size = dmaBuf.size;
+        texture.format = WGPUTextureFormat_BGRA8Unorm;
+        import.texture = wgpuSharedTextureMemoryCreateTexture(import.memory, &texture);
+        return import;
+    }
+
+    /** Copies one picture. Returns the sync file of the copy's end, -1 without one, or kNotCopied. */
+    int copy(WGPUDevice device, WGPUQueue queue, const SharedPicture& picture, WGPUTexture target) {
+        Import& import = find(device, picture);
+        WGPUSharedFence drawn = nullptr;
+        if (picture.fence >= 0) {
+            WGPUSharedFenceSyncFDDescriptor file = WGPU_SHARED_FENCE_SYNC_FD_DESCRIPTOR_INIT;
+            file.handle = picture.fence;
+            WGPUSharedFenceDescriptor descriptor = WGPU_SHARED_FENCE_DESCRIPTOR_INIT;
+            descriptor.nextInChain = &file.chain;
+            drawn = wgpuDeviceImportSharedFence(device, &descriptor);
+            close(picture.fence);  // Dawn keeps a duplicate
+        }
+        const uint64_t signaled = 1;
+        WGPUSharedTextureMemoryVkImageLayoutBeginState before = WGPU_SHARED_TEXTURE_MEMORY_VK_IMAGE_LAYOUT_BEGIN_STATE_INIT;
+        before.oldLayout = before.newLayout = 1;  // VK_IMAGE_LAYOUT_GENERAL
+        WGPUSharedTextureMemoryBeginAccessDescriptor begin = WGPU_SHARED_TEXTURE_MEMORY_BEGIN_ACCESS_DESCRIPTOR_INIT;
+        begin.nextInChain = &before.chain;
+        begin.initialized = true;
+        begin.fenceCount = drawn ? 1 : 0;
+        begin.fences = &drawn;
+        begin.signaledValues = &signaled;
+        const bool open = wgpuSharedTextureMemoryBeginAccess(import.memory, import.texture, &begin) == WGPUStatus_Success;
+        if (drawn) wgpuSharedFenceRelease(drawn);
+        if (!open) return kNotCopied;
+        WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+        WGPUImageCopyTexture_Compat from = {}, to = {};
+        from.texture = import.texture;
+        to.texture = target;
+        from.aspect = to.aspect = WGPUTextureAspect_All;
+        const WGPUExtent3D extent = {width, height, 1};
+        wgpuCommandEncoderCopyTextureToTexture(encoder, &from, &to, &extent);
+        WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, nullptr);
+        wgpuCommandEncoderRelease(encoder);
+        wgpuQueueSubmit(queue, 1, &commands);
+        wgpuCommandBufferRelease(commands);
+        WGPUSharedTextureMemoryVkImageLayoutEndState after = WGPU_SHARED_TEXTURE_MEMORY_VK_IMAGE_LAYOUT_END_STATE_INIT;
+        WGPUSharedTextureMemoryEndAccessState end = WGPU_SHARED_TEXTURE_MEMORY_END_ACCESS_STATE_INIT;
+        end.nextInChain = &after.chain;
+        int copied = -1;
+        if (wgpuSharedTextureMemoryEndAccess(import.memory, import.texture, &end) == WGPUStatus_Success && end.fenceCount == 1) {
+            WGPUSharedFenceSyncFDExportInfo file = WGPU_SHARED_FENCE_SYNC_FD_EXPORT_INFO_INIT;
+            WGPUSharedFenceExportInfo info = WGPU_SHARED_FENCE_EXPORT_INFO_INIT;
+            info.nextInChain = &file.chain;
+            wgpuSharedFenceExportInfo(end.fences[0], &info);
+            if (info.type == WGPUSharedFenceType_SyncFD && file.handle >= 0) copied = dup(file.handle);
+        }
+        wgpuSharedTextureMemoryEndAccessStateFreeMembers(end);
+        return copied;
+    }
+};
+
+GpuStatus GpuResources::copySharedPicture(Handle texture, const SharedPicture& picture, SharedDone done) {
+    GpuStatus status;
+    Record* target = record(texture, kTexture, status);
+    if (target && (target->width != picture.width || target->height != picture.height)) status = GpuStatus::OutOfRange;
+    if (status != GpuStatus::Ok) {
+        done(picture.buffer, picture.fence);
+        return status;
+    }
+    if (!wgpuDeviceHasFeature(device_, WGPUFeatureName_SharedTextureMemoryDmaBuf) ||
+        !wgpuDeviceHasFeature(device_, WGPUFeatureName_SharedFenceSyncFD)) {
+        if (picture.fence >= 0) close(picture.fence);
+        done(picture.buffer, SharedImports::kNotCopied);
+        return GpuStatus::DeviceError;
+    }
+    if (!sharedImports_) sharedImports_ = std::make_shared<SharedImports>();
+    flushSubmits();
+    wgpuTextureAddRef(target->texture);
+    const auto copy = [imports = sharedImports_, device = device_, queue = queue_, held = target->texture, picture, done = std::move(done)] {
+        done(picture.buffer, imports->copy(device, queue, picture, held));
+        wgpuTextureRelease(held);
+    };
+    if (shared_->thread) shared_->thread->post(copy);
+    else copy();
+    return GpuStatus::Ok;
+}
+#else
+struct GpuResources::SharedImports {};
+GpuStatus GpuResources::copySharedPicture(Handle, const SharedPicture& picture, SharedDone done) {
+    done(picture.buffer, picture.fence);
+    return GpuStatus::DeviceError;
+}
+#endif
+
 GpuResources::Shared::~Shared() {
     for (const IdleStaging& entry : idleStaging) wgpuBufferRelease(entry.buffer);
+    for (WGPUBuffer buffer : mappedUploads) wgpuBufferRelease(buffer);
+}
+
+static void deliverEvents([[maybe_unused]] WGPUInstance instance, [[maybe_unused]] WGPUDevice device) {
+#if defined(MYSTRAL_WEBGPU_DAWN)
+    wgpuInstanceProcessEvents(instance);
+#else
+    wgpuDevicePoll(device, false, nullptr);
+#endif
+}
+
+/** A mapped buffer of exactly `size`, or null when all are in flight. Runs on the GPU thread. */
+WGPUBuffer GpuResources::leaseMappedUpload(const std::shared_ptr<Shared>& shared, WGPUInstance instance, WGPUDevice device, uint64_t size) {
+    const auto take = [&]() -> WGPUBuffer {
+        std::lock_guard lock(shared->stagingMutex);
+        if (shared->mappedUploadSize != size) {  // the page was resized: a buffer still in flight is dropped as it lands
+            for (WGPUBuffer buffer : shared->mappedUploads) wgpuBufferRelease(buffer);
+            shared->mappedUploads.clear();
+            shared->mappedUploadSize = size;
+            shared->mappedUploadsMade = 0;
+        }
+        if (shared->mappedUploads.empty()) return nullptr;
+        WGPUBuffer buffer = shared->mappedUploads.back();
+        shared->mappedUploads.pop_back();
+        return buffer;
+    };
+    if (WGPUBuffer buffer = take()) return buffer;
+    deliverEvents(instance, device);  // a map that is ready lands here
+    if (WGPUBuffer buffer = take()) return buffer;
+    if (shared->mappedUploadsMade == kMappedUploads) return nullptr;
+    WGPUBufferDescriptor desc = {};
+    desc.size = size;
+    desc.usage = WGPUBufferUsage_MapWrite | WGPUBufferUsage_CopySrc;
+    desc.mappedAtCreation = true;
+    WGPUBuffer buffer = wgpuDeviceCreateBuffer(device, &desc);
+    if (buffer) ++shared->mappedUploadsMade;
+    return buffer;
+}
+
+/** Maps a submitted upload buffer again; it is leased once the graphics card has read it. */
+void GpuResources::remapUpload(const std::shared_ptr<Shared>& shared, WGPUBuffer buffer, uint64_t size) {
+    struct Request { std::weak_ptr<Shared> owner; WGPUBuffer buffer; uint64_t size; };
+    WGPUBufferMapCallbackInfo info = {};
+    info.mode = WGPUCallbackMode_AllowProcessEvents;
+    info.userdata1 = new Request{shared, buffer, size};
+    info.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* data, void*) {
+        const std::unique_ptr<Request> request(static_cast<Request*>(data));
+        if (const auto owner = request->owner.lock()) {
+            std::lock_guard lock(owner->stagingMutex);
+            if (status == WGPUMapAsyncStatus_Success && owner->mappedUploadSize == request->size) {
+                owner->mappedUploads.push_back(request->buffer);
+                return;
+            }
+        }
+        wgpuBufferRelease(request->buffer);
+    };
+    wgpuBufferMapAsync(buffer, WGPUMapMode_Write, 0, size, info);
 }
 
 WGPUBuffer GpuResources::leaseStaging(uint64_t size) {
@@ -648,15 +967,7 @@ uint64_t GpuResources::submit(WGPUCommandBuffer commands, bool batch_, std::vect
 }
 
 void GpuResources::poll() {
-    post([instance = instance_, device = device_] {
-#if defined(MYSTRAL_WEBGPU_DAWN)
-        (void)device;
-        wgpuInstanceProcessEvents(instance);
-#else
-        (void)instance;
-        wgpuDevicePoll(device, false, nullptr);
-#endif
-    });
+    post([instance = instance_, device = device_] { deliverEvents(instance, device); });
 }
 
 }  // namespace tn::engine

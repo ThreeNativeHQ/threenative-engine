@@ -470,7 +470,7 @@ export interface IThreeNativeConfig {
           readonly uncooked?: number | "none";
           readonly total?: number | "none";
         };
-    /** Source-relative globs omitted from builds; excluded bytes are still reported. */
+    /** Globs omitted from builds, also from the web-root files of a native package; excluded source bytes are still reported. */
     readonly exclude?: readonly string[];
     /**
      * How many cook workers a bake may run at once; absent means the driver's default,

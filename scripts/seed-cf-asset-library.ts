@@ -28,6 +28,7 @@ import {
   bakeDesertCourtyard,
   bakeFrontier,
   bakeLogistics,
+  bakeMeadowPlant,
   bakeMechanism,
   bakeNarva,
   bakePickup,
@@ -233,6 +234,14 @@ export function slugForElement(kind: string, id: string): string {
   return trimmed;
 }
 
+/** Words people type for a meadow plant. The gateway answers 8 rows, so a synonym left out hides it. */
+const MEADOW_WORDS: Readonly<Record<string, readonly string[]>> = {
+  Bushes: ["bush", "shrub", "hedge", "hedgerow"],
+  Trees: ["tree", "leafy"],
+};
+/** A plant is up to 105,000 triangles, so its row names the node that draws many. */
+const MEADOW_HINT = "Draw many with LeafFoliage3D.";
+
 function buildPrompt(element: IRawCatalogElement): string {
   const head = [element.name, element.latin ? `(${element.latin})` : ""].filter(Boolean).join(" ");
   const metaParts: string[] = [];
@@ -241,7 +250,8 @@ function buildPrompt(element: IRawCatalogElement): string {
   if (element.biomes && element.biomes.length > 0) metaParts.push(element.biomes.join(", "));
   const tags = [...(element.styleTags ?? []), ...(element.settingTags ?? [])];
   if (tags.length > 0) metaParts.push(tags.join(", "));
-  const full = `${head} (${metaParts.join("; ")})`;
+  const hint = element.kind === "meadow" ? `. ${MEADOW_HINT}` : "";
+  const full = `${head} (${metaParts.join("; ")})${hint}`;
   return full.slice(0, 600);
 }
 
@@ -253,6 +263,7 @@ function buildTags(element: IRawCatalogElement): string {
     ...(element.settingTags ?? []),
     ...(element.biomes ?? []),
     ...element.id.toLowerCase().split(/[^a-z0-9]+/u),
+    ...(element.kind === "meadow" ? (MEADOW_WORDS[element.category ?? ""] ?? []) : []),
     "procedural",
     "asset-library",
   ];
@@ -519,6 +530,8 @@ async function runBakeDescriptor(
         : await bakeDesertCourtyard({ module: item.id, out });
     case "narva":
       return await bakeNarva({ module: item.id, out });
+    case "meadow":
+      return await bakeMeadowPlant({ module: item.id, out });
     case "tavern":
       return await bakeTavern({ module: item.id, out, seed: 1 });
     default:

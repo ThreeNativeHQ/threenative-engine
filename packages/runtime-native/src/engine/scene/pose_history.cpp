@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <unordered_map>
 
 #include "engine/foundation/math/Quaternion.h"
 
@@ -37,18 +38,18 @@ PoseHistory::Pose PoseHistory::poseOf(const Object3D& object) {
 std::size_t PoseHistory::watch(const std::vector<Object3D*>& objects) {
     std::vector<Entry> next;
     next.reserve(objects.size());
+    std::unordered_map<const Object3D*, const Entry*> known;
+    known.reserve(entries_.size());
+    for (const Entry& entry : entries_)
+        if (const std::shared_ptr<Object3D> held = entry.object.lock()) known.try_emplace(held.get(), &entry);
     for (Object3D* object : objects) {
         if (object == nullptr) continue;
         Entry entry;
         entry.object = object->weak_from_this();
         // A body that was already watched keeps its three poses, so the frame a game adds one does
         // not reset the bodies beside it.
-        const auto found = std::find_if(entries_.begin(), entries_.end(), [object](const Entry& existing) {
-            const std::shared_ptr<Object3D> held = existing.object.lock();
-            return held.get() == object;
-        });
-        if (found != entries_.end()) {
-            entry = *found;
+        if (const auto found = known.find(object); found != known.end()) {
+            entry = *found->second;
         } else {
             entry.previous = poseOf(*object);
             entry.current = entry.previous;
@@ -112,6 +113,7 @@ void PoseHistory::blend(double alpha) {
             entry.current = now;
         }
         entry.saved = now;
+        entry.savedRotation.copy(object->rotation);
         blended_.push_back(index);
         Pose blended;
         for (int i = 0; i < 3; ++i)
@@ -140,7 +142,20 @@ void PoseHistory::restore() {
         const std::shared_ptr<Object3D> object = entry.object.lock();
         if (!object) continue;
         if (poseOf(*object) == entry.saved) continue;
-        writePose(*object, entry.saved);
+        const Euler& r = entry.savedRotation;
+        if (object->rotation.order != r.order) {  // reordered while blended: derive the angles in the new order
+            writePose(*object, entry.saved);
+            continue;
+        }
+        object->prepareLocalTransformWrite();
+        object->position.set(entry.saved.position[0], entry.saved.position[1], entry.saved.position[2]);
+        const double* q = entry.saved.quaternion;
+        // The base views write the plain fields with no sync: both forms of this rotation are known.
+        Quaternion& quaternion = object->quaternion;
+        Euler& rotation = object->rotation;
+        quaternion.x = q[0], quaternion.y = q[1], quaternion.z = q[2], quaternion.w = q[3];
+        rotation.x = r.x, rotation.y = r.y, rotation.z = r.z;
+        object->markLocalTransformDirty();
     }
     blended_.clear();
 }

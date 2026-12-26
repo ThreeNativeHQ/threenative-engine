@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 namespace tn::engine {
 
@@ -36,7 +37,35 @@ BufferError BufferStore::validate(uint64_t byteOffset, uint64_t byteLength, uint
     return BufferError::None;
 }
 
-void BufferStore::recordDirtyBytes(uint64_t byteOffset, uint64_t byteLength) {
+void BufferStore::needsUpdate() {
+    ++version_;
+    if (!exposed_) return;
+    if (ranges_.empty()) {
+        dirtyAll_ = true;
+        dirtyByteRanges_.clear();
+    }
+    const uint64_t size = scalarSize(scalar_);
+    for (const UpdateRange& range : ranges_) {
+        const uint64_t start = std::min(range.start, count());
+        recordDirtyBytes(start * size, std::min(range.count, count() - start) * size);
+    }
+}
+
+void BufferStore::foldItemWriteRanges() const {
+    const uint32_t ranges = std::exchange(itemWrites_[1], 0);
+    if (ranges > kItemWriteRanges) {
+        dirtyAll_ = true;
+        dirtyByteRanges_.clear();
+        return;
+    }
+    const uint64_t size = scalarSize(scalar_);
+    for (uint32_t i = 0; i < ranges; ++i) {
+        const uint64_t first = itemWrites_[2 + 2 * i], end = itemWrites_[3 + 2 * i];
+        if (end > first) recordDirtyBytes(first * size, (end - first) * size);
+    }
+}
+
+void BufferStore::recordDirtyBytes(uint64_t byteOffset, uint64_t byteLength) const {
     if (dirtyAll_ || byteLength == 0) return;
     const uint64_t byteEnd = byteOffset + byteLength;
     if (!dirtyByteRanges_.empty()) {

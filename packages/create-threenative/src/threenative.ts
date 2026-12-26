@@ -10,7 +10,7 @@ import {
   formatDoctorReport,
   readProject,
 } from "./doctor.js";
-import { fixAuthoringLayer } from "./index.js";
+import { assertScaffoldedGame, fixAuthoringLayer } from "./index.js";
 import { inspectCommand, inspectHelp } from "./inspect.js";
 
 const DOCTOR_TARGETS: readonly DoctorTarget[] = ["web", "desktop", "android", "ios"];
@@ -226,7 +226,9 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     process.exitCode = await runDoctorCommand(rest);
     return;
   }
-  await build(parseBuildArgs(argv));
+  const options = parseBuildArgs(argv);
+  await assertScaffoldedGame(process.cwd());
+  await build(options);
 }
 
 main().catch((error: unknown) => {

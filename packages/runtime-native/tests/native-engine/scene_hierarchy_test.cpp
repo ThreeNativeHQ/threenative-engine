@@ -10,11 +10,14 @@
 #include "fixture/driver.h"
 
 #include "engine/abi/bindings.h"
+#include "engine/animation/skinning/skeleton.h"
 #include "engine/foundation/math/Vector.h"
 #include "engine/foundation/waste_counters.h"
 #include "engine/scene/camera.h"
 #include "engine/scene/geometries.h"
 #include "engine/scene/material.h"
+#include "engine/scene/light_walk.h"
+#include "engine/scene/lights.h"
 #include "engine/scene/nodes.h"
 #include "engine/scene/object3d.h"
 #include "engine/scene/raycaster.h"
@@ -73,7 +76,115 @@ std::unique_ptr<Object3D> node(const std::string& name) {
     return object;
 }
 
+// Direct Array.splice mutates traversal order without running add/remove or clearing parent.
+void childListLifetime() {
+    for (bool attach : {false, true}) {
+        Object3D old, next, third, child;
+        old.add(child);
+        child.addEventListener("removed", [](const Event& event, void* destination) {
+            static_cast<Object3D*>(destination)->add(*static_cast<Object3D*>(event.target));
+        }, &third);
+        if (attach) next.attach(child);
+        else next.add(child);
+        CHECK(next.children.empty() && child.parent == &third);
+        CHECK(third.children == std::vector<Object3D*>({&child}));
+        CHECK(third.setChildList({}));
+    }
+    {
+        Recorded events;
+        Object3D root, a, b, foreign;
+        root.add(a).add(b);
+        root.addEventListener("childadded", &record, &events);
+        root.addEventListener("childremoved", &record, &events);
+        a.addEventListener("added", &record, &events);
+        a.addEventListener("removed", &record, &events);
+        const auto before = root.subtreeVersion();
+        CHECK(root.setChildList({&b, &a}));
+        CHECK(root.subtreeVersion() > before);
+        CHECK(!root.setChildList({&a, &a}));
+        CHECK(!root.setChildList({&a, &foreign}));
+        CHECK(root.children == std::vector<Object3D*>({&b, &a}));
+        CHECK(root.setChildList({&b}));
+        CHECK(a.parent == &root && b.parent == &root && foreign.parent == nullptr);
+        a.add(root);
+        a.attach(root);
+        CHECK(root.parent == nullptr && a.children.empty());
+        CHECK(root.setChildList({&a, &b}));
+        CHECK(root.children == std::vector<Object3D*>({&a, &b}));
+        CHECK(events.order.empty());
+    }
+    {
+        Object3D root;
+        auto child = std::make_shared<Object3D>();
+        std::weak_ptr<Object3D> held = child;
+        root.add(*child);
+        child.reset();
+        CHECK(!held.expired());
+        CHECK(root.setChildList({}));
+        CHECK(held.expired() && root.children.empty());
+        // The omitted child can die before its former owner, even without shared ownership.
+        auto temporary = node("temporary");
+        root.add(*temporary);
+        CHECK(root.setChildList({}));
+        CHECK(temporary->parent == &root);
+        temporary.reset();
+        CHECK(root.children.empty());
+    }
+    {
+        Object3D child;
+        {
+            Object3D root;
+            root.add(child);
+            CHECK(root.setChildList({}));
+            CHECK(child.parent == &root);
+        }
+        CHECK(child.parent == nullptr);
+    }
+    for (bool attach : {false, true}) {
+        Object3D next;
+        auto child = std::make_shared<Object3D>();
+        std::weak_ptr<Object3D> held = child;
+        {
+            Object3D old;
+            old.position.x = 5;
+            old.add(*child);
+            CHECK(old.setChildList({}));
+            if (attach) next.attach(*child);
+            else next.add(*child);
+            CHECK(!old.setChildList({child.get()}));
+            CHECK(child->parent == &next && child->position.x == (attach ? 5 : 0));
+        }
+        CHECK(child->parent == &next);
+        child.reset();
+        CHECK(!held.expired());
+        next.clear();
+        CHECK(held.expired());
+    }
+    // A hidden branch with a bone still poses external meshes. Count only listed
+    // descendants when a bone is added or removed during the splice.
+    {
+        Object3D root, branch;
+        Bone bone, sibling;
+        root.setVisible(false);
+        root.add(branch);
+        CHECK(root.setChildList({}));
+        branch.add(bone);
+        CHECK(root.setChildList({&branch}));
+        CHECK(root.updateMatrixWorldVisible(true, true) == 3);
+        CHECK(root.setChildList({}));
+        root.add(sibling);
+        branch.remove(bone);
+        CHECK(root.updateMatrixWorldVisible(true, true) == 2);
+        root.remove(sibling);
+        CHECK(root.setChildList({&branch}));
+        CHECK(root.updateMatrixWorldVisible(true, true) == 1);
+        branch.add(bone);
+        CHECK(root.updateMatrixWorldVisible(true, true) == 3);
+    }
+}
+
 void hierarchy() {
+    childListLifetime();
     // ---- add, traversal order, lookup
     Object3D root;
     root.name = "root";
@@ -1244,6 +1355,20 @@ void rotation_sync() {
     CHECK(quatAssigned.rotation.z == 1.5707963267948963);
 }
 
+// The renderer asks a batched mesh for its draws in every frame, and each draw then read as an object that had moved.
+void restingBatchesKeepTheirRevision() {
+    BatchedMesh batch(2, 30, 60, std::make_shared<Material>(MaterialType::Basic));
+    batch.setRenderOrder(3);
+    batch.setLayerMask(5);
+    batch.addInstance(batch.addGeometry(*makeBoxGeometry()));
+    const auto draw = batch.drawBatches().at(0);
+    CHECK(draw->renderOrder() == 3 && draw->layers().mask == 5);
+    const uint64_t revision = draw->revision();
+    CHECK(batch.drawBatches().at(0) == draw && draw->revision() == revision);
+    batch.setRenderOrder(4);
+    CHECK(batch.drawBatches().at(0)->renderOrder() == 4 && draw->revision() != revision);
+}
+
 // PRD-552: three's BatchedMesh keeps what was set per instance, reuses a freed id first, and refuses
 // past its sizes with three's messages; the draws follow the visible instances.
 void batched_mesh() {
@@ -1252,6 +1377,85 @@ void batched_mesh() {
         try { call(); } catch (const std::exception& error) { return std::string(error.what()) == message; }
         return false;
     };
+    BatchedMesh failed(2, 48, 72, nullptr);
+    const char* tooSmall = "THREE.BatchedMesh: Reserved space not large enough for provided geometry.";
+    CHECK(refused([&] { failed.addGeometry(*makeBoxGeometry(), 23, 36); }, tooSmall));
+    CHECK(failed.addGeometry(*makeBoxGeometry()) == 1);
+    failed.deleteGeometry(0);
+    CHECK(refused([&] { failed.addGeometry(*makeBoxGeometry(), 24, 35); }, tooSmall));
+    CHECK(failed.addGeometry(*makeBoxGeometry()) == 2);
+    // r188 reserves an instance before the geometry exists. Dereference only a live slot.
+    BatchedMesh pending(2, 54, 80, nullptr);
+    const auto early = pending.addInstance(1);
+    CHECK(early == 0 && pending.instanceCount() == 1 && pending.getVisibleAt(early));
+    const char* missing = "THREE.BatchedMesh: Invalid geometryId 1. Geometry is either out of range or has been deleted.";
+    CHECK(refused([&] { pending.computeBoundingBox(); }, missing));
+    CHECK(refused([&] { pending.computeBoundingSphere(); }, missing));
+    CHECK(refused([&] { pending.drawBatches(); }, missing));
+    CHECK(pending.addGeometry(*makeBoxGeometry(), 30, 44) == 0);
+    CHECK(pending.addGeometry(*makeBoxGeometry()) == 1);
+    CHECK(pending.drawBatches().size() == 1);
+    CHECK(pending.addInstance(0) == 1 && pending.getGeometryIdAt(early) == 1);
+    CHECK(&pending.deleteGeometry(0) == &pending && pending.instanceCount() == 1);
+    CHECK(&pending.deleteGeometry(0) == &pending && pending.instanceCount() == 1);
+    CHECK(refused([&] { pending.addGeometry(*makeBoxGeometry()); },
+                  "THREE.BatchedMesh: Reserved space request exceeds the maximum buffer size."));
+    BatchedMesh retained(2, 54, 80, nullptr);
+    retained.copyBatch(pending);
+    CHECK(&pending.optimize().optimize() == &pending);
+    CHECK(pending.addGeometry(*makeBoxGeometry(), 30, 44) == 0);
+    CHECK(pending.addInstance(0) == 1 && pending.drawBatches().size() == 2);
+    CHECK(retained.optimize().addGeometry(*makeBoxGeometry(), 30, 44) == 0);
+    CHECK(retained.instanceCount() == 1 && retained.getGeometryIdAt(early) == 1);
+    CHECK(&pending.deleteGeometry(1) == &pending);
+    CHECK(pending.addInstance(1) == early);
+    CHECK(refused([&] { pending.drawBatches(); }, missing));
+    CHECK(pending.optimize().addGeometry(*makeBoxGeometry()) == 1);
+    CHECK(pending.drawBatches().size() == 2);
+    // r188 initializes the layout before checking capacity and retains it after the last deletion.
+    BufferGeometry tri;
+    tri.setAttribute("position", BufferAttribute::fromFloats({0, 0, 0, 1, 0, 0, 0, 1, 0}, 3));
+    tri.setAttribute("uv", BufferAttribute::fromFloats({0, 0, 1, 0, 0, 1}, 2));
+    tri.setIndex(BufferAttribute::fromIndices({0, 1, 2}));
+    BatchedMesh source(2, 3, 3, nullptr);
+    CHECK(refused([&] { source.addGeometry(tri, 4); },
+                  "THREE.BatchedMesh: Reserved space request exceeds the maximum buffer size."));
+    auto candidate = tri.clone();
+    candidate->deleteAttribute("uv");
+    const char* noUV = "THREE.BatchedMesh: Added geometry missing \"uv\". All geometries must have consistent attributes.";
+    const bool keptLayout = refused([&] { source.addGeometry(*candidate); }, noUV);
+    CHECK(keptLayout);
+    if (keptLayout) {
+        const auto shape = source.addGeometry(tri);
+        source.addInstance(shape);
+        source.deleteGeometry(shape).optimize();
+        BatchedMesh destination(0, 0, 0, nullptr);
+        std::string error;
+        const bool copied = copyObject(destination, source, false, error);
+        CHECK(copied && error.empty());
+        if (copied) {
+            CHECK(destination.maxInstanceCount == 2 && destination.maxVertexCount == 3 && destination.maxIndexCount == 3);
+            CHECK(destination.geometry && destination.geometry != source.geometry);
+            CHECK(refused([&] { destination.addGeometry(*candidate); }, noUV));
+            candidate->setAttribute("uv", BufferAttribute::fromFloats({0, 1, 0}, 1));
+            const char* badUV = "THREE.BatchedMesh: Added geometry attribute \"uv\" has an inconsistent itemSize or normalized value.";
+            CHECK(refused([&] { destination.addGeometry(*candidate); }, badUV));
+            candidate->setAttribute("uv", BufferAttribute::fromFloats({0, 0, 1, 0, 0, 1}, 2, true));
+            CHECK(refused([&] { destination.addGeometry(*candidate); }, badUV));
+            tri.setAttribute("extra", BufferAttribute::fromFloats({4, 5, 6}, 1));
+            CHECK(destination.addGeometry(tri) == shape);
+            CHECK(destination.addInstance(shape) == 0);
+            CHECK(destination.drawBatches().size() == 1 && !destination.drawBatches()[0]->geometry->hasAttribute("extra"));
+            CHECK(source.instanceCount() == 0 && source.drawBatches().empty());
+            BatchedMesh unsized(std::nullopt, 0, 0, nullptr);
+            CHECK(copyObject(unsized, destination, false, error));
+            CHECK(unsized.maxInstanceCount == 2 && unsized.instanceCount() == 1 && unsized.getGeometryIdAt(0) == shape);
+        }
+    }
+
+    BatchedMesh zero(0, 0, 0, nullptr);
+    CHECK(refused([&] { zero.addInstance(0); }, "THREE.BatchedMesh: Maximum item count reached."));
+
     const uint32_t box = batch.addGeometry(*makeBoxGeometry());  // 24 vertices, 36 indices
     CHECK(refused([&] { batch.addGeometry(*makeBoxGeometry()); },
                   "THREE.BatchedMesh: Reserved space request exceeds the maximum buffer size."));
@@ -1268,6 +1472,139 @@ void batched_mesh() {
     CHECK(refused([&] { batch.getVisibleAt(a); },
                   "THREE.BatchedMesh: Invalid instanceId 0. Instance is either out of range or has been deleted."));
     CHECK(batch.addInstance(box) == a && batch.getVisibleAt(a) && batch.drawBatches()[0]->count == 2);
+
+    BufferGeometry indexed;
+    indexed.setAttribute("position", BufferAttribute::fromFloats({-1, 0, 0, 1, 0, 0, 99, 0, 0}, 3));
+    indexed.setIndex(BufferAttribute::fromIndices({0, 1, 0}));
+    BatchedMesh bounds(2, 3, 3, nullptr);
+    const auto shape = bounds.addGeometry(indexed);
+    const auto hidden = bounds.addInstance(shape);
+    bounds.setVisibleAt(hidden, false);
+    const auto translated = bounds.addInstance(shape);
+    bounds.setMatrixAt(translated, moved.makeTranslation(6, 0, 0));
+    bounds.computeBoundingBox();
+    bounds.computeBoundingSphere();
+    const auto before = bounds.boundingBox;
+    CHECK(before->min.x == -1 && before->max.x == 7);
+    CHECK(bounds.boundingSphere->center.x == 3 && bounds.boundingSphere->radius == 4);
+    BatchedMesh copy(2, 3, 3, nullptr);
+    copy.copyBatch(bounds);
+    bounds.deleteInstance(translated);
+    bounds.computeBoundingBox();
+    bounds.computeBoundingSphere();
+    CHECK(before == bounds.boundingBox && before->max.x == 1 && bounds.boundingSphere->radius == 1);
+    CHECK(copy.boundingBox->max.x == 7 && copy.boundingSphere->radius == 4);
+    bounds.deleteInstance(hidden);
+    bounds.computeBoundingBox();
+    bounds.computeBoundingSphere();
+    CHECK(bounds.boundingBox->isEmpty() && bounds.boundingSphere->isEmpty());
+
+    // r188: deleted slots are recycled by ID, but optimize moves the live ranges in
+    // buffer order. Retained public attributes and indices observe the move in place.
+    BatchedMesh packed(3, 11, 11, nullptr);
+    BufferGeometry face;
+    auto vertex = BufferAttribute::fromFloats({1, 0, 0, 2, 0, 0, 3, 0, 0}, 3);
+    face.setAttribute("position", vertex);
+    face.setIndex(BufferAttribute::fromIndices({2, 1, 0}));
+    const auto first = packed.addGeometry(face, 4, 4);
+    vertex->setX(0, 11);
+    const auto second = packed.addGeometry(face);
+    packed.deleteGeometry(first);
+    vertex->setX(0, 21);
+    CHECK(packed.addGeometry(face, 4, 4) == first && second == 1);
+    const auto held = packed.geometry->getAttribute("position");
+    const auto indices = packed.geometry->index;
+    CHECK(held && indices);
+    if (held && indices) {
+        CHECK(held->count() == 11 && indices->count() == 11 && indices->store->scalar() == Scalar::U16);
+        CHECK(held->getX(4) == 11 && held->getX(7) == 21 && held->getX(10) == 0);
+        CHECK(indices->getX(4) == 6 && indices->getX(7) == 9 && indices->getX(10) == 7);
+        CHECK(held->version() == 6 && indices->version() == 3);
+        held->clearUpdateRanges();
+        indices->clearUpdateRanges();
+        BatchedMesh independent(0, 0, 0, nullptr);
+        independent.copyBatch(packed);
+        held->setX(4, 12);
+        packed.optimize().optimize();
+        CHECK(packed.geometry->getAttribute("position") == held && packed.geometry->index == indices);
+        CHECK(held->getX(0) == 12 && held->getX(3) == 21 && held->getX(6) == 0);
+        CHECK(indices->getX(0) == 2 && indices->getX(3) == 5 && indices->getX(6) == 3);
+        CHECK(held->version() == 8 && indices->version() == 5);
+        CHECK(held->updateRanges().size() == 2 && held->updateRanges()[1].start == 9 && held->updateRanges()[1].count == 12);
+        CHECK(indices->updateRanges().size() == 2 && indices->updateRanges()[1].start == 3 && indices->updateRanges()[1].count == 4);
+        const auto other = independent.geometry->getAttribute("position");
+        CHECK(other && other != held && other->getX(4) == 11);
+        independent.optimize();
+        CHECK(other && other->getX(0) == 11 && independent.geometry->index && independent.geometry->index->getX(3) == 5);
+    }
+    BatchedMesh wide(1, 65536, 3, nullptr);
+    wide.addGeometry(face);
+    CHECK(wide.geometry->index && wide.geometry->index->store->scalar() == Scalar::U32);
+    face.setIndex(nullptr);
+    BatchedMesh plain(1, 6, 0, nullptr);
+    plain.addGeometry(face);
+    vertex->setX(0, 31);
+    plain.addGeometry(face);
+    plain.deleteGeometry(0).optimize();
+    const auto shifted = plain.geometry->getAttribute("position");
+    CHECK(shifted && shifted->getX(0) == 31 && !plain.geometry->index);
+
+    // A slot draws the exact span of the live combined arrays, excluding padding.
+    BatchedMesh views(1, 8, 10, nullptr);
+    face.setIndex(BufferAttribute::fromIndices({2, 1, 0}));
+    views.addGeometry(face, 4, 5);
+    const auto live = views.addGeometry(face, 4, 5);
+    views.addInstance(live);
+    const auto positions = views.geometry->getAttribute("position");
+    const auto indexView = views.geometry->index;
+    CHECK(positions && indexView);
+    if (positions && indexView) {
+        auto view = views.drawBatches().at(0)->geometry;
+        CHECK(view->getAttribute("position") == positions && view->index == indexView);
+        CHECK(view->drawRange.start == 5 && view->drawRange.count == 3);
+        positions->setX(4, 12).setX(5, 15).setX(6, 300);
+        indexView->setX(5, 4);
+        positions->setNeedsUpdate();
+        indexView->setNeedsUpdate();
+        views.computeBoundingBox();
+        views.computeBoundingSphere();
+        CHECK(views.boundingBox->min.x == 12 && views.boundingBox->max.x == 15);
+        CHECK(views.boundingSphere->center.x == 13.5 && views.boundingSphere->radius == 1.5);
+        BatchedMesh twin(0, 0, 0, nullptr);
+        twin.copyBatch(views);
+        const auto separate = twin.drawBatches().at(0)->geometry;
+        CHECK(separate->getAttribute("position") == twin.geometry->getAttribute("position"));
+        CHECK(separate->index == twin.geometry->index && separate->index != indexView);
+        views.deleteGeometry(0).optimize();
+        view = views.drawBatches().at(0)->geometry;
+        CHECK(view->drawRange.start == 0 && view->drawRange.count == 3);
+        CHECK(view->getAttribute("position") == positions && view->index == indexView);
+        CHECK(positions->getX(0) == 12 && indexView->getX(0) == 0);
+        CHECK(separate->drawRange.start == 5 && separate->index->getX(5) == 4);
+        const auto releases = positions->store->gpuReleases();
+        views.dispose();
+        CHECK(positions->store->gpuReleases() == releases + 1);
+    }
+    BatchedMesh nonindexed(1, 7, 0, nullptr);
+    face.setIndex(nullptr);
+    nonindexed.addGeometry(face, 4);
+    nonindexed.addInstance(nonindexed.addGeometry(face));
+    const auto span = nonindexed.drawBatches().at(0)->geometry;
+    CHECK(span->drawRange.start == 4 && span->drawRange.count == 3 && !span->index);
+    nonindexed.computeBoundingBox();
+    CHECK(nonindexed.boundingBox->min.x == 2 && nonindexed.boundingBox->max.x == 31);
+    BatchedMesh replaced(1, 3, 3, nullptr);
+    face.setIndexFromArray({0,1,2});
+    replaced.addInstance(replaced.addGeometry(face));
+    const auto initialView = replaced.drawBatches().at(0)->geometry;
+    const auto replacement = BufferAttribute::fromFloats({1,0,0, 5,0,0, 7,0,0}, 3);
+    replaced.geometry->setAttribute("position", replacement);
+    replaced.geometry->setIndexFromArray({1,1,2});
+    replaced.computeBoundingBox();
+    CHECK(replaced.boundingBox->min.x == 5 && replaced.boundingBox->max.x == 7);
+    const auto rebound = replaced.drawBatches().at(0)->geometry;
+    CHECK(rebound->getAttribute("position") == replacement && rebound->index == replaced.geometry->index);
+    CHECK(initialView->index != replaced.geometry->index);
 }
 
 // PRD-573 v1.11 step 4b groundwork: a language that views the transform columns in place reads their
@@ -1522,7 +1859,99 @@ void concurrent_ids() {
     }
 }
 
-TN_TEST_MAIN({"batch_hidden", batch_hidden}, {"debug_scene_counts", debug_scene_counts}, {"pruned_walk", pruned_walk}, {"hierarchy", hierarchy}, {"alias", alias}, {"revision", revision}, {"upstream", upstream},
+static std::vector<Object3D*> lightOracle(Object3D& root) {
+    std::vector<Object3D*> lights;
+    auto visit = [&](auto& self, Object3D& node) -> void {
+        if (node.type() == "DirectionalLight" || node.type() == "SpotLight" ||
+            node.type() == "PointLight" || node.type() == "AmbientLight" ||
+            node.type() == "HemisphereLight") lights.push_back(&node);
+        for (auto* child : node.children) if (child) self(self, *child);
+    };
+    visit(visit, root);
+    return lights;
+}
+
+static void checkLights(LightWalk& walk, Object3D& root) {
+    CHECK(walk.collect(root) == lightOracle(root));
+}
+
+void lightWalkReusesUnchangedBranches() {
+    Scene scene, other;
+    LightWalk walk;
+    std::vector<std::shared_ptr<Group>> groups;
+    for (int i = 0; i < 100; ++i) {
+        auto group = std::make_shared<Group>();
+        groups.push_back(group);
+        scene.add(*group);
+        for (int j = 0; j < 50; ++j) group->add(*std::make_shared<Object3D>());
+    }
+    DirectionalLight sun;
+    PointLight point;
+    SpotLight spot;
+    AmbientLight ambient;
+    HemisphereLight hemi;
+    Light unsupported;
+    scene.add(sun);
+    groups[5]->add(point);
+    groups[6]->add(spot);
+    groups[7]->add(ambient);
+    groups[8]->add(hemi);
+    groups[9]->add(unsupported);
+    checkLights(walk, scene);
+    checkLights(walk, sun);
+    checkLights(walk, scene);
+    struct CountedNode : Object3D {
+        mutable unsigned calls = 0;
+        [[nodiscard]] std::string_view type() const override {
+            ++calls;
+            return "Object3D";
+        }
+    } untouched, changed;
+    groups[0]->add(untouched);
+    groups[1]->add(changed);
+    walk.collect(scene);
+    const unsigned untouchedCalls = untouched.calls;
+    const unsigned changedCalls = changed.calls;
+    groups[1]->add(*std::make_shared<Object3D>());
+    walk.collect(scene);
+    CHECK(untouched.calls == untouchedCalls);
+    CHECK(changed.calls > changedCalls);
+    checkLights(walk, scene);
+    groups[5]->setVisible(false);
+    checkLights(walk, scene);
+    groups[1]->add(point);
+    checkLights(walk, scene);
+    groups[6]->remove(spot);
+    checkLights(walk, scene);
+    groups[8]->add(*std::make_shared<SpotLight>());
+    checkLights(walk, scene);
+    scene.remove(*groups[8]);
+    groups[8].reset();
+    checkLights(walk, scene);
+    auto replacement = std::make_shared<Group>();
+    replacement->add(*std::make_shared<AmbientLight>());
+    scene.add(*replacement);
+    checkLights(walk, scene);
+    other.add(hemi);
+    checkLights(walk, other);
+    checkLights(walk, scene);
+    scene.remove(*groups[3]);
+    scene.add(*groups[3]);
+    checkLights(walk, scene);
+    for (int i = 0; i < 150; ++i) {
+        PointLight temporary;
+        auto& group = *groups[(i % 7)];
+        group.add(temporary);
+        checkLights(walk, scene);
+        if (i % 3 == 0) groups[6]->add(temporary);
+        checkLights(walk, scene);
+        group.add(*std::make_shared<Object3D>());
+        temporary.removeFromParent();
+        checkLights(walk, scene);
+    }
+}
+
+TN_TEST_MAIN({"light_walk_reuses_unchanged_branches", lightWalkReusesUnchangedBranches}, {"resting_batches_keep_their_revision", restingBatchesKeepTheirRevision}, {"batch_hidden", batch_hidden}, {"debug_scene_counts", debug_scene_counts}, {"pruned_walk", pruned_walk}, {"hierarchy", hierarchy}, {"alias", alias}, {"revision", revision}, {"upstream", upstream},
              {"rotation_sync", rotation_sync}, {"teardown", teardown}, {"batched_mesh", batched_mesh},
              {"transform_layout", transform_layout}, {"transform_lease", transform_lease},
              {"raw_writes", raw_writes}, {"needs_update_setter", needs_update_setter},

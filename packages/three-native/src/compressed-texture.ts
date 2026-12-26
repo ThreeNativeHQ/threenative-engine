@@ -111,7 +111,7 @@ export function defineCompressedTexture(
         configurable: true,
         set(this: object, value: unknown) {
           // A level the engine holds already is not re-sent: after one new level, the engine writes that one.
-          if (value) sendLevels(this);
+          if (value === true) sendLevels(this);
           needsUpdate.call(this, value);
         },
       },

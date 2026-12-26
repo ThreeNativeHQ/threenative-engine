@@ -59,6 +59,12 @@ void fixed_step() {
     clock.start(0);
     clock.advance(std::numeric_limits<double>::quiet_NaN());
     CHECK(std::isnan(clock.interpolationAlpha()));
+
+    // A late frame adds at most `maxElapsed`: three updates of a sixtieth, not five, and nothing is banked for the next one.
+    FixedStepClock late(1.0 / 60, 5, 1.0 / 20);
+    late.start(0);
+    CHECK(late.advance(500) == 3);
+    CHECK(late.advance(516) <= 1);
 }
 
 } // namespace

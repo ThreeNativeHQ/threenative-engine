@@ -18,8 +18,15 @@ import {
   type IBrowserRuntime,
   type IEngineRef,
   isRef,
+  refId,
 } from "./browser-abi-types.js";
-import { ATTRIBUTE_CLASSES, defineAttributeSync, denormalize } from "./browser-attribute-sync.js";
+import {
+  ATTRIBUTE_CLASSES,
+  HalfArray,
+  defineAttributeSync,
+  denormalize,
+  geometryWrites,
+} from "./browser-attribute-sync.js";
 import { REF, type TypedArray, isPlainObject, setValues } from "./browser-marshal.js";
 import {
   UpstreamFrustum,
@@ -34,10 +41,12 @@ import {
   defineValueViews,
   valuePlans,
 } from "./browser-value-views.js";
+import { defineBulkWrites } from "./buffer-attributes.js";
 import { debugTelemetry, debugWritesRequested } from "./debug-telemetry.js";
+import { createGraphMetadata, disposeObject, syncGeometryViews } from "./object-surface.js";
 import { isCustomMrtOutput } from "./pass-node.js";
 import { detachVirtualShadow, shadowFilterOptions, virtualShadowOptions } from "./shadow-node.js";
-import { uploadRanges, withUpdateRanges } from "./update-ranges.js";
+import { forgetUploadRanges, noteUpload, uploadRanges, withUpdateRanges } from "./update-ranges.js";
 
 // The surface this module has always exported, kept on its path (PRD-803): `browser-entry.ts`,
 // `browser-renderer.ts`, `browser-tsl.ts`, `texture-sources.ts` and the specs import them here.
@@ -80,7 +89,9 @@ export interface IBrowserEngine {
    * The safe point (the renderer runs one before every frame). A wrapper the engine references (a
    * parent, a material slot) is held, so its JS state (userData, expandos, a subclass, callbacks)
    * survives while JS keeps no reference; once nothing in the engine references it, it is let go,
-   * so a detached subtree, its closures and its wrappers are collected.
+   * so a detached subtree, its closures and its wrappers are collected. A wrapper whose object one
+   * engine object alone holds is kept by the wrapper of that holder instead, so a ring that goes
+   * through the engine (`child.userData.owner = parent`) is collected too (PRD-1036).
    */
   collect(): void;
   /** Sends the edits JS still keeps (attribute ranges, instance counts). The renderer calls it before each draw. */
@@ -103,9 +114,15 @@ const ADDRESS = Symbol("tn.engineAddress");
 // Debug only: an Object3D's position/scale/rotation/quaternion carries this own flag, so a lane
 // write asks one property load instead of a WeakSet lookup (PRD-769 web L2: 24,576 writes a frame).
 const SHARED_TRANSFORM = Symbol("tn.sharedTransform");
+/** On a wrapper: the wrappers it keeps, because its object alone holds theirs in the engine (PRD-1036). */
+const KEEPS = Symbol("tn.keeps");
+/** On the wrapper of a part (`mesh.position`) or an action: the wrapper of its object or mixer, which it needs. */
+const OWNER = Symbol("tn.owner");
 
 export interface IWrapped {
   [REF]: IEngineRef;
+  [KEEPS]?: Set<object>;
+  [OWNER]?: object;
 }
 
 /** One own, enumerable field of a material: its descriptor is built once per class and shared by every instance. */
@@ -155,15 +172,6 @@ export const LANGUAGE_MEMBERS = [
   "raycast",
   "dispose",
 ] as const;
-
-/**
- * three r187's `Object3D.dispose()`: it fires `dispose`, the event a renderer frees the object's
- * render objects on, so a game's `Group` subclass can end its own `dispose()` with
- * `super.dispose()`. An engine binding with a `dispose` of its own keeps that one.
- */
-function disposeObject(this: { dispatchEvent?(event: { type: string }): void }): void {
-  this.dispatchEvent?.({ type: "dispose" });
-}
 
 type TraverseCallback = (object: object) => void;
 type EngineMethod = (this: object, ...args: unknown[]) => unknown;
@@ -256,8 +264,10 @@ function defineTraversal(
       );
     },
   };
-  for (const [name, value] of Object.entries(lookups))
+  for (const [name, value] of Object.entries(lookups)) {
+    if (name === "getObjectById" && Object.hasOwn(prototype, name)) continue;
     Object.defineProperty(prototype, name, { configurable: true, writable: true, value });
+  }
   // three's Object3D.raycast(raycaster, intersects): push this object's own hits, no recursion. The engine
   // answers them through Raycaster.intersectObject (the object's native raycast). A class the engine
   // raycasts nothing for (a Group, a Bone, a light) keeps three's empty raycast and crosses nothing.
@@ -366,6 +376,29 @@ export function defineBrowserClasses(
             return source.engineReferences?.(refs) ?? [];
           },
         }),
+    ...(source.soleHolders === undefined
+      ? {}
+      : {
+          soleHolders: (
+            refs: readonly IEngineRef[],
+            candidates: readonly (IEngineRef | undefined)[],
+          ) => {
+            crossings++;
+            const first = refs[0];
+            if (meter.counting && first !== undefined)
+              meter.record("engineReferences", first, "soleHolders");
+            return source.soleHolders?.(refs, candidates) ?? [];
+          },
+        }),
+    ...(source.drawnUnder === undefined
+      ? {}
+      : {
+          drawnUnder: (root: IEngineRef) => {
+            crossings++;
+            if (meter.counting) meter.record("engineReferences", root, "drawnUnder");
+            return source.drawnUnder?.(root) ?? [];
+          },
+        }),
   };
   if (debug !== undefined) {
     runtime.release = (self) => {
@@ -396,7 +429,10 @@ export function defineBrowserClasses(
       };
   }
   const classes: Record<string, new (...args: unknown[]) => object> = {};
-  const byType = new Map<number, { prototype: object; own?: readonly IOwnField[] }>();
+  const byType = new Map<
+    number,
+    { prototype: object; node: boolean; own?: readonly IOwnField[] }
+  >();
   (globalThis as { __tnEngineTypes?: Map<number, string> }).__tnEngineTypes = typeNames;
   // Reads that need no engine call: a field the engine holds in place is read from its memory (Wasm,
   // `readDoubles`), and a fixed member (`position`, `matrixWorld`) is kept after its first answer.
@@ -529,7 +565,7 @@ export function defineBrowserClasses(
   let scheduling = new WeakMap<object, unknown>();
   // Object3D methods that move only the transform: the mirrored labels and numbers stay.
   const transformOnly =
-    /^(updateMatrix|updateMatrixWorld|updateWorldMatrix|lookAt|rotate(X|Y|Z|OnAxis|OnWorldAxis)|translate(X|Y|Z|OnAxis)|apply(Matrix4|Quaternion)|setRotationFrom\w+|localToWorld|worldToLocal|updateProjectionMatrix|__tnGroundSnapApply|__tnBillboardFace)$/u;
+    /^(updateMatrix|updateMatrixWorld|updateWorldMatrix|lookAt|rotate(X|Y|Z|OnAxis|OnWorldAxis)|translate(X|Y|Z|OnAxis)|apply(Matrix4|Quaternion)|setRotationFrom\w+|localToWorld|worldToLocal|updateProjectionMatrix|__tnGroundSnapApply(All)?|__tnBillboardFace)$/u;
   // A frustum the game sets from a matrix is computed in JS too, and answers for spheres, boxes and points there: a
   // game asks once per object per frame. Whatever else can move its planes hands the question back to the engine.
   const keepPlanes = (prototype: Record<string, unknown>) => {
@@ -612,7 +648,7 @@ export function defineBrowserClasses(
   let glueCounting = false;
   // The hierarchy cache: `children`, `parent` and a whole-subtree walk are kept until the engine's
   // process-wide hierarchy counter (Object3D::hierarchyVersion, read in place) moves. Every add,
-  // remove, attach, clear and destructor moves it, and nothing else in the engine writes a children
+  // remove, attach, list edit, clear and destructor moves it, and nothing else in the engine writes a children
   // list, so a kept answer is never stale. The table is replaced when the counter moves, so a kept
   // array never holds a removed subtree alive past the next read or safe point.
   let hierarchyAt: number | undefined;
@@ -678,7 +714,10 @@ export function defineBrowserClasses(
         return read(addressOf(this) + offset, count);
       };
     }
-    if (binding.fixedMembers?.includes(property) && !binding.setters.includes(property))
+    if (binding.fixedMembers?.includes(property) && !binding.setters.includes(property)) {
+      // Whether the member lives inside the object (`position`), or is an object of its own that another one can hold
+      // too (`shadow.camera`, `target.texture`, `texture.source`). The same for the class, so the engine is asked once.
+      let part: boolean | undefined;
       // The first read defines the member as the object's own read-only property, as three's
       // Object3D has it: every later read is a plain property load, never this getter (R5 reads
       // position and rotation three times per cube per frame).
@@ -686,6 +725,16 @@ export function defineBrowserClasses(
         if (glueCounting) propertyReads += 1;
         const member = fromEngine(runtime.get(refOf(this), property));
         Object.defineProperty(this, property, { value: member, writable: false });
+        const memberRef = (member as Partial<IWrapped> | null)?.[REF];
+        if (memberRef !== undefined) {
+          part ??= !!runtime.soleHolders?.([memberRef], [refOf(this)])[0];
+          // Each keeps the other, so a root here would keep any ring the owner is in. A frozen member stays a root.
+          if (part && Reflect.set(member as object, OWNER, this)) {
+            memberRef.holder = null;
+            held.delete(member as object);
+            settled.delete(member as object);
+          }
+        }
         if (
           property === "position" ||
           property === "scale" ||
@@ -698,6 +747,7 @@ export function defineBrowserClasses(
         if (property === "quaternion") quaternions.set(member as object, this);
         return member;
       };
+    }
     return undefined;
   };
   // An own property, not a WeakMap: `position.x` and every other lane access reads it (PRD-748).
@@ -710,7 +760,7 @@ export function defineBrowserClasses(
   };
 
   const math = defineMath() as Record<string, new (...args: unknown[]) => object>;
-  const wrappers = new Map<string, WeakRef<object>>();
+  const wrappers = new Map<number | string, WeakRef<object>>(); // by refId
   // Callbacks: the function lives on its wrapper (a WeakMap entry), so wrapper -> closure is an edge
   // the collector sees; `held` roots a wrapper while the engine may still call it.
   const callbackFunctions = new WeakMap<object, Map<string, (...args: unknown[]) => unknown>>();
@@ -718,73 +768,81 @@ export function defineBrowserClasses(
   const held = new Set<object>(); // handed out since the last safe point: asked at the next one
   const settled = new Set<object>(); // the engine referenced it when asked: asked again a pass at a time
   const hold = (wrapper: object): void => {
-    if (!settled.has(wrapper)) held.add(wrapper);
+    if (!settled.has(wrapper) && refOf(wrapper).holder !== null) held.add(wrapper);
   };
-  let cursor = settled.values(); // collect()'s place in `settled`
-  let peak = 0; // the most wrappers settled since this pass of `cursor` began
+  // PRD-1036: a wrapper whose object one engine object alone holds is no root. The wrapper of that holder keeps it, so
+  // the collector sees a ring that goes through the engine. An object that moves to another holder is an argument of
+  // the call that moves it, so `hold` has it until the next safe point; a copy shares some it does not name: `recheckShared`.
+  const edged = new Set<IEngineRef>(); // the refs of all kept wrappers, for the pass
+  const weakOf = (wrapper: object) => wrappers.get(refId(refOf(wrapper)));
+  // A geometry, a material and a mixer's root do not know who holds them, so the last one that took them is kept here.
+  // ponytail: one name. When the last of two goes, the object is a root again until the first takes or reads it.
+  const take = (value: unknown, taker: object): void => {
+    const ref = (value as Partial<IWrapped> | null | undefined)?.[REF];
+    if (ref !== undefined) ref.taker = weakOf(taker);
+  };
+  const unkeep = (wrapper: object): void => {
+    const ref = refOf(wrapper);
+    const holder = ref.holder?.deref();
+    if (holder !== undefined) (holder as IWrapped)[KEEPS]?.delete(wrapper);
+    ref.holder = undefined;
+    edged.delete(ref);
+  };
+  const keep = (holder: object, wrapper: object): void => {
+    const ref = refOf(wrapper);
+    if (ref.holder !== undefined) {
+      if (ref.holder?.deref() === holder) return;
+      unkeep(wrapper);
+    }
+    const owner = holder as IWrapped;
+    owner[KEEPS] ??= new Set();
+    owner[KEEPS].add(wrapper);
+    ref.holder = weakOf(holder);
+    edged.add(ref);
+  };
+  // Asks again for each geometry and material under `source`: a clone or a copy holds them too.
+  const recheckShared = (source: unknown): void => {
+    const root = (source as Partial<IWrapped> | null | undefined)?.[REF];
+    if (root === undefined || edged.size === 0) return;
+    for (const ref of runtime.drawnUnder?.(root) ?? []) {
+      const wrapper = wrappers.get(refId(ref))?.deref();
+      if (!wrapper || !refOf(wrapper).holder) continue;
+      unkeep(wrapper);
+      held.add(wrapper);
+    }
+  };
+  // What one safe point found: `count` references, all of them `holder`'s when there is one.
+  const decide = (wrapper: object, count: number, holder?: object): void => {
+    if (holder !== undefined) keep(holder, wrapper);
+    else if (refOf(wrapper).holder !== undefined) unkeep(wrapper);
+    if (holder === undefined && count > 0) settled.add(wrapper);
+    else settled.delete(wrapper);
+  };
+  let cursor = settled.values(); // collect()'s place in `settled`, then in `edged`
+  let edgeCursor = edged.values();
+  let peak = 0; // the most wrappers settled or kept since this pass of `cursor` began
   // PRD-898 J5: a settled wrapper can only lose its engine references when the ownership epoch moves.
   // While it stands still and no pass is due, a safe point asks nothing about the settled set.
   let epochSeen: number | undefined;
   let epochAtPass: number | undefined;
   let passDue = true;
   let sinceFullPass = 0;
-  // userData is the game's: it lives with the wrapper, which `held` keeps while the engine references it.
-  const userData = new WeakMap<object, unknown>();
-  // `animations` is the game's too: three gives every Object3D an empty clip list it may fill.
-  const animations = new WeakMap<object, unknown>();
-  // Fast-path flag: skip subtree walks on clone/copy when no graph node has touched userData/animations.
-  let graphMetaTouched = false;
-  const copyUserData = (from: object, to: object, deep: boolean): void => {
-    if (from === to) return;
-    if (!userData.has(from)) {
-      userData.delete(to);
-      return;
-    }
-    const raw = userData.get(from);
-    userData.set(to, deep ? JSON.parse(JSON.stringify(raw)) : raw);
-  };
-  const copyAnimations = (from: object, to: object): void => {
-    if (from === to) return;
-    if (!animations.has(from)) {
-      animations.delete(to);
-      return;
-    }
-    const raw = animations.get(from);
-    animations.set(to, Array.isArray(raw) ? raw.slice() : raw);
-  };
-  const childPairs = (from: object, to: object): readonly [object, object][] => {
-    const lod = from as { isLOD?: boolean; levels?: { object?: object }[] };
-    const fromList =
-      lod.isLOD === true
-        ? (lod.levels ?? []).map((level) => level.object)
-        : ((from as { children?: object[] }).children ?? []);
-    const toList =
-      lod.isLOD === true
-        ? ((to as { levels?: { object?: object }[] }).levels ?? []).map((level) => level.object)
-        : ((to as { children?: object[] }).children ?? []);
-    const offset = toList.length - fromList.length;
-    if (offset < 0) return [];
-    const pairs: [object, object][] = [];
-    for (let i = 0; i < fromList.length; i += 1) {
-      const src = fromList[i];
-      const dst = toList[offset + i];
-      if (src !== undefined && dst !== undefined) pairs.push([src, dst]);
-    }
-    return pairs;
-  };
-  const syncGraphMeta = (from: object, to: object, recursive: boolean): void => {
-    if (from === to) return;
-    copyUserData(from, to, true);
-    copyAnimations(from, to);
-    if (!recursive || !graphMetaTouched) return;
-    for (const [src, dst] of childPairs(from, to)) syncGraphMeta(src, dst, true);
-  };
+  const {
+    userData,
+    animations,
+    copyUserData,
+    syncGraphMeta,
+    wrapCopy,
+    wrapChildren,
+    wrapShadowCopies,
+  } = createGraphMetadata();
   const shaderNodes = new Map<string, Map<string, unknown>>(); // material key -> slot -> TSL node
 
   const released = new FinalizationRegistry<IEngineRef>((ref) => {
-    if (wrappers.get(ref.key)?.deref() === undefined) {
+    edged.delete(ref);
+    if (wrappers.get(refId(ref))?.deref() === undefined) {
       debug?.add("bridgeWrappersReleased");
-      wrappers.delete(ref.key);
+      wrappers.delete(refId(ref));
       shaderNodes.delete(ref.key); // the engine material keeps its graph; the JS nodes may go
       for (const name of callbackNames.get(ref.key) ?? []) runtime.setCallback(ref, name, null);
       callbackNames.delete(ref.key);
@@ -795,13 +853,13 @@ export function defineBrowserClasses(
   const adopt = (target: object, ref: IEngineRef): object => {
     debug?.add("bridgeWrappersCreated");
     (target as IWrapped)[REF] = ref;
-    wrappers.set(ref.key, new WeakRef(target));
+    wrappers.set(refId(ref), new WeakRef(target));
     released.register(target, ref);
     return target;
   };
   const wrap = (ref: IEngineRef): object => {
     debug?.add("bridgeWrapRequests");
-    const live = wrappers.get(ref.key)?.deref();
+    const live = wrappers.get(refId(ref))?.deref();
     if (live !== undefined) return live;
     const cls = byType.get(ref.type);
     if (cls === undefined)
@@ -922,7 +980,7 @@ export function defineBrowserClasses(
         return generic.apply(this, args);
       if (glueCounting) methodCalls += 1;
       flush();
-      hold(owner as object);
+      if (target.holder === undefined) hold(owner as object);
       const self = refOf(this);
       const result = runtime.invoke(self, method, args);
       return result === self ? this : fromEngine(result);
@@ -948,27 +1006,79 @@ export function defineBrowserClasses(
     };
   // A geometry bulk mutator (`translate`, `applyMatrix4`, `computeVertexNormals`, ...) writes the
   // bytes of its attributes. The engine already keeps the geometry's current attribute list, so the
-  // wrapper enumerates it (one `__attributeNames` read, then a `getAttribute` each) rather than track
+  // wrapper reads all current handles in one `__attributes` call instead of tracking
   // links that an engine-side attribute replacement would leave stale. A game's edit reaches the
   // engine before the call, and a kept array follows the transform after it.
-  const geometryAttributes = (geometry: object): object[] => {
-    const listed = runtime.get(refOf(geometry), "__attributeNames");
-    if (typeof listed !== "string" || listed === "") return [];
+  const geometryAttributes = (geometry: object, method: string): object[] => {
+    const listed = runtime.get(refOf(geometry), "__attributes");
+    if (!listed || typeof listed !== "object" || Array.isArray(listed))
+      throw new TypeError("Missing geometry attribute record");
     const found: object[] = [];
-    for (const name of listed.split("\n")) {
-      const attribute = fromEngine(runtime.invoke(refOf(geometry), "getAttribute", [name]));
-      if (typeof attribute === "object" && attribute !== null) found.push(attribute);
+    for (const [name, entry] of Object.entries(listed)) {
+      if (!Array.isArray(entry) || !isRef(entry[0]))
+        throw new TypeError(`Missing geometry attribute handle for ${name}`);
+      const attribute = wrap(entry[0]);
+      if (method === "computeLineDistances") {
+        if (name !== "position") continue;
+      } else if (
+        method !== "batch" &&
+        storageAttribute(attribute) &&
+        !geometryWrites.get(method)?.includes(name)
+      )
+        continue;
+      found.push(attribute);
     }
     return found;
   };
-  const uploadGeometry = (geometry: object): void => {
-    for (const attribute of geometryAttributes(geometry)) {
+  const storageAttribute = (attribute: object): boolean => {
+    const flags = attribute as {
+      isStorageBufferAttribute?: boolean;
+      isStorageInstancedBufferAttribute?: boolean;
+    };
+    return (
+      flags.isStorageBufferAttribute === true || flags.isStorageInstancedBufferAttribute === true
+    );
+  };
+  const uploadGeometry = (geometry: object, method: string): void => {
+    const attributes = geometryAttributes(geometry, method);
+    if (
+      method === "toNonIndexed" ||
+      method === "computeTangents" ||
+      method === "computeVertexNormals"
+    ) {
+      // A retained view can change again after the pending write was flushed.
+      const source = geometry as {
+        index: object | null;
+        morphAttributes: { position?: object[]; normal?: object[] };
+      };
+      const index = source.index;
+      if (!index && method !== "computeVertexNormals") return;
+      if (index && (method !== "toNonIndexed" || !storageAttribute(index))) attributes.push(index);
+      if (method === "toNonIndexed") {
+        const morph = source.morphAttributes;
+        for (const attribute of [...(morph.position ?? []), ...(morph.normal ?? [])])
+          if (!storageAttribute(attribute)) attributes.push(attribute);
+      }
+    }
+    for (const attribute of attributes) {
       const entry = arrays.get(attribute);
       if (entry !== undefined) attributeWrite?.call(runtime, refOf(attribute), entry.array);
     }
   };
-  const refreshGeometry = (geometry: object): void => {
-    for (const attribute of geometryAttributes(geometry)) {
+  // A packed write can move any vertex channel and the index. Re-send old views even after
+  // flush(): a caller can edit its retained array without reading the property a second time.
+  const batchAttributes = (geometry: object): object[] => {
+    const attributes = geometryAttributes(geometry, "batch");
+    const index = (geometry as { index: object | null }).index;
+    if (index) attributes.push(index);
+    for (const attribute of attributes) {
+      const entry = arrays.get(attribute);
+      if (entry) attributeWrite?.call(runtime, refOf(attribute), entry.array);
+    }
+    return attributes;
+  };
+  const refreshGeometry = (geometry: object, method: string): void => {
+    for (const attribute of geometryAttributes(geometry, method)) {
       const entry = arrays.get(attribute);
       if (entry !== undefined) syncFull(attribute, entry);
     }
@@ -976,6 +1086,7 @@ export function defineBrowserClasses(
   // Attribute methods that write only their own range, and the full-array transforms that read their
   // own data. A per-vertex setter must not flush a whole shadow (O(N) per call); a full transform
   // uploads its own shadow once before the call (O(N), bulk, as three reads its array).
+  const halfLane = HalfArray && new HalfArray(1);
   const rangeMethods = new Set([
     "setX",
     "setY",
@@ -986,6 +1097,8 @@ export function defineBrowserClasses(
     "setXYZW",
     "setComponent",
     "copyAt",
+    "set",
+    "copyArray",
   ]);
   const transformMethods = new Set([
     "applyMatrix3",
@@ -993,23 +1106,6 @@ export function defineBrowserClasses(
     "applyNormalMatrix",
     "transformDirection",
   ]);
-  // Geometry methods that write attribute bytes, so a kept shadow must be refreshed after them.
-  const geometryWrites = new Set([
-    "applyMatrix4",
-    "applyQuaternion",
-    "lookAt",
-    "copy",
-    "translate",
-    "rotateX",
-    "rotateY",
-    "rotateZ",
-    "scale",
-    "center",
-    "computeVertexNormals",
-    "normalizeNormals",
-    "setFromPoints",
-  ]);
-
   const entries = new Map((catalog?.entries ?? []).map((entry) => [entry.name, entry]));
   // The engine raycasts a Mesh, a Line, a Sprite (each a Mesh in C++) and a LOD, and every kind of
   // them; any other node answers no hits. Without a catalog the chain is unknown, so every node asks.
@@ -1035,9 +1131,29 @@ export function defineBrowserClasses(
     const materialClass = name.endsWith("Material");
     const graphNode = binding.members.includes("parent") || binding.getters.includes("parent");
     const hasUserData =
-      graphNode || binding.methods.includes("dispose") || name === "AnimationClip";
+      graphNode ||
+      (name !== "LightShadow" && binding.methods.includes("dispose")) ||
+      name === "AnimationClip";
     const hierarchyClass = readWord !== undefined && binding.getters.includes("__hierarchy");
+    const takes = name === "AnimationMixer" || binding.setters.includes("geometry");
     const own: IOwnField[] = [];
+    // These constructors distinguish defaulted arguments from explicit null.
+    const preserveUndefined = (value: unknown) =>
+      value === undefined ? undefined : toEngine(value);
+    const spotLight = name === "SpotLight" || name === "IESSpotLight" || name === "ProjectorLight";
+    const constructorArgument =
+      spotLight ||
+      name === "LightProbe" ||
+      name === "BufferAttribute" ||
+      name === "InstancedBufferAttribute" ||
+      name === "LightShadow" ||
+      name === "DepthTexture" ||
+      name === "RectAreaLight" ||
+      name === "Data3DTexture" ||
+      name === "Mesh" ||
+      name === "BatchedMesh"
+        ? preserveUndefined
+        : toEngine;
     const engineClass = class {
       constructor(...args: unknown[]) {
         if (!binding.constructor) throw new TypeError(`TN_BROWSER_NOT_CONSTRUCTIBLE: ${name}`);
@@ -1049,7 +1165,11 @@ export function defineBrowserClasses(
             ? (args.at(-1) as object)
             : undefined;
         const engineArgs = parameters === undefined ? args : args.slice(0, -1);
-        adopt(this, runtime.construct(name, engineArgs.map(toEngine)));
+        if (takes && args[0] && typeof args[0] === "object") syncGeometryViews(args[0]);
+        adopt(this, runtime.construct(name, engineArgs.map(constructorArgument)));
+        if (takes && Array.isArray(args[1]))
+          (this as { __tnRetainMaterials?(list: unknown[]): void }).__tnRetainMaterials?.(args[1]);
+        if (takes) for (const arg of engineArgs) take(arg, this);
         if (
           debug !== undefined &&
           !debugActivated &&
@@ -1080,7 +1200,11 @@ export function defineBrowserClasses(
         if (adopts && ArrayBuffer.isView(handed) && !(handed instanceof DataView)) {
           arrays.set(this, { array: handed as TypedArray });
           itemSizes.set(this, Number(args[1]));
-          pending.add(this);
+          // Initialize storage before a kernel can run. A pending write could overwrite its output,
+          // and a public needsUpdate would count the initial contents as a user edit.
+          if (storageAttribute(this))
+            attributeWrite?.call(runtime, refOf(this), handed as TypedArray);
+          else pending.add(this);
         }
       }
     };
@@ -1120,12 +1244,16 @@ export function defineBrowserClasses(
       // kept arrays: a geometry transform sends and refreshes its attributes' shadows. The three
       // kinds are exclusive, so an attribute setter never enumerates a geometry and vice versa.
       const rangeMethod = attributeClass && rangeMethods.has(method);
+      const bulk = attributeClass && (method === "set" || method === "copyArray");
       const transformMethod = attributeClass && transformMethods.has(method);
       // Update-range bookkeeping reads no attribute bytes, so it flushes no shadow: a streamed batch
       // that clears and re-adds its range each write sent every pending array, whole, twice.
       const bookkeeping =
         attributeClass && (method === "clearUpdateRanges" || method === "addUpdateRange");
-      const geometryWrite = geometryClass && geometryWrites.has(method);
+      const geometryWrite = geometryClass && (method === "copy" || geometryWrites.has(method));
+      const batchWrite =
+        name === "BatchedMesh" && (method === "addGeometry" || method === "optimize");
+      const batchCopy = name === "BatchedMesh" && (method === "copy" || method === "clone");
       // A mesh-level write into an attribute a game can hold a shadow of (see `instanceItem`).
       const instanceWrite =
         name !== "InstancedMesh"
@@ -1139,6 +1267,8 @@ export function defineBrowserClasses(
       const drives =
         /^Animation(Mixer|Action|ObjectGroup)$/u.test(name) && !keeps && !/^is[A-Z]/u.test(method);
       const itemLanes = attributeClass ? { setXY: 2, setXYZ: 3, setXYZW: 4 }[method] : undefined;
+      const pathArc =
+        (name === "Path" || name === "Shape") && /^(abs)?(arc|ellipse)$/u.test(method);
       const transforms = hierarchyClass && transformOnly.test(method);
       // A call that can reach no attribute's bytes leaves the arrays a game read pending. Reading `array` is
       // enough to make one pending, so a game that asks its terrain for a height and then moves an object or
@@ -1148,6 +1278,8 @@ export function defineBrowserClasses(
         bookkeeping ||
         query ||
         (graphNode && transformOnly.test(method)) ||
+        (graphNode &&
+          /^(getWorld(Position|Quaternion|Scale|Direction)|__tnVisibleInWorld)$/u.test(method)) ||
         name.startsWith("Animation") ||
         (plainMath.has(name) && !/Object|Sprite|Attribute/u.test(method));
       const schedule =
@@ -1158,8 +1290,11 @@ export function defineBrowserClasses(
             : drives && !/^(update|setTime|clipAction|existingAction)$/u.test(method)
               ? "all"
               : undefined;
-      // An action's clip and root are its construction arguments: kept like a geometry's attributes.
-      const lifelong = name === "AnimationAction" && (method === "getClip" || method === "getRoot");
+      // An action's clip and root are fixed at construction. Weight changes invalidate other labels.
+      const lifelong =
+        name === "AnimationAction" && (method === "getClip" || method === "getRoot")
+          ? new WeakMap<object, unknown>()
+          : undefined;
       const flatName =
         method === "intersectObject"
           ? "__tnIntersectObject"
@@ -1180,6 +1315,22 @@ export function defineBrowserClasses(
             return this;
           }
           if (itemLanes !== undefined && writeLanesAt(this, itemLanes, args)) return this;
+          // Convert once at the public precision. A float32 intermediate can round a half twice.
+          if (
+            rangeMethod &&
+            method !== "copyAt" &&
+            HalfArray &&
+            halfLane &&
+            arrays.get(this)?.array instanceof HalfArray
+          ) {
+            if (bulk) args[0] = new HalfArray(args[0] as ArrayLike<number>);
+            else
+              for (let i = method === "setComponent" ? 2 : 1; i < args.length; i++) {
+                if (typeof args[i] !== "number") continue;
+                halfLane[0] = Number(args[i]);
+                args[i] = halfLane[0];
+              }
+          }
           // three's toArray(array, offset) writes the lanes into the array it is given and answers that array; the
           // engine answers a new one, since a plain array crosses by value.
           if (method === "toArray" && args[0] !== undefined) {
@@ -1190,9 +1341,9 @@ export function defineBrowserClasses(
             return target;
           }
           const intersections = method === "intersectObject" || method === "intersectObjects";
-          const kept = query || (lifelong && caching);
-          const key = kept ? `${method} ${String(args[0])}` : "";
-          if (kept && labels.get(this)?.has(key)) return labels.get(this)?.get(key);
+          if (lifelong && caching && lifelong.has(this)) return lifelong.get(this);
+          const key = query ? `${method} ${String(args[0])}` : "";
+          if (query && labels.get(this)?.has(key)) return labels.get(this)?.get(key);
           if (schedule === "read" && caching && scheduling.has(this)) return scheduling.get(this);
           if (schedule === "own") {
             scheduling.delete(this);
@@ -1207,8 +1358,23 @@ export function defineBrowserClasses(
             const entry = arrays.get(this);
             if (entry !== undefined) attributeWrite?.call(runtime, refOf(this), entry.array);
           }
-          if (geometryWrite) uploadGeometry(this);
-          // copyAt reads the source attribute's item: send that item first, then the engine copies it.
+          if (geometryWrite || method === "toNonIndexed") uploadGeometry(this, method);
+          const packed = batchWrite ? (this as { geometry?: object }).geometry : undefined;
+          const written = packed ? batchAttributes(packed) : undefined;
+          if (batchCopy || (batchWrite && method === "addGeometry")) {
+            const source = method === "clone" ? this : args[0];
+            if (source && typeof source === "object" && (source as Partial<IWrapped>)[REF]) {
+              const geometry = batchCopy ? (source as { geometry?: object }).geometry : source;
+              if (geometry) batchAttributes(geometry);
+            }
+          }
+          if (method === "computeLineDistances") {
+            // The line reads its geometry's retained positions and replaces its distance attribute.
+            const { geometry } = this as { geometry: object };
+            uploadGeometry(geometry, method);
+            labels.delete(geometry);
+          }
+          // copyAt starts at the source stride but copies the destination width.
           if (
             rangeMethod &&
             method === "copyAt" &&
@@ -1217,12 +1383,16 @@ export function defineBrowserClasses(
           ) {
             const source = args[1] as object;
             const entry = arrays.get(source);
-            if (entry !== undefined) {
+            if (
+              entry !== undefined &&
+              !Number.isNaN(itemSizeOf(source)) &&
+              !Number.isNaN(itemSizeOf(this))
+            ) {
               const item = itemSizeOf(source) * Number(args[2]);
               attributeWrite?.call(
                 runtime,
                 refOf(source),
-                entry.array.subarray(item, item + itemSizeOf(source)),
+                entry.array.subarray(item, item + itemSizeOf(this)),
                 item,
               );
             }
@@ -1244,26 +1414,55 @@ export function defineBrowserClasses(
             const raw = runtime.invoke(
               refOf(this),
               flatHits ?? method,
-              toEngineArgs(intersections ? args.slice(0, 2) : args),
+              pathArc || method === "setIndirect"
+                ? args.map(preserveUndefined)
+                : toEngineArgs(intersections ? args.slice(0, 2) : args, intersections),
             );
             result =
               flatHits !== undefined && Array.isArray(raw) ? raw.map(hitRecord) : fromEngine(raw);
           } finally {
             if (loans.length > mark) result = repay(mark, result);
             if (drives) animated = new WeakMap();
+            // r188 can initialize the layout even when a subsequent reservation fails.
+            if (packed && written) {
+              labels.delete(packed);
+              for (const attribute of written) {
+                forgetUploadRanges(attribute);
+                const entry = arrays.get(attribute);
+                if (entry) syncFull(attribute, entry);
+              }
+            }
             // A native record batch writes other attributes through the receiver's method.
             // Sync only the scalar subranges the op stream wrote instead of reading whole buffers back.
             if (method === "__tnRecords" && Array.isArray(args[0])) {
               syncRecords(args[0] as object[], args[1]);
+              for (const attribute of args[0] as object[]) forgetUploadRanges(attribute);
             }
           }
           // The engine's clone and copy carry the material's graphs; the TSL nodes a slot reads back
           // follow them, or `clone().maskNode` answers null and a composed mask drops the source's.
           if (materialClass && (method === "clone" || method === "copy")) {
             const [from, to] = method === "clone" ? [this, result] : [args[0], this];
-            const slots = shaderNodes.get(refOf(from as object).key);
-            if (slots === undefined) shaderNodes.delete(refOf(to as object).key);
-            else shaderNodes.set(refOf(to as object).key, new Map(slots));
+            const source = refOf(from);
+            const target = refOf(to);
+            // Mirror Material::copy. A classic source leaves these lit graphs intact,
+            // while a node source with null slots must still clear the receiver's nodes.
+            const retainNodes =
+              method === "copy" &&
+              (name === "MeshLambertNodeMaterial" || name === "MeshPhongNodeMaterial") &&
+              !typeNames.get(source.type)?.endsWith("NodeMaterial");
+            if (!retainNodes) {
+              const slots = shaderNodes.get(source.key);
+              const previous = shaderNodes.get(target.key);
+              if (previous && name === "MeshPhongNodeMaterial" && source.type !== target.type) {
+                // A Lambert source has no Phong overrides, so C++ keeps the receiver's.
+                const merged = new Map(slots);
+                for (const key of ["shininessNode", "specularNode"])
+                  if (previous.has(key)) merged.set(key, previous.get(key));
+                shaderNodes.set(target.key, merged);
+              } else if (slots === undefined) shaderNodes.delete(target.key);
+              else shaderNodes.set(target.key, new Map(slots));
+            }
             if (method === "copy") {
               const host = globalThis as Record<symbol, unknown>;
               const key = Symbol.for("threenative.materialGraphVersion");
@@ -1272,7 +1471,14 @@ export function defineBrowserClasses(
           }
           // JS-owned `userData` and `animations` live on wrappers, so clone/copy and SkeletonUtils.clone
           // carry them over per three@0.187 (deep JSON clone except BufferGeometry, which shares userData).
-          if (method === "clone" || method === "copy") {
+          if (
+            (method === "clone" || method === "copy") &&
+            (graphNode || name === "SkeletonUtils")
+          ) {
+            const source = args[0];
+            recheckShared(typeof source === "object" && source !== null ? source : this);
+          }
+          if (method === "clone" || (method === "copy" && !graphNode)) {
             if (
               name === "SkeletonUtils" &&
               method === "clone" &&
@@ -1298,14 +1504,52 @@ export function defineBrowserClasses(
                       : Boolean(recursiveArg);
                   syncGraphMeta(from, to, recursive);
                 } else {
-                  copyUserData(from, to, !geometryClass);
+                  // The texture wrapper serializes metadata between adopting the Source and upload.
+                  if (!(method === "copy" && name.endsWith("Texture") && args[1] === true))
+                    copyUserData(from, to, !geometryClass);
                 }
               }
             }
           }
+          // An action reaches the root through its mixer.
+          if (name === "AnimationMixer" && (method === "clipAction" || method === "existingAction"))
+            if (typeof result === "object" && result !== null) Reflect.set(result, OWNER, this);
           if (method === "__tnInstancedLodAttach")
             for (const level of args[0] as object[]) engineCounted.add(level);
+          const origin = method === "clone" ? this : args[0];
+          // Storage arrays can have unpublished edits. Copy them to the clone only, leaving
+          // any compute results on the source intact.
+          if (
+            attributeClass &&
+            method === "clone" &&
+            storageAttribute(this) &&
+            attributeArray &&
+            attributeWrite &&
+            typeof result === "object" &&
+            result !== null
+          ) {
+            const held = arrays.get(this)?.array;
+            if (held) {
+              const ref = refOf(result);
+              const cloned = attributeArray.call(runtime, ref);
+              if (held.some((value, index) => !Object.is(value, cloned[index]))) {
+                cloned.set(held as never);
+                attributeWrite.call(runtime, ref, cloned);
+              }
+              arrays.set(result, { array: cloned });
+            }
+          }
+          const halfCopy =
+            attributeClass &&
+            (method === "clone" || method === "copy") &&
+            HalfArray &&
+            typeof origin === "object" &&
+            origin !== null &&
+            arrays.get(origin)?.array instanceof HalfArray;
           if (method === "copy") {
+            // A childadded listener can read the destination before its resources are copied.
+            labels.delete(this);
+            assignedGeometries.delete(this);
             shapes.delete(this);
             itemSizes.delete(this);
             // An attribute copy replaces the engine's array: the game's shadow of the old one is stale.
@@ -1313,7 +1557,21 @@ export function defineBrowserClasses(
               arrays.delete(this);
               pending.delete(this);
               dirty.delete(this);
+              forgetUploadRanges(this);
+              firstSends.delete(this);
             }
+          }
+          if (
+            halfCopy &&
+            HalfArray &&
+            attributeArray &&
+            typeof result === "object" &&
+            result !== null
+          ) {
+            // A Wasm float32 store backs three's public half-precision array.
+            arrays.set(result, {
+              array: new HalfArray(attributeArray.call(runtime, refOf(result))) as TypedArray,
+            });
           } else if (instanceWrite !== undefined) {
             const known = shapes.get(this);
             // The engine creates `instanceColor` on the first setColorAt: a cached null is stale.
@@ -1325,13 +1583,25 @@ export function defineBrowserClasses(
           if (rangeMethod) {
             const entry = arrays.get(this);
             if (entry !== undefined) {
-              const [offset, count] = rangeOf(method, args, itemSizeOf(this));
-              syncRange(this, entry, offset, count);
+              const width = itemSizeOf(this);
+              const [offset, count] = rangeOf(method, args, width);
+              // A fractional component on a valid item names no typed-array element.
+              // C++ ignored that write, so there is no range to read back.
+              const absent =
+                method === "setComponent" &&
+                Number.isSafeInteger(args[0]) &&
+                Number(args[0]) >= 0 &&
+                Number.isFinite(offset) &&
+                !Number.isInteger(offset);
+              if (bulk ? count !== 0 : !absent && !Number.isNaN(width))
+                syncRange(this, entry, offset, count);
             }
           } else if (transformMethod) {
             const entry = arrays.get(this);
             if (entry !== undefined) syncFull(this, entry);
-          } else if (geometryWrite) refreshGeometry(this);
+          } else if (geometryWrite && !(method === "computeTangents" && result === false)) {
+            refreshGeometry(this, method);
+          }
           if (intersections && args[2] !== undefined) {
             if (!Array.isArray(args[2]) || !Array.isArray(result))
               throw new TypeError("intersection target must be an array");
@@ -1339,7 +1609,8 @@ export function defineBrowserClasses(
             args[2].sort((a, b) => a.distance - b.distance);
             return args[2];
           }
-          if (kept)
+          if (lifelong && caching) lifelong.set(this, result);
+          if (query)
             labels.get(this)?.set(key, result) ?? labels.set(this, new Map([[key, result]]));
           if (schedule === "read" && caching) scheduling.set(this, result);
           return result;
@@ -1490,7 +1761,9 @@ export function defineBrowserClasses(
     const setters = new Set(binding.setters);
     // A node material's TSL slots (`colorNode`) take an engine graph node, which no ABI value
     // carries: the graph goes in through the TSL runtime, and reading the slot answers the node set.
-    for (const property of binding.setters.filter((key) => /^[a-z][A-Za-z]*Node$/u.test(key))) {
+    for (const property of binding.setters.filter(
+      (key) => name !== "LightShadow" && /^[a-z][A-Za-z]*Node$/u.test(key),
+    )) {
       Object.defineProperty(prototype, property, {
         configurable: true,
         get(this: object) {
@@ -1664,7 +1937,11 @@ export function defineBrowserClasses(
         get:
           (shape
             ? function (this: object) {
-                if (property === "itemSize") return itemSizeOf(this);
+                if (property === "itemSize") {
+                  // Keep NaN for index arithmetic but expose the omitted width as undefined.
+                  const width = itemSizeOf(this);
+                  return Number.isNaN(width) ? undefined : width;
+                }
                 if (instanceCount && engineCounted.has(this))
                   return runtime.get(refOf(this), property);
                 let known = shapes.get(this);
@@ -1746,6 +2023,7 @@ export function defineBrowserClasses(
                   }
                   if (!known.has(property)) {
                     const value = fromEngine(runtime.get(refOf(this), property));
+                    if (property === "geometry" || property === "material") take(value, this);
                     // The renderer computes a missing bound itself, so only a present one is kept.
                     if (bounds && value === null) return value;
                     known.set(property, value);
@@ -1842,7 +2120,19 @@ export function defineBrowserClasses(
                     if (caching) assignedGeometries.set(this, value);
                     else assignedGeometries.delete(this);
                   }
-                  runtime.set(refOf(this), property, toEngine(value));
+                  runtime.set(
+                    refOf(this),
+                    property,
+                    (name === "LightShadow" && property === "camera") ||
+                      (name === "InstancedBufferAttribute" && property === "meshPerAttribute") ||
+                      property === "customDepthMaterial" ||
+                      property === "customDistanceMaterial" ||
+                      (spotLight &&
+                        (property === "map" || property === "iesMap" || property === "aspect"))
+                      ? preserveUndefined(value)
+                      : toEngine(value),
+                  );
+                  if (property === "geometry" || property === "material") take(value, this);
                   if (shape) {
                     let known = shapes.get(this);
                     if (known === undefined) {
@@ -1863,6 +2153,23 @@ export function defineBrowserClasses(
       Object.defineProperty(accessors, property, accessor);
       // three hides `id` (`Object.defineProperty(this, "id", { value })`), so a copy loop never
       // writes the getter-only field.
+      if (materialClass && property === "clippingPlanes") {
+        // Follow the shared retained-array accessor even on the instance's own field.
+        own.push({
+          key: property,
+          descriptor: {
+            configurable: true,
+            enumerable: true,
+            get(this: object) {
+              return Reflect.get(accessors, property, this);
+            },
+            set(this: object, value: unknown) {
+              Reflect.set(accessors, property, value, this);
+            },
+          },
+        });
+        continue;
+      }
       if (materialClass)
         own.push({ key: property, descriptor: { ...accessor, enumerable: property !== "id" } });
     }
@@ -1955,7 +2262,7 @@ export function defineBrowserClasses(
     }
     // three's EventDispatcher, as the V8 adapter keeps it: listeners live in JS, and the engine
     // calls back once per native event type something listens to; `target` is set while they run.
-    if (binding.methods.includes("addEventListener")) {
+    if (name === "EventDispatcher" || binding.methods.includes("addEventListener")) {
       const native = new Set(binding.events ?? []);
       type Listener = (this: object, event: Record<string, unknown>) => void;
       const listeners = new WeakMap<object, Map<string, Listener[]>>();
@@ -1980,7 +2287,7 @@ export function defineBrowserClasses(
             const table = listeners.get(this) ?? new Map<string, Listener[]>();
             listeners.set(this, table);
             let list = table.get(type as string);
-            if (list === undefined) {
+            if (!list?.length) {
               list = [];
               table.set(type as string, list);
               if (native.has(type as string)) {
@@ -1988,8 +2295,11 @@ export function defineBrowserClasses(
                 const self = new WeakRef(this);
                 runtime.setCallback(ref, type as string, (args) => {
                   const target = self.deref();
-                  if (target !== undefined)
-                    dispatch(target, fromEngine(args[0] as EngineValue) as Record<string, unknown>);
+                  if (target === undefined) return;
+                  const event = fromEngine(args[0] as EngineValue) as Record<string, unknown>;
+                  if (name === "AnimationMixer" && typeof event.action === "object" && event.action)
+                    Reflect.set(event.action, OWNER, target);
+                  dispatch(target, event);
                 });
                 callbackNames.set(
                   ref.key,
@@ -2024,7 +2334,7 @@ export function defineBrowserClasses(
             if (table === undefined || list === undefined || !list.includes(listener)) return;
             list.splice(list.indexOf(listener), 1);
             if (list.length > 0) return;
-            table.delete(type as string);
+            // Keep the empty list so dispatch still clears event.target, as in three.
             if (native.has(type as string)) {
               const ref = refOf(this);
               runtime.setCallback(ref, type as string, null);
@@ -2045,33 +2355,18 @@ export function defineBrowserClasses(
     }
     // three gives Object3D, Material, Texture and BufferGeometry a `userData`; the engine classes
     // with a parent or a `dispose` are those.
-    if (hasUserData) {
-      Object.defineProperty(prototype, "userData", {
-        configurable: true,
-        get(this: object) {
-          if (graphNode) graphMetaTouched = true;
-          if (!userData.has(this)) userData.set(this, {});
-          return userData.get(this);
-        },
-        set(this: object, value: unknown) {
-          if (graphNode) graphMetaTouched = true;
-          userData.set(this, value);
-        },
-      });
+    if (name === "LightShadow") wrapShadowCopies(prototype);
+    if (hasUserData) Object.defineProperty(prototype, "userData", userData(graphNode));
+    if (graphNode) {
+      Object.defineProperty(prototype, "animations", animations);
+      wrapChildren(
+        prototype,
+        binding.getters.includes("__hierarchy")
+          ? (owner) => hierarchyKept(owner)?.children
+          : () => undefined,
+      );
+      wrapCopy(prototype);
     }
-    if (graphNode)
-      Object.defineProperty(prototype, "animations", {
-        configurable: true,
-        get(this: object) {
-          graphMetaTouched = true;
-          if (!animations.has(this)) animations.set(this, []);
-          return animations.get(this);
-        },
-        set(this: object, value: unknown) {
-          graphMetaTouched = true;
-          animations.set(this, value);
-        },
-      });
     if (graphNode) {
       defineTraversal(
         prototype,
@@ -2107,16 +2402,29 @@ export function defineBrowserClasses(
         });
     }
     if (name === "Frustum") keepPlanes(prototype);
+    if (name.endsWith("Texture") && binding.getters.includes("updateRanges"))
+      withUpdateRanges(prototype, "texture");
     classes[name] = cls;
-    byType.set(runtime.typeId(name), { prototype: accessors, ...(materialClass ? { own } : {}) });
+    byType.set(runtime.typeId(name), {
+      prototype: accessors,
+      node: graphNode,
+      ...(materialClass ? { own } : {}),
+    });
     typeNames.set(runtime.typeId(name), name);
-  }
-  for (const name of ATTRIBUTE_CLASSES) {
-    const cls = classes[name];
-    if (cls !== undefined) withUpdateRanges(cls.prototype);
   }
   /** Draws so far, and the draw count at each attribute's first `needsUpdate`. */
   let draws = 0;
+  for (const name of ATTRIBUTE_CLASSES) {
+    const cls = classes[name];
+    if (cls !== undefined) {
+      withUpdateRanges(cls.prototype);
+      defineBulkWrites(
+        cls.prototype,
+        (target) =>
+          arrays.get(target)?.array.length ?? Number(runtime.get(refOf(target), "array.length")),
+      );
+    }
+  }
   const firstSends = new WeakMap<object, number>();
   if (attributeArray !== undefined && attributeWrite !== undefined) {
     for (const name of ATTRIBUTE_CLASSES) {
@@ -2132,15 +2440,7 @@ export function defineBrowserClasses(
           }
           // A storage attribute's array is its initial contents: a kernel writes the GPU copy, never this array,
           // so reading it is not an edit, and writing it back would overwrite the kernel's result.
-          const flags = this as {
-            isStorageBufferAttribute?: boolean;
-            isStorageInstancedBufferAttribute?: boolean;
-          };
-          if (
-            !flags.isStorageBufferAttribute &&
-            !flags.isStorageInstancedBufferAttribute &&
-            !pending.has(this)
-          ) {
+          if (!storageAttribute(this) && !pending.has(this)) {
             // This read makes the next engine call send the whole array, so the census counts it as a crossing.
             // ponytail: one crossing whatever the array's size; weigh it by bytes if a large array read a few
             // times a frame ever goes unnamed.
@@ -2162,9 +2462,9 @@ export function defineBrowserClasses(
         }
         return entry.array;
       };
-      const component = (attribute: object, index: number, lane: number): number => {
+      const component = (attribute: object, index: number, lane: number): number | undefined => {
         const array = shadow(attribute);
-        const value = Number(array[index * itemSizeOf(attribute) + lane]);
+        const value = array[index * itemSizeOf(attribute) + lane];
         return (attribute as { normalized?: boolean }).normalized === true
           ? denormalize(value, array)
           : value;
@@ -2250,12 +2550,15 @@ export function defineBrowserClasses(
       link = link.extends ? entries.get(link.extends) : undefined
     )
       // Writable: three's own value classes assign `this.isColor = true` in their constructors.
-      for (const field of (link.fields ?? []).filter(isTypeFlagField))
+      for (const field of (link.fields ?? []).filter(isTypeFlagField)) {
+        // A registered getter takes precedence over a fallback type marker.
+        if (Object.getOwnPropertyDescriptor(cls.prototype, field.name)?.get) continue;
         Object.defineProperty(cls.prototype, field.name, {
           configurable: true,
           writable: true,
           value: true,
         });
+      }
   }
   // PRD-828: the engine advances a whole frame's animation rigs in one crossing. Core finds it by this
   // name and keeps its own per-rig loop when a backend installs nothing, so this cannot change a game
@@ -2311,12 +2614,32 @@ export function defineBrowserClasses(
       // answer. `bridge-mirror.spec.ts` pins exactly that.
     };
   }
+  // A crowd whose clip times the game owns: core's `poseMixers` finds this by name, as above.
+  if (source.animPose !== undefined) {
+    (globalThis as { __tnAnimationPose?: unknown }).__tnAnimationPose = (
+      mixers: readonly object[],
+      delta: number,
+    ): boolean => {
+      // Another three in this realm has its own mixers: core poses those with their own methods.
+      if (mixers.some((mixer) => (mixer as Partial<IWrapped>)[REF] === undefined)) return false;
+      const refs = mixers.map((mixer) => refOf(mixer));
+      const first = refs[0];
+      if (first === undefined) return true;
+      crossings += 1;
+      if (meter.counting) meter.record("call", first, "tn_anim_pose");
+      source.animPose?.(refs, delta);
+      // A clip can write any property of its rig: what JS kept of animated ones is stale, as after `mixer.update`.
+      animated = new WeakMap();
+      return true;
+    };
+  }
 
   return {
     classes,
     wrap,
     flush: () => {
       draws += 1;
+      noteUpload();
       flush();
     },
     crossings: () => crossings,
@@ -2401,45 +2724,98 @@ export function defineBrowserClasses(
       // The sixty-fourth is of the pass's peak, so releases during a pass do not shrink it: a wrapper the
       // engine lets go is asked within two passes (tests/browser-backend-gc.ts). Holding a wrapper a
       // little longer only delays its release.
+      // A kept wrapper is asked in the same pass: one the engine let go, or holds twice by now, is no longer kept.
       const epoch = runtime.ownershipEpoch?.();
+      const moved = epoch === undefined || epoch !== epochSeen;
       // The native adapter's rule (adapter.cpp `collect`): a change the epoch cannot see is caught by a
       // pass every FULL_PASS_EVERY safe points.
-      if (epoch === undefined || epoch !== epochSeen || ++sinceFullPass >= FULL_PASS_EVERY) {
+      if (moved || ++sinceFullPass >= FULL_PASS_EVERY) {
         epochSeen = epoch;
         sinceFullPass = 0;
         passDue = true;
       }
       if (held.size === 0 && !passDue) return;
-      peak = Math.max(peak, settled.size);
+      const candidates: object[] = [];
+      // A kept wrapper that a call was given stays where it is while no ownership moved.
+      for (const wrapper of held)
+        if (moved || refOf(wrapper).holder === undefined) candidates.push(wrapper);
+      held.clear();
+      const edges: IEngineRef[] = [];
+      const total = () => settled.size + edged.size;
+      peak = Math.max(peak, total());
       const budget = passDue ? Math.ceil(peak / SETTLED_PASS) : 0;
-      const candidates: object[] = [...held];
       const fresh = candidates.length;
-      while (candidates.length < fresh + budget) {
+      while (candidates.length + edges.length < fresh + budget) {
         const next = cursor.next();
         if (!next.done) {
           candidates.push(next.value);
           continue;
         }
+        const edge = edgeCursor.next();
+        if (!edge.done) {
+          edges.push(edge.value);
+          continue;
+        }
         cursor = settled.values();
-        peak = settled.size;
+        edgeCursor = edged.values();
+        peak = total();
         // A whole pass ran with the epoch unmoved: nothing it already asked can have changed since.
         if (epoch !== undefined && epochAtPass === epoch) passDue = false;
         epochAtPass = epoch;
         // An emptied set would restart forever: a safe point that let the last wrapper go hung here.
-        if (candidates.length > fresh || settled.size === 0) break;
+        if (candidates.length + edges.length > fresh || peak === 0) break;
       }
-      const counts = runtime.engineReferences?.(candidates.map(refOf));
-      candidates.forEach((wrapper, i) => {
-        const referenced =
+      if (candidates.length + edges.length === 0) return;
+      const refs = candidates.map(refOf);
+      const counts = runtime.engineReferences?.(refs.concat(edges));
+      // The candidates that one engine object holds, where its wrapper can be found.
+      const alone: number[] = [];
+      const holders: (object | undefined)[] = [];
+      for (let i = 0; i < refs.length; i++) {
+        const ref = refs[i] as IEngineRef;
+        if (counts?.[i] === 1 && (ref.taker !== undefined || byType.get(ref.type)?.node))
+          alone.push(i);
+      }
+      if (alone.length > 0 && runtime.soleHolders !== undefined) {
+        const answers = runtime.soleHolders(
+          alone.map((i) => refs[i] as IEngineRef),
+          alone.map((i) => {
+            const taker = refs[i]?.taker?.deref() as IWrapped | undefined;
+            return taker?.[REF];
+          }),
+        );
+        let last: IEngineRef | null = null;
+        let holder: object | undefined;
+        for (let at = 0; at < answers.length; at++) {
+          const answer = answers[at] as IEngineRef | null;
+          if (answer !== last) {
+            last = answer;
+            holder = answer === null ? undefined : wrappers.get(refId(answer))?.deref();
+            // A frozen holder takes no list of what it keeps: the object stays a root.
+            if (holder !== undefined && !Object.isExtensible(holder)) holder = undefined;
+          }
+          holders[alone[at] as number] = holder;
+        }
+      }
+      for (let i = 0; i < refs.length; i++) {
+        const wrapper = candidates[i] as object;
+        const count =
           counts !== undefined
-            ? (counts[i] as number) > 0
-            : callbackNames.has(refOf(wrapper).key) &&
-              runtime.get(refOf(wrapper), "parent") !== null;
-        if (i < fresh) {
-          held.delete(wrapper);
-          if (referenced) settled.add(wrapper);
-        } else if (!referenced) settled.delete(wrapper);
-      });
+            ? (counts[i] as number)
+            : Number(
+                callbackNames.has((refs[i] as IEngineRef).key) &&
+                  runtime.get(refs[i] as IEngineRef, "parent") !== null,
+              );
+        decide(wrapper, count, holders[i]);
+      }
+      for (let i = 0; i < edges.length; i++) {
+        const count = counts?.[refs.length + i] ?? 0;
+        if (count === 1) continue;
+        const ref = edges[i] as IEngineRef;
+        const wrapper = wrappers.get(refId(ref))?.deref();
+        if (wrapper === undefined) edged.delete(ref);
+        else if (ref.holder !== undefined) decide(wrapper, count);
+      }
     },
   };
 }

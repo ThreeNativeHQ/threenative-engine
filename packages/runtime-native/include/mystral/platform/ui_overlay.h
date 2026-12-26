@@ -12,6 +12,7 @@
  */
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -71,16 +72,17 @@ void setUiOverlayAttached(bool attached);
  * desktop attaches from here, because only here does the runtime own the window. Returns false and
  * logs a named reason when it cannot — no compositor, no GTK, no container — rather than leaving a
  * game that asked for the web renderer with an opaque rectangle over its scene.
+ *
+ * `pictureLayouts` is `Context::sharedPictureLayouts()`, for a page that shares its pictures on the graphics card.
  */
-bool attachDesktopUiOverlay(const std::string& uiRoot);
+bool attachDesktopUiOverlay(const std::string& uiRoot, const std::vector<uint64_t>& pictureLayouts = {});
 
 /**
  * The game window a desktop overlay attaches to and measures: the legacy host's window module and
- * the native-engine player (PRD-554) each name their own, so this seam links without either.
+ * the native-engine player (PRD-554) each name their own, so this seam links without either. On Linux
+ * it also routes the window's keys: the page has them while it holds the keyboard, the game otherwise.
  */
 void setUiOverlayWindow(SDL_Window* window);
-/** Releases the keys the UI owns when an overlay detaches; the host that routes keys installs it. */
-void setUiOverlayKeyboardReset(void (*reset)());
 /** Applies a page's `tn:hit-regions` frame (true), or returns false for any other frame. */
 bool applyUiHitRegionsFrame(const std::string& frame);
 /** Applies a page's `tn:fullscreen` frame to the game window (true), or returns false for any other frame. */
@@ -112,6 +114,11 @@ bool attachDesktopCssUi(const std::string& uiRoot);
 /** Give the desktop overlay its slice of the frame. A no-op where nothing is attached. */
 void pumpUiOverlay();
 
+/** A part of a UI frame, in pixels. */
+struct UiOverlayRect {
+    uint32_t x, y, width, height;
+};
+
 /**
  * One completed UI frame, as the renderer needs it.
  *
@@ -127,6 +134,10 @@ struct UiOverlayFrame {
     uint32_t stride = 0;
     /// Advances only when the page's pixels changed, so an unchanged frame needs no upload.
     uint64_t counter = 0;
+    /// What changed since the frame `base`, for a reader that still shows that one. None: everything did.
+    const UiOverlayRect* dirty = nullptr;
+    size_t dirtyCount = 0;
+    uint64_t base = 0;
     /**
      * True when the bytes are `R,G,B,A` rather than the desktop's `B,G,R,A`.
      *
@@ -152,6 +163,27 @@ struct UiOverlayFrame {
  * it was asked about.
  */
 bool uiOverlayFrame(UiOverlayFrame& frame);
+
+/** A UI picture that stays on the graphics card (a Linux DMA-BUF of premultiplied `B,G,R,A`). */
+struct UiSharedFrame {
+    uint64_t buffer = 0;    // what uiOverlaySharedDone gives back
+    uint64_t memory = 0;    // the same for each picture in the same memory
+    uint64_t modifier = 0;  // the DRM layout
+    uint64_t counter = 0;
+    uint32_t width = 0, height = 0, stride = 0, offset = 0;
+    int fd = -1;     // borrowed
+    int fence = -1;  // a sync file, the caller's to close: the picture is drawn when it signals
+};
+
+/** The newest picture of a UI that shares them, once. The caller copies it and then calls `uiOverlaySharedDone`. */
+bool uiOverlaySharedFrame(UiSharedFrame& frame);
+
+/** After a posted state: waits for the page's picture of it, until `until` and at most 5 ms. The game's thread only. */
+void awaitUiState(std::chrono::steady_clock::time_point until);
+
+/** The copy is submitted; `fence` (taken over, -1 for none) signals its end. -2: this card cannot copy it, so the
+    page hands it and the next ones over in memory. Any thread may call it. */
+void uiOverlaySharedDone(uint64_t buffer, int fence);
 
 /** How many frames the web view has published. Monotonic; reported in the composite marker. */
 uint64_t uiOverlayFramesPublished();

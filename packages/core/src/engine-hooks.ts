@@ -66,6 +66,9 @@ export const SPHERE_BOUNDS_BUILD_HOOK = "__tnSphereBoundsBuild";
 /** Single-call GroundSnap measure + shift on the owned engine, avoiding JS re-measurement and bone double walks. */
 export const GROUND_SNAP_APPLY_HOOK = "__tnGroundSnapApply";
 
+/** The same for many characters in one call, measured across the engine's worker threads. */
+export const GROUND_SNAP_APPLY_ALL_HOOK = "__tnGroundSnapApplyAll";
+
 /** Single-call Billboard3D facing computation on the owned engine. */
 export const BILLBOARD_FACE_HOOK = "__tnBillboardFace";
 
@@ -83,7 +86,7 @@ export function billboardFace(object: Object3D, camera: Object3D, lockAxis: numb
   return true;
 }
 
-interface ISphereBoundsHooks {
+export interface ISphereBoundsHooks {
   readonly attach: (objects: readonly Object3D[], radii: readonly number[]) => void;
   readonly bounds: () => readonly number[];
   readonly buildEnvelope?: (meshes: readonly Object3D[] | null) => number;
@@ -95,6 +98,11 @@ interface ISphereBoundsHooks {
     enabled: boolean,
     biasY: number,
   ) => number;
+  readonly groundSnapApplyAll?: (
+    models: readonly Object3D[],
+    groups: readonly Object3D[],
+    values: readonly number[],
+  ) => readonly number[];
 }
 
 /** The engine's sphere-bounds calls on `root`, or undefined on plain three.js. */
@@ -104,6 +112,7 @@ export function sphereBoundsHook(root: Object3D): ISphereBoundsHooks | undefined
   const bounds = carrier[SPHERE_BOUNDS_HOOK];
   const buildEnvelope = carrier[SPHERE_BOUNDS_BUILD_HOOK];
   const groundSnapApply = carrier[GROUND_SNAP_APPLY_HOOK];
+  const groundSnapApplyAll = carrier[GROUND_SNAP_APPLY_ALL_HOOK];
   return typeof attach === "function" && typeof bounds === "function"
     ? {
         attach: attach as ISphereBoundsHooks["attach"],
@@ -113,6 +122,9 @@ export function sphereBoundsHook(root: Object3D): ISphereBoundsHooks | undefined
           : {}),
         ...(typeof groundSnapApply === "function"
           ? { groundSnapApply: groundSnapApply as ISphereBoundsHooks["groundSnapApply"] }
+          : {}),
+        ...(typeof groundSnapApplyAll === "function"
+          ? { groundSnapApplyAll: groundSnapApplyAll as ISphereBoundsHooks["groundSnapApplyAll"] }
           : {}),
       }
     : undefined;

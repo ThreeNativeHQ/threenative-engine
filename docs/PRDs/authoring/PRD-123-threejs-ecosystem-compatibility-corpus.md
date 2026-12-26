@@ -95,6 +95,8 @@ Selection is category-stratified and stored in the manifest. A script verifies t
 category has at least one row and that the pinned upstream ref matches the workspace Three.js
 version.
 
+**Secondary reference: ThreeRT** (MIT, `meshy-dev/ThreeRT@0526676`, checked 2026-12-23). Its [39 compatibility scenes](https://github.com/meshy-dev/ThreeRT/tree/05266768a57a6e2f4016d973b5c5a2ae23f755b3/tests/three-compat) can supply first corpus rows. ThreeRT's pass rules differ from three.js on purpose, so our own browser run is the reference.
+
 ### B. Ecosystem libraries
 
 Pin a small representative set with real source callers, initially:

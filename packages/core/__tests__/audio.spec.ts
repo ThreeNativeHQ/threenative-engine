@@ -258,6 +258,7 @@ describe("AudioBus", () => {
       // The missing primitive. `stop()` silenced every voice or none, and there was no way to
       // end one entity's loop.
       expect(bus.stopVoice(first)).toBe(true);
+      endVoice(first); // it falls off for a few milliseconds before its source ends
       expect(bus.pooled).toBe(1);
       // The other voice is untouched — this is a per-voice stop, not a bus stop.
       expect(second.isPlaying).toBe(true);
@@ -534,6 +535,35 @@ describe("AudioBus", () => {
       bus.play(buffer);
       expect(bus.voices).toBe(3);
       expect(oldest.isPlaying).toBe(false);
+    } finally {
+      bus.dispose();
+    }
+  });
+
+  it("fades a voice that it cuts short, and pools it only when it is silent", async () => {
+    const context = audioContext(true);
+    const bus = new AudioBus({ camera: new PerspectiveCamera(), maxVoices: 1 });
+    await bus.unlock();
+
+    try {
+      for (const cut of ["ceiling", "stopVoice"]) {
+        advance(context, 1);
+        const voice = bus.play(buffer);
+        const source = voice.source as unknown as { stop: (when?: number) => void };
+        const stop = vi.spyOn(source, "stop");
+        const fade = vi.spyOn(voice.gain.gain, "setTargetAtTime");
+        if (cut === "ceiling") bus.play(buffer);
+        else bus.stopVoice(voice);
+        // A stop at once is a step in the wave: the player hears a click for each stolen voice.
+        expect(stop, cut).toHaveBeenCalledTimes(1);
+        expect(stop.mock.calls[0]?.[0], cut).toBeGreaterThan(context.currentTime);
+        expect(fade, cut).toHaveBeenCalledWith(0, context.currentTime, expect.any(Number));
+        // The next cue must not take over the gain node that still falls off.
+        expect(bus.play(buffer), cut).not.toBe(voice);
+        const pooled = bus.pooled;
+        endVoice(voice);
+        expect(bus.pooled, cut).toBe(pooled + 1);
+      }
     } finally {
       bus.dispose();
     }
@@ -916,4 +946,28 @@ describe("AudioBus", () => {
       bus.dispose();
     }
   });
+});
+
+it("scoped ducks follow the slider and release independently in either order", () => {
+  audioContext();
+  const bus = new AudioBus({ camera: new PerspectiveCamera() });
+  try {
+    expect(() => bus.duck(2)).toThrow();
+    expect(() => bus.duck(0.5, -1)).toThrow();
+    const music = bus.duck(0.5);
+    const speech = bus.duck(0.25, 0.04, 0.3);
+    bus.setVolume(0.8);
+    expect(bus.volume).toBe(0.8);
+    expect(masterGain(bus).value).toBeCloseTo(0.2);
+    speech();
+    speech();
+    expect(masterGain(bus).value).toBeCloseTo(0.4);
+    music();
+    expect(masterGain(bus).value).toBeCloseTo(0.8);
+    const stale = bus.duck(0);
+    bus.dispose();
+    expect(stale).not.toThrow();
+  } finally {
+    bus.dispose();
+  }
 });

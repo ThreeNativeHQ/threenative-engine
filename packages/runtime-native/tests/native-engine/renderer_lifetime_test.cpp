@@ -75,9 +75,9 @@ void sharedRetiredSweep() {
 
     auto sky = std::make_shared<DataTexture>();
     sky->mapping = 303;
-    sky->width = 128;
-    sky->height = 64;
-    sky->data.assign(size_t(sky->width) * sky->height * 4, 255);
+    sky->width() = 128;
+    sky->height() = 64;
+    sky->data().assign(size_t(sky->width()) * sky->height() * 4, 255);
     sky->needsUpdate();
     std::array<DrawItem, 1> items{};
     items[0].envMap = sky.get();
@@ -142,9 +142,9 @@ void probeCaptureDuringEnvironmentBake() {
     scene.add(room);
     auto sky = std::make_shared<DataTexture>();
     sky->mapping = 303;
-    sky->width = 128;
-    sky->height = 64;
-    sky->data.assign(size_t(sky->width) * sky->height * 4, 255);
+    sky->width() = 128;
+    sky->height() = 64;
+    sky->data().assign(size_t(sky->width()) * sky->height() * 4, 255);
     sky->needsUpdate();
     scene.environment = sky;
     scene.background = std::make_shared<Color>(1, 1, 1);
@@ -235,9 +235,9 @@ void databaseEnvironmentWarmUp() {
     camera.position.set(0, 0, 6); camera.lookAt(0, 0, 0);
     auto sky = std::make_shared<DataTexture>();
     sky->mapping = 303;
-    sky->width = 128;
-    sky->height = 64;
-    sky->data.assign(size_t(sky->width) * sky->height * 4, 255);
+    sky->width() = 128;
+    sky->height() = 64;
+    sky->data().assign(size_t(sky->width()) * sky->height() * 4, 255);
     sky->needsUpdate();
     scene.environment = sky;
     auto material = std::make_shared<Material>(MaterialType::Standard);
@@ -248,14 +248,26 @@ void databaseEnvironmentWarmUp() {
     RenderDatabase warmUp;
     CHECK(!warmUp.prepareEnvironments(renderer, scene, camera));  // begins the bake, draws nothing
     CHECK(renderer.lastFrame().draws == 0);
+    const uint64_t oneWalk = warmUp.matrixWalks();
     int steps = 1;
-    CHECK(waitFor(renderer, [&] { ++steps; return warmUp.prepareEnvironments(renderer, scene, camera); }));
+    bool ready = false;
+    CHECK(waitFor(renderer, [&] { return ready || (++steps, ready = warmUp.prepareEnvironments(renderer, scene, camera)); }));
     CHECK(steps > 2);  // the bake really spanned several submissions
+    // One walk finds the environment and one finds it baked. A walk per wait cost a large game's start 27 s.
+    CHECK(warmUp.matrixWalks() <= oneWalk * 2);
     CHECK(!renderer.environmentPending());
     CHECK(renderer.lastFrame().draws == 0);  // still no frame drawn by the warm-up
 
     RenderDatabase frame;
     CHECK(frame.render(renderer, scene, camera, {0, 0, 0, 0}) != 0);  // the first frame is not skipped
+    CHECK(renderer.lastFrame().draws > 0);
+    sky->needsPMREMUpdate(false);
+    CHECK(frame.render(renderer, scene, camera, {0, 0, 0, 0}) != 0);
+    sky->needsPMREMUpdate(true);
+    CHECK(frame.render(renderer, scene, camera, {0, 0, 0, 0}) == 0);
+    CHECK(renderer.environmentPending());
+    CHECK(waitFor(renderer, [&] { return warmUp.prepareEnvironments(renderer, scene, camera); }));
+    CHECK(frame.render(renderer, scene, camera, {0, 0, 0, 0}) != 0);
     CHECK(renderer.lastFrame().draws > 0);
 }
 
@@ -266,9 +278,9 @@ void environmentBakeRoundTrips() {
     Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
     auto sky = std::make_shared<DataTexture>();
     sky->mapping = 303;
-    sky->width = 2048;  // a 512 cube: the kits' sky
-    sky->height = 1024;
-    sky->data.assign(size_t(sky->width) * sky->height * 4, 200);
+    sky->width() = 2048;  // a 512 cube: the kits' sky
+    sky->height() = 1024;
+    sky->data().assign(size_t(sky->width()) * sky->height() * 4, 200);
     sky->needsUpdate();
     std::array<DrawItem, 1> items{};
     items[0].envMap = sky.get();

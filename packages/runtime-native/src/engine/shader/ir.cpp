@@ -78,20 +78,13 @@ uint64_t Program::intern(std::string_view name) {
 }
 
 ExprId Program::pure(Expr expr) {
-    std::string key;
-    key.reserve(48);
-    key += static_cast<char>(expr.op);
-    key += static_cast<char>(expr.type.scalar);
-    key += static_cast<char>(expr.type.rows);
-    key += static_cast<char>(expr.type.cols);
-    key.append(reinterpret_cast<const char*>(expr.args.data()), sizeof(ExprId) * expr.argc);
-    key.append(reinterpret_cast<const char*>(&expr.immediate), sizeof(expr.immediate));
-    const auto found = pureIndex_.find(key);
-    if (found != pureIndex_.end()) return found->second;
-    const auto id = static_cast<ExprId>(exprs_.size());
-    exprs_.push_back(expr);
-    pureIndex_.emplace(std::move(key), id);
-    return id;
+    const auto arg = [&](int i) { return i < expr.argc ? uint64_t(expr.args[i]) : 0; };
+    const PureKey key{uint64_t(uint8_t(expr.op)) | uint64_t(uint8_t(expr.type.scalar)) << 8 | uint64_t(uint8_t(expr.type.rows)) << 16 |
+                          uint64_t(uint8_t(expr.type.cols)) << 24 | uint64_t(expr.argc) << 32,
+                      arg(0) | arg(1) << 32, arg(2) | arg(3) << 32, expr.immediate};
+    const auto [found, fresh] = pureIndex_.try_emplace(key, static_cast<ExprId>(exprs_.size()));
+    if (fresh) exprs_.push_back(expr);
+    return found->second;
 }
 
 ExprId Program::ordered(Expr expr) {

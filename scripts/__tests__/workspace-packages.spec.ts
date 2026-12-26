@@ -8,6 +8,7 @@ import {
   isPackedArchiveOf,
   packWorkspacePackages,
   packageArchivePrefix,
+  workspaceBuildBatches,
   workspacePackageArchives,
   workspacePackageSourceFlag,
   workspacePackages,
@@ -43,6 +44,25 @@ async function writePackage(root: string, directory: string, name: string): Prom
 }
 
 describe("workspace package derivation", () => {
+  it("groups independent builds without crossing a dependency or including private packages", async () => {
+    const root = await fixtureRoot();
+    await writePackage(root, "metadata", "metadata");
+    for (const manifest of [
+      { name: "left" },
+      { name: "right" },
+      { name: "consumer", peerDependencies: { left: "*" } },
+      { name: "leaf", devDependencies: { consumer: "*" } },
+      { name: "private", private: true },
+    ]) {
+      await mkdir(path.join(root, manifest.name));
+      await writeFile(
+        path.join(root, manifest.name, "package.json"),
+        JSON.stringify({ version: "1.0.0", scripts: { build: "tsup" }, ...manifest }),
+      );
+    }
+    expect(workspaceBuildBatches(root)).toEqual([["left", "right"], ["consumer"], ["leaf"]]);
+  });
+
   it("derives names, versions, and archive prefixes from package manifests", async () => {
     const root = await fixtureRoot();
     await writePackage(root, "zeta", "@threenative/zeta");

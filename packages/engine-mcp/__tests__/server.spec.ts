@@ -231,6 +231,7 @@ describe("threenative-engine-mcp stdio contract", async () => {
   it("points MCP clients to the kit Authoring flow without restating its steps", async () => {
     const response = JSON.parse((await handleLine(frame(1, "initialize", {}), manifestFile)) ?? "");
     const instructions = response.result.instructions as string;
+    expect(instructions).toContain("Start a new game with `npx create-threenative <dir>`");
     expect(instructions).toContain("Authoring flow in the game's AGENTS.md");
     expect(instructions).toContain("every change to an existing game");
     expect(instructions).toContain("subagents focused on specific areas");

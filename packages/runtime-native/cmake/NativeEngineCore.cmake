@@ -34,6 +34,10 @@ function(tn_native_engine_target target)
         target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
         target_link_options(${target} PRIVATE -fsanitize=address,undefined)
     endif()
+    # The libFuzzer targets steer by coverage, so the engine they link has to report it.
+    if(TN_ENGINE_FUZZ)
+        target_compile_options(${target} PRIVATE -fsanitize=fuzzer-no-link)
+    endif()
     if(TN_ENGINE_TSAN)
         target_compile_options(${target} PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
         target_link_options(${target} PRIVATE -fsanitize=thread)
@@ -194,6 +198,7 @@ endif()
 add_library(tn_engine_assets STATIC src/engine/assets/sha256.cpp src/engine/assets/package.cpp)
 tn_native_engine_target(tn_engine_assets)
 target_include_directories(tn_engine_assets PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(tn_engine_assets PUBLIC tn_engine_foundation)
 # The package's targetDecoders() reports the meshopt decoder only where it is compiled in.
 if(TARGET tn_engine_meshopt)
     target_link_libraries(tn_engine_assets PUBLIC tn_engine_meshopt)
@@ -424,7 +429,8 @@ endif()
 
 tn_native_engine_test(tn-native-engine-tsl-shared-node-test tests/native-engine/tsl_shared_node_test.cpp
     native_engine_tsl_shared_node=shared
-    native_engine_tsl_shared_node_scopes=scopes)
+    native_engine_tsl_shared_node_scopes=scopes
+    native_engine_tsl_shared_node_uniform_root=uniform_root)
 target_link_libraries(tn-native-engine-tsl-shared-node-test PRIVATE tn_engine_shader)
 
 tn_native_engine_test(tn-native-engine-tsl-material-accessors-test tests/native-engine/tsl_material_accessors_test.cpp
@@ -436,6 +442,9 @@ tn_native_engine_test(tn-native-engine-frame-gate-test tests/native-engine/frame
     native_engine_frame_gate_debug_reasons=debug_reasons_follow_gate
     native_engine_frame_gate_late_signal=late_signal_draws_every_frame
     native_engine_frame_gate_steady_late_signal=steady_late_signal_draws_every_frame
+    native_engine_frame_gate_fast_loop=fast_loop_with_late_signal_draws_every_frame
+    native_engine_frame_gate_wandering=fast_loop_with_wandering_signal_draws_every_frame
+    native_engine_frame_gate_busy=fast_loop_on_a_busy_gpu_stays_bounded
     native_engine_frame_gate_growing_backlog=growing_backlog_is_declined
     native_engine_frame_gate_gpu_behind=gpu_behind_is_declined
     native_engine_frame_gate_unthrottled=unthrottled_loop_stays_bounded)
@@ -503,6 +512,7 @@ endif()
 
 tn_native_engine_test(tn-native-engine-shader-ir-test tests/native-engine/shader_ir_test.cpp
     native_engine_tsl_ir_storage_textures=storage_textures
+    native_engine_known_expressions_allocate_nothing=known_expressions_allocate_nothing
     native_engine_tsl_ir_order=order
     native_engine_tsl_ir_types=types
     native_engine_tsl_unsupported=unsupported
@@ -555,7 +565,8 @@ target_link_libraries(tn-native-engine-tonemap-test PRIVATE tn_engine_shader)
 tn_native_engine_test(tn-native-engine-package-test tests/native-engine/package_test.cpp
     native_engine_package_sha256=sha256
     native_engine_cooked_package_parse=load
-    native_engine_cooked_package_reject=reject)
+    native_engine_cooked_package_reject=reject
+    native_engine_cooked_package_first_use=first_use)
 target_link_libraries(tn-native-engine-package-test PRIVATE tn_engine_assets)
 # PRD-515: every format qualified or refused on this target, mobile and Wasm included.
 tn_native_engine_test(tn-native-engine-decoder-matrix-test tests/native-engine/decoder_matrix_test.cpp
@@ -564,6 +575,7 @@ target_link_libraries(tn-native-engine-decoder-matrix-test PRIVATE tn_engine_ass
 
 tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_gpu_bind_escape=gpu_bind_escape
+    native_engine_named_read_allocates_nothing=named_read_allocates_nothing
     native_engine_abi_version=version
     native_engine_abi_handles=handles
     native_engine_abi_scriptw=scriptw
@@ -571,6 +583,7 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_abi_argument_position=argument_position
     native_engine_abi_scene=scene
     native_engine_abi_lifetime=lifetime
+    native_engine_abi_handle_records=handle_records
     native_engine_unsupported_member=unsupported_member
     native_engine_abi_material=material
     native_engine_abi_light=light
@@ -607,6 +620,8 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_abi_tsl_set_uniforms=tsl_set_uniforms
     native_engine_abi_tsl_reads=tsl_reads
     native_engine_abi_tsl_statements=tsl_statements
+    native_engine_abi_tsl_assign_expression_target=tsl_assign_expression_target
+    native_engine_abi_tsl_varying_from_variable=tsl_varying_from_variable
     native_engine_abi_tsl_effect_parameter=tsl_effect_parameter
     native_engine_abi_mixer_time_field=mixer_time_field
     native_engine_abi_visible_field=visible_field
@@ -628,6 +643,8 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_abi_material_alpha_hash=material_alpha_hash
     native_engine_abi_material_uuid=material_uuid
     native_engine_abi_matrix_walk_count=matrix_walk_count
+    native_engine_abi_instanced_matrix_read=instanced_matrix_read
+    native_engine_abi_hidden_rig_waits=hidden_rig_waits
     native_engine_abi_sphere_bounds=sphere_bounds
     native_engine_abi_static_watch=static_watch
     native_engine_abi_geometry_index_null=geometry_index_null
@@ -646,6 +663,7 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_abi_instanced_mesh_clone=instanced_mesh_clone
     native_engine_abi_instanced_lod_partial_partition=instanced_lod_partial_partition
     native_engine_abi_ground_snap_apply=ground_snap_apply
+    native_engine_abi_ground_snap_apply_all=ground_snap_apply_all
     native_engine_abi_billboard_face=billboard_face
     native_engine_abi_ground_snap_skips_unchanged_deferred_skeleton=ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes
     native_engine_abi_raycaster_flat_intersections=raycaster_flat_intersections_match_standard_without_handles)
@@ -877,6 +895,7 @@ tn_native_engine_test(tn-native-engine-buffers-test tests/native-engine/buffers_
     native_engine_buffers_views=views
     native_engine_buffer_view_regrowth=view_regrowth
     native_engine_buffers_writes=writes
+    native_engine_buffers_item_writes=item_writes
     native_engine_buffers_deferred=deferred
     native_engine_buffers_lazy_zero=lazy_zero)
 
@@ -902,7 +921,8 @@ tn_native_engine_test(tn-native-engine-geometry-edges-test tests/native-engine/g
     native_engine_geometry_typed_writes=typed_writes
     native_engine_geometry_normalized=normalized
     native_engine_geometry_out_of_range=out_of_range
-    native_engine_geometry_nan_bounds=nan_bounds)
+    native_engine_geometry_nan_bounds=nan_bounds
+    native_engine_geometry_plain_bounds=plain_bounds)
 target_link_libraries(tn-native-engine-geometry-edges-test PRIVATE tn_engine_scene)
 
 # PRD-525: probe placement and the bounded incremental update schedule as pure CPU functions, ported
@@ -929,6 +949,7 @@ tn_native_engine_test(tn-native-engine-scene-test tests/native-engine/scene_hier
     native_engine_scene_hierarchy=hierarchy
     native_engine_scene_alias=alias
     native_engine_scene_revision=revision
+    native_engine_scene_resting_batches_keep_their_revision=resting_batches_keep_their_revision
     native_engine_scene_hierarchy_upstream=upstream
     native_engine_scene_rotation_sync=rotation_sync
     native_engine_scene_teardown=teardown
@@ -970,9 +991,10 @@ if(EMSCRIPTEN)
     target_link_options(tn_engine_shader PUBLIC -fwasm-exceptions)
     target_compile_options(tn_engine_bindings PUBLIC -fwasm-exceptions)
     target_link_options(tn_engine_bindings PUBLIC -fwasm-exceptions)
-    # Cold geometry/material/TSL-node construction bindings run at scene setup, not per frame:
-    # compile them at -Oz on Wasm (native keeps -O3) to hold LIMITS.webEngineBytes with headroom.
+    # Keep the expanded binding registry within LIMITS.webEngineBytes. Optimize the Wasm
+    # binding wrappers for size while the underlying scene and math implementations keep -O3.
     set_source_files_properties(src/engine/abi/bindings_geometry.cpp src/engine/abi/bindings_material.cpp
+        src/engine/abi/bindings_scene.cpp src/engine/abi/bindings_math.cpp
         src/engine/abi/tsl_call.cpp PROPERTIES COMPILE_OPTIONS "-Oz")
 endif()
 
@@ -1015,6 +1037,8 @@ endif()
 # PRD-828: one call a frame advances every rig (weights, stride rate, one mixer step each).
 tn_native_engine_test(tn-native-engine-animation-tick-batch-test tests/native-engine/animation/tick_batch_test.cpp
     native_engine_animation_tick_batch=tick_batch
+    native_engine_animation_pose_mixers=pose_mixers
+    native_engine_animation_tick_batch_parallel=tick_batch_parallel
     native_engine_animation_tick_micros_counted=animation_tick_micros_counted)
 # PRD-875 Phase 1: the counter's case drives the real `tn_anim_tick`, which lives in tn_engine_abi.
 target_link_libraries(tn-native-engine-animation-tick-batch-test PRIVATE tn_engine_animation tn_engine_abi)
@@ -1192,7 +1216,9 @@ if(NOT EMSCRIPTEN)
                 "world_heights_reference_current:packages/runtime-native/tests/native-engine/world/heights-reference.ts"
                 "world_package_reference_current:packages/runtime-native/tests/native-engine/world/world-package-reference.ts"
                 "vsm_reference_current:packages/runtime-native/tests/native-engine/vsm/vsm-reference.ts"
-                "probes_reference_current:packages/runtime-native/tests/native-engine/probes/probes-reference.ts")
+                "probes_reference_current:packages/runtime-native/tests/native-engine/probes/probes-reference.ts"
+                "loop_reference_current:packages/runtime-native/tests/native-engine/loop/loop-reference.ts"
+                "world_tiles_reference_current:packages/runtime-native/tests/native-engine/world/world-tiles-reference.ts")
             string(REPLACE ":" ";" reference_pair "${reference}")
             list(GET reference_pair 0 reference_name)
             list(GET reference_pair 1 reference_script)
@@ -1205,26 +1231,6 @@ if(NOT EMSCRIPTEN)
         unset(math_pair)
         unset(reference)
         unset(reference_pair)
-        # These tables were recorded against F's core, and develop's core moved after the fork, so the
-        # generators no longer reproduce them. They stay runnable under tn-known-red, not hidden:
-        #   loop: develop's FixedStepLoop has no `interpolationAlpha` (a core seam that lands with the
-        #     player), so the generator reads NaN.
-        #   world_tiles: develop's world-tiles.ts changed (Strata terrain, PRD-494); the regenerated
-        #     table differs from the port in 22 of 625 observations (starvedBudget first).
-        # The unit tests of the same names pass against the committed tables.
-        foreach(stale
-                "loop_reference_current:packages/runtime-native/tests/native-engine/loop/loop-reference.ts"
-                "world_tiles_reference_current:packages/runtime-native/tests/native-engine/world/world-tiles-reference.ts")
-            string(REPLACE ":" ";" stale_pair "${stale}")
-            list(GET stale_pair 0 stale_name)
-            list(GET stale_pair 1 stale_script)
-            add_test(NAME native_engine_${stale_name}
-                COMMAND ${TN_PNPM_EXECUTABLE} --workspace-root exec tsx ${stale_script} --check
-                WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../..)
-            set_tests_properties(native_engine_${stale_name} PROPERTIES LABELS "tn-known-red")
-        endforeach()
-        unset(stale)
-        unset(stale_pair)
     else()
         message(WARNING "pnpm not found: the native_engine_math_* and native_engine_scene_* fixture cases are not registered")
     endif()
@@ -1237,8 +1243,8 @@ if(EMSCRIPTEN)
     tn_native_engine_target(tn-native-engine-abi-module)
     target_link_options(tn-native-engine-abi-module PRIVATE --no-entry -sMODULARIZE=1 -sEXPORT_NAME=createTnAbi
         -sENVIRONMENT=node,web -sALLOW_MEMORY_GROWTH=1 -sALLOW_TABLE_GROWTH=1
-        "-sEXPORTED_FUNCTIONS=_tn_engine_version,_tn_context_create,_tn_context_destroy,_tn_type_id,_tn_object_release,_tn_object_engine_references,_tn_ownership_epoch,_tn_construct,_tn_invoke,_tn_update_matrix,_tn_get,_tn_set,_tn_get_numbered,_tn_set_numbered,_tn_invoke_numbered,_tn_memory,_tn_memory_changed,_tn_memory_claims,_tn_column,_tn_set_callback,_tn_diagnostic_release,_tnw_attribute_view,_tnw_attribute_view_release,_tnw_attribute_defer,_tnw_fire_before_render,_tnw_tsl_dump,_tn_tsl_call,_tn_tsl_release,_tn_tsl_set,_tn_tsl_set_uniform,_tn_tsl_set_uniforms,_tn_tsl_reads,_tn_tsl_effect_parameter,_tn_anim_tick,_malloc,_free"
-        "-sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32,HEAPF64,UTF8ToString,stringToUTF8,lengthBytesUTF8,addFunction")
+        "-sEXPORTED_FUNCTIONS=_tn_engine_version,_tn_context_create,_tn_context_destroy,_tn_type_id,_tn_object_release,_tn_object_engine_references,_tn_object_sole_holders,_tn_object_drawn_under,_tn_ownership_epoch,_tn_construct,_tn_invoke,_tn_update_matrix,_tn_get,_tn_set,_tn_get_numbered,_tn_set_numbered,_tn_invoke_numbered,_tn_memory,_tn_memory_changed,_tn_memory_claims,_tn_column,_tn_set_callback,_tn_diagnostic_release,_tnw_attribute_view,_tnw_attribute_view_release,_tnw_attribute_defer,_tnw_fire_before_render,_tnw_sweep_trace,_tnw_tsl_dump,_tn_tsl_call,_tn_tsl_release,_tn_tsl_set,_tn_tsl_set_uniform,_tn_tsl_set_uniforms,_tn_tsl_reads,_tn_tsl_effect_parameter,_tn_anim_tick,_tn_anim_pose,_malloc,_free"
+        "-sEXPORTED_RUNTIME_METHODS=wasmMemory,HEAPU8,HEAPU32,HEAPF64,UTF8ToString,stringToUTF8,lengthBytesUTF8,addFunction")
     target_include_directories(tn-native-engine-abi-module PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     set_property(GLOBAL APPEND PROPERTY TN_NATIVE_ENGINE_TEST_TARGETS tn-native-engine-abi-module)
     find_program(TN_PNPM_EXECUTABLE pnpm)
@@ -1318,13 +1324,15 @@ if(EMSCRIPTEN)
             COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/web-host-abi.mjs
             VERBATIM)
     endif()
-    target_link_options(tn-native-engine-web PRIVATE -Oz --no-entry -sMODULARIZE=1 -sEXPORT_ES6=1
+    # `--emit-symbol-map` writes `<module>.symbols`, the C++ name of each function index. The module itself
+    # carries no names, so without the map a browser profile reads `wasm-function[1234]`.
+    target_link_options(tn-native-engine-web PRIVATE -Oz --no-entry --emit-symbol-map -sMODULARIZE=1 -sEXPORT_ES6=1
         # The whole 32-bit address space: a game the size of Midway (161 MB of GLBs, decoded on the
         # engine side) ran past emscripten's 2 GB default maximum and failed with std::bad_alloc.
         # `worker`: a game can run in a worker on an OffscreenCanvas (PRD-752); without it the glue
         # reads `document` while the module loads.
         -sASSERTIONS=0 -sEXPORT_NAME=createTnWeb -sENVIRONMENT=web,worker -sMAXIMUM_MEMORY=4GB -sALLOW_TABLE_GROWTH=1
-        "-sEXPORTED_FUNCTIONS=_tn_engine_version,_tn_context_create,_tn_context_destroy,_tn_type_id,_tn_object_release,_tn_object_engine_references,_tn_ownership_epoch,_tn_construct,_tn_invoke,_tn_update_matrix,_tn_get,_tn_set,_tn_set_callback,_tn_diagnostic_release,_tnw_attribute_view,_tnw_attribute_view_release,_tnw_web_init,_tnw_web_host_abi,_tnw_web_threads,_tnw_web_poll,_tnw_web_error,_tnw_web_adapter,_tnw_web_resize,_tnw_web_render,_tnw_web_prepare_environment,_tnw_web_set_presentation_hold,_tnw_web_compile_async,_tnw_web_compile_status,_tnw_web_frame,_tnw_web_staged_draw_frame,_tn_tsl_call,_tn_tsl_release,_tn_tsl_set,_tn_tsl_set_uniform,_tn_tsl_set_uniforms,_tn_tsl_reads,_tn_tsl_effect_parameter,_tn_anim_tick,_tnw_web_set_post,_malloc,_free,_tnw_web_renderer_state,_tnw_web_load_gltf,_tnw_web_load_gltf_begin,_tnw_web_load_gltf_completion,_tnw_web_load_gltf_done,_tnw_web_load_gltf_finish,_tnw_web_load_error,_tnw_web_gltf_file,_tnw_web_has_decoded_image,_tnw_web_gltf_files_clear,_tnw_web_render_target,_tnw_web_read_target,_tnw_web_read_target_take,_tnw_web_capture_face,_tnw_web_compute,_tnw_web_compute_flush,_tnw_web_read_storage,_tnw_web_read_storage_size,_tnw_web_read_storage_take,_tnw_web_delete_storage,_tnw_web_init_texture,_tnw_web_copy_texture,_tnw_web_read_mrt,_tnw_web_device_limit,_tnw_web_clear_target,_tnw_web_device_feature"
+        "-sEXPORTED_FUNCTIONS=_tn_engine_version,_tn_context_create,_tn_context_destroy,_tn_type_id,_tn_object_release,_tn_object_engine_references,_tn_object_sole_holders,_tn_object_drawn_under,_tn_ownership_epoch,_tn_construct,_tn_invoke,_tn_update_matrix,_tn_get,_tn_set,_tn_set_callback,_tn_diagnostic_release,_tnw_attribute_view,_tnw_attribute_view_release,_tnw_web_init,_tnw_web_host_abi,_tnw_web_threads,_tnw_web_poll,_tnw_web_error,_tnw_web_adapter,_tnw_web_resize,_tnw_web_render,_tnw_web_prepare_environment,_tnw_web_set_presentation_hold,_tnw_web_compile_async,_tnw_web_compile_status,_tnw_web_frame,_tnw_web_staged_draw_frame,_tn_tsl_call,_tn_tsl_release,_tn_tsl_set,_tn_tsl_set_uniform,_tn_tsl_set_uniforms,_tn_tsl_reads,_tn_tsl_effect_parameter,_tn_anim_tick,_tn_anim_pose,_tnw_web_set_post,_malloc,_free,_tnw_web_renderer_state,_tnw_web_load_gltf,_tnw_web_load_gltf_begin,_tnw_web_load_gltf_completion,_tnw_web_load_gltf_done,_tnw_web_load_gltf_finish,_tnw_web_load_error,_tnw_web_gltf_file,_tnw_web_gltf_image,_tnw_web_has_decoded_image,_tnw_web_gltf_files_clear,_tnw_web_render_target,_tnw_web_read_target,_tnw_web_read_target_take,_tnw_web_capture_face,_tnw_web_compute,_tnw_web_compute_flush,_tnw_web_read_storage,_tnw_web_read_storage_size,_tnw_web_read_storage_take,_tnw_web_delete_storage,_tnw_web_init_texture,_tnw_web_texture_image,_tnw_web_copy_texture,_tnw_web_read_mrt,_tnw_web_device_limit,_tnw_web_clear_target,_tnw_web_device_feature"
         "-sEXPORTED_RUNTIME_METHODS=wasmMemory,HEAPU8,HEAPU32,HEAPF64,UTF8ToString,stringToUTF8,lengthBytesUTF8,addFunction,specialHTMLTargets")
 endif()
 

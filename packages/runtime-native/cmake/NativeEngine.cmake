@@ -51,6 +51,11 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "android" AND NOT MYSTRAL_PLATFORM STREQUAL "io
     add_test(NAME native_engine_pacing COMMAND tn-native-engine-pacing-test)
     set_tests_properties(native_engine_pacing PROPERTIES LABELS "native-engine" TIMEOUT 30)
     set_property(GLOBAL APPEND PROPERTY TN_NATIVE_ENGINE_TEST_TARGETS tn-native-engine-pacing-test)
+    add_executable(tn-native-engine-video-gaps-test EXCLUDE_FROM_ALL tests/video_frame_gaps_test.cpp)
+    tn_native_engine_target(tn-native-engine-video-gaps-test)
+    add_test(NAME native_engine_video_frame_gaps COMMAND tn-native-engine-video-gaps-test)
+    set_tests_properties(native_engine_video_frame_gaps PROPERTIES LABELS "native-engine" TIMEOUT 30)
+    set_property(GLOBAL APPEND PROPERTY TN_NATIVE_ENGINE_TEST_TARGETS tn-native-engine-video-gaps-test)
 endif()
 
 # Renderer: native-owned GPU resources over the same WebGPU backend the host uses.
@@ -69,7 +74,10 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     target_compile_definitions(tn-native-engine-vsm-atlas-test PRIVATE TN_NATIVE_ENGINE_GPU_PAGE_TEST=1)
     add_test(NAME native_engine_gpu_page_table_matches_cpu_atlas
         COMMAND tn-native-engine-vsm-atlas-test gpu_page_table_matches_cpu_atlas)
-    set_tests_properties(native_engine_gpu_page_table_matches_cpu_atlas PROPERTIES LABELS "native-engine")
+    add_test(NAME native_engine_gpu_page_pool_ranks_only_its_misses
+        COMMAND tn-native-engine-vsm-atlas-test gpu_page_pool_ranks_only_its_misses)
+    set_tests_properties(native_engine_gpu_page_table_matches_cpu_atlas native_engine_gpu_page_pool_ranks_only_its_misses
+        PROPERTIES LABELS "native-engine")
 endif()
 
 if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "android")
@@ -95,9 +103,11 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_gpu_uncaptured_validation=uncaptured_validation
         native_engine_gpu_debug_counters=debug_counters
         native_engine_gpu_upload_readback=upload_readback
+        native_engine_gpu_filled_buffers=filled_buffers
         native_engine_gpu_deferred_destroy=deferred_destroy
         native_engine_gpu_async_only=async_only
         native_engine_gpu_thread_ordering=gpu_thread_ordering
+        native_engine_gpu_borrowed_texture_writes=borrowed_texture_writes
         native_engine_lifetime_deferred_gpu=lifetime_deferred_gpu
         native_engine_gpu_batched_submits=batched_submits
         native_engine_gpu_readback_reuses_staging=readback_reuses_staging)
@@ -106,7 +116,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         # Counts staging allocations and forces one map failure without a seam in GpuResources.
         target_compile_definitions(tn-native-engine-gpu-resources-test PRIVATE TN_TEST_BUFFER_WRAP TN_TEST_MAP_WRAP)
         target_link_options(tn-native-engine-gpu-resources-test PRIVATE
-            "-Wl,--wrap=wgpuDeviceCreateBuffer" "-Wl,--wrap=wgpuBufferMapAsync")
+            "-Wl,--wrap=wgpuDeviceCreateBuffer" "-Wl,--wrap=wgpuQueueWriteTexture" "-Wl,--wrap=wgpuBufferMapAsync")
     endif()
     # A real window, so the ctest runs it under the repository's private Xvfb with SDL's dummy audio.
     add_executable(tn-native-engine-presentation-test EXCLUDE_FROM_ALL tests/native-engine/presentation_test.cpp)
@@ -150,6 +160,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_raw_target_scene_only=raw_target_scene_only
         native_engine_renderer_resize_readback=resize_readback
         native_engine_renderer_camera_turn_records=camera_turn_records
+        native_engine_renderer_order_bound_draw_ends_rows=order_bound_draw_ends_rows
         native_engine_renderer_coplanar_keeps_winner=coplanar_keeps_winner
         native_engine_renderer_indirect_record=indirect_record
         native_engine_renderer_draw_range_updates_pixels=draw_range_updates_pixels
@@ -157,6 +168,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_renderer_emissive_target=emissive_target
         native_engine_renderer_indirect_target=indirect_target
         native_engine_renderer_aux_targets_one_pass=aux_targets_one_pass
+        native_engine_renderer_aux_targets_without_dynamic_rendering=aux_targets_without_dynamic_rendering
         native_engine_renderer_aux_targets_normal_node=aux_targets_normal_node
         native_engine_renderer_aux_routes_written_normals=aux_routes_written_normals
         native_engine_unified_basepass_mrt=unified_basepass_mrt
@@ -164,6 +176,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_renderer_denoise_face_normal=denoise_face_normal
         native_engine_renderer_emissive_validation=emissive_validation
         native_engine_renderer_output_ramp=output_ramp
+        native_engine_renderer_canvas_frame=canvas_frame
         native_engine_renderer_lit_reference=lit_reference
         native_engine_renderer_lambert_reference=lambert_reference
         native_engine_renderer_phong_reference=phong_reference
@@ -196,6 +209,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_traa_history_swap=traa_history_swap
         native_engine_traa_history_swap_is_bit_identical=traa_history_swap_is_bit_identical
         native_engine_traa_ghosting=traa_ghosting
+        native_engine_traa_mover_over_thin_line=traa_mover_over_thin_line
         native_engine_traa_camera_pan=traa_camera_pan
         native_engine_traa_rejection=traa_rejection
         native_engine_traa_receding_mover=traa_receding_mover
@@ -213,7 +227,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_shared_view_uniforms=shared_view_uniforms
         native_engine_shadow_batch_lod_rungs=shadow_batch_lod_rungs
         native_engine_geometry_cache_quick_slots=geometry_cache_quick_slots
-        native_engine_velocity_and_shadow_group_caches=velocity_and_shadow_group_caches)
+        native_engine_velocity_and_shadow_group_caches=velocity_and_shadow_group_caches
+        native_engine_late_shadow_texture_keeps_groups=late_shadow_texture_keeps_groups)
     target_link_libraries(tn-native-engine-renderer-test PRIVATE tn_engine_renderer tn_host_services)
     # PRD-867: a KTX2 model's texture uploads as BC7 levels and draws; a device without the feature refuses it.
     # An ETC2-only device (an ARM Chromebook) uploads three's RGB_ETC2 in its own 8-byte blocks.
@@ -245,6 +260,16 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_probe_capture_callback_camera=probe_capture_callback_camera
         native_engine_database_environment_warmup=database_environment_warmup)
     target_link_libraries(tn-native-engine-renderer-lifetime-test PRIVATE tn_engine_renderer tn_host_services)
+
+    # A resize destroys the textures of the old size. The wrapped calls count them.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND MYSTRAL_USE_DAWN)
+        tn_native_engine_test(tn-native-engine-renderer-resize-memory-test tests/native-engine/renderer_resize_memory_test.cpp
+            native_engine_renderer_resize_memory_multisampled=multisampled
+            native_engine_renderer_resize_memory_temporal=temporal)
+        target_link_libraries(tn-native-engine-renderer-resize-memory-test PRIVATE tn_engine_renderer tn_host_services)
+        target_link_options(tn-native-engine-renderer-resize-memory-test PRIVATE
+            "-Wl,--wrap=wgpuDeviceCreateTexture" "-Wl,--wrap=wgpuTextureDestroy")
+    endif()
     if(TN_ENGINE_SANITIZE)
         # Like Gate E, exercise ASan/UBSan without judging the GPU driver's exit allocations.
         set_tests_properties(native_engine_traa_alpha PROPERTIES
@@ -341,6 +366,14 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     set_tests_properties(native_engine_update_scaling PROPERTIES LABELS "tn-perf" TIMEOUT 300)
 
     tn_native_engine_test(tn-native-engine-render-database-test tests/native-engine/render_database_test.cpp
+        native_engine_compile_sends_geometry=compile_sends_geometry
+        native_engine_compile_paces_geometry=compile_paces_geometry
+        native_engine_rigid_and_skinned_uses_keep_their_shadow_lods=rigid_and_skinned_uses_keep_their_shadow_lods
+        native_engine_deforming_caster_stops_rebuilding_its_shadow_lods=deforming_caster_stops_rebuilding_its_shadow_lods
+        native_engine_still_transparent_run_uploads_once=still_transparent_run_uploads_once
+        native_engine_shared_draw_state_is_set_once=shared_draw_state_is_set_once
+        native_engine_nested_lights_keep_their_shadow_casters=nested_lights_keep_their_shadow_casters
+        native_engine_auto_shadow_lod_chain_is_pinned=auto_shadow_lod_chain_is_pinned
         native_engine_cloned_rigs_share_one_reach_scan=cloned_rigs_share_one_reach_scan
         native_engine_hidden_precache_shares_shadow_lod_chains=hidden_precache_shares_shadow_lod_chains
         native_engine_virtual_shadow_page_jobs=virtual_shadow_page_jobs
@@ -353,6 +386,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_virtual_shadow_bounds_cache=virtual_shadow_bounds_cache
         native_engine_virtual_shadow_bounds_arvo_parity=virtual_shadow_bounds_arvo_parity
         native_engine_bone_chains_are_not_projected=bone_chains_are_not_projected
+        native_engine_merged_sources_are_not_projected=merged_sources_are_not_projected
         native_engine_palette_lifetime=palette_lifetime
         native_engine_batch_compacts_in_place=batch_compacts_in_place
         native_engine_gpu_scene_dirty_uploads=gpu_scene_dirty_uploads
@@ -367,6 +401,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_unchanged_frame_storage=unchanged_frame_storage
         native_engine_points_rewrite_keeps_one_buffer=points_rewrite_keeps_one_buffer
         native_engine_instance_upload_is_stable_across_a_camera_turn=instance_upload_is_stable_across_a_camera_turn
+        native_engine_instance_storage_grows_without_a_second_upload=instance_storage_grows_without_a_second_upload
         native_engine_instance_places_survive_a_draw_leaving_the_view=instance_places_survive_a_draw_leaving_the_view
         native_engine_static_instances_are_not_recopied=static_instances_are_not_recopied
         native_engine_frame_slab_is_per_program=frame_slab_is_per_program
@@ -430,6 +465,11 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_camera_cull_keeps_bundle=camera_cull_keeps_bundle
         native_engine_skinned_batched_vs_unbatched=skinned_crowd
         native_engine_skinned_decline_cadence=skinned_decline_cadence
+        native_engine_skinned_crowd_beside_exact_draws=skinned_crowd_beside_exact_draws
+        native_engine_empty_instanced_sets_are_not_projected=empty_instanced_sets_are_not_projected
+        native_engine_hidden_precache_visits_what_it_compiles=hidden_precache_visits_what_it_compiles
+        native_engine_node_textures_leave_the_database=node_textures_leave_the_database
+        native_engine_node_textures_leave_the_renderer=node_textures_leave_the_renderer
         native_engine_skinned_projecting_cadence=skinned_projecting_cadence
         native_engine_skinned_normalized_weights=skinned_normalized_weights
         native_engine_normal_map_tilt=normal_map_tilt
@@ -530,6 +570,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     tn_native_engine_test(tn-native-engine-renderer-caches-test tests/native-engine/renderer_caches_test.cpp
         native_engine_renderer_geometry_cache=geometry
         native_engine_renderer_geometry_usage_union=geometry_usage_union
+        native_engine_renderer_geometry_trickle=geometry_trickle
+        native_engine_renderer_geometry_trickle_never_waits=geometry_trickle_never_waits
         native_engine_renderer_pipeline_cache=pipelines
         native_engine_renderer_sibling_pipelines=sibling_pipelines
         native_engine_renderer_sibling_texture_change=sibling_texture_change
@@ -542,7 +584,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     target_link_libraries(tn-native-engine-renderer-caches-test PRIVATE tn_engine_renderer tn_host_services)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND MYSTRAL_USE_DAWN)
         target_compile_definitions(tn-native-engine-renderer-caches-test PRIVATE TN_TEST_PIPELINE_WORKERS)
-        target_link_options(tn-native-engine-renderer-caches-test PRIVATE "-Wl,--wrap=wgpuDeviceCreateRenderPipeline")
+        target_link_options(tn-native-engine-renderer-caches-test PRIVATE "-Wl,--wrap=wgpuDeviceCreateRenderPipeline,--wrap=_ZNSt6thread20hardware_concurrencyEv")
         # PRD-876 Phase 1: `compile_reaches_off_screen` was in TN_TEST_MAIN but no ctest entry named it;
         # `sync_creates_counted` is Phase 1's own case.
         foreach(case compile_reaches_off_screen sync_creates_counted failed_ticket synchronous_adoption shutdown_queue nonstandard_exception deferred_draw interleaved_tickets)
@@ -567,6 +609,10 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
             native_engine_device_stale_handle=stale_handle
             native_engine_device_no_adapter=no_adapter)
         target_link_libraries(tn-native-engine-device-loss-test PRIVATE tn_engine_renderer tn_host_services)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")  # it forks
+            add_test(NAME native_engine_device_loss_fatal_exit COMMAND tn-native-engine-device-loss-test fatal_exit)
+            set_tests_properties(native_engine_device_loss_fatal_exit PROPERTIES LABELS native-engine TIMEOUT 60)
+        endif()
     else()
         # Measured 2026-10-04: wgpu-native 25 never delivers the device-lost callback for
         # wgpuDeviceDestroy, so the engine gets no loss signal to recover from.
@@ -735,11 +781,7 @@ if(TN_PNPM_EXECUTABLE)
             COMMAND ${TN_PNPM_EXECUTABLE} --workspace-root exec tsx
                 packages/runtime-native/tests/native-engine/world/${world_reference_script}.ts --check
             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../..)
-        # Both are stale against develop's core (see NativeEngineCore.cmake): the regenerated gpu_scene
-        # table differs from the port at 1 of 38 steps (scene 1 step 21), and world-cells-reference.ts
-        # refuses a develop spec it does not account for (world-cells-admission.spec.ts, "reports
-        # completed spawn coverage separately from reserved cells and distant work").
-        set_tests_properties(native_engine_${world_reference_name}_reference_current PROPERTIES LABELS "tn-known-red")
+        set_tests_properties(native_engine_${world_reference_name}_reference_current PROPERTIES LABELS "native-engine")
     endforeach()
 else()
     message(WARNING "pnpm not found: the world gpu_scene and cells reference_current tests are not registered")
@@ -864,7 +906,8 @@ if(TN_ENABLE_NATIVE_PHYSICS AND TARGET threenative-native-physics)
     target_include_directories(tn_engine_physics_sync PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${CMAKE_CURRENT_SOURCE_DIR}/include)
     tn_native_engine_test(tn-native-engine-physics-sync-test tests/native-engine/world/physics_sync_test.cpp
-        native_engine_rapier_sync=sync native_engine_rapier_events=events)
+        native_engine_rapier_sync=sync native_engine_rapier_events=events
+        native_engine_rapier_slow_frame=slow_frame)
     target_link_libraries(tn-native-engine-physics-sync-test PRIVATE tn_engine_physics_sync)
     target_include_directories(tn-native-engine-physics-sync-test PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/world)

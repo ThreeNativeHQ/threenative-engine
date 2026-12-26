@@ -2,6 +2,13 @@
 #include "mystral/webgpu/bindings.h"
 
 #include "../src/webgpu/bindings_state.h"
+#if defined(MYSTRAL_WEBGPU_WGPU)
+#if __has_include(<webgpu/wgpu.h>)
+#include <webgpu/wgpu.h>
+#else
+#include <wgpu/wgpu.h>
+#endif
+#endif
 
 #include <iostream>
 #include <fstream>
@@ -10,6 +17,25 @@
 #include <thread>
 #include <sstream>
 #include <string>
+
+namespace mystral::webgpu {
+WGPUTexture getCurrentSwapchainTexture(BindingsState* state);
+bool blitPresentationTexture(BindingsState* state, WGPUTextureView sourceView,
+                             WGPUTextureView surfaceView);
+js::JSValueHandle limitsObject(BindingsState* state, const WGPULimits* limits);
+}  // namespace mystral::webgpu
+
+#if defined(TN_TEST_WRAP_ENCODER_FINISH)
+static bool failNextEncoderFinish = false;
+extern "C" WGPUCommandBuffer __real_wgpuCommandEncoderFinish(WGPUCommandEncoder,
+                                                             const WGPUCommandBufferDescriptor*);
+extern "C" WGPUCommandBuffer __wrap_wgpuCommandEncoderFinish(
+    WGPUCommandEncoder encoder, const WGPUCommandBufferDescriptor* descriptor) {
+    if (!failNextEncoderFinish) return __real_wgpuCommandEncoderFinish(encoder, descriptor);
+    failNextEncoderFinish = false;
+    return nullptr;
+}
+#endif
 
 namespace {
 
@@ -1111,7 +1137,365 @@ void runWriteBufferContract(bool direct, const char* proofBundle) {
     }
 }
 
+#if defined(MYSTRAL_WEBGPU_WGPU) && TN_WEBGPU_UPLOAD_STAGING
+// A canvas that differs from the drawable renders into a linear texture that is blitted at present.
+// The texture is kept across frames, and a kept one must read as a new one does: all zeros.
+void runCanvasReuseContract() {
+    mystral::RuntimeConfig config;
+    config.width = 1;
+    config.height = 1;
+    config.noSdl = true;
+    const auto runtime = mystral::Runtime::create(config);
+    if (!runtime || !runtime->getWebGPUBindingsState()) {
+        expect(false, "headless runtime for the canvas reuse contract");
+        return;
+    }
+    auto* state = static_cast<mystral::webgpu::BindingsState*>(runtime->getWebGPUBindingsState());
+    auto* engine = state->engine;
+    expect(engine->evalScript(
+               "(async () => { await (await navigator.gpu.requestAdapter()).requestDevice(); "
+               "globalThis.__tnCanvasReady = true; })()", "tn-canvas-reuse.js"),
+           "canvas reuse device");
+    awaitFlag(runtime.get(), engine, "__tnCanvasReady");
+
+    auto& presentation = state->presentation;
+    // Never dereferenced: a surface that is not null takes the bridged path.
+    state->surface = reinterpret_cast<WGPUSurface>(static_cast<uintptr_t>(1));
+    presentation.canvasWidth = 2400;
+    presentation.canvasHeight = 1080;
+    presentation.surfaceWidth = 32;
+    presentation.surfaceHeight = 32;
+
+    WGPUTextureDescriptor targetDescriptor = {};
+    targetDescriptor.size = {32, 32, 1};
+    targetDescriptor.mipLevelCount = 1;
+    targetDescriptor.sampleCount = 1;
+    targetDescriptor.dimension = WGPUTextureDimension_2D;
+    targetDescriptor.format = presentation.nativeSurfaceFormat;
+    targetDescriptor.usage = WGPUTextureUsage_RenderAttachment;
+    WGPUTexture target = wgpuDeviceCreateTexture(state->device, &targetDescriptor);
+    WGPUTextureView targetView = wgpuTextureCreateView(target, nullptr);
+
+    const auto drawRed = [&](WGPUTextureView view) {
+        WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(state->device, nullptr);
+        WGPURenderPassColorAttachment color = {};
+        color.view = view;
+        color.loadOp = WGPULoadOp_Clear;
+        color.storeOp = WGPUStoreOp_Store;
+        color.clearValue = {1.0, 0.0, 0.0, 1.0};
+        color.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+        WGPURenderPassDescriptor pass = {};
+        pass.colorAttachmentCount = 1;
+        pass.colorAttachments = &color;
+        WGPURenderPassEncoder render = wgpuCommandEncoderBeginRenderPass(encoder, &pass);
+        wgpuRenderPassEncoderEnd(render);
+        wgpuRenderPassEncoderRelease(render);
+        WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, nullptr);
+        wgpuQueueSubmit(state->queue, 1, &commands);
+        wgpuCommandBufferRelease(commands);
+        wgpuCommandEncoderRelease(encoder);
+    };
+
+    const int frames = 120;
+    const uint64_t createdBefore = presentation.linearTextureCreates;
+    double cpuUs = 0;
+    for (int frame = 0; frame < frames; ++frame) {
+        const auto begin = std::chrono::steady_clock::now();
+        WGPUTexture texture = mystral::webgpu::getCurrentSwapchainTexture(state);
+        WGPUTextureView view = wgpuTextureCreateView(texture, nullptr);
+        presentation.currentViewSourceTexture = texture;
+        drawRed(view);
+        expect(mystral::webgpu::blitPresentationTexture(state, view, targetView), "canvas blit");
+        presentation.currentViewSourceTexture = nullptr;
+        wgpuTextureViewRelease(view);
+        wgpuTextureRelease(texture);  // what present does with the frame's canvas texture
+        cpuUs += std::chrono::duration<double, std::micro>(
+            std::chrono::steady_clock::now() - begin).count();
+        wgpuDevicePoll(state->device, true, nullptr);  // the GPU keeps up, as at vsync
+    }
+    const double frameUs = cpuUs / frames;
+    const uint64_t created = presentation.linearTextureCreates - createdBefore;
+    std::cout << "[canvas-reuse] created=" << created << " frames=" << frames
+              << " usPerFrame=" << frameUs << std::endl;
+    expect(created == 1, "one canvas texture for every frame: " + std::to_string(created));
+
+    // Read the kept texture before anything draws into it: a canvas texture starts at zero.
+    WGPUTexture texture = mystral::webgpu::getCurrentSwapchainTexture(state);
+    state->presentation.currentTexture = texture;
+    engine->evalScript("globalThis.__tnPixel = undefined", "tn-canvas-pixel.js");
+    WGPUBufferDescriptor bufferDescriptor = {};
+    bufferDescriptor.size = 256;
+    bufferDescriptor.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
+    WGPUBuffer read = wgpuDeviceCreateBuffer(state->device, &bufferDescriptor);
+    WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(state->device, nullptr);
+    WGPUImageCopyTexture_Compat source = {};
+    source.texture = texture;
+    source.aspect = WGPUTextureAspect_All;
+    WGPUImageCopyBuffer_Compat destination = {};
+    destination.buffer = read;
+    destination.layout.bytesPerRow = 256;
+    destination.layout.rowsPerImage = 1;
+    const WGPUExtent3D one = {1, 1, 1};
+    wgpuCommandEncoderCopyTextureToBuffer(encoder, &source, &destination, &one);
+    WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, nullptr);
+    wgpuQueueSubmit(state->queue, 1, &commands);
+    wgpuCommandBufferRelease(commands);
+    wgpuCommandEncoderRelease(encoder);
+    bool mapped = false;
+    WGPUBufferMapCallbackInfo callback = {};
+    callback.mode = WGPUCallbackMode_AllowSpontaneous;
+    callback.callback = [](WGPUMapAsyncStatus, WGPUStringView, void* done, void*) {
+        *static_cast<bool*>(done) = true;
+    };
+    callback.userdata1 = &mapped;
+    wgpuBufferMapAsync(read, WGPUMapMode_Read, 0, 256, callback);
+    for (int pump = 0; pump < 200 && !mapped; ++pump) wgpuDevicePoll(state->device, true, nullptr);
+    const auto* pixel = static_cast<const uint8_t*>(wgpuBufferGetConstMappedRange(read, 0, 4));
+    expect(mapped && pixel && pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0 && pixel[3] == 0,
+           "a kept canvas texture starts at zero, not with the last frame");
+
+    // A frame that was never presented keeps its pixels, so its texture is not handed out again.
+    state->presentation.currentTexture = nullptr;
+    WGPUTexture next = mystral::webgpu::getCurrentSwapchainTexture(state);
+    expect(next != texture, "an unpresented canvas texture is replaced");
+    wgpuTextureRelease(next);
+    wgpuTextureRelease(texture);
+    wgpuBufferRelease(read);
+#if defined(TN_TEST_WRAP_ENCODER_FINISH)
+    // A frame whose encoder cannot finish submits nothing, so its texture was never cleared.
+    {
+        WGPUTexture unsubmitted = mystral::webgpu::getCurrentSwapchainTexture(state);
+        WGPUTextureView view = wgpuTextureCreateView(unsubmitted, nullptr);
+        presentation.currentViewSourceTexture = unsubmitted;
+        drawRed(view);
+        failNextEncoderFinish = true;
+        expect(!mystral::webgpu::blitPresentationTexture(state, view, targetView),
+               "a blit that cannot finish fails");
+        presentation.currentViewSourceTexture = nullptr;
+        const uint64_t before = presentation.linearTextureCreates;
+        WGPUTexture replaced = mystral::webgpu::getCurrentSwapchainTexture(state);
+        expect(presentation.linearTextureCreates == before + 1,
+               "a canvas texture that was not cleared is not handed out again");
+        wgpuTextureRelease(replaced);
+        wgpuTextureViewRelease(view);
+        wgpuTextureRelease(unsubmitted);
+    }
+#endif
+    wgpuTextureViewRelease(targetView);
+    wgpuTextureRelease(target);
+    state->surface = nullptr;
+}
+
+// The cost of one upload frame: batches flushed, sleeps waiting for a block, and clock reads per record. The bytes are read back, so fewer flushes cannot lose a write.
+void runUploadCostContract() {
+    mystral::RuntimeConfig config;
+    config.width = 1;
+    config.height = 1;
+    config.noSdl = true;
+    const auto runtime = mystral::Runtime::create(config);
+    if (!runtime || !runtime->getWebGPUBindingsState()) {
+        expect(false, "headless runtime for the upload cost contract");
+        return;
+    }
+    auto* state = static_cast<mystral::webgpu::BindingsState*>(runtime->getWebGPUBindingsState());
+    auto* engine = state->engine;
+    expect(engine->evalScript(R"JS((async () => {
+      const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+      const buffer = device.createBuffer({size: 32, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST});
+      const read = device.createBuffer({size: 256 + 32, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
+      const texture = device.createTexture({size: [1, 1], format: "rgba8unorm",
+        usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC});
+      globalThis.__tnUploadFrame = () => requestAnimationFrame(() => {
+        for (let i = 0; i < 8; ++i) {
+          device.queue.writeBuffer(buffer, i * 4, new Uint32Array([i + 1]));
+          device.queue.writeTexture({texture}, new Uint8Array([i, 2, 3, 4]), {bytesPerRow: 4}, [1, 1]);
+        }
+        const encoder = device.createCommandEncoder();
+        encoder.copyTextureToBuffer({texture}, {buffer: read, bytesPerRow: 256}, [1, 1]);
+        encoder.copyBufferToBuffer(buffer, 0, read, 256, 32);
+        device.queue.submit([encoder.finish()]);
+        globalThis.__tnUploadFrameRan = true;
+      });
+      globalThis.__tnReadUploads = async () => {
+        await read.mapAsync(GPUMapMode.READ);
+        const bytes = read.getMappedRange();
+        globalThis.__tnUploads = JSON.stringify([Array.from(new Uint8Array(bytes, 0, 4)),
+          Array.from(new Uint32Array(bytes, 256, 8))]);
+        read.unmap();
+        globalThis.__tnUploadsRead = true;
+      };
+      globalThis.__tnUploadSetup = true;
+    })())JS", "tn-upload-cost.js"), "upload cost setup");
+    awaitFlag(runtime.get(), engine, "__tnUploadSetup");
+    auto& staging = state->registries.uploadStaging;
+    const auto runFrame = [&](const char* start, const char* flag) {
+        engine->evalScript(start, "tn-upload-frame.js");
+        awaitFlag(runtime.get(), engine, flag);
+        // Let the queue finish, so every retired block is back before the next frame.
+        for (int pump = 0; pump < 200; ++pump) {
+            runtime->pollEvents();
+            wgpuDevicePoll(state->device, true, nullptr);
+        }
+    };
+    runFrame("__tnUploadFrame()", "__tnUploadFrameRan");
+    const uint64_t flushes = staging.flushes;
+    const uint64_t sleeps = staging.mapSleeps;
+    const uint64_t clockReads = state->profiling.frameOpStreamClockReads;
+    engine->evalScript("__tnUploadFrameRan = false", "tn-upload-reset.js");
+    runFrame("__tnUploadFrame()", "__tnUploadFrameRan");
+    const uint64_t frameFlushes = staging.flushes - flushes;
+    const uint64_t frameSleeps = staging.mapSleeps - sleeps;
+    const uint64_t frameClockReads = state->profiling.frameOpStreamClockReads - clockReads;
+    const uint64_t frameOps = state->profiling.frameOpStreamLastOpCount;
+    std::cout << "[upload-cost] flushes=" << frameFlushes << " sleeps=" << frameSleeps
+              << " clockReads=" << frameClockReads << " ops=" << frameOps << std::endl;
+    expect(frameFlushes == 1, "texture writes do not end the buffer batch: " + std::to_string(frameFlushes));
+    expect(frameSleeps == 0, "a recycled block is used without a sleep: " + std::to_string(frameSleeps));
+    expect(frameClockReads > 0 && frameClockReads <= frameOps + 2,
+           "one clock read per record: " + std::to_string(frameClockReads));
+    engine->evalScript("__tnReadUploads()", "tn-upload-read.js");
+    awaitFlag(runtime.get(), engine, "__tnUploadsRead");
+    expect(engine->toString(engine->getGlobalProperty("__tnUploads")) ==
+               "[[7,2,3,4],[1,2,3,4,5,6,7,8]]",
+           "interleaved uploads landed: " + engine->toString(engine->getGlobalProperty("__tnUploads")));
+}
+#endif
+
+// Pipelines and layouts a game dropped are released when their wrappers are collected. The ones it
+// still holds stay usable.
+void runPipelineReleaseContract() {
+    mystral::RuntimeConfig config;
+    config.width = 1;
+    config.height = 1;
+    config.noSdl = true;
+    auto runtime = mystral::Runtime::create(config);
+    if (!runtime || !runtime->getWebGPUBindingsState()) {
+        expect(false, "headless runtime for the pipeline release contract");
+        return;
+    }
+    auto* state = static_cast<mystral::webgpu::BindingsState*>(runtime->getWebGPUBindingsState());
+    auto* engine = state->engine;
+    expect(engine->evalScript(R"JS((async () => {
+      const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+      const module = device.createShaderModule({code:
+        "@compute @workgroup_size(1) fn main() {}"});
+      const make = () => {
+        const bindGroupLayout = device.createBindGroupLayout({entries: []});
+        const layout = device.createPipelineLayout({bindGroupLayouts: [bindGroupLayout]});
+        globalThis.__tnKeptLayout ??= layout;
+        return device.createComputePipeline({layout, compute: {module, entryPoint: "main"}});
+      };
+      globalThis.__tnKept = make();
+      for (let i = 0; i < 32; ++i) make();
+      globalThis.__tnPipelinesMade = true;
+    })())JS", "tn-pipeline-release.js"), "pipelines created");
+    awaitFlag(runtime.get(), engine, "__tnPipelinesMade");
+    const auto collect = [&]() {
+        for (int pass = 0; pass < 4; ++pass) {
+            engine->clearFrameHandles();
+            engine->gc();
+            runtime->pollEvents();
+        }
+    };
+    collect();
+    const size_t kept = state->registries.computePipelineRegistry.size();
+    std::cout << "[pipeline-release] pipelines held after dropping 32 of 33: " << kept << std::endl;
+    expect(kept == 1, "dropped pipelines are released: " + std::to_string(kept));
+    const size_t layouts = state->registries.ownedResources->bindGroupLayouts.size();
+    std::cout << "[pipeline-release] bind group layouts held: " << layouts << std::endl;
+    expect(layouts == 0, "dropped layouts are released: " + std::to_string(layouts));
+    expect(engine->evalScript(R"JS((() => {
+      const layout = __tnKept.getBindGroupLayout(0);
+      if (!layout) throw new Error("kept pipeline lost its layout");
+    })())JS", "tn-pipeline-kept.js"), "the pipeline still in use stays usable");
+
+    // The one the game still holds is released by teardown, which drops the weak release unrun.
+    const auto owned = state->registries.ownedResources;
+    const size_t live = owned->pipelineLayouts.size();
+    expect(live == 1, "dropped pipeline layouts are released: " + std::to_string(live));
+    runtime.reset();
+    std::cout << "[pipeline-release] pipeline layouts at exit: " << owned->pipelineLayouts.size() << std::endl;
+    expect(owned->pipelineLayouts.empty(), "no pipeline layout is live at exit");
+}
+
+// X104: wgpu-native on Android reports 0 colour bytes per sample and enforces 32. A 0 in JS reads as no limit.
+void runUnreportedLimitsContract() {
+    mystral::RuntimeConfig config;
+    config.width = 1;
+    config.height = 1;
+    config.noSdl = true;
+    const auto runtime = mystral::Runtime::create(config);
+    if (!runtime || !runtime->getWebGPUBindingsState()) {
+        expect(false, "headless runtime for the limits contract");
+        return;
+    }
+    auto* state = static_cast<mystral::webgpu::BindingsState*>(runtime->getWebGPUBindingsState());
+    auto* engine = state->engine;
+    WGPULimits limits = {};
+    limits.maxColorAttachments = 4;  // a reported value stays
+    engine->setGlobalProperty("__tnLimits", mystral::webgpu::limitsObject(state, &limits));
+    expect(engine->evalScript(
+               "if (__tnLimits.maxColorAttachmentBytesPerSample !== 32 || __tnLimits.maxColorAttachments !== 4 ||"
+               " Object.values(__tnLimits).some((value) => !(value > 0))) throw new Error(JSON.stringify(__tnLimits))",
+               "tn-limits.js"),
+           "a limit the API leaves 0 is reported as its WebGPU default");
+    engine->setGlobalProperty("__tnLimits", mystral::webgpu::limitsObject(state, nullptr));
+    expect(engine->evalScript("if (Object.keys(__tnLimits).length !== 0) throw new Error('not empty')",
+                              "tn-limits-failed.js"),
+           "a failed query reports no limit");
+}
+
+// A recorded image copy must convert like the direct call: premultiplied alpha and BGRA order.
+void runExternalImageContract() {
+    mystral::RuntimeConfig config;
+    config.width = 1;
+    config.height = 1;
+    config.noSdl = true;
+    const auto runtime = mystral::Runtime::create(config);
+    if (!runtime || !runtime->getWebGPUBindingsState()) {
+        expect(false, "headless runtime for the external image contract");
+        return;
+    }
+    auto* state = static_cast<mystral::webgpu::BindingsState*>(runtime->getWebGPUBindingsState());
+    auto* engine = state->engine;
+    expect(engine->evalScript(R"JS((async () => {
+      const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+      const source = {width: 1, height: 1, data: new Uint8Array([200, 100, 40, 128])};
+      const make = (format) => device.createTexture({size: [1, 1], format,
+        usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC | GPUTextureUsage.RENDER_ATTACHMENT});
+      const read = async (format, premultipliedAlpha) => {
+        const texture = make(format);
+        device.queue.copyExternalImageToTexture({source}, {texture, premultipliedAlpha}, [1, 1]);
+        const buffer = device.createBuffer({size: 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
+        const encoder = device.createCommandEncoder();
+        encoder.copyTextureToBuffer({texture}, {buffer, bytesPerRow: 256}, [1, 1]);
+        device.queue.submit([encoder.finish()]);
+        await buffer.mapAsync(GPUMapMode.READ);
+        return Array.from(new Uint8Array(buffer.getMappedRange(0, 4))).join(",");
+      };
+      requestAnimationFrame(async () => {
+        globalThis.__tnImage = [await read("rgba8unorm", false), await read("rgba8unorm", true),
+                                await read("bgra8unorm", false)].join(";");
+        globalThis.__tnImageDone = true;
+      });
+    })())JS", "tn-external-image.js"), "external image setup");
+    awaitFlag(runtime.get(), engine, "__tnImageDone");
+    const std::string pixels = engine->toString(
+        engine->evalScriptWithResult("String(__tnImage)", "tn-external-image-read.js"));
+    std::cout << "[external-image] " << pixels << std::endl;
+    expect(pixels == "200,100,40,128;100,50,20,128;40,100,200,128",
+           "recorded image copies convert like the direct call: " + pixels);
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "limits") {
+        runUnreportedLimitsContract();
+        return failures == 0 ? 0 : 1;
+    }
+    if (argc > 1 && std::string(argv[1]) == "external-image") {
+        runExternalImageContract();
+        return failures == 0 ? 0 : 1;
+    }
     if (argc > 1 && (std::string(argv[1]) == "write-buffer-direct" ||
                      std::string(argv[1]) == "write-buffer-stream")) {
         if (argc != 3) {
@@ -1121,9 +1505,31 @@ int main(int argc, char** argv) {
         runWriteBufferContract(std::string(argv[1]) == "write-buffer-direct", argv[2]);
         return failures == 0 ? 0 : 1;
     }
+#if defined(MYSTRAL_WEBGPU_WGPU) && TN_WEBGPU_UPLOAD_STAGING
+    if (argc > 1 && std::string(argv[1]) == "upload-cost") {
+        runUploadCostContract();
+        runCanvasReuseContract();
+        return failures == 0 ? 0 : 1;
+    }
+#endif
     const bool disableStreamControl =
         argc > 1 && std::string(argv[1]) == "disabled-stream-control";
+    if (argc > 1 && std::string(argv[1]) == "pipeline-release") {
+        runPipelineReleaseContract();
+        return failures == 0 ? 0 : 1;
+    }
     runContract(disableStreamControl);
+    if (!disableStreamControl) {
+        runPipelineReleaseContract();
+        runExternalImageContract();
+        runUnreportedLimitsContract();
+    }
+#if defined(MYSTRAL_WEBGPU_WGPU) && TN_WEBGPU_UPLOAD_STAGING
+    if (!disableStreamControl) {
+        runUploadCostContract();
+        runCanvasReuseContract();
+    }
+#endif
     // Compiled frame plans run after the default contract, and only then: the recorder reads the
     // diagnostic override when the device is created, so a forced-plan runtime would change what the assertions
     // above are looking at.

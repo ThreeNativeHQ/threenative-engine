@@ -225,6 +225,135 @@ describe("gltfOf loader thread", () => {
     expect(model?.scenes).toHaveLength(2);
   });
 
+  it("gives the browser the pictures inside a GLB, and leaves a refused one to the engine's decoder", async () => {
+    const encoder = new TextEncoder();
+    const json = JSON.stringify({
+      bufferViews: [
+        { buffer: 0, byteLength: 4 },
+        { buffer: 0, byteLength: 4, byteOffset: 4 },
+        { buffer: 0, byteLength: 4, byteOffset: 8 },
+      ],
+      images: [
+        { uri: "beside.png" },
+        { bufferView: 0, mimeType: "image/jpeg" },
+        { bufferView: 1, mimeType: "image/ktx2" },
+        { bufferView: 2, mimeType: "image/png" },
+      ],
+    });
+    const text = encoder.encode(json.padEnd(Math.ceil(json.length / 4) * 4));
+    const glb = new Uint8Array(20 + text.length + 8 + 12);
+    const words = new DataView(glb.buffer);
+    [0x46546c67, 2, glb.length, text.length, 0x4e4f534a].forEach((word, i) =>
+      words.setUint32(i * 4, word, true),
+    );
+    glb.set(text, 20);
+    words.setUint32(20 + text.length, 12, true);
+    glb.set(encoder.encode("goodktx2bad!"), 28 + text.length);
+
+    const heap = new Uint8Array(new SharedArrayBuffer(64 * 1024));
+    const taken: number[][] = [];
+    const calls: string[] = [];
+    let next = 8;
+    const abi = {
+      HEAPU8: heap,
+      wasmMemory: { buffer: heap.buffer },
+      UTF8ToString: () => "",
+      _tnw_web_load_error: () => 0,
+      _tnw_web_load_gltf: () => 1,
+      _tnw_web_gltf_image: (...image: number[]) => {
+        taken.push(image);
+        return 0;
+      },
+      _tnw_web_gltf_files_clear: () => calls.push("clear"),
+      _tnw_web_load_gltf_begin: () => calls.push(`begin after ${String(taken.length)}`) && 1,
+      _tnw_web_load_gltf_completion: () => 16,
+      _tnw_web_load_gltf_done: () => 1,
+      _tnw_web_load_gltf_finish: () => 0,
+      tnImages: undefined as Map<number, unknown> | undefined,
+    };
+    const decoded: string[] = [];
+    vi.stubGlobal("createImageBitmap", async (blob: Blob, options: ImageBitmapOptions) => {
+      expect(options).toEqual({ premultiplyAlpha: "none" });
+      const content = await blob.text();
+      decoded.push(`${blob.type} ${content}`);
+      if (content === "bad!") throw new DOMException("no picture", "InvalidStateError");
+      return { height: 3, width: 2 };
+    });
+    const gltf = gltfOf(abi as never, 1, {
+      alloc: (size) => {
+        next += Math.max(8, size);
+        return next;
+      },
+      keyOf: (pointer) => ({ pointer }) as never,
+      scoped: (work) => work(),
+    });
+    await gltf.loadGltfAsync?.(glb);
+    vi.unstubAllGlobals();
+    expect(decoded).toEqual(["image/jpeg good", "image/png bad!"]);
+    const [id] = [...(abi.tnImages?.keys() ?? [])];
+    expect(taken).toEqual([[1, id, 2, 3]]);
+    expect(calls).toEqual(["begin after 1", "clear"]);
+  });
+
+  it("waits on the right word when the engine's memory is past 2 GB", async () => {
+    // A pointer comes back from Wasm as a signed i32, so an address past 2 GB is negative: every model
+    // of a large game failed with `Invalid atomic access index` from 0.3.37 to 0.3.43.
+    const heap = new Uint8Array(new SharedArrayBuffer(1024));
+    let done = 0;
+    let next = 8;
+    const waited: number[] = [];
+    const waitAsync = Object.getOwnPropertyDescriptor(Atomics, "waitAsync");
+    Object.defineProperty(Atomics, "waitAsync", {
+      configurable: true,
+      value: (_words: Int32Array, index: number) => {
+        waited.push(index);
+        done = 1;
+        return { async: false, value: "ok" };
+      },
+    });
+    try {
+      const gltf = gltfOf(
+        {
+          HEAPU8: heap,
+          _tnw_web_load_error: () => 0,
+          _tnw_web_gltf_files_clear: () => 0,
+          _tnw_web_gltf_file: () => 0,
+          _tnw_web_load_gltf: () => 1,
+          _tnw_web_load_gltf_begin: () => 7,
+          _tnw_web_load_gltf_completion: () => (2 ** 31 + 64) | 0,
+          _tnw_web_load_gltf_done: () => done,
+          _tnw_web_load_gltf_finish: (
+            _c: number,
+            _ticket: number,
+            _out: number,
+            _cap: number,
+            count: number,
+            scenes: number,
+          ) => {
+            new DataView(heap.buffer).setUint32(count, 1, true);
+            new DataView(heap.buffer).setUint32(scenes, 1, true);
+            return 0;
+          },
+        } as never,
+        1,
+        {
+          alloc: (size: number) => {
+            const pointer = next;
+            next += Math.max(8, size);
+            return pointer;
+          },
+          keyOf: (pointer) => ({ pointer }) as never,
+          scoped: (work) => work(),
+        },
+      );
+      await gltf.loadGltfAsync?.(new Uint8Array(16));
+      expect(waited).toEqual([(2 ** 31 + 64) / 4]);
+    } finally {
+      if (waitAsync === undefined) Reflect.deleteProperty(Atomics, "waitAsync");
+      else Object.defineProperty(Atomics, "waitAsync", waitAsync);
+    }
+  });
+
   it("polls the ticket where Atomics.waitAsync is missing instead of parsing on the main thread", async () => {
     const heap = new Uint8Array(new SharedArrayBuffer(1024));
     const words = new Int32Array(heap.buffer);
@@ -282,5 +411,61 @@ describe("gltfOf loader thread", () => {
     } finally {
       if (waitAsync !== undefined) Object.defineProperty(Atomics, "waitAsync", waitAsync);
     }
+  });
+
+  it("reaches a ticket and scratch in memory that a worker grew after the last view refresh", async () => {
+    const memory = new WebAssembly.Memory({ initial: 1, maximum: 4, shared: true });
+    const stale = new Uint8Array(memory.buffer);
+    memory.grow(1);
+    // Everything the engine hands out now lies past the end of the view that this thread holds.
+    const words = new Int32Array(memory.buffer);
+    const completion = stale.byteLength + 16;
+    let next = stale.byteLength + 64;
+    const side = new Uint8Array([1, 2, 3, 4]);
+    const abi = {
+      HEAPU8: stale,
+      HEAPF64: new Float64Array(stale.buffer),
+      wasmMemory: memory,
+      lengthBytesUTF8: (text: string) => text.length,
+      stringToUTF8: () => {},
+      UTF8ToString: () => "",
+      _tnw_web_load_error: () => 0,
+      _tnw_web_gltf_files_clear: () => 0,
+      _tnw_web_gltf_file: () => 0,
+      _tnw_web_load_gltf: () => 1,
+      _tnw_web_load_gltf_begin: () => 7,
+      _tnw_web_load_gltf_completion: () => completion,
+      _tnw_web_load_gltf_done: () => Atomics.load(words, completion / 4),
+      _tnw_web_load_gltf_finish: (
+        _c: number,
+        _ticket: number,
+        _out: number,
+        _cap: number,
+        count: number,
+        scenes: number,
+      ) => {
+        new DataView(memory.buffer).setUint32(count, 1, true);
+        new DataView(memory.buffer).setUint32(scenes, 1, true);
+        return 0;
+      },
+    };
+    const gltf = gltfOf(abi as never, 1, {
+      alloc: (size: number) => {
+        const pointer = next;
+        next += Math.ceil(Math.max(8, size) / 8) * 8;
+        return pointer;
+      },
+      keyOf: (pointer) => ({ pointer }) as never,
+      scoped: (work) => work(),
+    });
+    const loading = gltf.loadGltfAsync?.(
+      new Uint8Array(16),
+      new Map([["side.bin", side]]) as never,
+    );
+    setTimeout(() => {
+      Atomics.store(words, completion / 4, 1);
+      Atomics.notify(words, completion / 4);
+    }, 5);
+    expect((await loading)?.scenes).toHaveLength(1);
   });
 });

@@ -1,5 +1,6 @@
 // The renderer: shader programs: layouts, the material, depth and auxiliary programs, and their reuse. PRD-840 split renderer.cpp by concern; renderer_internal.h holds what they share.
 #include "engine/renderer/renderer_internal.h"
+#include "engine/renderer/compile_meter.h"
 
 namespace tn::engine {
 
@@ -138,6 +139,8 @@ Renderer::Program* Renderer::program(MaterialKind kind, const shader::VertexVari
         return found->second ? found->second.get() : refuse(refusedPrograms_.at(key));
     }
     // PRD-876 Phase 1: past the cache, this call compiles the program however it resolves.
+    if (textures_->betweenUploads) textures_->betweenUploads();
+    const CompileMeter meter("program");
     waste::debugAdd(waste::counters().programBuilds);
     const auto refuseBuild = [&](const std::string& why) -> Program* {
         programs_[key] = nullptr;
@@ -167,6 +170,7 @@ Renderer::Program* Renderer::program(MaterialKind kind, const shader::VertexVari
         return &built;
     }
     shader::StandardPrograms source;
+    waste::debugAdd(waste::counters().programSources);
     try {
         switch (kind) {
         case MaterialKind::Standard: source = shader::buildStandard(shader::StandardMaterial{}, vv, layout); break;
@@ -194,7 +198,29 @@ Renderer::Program* Renderer::program(MaterialKind kind, const shader::VertexVari
     Program& built = add(key, std::move(vertex), std::move(fragment));
     lit(built);
     rememberEqual(built, std::move(canonical), std::move(serials));
+    // A sprite's other stages are built as a Basic mesh's, which is another source.
+    sourceOf_ = vv.sprite ? nullptr : &built;
+    if (sourceOf_) lastSource_ = std::move(source);
     return &built;
+}
+
+/**
+ * The built program of the material again, for the stages that change its outputs. A warm-up asks for the post targets
+ * and the depth prepass right after the program itself, so the last source is kept: one build for the three stages.
+ */
+shader::StandardPrograms Renderer::programSource(const Program& program) {
+    if (sourceOf_ == &program) return lastSource_;
+    waste::debugAdd(waste::counters().programSources);
+    const shader::VertexVariant& variant = program.variant;
+    const shader::LightLayout layout{program.lightKinds};
+    switch (program.kind) {
+    case MaterialKind::Standard: return shader::buildStandard(shader::StandardMaterial{}, variant, layout);
+    case MaterialKind::Lambert: return shader::buildLambert(variant, layout);
+    case MaterialKind::Phong: return shader::buildPhong(variant, layout);
+    case MaterialKind::Physical: return shader::buildPhysical(shader::StandardMaterial{}, variant, layout);
+    case MaterialKind::Basic: return shader::buildBasic(variant);  // unlit: only a custom MRT slot is written
+    }
+    return {};
 }
 
 // The same builder run again with one output per target. Every uniform, texture and varying is created in the same
@@ -217,7 +243,6 @@ const shader::StageModule* Renderer::auxFragment(Program& program, uint8_t mask,
     // whose lit fragment exports `out.normal` may leave the shared geometry-normal pass.
     waste::count(waste::counters().auxFragments);
     const shader::VertexVariant& variant = program.variant;
-    const shader::LightLayout layout{program.lightKinds};
     const auto store = [&](std::unique_ptr<shader::StageModule> module) -> const shader::StageModule* {
         const auto* result = module.get();
         if (slots.empty()) program.aux[mask] = std::move(module);
@@ -225,14 +250,7 @@ const shader::StageModule* Renderer::auxFragment(Program& program, uint8_t mask,
         return result;
     };
     try {
-        shader::StandardPrograms source;
-        switch (program.kind) {
-        case MaterialKind::Standard: source = shader::buildStandard(shader::StandardMaterial{}, variant, layout); break;
-        case MaterialKind::Lambert: source = shader::buildLambert(variant, layout); break;
-        case MaterialKind::Phong: source = shader::buildPhong(variant, layout); break;
-        case MaterialKind::Physical: source = shader::buildPhysical(shader::StandardMaterial{}, variant, layout); break;
-        case MaterialKind::Basic: source = shader::buildBasic(variant); break;  // unlit: only a custom MRT slot is written
-        }
+        shader::StandardPrograms source = programSource(program);
         auto& f = source.fragment;
         if (!f.diagnostics().empty()) return store(nullptr);
         const std::size_t varyings = f.varyings().size();
@@ -310,26 +328,23 @@ const shader::StageModule* Renderer::auxFragment(Program& program, uint8_t mask,
 // same order, so the layout equals the program's own and the draw's bind groups are valid for it; checked, not assumed.
 const shader::StageModule* Renderer::basePassAuxFragment(Program& program, uint8_t mask,
                                                          const std::vector<std::string>& slots, bool zeroNamed) {
+    auto& last = program.lastBaseAux;
+    if (last.module && last.mask == mask && last.zeroNamed == zeroNamed && last.slots == slots) return last.module->get();
+    ++baseAuxKeys_;
     std::string slotKey = (zeroNamed ? "z" : "n") + std::to_string(mask) + "|";
     for (const auto& name : slots) slotKey += std::to_string(name.size()) + ":" + name + ";";
+    const auto hold = [&](const std::unique_ptr<shader::StageModule>& module) -> const shader::StageModule* {
+        last.module = &module, last.slots = slots, last.mask = mask, last.zeroNamed = zeroNamed;
+        return module.get();
+    };
     const auto cached = program.baseAux.find(slotKey);
-    if (cached != program.baseAux.end()) return cached->second.get();
+    if (cached != program.baseAux.end()) return hold(cached->second);
     const auto store = [&](std::unique_ptr<shader::StageModule> module) -> const shader::StageModule* {
-        const auto* result = module.get();
-        program.baseAux.emplace(slotKey, std::move(module));
-        return result;
+        return hold(program.baseAux.emplace(slotKey, std::move(module)).first->second);
     };
     const shader::VertexVariant& variant = program.variant;
-    const shader::LightLayout layout{program.lightKinds};
     try {
-        shader::StandardPrograms source;
-        switch (program.kind) {
-        case MaterialKind::Standard: source = shader::buildStandard(shader::StandardMaterial{}, variant, layout); break;
-        case MaterialKind::Lambert: source = shader::buildLambert(variant, layout); break;
-        case MaterialKind::Phong: source = shader::buildPhong(variant, layout); break;
-        case MaterialKind::Physical: source = shader::buildPhysical(shader::StandardMaterial{}, variant, layout); break;
-        case MaterialKind::Basic: source = shader::buildBasic(variant); break;
-        }
+        shader::StandardPrograms source = programSource(program);
         auto& f = source.fragment;
         if (!f.diagnostics().empty()) return store(nullptr);
         const std::size_t varyings = f.varyings().size();
@@ -395,16 +410,8 @@ const shader::StageModule* Renderer::prepassFragment(Program& program) {
     if (program.prepassBuilt) return program.prepass.get();
     program.prepassBuilt = true;
     const shader::VertexVariant& variant = program.variant;
-    const shader::LightLayout layout{program.lightKinds};
     try {
-        shader::StandardPrograms source;
-        switch (program.kind) {
-        case MaterialKind::Standard: source = shader::buildStandard(shader::StandardMaterial{}, variant, layout); break;
-        case MaterialKind::Lambert: source = shader::buildLambert(variant, layout); break;
-        case MaterialKind::Phong: source = shader::buildPhong(variant, layout); break;
-        case MaterialKind::Physical: source = shader::buildPhysical(shader::StandardMaterial{}, variant, layout); break;
-        case MaterialKind::Basic: source = shader::buildBasic(variant); break;
-        }
+        shader::StandardPrograms source = programSource(program);
         auto& f = source.fragment;
         if (!f.diagnostics().empty()) return nullptr;
         if (variant.alphaToCoverage && source.alpha == shader::kInvalid) return nullptr;
@@ -462,6 +469,8 @@ Renderer::Program& Renderer::depthProgram(const shader::VertexVariant& variant, 
     const bool sharedView = sharedViewEnabled();
     const std::string key = std::string(masked ? "depth-masked|" : "depth|") + kind.key() + (sharedView ? "|sv1" : "|sv0");
     if (const auto found = programs_.find(key); found != programs_.end()) return *found->second;
+    if (textures_->betweenUploads) textures_->betweenUploads();
+    const CompileMeter meter("program");
     waste::debugAdd(waste::counters().programBuilds);  // PRD-876 Phase 1: the depth pass's own build
     std::string canonical;
     std::vector<std::string> serials;

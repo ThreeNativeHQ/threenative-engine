@@ -45,8 +45,6 @@ class PerspectiveCamera;
 struct GpuJointScene {
     struct MeshPart {
         std::weak_ptr<SkinnedMesh> mesh;
-        const void* geometry = nullptr;
-        const void* material = nullptr;
     };
     struct Rig {
         std::weak_ptr<SkinnedMesh> mesh;
@@ -55,8 +53,6 @@ struct GpuJointScene {
         std::weak_ptr<Object3D> placement;
         std::vector<MeshPart> parts;
         const void* skeleton = nullptr;
-        const void* geometry = nullptr;
-        const void* material = nullptr;
         Matrix bind{};
         uint32_t outputBase = 0;
         bool hasArmature = false;
@@ -333,7 +329,7 @@ struct DrawItem {
     // three's geometry.setIndirect (PRD-857): the record a GPU kernel fills, read by the draw in place of
     // instanceCount; the byte offset of this geometry's record in it. Null draws direct.
     BufferStore* indirect = nullptr;
-    uint64_t indirectOffset = 0;
+    IndirectOffset indirectOffset{};
     bool sprite = false, spriteSizeAttenuation = true;
     std::array<double, 2> spriteCenter{0.5, 0.5};
     double spriteRotation = 0;
@@ -591,10 +587,11 @@ public:
     /** The main renderer's scene colour and depth this target's materials read by name. A bind group built over views the
      *  main renderer has since replaced (a resize, or temporal AA replacing multisampling) holds textures that keep their
      *  last frame, so replaced views rebuild the groups. */
-    void setSourceAttachments(WGPUTextureView color, WGPUTextureView depth) {
-        const bool replaced = color != sourceScene_ || depth != sourceDepth_;
-        sourceScene_ = color;
-        sourceDepth_ = depth;
+    void setSourceAttachments(Renderer& main) {
+        const bool replaced = sourceScene_ != main.sceneView_ || sourceDepth_ != main.depthView_;
+        source_ = &main;
+        sourceScene_ = main.sceneView_;
+        sourceDepth_ = main.depthView_;
         if (replaced) rebuildGroups();
     }
     /** A render target's renderer is read through `sceneColorView()` and `readProbePixels()`, never as a finished frame: its output pass would draw an image nothing reads. */
@@ -613,7 +610,8 @@ public:
     }
     /** The renderer whose post render-to-texture passes this target's materials sample (a material node may read one). */
     void setPostSource(const Renderer* main) { postSource_ = main; }
-    WGPUTextureView sceneDepthView() const { return depthView_; }
+    /** The scene depth, single-sampled, for a target that samples it: every later canvas frame resolves it (drawsCanvas). */
+    WGPUTextureView sceneDepthView();
     WGPUTextureView sceneColorView() const { return sceneView_; }
     /** An array render target's storage: `layers` 2D images of the scene colour's size and format, `levels` mips each. */
     WGPUTexture createLayerArray(uint32_t width, uint32_t height, uint32_t layers, uint32_t levels);
@@ -626,6 +624,13 @@ public:
     WGPUTextureView outputColorView() const { return colorView_; }
     /** The format the scene colour is drawn and read in: RGBA16Float, RGBA32Float for a FloatType render target, RG16Float/RG32Float for an RGFormat one (a 32-bit target is never multisampled). */
     void setSceneFormat(WGPUTextureFormat format);
+    /**
+     * This renderer draws the game's canvas and picks its own targets. With no tone mapping, no display encode and no
+     * post graph, the output pass is a copy, so the scene draws into 8-bit colour as three draws straight to its canvas
+     * (Renderer._getFrameBufferTarget), and a multisampled frame resolves into an RGBA8 canvas with no output pass. A
+     * multisampled depth resolves only for a frame that reads it.
+     */
+    void drawsCanvas();
     /** True when a blended draw into RGBA32Float is valid on this device (float32-blendable); `forceHalfFloatTargets` says no, for tests. */
     bool float32Blendable() const { return !forceHalfFloatTargets_ && wgpuDeviceHasFeature(device_, WGPUFeatureName_Float32Blendable); }
     void forceHalfFloatTargets(bool force) { forceHalfFloatTargets_ = force; }
@@ -677,6 +682,8 @@ public:
     [[nodiscard]] const std::map<std::size_t, std::vector<CasterRecord>>& casterRecords() const { return casterRecords_; }
     /** Morph-target packs this renderer ran: one per geometry revision and target write, not one per frame. */
     [[nodiscard]] uint64_t morphPackCount() const { return morphPacks_; }
+    /** The morph target floats that the last frame's draws read. */
+    [[nodiscard]] size_t morphDataFloats() const { return storages_.at("morphData").data.size(); }
     void cutVirtualShadows() { virtualCut_ = true; }
     void setOutput(const OutputState& output);
     /** A post pass between the scene and the output transform; null draws the scene straight out. */
@@ -717,6 +724,8 @@ public:
 
     /** Reallocates the targets; the next render draws at the new extent. Zero sizes clamp to 1. */
     void setSize(uint32_t width, uint32_t height);
+    /** The host's last use of the finished frame, called on the game thread before setSize releases it. */
+    std::function<void()> beforeTargetsChange;
     /** Scene fraction; applies only while the temporal resolve reconstructs the display frame. */
     void setRenderScale(float scale);
     bool temporalUpscale() const { return traa_ != nullptr; }
@@ -745,11 +754,9 @@ public:
 
     /** Batch orders preserve the submission order of eligible draws and every transparent separator. */
     enum class BatchFilter { None, Standard, Virtual };
-    /** stateFirst (PRD-754): opaque draws order by program state, not depth, so a camera turn keeps the order and
-     *  the recorded bundle; it holds only when every opaque draw writes depth and colour (then order cannot change
-     *  a pixel but at exactly equal depth), else the frame keeps three's depth order. */
+    /** three's RenderList order: opaque draws front to back, then transparent draws back to front. */
     static std::vector<std::pair<double, const DrawItem*>> sortDraws(std::span<const DrawItem> items,
-                                                                  const CameraState& camera, bool stateFirst = false,
+                                                                  const CameraState& camera,
                                                                   BatchFilter filter = BatchFilter::None);
 
     /**
@@ -788,11 +795,22 @@ public:
     std::size_t deferredTargets() const { return deferred_.size(); }
     /** True from `renderDeferred` until `encodePending` returns: the game thread plans nothing meanwhile. */
     bool framePending() const { return pendingEncode_ || encoding_; }
+    /**
+     * On: compileAsync queues the geometry of what it compiles, and `sendQueuedGeometry` sends it in parts. Off (the
+     * default, and behind a loading cover): compileAsync sends all of it at once. A browser copies each write to its GPU
+     * process and stops the page when that falls behind: one 14 MB mesh stopped a running game for 75 to 110 ms.
+     */
+    void paceGeometry(bool on) { pacesGeometry_ = on; }
+    /** Sends the next part of the queued geometry, at most once per frame however many compilations ask. */
+    void sendQueuedGeometry(double nowMs);
+    /** Everything compileAsync queued so far is on the GPU once geometrySettled() reaches this number. */
+    uint64_t geometryQueued() const;
+    uint64_t geometrySettled() const;
     /** Pipeline preparation only: shares render's planning, submits no frame. */
     std::vector<std::shared_ptr<PipelineCompilation>> compileAsync(std::span<const DrawItem> items,
         const CameraState& camera, const LightState& lights, WGPUTextureFormat outputFormat = WGPUTextureFormat_RGBA8Unorm,
         std::span<const DirtyPrimitive> dirtyPrimitives = {}, bool hasDirtyTracking = false,
-        uint64_t topologyVersion = 0);
+        uint64_t topologyVersion = 0, bool sendGeometry = false);
     /**
      * Frame-pumped PMREM (PRD-573): submits at most one retained full-quality packet of the single
      * in-flight environment preparation and reports whether every environment the frame samples is
@@ -801,6 +819,8 @@ public:
      * RenderDatabase::render, so one mechanism serves both.
      */
     bool prepareEnvironments(std::span<const DrawItem> items);
+    /** Advances a running bake, which needs no items. True while it runs: a caller that waits for it walks no scene. */
+    bool bakingEnvironment();
     /** True while the last render() skipped its frame for an environment that is not baked yet. */
     bool environmentPending() const { return environmentPending_; }
     /**
@@ -830,9 +850,12 @@ public:
      * steady UI costs one draw and no copy. A null `pixels` removes the overlay. With a GPU thread the upload
      * runs there from `pixels` itself, which must stay valid until that thread's next wait() (a UI overlay
      * frame is valid until the next uiOverlayFrame call, which the player makes only after that wait).
+     * `dirty` is what changed since the version `base`: only that is uploaded when `base` is what is shown now.
      */
     void setOverlay(const uint8_t* pixels, uint32_t width, uint32_t height, uint64_t version, uint32_t stride = 0,
-                    bool bgra = false);
+                    bool bgra = false, std::vector<GpuResources::TextureRect> dirty = {}, uint64_t base = 0);
+    /** As above, for a UI picture that is on the graphics card already. `done` gives the picture back. */
+    void setSharedOverlay(const GpuResources::SharedPicture& picture, GpuResources::SharedDone done);
     /** How many overlay frames setOverlay uploaded: a steady UI adds none. */
     uint64_t overlayUploads() const { return overlayUploads_; }
     /** Bytes of map pixels written from the CPU by this renderer and its siblings: level 0 only, the GPU builds the mips. */
@@ -855,8 +878,16 @@ public:
      * How the host copies its decoded image (Texture::external) into level 0 of `texture`, flipped
      * when `flipY`: the web host's copyExternalImageToTexture. Returns false when it cannot.
      */
-    using ExternalImageCopy = std::function<bool(uint32_t image, WGPUTexture texture, bool flipY)>;
+    using ExternalImageCopy = std::function<bool(uint32_t image, WGPUTexture texture, bool flipY, bool premultiplyAlpha)>;
     void setExternalImageCopy(ExternalImageCopy copy) { textures_->copyExternal = std::move(copy); }
+    /**
+     * Called before each texture upload, new geometry buffer and program build, on the thread that does it: the work
+     * of a render that can take most of a second when a world first shows. The last finished frame is still whole there.
+     */
+    void setBetweenUploads(std::function<void()> call) {
+        geometry_->cache.betweenUploads = call;
+        textures_->betweenUploads = std::move(call);
+    }
     /**
      * The next render() draws its output pass straight into `target`, a view of `format`, in place
      * of the intermediate RGBA8 frame and the blitTo that copies it: a presented frame costs one
@@ -949,6 +980,7 @@ public:
         /** PRD-754: the draws the main pass recorded into its bundle this frame (zero while it holds), why its key
          *  moved (RecordCause), and the wall ms spent recording bundles and encoding the shadow passes directly. */
         uint32_t mainRecorded = 0, shadowRecorded = 0;
+        uint32_t mainBundles = 0;  // the bundles made for the main pass
         uint8_t recordCause = 0;
         double recordMs = 0, shadowEncodeMs = 0;
         /** The shadow maps (sun or lamp, not virtual) kept from the last frame because nothing they draw changed: their
@@ -1056,6 +1088,10 @@ public:
      *  A/B of the meters' own cost) turns them off for every renderer. On by default; the totals stand while off. */
     static void setCpuMeters(bool enabled);
     static bool cpuMeters();
+    /** The vertex buffers, index buffers and view groups that draws had to set so far; one already set is not counted. */
+    uint64_t stateCommands() const { return stateCommands_; }
+    /** Text keys built to find a program's base-pass fragment: one when the frame's targets change, none per draw. */
+    uint64_t baseAuxKeys() const { return baseAuxKeys_; }
     /** Whether this renderer's stages are metered: the switch above, and not a sibling (a render target's or a reflection's
      *  totals are never published, so its clock reads would be a cost with no reader). */
     bool metered() const { return cpuMetered_ && cpuMeters(); }
@@ -1134,6 +1170,8 @@ public:
         }
         return deviceLimits_;
     }
+    /** The most colours one 4x pass may resolve here: 4 where Dawn starts passes without dynamic rendering. */
+    std::size_t maxResolvedColours();
     /** Device limit reads so far; a test bounds it. */
     uint32_t deviceLimitReads() const { return deviceLimitReads_; }
     /** Whether the device has a feature enabled (a feature the device was not asked for answers false). */
@@ -1165,7 +1203,7 @@ private:
         kSpecularIntensityMapUvTransform, kClearcoatMapUvTransform, kClearcoatRoughnessMapUvTransform,
         kClearcoatNormalMapUvTransform, kAnisotropyMapUvTransform, kAoMapIntensity, kClearcoat, kClearcoatRoughness, kClearcoatNormalScale, kBumpScale,
         kPmremMaxMip, kPmremRotation, kScreenSize, kCameraNear, kCameraFar,
-        kModelNormalMatrix, kSubsurfaceColor, kShadowNoiseFrame, kViewMipBias, kAnisotropyVector, kGpuCullIdBase, kVsmRecordBase, kSlotCount
+        kModelNormalMatrix, kSubsurfaceColor, kShadowNoiseFrame, kViewMipBias, kAnisotropyVector, kGpuCullIdBase, kVsmRecordBase, kReflectivity, kSlotCount
     };
     // Per direct light i, `light{i}<Field>` (shader::LightLayout).
     enum LightField : uint8_t { kLightColor, kLightDirection, kLightPosition, kLightDistance, kLightDecay, kLightAxis,
@@ -1227,6 +1265,9 @@ private:
         // What the program was built from, so auxFragment() can build the same fragment again with more outputs.
         MaterialKind kind = MaterialKind::Standard;
         shader::VertexVariant variant;
+        /** A program outlives its materials, so every 256 plans it lets go of its variant's node graphs, which own the
+         *  textures they sample. The next draw brings its own equal ones, from a material that is alive. */
+        bool graphsDropped = false;
         std::string lightKinds;
         /** Built for a material lightsNode (the key's `#id,id,` tail): the ids of the lights it sums, so the frame slab
          *  writes only their ambient and hemisphere terms. */
@@ -1241,6 +1282,13 @@ private:
         std::map<std::string, std::unique_ptr<shader::StageModule>> auxMrt;
         /** PRD-914: the base-pass fragment that keeps `color` and adds the post targets, keyed like auxMrt. */
         std::map<std::string, std::unique_ptr<shader::StageModule>> baseAux;
+        /** The last fragment baseAux gave, and what it was asked for: every draw of a frame asks for the same. */
+        struct {
+            const std::unique_ptr<shader::StageModule>* module = nullptr;
+            std::vector<std::string> slots;
+            uint8_t mask = 0;
+            bool zeroNamed = false;
+        } lastBaseAux;
         /** What its stage modules alone decide about a draw of it (FM3): resolved once, never re-scanned. */
         DrawProbes probes;
         /** PRD-888: the program's masked depth-only fragment (prepassFragment), built on first request. */
@@ -1272,6 +1320,7 @@ private:
      * serve it; null when the builder refuses, the layout differs or the fragment has side effects.
      */
     const shader::StageModule* prepassFragment(Program& program);
+    shader::StandardPrograms programSource(const Program& program);
     void buildLayouts(Program& program);
     /** The program for a material kind, vertex variant and light layout, built on first use; null
      *  when its WGSL is invalid, which is reported once in diagnostics() and its draws are skipped,
@@ -1456,6 +1505,7 @@ private:
     /** Creates light `light`'s virtual-shadow depth map and view once; true when it did. */
     bool ensureVirtualShadowMap(std::size_t light);
     void releaseTargets();
+    void chooseSceneFormat();
     void resolveDepth(WGPUCommandEncoder encoder);  // 4x: depth_ takes sample 0 of msaaDepth_
     GpuStatus readRgba16(WGPUTexture texture, ReadbackCallback done, uint32_t texelBytes = 8, uint32_t layer = 0,
                          uint32_t level = 0);
@@ -1496,12 +1546,17 @@ private:
     // (a test, a capture) budgets no uploads, so its first frame never depends on CPU load.
     bool revealed_ = false;
     bool switchingPost_ = false;
+    bool pacesGeometry_ = false;
+    double geometrySentAt_ = -1e9;
+    bool sendsGeometry_ = false;  // inside compileAsync: the vertices travel while the pipelines compile
     bool precaching_ = false;  // inside compileAsync: a program built there is precache work, never a late draw
     std::uint64_t lateProgramBuilds_ = 0;
     std::shared_ptr<PipelineLayoutCache> layouts_;
     // By MaterialKind, vertex variant (0 plain, 1 instanced, 2 instanced with instanceColor) and light
     // layout; held by pointer so a frame's plan keeps its addresses while new programs are added.
     std::map<std::string, std::unique_ptr<Program>> programs_;  // a null entry: refused, never retried
+    const Program* sourceOf_ = nullptr;  // the program `lastSource_` built; programs_ keeps every entry
+    shader::StandardPrograms lastSource_;
     std::map<std::string, std::string> refusedPrograms_;          // why, reported each frame it skips draws
     struct EqualProgram { const Program* program; std::vector<std::string> serials; };
     std::unordered_map<std::string, EqualProgram> equalPrograms_;  // by canonical key: see equalStages()
@@ -1510,6 +1565,7 @@ private:
     // Moves whenever the per-draw bind groups (mapGroups_) are released, so a DrawCache's group
     // handles built under an older epoch are never reused.
     uint64_t groupEpoch_ = 0;
+    uint64_t viewEpoch_ = 0;  // moves when a map's view does: a draw looks its group up again, and no group is dropped
     bool writesOutput_ = true;
     bool skipShadows_ = false;
     WGPUTexture lut_ = nullptr;
@@ -1545,7 +1601,7 @@ private:
         std::vector<std::size_t> candidateIndices;
         std::vector<shadows::CasterState> changedStatesScratch, statesScratch;
         std::vector<uint64_t> emptiedScratch, removedScratch;
-        std::vector<Box3> rungChangedScratch;
+        std::vector<Box3> rungChangedScratch, indirectBounds;
         std::vector<std::size_t> dynamicIndices;  // re-evaluated every frame: deformed, tracked or pinned casters
         std::vector<std::size_t> depthSlots, receiverSlots;
         std::vector<uint32_t> incrementalMarks;
@@ -1563,6 +1619,7 @@ private:
     };
     std::map<std::size_t, VirtualShadow> virtualShadows_;
     /** FS11: `virtualShadows_`' caster bookkeeping, indexed by the draw's position in `items`. */
+    std::vector<std::size_t> indirectCasters_;
     std::map<std::size_t, std::vector<CasterRecord>> casterRecords_;
     /** Each shadow light's caster records kept across frames: a caster whose inputs did not move is not rebuilt (PRD-872). */
     std::map<std::size_t, shadows::CasterPlan> casterPlan_;
@@ -1603,12 +1660,14 @@ private:
         std::vector<uint8_t> uploadRowPadding;
         std::unordered_set<uint64_t> pendingUploads;  // resumable uploads, by texture id
         uint64_t generation = 0;  // moves when a record's view is replaced or released
+        std::vector<WGPUTextureView> supersededViews;  // coarser views of live textures, held so no address comes back
         uint64_t uploadBytes = 0;
         uint64_t frameUploadBytes = 0;
         std::chrono::steady_clock::duration frameUploadTime{};
         bool limitUpload = false;
         bool allocatedUploadSlot = false;
         ExternalImageCopy copyExternal;
+        std::function<void()> betweenUploads;
         ~MaterialTextureStore();
     };
     std::shared_ptr<MaterialTextureStore> textures_ = std::make_shared<MaterialTextureStore>();
@@ -1624,12 +1683,14 @@ private:
     /** A shared map texture's view went away: drop the groups bound to views, here and (by generation) in siblings. */
     void texturesChanged();
     bool overlayBgra_ = false;
-    std::vector<uint8_t> overlayRows_;  // a padded frame's rows, packed for the upload
     Handle presented_;  // readPresented's RGBA8 copy of the presented frame
     WGPUTextureView presentedView_ = nullptr;
     uint32_t presentedWidth_ = 0, presentedHeight_ = 0;
     WGPUTexture depth_ = nullptr;
     WGPUTextureView colorView_ = nullptr;
+    bool canvas_ = false;     // drawsCanvas()
+    bool depthRead_ = false;  // something outside the frame's own passes has asked for depth_
+    bool colorRead_ = false;  // ...or a render target's material samples sceneColor_
     bool sceneOnly_ = false;  // raw render targets expose sceneColorView(), not the RGBA8 output frame
     bool keepColor_ = false, keepDepth_ = false, preserveMsaa_ = true;  // keepContents()
     WGPUTextureView depthView_ = nullptr;
@@ -1695,6 +1756,7 @@ private:
     OutputState output_;
     std::shared_ptr<const shader::PostNode> post_;
     shader::graph::Node postGraph_;
+    Renderer* source_ = nullptr;  // setSourceAttachments: whose attachments those are
     WGPUTextureView sourceScene_ = nullptr, sourceDepth_ = nullptr;
     const Renderer* postSource_ = nullptr;
     const PostEffects* postTextureOwner(const std::string& name) const;
@@ -1728,6 +1790,7 @@ private:
     std::unique_ptr<TraaPass> traa_;
     WGPULimits deviceLimits_ = {};
     bool deviceLimitsRead_ = false;
+    std::size_t maxResolvedColours_ = 0;  // 0: not read yet
     uint32_t deviceLimitReads_ = 0;
     std::shared_ptr<const shader::graph::PostEffect> liveTraa_;
     TemporalStatus temporalStatus_;
@@ -1773,6 +1836,8 @@ private:
     uint64_t renderId_ = 0;
     std::array<std::atomic<double>, kCpuStageCount> cpuStageMs_{};
     bool cpuMetered_ = true;
+    uint64_t stateCommands_ = 0;
+    uint64_t baseAuxKeys_ = 0;
     /** Adds the ms since `started` to a stage; the encode half adds its own from the render thread. */
     void addCpuStage(CpuStage stage, double started);
     struct CpuStageMeter {
@@ -1793,6 +1858,7 @@ private:
     WGPURenderBundle auxTail_ = nullptr, velocityTail_ = nullptr;  // PRD-754: their transparent draws, else null
     std::vector<uint64_t> auxTailKey_, velocityTailKey_;
     std::vector<uint64_t> tailKey_;
+    bool tailMoving_ = false, viewportMoving_ = false;  // their draws changed last frame too: drawn into the pass, not recorded
     std::vector<uint64_t> mainBundleKey_;
     std::vector<uint32_t> mainBundleRows_;
     std::vector<uint64_t> viewportKey_;  // PRD-754: the viewport bundle's draws, recorded beside the main rows
@@ -1807,11 +1873,16 @@ private:
         uint32_t draws = 0;
         uint64_t triangles = 0;
         FrameStats::SkinnedPass skinned;
+        bool moving = false;         // a main block: its rows changed in the frame before too
+        std::vector<uint32_t> rows;  // a main block without a bundle: the draws this frame's pass encodes itself
     };
     std::vector<ShadowBundle> shadowBundles_;
-    /** The main pass without retained rows, up to its viewport copy: its depth-only rows and its draws, each in blocks
-     *  that replay while their own rows hold. `mainBundle_` is null then. */
-    std::array<std::vector<ShadowBundle>, 2> mainBlocks_;
+    /** The main pass without retained rows: its depth-only rows and its draws, then the same two for the draws after its
+     *  viewport copy, each in blocks that replay while their own rows hold. `mainBundle_` and `viewportBundle_` are null then. A block that changes frame after frame (depth
+     *  order under a moving camera) goes straight into the pass: a bundle has no destroy(), so on the web thousands of
+     *  one-frame bundles waited for the garbage collector and were freed at once, a stall of 50 to 240 ms. */
+    std::array<std::vector<ShadowBundle>, 4> mainBlocks_;
+    bool mainOpen_ = false;  // a block has no bundle, so an unchanged frame still visits the blocks
     std::vector<WGPURenderBundle> mainExecute_;
     void dropMainBlocks();
     RenderFeatures features_ = kBuildRenderFeatures;  // the host's (PRD-840); read through features()

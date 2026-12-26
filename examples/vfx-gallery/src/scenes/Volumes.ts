@@ -2,6 +2,7 @@ import { type ICtx, Scene } from "@threenative/core";
 import {
   type VolumeEffect,
   createAfterburner,
+  createDistantSmoke,
   createFireJet,
   createGasBurner,
   createHallThruster,
@@ -59,6 +60,7 @@ const EFFECTS: Record<VolumeId, () => VolumeEffect> = {
   ashflow: () => createPyroclasticFlow(),
   forestfire: () => burning("forest"),
   cityfire: () => burning("city"),
+  smoke: () => createDistantSmoke(),
 };
 
 const query = new URLSearchParams(typeof location === "undefined" ? "" : location.search);
@@ -87,7 +89,8 @@ export class Volumes extends Scene<GalleryState> {
     const id = (Object.hasOwn(EFFECTS, wanted) ? wanted : "campfire") as VolumeId;
     const pose: IVolumePose = VOLUME_POSES[id];
     (ctx.renderer.raw as WebGPURenderer).toneMapping = ACESFilmicToneMapping;
-    ctx.scene.background = new Color(0x0b1120);
+    // Dark smoke needs a day sky behind it.
+    ctx.scene.background = new Color(id === "smoke" ? 0xa9bccb : 0x0b1120);
     const camera = ctx.camera as PerspectiveCamera;
     camera.position.fromArray(pose.eye);
     camera.fov = pose.fov;

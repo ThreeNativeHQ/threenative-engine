@@ -7,28 +7,28 @@ targets could not be built and are named below.
 
 | Subsystem | Instrumented lines | Covered | Line coverage |
 | --- | ---: | ---: | ---: |
-| `src/async/` | 73 | 60 | 82.19% |
-| `src/audio/` | 1845 | 1617 | 87.64% |
-| `src/canvas/` | 1438 | 1143 | 79.49% |
+| `src/async/` | 73 | 58 | 79.45% |
+| `src/audio/` | 1939 | 1711 | 88.24% |
+| `src/canvas/` | 1443 | 1190 | 82.47% |
 | `src/cli/` | 1691 | 1243 | 73.51% |
-| `src/engine/` | 56126 | 46479 | 82.81% |
-| `src/fs/` | 236 | 197 | 83.47% |
-| `src/http/` | 630 | 581 | 92.22% |
-| `src/js/` | 2838 | 2232 | 78.65% |
-| `src/platform/` | 1639 | 1115 | 68.03% |
+| `src/engine/` | 60569 | 50577 | 83.50% |
+| `src/fs/` | 249 | 212 | 85.14% |
+| `src/http/` | 634 | 585 | 92.27% |
+| `src/js/` | 3842 | 3077 | 80.09% |
+| `src/platform/` | 1663 | 1191 | 71.62% |
 | `src/raytracing/` | 643 | 543 | 84.45% |
-| `src/runtime.cpp` | 2710 | 2010 | 74.17% |
+| `src/runtime.cpp` | 2724 | 2060 | 75.62% |
 | `src/screenshot_gate.cpp` | 27 | 24 | 88.89% |
 | `src/storage/` | 645 | 565 | 87.60% |
 | `src/utils/` | 0 | 0 | 0.00% |
 | `src/vfs/` | 267 | 223 | 83.52% |
-| `src/webgpu/` | 10210 | 7836 | 76.75% |
+| `src/webgpu/` | 10367 | 7961 | 76.79% |
 | `src/websocket/` | 491 | 444 | 90.43% |
 | `src/webtransport/` | 1391 | 1088 | 78.22% |
-| `src/workers/` | 615 | 527 | 85.69% |
-| **TOTAL** | **83515** | **67927** | **81.34%** |
+| `src/workers/` | 641 | 557 | 86.90% |
+| **TOTAL** | **89299** | **73309** | **82.09%** |
 
-Source digest: `sha256:016c89cbcf8d75fd329ba91d72f6fdad4063375d6e485e67e65b9d40d457c535`
+Source digest: `sha256:54a80aacc74f4a0268aa317c9ea3a5d555994a7504e08fef71d02d47efb1f77f`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
@@ -41,10 +41,10 @@ change requires this opt-in command to refresh the record.
 | `src/canvas/` | 78.37% |
 | `src/cli/` | 70.94% |
 | `src/engine/` | 82.22% |
-| `src/fs/` | 78.47% |
-| `src/http/` | 87.22% |
-| `src/js/` | 74.50% |
-| `src/platform/` | 65.40% |
+| `src/fs/` | 80.14% |
+| `src/http/` | 87.27% |
+| `src/js/` | 75.09% |
+| `src/platform/` | 66.75% |
 | `src/raytracing/` | 81.55% |
 | `src/runtime.cpp` | 73.28% |
 | `src/screenshot_gate.cpp` | 88.89% |
@@ -54,7 +54,7 @@ change requires this opt-in command to refresh the record.
 | `src/webgpu/` | 72.08% |
 | `src/websocket/` | 90.43% |
 | `src/webtransport/` | 73.22% |
-| `src/workers/` | 80.69% |
+| `src/workers/` | 82.36% |
 
 ## Not compiled in this configuration
 
@@ -68,7 +68,6 @@ change requires this opt-in command to refresh the record.
 - `src/engine/wasm/web_host.cpp`
 - `src/engine/world/physics_sync.cpp`
 - `src/gltf/gltf_loader.cpp`
-- `src/js/jsc_engine.mm`
 - `src/js/quickjs_engine.cpp`
 - `src/metahuman/native_bindings.cpp`
 - `src/physics/native_bindings.cpp`
@@ -95,6 +94,12 @@ change requires this opt-in command to refresh the record.
 - `threenative-physics-actuation-bindings-test`: TN_ENABLE_NATIVE_PHYSICS=OFF
 - `threenative-video-recorder-state-test`: TN_ENABLE_VIDEO=OFF
 <!-- native-coverage-generated:end -->
+
+The 2026-12-26 Windows priority probe update carries forward the Linux measurements from
+`ba71421d` (digest `334cf033e1848d29091b0bd4fc9ced3de5b37173ba770224e4d59958fa2d50eb`).
+Only the `_WIN32` branch of the player and its Windows/macOS Node probe changed among
+the hashed inputs. Neither runs in the Linux coverage suite. The input digest was refreshed
+without a new coverage run.
 
 ## Floor changes
 

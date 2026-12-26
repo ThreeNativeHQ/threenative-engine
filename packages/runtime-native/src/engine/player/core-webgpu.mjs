@@ -32,14 +32,14 @@ import { defineTempNode } from "../../../../three-native/src/temp-node.ts";
 import { defineRendererUtils } from "../../../../three-native/src/renderer-utils.ts";
 import { GPU_STAGES, SHADOW_STAGE } from "../../../../three-native/src/gpu-stages.ts";
 
-export const { StorageTexture, Storage3DTexture, MeshBasicNodeMaterial, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, SpriteNodeMaterial } = globalThis;
+export const { StorageTexture, Storage3DTexture, MeshBasicNodeMaterial, MeshLambertNodeMaterial, MeshPhongNodeMaterial, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, SpriteNodeMaterial } = globalThis;
 Object.setPrototypeOf(StorageTexture.prototype, globalThis.Texture.prototype);
 Object.setPrototypeOf(Storage3DTexture.prototype, globalThis.Texture.prototype);
 Object.setPrototypeOf(MeshBasicNodeMaterial.prototype, globalThis.MeshBasicMaterial.prototype);
 Object.setPrototypeOf(MeshStandardNodeMaterial.prototype, globalThis.MeshStandardMaterial.prototype);
 Object.setPrototypeOf(MeshPhysicalNodeMaterial.prototype, globalThis.MeshPhysicalMaterial.prototype);
 Object.setPrototypeOf(SpriteNodeMaterial.prototype, globalThis.SpriteMaterial.prototype);
-for (const material of [MeshBasicNodeMaterial, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, SpriteNodeMaterial]) {
+for (const material of [MeshBasicNodeMaterial, MeshLambertNodeMaterial, MeshPhongNodeMaterial, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, SpriteNodeMaterial]) {
   material.prototype.isNodeMaterial = true;
   material.prototype[`is${material.name}`] = true;
 }
@@ -52,6 +52,8 @@ class NativeBackend {
   // Pipelines the player's renderer has compiled so far (three counts createRenderPipeline calls on its
   // backend; the engine counts its own pipeline cache). A window's compiles are the difference of two reads.
   pipelineCompiles = () => globalThis.tn.renderInfo().pipelineCompiles;
+  // The same cache read now, for core's warm-up report: the engine makes its pipelines in C++, so no hook sees them.
+  pipelineCounts = () => globalThis.tn.pipelineCounts?.();
   // The frame the newest resolved GPU time belongs to, as the Wasm backend reports it (core's `stageGpuReading` reads it).
   // The first reader turns the player's frame timing on: an unread timer costs a query resolve and readback per frame.
   #timing = false;
@@ -66,12 +68,32 @@ class NativeBackend {
   }
 }
 
+// What a uniform hook sees of a render, as the Wasm back end passes it. `hookFrame` gates the FRAME hooks to one run in a
+// frame, and moves on once the main scene is published.
+let hookFrame = 0;
+let published;  // the main render whose draw still waits for the end of the frame callback
+let main;
+const currentHookFrame = () => published?.frameId ?? hookFrame;
+const syncFor = (renderer, scene, camera) => syncUniforms({ renderer, scene, camera, frameId: currentHookFrame() });
+const publish = (renderer, scene, camera) => {
+  const frame = { renderer, scene, camera, frameId: hookFrame };
+  syncUniforms(frame);
+  main = published = frame;
+  hookFrame += 1;
+  Promise.resolve().then(() => { if (published === frame) published = undefined; });  // the callback has returned
+};
+
 function drawTarget(renderer, target, root, camera, deferred, layer = 0) {
-  syncUniforms();
+  syncFor(renderer, root, camera);
   renderer.library.apply(renderer.toneMapping);
   globalThis.tn.setRendererState(renderer);  // the target clears to the renderer's current clear colour
   globalThis.tn.renderTarget(target, root, camera, deferred === true, renderer.autoClear !== false, layer);
+  // The main scene draws after this one: give its hooks' values back.
+  if (published !== undefined) syncUniforms(published);
 }
+
+/** The game's RenderPipeline leaves its installer here, so a warm-up compiles the passes that pipeline draws. */
+const PIPELINE_POST = Symbol("tn.pipelinePost");
 
 // Every offscreen PassNode plans its draw into its own target; the player records it in this frame, after the post
 // render-to-texture passes when the post graph samples the target, else ahead of the scene pass.
@@ -114,6 +136,8 @@ export class WebGPURenderer {
     engine: {
       get samples() { return globalThis.tn.renderInfo().samples; },
       get temporal() { return globalThis.tn.renderInfo().temporal; },
+      // What core's loading cover waits for, as the Wasm engine reports it.
+      get startup() { return globalThis.tn.startupFrames(); },
       get frameSplit() { return globalThis.tn.renderPassInfo?.(); },
       get textureUploads() {
         const { uploadQueueDepth, uploadBytesPerFrame } = globalThis.tn.renderInfo();
@@ -185,7 +209,7 @@ export class WebGPURenderer {
     updateTempNodes(this, scene, camera);
     drawSecondaryPasses(this);
     globalThis.__tnGameSpan?.(GAME_SPANS.transport, 0);
-    try { syncUniforms(); } finally { globalThis.__tnGameSpan?.(GAME_SPANS.transport, 1); }
+    try { publish(this, scene, camera); } finally { globalThis.__tnGameSpan?.(GAME_SPANS.transport, 1); }
     globalThis.__tnGameSpan?.(GAME_SPANS.publish, 0);
     try {
       globalThis.tn.scene = scene;
@@ -200,7 +224,7 @@ export class WebGPURenderer {
   // history and metered exposure. A frame core draws no world in (a held loader frame) draws the overlay alone;
   // core advances info.frame once per frame.
   renderOverlay(scene, camera) {
-    syncUniforms();
+    syncUniforms(main ?? { renderer: this, frameId: hookFrame });  // not the overlay's camera: the main scene draws after this call
     globalThis.tn.renderOverlay(scene, camera, this.__worldFrame === this.info.frame);
   }
   stagedDrawFrame(scene, camera, mesh) {
@@ -208,18 +232,20 @@ export class WebGPURenderer {
   }
 
   compileAsync(root, camera, scene) {
-    syncUniforms();
+    syncFor(this, scene ?? root, camera);
     this.library.apply(this.toneMapping);
     globalThis.tn.setRendererState(this);
+    this[PIPELINE_POST]?.();
     return globalThis.tn.compileAsync(root, camera, scene);
   }
   // Core warm-up's PMREM preparer (warmup.ts nativeEnvironmentPreparer): the player skips every frame
   // whose environment is not baked yet, so startup waits for the bake instead of counting empty frames.
   // True once baked; false at `deadlineMs` (a performance.now() time).
   async prepareEnvironmentAsync(scene, camera, deadlineMs = Number.POSITIVE_INFINITY) {
-    syncUniforms();
+    syncFor(this, scene, camera);
     this.library.apply(this.toneMapping);
     globalThis.tn.setRendererState(this);
+    this[PIPELINE_POST]?.();
     while (performance.now() < deadlineMs) {
       if (globalThis.tn.prepareEnvironment(scene, camera)) return true;
       // A macrotask: the GPU completion that advances the bake lands between tasks.
@@ -231,7 +257,7 @@ export class WebGPURenderer {
   // frame's passes (and before a render target or a read of one). A dispatch size override has no native form.
   compute(computeNodes, dispatchSize = null) {
     if (dispatchSize !== null) throw new Error("TN_COMPUTE_DISPATCH_SIZE: renderer.compute(nodes, dispatchSize) is not available on the native engine; give the node its count.");
-    syncUniforms();
+    syncUniforms({ ...main, renderer: this, frameId: currentHookFrame() });
     globalThis.tn.compute(computeNodes);
   }
   async computeAsync(computeNodes, dispatchSize = null) { this.compute(computeNodes, dispatchSize); }
@@ -264,11 +290,11 @@ defineRenderTargets(WebGPURenderer.prototype, (renderer) => ({
 export const QuadMesh = defineQuadMesh(globalThis);
 
 // three's node base (shared with the Wasm back end): the V8 TSL adapter reads a game node's engine node
-// under `threenative.tslNode`, and each top-level render runs the FRAME nodes' updateBefore first. An
-// engine node carries its methods itself; the adapter calls them on the receiver's engine node. `Node` is
+// under `threenative.tslNode`, and each top-level render runs the FRAME nodes' updateBefore first. The
+// engine's nodes share one prototype of methods; the adapter calls them on the receiver's engine node. `Node` is
 // r187's name for it and `TempNode` the deprecated alias (r187 src/nodes/core/TempNode.js:39).
 const tslNode = Symbol.for("threenative.tslNode");
-const nodeMethods = Object.defineProperties({}, Object.getOwnPropertyDescriptors(globalThis.tsl.float(0)));
+const nodeMethods = Object.getPrototypeOf(globalThis.tsl.float(0));
 const tempNodes = defineTempNode(nodeMethods, tslNode, (output) => (tslNode in output ? output[tslNode] : output));
 export const { Node, TempNode } = tempNodes;
 // The game's startup render() runs before the player opens its renderer and draws no frame, so its nodes
@@ -288,15 +314,12 @@ export class RenderPipeline {
   constructor(renderer, outputNode = null) {
     this.renderer = renderer;
     this.outputNode = outputNode;
+    // The post graph sets the main pass's colour targets and sample count, so a warm-up that compiles before the
+    // first render() installs it too (as three-native's browser-entry.ts), or every pipeline it builds is one the
+    // game never draws, and the first frame compiles them all again on the game thread.
+    renderer[PIPELINE_POST] = this._install;
   }
-  render() {
-    this.context.onBeforeRenderPipeline?.();
-    try {
-    updateTempNodes(this.renderer, globalThis.tn.scene, globalThis.tn.camera);
-    drawSecondaryPasses(this.renderer);
-    syncUniforms();
-    this.renderer.library.apply(this.renderer.toneMapping);
-    globalThis.tn.setRendererState(this.renderer);
+  _install = () => {
     if (this._source !== this.outputNode) {
       this._source = this.outputNode;
       this._graph = null;
@@ -304,9 +327,22 @@ export class RenderPipeline {
     if (!this.outputColorTransform && this.outputNode !== null)
       this._graph ??= globalThis.tsl.pipelineOutput(this.outputNode, 0);
     globalThis.tn.setPostGraph(this.outputColorTransform ? this.outputNode : this._graph);
+  };
+  render() {
+    this.context.onBeforeRenderPipeline?.();
+    try {
+    updateTempNodes(this.renderer, globalThis.tn.scene, globalThis.tn.camera);
+    drawSecondaryPasses(this.renderer);
+    publish(this.renderer, globalThis.tn.scene, globalThis.tn.camera);
+    this.renderer.library.apply(this.renderer.toneMapping);
+    globalThis.tn.setRendererState(this.renderer);
+    this._install();
     } finally { this.context.onAfterRenderPipeline?.(); }
   }
-  dispose() { globalThis.tn.setPostGraph(null); }
+  dispose() {
+    if (this.renderer[PIPELINE_POST] === this._install) delete this.renderer[PIPELINE_POST];
+    globalThis.tn.setPostGraph(null);
+  }
 }
 // three's PassNode: pass() is the frame's pass; `new PassNode(PassNode.COLOR, scene, camera)` is an offscreen one (pass-node.ts).
 export { PassNode };
@@ -316,10 +352,8 @@ export const NodeUpdateType = Object.freeze({ NONE: "none", FRAME: "frame", REND
 // that TSL storage() binds as storage buffers, and that a geometry's setIndirect() takes (defined with the storage
 // nodes, in core-tsl.mjs).
 export { StorageBufferAttribute, StorageInstancedBufferAttribute, IndirectStorageBufferAttribute };
-export const MeshLambertNodeMaterial = unsupportedExport("MeshLambertNodeMaterial");
 export const MeshMatcapNodeMaterial = unsupportedExport("MeshMatcapNodeMaterial");
 export const MeshNormalNodeMaterial = unsupportedExport("MeshNormalNodeMaterial");
-export const MeshPhongNodeMaterial = unsupportedExport("MeshPhongNodeMaterial");
 export const MeshToonNodeMaterial = unsupportedExport("MeshToonNodeMaterial");
 
 // three's BlendMode (renderers/common/BlendMode.js): the blend state an MRT output names through
@@ -345,11 +379,18 @@ export { ReadbackBuffer } from "../../../../three-native/src/storage.ts";
 export const NodeMaterial = globalThis.NodeMaterial;
 Object.setPrototypeOf(NodeMaterial.prototype, Material.prototype);
 NodeMaterial.prototype.isNodeMaterial = true;
+for (const Type of [MeshLambertNodeMaterial, MeshPhongNodeMaterial]) {
+  Object.setPrototypeOf(Type.prototype, NodeMaterial.prototype);
+  Type.prototype["is" + Type.name.replace("Node", "")] = true;
+}
 // three's RendererUtils state save/restore (shared with the Wasm back end).
 export const RendererUtils = defineRendererUtils(Color);
 // Refused at use: only VirtualShadowNode.setup builds one, and the engine draws that map in C++.
 export const AssignNode = unsupportedExport("AssignNode");
-export const BundleGroup = unsupportedExport("BundleGroup");
+export const ProjectorLight = globalThis.ProjectorLight ?? unsupportedExport("ProjectorLight");
+export const IESSpotLight = globalThis.IESSpotLight ?? unsupportedExport("IESSpotLight");
+export const ClippingGroup = globalThis.ClippingGroup ?? unsupportedExport("ClippingGroup");
+export const BundleGroup = globalThis.BundleGroup ?? unsupportedExport("BundleGroup");
 export const EventNode = unsupportedExport("EventNode");
 
 WebGPURenderer.prototype.SphereReflectionCapture = defineSphereReflectionCapture(
@@ -357,8 +398,10 @@ WebGPURenderer.prototype.SphereReflectionCapture = defineSphereReflectionCapture
     // A face is a render of `scene` (three's CubeCamera.update): its FRAME nodes update first, once per frame, so a
     // sky node's look-up tables are drawn before a face reads them (the Wasm back end does the same).
     if (globalThis.tn.hasRenderer()) tempNodes.update({ renderer, scene, frameId: tempFrame });
-    syncUniforms();
-    const bytes = await globalThis.tn.captureFace(scene, x, y, z, size, face);
+    syncFor(renderer, scene);
+    const captured = globalThis.tn.captureFace(scene, x, y, z, size, face);
+    if (published !== undefined) syncUniforms(published);
+    const bytes = await captured;
     return bytes === null ? null : new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
   }, DataTexture,
 );

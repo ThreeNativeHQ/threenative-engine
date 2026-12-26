@@ -386,8 +386,11 @@ function rigReach(mesh: Mesh): IRigReach | undefined {
     const inverse = skeleton.boneInverses[bone];
     if (inverse === undefined) continue;
     let radius = 0;
-    for (const point of points)
+    for (const point of points) {
       radius = Math.max(radius, local.copy(point).applyMatrix4(inverse).length());
+      // This bone already reaches as far as the best one: it cannot win.
+      if (best !== undefined && radius >= best.radius) break;
+    }
     if (best === undefined || radius < best.radius) best = { bone, radius };
   }
   return best;

@@ -54,6 +54,8 @@ void HistoryTracker::endFrame() {
         v.presentedThisFrame = false;
     }
     ++frame_;
+    // An object that left the scene leaves its matrices here: one unseen for 256 frames goes.
+    if (frame_ % 256 == 0) std::erase_if(objects_, [&](const auto& entry) { return frame_ - entry.second.seen > 256; });
 }
 
 const HistoryTracker::Matrix& HistoryTracker::objectFrame(ObjectId object, const Matrix& world, uint32_t skeleton,
@@ -72,6 +74,7 @@ const HistoryTracker::Matrix& HistoryTracker::objectFrame(ObjectId object, const
     o.current = world;
     o.skeleton = skeleton;
     o.lod = lod;
+    o.seen = frame_;
     return o.previous;
 }
 

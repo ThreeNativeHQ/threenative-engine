@@ -4,7 +4,7 @@ import { BundleGroup } from "three/webgpu";
 import { lodChainOf } from "./model-lod.js";
 import { rendererFacts } from "./renderer-facts.js";
 import type { IRendererLike } from "./renderer.js";
-import { markStatic } from "./static-transform.js";
+import { markStatic, unmarkStatic } from "./static-transform.js";
 import { BundleSurfaceSafety, bundleSafe, ownHook } from "./world-bundle-safety.js";
 import type { SharedBatch } from "./world-cell-batches.js";
 import type { IWorldCellsStats } from "./world-cell-data.js";
@@ -327,11 +327,13 @@ export class CellBundles {
     const roots = new Set(cell.chunks);
     // Counted before anything leaves the group, because that is what it is holding.
     this.#chunkBundleChildren -= entry.group.children.length;
-    for (const child of entry.group.children) {
+    // A copy: `attach` takes the child out of the list this walks.
+    for (const child of [...entry.group.children]) {
       const root = child.userData.tnChunkRoot as Object3D | undefined;
       if (roots.has(child) === false && root !== undefined) {
         child.userData.tnChunkRoot = undefined;
         root.attach(child);
+        unmarkStatic(child);
       }
     }
     entry.group.removeFromParent();

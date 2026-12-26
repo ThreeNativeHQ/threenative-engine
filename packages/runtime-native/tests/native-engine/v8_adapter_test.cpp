@@ -1,4 +1,5 @@
 #include "adapters/v8/adapter.h"
+#include "adapters/v8/math_bridge.h"
 #include "check.h"
 #include "engine/abi/abi_internal.h"
 #include "engine/abi/bindings.h"
@@ -18,6 +19,7 @@
 #include <libplatform/libplatform.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <functional>
 #include <map>
@@ -79,7 +81,9 @@ std::string run(Runtime& rt, Adapter& adapter, const char* source,
 }
 
 Runtime& runtime() {
-    static Runtime rt;
+    // Dispose the isolate before static destructors run. Its final backing-store
+    // callbacks still enqueue leases in the adapter's process-wide release queue.
+    thread_local Runtime rt;
     return rt;
 }
 
@@ -131,6 +135,16 @@ void fastPaths() {
     )JS").c_str());
     CHECK(objects == "1111");
     CHECK(adapter.genericArguments() - beforeObjects == setupArguments);  // 4000 handle-argument calls added none
+    const uint64_t beforeSlices = adapter.genericArguments();
+    CHECK(run(rt, adapter, (objectSetup + R"JS(
+        const slice = new Float32Array([99, 1, 2, 3, 99]).subarray(1, 4);
+        for (let i = 0; i < 2000; ++i) {
+            slice[0] = i;
+            if (v.fromArray(slice) !== v || v.x !== i) throw Error("stale slice");
+        }
+        v.toArray().join(",")
+    )JS").c_str()) == "1999,2,3");
+    CHECK(adapter.genericArguments() - beforeSlices == setupArguments);
     // A fixed member is the same wrapper on every read, owned by its object: slot-cached per wrapper,
     // never shared between two objects or two members, and a plain object inheriting from a wrapper
     // gets no cache (and no crash).
@@ -446,6 +460,18 @@ void scene() {
         sun.shadow.shadowNode = {command:"invalidateRegion", bounds:[-1,0,-1,1,2,1]};
         "virtual-shadow-records-accepted";
     )JS") == "virtual-shadow-records-accepted");
+    // The rungs of a caster cross as a list of geometries inside the command. Refused, a game with a level-of-detail
+    // model and a virtual shadow ended in its first frames. A list of both kinds is still an error.
+    CHECK(run(rt, adapter, R"JS(
+        const sun = new DirectionalLight();
+        sun.shadow.shadowNode = {clipExtents:[8,24]};
+        sun.shadow.shadowNode = {command:"lod", id:7, geometries:[new BufferGeometry(), new BufferGeometry()], errors:[0.02,0.06]};
+        sun.shadow.shadowNode = {command:"unlod", id:7};
+        let mixed = "accepted";
+        try { sun.shadow.shadowNode = {command:"lod", id:7, geometries:[new BufferGeometry(), 1], errors:[0.02,0.06]}; }
+        catch { mixed = "refused"; }
+        mixed;
+    )JS") == "refused");
 
     const std::string got = run(rt, adapter, R"JS(
         const parent = new Object3D(), child = new Object3D();
@@ -533,7 +559,7 @@ void catalogCoverage() {
         {"AdditiveBlending", static_cast<double>(tn::engine::Blending::Additive)},
     };
     // A published enum is its member constants, each installed above; the enum itself has no global.
-    const std::set<std::string> enums = {"AnimationActionLoopStyles"};
+    const std::set<std::string> enums = {"AnimationActionLoopStyles", "ToneMapping"};
     for (const auto& name : enums) CHECK(!global->HasOwnProperty(ctx, key(name)).FromMaybe(true));
     const std::map<std::string, std::string> strings = {
         {"NoColorSpace", tn::engine::NoColorSpace},
@@ -633,16 +659,23 @@ void catalogCoverage() {
             continue;
         }
         std::set<std::string> exposed;
-        v8::Local<v8::Array> members = prototype.As<v8::Object>()->GetOwnPropertyNames(ctx).ToLocalChecked();
+        // `id` and the write-only fields are hidden from `for...in`, as in three, and still count. A hidden
+        // `__name` with no registry member is the adapter's own wiring (`__view` of an attribute).
+        v8::Local<v8::Array> members = prototype.As<v8::Object>()->GetOwnPropertyNames(ctx,
+            static_cast<v8::PropertyFilter>(v8::ALL_PROPERTIES | v8::SKIP_SYMBOLS)).ToLocalChecked();
         for (uint32_t i = 0; i < members->Length(); ++i) {
             v8::Local<v8::Value> member;
             if (!members->Get(ctx, i).ToLocal(&member)) continue;
             const std::string symbol = text(member);
             if (symbol == "constructor" || symbol.find('.') != std::string::npos) continue;
+            if (symbol.rfind("__", 0) == 0 && expected.count(symbol) == 0) continue;
             exposed.insert(symbol);
         }
         CHECK(exposed == expected);
-        if (exposed != expected) std::fprintf(stderr, "%s: adapter/registry member mismatch\n", name.c_str());
+        for (const auto& member : exposed)
+            if (!expected.count(member)) std::fprintf(stderr, "%s.%s: only the adapter has it\n", name.c_str(), member.c_str());
+        for (const auto& member : expected)
+            if (!exposed.count(member)) std::fprintf(stderr, "%s.%s: only the registry has it\n", name.c_str(), member.c_str());
     }
 }
 
@@ -722,6 +755,7 @@ void mrtNode() {
         CHECK(ran);
         return result;
     };
+    CHECK(evaluate("new MeshStandardNodeMaterial().mrtNode === null")->IsTrue());
     const auto material = evaluate(R"JS(
         const m = new MeshStandardNodeMaterial();
         m.mrtNode = { isMRTNode: true, outputs: { diagnostic: tsl.vec4(1, 0, 0, 1), coverage: tsl.float(0.5) } };
@@ -753,6 +787,49 @@ void mrtNode() {
     CHECK(withSlots.size() == 2 && withSlots[0].first == "normal" && withSlots[1].first == "diagnostic");
     evaluate("mrtMaterial.mrtNode = null; 0");
     CHECK(tn::abi::mrtOutputs(handle).empty());
+    CHECK(evaluate("mrtMaterial.mrtNode === null")->IsTrue());
+    CHECK(evaluate(R"JS((() => {
+        const empty = { isMRTNode: true, outputs: {} };
+        mrtMaterial.mrtNode = empty;
+        const copy = new MeshStandardNodeMaterial().copy(mrtMaterial);
+        const clone = mrtMaterial.clone();
+        if (mrtMaterial.mrtNode !== empty || copy.mrtNode !== empty || clone.mrtNode !== empty) return false;
+        mrtMaterial.mrtNode = null;
+        copy.copy(mrtMaterial);
+        return copy.mrtNode === null && clone.mrtNode === empty;
+    })())JS")->IsTrue());
+    // A classic source has no node slots. Preserve both the MRT wrapper (including
+    // its pass marker) and the engine graph, then clear both on an empty node copy.
+    for (const char* name : {"MeshLambertNodeMaterial", "MeshPhongNodeMaterial"}) {
+        ctx->Global()->Set(ctx, v8::String::NewFromUtf8Literal(rt.isolate, "Lit"), evaluate(name)).Check();
+        const auto lit = evaluate(R"JS((() => {
+            const dst = new Lit();
+            globalThis.litColor = tsl.vec3(1, 0, 0);
+            dst.colorNode = litColor;
+            const output = Object.freeze({ isMRTSlot: true, name: 'output' });
+            globalThis.litMrt = { isMRTNode: true, outputs: { output, diagnostic: tsl.vec4(0, 1, 0, 1) } };
+            globalThis.litCopy = dst;
+            dst.mrtNode = litMrt;
+            return dst;
+        })())JS");
+        tn_handle_t dst{};
+        CHECK(adapter.unwrap(lit, dst));
+        const auto before = tn::abi::mrtOutputs(dst);
+        CHECK(before.size() == 1 && before.front().first == "diagnostic");
+        CHECK(evaluate(R"JS((() => {
+            const classic = new MeshBasicMaterial({ opacity: 0.75 });
+            return litCopy.copy(classic) === litCopy && litCopy.opacity === 0.75 &&
+                litColor !== null && litCopy.colorNode === litColor && litCopy.mrtNode === litMrt;
+        })())JS")->IsTrue());
+        CHECK(tn::abi::mrtOutputs(dst) == before);
+        CHECK(evaluate(R"JS((() => {
+            const clone = litCopy.clone();
+            litCopy.copy(new Lit());
+            return clone !== litCopy && clone.mrtNode === litMrt && clone.colorNode === litColor &&
+                litCopy.mrtNode === null && litCopy.colorNode === null;
+        })())JS")->IsTrue());
+        CHECK(tn::abi::mrtOutputs(dst).empty());
+    }
 }
 
 void tslApi() {
@@ -794,6 +871,42 @@ void tslApi() {
     )JS");
     CHECK(got == "1111111111111111111111");
     if (got != "1111111111111111111111") std::fprintf(stderr, "TSL API got %s\n", got.c_str());
+
+    // A game's materials keep thousands of nodes alive. Each node carried its own copy of the method table (24 KB),
+    // and each new one searched all the others.
+    {
+        v8::HandleScope heapScope(rt.isolate);
+        const auto keep = [&](int count, double& ms) {
+            v8::HeapStatistics before, after;
+            rt.isolate->LowMemoryNotification();
+            rt.isolate->GetHeapStatistics(&before);
+            const std::string source = "(() => { const kept = []; for (let i = 0; i < " + std::to_string(count) +
+                                       "; i++) kept.push(tsl.float(i)); return kept; })()";
+            const auto from = std::chrono::steady_clock::now();
+            run(rt, adapter, source.c_str(), [&](v8::Local<v8::Value>) {
+                ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+                rt.isolate->LowMemoryNotification();
+                rt.isolate->GetHeapStatistics(&after);
+            });
+            return (double(after.used_heap_size()) - double(before.used_heap_size())) / count;
+        };
+        double ms = 0;
+        const double bytes = keep(4000, ms);
+        CHECK(bytes < 4096);
+        if (bytes < 4096) {
+            keep(40000, ms);
+            CHECK(ms < 1500);
+        }
+        std::printf("tsl: %.0f heap bytes a node, %.0f ms for the last batch\n", bytes, ms);
+    }
+    CHECK(run(rt, adapter, R"JS(
+        (() => {
+            const a = tsl.uniform(1);
+            const { mul } = Object.getPrototypeOf(a);
+            return [a.setName('one') === a, a.setName('two') === a, a.isNode, 'xyz' in a, typeof mul.call(a, 2).add,
+                Object.getPrototypeOf(a) === Object.getPrototypeOf(tsl.float(0))].join();
+        })()
+    )JS") == "true,true,true,true,function,true");
 
     // Compare the actual native DAG, not just the presence of fluent methods. r185's
     // stepElement/mixElement/smoothstepElement reorder the fluent receiver to the last argument.
@@ -1233,6 +1346,274 @@ void wrapperLifetime() {
     CHECK(adapter.liveWrappers() <= 2);
 }
 
+// PRD-1036: data on an object that points back at its holder is a ring through JavaScript and C++. It goes once the
+// game lets go, as in plain three.js, and an object the scene still shows keeps its data however it got its place.
+// The browser twin is packages/three-native/tests/browser-backend-gc.ts.
+void objectRings(bool jsMath) {
+    Runtime& rt = runtime();
+    v8::Isolate::Scope isolateScope(rt.isolate);
+    Adapter adapter(rt.isolate, rt.context);
+    adapter.setJsMath(jsMath);
+    v8::HandleScope scope(rt.isolate);
+    v8::Local<v8::Context> ctx = v8::Context::New(rt.isolate);
+    v8::Context::Scope contextScope(ctx);
+    adapter.install(ctx, ctx->Global());
+    const auto js = [&](const std::string& source) {
+        v8::HandleScope inner(rt.isolate);
+        v8::TryCatch tryCatch(rt.isolate);
+        v8::Local<v8::Script> script;
+        v8::Local<v8::Value> result;
+        if (!v8::Script::Compile(ctx, v8::String::NewFromUtf8(rt.isolate, source.c_str()).ToLocalChecked()).ToLocal(&script) ||
+            !script->Run(ctx).ToLocal(&result)) {
+            v8::String::Utf8Value error(rt.isolate, tryCatch.Exception());
+            return std::string("THROWN ") + (*error ? *error : "?");
+        }
+        v8::String::Utf8Value text(rt.isolate, result);
+        return std::string(*text ? *text : "");
+    };
+    const auto expect = [&](const char* source, const std::string& wanted) {
+        const std::string got = js(source);
+        if (got != wanted) std::fprintf(stderr, "object rings (JS math %d): got \"%s\", wanted \"%s\"\n", jsMath, got.c_str(), wanted.c_str());
+        CHECK(got == wanted);
+    };
+    const auto gc = [&] {
+        rt.isolate->ClearKeptObjects();  // the targets of the WeakRefs this test read
+        for (int i = 0; i < 4; ++i) rt.isolate->LowMemoryNotification();
+    };
+    // Twice: a holder that nothing keeps goes first, and what only it held goes in the round after that.
+    const auto safePoints = [&] {
+        for (int round = 0; round < 2; ++round) {
+            ctx->Exit();  // the player calls it with no context entered
+            for (int i = 0; i < 600; ++i) adapter.collect();
+            ctx->Enter();
+            gc();
+        }
+    };
+    expect(R"JS(
+        globalThis.scene = new Group();
+        globalThis.byRoot = new WeakMap();
+        globalThis.inScene = (...objects) => { scene.add(...objects); };
+        globalThis.playing = (root) => {
+            const mixer = new AnimationMixer(root);
+            mixer.clipAction(new AnimationClip('move', 1, [new VectorKeyframeTrack('.position', [0, 1], [0, 0, 0, 1, 2, 3])])).play();
+            mixer.update(0.25);
+            return mixer;
+        };
+        const make = {
+            'a removed group with a child': () => { const root = new Group(); root.add(new Object3D()); return root; },
+            'root.userData.me = root': () => { const root = new Group(); root.userData = { me: root }; return root; },
+            'a mixer on a removed character': () => { const root = new Group(); new AnimationMixer(root); return root; },
+            'child.userData.owner = parent': () => {
+                const root = new Group(), child = new Object3D();
+                root.add(child); child.userData = { owner: root };
+                return root;
+            },
+            'root.userData.mixer = mixer': () => { const root = new Group(); root.userData = { mixer: new AnimationMixer(root) }; return root; },
+            'a WeakMap from the root to its mixer': () => { const root = new Group(); byRoot.set(root, new AnimationMixer(root)); return root; },
+            'geometry.userData.mesh = mesh': () => {
+                const geometry = new BufferGeometry(), mesh = new Mesh(geometry, new MeshBasicMaterial());
+                geometry.userData = { mesh };
+                return mesh;
+            },
+            'material.userData.mesh = mesh': () => {
+                const mesh = new Mesh(new BufferGeometry(), new MeshBasicMaterial());
+                mesh.material.userData = { mesh };
+                return mesh;
+            },
+            'a running mixer in the userData of its root': () => { const root = new Group(); root.userData = { mixer: playing(root) }; return root; },
+            'an action in the userData of its root': () => {
+                const root = new Group();
+                root.userData = { action: playing(root).clipAction(new AnimationClip('still', 1, [])) };
+                return root;
+            },
+            'a character whose parts point at it': () => {
+                const root = new Group(), body = new Mesh(new BufferGeometry(), new MeshBasicMaterial());
+                root.add(body);
+                for (const part of [root, body]) { part.position.x = 1; part.rotation.y = 1; part.quaternion.w; part.matrixWorld; }
+                body.userData = { owner: root }; body.geometry.userData = { owner: root };
+                body.onBeforeRender = () => root;
+                root.userData = { mixer: playing(root) };
+                return root;
+            },
+        };
+        globalThis.rings = Object.entries(make).map(([name, build]) => {
+            const root = build();
+            scene.add(root);
+            return [name, new WeakRef(root)];
+        });
+        'ok'
+    )JS", "ok");
+    safePoints();
+    expect("rings.filter(([, weak]) => weak.deref() === undefined).map(([name]) => name).join('; ')", "");  // the scene shows them
+    expect("for (const child of [...scene.children]) scene.remove(child); 'ok'", "ok");
+    safePoints();
+    expect("rings.filter(([, weak]) => weak.deref() !== undefined).map(([name]) => name).join('; ')", "");
+
+    // The other side of the rule. `mark` puts the data on, `lost` names the object that came back without it.
+    expect(R"JS(
+        globalThis.mark = (object, name) => { object.name = name; object.userData = { mark: name }; return object; };
+        globalThis.lost = (object, name) => object?.userData?.mark === name ? '' : `lost ${name}`;
+        globalThis.find = (name) => scene.getObjectByName(name);
+        globalThis.group = (name) => { const made = new Group(); made.name = name; scene.add(made); return made; };
+        globalThis.shape = (name) => new Mesh(mark(new BufferGeometry(), name), mark(new MeshBasicMaterial(), name));
+        'ok'
+    )JS", "ok");
+    // Another parent takes the child, and the old one goes before any safe point saw the move.
+    expect("group('first').add(mark(new Object3D(), 'moved')); group('second'); 'ok'", "ok");
+    safePoints();
+    expect("find('second').add(find('moved')); scene.remove(find('first')); 'ok'", "ok");
+    gc();
+    expect("lost(find('moved'), 'moved')", "");
+    safePoints();
+    expect("lost(find('moved'), 'moved')", "");
+    // Out and in again with no safe point between.
+    expect("(() => { const child = find('moved'), home = child.parent; home.remove(child); home.add(child); })(); 'ok'", "ok");
+    gc();
+    safePoints();
+    expect("lost(find('moved'), 'moved')", "");
+    // A copy shares the geometry and the material without naming them, then the source goes.
+    for (const char* share : {"scene.add(source.clone())", "scene.add(new Mesh().copy(source))", "{ const nest = new Group(); nest.add(source); scene.add(nest.clone()); }",
+                              "scene.add(Object.assign(new Mesh(source.geometry, source.material), { name: 'copy' }))"}) {
+        expect("globalThis.source = shape('shared'); source.name = 'copy'; 'ok'", "ok");
+        safePoints();
+        expect((std::string(share) + "; globalThis.source = null; 'ok'").c_str(), "ok");
+        gc();
+        expect("lost(find('copy').geometry, 'shared') + lost(find('copy').material, 'shared')", "");
+        safePoints();
+        expect("lost(find('copy').geometry, 'shared') + lost(find('copy').material, 'shared')", "");
+        expect("(() => { const copy = find('copy'); (copy.parent === scene ? copy : copy.parent).removeFromParent(); })(); 'ok'", "ok");
+    }
+    // A clone of an LOD clones its levels, also one that another group took since. A pass over many other objects asks
+    // the level before its geometry or after it, and a collection comes between.
+    for (const char* order : {"level", "part"}) {
+        expect((std::string("(() => { const pad = () => { for (let i = 0; i < 16000; i++) pads.add(new Object3D()); };"
+                            "globalThis.pads = new Group(); globalThis.lod = new LOD(); globalThis.other = new Group();"
+                            "const part = mark(new BufferGeometry(), 'level'); if ('") + order + "' === 'part') pad();"
+                "const level = new Mesh(part, new MeshBasicMaterial()); level.name = 'copy';"
+                "lod.addLevel(level, 0); other.add(level); if ('" + order + "' === 'level') pad(); })(); 'ok'").c_str(), "ok");
+        safePoints();
+        expect("scene.add(lod.clone()); other.clear(); globalThis.lod = globalThis.other = null; 'ok'", "ok");
+        for (int i = 0; i < 40; ++i) {
+            gc();
+            ctx->Exit();
+            adapter.collect();
+            ctx->Enter();
+        }
+        expect("lost(find('copy').geometry, 'level')", "");
+        expect("find('copy').parent.removeFromParent(); globalThis.pads = null; 'ok'", "ok");
+    }
+    // A frozen object keeps its parts like any other.
+    expect("(() => { const mesh = shape('frozen'); mesh.name = 'ice'; scene.add(Object.freeze(mesh)); })(); 'ok'", "ok");
+    safePoints();
+    expect("lost(find('ice').geometry, 'frozen') + lost(find('ice').material, 'frozen')", "");
+    // A material in the list of another mesh.
+    expect("globalThis.source = shape('listed'); 'ok'", "ok");
+    safePoints();
+    expect("(() => { const mesh = shape('other'); mesh.name = 'list'; mesh.material = [source.material]; scene.add(mesh); })(); globalThis.source = null; 'ok'", "ok");
+    gc();
+    expect("lost(find('list').material[0], 'listed')", "");
+    // One of two holders goes.
+    expect("(() => { const one = shape('pair'), two = new Mesh(one.geometry, one.material); one.name = 'one'; two.name = 'two'; scene.add(one, two); })(); 'ok'", "ok");
+    safePoints();
+    expect("scene.remove(find('one')); 'ok'", "ok");
+    safePoints();
+    expect("lost(find('two').geometry, 'pair') + lost(find('two').material, 'pair')", "");
+    // The parent has no wrapper, then gets one that the game drops again.
+    expect("(() => { const model = new Group(), middle = new Group(), leaf = new Object3D(); leaf.name = 'leaf'; middle.add(leaf); model.add(middle); scene.add(model.clone()); })(); 'ok'", "ok");
+    gc();
+    expect("mark(find('leaf'), 'leaf'); 'ok'", "ok");
+    safePoints();
+    expect("lost(find('leaf'), 'leaf')", "");
+    expect("find('leaf').parent.type", "Group");
+    safePoints();
+    expect("lost(find('leaf'), 'leaf')", "");
+    // Callbacks, a subclass and its private fields, three levels down.
+    expect(R"JS(
+        globalThis.Enemy = class Enemy extends Object3D { #hp = 3; hit() { return --this.#hp; } };
+        (() => {
+            const camp = group('camp'), tent = new Group(), enemy = new Enemy();
+            camp.add(tent); tent.add(enemy); enemy.name = 'enemy';
+            enemy.onBeforeRender = () => 'drawn';
+        })();
+        'ok'
+    )JS", "ok");
+    safePoints();
+    expect("(() => { const enemy = find('enemy'); return [enemy instanceof Enemy, enemy.hit(), enemy.onBeforeRender()].join(); })()", "true,2,drawn");
+    // The game keeps the action alone: it reaches the root through its mixer.
+    expect("globalThis.action = (() => { const mixer = playing(mark(new Group(), 'actor')); mixer.tag = 7; return mixer.existingAction(globalThis.clip ?? new AnimationClip('none', 1, [])) ?? mixer.clipAction(new AnimationClip('kept', 1, [])); })(); 'ok'", "ok");
+    safePoints();
+    expect("lost(action.getRoot(), 'actor')", "");
+    // The game keeps a member of the top and a leaf: the top is in use, and so is what is between. A JS position is no
+    // part of the top, which goes, and the leaf has no parent then.
+    expect("globalThis.kept = (() => { const top = new Group(), middle = mark(new Group(), 'middle'), leaf = new Object3D(); top.add(middle); middle.add(leaf); return { position: top.position, leaf }; })(); 'ok'", "ok");
+    safePoints();
+    expect("kept.leaf.parent && lost(kept.leaf.parent, 'middle')", jsMath ? "null" : "");
+    // A safe point runs no JS: a promise job could collect or change what it decides for.
+    expect("globalThis.kept = null; globalThis.jobs = 0; (() => { const [first, second] = [new Group(), new Group()]; scene.add(first, second); first.add(mark(new Object3D(), 'waits')); })(); 'ok'", "ok");
+    safePoints();
+    expect("(() => { const child = scene.getObjectByName('waits'); scene.children.at(-1).add(child); })(); 'ok'", "ok");
+    rt.isolate->EnqueueMicrotask(v8::Function::New(ctx, [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+        const auto context = info.GetIsolate()->GetCurrentContext();
+        context->Global()->Set(context, v8::String::NewFromUtf8Literal(info.GetIsolate(), "jobs"), v8::Integer::New(info.GetIsolate(), 1)).Check();
+    }).ToLocalChecked());
+    ctx->Exit();
+    adapter.collect();
+    ctx->Enter();
+    CHECK(ctx->Global()->GetRealNamedProperty(ctx, v8::String::NewFromUtf8Literal(rt.isolate, "jobs")).ToLocalChecked().As<v8::Integer>()->Value() == 0);
+    expect("jobs", "0");  // it runs when this script ends
+    expect("jobs", "1");
+    // The last things the game held go with it.
+    expect("globalThis.scene = globalThis.action = null; 'ok'", "ok");
+    safePoints();
+    if (adapter.liveWrappers() > 8) std::fprintf(stderr, "object rings (JS math %d): %zu live wrappers\n", jsMath, adapter.liveWrappers());
+    CHECK(adapter.liveWrappers() <= 8);
+}
+void objectRings() {
+    objectRings(false);
+    objectRings(true);
+}
+
+// Random scene work against a model of what must live (ring_fuzz.js, the web runs it too). TN_RING_FUZZ=1-100 runs more seeds.
+void objectRingFuzz() {
+    Runtime& rt = runtime();
+    v8::Isolate::Scope isolateScope(rt.isolate);
+    std::ifstream file(TN_RING_FUZZ_JS);
+    std::string source{std::istreambuf_iterator<char>(file), {}};
+    CHECK(!source.empty());
+    const char* asked = std::getenv("TN_RING_FUZZ");
+    std::string seeds = asked ? asked : "1-6";
+    std::replace(seeds.begin(), seeds.end(), '-', ',');
+    source += ";globalThis.fuzz = ringFuzz(globalThis, " + seeds + ", print);";
+    for (const bool jsMath : {false, true}) {
+        Adapter adapter(rt.isolate, rt.context);
+        adapter.setJsMath(jsMath);
+        v8::HandleScope scope(rt.isolate);
+        v8::Local<v8::Context> ctx = v8::Context::New(rt.isolate);
+        v8::Context::Scope contextScope(ctx);
+        adapter.install(ctx, ctx->Global());
+        const auto name = [&](const char* text) { return v8::String::NewFromUtf8(rt.isolate, text).ToLocalChecked(); };
+        ctx->Global()->Set(ctx, name("print"), v8::Function::New(ctx, [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+            std::fprintf(stderr, "%s\n", *v8::String::Utf8Value(info.GetIsolate(), info[0]));
+        }).ToLocalChecked()).Check();
+        v8::Script::Compile(ctx, name(source.c_str())).ToLocalChecked()->Run(ctx).ToLocalChecked();
+        v8::Local<v8::Script> step = v8::Script::Compile(ctx, name("(() => { const { done, value } = fuzz.next(); return done ? String(value) : value; })()")).ToLocalChecked();
+        for (unsigned collections = 0;;) {
+            v8::HandleScope inner(rt.isolate);
+            const v8::Local<v8::Value> next = step->Run(ctx).ToLocalChecked();
+            if (next->IsNumber()) {
+                ctx->Exit();
+                for (int i = next.As<v8::Integer>()->Value(); i > 0; --i) adapter.collect();
+                ctx->Enter();
+                continue;
+            }
+            const std::string text = *v8::String::Utf8Value(rt.isolate, next);
+            if (text != "gc") { CHECK(text == "true"); break; }
+            if (++collections % 3 == 0) rt.isolate->RequestGarbageCollectionForTesting(v8::Isolate::kMinorGarbageCollection);
+            else { rt.isolate->ClearKeptObjects(); rt.isolate->LowMemoryNotification(); }
+        }
+    }
+}
+
 // PRD-573 v1.11 step 1: a safe point decides only for wrappers made or held by a call since the last one,
 // unless the engine's ownership moved. A steady frame (numbers written, matrices updated, objects read) over
 // 25,000 held wrappers looks at none; a change of who owns what still reaches the wrapper it concerns.
@@ -1257,6 +1638,7 @@ void collectVisits() {
         v8::String::Utf8Value text(rt.isolate, result);
         return std::string(*text ? *text : "");
     };
+    const auto settle = [&] { for (int i = 0; i < 17; ++i) adapter.collect(); };  // to the end of a round
     const auto gc = [&] { for (int i = 0; i < 4; ++i) rt.isolate->LowMemoryNotification(); };
     CHECK(js(R"JS(
         globalThis.scene = new Group();
@@ -1273,8 +1655,7 @@ void collectVisits() {
         return kids.length;
     })())JS";
     CHECK(js(frame) == "25000");
-    adapter.collect();
-    adapter.collect();
+    settle();
     // The steady frame.
     const uint64_t before = adapter.collectVisits();
     const std::string steadyResult = js(frame);
@@ -1288,7 +1669,7 @@ void collectVisits() {
     // Releasing an object that can hold no other object changes nobody's ownership, so it must not make the
     // next safe point decide for all 25,000 wrappers again (Midway: a full pass on every frame).
     CHECK(js("(() => { for (let i = 0; i < 200; ++i) { new Vector3(i, 0, 0); new Matrix4(); new Quaternion(); } return 'ok'; })()") == "ok");
-    adapter.collect();
+    settle();
     gc();
     const uint64_t beforeTemporaries = adapter.collectVisits();
     adapter.collect();
@@ -1297,7 +1678,7 @@ void collectVisits() {
     CHECK(temporaries == 0);
     // Core's animation bands, every frame, in one call over the rigs the engine tracks: it keeps none of them.
     CHECK(js("globalThis.cam = new PerspectiveCamera(); globalThis.rigs = scene.children.slice(0, 64); rigs.forEach((rig, i) => rig.__trackAnimationRate(i)); scene.__bandAnimation(cam, true, 1, 1); 'ok'") == "ok");
-    adapter.collect();
+    settle();
     const uint64_t beforeBands = adapter.collectVisits();
     CHECK(js("typeof scene.__bandAnimation(cam, true, 1, 2).length") == "number");
     adapter.collect();
@@ -1313,9 +1694,21 @@ void collectVisits() {
     gc();
     adapter.collect();
     CHECK(adapter.liveWrappers() < held);  // the removed child's wrapper went weak and was collected
-    // ... and cleared with no argument at all: every child lets go.
+    // One spawn a frame decides for a sixteenth of the wrappers, not for all, and the round still reaches every one.
+    const size_t all = adapter.liveWrappers();
+    const uint64_t beforeSpawns = adapter.collectVisits();
+    for (int i = 0; i < 16; ++i) {
+        CHECK(js("scene.add(new Object3D()); 'ok'") == "ok");
+        const uint64_t atSpawn = adapter.collectVisits();
+        adapter.collect();
+        const uint64_t spawn = adapter.collectVisits() - atSpawn;
+        if (spawn > all / 16 + 16) std::fprintf(stderr, "one spawn visited %llu wrappers\n", (unsigned long long)spawn);
+        CHECK(spawn <= all / 16 + 16);
+    }
+    CHECK(adapter.collectVisits() - beforeSpawns >= all);
+    // ... and cleared with no argument at all: every child lets go, within one round.
     CHECK(js("scene.clear(); 'ok'") == "ok");
-    adapter.collect();
+    settle();
     gc();
     adapter.collect();
     if (adapter.liveWrappers() > 200) std::fprintf(stderr, "live wrappers after clear: %zu\n", adapter.liveWrappers());
@@ -1477,6 +1870,21 @@ void raycasterLOD() {
         assert(lod.getObjectForDistance(8) === b && lod.getObjectForDistance(7.99)===a);
         r.set(new Vector3(0.2,-0.3,9),new Vector3(0,0,-1));
         assert(r.intersectObject(lod,false)[0].object===b);
+        lod.transition = true;
+        camera.position.z = 9; camera.updateMatrixWorld(true);
+        lod.update(camera);
+        assert(lod.getTransitionProgress() === 0.5 && a.visible && b.visible);
+        const dest = new LOD();
+        let appended = 0;
+        dest.addEventListener('childadded', () => {
+            assert(dest.autoUpdate && !dest.transition);
+            if (++appended === 1) {
+                for (let i = 0; i < 32; ++i) lod.addLevel(new Object3D(), 20 + i);
+            }
+        });
+        dest.copy(lod);
+        assert(appended === 2 && dest.levels.length === 2 && dest.levels[1].distance === 10);
+        assert(dest.transition && !dest.autoUpdate && dest.getTransitionProgress() === 0);
         assert(lod.removeLevel(10) && !lod.removeLevel(10));
         // Malformed arrays fail at the shared binding boundary, rather than returning no hits.
         let rejected=false; try { r.intersectObjects([new Vector3()]); } catch { rejected=true; }
@@ -1583,11 +1991,29 @@ void skeletal() {
         check(custom===mixer, 'dispatchEvent');
         // three's graph events on Object3D (PRD-553): core tracks LOD and clustered meshes with them.
         const graph = []; const parentNode = new Object3D(); const childNode = new Object3D();
+        let addedCount = 0;
+        const onAdded = () => ++addedCount;
+        childNode.addEventListener('added', onAdded);
+        childNode.removeEventListener('added', onAdded);
+        parentNode.add(childNode); parentNode.remove(childNode);
+        check(addedCount === 0, 'native listener removed');
+        childNode.addEventListener('added', onAdded);
         const tag = (o) => o===parentNode ? 'parent' : o===childNode ? 'child' : '?';
         for (const node of [parentNode, childNode]) for (const type of ['added', 'removed', 'childadded', 'childremoved'])
             node.addEventListener(type, (e) => graph.push(e.type + ':' + tag(e.target) + (e.child ? '>' + tag(e.child) : '')));
         parentNode.add(childNode); parentNode.remove(childNode);
+        check(addedCount === 1, 'native listener re-armed once');
         check(graph.join(' ')==='added:child childadded:parent>child removed:child childremoved:parent>child', 'graph events ' + graph.join(' '));
+        // Each fresh clone may grow the wrapper table during event conversion.
+        const sourceNode = new Object3D(), copiedNode = new Object3D(), delivered = [];
+        for (let i = 0; i < 256; ++i) sourceNode.add(new Object3D());
+        copiedNode.addEventListener('childadded', function (e) {
+            check(e.target === copiedNode && this === copiedNode, 'copy event target');
+            delivered.push(e.child);
+        });
+        copiedNode.copy(sourceNode);
+        const copies = copiedNode.children;
+        check(delivered.length === 256 && delivered.every((child, i) => child === copies[i]), 'copy event children');
         // A "finished" listener that uncaches its action runs after the update's loops, so the
         // other active action still advances and the loop never reads past the shrunk list.
         const mixer2 = new AnimationMixer(root);
@@ -1623,6 +2049,18 @@ void skeletal() {
         check(held.blendMode === 2500, 'blendMode reads three NormalAnimationBlendMode');
         held.blendMode = 2501;
         check(held.blendMode === 2501 && held.toJSON().blendMode === 2501, 'blendMode writes');
+        held.blendMode = 2.5;
+        check(held.clone().blendMode === 2.5 && held.toJSON().blendMode === 2.5, 'numeric blend mode retained');
+        const target = new Group();
+        const fallbackMixer = new AnimationMixer(target);
+        const fallback = new AnimationClip('fallback', 1, [new NumberKeyframeTrack('.position[x]', [0,1], [2,6])], -3);
+        target.position.x = 9;
+        const fallbackAction = fallbackMixer.clipAction(fallback).play();
+        fallbackMixer.update(0.5);
+        check(target.position.x === 4, 'unknown mode uses normal accumulation');
+        check(fallbackMixer.clipAction(fallback) === fallbackAction, 'same blend mode reuses action');
+        fallback.blendMode = 2500;
+        check(fallbackMixer.clipAction(fallback) !== fallbackAction, 'distinct blend mode creates a new action');
         return 'ok';
       })()
     )JS";
@@ -1649,6 +2087,17 @@ void attributeArrays() {
         const index = new BoxGeometry().getIndex();
         const wide = new BufferAttribute(new Uint32Array([7, 8]), 1);
         wide.array[1] = 9;
+        for (const View of [Uint8Array, Uint8ClampedArray]) {
+            const bytes = new BufferAttribute(new View([1, 2, 3, 4]), 1);
+            const held = bytes.array;
+            held[0] = -1;
+            held[1] = 256;
+            bytes.setX(2, 3.5);
+            const expected = View === Uint8ClampedArray ? '0,255,4,4' : '255,0,3,4';
+            if (!(held instanceof View) || held !== bytes.array || held.join() !== expected ||
+                !(bytes.clone().array instanceof View) || bytes.getX(0) !== held[0])
+                throw new Error(View.name + ' lost storage semantics: ' + held);
+        }
         // instanceMatrix is assignable, as in three: a stand-in sharing the source's buffer sees its later writes.
         const source = new InstancedMesh(new BoxGeometry(), new MeshBasicMaterial(), 2);
         const standIn = new InstancedMesh(source.geometry, source.material, 2);
@@ -1754,6 +2203,14 @@ void materialSlots() {
     value.kind = TN_VALUE_BOOL; value.boolean = 1;
     CHECK(tn_set(handle, "needsUpdate", &value, &diagnostic) == TN_OK);
     CHECK(stats.writes == 7 && material.version() == before + 8);
+    tn_value_t visible{};
+    CHECK(tn_get(handle, "version", &visible, &diagnostic) == TN_OK && visible.number == 1);
+    for (double threshold : {0.25, 0.5, 0.0}) {
+        value = {}; value.kind = TN_VALUE_NUMBER; value.number = threshold;
+        CHECK(tn_set(handle, "alphaTest", &value, &diagnostic) == TN_OK);
+    }
+    CHECK(tn_get(handle, "version", &visible, &diagnostic) == TN_OK && visible.number == 3);
+    CHECK(material.version() == before + 11);
     stats = saved;
 
 }
@@ -1822,6 +2279,24 @@ void jsMath() {
         const again = new CatmullRomCurve3([4, 5, 6, 7].map((i) => new Vector3(i, i, i)));
         `${kept} ${curve.points.map((p) => p.x).join()} ${ray.ray.origin.x} ${ray.ray.direction.z} ${other.ray.origin.x} ${again.points[3].x}`
     )JS") == "0,1,4,9 0,1,2,3 0.2 -1 7 7");
+    // A ray hit's vectors are JS's own objects. As views of engine memory each cost a handle, a claim and a weak
+    // reference: StressLab spent about a tenth of its main thread on them. A hit still names the scene's own object.
+    const uint64_t views = adapter.math()->liveViews();
+    const std::string hits = run(rt, adapter, R"JS(
+        const target = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+        target.updateMatrixWorld(true);
+        const picker = new Raycaster(new Vector3(0.2, -0.3, 5), new Vector3(0, 0, -1));
+        const into = [];
+        let hits = [];
+        for (let i = 0; i < 50; i++) hits = picker.intersectObject(target, true);
+        picker.intersectObjects([target], true, into);
+        const [hit] = hits;
+        const plain = [hit.point, hit.face.normal, hit.normal, hit.barycoord].every((v) => Object.getPrototypeOf(v) === Vector3.prototype);
+        `${plain} ${Object.getPrototypeOf(hit.uv) === Vector2.prototype} ${hit.object === target} ${hit.point.toArray().map((v) => +v.toFixed(6))} ${hit.face.normal.toArray()} ${hit.uv.toArray().map((v) => +v.toFixed(6))} ${+hit.distance.toFixed(6)} ${into.length} ${into[0].point.equals(hit.point)}`
+    )JS");
+    if (hits != "true true true 0.2,-0.3,0.5 0,0,1 0.7,0.2 4.5 1 true") std::fprintf(stderr, "ray hits: %s\n", hits.c_str());
+    CHECK(hits == "true true true 0.2,-0.3,0.5 0,0,1 0.7,0.2 4.5 1 true");
+    CHECK(adapter.math()->liveViews() <= views + 4);  // the ray's own members at most, not one per hit
 }
 
 // A transform member is a view over the object's own memory (PRD-573 v1.11 step 4b): component writes
@@ -2187,6 +2662,65 @@ void jsMathMembers() {
     adapter.setJsMath(true);
     const std::string got = run(rt, adapter, R"JS(
         const material = new MeshStandardMaterial();
+        const tint = new Color(0.25, 0.5, 0.75);
+        const dst = new MeshStandardMaterial({ blendColor: tint });
+        const old = dst.blendColor;
+        if (old === tint || old.g !== 0.5) throw new Error("blendColor parameters");
+        dst.blendColor = tint;
+        material.blendColor = tint;
+        tint.r = 0.875;
+        if (dst.blendColor !== tint || dst.clone().blendColor.r !== 0.875) throw new Error("blendColor assignment");
+        dst.setValues({ blendColor: 0xff0000 });
+        if (tint.g !== 0 || material.blendColor !== tint || old.g !== 0.5) throw new Error("blendColor setValues");
+        const src = new MeshStandardMaterial({ blendColor: 0x00ff00 });
+        dst.copy(src);
+        if (dst.blendColor !== tint || tint.g !== 1 || tint.r !== 0) throw new Error("blendColor copy");
+        material.blendColor = src.blendColor;
+        src.blendColor.b = 0.625;
+        if (material.blendColor !== src.blendColor || material.clone().blendColor.b !== 0.625)
+            throw new Error("blendColor view assignment");
+        {
+            const dst = new MeshStandardMaterial();
+            const original = dst.blendColor;
+            const fault = {};
+            const expectFailure = (input, expected) => {
+                const before = Object.getOwnPropertyDescriptors(input);
+                let error;
+                try { dst.blendColor = input; } catch (caught) { error = caught; }
+                if (expected === TypeError ? !(error instanceof TypeError) : error !== expected)
+                    throw new Error("blendColor lost the original exception");
+                if (dst.blendColor !== original) throw new Error("blendColor changed on failure");
+                for (const lane of ["r", "g", "b"]) {
+                    const now = Object.getOwnPropertyDescriptor(input, lane);
+                    for (const key of ["get", "set", "value", "writable", "configurable", "enumerable"])
+                        if (now[key] !== before[lane][key]) throw new Error("partial Color promotion: " + lane);
+                }
+            };
+            const locked = new Color(1, 0, 0);
+            Object.defineProperty(locked, "g", { configurable: false });
+            expectFailure(locked, TypeError);
+            const throwing = new Color(1, 0, 0);
+            const reads = [];
+            Object.defineProperty(throwing, "r", { get() { reads.push("r"); return 1; } });
+            Object.defineProperty(throwing, "g", { get() { reads.push("g"); throw fault; } });
+            Object.defineProperty(throwing, "b", { get() { reads.push("b"); return 0; } });
+            expectFailure(throwing, fault);
+            if (reads.join() !== "r,g") throw new Error("Color reads continued after a throw");
+            const conversion = new Color(1, 0, 0);
+            conversion.g = { valueOf() { throw fault; } };
+            expectFailure(conversion, fault);
+            const tagged = new Color();
+            Object.defineProperty(tagged, "$tn", { get() { throw fault; } });
+            expectFailure(tagged, fault);
+            const next = new Color(0.25, 0.5, 0.75);
+            Object.defineProperty(next, "g", { enumerable: false });
+            Object.defineProperty(next, "b", { writable: false });
+            dst.blendColor = next;
+            next.r = 0.875;
+            if (dst.blendColor !== next || dst.clone().blendColor.r !== 0.875 ||
+                Object.keys(next).includes("g") || Reflect.set(next, "b", 1) || next.b !== 0.75)
+                throw new Error("Color promotion did not preserve channel attributes");
+        }
         material.color.r = 0.25; material.color.set(0.25, 0.5, 0.75);
         const copy = material.clone();
         const color = `${copy.color.r} ${copy.color.g} ${copy.color.b} ${copy.color.isColor} ${material.color === material.color}`;
@@ -2448,14 +2982,57 @@ void animationTick() {
     CHECK(result == "ok");
 }
 
+// core's `poseMixers` on the V8 player: one call steps every mixer, composes its bones and reports its events, and
+// a mixer that is not the engine's sends the whole crowd back to core unposed.
+void animationPose() {
+    Runtime& rt = runtime();
+    v8::Isolate::Scope isolateScope(rt.isolate);
+    Adapter adapter(rt.isolate, rt.context);
+    const std::string result = run(rt, adapter, R"JS(
+      (() => {
+        const check = (ok, name) => { if (!ok) throw Error(name); };
+        check(typeof __tnAnimationPose === 'function', 'installed');
+        const crowd = Array.from({ length: 6 }, (_, i) => {
+          const root = new Group(); const hip = new Bone(); hip.name = 'hip'; root.position.set(100 * i, 0, 0); root.add(hip);
+          const clip = new AnimationClip('walk', 1, [new VectorKeyframeTrack('hip.position', [0, 1], [0, 0, 0, 10, 0, 0])]);
+          const mixer = new AnimationMixer(root);
+          return { hip, mixer, action: mixer.clipAction(clip).play() };
+        });
+        const mixers = crowd.map((man) => man.mixer);
+        const x = (man) => man.hip.matrixWorld.elements[12];
+        crowd.forEach((man, i) => { man.action.time = 0.1 * i; });
+        check(__tnAnimationPose(mixers, 0) === true, 'answers true');
+        crowd.forEach((man, i) => check(Math.abs(x(man) - 101 * i) < 1e-4, 'posed ' + i + ' at ' + x(man)));
+        crowd[0].action.setLoop(LoopOnce, 1);
+        let finished = 0;
+        crowd[0].mixer.addEventListener('finished', () => { finished++; });
+        __tnAnimationPose(mixers, 2);
+        check(finished === 1, 'finished ' + finished);
+        crowd[1].action.time = 0.5;
+        const before = x(crowd[1]);
+        check(__tnAnimationPose([mixers[1], {}], 0) === false && x(crowd[1]) === before, 'leaves a foreign crowd alone');
+        check(__tnAnimationPose([], 0) === true, 'empty');
+        let refused = '';
+        try { __tnAnimationPose([crowd[0].hip], 0); } catch (e) { refused = e.message; }
+        check(refused.includes('TN_ANIM_MIXER_INVALID'), 'refuses an object that is no mixer: ' + refused);
+        refused = '';
+        try { __tnAnimationPose(mixers); } catch (e) { refused = e.message; }
+        check(refused.includes('TN_ANIM_ARGUMENT'), 'refuses a missing delta: ' + refused);
+        return 'ok';
+      })()
+    )JS");
+    if (result != "ok") std::fprintf(stderr, "animation pose: %s\n", result.c_str());
+    CHECK(result == "ok");
+}
+
 }  // namespace
 
-TN_TEST_MAIN({"animation_tick", animationTick}, {"gc_telemetry", gcTelemetry}, {"template_material", templateMaterial}, {"template_bounds", templateBounds}, {"template_ranges", templateRanges}, {"handles", handles}, {"fast_paths", fastPaths}, {"structure_stamp", structureStamp}, {"crossing_histogram", crossingHistogram}, {"collect_visits", collectVisits}, {"native_matrix_world", nativeMatrixWorld}, {"native_projection_report", nativeProjectionReport}, {"unsupported", unsupported}, {"gc_release", gcRelease},
+TN_TEST_MAIN({"animation_tick", animationTick}, {"animation_pose", animationPose}, {"gc_telemetry", gcTelemetry}, {"template_material", templateMaterial}, {"template_bounds", templateBounds}, {"template_ranges", templateRanges}, {"handles", handles}, {"fast_paths", fastPaths}, {"structure_stamp", structureStamp}, {"crossing_histogram", crossingHistogram}, {"collect_visits", collectVisits}, {"object_ring_fuzz", objectRingFuzz}, {"native_matrix_world", nativeMatrixWorld}, {"native_projection_report", nativeProjectionReport}, {"unsupported", unsupported}, {"gc_release", gcRelease},
              {"runtime_churn", runtimeChurn}, {"fog_node", fogNode}, {"node_material_fragment", nodeMaterialFragment},
              {"crossing_bench", crossingBench},
              {"scene", scene}, {"raycaster_lod", raycasterLOD}, {"object_raycast", objectRaycast},
              {"pose_history", poseHistory},
              {"catalog_coverage", catalogCoverage},
-             {"callback_cycle", callbackCycle}, {"wrapper_lifetime", wrapperLifetime}, {"tsl_api", tslApi}, {"uniform_value", uniformValue}, {"mrt_node", mrtNode}, {"node_materials", nodeMaterials}, {"skeletal", skeletal},
+             {"callback_cycle", callbackCycle}, {"wrapper_lifetime", wrapperLifetime}, {"object_rings", objectRings}, {"tsl_api", tslApi}, {"uniform_value", uniformValue}, {"mrt_node", mrtNode}, {"node_materials", nodeMaterials}, {"skeletal", skeletal},
              {"attribute_arrays", attributeArrays}, {"geometry_lifecycle", geometryLifecycle},
              {"material_slots", materialSlots}, {"js_math", jsMath}, {"js_math_views", jsMathViews}, {"js_math_members", jsMathMembers})

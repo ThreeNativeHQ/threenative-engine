@@ -204,7 +204,8 @@ export interface IValueViews {
   /** The loans not yet copied back, from `lend` to `repay`. */
   readonly loans: [IValueLanes, IValueLanes, IValueClass][];
   repay(mark: number, returned: unknown): unknown;
-  toEngineArgs(args: readonly unknown[]): EngineValue[];
+  /** `reads`: a call that keeps none of its arguments, so none is held. */
+  toEngineArgs(args: readonly unknown[], reads?: boolean): EngineValue[];
   defineValueView(
     name: string,
     accessors: Record<string, unknown>,
@@ -229,12 +230,15 @@ export function defineValueViews(host: IValueViewHost): IValueViews {
   const valueClasses = new Map<object, IValueClass>(); // JS prototype -> its engine side
   const loans: [IValueLanes, IValueLanes, IValueClass][] = [];
   let borrowing = false;
-  const toEngineArgs = (args: readonly unknown[]): EngineValue[] => {
+  let holding = true;
+  const toEngineArgs = (args: readonly unknown[], reads = false): EngineValue[] => {
     borrowing = true;
+    holding = !reads;
     try {
       return args.map(toEngine);
     } finally {
       borrowing = false;
+      holding = true;
     }
   };
   // A plan's member-vector arguments (Box3's two, Sphere's one) are native temporaries: the engine
@@ -484,7 +488,7 @@ export function defineValueViews(host: IValueViewHost): IValueViews {
       const [offset = 0, count = 0] = binding.fields.elements;
       // three keeps one `elements` array; this keeps one proxy per matrix over a mirrored array and
       // writes every element it sets straight to engine memory, so the array never detaches.
-      const mirrors = new WeakMap<object, { values: number[]; view: number[] }>();
+      const mirrors = new WeakMap<object, number[]>();
       // Off the heap view when there is one: a game reads `matrixWorld.elements` hundreds of times
       // a frame, and a copy call allocates two arrays a read.
       const refresh = heap
@@ -516,23 +520,38 @@ export function defineValueViews(host: IValueViewHost): IValueViews {
             // quality-allow: three's elements are an indexable number list; a Float64Array is one.
             return view as unknown as number[];
           }
-          let mirror = mirrors.get(this);
-          if (mirror === undefined) {
-            const values = new Array<number>(count);
-            const view = new Proxy(values, {
-              set: (target, key, value): boolean => {
-                const index = typeof key === "string" ? Number(key) : Number.NaN;
-                if (Number.isInteger(index) && index >= 0 && index < count)
-                  write(address + index * 8, Number(value));
-                target[key as never] = value as never;
-                return true;
-              },
-            });
-            mirror = { values, view };
-            mirrors.set(this, mirror);
-          }
-          refresh(address, mirror.values);
-          return mirror.view;
+          const mirror = mirrors.get(this);
+          if (mirror) return mirror;
+          const values = new Array<number>(count);
+          refresh(address, values);
+          // C++ can update either matrix while the caller holds only its elements.
+          const indexOf = (key: string | symbol) => {
+            if (typeof key !== "string") return -1;
+            const i = Number(key);
+            return Number.isInteger(i) && i >= 0 && i < count && String(i) === key ? i : -1;
+          };
+          const current = (key: string | symbol) => {
+            const i = indexOf(key);
+            if (i >= 0 && Object.hasOwn(values, key))
+              Reflect.set(values, key, lane(addressOf(this) + offset + i * 8));
+          };
+          const view = new Proxy(values, {
+            get(target, key, receiver) {
+              current(key);
+              return Reflect.get(target, key, receiver);
+            },
+            getOwnPropertyDescriptor(target, key) {
+              current(key);
+              return Reflect.getOwnPropertyDescriptor(target, key);
+            },
+            set: (target, key, value) => {
+              const i = indexOf(key);
+              if (i >= 0) write(addressOf(this) + offset + i * 8, Number(value));
+              return Reflect.set(target, key, value);
+            },
+          });
+          mirrors.set(this, view);
+          return view;
         },
         set(this: object, value: ArrayLike<number>): void {
           const address = addressOf(this) + offset;
@@ -566,7 +585,7 @@ export function defineValueViews(host: IValueViewHost): IValueViews {
     }
     if (typeof value === "object" && REF in value) {
       // A wrapper passed into the engine is held until the next safe point decides (collect()).
-      hold(value);
+      if (holding) hold(value);
       return (value as IWrapped)[REF];
     }
     // An options object (`new ExtrudeGeometry(shape, { depth })`) crosses as a record of scalars and

@@ -112,6 +112,7 @@ import {
   VIRTUAL_SHADOW_MARKER,
   VIRTUAL_SHADOW_REFRESH_MARKER,
 } from "./virtual-shadow-markers.js";
+import { virtualShadowNodes } from "./virtual-shadow-nodes.js";
 import {
   BASE_INVALIDATION_DELAY,
   DEFAULT_EXPENSIVE_REFRESH_SHARE,
@@ -251,6 +252,8 @@ interface ICommandSlot {
  * @situation cast shadows from streamed instanced trees onto nearby terrain as the player moves
  * @situation shadows shimmer when the camera moves
  * @situation shadow edges, tree lighting or level sharpness change while a third-person camera turns around its hero
+ * @situation shadows are too expensive because every level redraws each frame
+ * @situation TN_VIRTUAL_SHADOW_LADDER
  * @constraint the light must be a DirectionalLight with `castShadow` and a target in the scene
  * @constraint clipExtents are half-widths in world units, finest first, strictly increasing
  * @constraint movers sort themselves: a layer-0 caster whose world matrix, instance matrix or deformation changed draws through the mover maps and leaves the cached levels, and returns to them after `staticAfterFrames` quiet frames; the cache redraws only the region it left
@@ -303,7 +306,7 @@ export class VirtualShadowNode extends ShadowBaseNode {
   #levels: ILevel[] = [];
   /** Core startup cover: drain all due levels without steady-state invalidation delays. */
   startupCovered = false;
-  /** Three's type flag; core's startup gate reads it so the game loop never imports this class. */
+  /** Three's type flag. */
   readonly isVirtualShadowNode = true;
 
   /** Every map is present and no requested/delayed invalidation remains. */
@@ -440,10 +443,18 @@ export class VirtualShadowNode extends ShadowBaseNode {
    * decides what the *next* render reads, and a level that never renders is the whole problem. So the
    * child is measured and the levels covering it are asked, on the same event.
    */
+  #unlisten = (object: Object3D): void => {
+    object.removeEventListener("childadded", this.#onTreeChanged);
+    object.removeEventListener("childremoved", this.#onTreeChanged);
+  };
+
   #onTreeChanged = (event: { child?: Object3D; type?: string }): void => {
     this.#casterStale = true;
     const child = event.child;
     if (child === undefined) return;
+    // Only the subtree that left is unlistened, so a rebuild never touches the rest of the scene. A
+    // move fires `childadded` next, and the rebuild listens to it again.
+    if (event.type === "childremoved") child.traverse(this.#unlisten);
     // A removed caster's world matrix is the one it last drew with — the one the stale maps hold —
     // so it is read as it stands. An added one has not been composed into its parent yet.
     if (event.type !== "childremoved") child.updateWorldMatrix(true, false);
@@ -465,8 +476,18 @@ export class VirtualShadowNode extends ShadowBaseNode {
   /** Chained meshes `#probe` put on their coarsest chain level, and the geometry each was holding. */
   #coarsened: { mesh: Mesh; geometry: BufferGeometry }[] = [];
 
+  /** True while its light casts this node's shadow and is shown in `scene`, with every parent. */
+  drawsIn(scene: Object3D): boolean {
+    const { light } = this;
+    if (!light.castShadow || Reflect.get(light, "shadow")?.shadowNode !== this) return false;
+    let top: Object3D | null = light;
+    while (top?.visible && top !== scene) top = top.parent;
+    return top === scene && scene.visible;
+  }
+
   constructor(light: DirectionalLight, options: IVirtualShadowOptions = {}) {
     super(light);
+    virtualShadowNodes.add(this);
     const bias = options.resolutionLodBiasDirectional ?? 0;
     if (!Number.isFinite(bias)) {
       throw new RangeError(
@@ -929,8 +950,8 @@ export class VirtualShadowNode extends ShadowBaseNode {
    * about a caster *without* touching the tree — `visible`, `castShadow`, the layers, its material,
    * and where it stands — is re-read on the render itself rather than held here.
    *
-   * The listeners come off the previous walk before the new one starts, so an object that has left
-   * the tree cannot keep marking this stale for whatever it is parented to now.
+   * An object that leaves the tree loses its listeners on that event, so it cannot keep marking this
+   * stale for whatever it is parented to now.
    */
   #ensureCasters(): void {
     const root = this.#root();
@@ -938,12 +959,11 @@ export class VirtualShadowNode extends ShadowBaseNode {
     // A streaming arrival can coincide with an older half's admission flip. Poll the old
     // table before reseeding its flags, or that change disappears without invalidating its map.
     this.#pollCasters();
+    // Under the same root the listeners stay: adding one twice is a no-op in three, and removing
+    // and adding them all cost 0.8 ms for 2,000 objects on every spawn.
+    if (this.#casterRoot !== root) this.#casterObjects.forEach(this.#unlisten);
     this.#casterRoot = root;
     this.#casterStale = false;
-    for (const object of this.#casterObjects) {
-      object.removeEventListener("childadded", this.#onTreeChanged);
-      object.removeEventListener("childremoved", this.#onTreeChanged);
-    }
     this.#casterObjects.length = 0;
     this.#heightSources.length = 0;
     this.#casterTable.length = 0;
@@ -2859,6 +2879,7 @@ export class VirtualShadowNode extends ShadowBaseNode {
   }
 
   override dispose(): void {
+    virtualShadowNodes.delete(this);
     this.light.removeEventListener("removed", this.#onLightRemoved);
     this.#regions.length = 0;
     this.#dropCasters();

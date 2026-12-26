@@ -73,9 +73,11 @@ describe("template vite configs", () => {
     }
     expect(unwired).toEqual([]);
     expect(threenative().map((plugin) => plugin.name)).toEqual([
+      "threenative-scaffold-required",
       "threenative-engine-freshness",
       "threenative-web-brand",
       "threenative-engine-catalog",
+      "threenative-kernels",
       "threenative-asset-library",
       "threenative-assets-watch",
       "threenative-kit-defaults",

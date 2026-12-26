@@ -9,8 +9,8 @@
 // matrices come from the existing Matrix4, so the fold is the same product three computes.
 //
 // Not ported, and why:
-//   - `computeBoneTexture`, `dispose`, `boneTexture`: the GPU data texture is a renderer concern
-//     (PRD-514/519), not the object model.
+//   - `computeBoneTexture`: the renderer consumes a flat palette. Explicitly attached
+//     current and previous DataTextures still follow Skeleton's public lifetime.
 //   - `clone`, `fromJSON`, `toJSON`, `uuid`: serialization and cloning are out of scope, as in
 //     Object3D.
 //   - `warn` on a bone/inverse length mismatch: the native init rebuilds the identity list three's
@@ -28,6 +28,8 @@
 #include "engine/scene/object3d.h"
 
 namespace tn::engine {
+
+class DataTexture;
 
 /** three's Bone: an Object3D whose `type` is "Bone" and whose `isBone` flag is true. */
 class Bone : public Object3D {
@@ -66,6 +68,11 @@ class Bone : public Object3D {
     Bone& operator=(const Bone&) = delete;
 
     [[nodiscard]] std::string_view type() const override { return "Bone"; }
+    void probeRig(RigProbe& probe) const override {
+        // A counter only its bone still holds belongs to a skeleton that is gone.
+        for (const auto& version : poseVersions_)
+            if (version.use_count() > 1) probe.held.push_back(version.get());
+    }
 
     /** three's `isBone`, the flag `Skeleton.pose` reads on a parent. */
     bool isBone = true;
@@ -92,6 +99,8 @@ class Bone : public Object3D {
 class Skeleton {
   public:
     Skeleton() = default;
+    std::shared_ptr<DataTexture> boneTexture, previousBoneTexture;
+    void dispose(bool (*listenerFailed)() = nullptr);
     std::weak_ptr<bool> gpuSkinValidity;
     void revokeGpuSkinning() { if (const auto valid = gpuSkinValidity.lock()) *valid = false; }
 
@@ -163,6 +172,8 @@ class Skeleton {
     const std::vector<Vector3>& planCenters(uint64_t stamp, const Matrix4& inverse);
 
   private:
+    friend class WornSkeleton;
+    std::atomic<uint32_t> wearers_{0};  // skinned meshes whose `skeleton` this is
     bool paletteDue_ = false;
     uint64_t paletteFirstEvaluation_ = 0;
     std::shared_ptr<std::atomic<uint64_t>> poseVersion_ = std::make_shared<std::atomic<uint64_t>>(1);
@@ -177,6 +188,36 @@ class Skeleton {
     uint64_t boneMatricesVersion_ = 1, inverseRevision_ = 0;
     uint64_t lastPalettePoseVersion_ = 0;
     std::vector<uint64_t> lastBoneEvaluations_;
+};
+
+/** The skeleton a SkinnedMesh wears: a shared pointer that keeps the skeleton's count of its meshes. */
+class WornSkeleton {
+  public:
+    WornSkeleton() = default;
+    ~WornSkeleton() { wear(nullptr); }
+    WornSkeleton(const WornSkeleton&) = delete;
+    WornSkeleton& operator=(const WornSkeleton& other) { wear(other.skeleton_); return *this; }
+    WornSkeleton& operator=(std::shared_ptr<Skeleton> next) { wear(std::move(next)); return *this; }
+    operator const std::shared_ptr<Skeleton>&() const { return skeleton_; }
+    [[nodiscard]] Skeleton* get() const { return skeleton_.get(); }
+    Skeleton* operator->() const { return skeleton_.get(); }
+    Skeleton& operator*() const { return *skeleton_; }
+    explicit operator bool() const { return skeleton_ != nullptr; }
+    bool operator==(const WornSkeleton& other) const { return skeleton_ == other.skeleton_; }
+    bool operator==(const std::shared_ptr<Skeleton>& other) const { return skeleton_ == other; }
+    void probe(Object3D::RigProbe& into) const {
+        if (skeleton_) into.worn.emplace_back(skeleton_->poseVersion_.get(), skeleton_->wearers_.load(std::memory_order_relaxed));
+    }
+
+  private:
+    void wear(std::shared_ptr<Skeleton> next) {
+        if (next == skeleton_) return;
+        if (next) next->wearers_.fetch_add(1, std::memory_order_relaxed);
+        if (skeleton_) skeleton_->wearers_.fetch_sub(1, std::memory_order_relaxed);
+        skeleton_ = std::move(next);
+        Object3D::markSkeletonWorn();
+    }
+    std::shared_ptr<Skeleton> skeleton_;
 };
 
 /**
@@ -213,7 +254,8 @@ class SkinnedMesh : public Mesh {
     /** Boxes this mesh built from its bones; a rigid move under an unchanged pose adds none (PRD-872). */
     mutable uint64_t boneReachBoxBuilds = 0;
     std::shared_ptr<Box3> boundingBox;
-    std::shared_ptr<Skeleton> skeleton;
+    WornSkeleton skeleton;
+    void probeRig(RigProbe& probe) const override { skeleton.probe(probe); }
     std::weak_ptr<bool> gpuSkinValidity;
     bool gpuBindExposed = false;
     void revokeGpuSkinning() { if (const auto valid = gpuSkinValidity.lock()) *valid = false; }

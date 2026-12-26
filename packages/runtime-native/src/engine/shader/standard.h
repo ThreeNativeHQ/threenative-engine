@@ -14,6 +14,13 @@ namespace tn::engine::shader {
 
 std::string probeStorageName(std::string_view name);
 
+/** r188 BasicLightingModel.finish. Preserve unsupported values on the material without truncating them. */
+enum class LitCombine : uint8_t { Multiply, Mix, Add, Unsupported };
+inline LitCombine litCombine(double mode) {
+    return mode == 0 ? LitCombine::Multiply : mode == 1 ? LitCombine::Mix :
+           mode == 2 ? LitCombine::Add : LitCombine::Unsupported;
+}
+
 /** ProbeVolume.sampleNode: padded atlas trilinear sampling followed by RGB L2 irradiance. */
 graph::Node probeSample(const probes::ProbePlacement& placement, const std::string& name,
                         graph::Node position = {}, graph::Node normal = {});
@@ -30,6 +37,8 @@ struct StandardMaterial {
     double maxPositionOffset = 0;  // Material::maxPositionOffset: how far a positionNode moves a vertex, 0 unknown
     bool alphaHash = false;
     bool alphaToCoverage = false;
+    bool lights = true;
+    bool depthPrepass = false;
     float roughness = 1;
     float metalness = 0;
     std::array<float, 3> emissive{0, 0, 0};
@@ -38,6 +47,8 @@ struct StandardMaterial {
     // Color(0x111111), which setHex converts from sRGB: SRGBToLinear(17/255) = 0.0056053916.
     std::array<float, 3> specular{0.0056053916f, 0.0056053916f, 0.0056053916f};
     float shininess = 30;
+    float reflectivity = 1;
+    LitCombine combine = LitCombine::Multiply;
     // MeshPhysicalMaterial specular inputs, read by buildPhysical. Defaults match three's
     // MeshPhysicalMaterial: ior 1.5, specularIntensity 1, specularColor linear white.
     float ior = 1.5f;
@@ -84,8 +95,16 @@ inline constexpr const char* kPbrMapNames[kPbrMapCount] = {"roughnessMap", "meta
 /** MeshStandardMaterial's PbrMaps; the ones after it are MeshPhysicalMaterial's own. */
 inline constexpr int kStandardPbrMapCount = kSpecularColorMap;
 
+// r188 NodeMaterial.setupLighting: a nonempty explicit light list still selects
+// the lighting model when scene lighting is off. Otherwise start with diffuse RGB.
+inline bool unlitDiffuse(bool lights, const graph::Node& lightsNode) {
+    return !lights && (!lightsNode || lightsNode->args.empty());
+}
+
 struct VertexVariant {
     bool alphaHash = false;
+    bool unlit = false;
+    LitCombine combine = LitCombine::Multiply;
     /** material.alphaToCoverage (three r187 setupDiffuseColor): a tested cutoff becomes
      * `a = smoothstep(cutoff, cutoff + fwidth(a), a)`, discarding `a <= 0`, so diffuseColor carries the faded alpha. */
     bool alphaToCoverage = false;
@@ -220,9 +239,10 @@ struct VertexVariant {
     bool operator==(const VertexVariant&) const = default;
     /** A stable key: two variants with the same key build the same program. */
     [[nodiscard]] std::string key() const {
-        return std::to_string(fog) + (alphaHash ? "alphaHash|" : "") + (alphaToCoverage ? "a2c|" : "") + (alphaTest ? "alphaTest|" : "") + (background ? "background|" : "") + std::string(sprite ? "sprite|" : "") + (backSide ? "back|" : "") + (doubleSide ? "double|" : "") + (leafReceiver ? "leaf|" : "") + (twoSidedFoliage ? "foliage|" : "") + (roughDiffuse ? "eon|" : "") + (flatShading ? "flat|" : "") + (premultipliedAlpha ? "premultiplied|" : "") + std::to_string(instanced) + std::to_string(instanceColor) + "vc" + std::to_string(vertexColors) + std::to_string(skinned) +
+        return std::to_string(fog) + (unlit ? "unlit|" : "") + (alphaHash ? "alphaHash|" : "") + (alphaToCoverage ? "a2c|" : "") + (alphaTest ? "alphaTest|" : "") + (background ? "background|" : "") + std::string(sprite ? "sprite|" : "") + (backSide ? "back|" : "") + (doubleSide ? "double|" : "") + (leafReceiver ? "leaf|" : "") + (twoSidedFoliage ? "foliage|" : "") + (roughDiffuse ? "eon|" : "") + (flatShading ? "flat|" : "") + (premultipliedAlpha ? "premultiplied|" : "") + std::to_string(instanced) + std::to_string(instanceColor) + "vc" + std::to_string(vertexColors) + std::to_string(skinned) +
                std::to_string(skinnedPalette) + (skinInstanceValues ? "S" : "") + (skinIdentityBind ? "I" : "") + (instanceStorage ? "storage" : "") + (gpuCulled ? "C" : "") + (vsmBatched ? "vB" : "") + (vsmClipDistances ? "vD" : "") + "m" + std::to_string(morphTargets) + (morphNormals ? "n" : "") +
                (map ? "t" : "") + (normalMap ? "N" : "") + (pbrMaps ? "P" + std::to_string(pbrMaps) : "") + (mapSRGB ? "s" : "") + (environment ? "e" : "") + (clearcoat ? "c" : "") + (anisotropy ? "aniso|" : "") + (invariantPosition ? "i" : "") +
+               (combine == LitCombine::Multiply ? "" : "envOp" + std::to_string(static_cast<unsigned>(combine)) + "|") +
                (positionNode ? "p:" + positionNode->key : "") + "|nodes:" + nodes.key();
     }
 };

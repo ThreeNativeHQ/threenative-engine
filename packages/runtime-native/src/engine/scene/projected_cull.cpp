@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "engine/foundation/math/Primitives.h"
+#include "engine/foundation/waste_counters.h"
 #include "engine/scene/camera.h"
 #include "engine/scene/geometry.h"
 #include "engine/scene/nodes.h"
@@ -44,6 +45,12 @@ ProjectedCull::Bound ProjectedCull::boundsOf(Node& node, const Sphere*& sphere,
                                              std::unordered_map<const BufferGeometry*, Version>& versions) {
     sphere = nullptr;
     const Mesh* mesh = node.mesh;
+    if (node.batched) {
+        // Packed positions are untransformed and include deleted or unused ranges.
+        // Until the application supplies a batch sphere, keep the draw and full animation rate.
+        sphere = static_cast<const BatchedMesh*>(mesh)->boundingSphere.get();
+        return sphere ? Bound::Sphere : Bound::None;
+    }
     if (node.instanced) {
         const auto& own = static_cast<const InstancedMesh*>(mesh)->boundingSphere;
         if (own) return sphere = own.get(), Bound::Sphere;
@@ -86,6 +93,10 @@ ProjectedCull::Bound ProjectedCull::boundsOf(Node& node, const Sphere*& sphere,
         if (v.stale) mutableGeometry.computeBoundingSphere();
         v.changedLastConsult = false;
         v.stale = false;
+        return answer();
+    }
+    if (!v.stale && mutableGeometry.growBoundingSphere(v.version)) {
+        v.version = version;
         return answer();
     }
     v.version = version;
@@ -152,8 +163,7 @@ ProjectedCull::Report ProjectedCull::apply(Object3D& root, const Camera& camera,
         hidden_.push_back(object.weak_from_this());
         ++report.culled;
     };
-    if (nodesRoot_ != &root || nodesCamera_ != &camera || nodesVersion_ != Object3D::hierarchyVersion())
-        rebuild(root, camera);
+    walk(nodes_, nodesKey_, childSpans_, root, camera);
     // three's traverseVisible: a node is checked, then visited, then its children walked, so a node
     // the visit hides still has its children visited. A hidden node skips its whole subtree.
     for (uint32_t i = 0; i < nodes_.size();) {
@@ -174,29 +184,84 @@ ProjectedCull::Report ProjectedCull::apply(Object3D& root, const Camera& camera,
     return report;
 }
 
-void ProjectedCull::rebuild(Object3D& root, const Camera& camera) {
-    ++rebuilds_;
-    walk(nodes_, root, camera);
-    nodesRoot_ = &root;
-    nodesCamera_ = &camera;
-    nodesVersion_ = Object3D::hierarchyVersion();
+ProjectedCull::WalkKey ProjectedCull::walkKey(const Object3D& root, const Camera& camera) {
+    WalkKey key{root.subtreeKey(), camera.id(), false};
+    for (const Object3D* node = root.parent; node != nullptr; node = node->parent)
+        if (node == &camera) key.underCamera = true;
+    return key;
 }
 
-void ProjectedCull::walk(std::vector<Node>& nodes, Object3D& root, const Camera& camera) {
-    nodes.clear();
-    const auto add = [&](auto& self, Object3D& object, bool underCamera) -> void {
-        const auto index = uint32_t(nodes.size());
+void ProjectedCull::walk(std::vector<Node>& nodes, WalkKey& key, std::vector<ChildSpan>& spans,
+                         Object3D& root, const Camera& camera) {
+    const WalkKey wanted = walkKey(root, camera);
+    if (key == wanted) return;
+    ++rebuilds_;
+    uint64_t reusedNodes = 0;
+    // Only immediate-child spans are retained: a versioned child can move intact in the flat
+    // list, while a changed child is walked from scratch. Rebase the end index when a child moves.
+    // Never inspect a previous raw node pointer; a removed node may already have been freed.
+    const bool sameView = key.root.first == wanted.root.first && key.camera == wanted.camera &&
+                          key.underCamera == wanted.underCamera;
+    static thread_local std::vector<Node> scratch;
+    static thread_local std::unordered_map<uint64_t, ChildSpan> kept;
+    kept.clear();
+    // Large clustered scenes amortize the index and the copy. A small or flat tree
+    // keeps the simple full walk, which also bounds the extra memory in normal kits.
+    if (sameView && nodes.size() >= 4096)
+        for (const ChildSpan& span : spans) kept.emplace(span.key.first, span);
+    const bool reuse = !kept.empty();
+    // The first build, a new camera and a flat list use the existing vector directly.
+    // This avoids double storage/copies or indexing every leaf on a miss.
+    std::vector<Node>& next = reuse ? scratch : nodes;
+    if (!reuse) scratch.clear();
+    next.clear();
+    if (reuse) next.reserve(nodes.size());
+    spans.clear();
+    const auto append = [&](Object3D& object, bool underCamera) {
         const std::string_view type = object.type();
         const Mesh* mesh = renderable(type) ? static_cast<const Mesh*>(&object) : nullptr;
-        nodes.push_back({&object, mesh, 0, underCamera, type == "InstancedMesh"});
+        next.push_back({&object, mesh, 0, underCamera, type == "InstancedMesh", type == "BatchedMesh"});
+    };
+    const auto add = [&](auto& self, Object3D& object, bool underCamera) -> void {
+        const auto index = uint32_t(next.size());
+        append(object, underCamera);
         const bool childrenUnderCamera = underCamera || &object == &camera;
         for (Object3D* child : object.children) self(self, *child, childrenUnderCamera);
-        nodes[index].end = uint32_t(nodes.size());
+        next[index].end = uint32_t(next.size());
     };
-    bool rootUnderCamera = false;
-    for (const Object3D* node = root.parent; node != nullptr; node = node->parent)
-        if (node == &camera) rootUnderCamera = true;
-    add(add, root, rootUnderCamera);
+    append(root, wanted.underCamera);
+    const bool childrenUnderCamera = wanted.underCamera || &root == &camera;
+    for (Object3D* child : root.children) {
+        const uint32_t start = uint32_t(next.size());
+        const auto childKey = child->subtreeKey();
+        const auto found = reuse ? kept.find(childKey.first) : kept.end();
+        if (found != kept.end() && found->second.key == childKey) {
+            const auto& span = found->second;
+            reusedNodes += span.count;
+            next.insert(next.end(), nodes.begin() + span.start, nodes.begin() + span.start + span.count);
+            // A rebuild formerly discarded the attribute lookup cache too. Preserve that invalidation
+            // boundary (a replaced geometry could have reused an address and revision).
+            for (uint32_t i = start; i < next.size(); ++i) {
+                next[i].end = next[i].end - span.start + start;
+                next[i].geometry = nullptr;
+                next[i].geometryRevision = 0;
+                next[i].position = nullptr;
+            }
+        } else {
+            add(add, *child, childrenUnderCamera);
+        }
+        const uint32_t count = uint32_t(next.size()) - start;
+        if (count >= 16) spans.push_back({childKey, start, count});
+    }
+    next[0].end = uint32_t(next.size());
+    if (reuse) {
+        nodes.swap(scratch);
+        scratch.clear();
+    }
+    key = wanted;
+    waste::debugAdd(waste::counters().cullWalkRebuilds);
+    waste::debugAdd(waste::counters().cullWalkReusedNodes, reusedNodes);
+    waste::debugAdd(waste::counters().cullWalkBuiltNodes, nodes.size() - reusedNodes);
 }
 
 ProjectedCull::RateView& ProjectedCull::rateView(const Camera& camera) {
@@ -233,18 +298,16 @@ std::vector<double> ProjectedCull::bandRates(const std::vector<Object3D*>& rigs,
         const double ox = dx - fx * along, oy = dy - fy * along, oz = dz - fz * along;
         return ox * ox + oy * oy + oz * oz <= radius * radius;
     };
-    const uint64_t version = Object3D::hierarchyVersion();
     for (auto it = rigWalks_.begin(); it != rigWalks_.end();)
         it = it->second.rig.expired() ? rigWalks_.erase(it) : std::next(it);
     for (std::size_t r = 0; r < rigs.size(); ++r) {
         Object3D& rig = *rigs[r];
         RigWalk& rigWalk = rigWalks_[&rig];
-        if (rigWalk.rig.expired() || rigWalk.version != version || rigWalk.rig.lock().get() != &rig) {
-            if (rigWalk.rig.expired() || rigWalk.rig.lock().get() != &rig) rigWalk.frame = 0, rigWalk.rate = 0;
+        if (rigWalk.rig.lock().get() != &rig) {
+            rigWalk.frame = 0, rigWalk.rate = 0;
             rigWalk.rig = rig.weak_from_this();
-            rigWalk.version = version;
-            walk(rigWalk.nodes, rig, camera);
         }
+        walk(rigWalk.nodes, rigWalk.key, rigWalk.childSpans, rig, camera);
         // The rig's sphere so far this walk: x, y, z, radius (render-camera-cull.ts #rigSphere).
         bool grown = false;
         double ux = 0, uy = 0, uz = 0, ur = 0;

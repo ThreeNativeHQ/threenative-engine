@@ -1597,3 +1597,174 @@ no COOP/COEP); that lane is open.
   - Count scene-graph changes during play before you optimize a walk. A cached walk that shows in a profile means that something moves its version.
   - A rate below the cap does not show which side is the limit. Read GPU time, main-thread time and the GPU clock together.
   - A new Wasm build with an old cached loader falls back to three.js in silence. Refuse a measurement whose page reports `TN_ENGINE_FALLBACK`.
+
+### 2026-12-24 — Native V8 calls: handle slots, flat ray hits, one call per crowd ground snap — KEEP
+
+- Setup: StressLab with stress, systems and extended on, uncapped, 1280x720 on private Xvfb displays. Both builds run at the same moment, and each number is the median of the paired differences in main-thread CPU. Host load was 29-50, so there is no FPS claim here. Real-display FPS is unverified.
+- KEEP, cheap calls (`js/v8_engine.cpp`, `adapters/v8/`, `engine/abi/abi.cpp`, `physics/native_bindings.cpp`): host handles sit in an intrusive table instead of two hash sets, number reads make no handle, ray hits cross as flat records, and a call lends its argument list. CPU `-7.8%`, instructions `-9.4%` (4 pairs). The light scene is flat, `-0.8%` (5 pairs).
+- KEEP, leak fix (`V8Game::safePoint`): the player did not end the host frame, so each host handle stayed a GC root. 42,049 were live after 150 ticks in the test scene, now 0. In a 4 minute StressLab run the old build peaked at `1,477 MB` RSS, the new one at `979-997 MB`.
+- KEEP, `GroundSnap.applyAll`: one call grounds the crowd on the job pool, bit-identical to one call per character. A further `-7.0%` CPU (3 complete pairs), calls `3,381 -> 2,667` a frame. The game must call it. Total CPU of the workers was not measured. Under 16 characters it runs serially.
+- REJECT, billboards in one call: `billboardFace` is `0.14%` of the thread.
+- REJECT, caching `paused` and `timeScale` in JS: 720 reads a frame at about 137 ns is about `0.4%` of the frame.
+- KEEP, the animation batch on the job pool (`TickBatch::run`): stride rates in order, mixer steps on the workers, events afterwards in the order of the rigs. 120 rigs: `0.87 -> 0.60 ms` a tick (median of eight reports, one process that switched arms every 10 batches, load 60). Too small to see in the paired whole-frame runs (`-0.6%`). It needs a batch: `GroundSnap.apply` in a per-character loop flushes one rig at a time.
+- OPEN, draw planning on the render thread. A prototype ran `renderDeferred` in the render-thread job and made the game wait at its first conflicting engine write. Five complete StressLab pairs, one binary, on against off: main-thread CPU `-14.9%`, render thread CPU `1.2 -> 6.8 ms`. Not shipped, for two reasons:
+  - Little frame time gained: the game waits for the plan at `setMatrixAt`. In the last pair the game and render wall time went only from `30.2` to `30.1 ms`. The next step is to let `setMatrixAt` run beside the plan, which moves the first wait from about `4 ms` to about `18 ms` into the frame.
+  - No thread-safety proof: ThreadSanitizer was not run, and script writes to a raw `attribute.array` cross no fence.
+- REJECT, workers inside the plan: each draw's uniform block packed on the job pool. The main draws' packing is `0.17 ms` for 201 draws, `0.16 ms` pooled. The shadow draws' goes from `0.01` to `0.02 ms`. Reverted.
+- Lessons:
+  - Run both builds at the same moment on a busy host. Runs one after the other moved more than the effect.
+  - Measure the overlap window to the first conflicting write, not to the first call. Counting every call gave `0.3 ms` and a wrong REJECT; the first conflict is at about `4 ms`.
+  - Time a section before you move it to the pool. A guess of 5 us per uniform block was 0.9 us.
+  - `perf record --user-callchains` takes call stacks where `perf_event_paranoid` is 2 and plain `--call-graph` is refused.
+
+### 2026-12-23 — ScriptW WasmGC on heavy game logic: about equal to V8, and slowed by its own array checks (CLOSED: V8 parity)
+
+- Question: PR 990 compared `logic-sim.ts` (8 systems, 1,500 agents) only as a native program. Here the same source runs as WasmGC, `release: true` (wasm-opt -O2), Node 24.22, one pinned core, host load 26 to 43, same checksum in every arm. Best of 6: V8 `3.12 ms`, WasmGC `3.22 ms` per tick. WasmGC wins grid (2.1x), inventory (1.4x), steering (1.15x) and loses paths (0.53x), terrain (0.66x), combat (0.72x), projectiles (0.78x). A build without `release` read slower: do not measure one.
+- Is Wasm the limit? No. The terrain and A* parts in C++ (`em++ -O3`), same core, best of 12, three interleaved rounds, medians: terrain V8 `0.500`, WasmGC `0.799`, C++ `0.456 ms`; A* V8 `0.056`, WasmGC `0.122`, C++ `0.031 ms`. The terrain sums match exactly. The C++ A* drew other start and goal cells (344k against 421k route cells), so read that row as a direction, not a ratio.
+- Cause in the generated code (`wasm-dis`): one `a[i] = a[j]` on a `number[]` clamps a negative index twice, compares the length twice, tests the hole bitmap twice, compares the value with the "undefined" NaN twice and keeps a call for a delete path. V8 checks the array kind once and then reads a dense array.
+- Built, on `scriptw@0.7.1` (`packages/runtime-native/spikes/scriptc/scriptw@0.7.1.patch`, not installed by any package): a numeric `number[]` read tests presence at the site (A* alone 5 to 8% faster, 20 of 31 pairs), and `ToInt32` is an i64 truncation with one integer compare (terrain `0.72` to `0.67 ms`, 9 of 9 pairs). Compiler checks: 183 wasmgc unit tests, and the array, hole and sort gate (1,470 verdicts) before the second fix. The wider compiler suite did not run.
+- Result, one pinned core, host load 12, 9 pairs, same checksum: tick V8 `3.47`, patched WasmGC `3.55 ms`. It wins grid, inventory and steering, and loses paths (`0.35` against `0.19`), terrain (`0.67` against `0.47`), combat and projectiles.
+- What is left is compiler work of real size: index inference for heap loops, array callbacks as loops (92% of the combat gap), closures that V8 can inline (`call_ref`, not a table call), a faster `Map` with number keys and scalar replacement of small vectors. With those idioms and the array checks removed by hand, steering goes from `1.14` to `0.55 ms`, but V8 takes `0.53 ms` from the same source. So the gain is in the source, not in the compiler.
+- Tried and lost: an in-place `pop()` (11 of 24 pairs), V8's check-skipping flags, tier-up, `--traps-never-happen`, `--fast-math`. Steering in C++ with a flat grid takes `0.14 ms`: a hot loop belongs in a C++ kernel.
+- 0.7.1 also refuses code that 0.5.1 compiles: a typed-array index that can be `undefined` fails with `SC3002 ... dynamic value from bytes`. Write `index | 0`.
+
+### 2026-12-24 — Web engine, first-person game with 106 rigs: shared draws, ranged writes, and a step that shares its frame — KEEP
+
+- Setup: threaded Wasm on an RTX 2080, 1440x810, uncapped headed Chrome, five fixed views, old and new in turns. The computer was shared, so the numbers below are instructions of the page's main thread per frame, best turn: `73 / 70 / 60 / 63 / 60 M` before, `44 / 39 / 32 / 37 / 29 M` after, engine and game changes together. The engine changes are not measured one by one.
+- Engine changes: small scatter tiles share one draw, shadow passes replay from bundles on the web too, rig batches are judged by their rigs, the hidden precache visits only what it compiles, an empty instanced set is not projected, SIMD compares for uniform uploads, and a write with update ranges grows the culling sphere by those points only.
+- That sphere: one crater in a 100,000 vertex ground mesh cost `4.2 to 5.3 ms` in the frame after it, because the bound read all points twice. Timing after the change: not measured yet.
+- Lessons:
+  - Fixed 60 Hz steps make two kinds of frame. With a step: `13 ms` at the median, without: `5.5 ms` (loaded computer). The slowest 1 % were all frames with a step, so split the profile by step before you hunt spikes.
+  - `info.frame` grows also when the frame gate refuses the tick. Subtract `info.engine.frameGateSkips`, or the fps is too high.
+  - A dev launch walks the scene once per report window for the pool hint, `10 to 18 ms`. Measure tail frames in a production bundle.
+  - A CPU profile can hold one sample of 300 ms where the profiler lost data. Cap samples before you add them up.
+  - A write to each vertex through `setXYZ` is one engine crossing each: a torn uniform took `45 ms`. Fill an array and hand it over once.
+
+### 2026-12-24 — The web frame gate bounds the GPU's queued work, not six frames — KEEP
+
+- Where: `packages/runtime-native/src/engine/renderer/frame_gate.h`, `web_host.cpp` (`TN_WEB_FRAME_GPU_BUSY`).
+- Result: first-person game with 106 rigs, RTX 2080, 1440x810, uncapped, one tab after the other, passes with at least 62 % of the CPU idle. Limit six frames: `112 / 124 / 135 / 133 / 117` fps. Limit 40 ms of GPU work: `131 / 148 / 177 / 162 / 175`. Limit 50 ms against 40 ms, a later pair: `120 / 147 / 195 / 182 / 194` against `139 / 157 / 186 / 171 / 180`; the first view varies with the load.
+- Cause: Chrome's work-done promise comes 33 ms (p50) after the submit while the GPU frame costs 4 ms. At 150 Hz that alone is five to six frames, so the gate refused up to 45 % of the attempts with an idle GPU. Uncapped Chrome then sees no damage and waits a whole 60 Hz tick: frames of 18 to 24 ms that looked like spikes in the game.
+- At 200 Hz that still refused one frame at a time, each worth 25 ms: fourteen frames are 70 ms there, and the signal wanders from 33 to 67 ms. A GPU that needs clearly less time per frame than the page takes to send the next one (1.2 times, both averaged over about 50 frames) cannot build a queue, so for it only a cap of 24 frames and 40 ms of wander count. One view, 20 s after a jump of the camera: 41 frames over 16.7 ms before, 15 after, and 31 against 1 of them behind a refused frame.
+- For a GPU that does not drain, the bound is `50 ms / GPU frame time`, from 6 to 24 frames. A GPU that takes 7.2 ms or more, or has no timer, keeps six, so the input delay of a slow GPU does not grow. Core's port for three.js (`core/src/frame-gate.ts`) has no GPU time and still counts six.
+- Lessons:
+  - The faster a page gets, the more often a limit in frames bites. Express a queue bound in time.
+  - Slow frames in which the page is idle are not a cost in the game. Compare thread time with wall time before you profile functions.
+  - A counter around each WebGPU call took 3 to 5 % of the traced frame. Look for your own tool in the profile first.
+
+### 2026-12-24 — A scatter tile's matrices go over in one copy — KEEP
+
+- Where: `packages/core/src/scatter-field.ts`, `InstancedMesh::getMatrixAt` in `scene/nodes.cpp`.
+- A tile wrote each instance with `setMatrixAt`, once per part and level: one engine call each, `42 %` of the build. It now packs them once and sets the array. The bounding sphere read each matrix as 16 single components: 20,000 instances took `5.7 ms`, one block read takes `1.3 ms`.
+- Result: in the 8 s after a jump into dense plants, frames over 16.7 ms went from 62 to 19, and the 99th percentile from `23.4` to `18.3` and `19.6 ms` (two passes).
+- Lesson for games: a field builds at least one tile per update whatever its budget says. Twelve fields updated in one frame are twelve builds. Update them in turns.
+- The same game had a loop over all pairs of 106 agents that read each agent's properties: `94 µs`. With the positions in two flat arrays it is `9.7 µs`, and as a C++ kernel `8.9 µs`, all three with the same result. Change the data layout before the language.
+
+### 2026-12-26 — Bulk native geometry reads and indexed merge — CANDIDATE
+
+- Baseline b994567a, Linux GCC 14.2, one pinned cloud Xeon CPU; three A/A and five alternating pairs.
+- Reading 2.36M raw values: 41.399 → 11.238 ms (3.68×); assembling twelve indexed meshes:
+  65.124 → 32.476 ms (2.01×). All five pairs beat noise in each workload; identical checksums
+  of all returned values and merged positions/indexes. The generic per-scalar bounds/pull/type
+  path was redundant once a regular buffer's full window was validated.
+- Twelve geometry edge cases pass on both arms, including raw normalized reads, limited counts,
+  unusual index layouts, nonfinite values and a deferred store that pulls once.
+- Candidate only: full native coverage and matched hardware game load remain open. No FPS claim.
+  Reproducer and raw timings: [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-26 — Bulk material-group index windows — CANDIDATE
+
+- `RenderDatabase::projectGroups` calls `BufferGeometry::groupViews`; on cache rebuild it read
+  each index through the generic accessor. Regular U16/U32 ranges can be read directly; unusual
+  layouts keep the original path, and group clipping, width selection and cache ownership stay intact.
+- Twelve meshes, six groups each, forced cache misses: 4,096 vertices/mesh **8.449 → 0.465 ms
+  (18.18×)**; 32,768 vertices/mesh **64.429 → 5.116 ms (12.59×)**. Each workload won five
+  alternating pairs beyond A/A noise; all output checksums matched.
+- Float transform batching: rejected after smaller workload failed repeatability; no such production
+  change retained. Hardware gameplay and native coverage remain open.
+  Reproducer and raw timings: [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-26 — Precompute triangle BVH partition keys — CANDIDATE
+
+- `TriangleBVH` used the scalar attribute getters while building bounds and repeatedly recalculated
+  the same centroid inside the partition comparator. The existing grouped XYZ reader and one cached
+  split key per triangle per partition remove that repeated work without changing the comparator.
+- Grid rebuilds at 2,048 / 8,192 / 32,768 triangles: **1.51 → 0.80**, **6.72 → 4.71**,
+  **29.42 → 19.92 ms**. Five alternating pairs beyond A/A noise per workload; full tree hashes match.
+  Small early screening was noisy (3/5 wins); preserved in the PRD. All existing binary64 ray and
+  LOD oracles, brute-force comparisons and invalidation tests passed on both arms, zero differences.
+- This is first-pick tree construction, not steady-state ray or gameplay FPS. Candidate until
+  native coverage and production game qualification. [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-26 — Frustum and plane distance call overhead — CANDIDATE
+
+- StressLab Extended's scene projection and lamp/shadow selection use plane tests. Keeping the
+  binary64 dot expression inside `Plane::distanceToPoint` enables the compiler to inline it in
+  frustum loops; box scratch is local rather than shared.
+- Mixed 1k / 4k / 16k object sweeps: **0.056 → 0.021**, **0.344 → 0.201**, **1.525 → 1.130 ms**.
+  Isolated 4k sphere, box and point tests: **3.94×, 1.87×, 4.08×**. All six workloads won 5/5
+  paired medians beyond A/A noise, every visibility verdict hashed. Camera-cull oracle 17 scenes
+  and expanded edge comparisons pass baseline and candidate. No graphics quality change.
+- Skipping unchanged world-matrix copies was rejected after four workloads failed repeatability.
+- No hardware StressLab measurement on this cloud host. [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-26 — Allocation-free world-space box transforms — CANDIDATE
+
+- `Box3::applyMatrix4` used a temporary heap vector and out-of-line calls for all eight corners.
+  Accumulate directly in the same corner order, preserving projection, signed zero, NaNs and empty boxes.
+- 1k / 4k / 16k moving boxes per sweep: **0.150 → 0.099**, **0.627 → 0.407**,
+  **2.543 → 1.682 ms**. 4/5, 5/5, 5/5 paired wins beyond noise; 240 paired output hashes match.
+  Existing 17-scene camera oracle and 2,560 exact corner-transform cases pass both arms.
+- Component evidence only, not measured StressLab FPS. [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-26 — Borrow material roots while binding uniforms — CANDIDATE
+
+- The uniform binding path copied 20 shared graph pointers per draw. Read-only binding can borrow
+  those roots in identical order, while generic callers keep snapshot semantics; values and conflicts
+  are still evaluated live.
+- 128 simple / 1k simple / 1k rich / 4k rich material sweeps: **0.0124 → 0.0108**,
+  **0.0988 → 0.0813**, **0.1884 → 0.1633**, **0.8220 → 0.7229 ms**. 4/5, 5/5, 5/5, 5/5
+  wins beyond noise; 1,280 complete paired hashes match. Earlier noisy screen retained.
+- No measured frame or hardware claim. [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-26 — Large outdoor game: reuse clean child spans during projected-cull rebuilds — CANDIDATE
+
+- Actual scene churn used to rebuild every cull-walk entry even when only one chunk changed.
+  Retain only exact-version immediate-child spans on large trees, preserve order, rebase subtree ends,
+  and discard old attribute lookup state. 5,000-mesh/80-frame full-walk comparison including camera
+  swaps, reparent, hide and destruction passes; reuse counter proves the fast path executed.
+- 10k meshes/1 or 25 transient edits: **0.489 → 0.427** and **0.490 → 0.450 ms** per cull apply,
+  five and four of five pairs beyond noise. Smaller and steady controls are within A/A noise.
+  All 640 hashes match. No whole-game claim.
+- Added debug-only successful geometry-copy reason and explicit compile-vs-other-sync byte totals;
+  pinned Dawn Null backend fixture passed. This is attribution, not a startup speedup. A real game
+  hardware trace is required before selecting a GPU allocation sharing/usage policy.
+  [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md),
+  [spike](https://github.com/ThreeNativeHQ/threenative-engine/pull/1036).
+
+### 2026-12-26 — Packed float bounding-box scan — CANDIDATE
+
+- SSE2 scans the three position axes together, masks the extra lane and uses the original
+  scalar non-finite fallback; the final vertex is scalar. Original first-on-tie semantics,
+  including signed zero, and shortened counts remain unchanged. Other architectures retain
+  the scalar scan.
+- 65k / 262k XYZ boxes: **0.188 → 0.062** and **0.819 → 0.248 ms** (5/5 wins).
+  Sphere construction (includes box scan): **0.331 → 0.194** and **1.308 → 0.776 ms**.
+  1,080 paired hashes match; signed-zero, non-finite, padding and tail oracle and all
+  13 candidate geometry tests pass under ASan/UBSan. Small sphere timings are inconclusive.
+- Rejected adjacent store memoization, matrix-column-only sync and storage-usage cache after
+  screening: no repeatable broad improvement. No hardware or Wasm speedup claim.
+  [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-26 — Fixed-width GLB accessor deinterleave — CANDIDATE
+
+- The native glTF importer called variable-sized memcpy per item for interleaved accessor data.
+  Dispatch common widths (including six-byte quantized XYZ) once, with exactly the same bytes,
+  contiguous path, arbitrary-width fallback and sparse handling.
+- Real checked-in terrain fir and mannequin buffers: **0.420 → 0.067** and **0.051 → 0.008 ms**
+  per measured set of interleaved accessor copies, 5/5 wins each and 240 identical paired digests.
+  3,072 oracle cases pass optimized and under ASan/UBSan; production loader and hierarchy-test
+  syntax pass. Full loader runtime and game-startup qualification remain open.
+- Rejected quaternion angle cache after testing actual mannequin walk/jog/idle tracks rather
+  than synthetic rotations alone; also rejected small/noisy Matrix4 SIMD screen. No frame claim.
+  [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).

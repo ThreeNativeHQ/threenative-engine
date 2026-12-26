@@ -661,6 +661,11 @@ void Lowerer::statement(Node node) {
             return;
         }
         case Kind::Call: case Kind::AtomicAdd: (void)expression(node); return;
+        case Kind::Varying:
+            // The first write wins: velocity lowers the position graph a second time for the previous frame.
+            if (s.bits == kVaryingInPlace && program_.stage() == Stage::Vertex && !program_.hasOutput(s.name))
+                program_.output(s.name, convert(expression(s.args[0]), s.type));
+            return;
         case Kind::TextureStore: {
             const auto* texture = static_cast<const tn::engine::Texture*>(s.object.get());
             program_.textureStore(program_.storageTexture2d(s.name, texture->storageFormat(), texture->volume),
@@ -1221,7 +1226,9 @@ const std::vector<Node>& uniformList(const Graph& graph) {
         std::unordered_set<const NodeData*> seen;
         const std::function<void(Node)> visit = [&](Node n) {
             if (!n || !seen.insert(n.get()).second) return;
-            if (n->kind == Kind::Uniform) list->push_back(n);
+            // The root sits in its own memo without ownership (aliasing an empty pointer): an owning entry
+            // would be a cycle that never frees a graph whose root is a uniform.
+            if (n->kind == Kind::Uniform) list->push_back(n == graph ? Node(Node{}, n.get()) : n);
             for (const auto* children : {&n->args, &n->body, &n->otherwise})
                 for (const auto& child : *children) visit(child);
         };
@@ -1273,7 +1280,7 @@ std::vector<Node> uniformNodes(const Graph& graph) {
     std::vector<Node> result;
     if (!graph) return result;
     for (const Node& n : uniformList(graph))
-        if (!n->values.empty()) result.push_back(n);
+        if (!n->values.empty()) result.push_back(n == graph ? graph : n); // hand out an owning root
     return result;
 }
 

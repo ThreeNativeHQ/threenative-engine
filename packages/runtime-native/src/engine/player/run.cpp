@@ -39,6 +39,10 @@
 #include <pthread/qos.h>
 #endif
 #include <atomic>
+#include <thread>
+#include <mutex>
+#include <condition_variable>  // TN_WORKER_ONLY: the UI guard's own thread sleeps on it
+#include <deque>
 #include <cerrno>
 #if defined(__linux__)
 #include <linux/perf_event.h>
@@ -64,6 +68,8 @@
 #include "engine/animation/mixer.h"
 #include "engine/inspect/endpoint.h"
 #include "engine/player/mailbox.h"
+#include "engine/renderer/compile_meter.h"
+#include "engine/renderer/frame_gate.h"
 #include "engine/renderer/presentation.h"
 #include "engine/renderer/render_database.h"
 #include "engine/scene/projected_cull.h"
@@ -232,6 +238,7 @@ namespace {
 constexpr uint32_t kWidth = 1280;
 constexpr uint32_t kHeight = 720;
 constexpr double kTickStep = 1.0 / 60;
+constexpr double kMaxElapsed = 1.0 / 20;  // loop.ts MAX_PHYSICS_DELTA_SECONDS: a late frame slows the game instead of making the next one later still
 // How long a launched runner may take to send its first request before the host stops holding the
 // boot for it. The game's own attach timeout is the same 30 s (PLAYTEST_ATTACH_TIMEOUT_MS), so the
 // two never disagree about when a missing runner is a failure.
@@ -330,6 +337,9 @@ struct Window {
 #endif
     uint32_t width = kWidth;
     uint32_t height = kHeight;
+    int buttons = 0;  // held mouse buttons in DOM bits, as the events so far say
+    struct Waiting { SDL_Event event; bool offered; };  // `offered`: the UI has seen it and declined it
+    std::deque<Waiting> waiting;  // events the UI guard took off SDL's queue, for the next pump
 };
 
 #if defined(__linux__) && !defined(__ANDROID__)
@@ -470,12 +480,42 @@ bool SDLCALL lifecycleWatch(void* data, SDL_Event* event) {
 }
 #endif
 
+/**
+ * The mouse reaches an attached UI first, as on the legacy host (PRD-554), in window-normalized coordinates; true when
+ * the UI took the event, and what it declines is the game's. The held buttons come from the events in their order:
+ * SDL_GetMouseState answers for the end of the whole batch, so a press and release pumped together were neither.
+ */
+bool offerToUi(Window& window, const Game& game, const SDL_Event& event) {
+    const bool motion = event.type == SDL_EVENT_MOUSE_MOTION, down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+    if (!motion && !down && event.type != SDL_EVENT_MOUSE_BUTTON_UP) return false;
+    if (!motion) {
+        const int button = event.button.button == SDL_BUTTON_LEFT ? 1 : event.button.button == SDL_BUTTON_RIGHT ? 2
+                         : event.button.button == SDL_BUTTON_MIDDLE ? 4 : 0;
+        window.buttons = down ? window.buttons | button : window.buttons & ~button;
+    }
+    if (!game.uiPointer || window.width == 0 || window.height == 0) return false;
+    // A captured pointer is the game's, as under a page's pointer lock: the cursor's hidden position under a HUD
+    // region took the whole mouse look. A release still ends a press the page holds.
+    if (event.type != SDL_EVENT_MOUSE_BUTTON_UP && SDL_GetWindowRelativeMouseMode(window.handle)) return false;
+    const float x = motion ? event.motion.x : event.button.x, y = motion ? event.motion.y : event.button.y;
+    return game.uiPointer(motion ? "pointermove" : down ? "pointerdown" : "pointerup", x / float(window.width),
+                          y / float(window.height), window.buttons);
+}
+
 /** Quits on a close request or the code a game asked for; a runner ends a run with SIGTERM, not a window message. */
 bool pumpEvents(Window& window, const Game& game) {
     // A game's `process.exit(code)` ends the loop on the next pump; step() reads the same hook for the code.
     if (game.exitCode && game.exitCode() >= 0) return false;
     SDL_Event event;
-    while (SDL_PollEvent(&event)) {
+    while (true) {
+        bool offered = false;
+        if (!window.waiting.empty()) {
+            event = window.waiting.front().event;
+            offered = window.waiting.front().offered;
+            window.waiting.pop_front();
+        } else if (!SDL_PollEvent(&event)) {
+            break;
+        }
         if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
             return false;
         // A window the person minimized or hid is the page visibility a game saves on (PRD-906).
@@ -487,18 +527,15 @@ bool pumpEvents(Window& window, const Game& game) {
             if (game.visibility) game.visibility(false);
             continue;
         }
-        // The mouse reaches an attached UI first, as on the legacy host (PRD-554), in window-normalized
-        // coordinates; what the UI declines is the game's.
-        const bool mouse = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
-                           event.type == SDL_EVENT_MOUSE_MOTION;
-        if (game.uiPointer && window.width > 0 && window.height > 0 && mouse) {
-            const bool motion = event.type == SDL_EVENT_MOUSE_MOTION;
-            const float x = motion ? event.motion.x : event.button.x, y = motion ? event.motion.y : event.button.y;
-            const SDL_MouseButtonFlags held = SDL_GetMouseState(nullptr, nullptr);
-            int buttons = (held & SDL_BUTTON_LMASK ? 1 : 0) | (held & SDL_BUTTON_RMASK ? 2 : 0) | (held & SDL_BUTTON_MMASK ? 4 : 0);
-            const char* type = motion ? "pointermove" : event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? "pointerdown" : "pointerup";
-            if (game.uiPointer(type, x / float(window.width), y / float(window.height), buttons)) continue;
+        // A browser ends pointer lock when its window loses the focus, and tells the page. SDL keeps the capture
+        // and takes the mouse again on return, so the game never learns that the player left.
+        if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+            window.buttons = 0;  // their releases go to another window
+            if (game.uiPointer) game.uiPointer("pointercancel", 0, 0, 0);
+            if (game.pointerLost && SDL_GetWindowRelativeMouseMode(window.handle)) game.pointerLost();
+            continue;
         }
+        if (!offered && offerToUi(window, game, event)) continue;
         // A person's keys, mouse and wheel become the DOM events the game's listeners read, through the
         // legacy host's translation (platform/input.cpp); a game runtime installs the callbacks.
         switch (event.type) {
@@ -685,22 +722,24 @@ struct ThreadPlacement {
     /**
      * PRD-859: the game thread wins the CPU. The frame-critical threads (the game thread, and the threads that name
      * themselves `tn-render`, `tn-gpu` and `tn-jobs`) ask for nice -10 (Unreal's TPri_AboveNormal on Unix), through
-     * setpriority when RLIMIT_NICE allows it, else rtkit. PRD-986: only known background work yields at nice +10
-     * (TPri_Lowest) — the player's own `tn-bg` workers (asset loads, decodes, shader compiles, telemetry) and child
-     * processes (the WebKit HUD). Every other thread (V8's worker pool, Dawn's swapchain queues, SDL's audio device)
-     * keeps its own priority: lowering those stretched the loaded frame tail on the real shooter. A sweep a second
-     * reaches threads started later. TN_PLAYER_PRIORITY=normal turns both off. A failed raise is reported, never fatal.
+     * setpriority when RLIMIT_NICE allows it, else rtkit. The child processes (the WebKit page) are raised too: the
+     * page is what the player sees and clicks, its pictures are painted on the CPU, and at nice +10 a busy PC showed a
+     * menu's hover seconds late. The player's own `tn-bg` workers (asset loads, decodes, shader compiles, telemetry)
+     * run at nice 0: they yield to the frame, and not to the PC's other programs, which stretched the start. Every other
+     * thread (V8's worker pool, Dawn's swapchain queues, SDL's audio device) keeps its own priority: lowering those
+     * stretched the loaded frame tail on the real shooter (PRD-986). A sweep a second reaches threads started later.
+     * TN_PLAYER_PRIORITY=normal turns it all off. A failed raise is reported, never fatal.
      */
-    static constexpr int kRaised = -10, kLowered = 10;
+    static constexpr int kRaised = -10, kBackground = 0;
     /** Known background work: a thread the player itself named `tn-bg...` (PRD-986). */
     static bool knownBackground(const std::string& name) {
         return name.rfind(mystral::platform::kBackgroundThreadPrefix, 0) == 0;
     }
-    bool placed = false, priority = false;
+    bool placed = false, priority = false, scoped = false;
     pid_t game = 0;
-    std::set<int> tried;              // tids a raise was asked for, once each
+    std::set<int> refused;            // tids whose raise setpriority refused, asked for once each
     std::string source = "none", reason, rtkitProblem, reported;
-    struct Readout { int game = INT_MIN, render = INT_MIN, present = INT_MIN, jobs = INT_MIN, background = INT_MAX; };
+    struct Readout { int game = INT_MIN, render = INT_MIN, present = INT_MIN, jobs = INT_MIN, page = INT_MIN, background = INT_MAX; };
     Readout readout;
 
     static int niceOf(int tid) {
@@ -740,13 +779,39 @@ struct ThreadPlacement {
         release(&error);
         return status >= 0;
     }
+    /**
+     * The player's own systemd scope with the largest CPU weight, as a desktop launcher gives a game. A nice value
+     * ranks threads only inside one cgroup: a game started from a terminal shared that terminal's group with every
+     * build in it, and nice -10 won 62% of a contended core where this wins 97%. Child processes started later (the
+     * page) join it. No user systemd: the group stays, and the report says scope=none.
+     */
+    bool ownScope() {
+        using Open = int (*)(void**);
+        using Call = int (*)(void*, const char*, const char*, const char*, const char*, void*, void**, const char*, ...);
+        using Close = void* (*)(void*);
+        void* library = dlopen("libsystemd.so.0", RTLD_NOW | RTLD_LOCAL);
+        if (!library) return false;
+        const auto open = reinterpret_cast<Open>(dlsym(library, "sd_bus_open_user"));
+        const auto call = reinterpret_cast<Call>(dlsym(library, "sd_bus_call_method"));
+        const auto close = reinterpret_cast<Close>(dlsym(library, "sd_bus_flush_close_unref"));
+        void* user = nullptr;
+        if (!open || !call || !close || open(&user) < 0) return false;
+        const std::string unit = "app-threenative-" + std::to_string(getpid()) + ".scope";
+        const int status = call(user, "org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager",
+                                "StartTransientUnit", nullptr, nullptr, "ssa(sv)a(sa(sv))", unit.c_str(), "fail",
+                                3, "PIDs", "au", 1, static_cast<uint32_t>(getpid()), "CPUWeight", "t", uint64_t{10000},
+                                "Slice", "s", "app.slice", 0);
+        close(user);
+        return status >= 0;
+    }
     void raise(int tid) {
-        if (!tried.insert(tid).second || niceOf(tid) <= kRaised) return;
+        if (niceOf(tid) <= kRaised || refused.count(tid)) return;
         if (setpriority(PRIO_PROCESS, static_cast<id_t>(tid), kRaised) == 0) {
             source = "setpriority";
             return;
         }
         const int error = errno;
+        refused.insert(tid);
         if (rtkitRaise(tid)) {
             source = "rtkit";
             return;
@@ -757,18 +822,18 @@ struct ThreadPlacement {
                          error == EACCES ? "EACCES" : error == EPERM ? "EPERM" : std::to_string(error).c_str(), rtkitProblem.c_str());
         reason = error == EACCES ? "EACCES" : error == EPERM ? "EPERM" : std::to_string(error);
     }
-    /** Background work yields: nice +10, set only while lower, so a repeated sweep makes no extra syscall. */
+    /** Background work runs at 0: a worker inherits the raised game thread's value, or a low one the player started with. */
     void lower(int tid) {
         const int value = niceOf(tid);
         if (value == INT_MIN) return;  // the thread exited between readdir and getpriority
-        if (value < kLowered) setpriority(PRIO_PROCESS, static_cast<id_t>(tid), kLowered);
+        if (value != kBackground) setpriority(PRIO_PROCESS, static_cast<id_t>(tid), kBackground);
         readout.background = std::min(readout.background, niceOf(tid));
     }
     void report() {
         const auto value = [](int nice) { return nice == INT_MIN || nice == INT_MAX ? std::string("none") : std::to_string(nice); };
         std::string line = "game=" + value(readout.game) + " render=" + value(readout.render) + " present=" + value(readout.present) +
-                           " jobs=" + value(readout.jobs) + " background=" + value(readout.background) +
-                           " source=" + (priority ? source : "none");
+                           " jobs=" + value(readout.jobs) + " page=" + value(readout.page) + " background=" + value(readout.background) +
+                           " source=" + (priority ? source : "none") + " scope=" + (scoped ? "own" : "none");
         if (priority && source == "none" && !reason.empty()) line += " reason=" + reason + " rtkit=" + rtkitProblem;
         line += priority ? " override=none" : " override=normal";
         if (line == reported) return;
@@ -779,6 +844,7 @@ struct ThreadPlacement {
     void start() {
         game = static_cast<pid_t>(syscall(SYS_gettid));
         priority = surfaceConfig().priority;
+        scoped = priority && ownScope();
         placed = place();
         sweep();
     }
@@ -802,13 +868,21 @@ struct ThreadPlacement {
         const cpu_set_t domain = readList(base + "/cache/index3/shared_cpu_list");
         cpu_set_t main;
         CPU_AND(&main, &domain, &allowed);
-        if (CPU_COUNT(&main) == 0 || CPU_EQUAL(&main, &allowed)) {
+        const bool oneCore = CPU_COUNT(&main) == 0 || CPU_EQUAL(&main, &allowed);
+        if (oneCore) {
             const cpu_set_t core = readList(base + "/topology/thread_siblings_list");
             CPU_AND(&main, &core, &allowed);
         }
         if (CPU_COUNT(&main) == 0) CPU_SET(chosen, &main);
         CPU_XOR(&helpers, &allowed, &main);
         if (CPU_COUNT(&helpers) == 0 || sched_setaffinity(0, sizeof main, &main) != 0) return false;
+        // In a domain of its own the game thread has cores to spare, and a new worker loses more by the move to the
+        // other L3 than it takes: the sweep moves it later.
+        if (oneCore) {
+            static cpu_set_t published;  // a worker may outlive the placement
+            published = helpers;
+            mystral::platform::helperCpus.store(&published, std::memory_order_release);
+        }
         std::string cpus;
         for (int c = 0; c < CPU_SETSIZE; ++c)
             if (CPU_ISSET(c, &main)) cpus += (cpus.empty() ? "" : ",") + std::to_string(c);
@@ -827,8 +901,9 @@ struct ThreadPlacement {
             const int tid = std::atoi(entry->d_name);
             if (tid <= 0) continue;
             if (placed && (!self || tid != game)) sched_setaffinity(tid, sizeof helpers, &helpers);
-            const std::string name = self ? commOf(pid, entry->d_name) : std::string();
-            int* critical = !self ? nullptr : tid == game ? &readout.game : name == "tn-render" ? &readout.render
+            const std::string name = commOf(pid, entry->d_name);
+            // The sandbox of WPE WebKit keeps a `bwrap` that only waits for the page's process, and refuses the raise.
+            int* critical = !self ? (name == "bwrap" ? nullptr : &readout.page) : tid == game ? &readout.game : name == "tn-render" ? &readout.render
                                                          : name == "tn-gpu" ? &readout.present
                                                          : name == mystral::platform::kFrameJobThreadName ? &readout.jobs
                                                                            : nullptr;
@@ -836,8 +911,7 @@ struct ThreadPlacement {
                 if (priority) raise(tid);
                 // The worst value in the class: the job pool has several threads and reports the least raised.
                 if (const int value = niceOf(tid); value != INT_MIN && value > *critical) *critical = value;
-            } else if (!self || knownBackground(name)) {
-                // A descendant process (the WebKit HUD) or one of the player's own `tn-bg` workers: background work.
+            } else if (self && knownBackground(name)) {
                 if (priority) lower(tid);
                 else if (const int value = niceOf(tid); value != INT_MIN) readout.background = std::min(readout.background, value);
             }
@@ -857,7 +931,8 @@ struct ThreadPlacement {
         moveTasks(static_cast<int>(getpid()), true);
         report();
     }
-    /** Threads started after `start` inherit the game thread's core and nice value; a sweep a second moves them. */
+    /** Threads started after `start` inherit the game thread's core and nice value. A worker that names itself leaves
+     *  a single core at once (thread_name.h); a sweep a second moves every other one and sets the nice values. */
     void sweepIfDue() {
         if (game != 0 && std::chrono::steady_clock::now() - lastSweep >= std::chrono::seconds(1)) sweep();
     }
@@ -865,25 +940,48 @@ struct ThreadPlacement {
 #elif defined(_WIN32)
 /**
  * PRD-859 on Windows: the frame-critical threads (the game thread, the present worker and the render thread) run at
- * THREAD_PRIORITY_ABOVE_NORMAL (Unreal's Windows default) and every other thread of the player at
- * THREAD_PRIORITY_LOWEST (TPri_Lowest). Neither needs admin. A sweep a second reaches threads started later. The values
+ * THREAD_PRIORITY_HIGHEST and every other thread of the player at
+ * THREAD_PRIORITY_NORMAL, inside HIGH_PRIORITY_CLASS. The page's processes (WebView2) get that class too, since they
+ * paint what the player sees and clicks. That is the most Windows gives short of realtime, which can starve the mouse and
+ * needs admin. A sweep a second reaches threads started later. The values
  * are read back with GetThreadPriority. PRD-986: the same threads also join the MMCSS "Games" task, and the line
  * reports how many of the started ones did (`mmcss=2/3`). TN_PLAYER_PRIORITY=normal changes no thread.
  */
 struct ThreadPlacement {
     bool priority = false;
     DWORD game = 0;
+    bool gameMmcss = false;
     std::chrono::steady_clock::time_point lastSweep{};
     std::string reported;
 
     void start() {
         game = GetCurrentThreadId();
         priority = surfaceConfig().priority;
-        if (priority && mystral::platform::joinGamesTask()) ++gMmcssJoined;
+        gameMmcss = priority && mystral::platform::joinGamesTask();
+        if (gameMmcss) ++gMmcssJoined;
         sweep();
+    }
+    /** This process and its descendants (WebView2's) run in HIGH_PRIORITY_CLASS; a child does not inherit it. */
+    static void raiseProcesses() {
+        SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
+        const HANDLE processes = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (processes == INVALID_HANDLE_VALUE) return;
+        std::set<DWORD> family{GetCurrentProcessId()};
+        PROCESSENTRY32 entry{};
+        entry.dwSize = sizeof entry;
+        // A parent is listed before its child in practice; one that is not is met by the next sweep.
+        for (BOOL more = Process32First(processes, &entry); more; more = Process32Next(processes, &entry)) {
+            if (!family.contains(entry.th32ParentProcessID) || !family.insert(entry.th32ProcessID).second) continue;
+            const HANDLE child = OpenProcess(PROCESS_SET_INFORMATION, FALSE, entry.th32ProcessID);
+            if (!child) continue;
+            SetPriorityClass(child, HIGH_PRIORITY_CLASS);
+            CloseHandle(child);
+        }
+        CloseHandle(processes);
     }
     void sweep() {
         lastSweep = std::chrono::steady_clock::now();
+        if (priority) raiseProcesses();
         int readGame = INT_MIN, readRender = INT_MIN, readPresent = INT_MIN, background = INT_MIN;
         const DWORD present = static_cast<DWORD>(gPresentThread.load()), render = static_cast<DWORD>(gRenderThread.load());
         const HANDLE threads = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
@@ -896,7 +994,7 @@ struct ThreadPlacement {
             const HANDLE thread = OpenThread(THREAD_SET_LIMITED_INFORMATION | THREAD_QUERY_LIMITED_INFORMATION, FALSE, tid);
             if (!thread) continue;
             int* critical = tid == game ? &readGame : tid == render ? &readRender : tid == present ? &readPresent : nullptr;
-            const int wanted = critical ? THREAD_PRIORITY_ABOVE_NORMAL : THREAD_PRIORITY_LOWEST;
+            const int wanted = critical ? THREAD_PRIORITY_HIGHEST : THREAD_PRIORITY_NORMAL;
             if (priority && GetThreadPriority(thread) != wanted) SetThreadPriority(thread, wanted);
             const int value = GetThreadPriority(thread);
             CloseHandle(thread);
@@ -907,6 +1005,8 @@ struct ThreadPlacement {
         // The highest background value is reported: every other background thread reads at or below it.
         const std::string line = "game=" + text(readGame) + " render=" + text(readRender) + " present=" + text(readPresent) +
                                  " background=" + text(background) + " source=" + (priority ? "SetThreadPriority" : "none") +
+                                 " gameTid=" + std::to_string(game) + " renderTid=" + std::to_string(render) +
+                                 " presentTid=" + std::to_string(present) + " gameMmcss=" + (gameMmcss ? "1" : "0") +
                                  (priority ? " mmcss=" + std::to_string(gMmcssJoined.load()) + "/" +
                                                  std::to_string(1 + (present != 0) + (render != 0))
                                            : std::string()) +
@@ -971,8 +1071,79 @@ struct ThreadPlacement {
 };
 #endif
 
+/**
+ * Keeps the web UI alive while the game's script holds the game thread. That thread also reads the mouse and presents,
+ * so a five-second turn of a load behind a menu was five seconds of a dead menu. When a turn passes `kLongTurn`, this
+ * thread asks the script engine to break in (Game::interruptScript) and the session serves the UI there, on its own
+ * thread: input to the page, the page's newest picture to the window. A quiet UI costs the load an event pump.
+ *
+ * A render is such a call, and the first of a loaded world uploads every texture: there the renderer asks between two
+ * uploads (Renderer::setBetweenUploads), and `due()` answers.
+ *
+ * ponytail: any other native call cannot be broken into, so a long one still holds the UI; it belongs on a worker.
+ */
+class UiGuard {
+public:
+    static constexpr std::chrono::milliseconds kLongTurn{16};
+    UiGuard(std::function<void(std::function<void()>*)> interrupt, std::function<void(int64_t waitedMs)> serve)
+        : interrupt_(std::move(interrupt)) {
+        breakIn() = [this, serve = std::move(serve)] {
+            asked_ = false;
+            // Asked while the frame waited for its vblank: the UI was served there, and one more present takes a refresh.
+            if (now() - servedAt_ <= kLongTurn.count()) return;
+            serve(now() - servedAt_);
+            served();
+        };
+        served();
+        thread_ = std::thread([this] {
+            std::unique_lock lock(mutex_);
+            // TN_WORKER_ONLY: the guard's own thread sleeps between looks at the clock
+            while (!wake_.wait_for(lock, kLongTurn / 2, [this] { return stopping_; }))
+                if (now() - servedAt_ > kLongTurn.count() && !asked_.exchange(true)) interrupt_(&breakIn());
+        });
+    }
+    ~UiGuard() {
+        {
+            std::lock_guard lock(mutex_);
+            stopping_ = true;
+        }
+        wake_.notify_one();
+        thread_.join();
+        breakIn() = [] {};  // the engine may still hold a request
+    }
+    /** The UI was just served, by the loop or from inside a long turn. */
+    void served() { servedAt_ = now(); }
+    /** Inside a render: each picture there costs the load a present, so 20 a second. */
+    bool due() const { return now() - servedAt_ > 50; }
+
+private:
+    static std::function<void()>& breakIn() {
+        static std::function<void()> call = [] {};
+        return call;
+    }
+    static int64_t now() {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    std::function<void(std::function<void()>*)> interrupt_;
+    std::atomic<int64_t> servedAt_{0};
+    std::atomic<bool> asked_{false};
+    std::mutex mutex_;
+    std::condition_variable wake_;  // TN_WORKER_ONLY: ends the guard's sleep at shutdown
+    bool stopping_ = false;
+    std::thread thread_;
+};
+
 struct Session {
     Game game;
+    /** When the last present's early acquire came back, which is a vblank (steady clock, ns). */
+    std::atomic<int64_t> vblankNs{0};
+    /** A present behind a new game state waits for the page's picture of it, while the next vblank is far enough. */
+    void awaitUiState() {
+        const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window.handle));
+        if (!game.uiAwait || !surfaceConfig().vsync || !mode || mode->refresh_rate <= 0 || vblankNs == 0) return;
+        const std::chrono::nanoseconds next(vblankNs + static_cast<int64_t>(1e9 / mode->refresh_rate));
+        game.uiAwait(std::chrono::steady_clock::time_point(next - std::chrono::milliseconds(3)));
+    }
     Window window;
     std::unique_ptr<mystral::webgpu::Context> context;
     std::unique_ptr<Presenter> presenter;
@@ -983,6 +1154,9 @@ struct Session {
     std::shared_ptr<GpuThread> gpuThread;
     double gpuThreadCpuMs = -1;  // the GPU thread's CPU for the previous frame's present job
     double gpuJobCpuMs = -1;     // written by that job; copied above only after a wait
+    std::chrono::steady_clock::time_point uiTakenAt;  // measured runs: drawUi took a new picture, for the next present
+    double uiPresentMs = -1;     // from there to its present; the frame's line reports it once
+    double uiJobPresentMs = -1;  // written by the present job; moved above only after a wait
     // PRD-613: the encode half of the frame (every pass, main and reflections) runs here, off the game
     // thread, while the next frame's JS runs. On by default; TN_RENDER_THREAD=0 turns it off and GPU timing runs
     // keep it off. It needs the GPU thread.
@@ -993,6 +1167,8 @@ struct Session {
     double renderJobCpuMs = -1;     // written by that job; copied above only after a wait
     std::exception_ptr renderError;  // an encode failure, rethrown on the game thread at the next handoff
     bool renderJobPosted = false;
+    uint64_t barriers = 0;           // since the last metrics line: the script reached the renderer and waited here
+    double barrierMs = 0;
     uint64_t renderFallbacks = 0;    // frames that took the inline path while the render thread was on
     /**
      * Dawn holds its device lock for the whole present, including a FIFO acquire's wait for vblank
@@ -1000,8 +1176,12 @@ struct Session {
      * JavaScript stalls every wgpu call that script makes, such as a synchronous target draw (PRD-854). After a
      * frame whose script touched the renderer, the next present waits here and the next frame-boundary wait posts
      * it; any other frame posts its present at once, so it still overlaps the next frame's script.
+     * A script that touched the renderer once does it again: a game that draws a target every few frames met the
+     * present on each of them (13 ms of a 16.7 ms frame). So the present stays behind for kTouchMemory frames.
      */
-    std::function<void()> pendingPresent;
+    static constexpr int kTouchMemory = 120;
+    int touchedFrames = 0;
+    std::function<void()> pendingPresent;  // runs on the game thread: takes the page's newest picture, then posts
     bool rendererTouched = false;  // the game's script reached the render barrier since the last frame was posted
     /**
      * Waits for the frame in flight: the render thread first, then the GPU thread its job fed, after posting the
@@ -1014,14 +1194,15 @@ struct Session {
             renderJobPosted = false;
         }
         if (gpuThread && present) {
-            if (pendingPresent) gpuThread->post(std::exchange(pendingPresent, nullptr));
+            if (pendingPresent) std::exchange(pendingPresent, nullptr)();
             gpuThread->wait();
             gpuThreadCpuMs = gpuJobCpuMs;
+            if (uiJobPresentMs >= 0) uiPresentMs = std::exchange(uiJobPresentMs, -1);
         }
         if (renderThread && renderer) renderer->collectFrame();
         if (rethrow && renderError) std::rethrow_exception(std::exchange(renderError, nullptr));
     }
-    world::FixedStepClock clock{kTickStep, 5};
+    world::FixedStepClock clock{kTickStep, 5, kMaxElapsed};
     uint64_t drivenTicks = 0;
     double nowMs = 0;
     std::unique_ptr<inspect::Endpoint> endpoint;
@@ -1054,6 +1235,7 @@ struct Session {
     // queue them ahead of the next readback faster than a software GPU executes them.
     uint64_t lastRenderedTick = UINT64_MAX;
     bool hasRendered = false;
+    FrameGate headlessGate;
 #if defined(TN_PS4)
     // A console has no frame meter and no shell to ask: the frames this loop presented are counted
     // here and printed every 100 by step(), which is the account a judged run reads.
@@ -1102,10 +1284,68 @@ struct Session {
     }
     uint64_t tick() const { return runner ? drivenTicks : clock.tick(); }
     ThreadPlacement placement;
+    std::unique_ptr<UiGuard> uiGuard;
+    bool drawing = false;  // the renderer is mid-frame: script called from there must not present
+    bool pictureWhole = false;  // the renderer holds a finished frame: not after new targets, nor before the overlay
+    std::shared_ptr<std::atomic<bool>> uiPresenting = std::make_shared<std::atomic<bool>>(false);
+    bool drawUi();
+    void serveUi(bool betweenUploads = false);
+    void offerInput();
     int initialize();
     int step();
     ~Session();
 };
+
+/** Upload the page's newest picture. True when there was one: a measured run prints it, so a test can time a click. */
+bool Session::drawUi() {
+    const uint64_t uploads = renderer->overlayUploads();
+    game.uiDraw(*renderer);
+    if (renderer->overlayUploads() == uploads) return false;
+    if (metrics) {
+        uiTakenAt = std::chrono::steady_clock::now();
+        std::printf("TN_UI_PICTURE:{\"uiPicture\":%llu}\n", static_cast<unsigned long long>(renderer->overlayUploads()));
+        std::fflush(stdout);
+    }
+    return true;
+}
+
+/** The mouse to the page between two pumps of the loop. What is the game's waits for the loop's own pump, in its order. */
+void Session::offerInput() {
+    SDL_Event event;
+    while (SDL_PollEvent(&event))
+        if (!offerToUi(window, game, event)) window.waiting.push_back({event, true});
+}
+
+/**
+ * Inside a long turn of the game's script or a long render (UiGuard): the UI gets its input, and the window the UI's
+ * newest picture. `betweenUploads`: the renderer asks, where its last finished frame is still whole.
+ */
+void Session::serveUi(bool betweenUploads) {
+    offerInput();
+    // A present still waiting for its vblank would hold the load for the rest of it.
+    if ((!betweenUploads && (drawing || RenderDatabase::rendering())) || firstFrame || !pictureWhole ||
+        !presenter || !gpuThread || *uiPresenting || presenter->width() != window.width || presenter->height() != window.height) return;
+    waitRenderThread(false);
+    if (!drawUi()) return;
+    uiTakenAt = {};  // uiPresentMs times the frames' own presents
+    const auto format = static_cast<WGPUTextureFormat>(context->getPreferredFormat());
+    if (auto plan = renderer->prepareBlit(format)) {
+        *uiPresenting = true;
+        gpuThread->post([plan = *plan, presenter = presenter.get(), queue = context->getQueue(), presenting = uiPresenting]() mutable {
+            Presenter::Frame frame;
+            if (WGPUCommandBuffer commands = presenter->begin(frame) ? Renderer::encodeBlit(plan, frame.color) : nullptr) {
+                wgpuQueueSubmit(queue, 1, &commands);
+                wgpuCommandBufferRelease(commands);
+                presenter->present();
+                presenter->begin(frame);  // as in renderFrame
+            } else {
+                wgpuBindGroupRelease(plan.group);
+                if (plan.overGroup) wgpuBindGroupRelease(plan.overGroup);
+            }
+            *presenting = false;
+        });
+    }
+}
 
 int Session::initialize() {
     if (const char* rt = flags::read<flags::RenderThread>(); gpuTiming && rt && std::strcmp(rt, "1") == 0) {
@@ -1125,9 +1365,14 @@ int Session::initialize() {
     const bool windowed = openWindow(window);
     startupStage(windowed ? "sdl-window-ready" : "sdl-window-failed");
     // A game's UI over this window (PRD-554); one that asked for a UI and cannot show it stops by name
-    // rather than playing behind an empty rectangle.
-    if (game.uiAttach && !game.uiAttach(windowed ? window.handle : nullptr))
-        return 1;
+    // rather than playing behind an empty rectangle. On Linux the page shares its pictures with the graphics
+    // device, so it starts after the device there, and before it everywhere else.
+    const auto attachUi = [&](const std::vector<uint64_t>& pictureLayouts) {
+        return !game.uiAttach || game.uiAttach(windowed ? window.handle : nullptr, pictureLayouts);
+    };
+#if !defined(__linux__) || defined(__ANDROID__)
+    if (!attachUi({})) return 1;
+#endif
     auto candidate = std::make_unique<mystral::webgpu::Context>();
     startupStage("webgpu-surface-begin");
     if (windowed && candidate->initialize() && surfaceForWindow(*candidate, window) &&
@@ -1147,6 +1392,9 @@ int Session::initialize() {
             return 2;
     }
     startupStage("webgpu-surface-ready");
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (!attachUi(context->sharedPictureLayouts())) return 1;
+#endif
 
 #if defined(__ANDROID__)
     mystral::webgpu::notePresentationFramesStopped();
@@ -1169,6 +1417,7 @@ int Session::initialize() {
     renderer = std::make_unique<Renderer>(context->getInstance(), context->getDevice(), context->getQueue(), events, features);
     const uint32_t width = presenter ? presenter->width() : surfaceConfig().width;
     const uint32_t height = presenter ? presenter->height() : surfaceConfig().height;
+    CompileMeter::enabled() = metrics;
     renderer->setGpuTimer(gpuTiming);
     renderer->setSize(width, height);
     renderer->setOutput(OutputState{shader::ToneMapping::ACESFilmic, 1, true});
@@ -1186,7 +1435,10 @@ int Session::initialize() {
             renderer->collectFrame();
             game.setRenderBarrier([this](bool touch) {
                 rendererTouched |= touch;
+                const auto begin = metrics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                 waitRenderThread(false, false);
+                barriers += touch;
+                if (metrics) barrierMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
             });
         }
     }
@@ -1208,7 +1460,7 @@ int Session::initialize() {
     host.tick = [this] { return tick(); };
     host.setLiveClock = [this](bool) {
         waitRenderThread(true);
-        clock = world::FixedStepClock{kTickStep, 5};
+        clock = world::FixedStepClock{kTickStep, 5, kMaxElapsed};
         clock.start(0);
         freeRunStart = std::chrono::steady_clock::now();
     };
@@ -1262,6 +1514,26 @@ int Session::initialize() {
                 game.name.c_str(), game.gameRuntime.c_str(), renderer->width(), renderer->height(),
                 runner ? "on" : "off");
 
+    if (windowed && game.uiDraw && game.interruptScript)
+        uiGuard = std::make_unique<UiGuard>(game.interruptScript, [this](int64_t waitedMs) {
+            // A native call cannot be interrupted, so the script stands right after the one that took this long.
+            if (metrics && waitedMs > 100 && game.scriptPlace)
+                std::printf("TN_UI_STALL:{\"ms\":%lld,\"after\":\"%s\"}\n", static_cast<long long>(waitedMs), game.scriptPlace().c_str());
+            serveUi();
+        });
+    // A frame whose present still waits shows these targets: it goes out before they are replaced.
+    renderer->beforeTargetsChange = [this] {
+        waitRenderThread(false);
+        pictureWhole = false;
+    };
+    if (uiGuard) {
+        database.betweenBuilds = [this, gameThread = std::this_thread::get_id()] {
+            if (!uiGuard || std::this_thread::get_id() != gameThread || !uiGuard->due()) return;
+            serveUi(true);
+            uiGuard->served();
+        };
+        renderer->setBetweenUploads(database.betweenBuilds);
+    }
     freeRunStart = std::chrono::steady_clock::now();
     database.shadowMapEnabled = game.shadowMapEnabled;
     // Diagnostic (PRD-613 stage 0): per-frame prepare split and upload bytes in TN_PLAYER_FRAME.
@@ -1311,8 +1583,10 @@ int Session::initialize() {
         const bool withoutView = scene == nullptr || camera == nullptr;
         if (withoutView) {
             if (game.frameWithoutView) game.frameWithoutView();
-            // A loading screen drawn before the world is published is still presented.
-            if (!game.overlay || game.overlay() == 0) {
+            // A loading screen drawn before the world is published is still presented, and so is the web UI:
+            // its start screen stands while the game loads behind it, as on the web.
+            const bool webUi = presenter && game.uiDraw && game.drawOverlay;
+            if (!webUi && (!game.overlay || game.overlay() == 0)) {
                 if (spans) { gameSpan(kHostFrameSpan, 1); gameSpanTiming(0); }
                 renderer->poll();
                 events.drain();
@@ -1326,6 +1600,11 @@ int Session::initialize() {
             ~ReleaseCull() { ProjectedCull::holdRestores(false); ProjectedCull::releaseHeld(); }
         } releaseCull;
         if (!withoutView && game.beforeRender) game.beforeRender(*renderer, database);
+        drawing = true;
+        struct Drawn {
+            bool& drawing;
+            ~Drawn() { drawing = false; }
+        } drawn{drawing};
         // Frame callbacks can replace the published view and release its previous owners.
         if (!withoutView && (!refreshView() || scene == nullptr || camera == nullptr)) { if (spans) gameSpan(kHostFrameSpan, 1); return; }
         const int overlay = withoutView ? 2 : game.overlay ? game.overlay() : 0;
@@ -1342,12 +1621,13 @@ int Session::initialize() {
         // One frame in flight: the previous frame's present job ends before this frame touches the queue.
         // The JS above ran while it was still going.
         // With the render thread on, the render thread's job ends first: it posts the present.
+        // A mouse move during the script reaches the page before that wait, not after it and this frame's render.
+        if (presenter && game.uiDraw) offerInput();
         waitRenderThread(true);
-        // The page's newest frame goes over the world in the blit (PRD-554); uploaded before the render
-        // so its queue write never waits for this frame's submit on the GPU thread.
-        if (presenter && game.uiDraw) game.uiDraw(*renderer);
+        if (uiGuard) uiGuard->served();  // the page's picture went to the window there
         const auto renderBegin = metrics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         const double renderCpuBegin = metrics ? threadCpuMs() : -1;
+        const double renderInstructionsBegin = metrics ? threadInstructions() : -1;
         std::array<double, 2> renderSplitMs{-1, -1};  // wall ms: {prepare, encode+submit}
         // The first frame, a resize and a surface-less run encode inline: they read the frame back at once.
         // A frame with an overlay too: the overlay composites over the world frame, so the world encodes first.
@@ -1358,18 +1638,30 @@ int Session::initialize() {
         // ponytail: an overlay alone, or over a world frame the environment bake skipped, composites over the last
         // output frame, so a translucent one builds up; core holds an opaque cover there, a clear pass if one is not.
         if (overlay != 2) try {
-            database.render(*renderer, *scene, *camera, game.clear ? game.clear() : std::array<double, 4>{0.05, 0.06, 0.09, 1},
-                            metrics ? &renderSplitMs : nullptr);
+            const uint64_t submission = database.render(*renderer, *scene, *camera,
+                game.clear ? game.clear() : std::array<double, 4>{0.05, 0.06, 0.09, 1}, metrics ? &renderSplitMs : nullptr);
+            pictureWhole |= submission != 0;
+            if (submission != 0 && game.worldDrawn) game.worldDrawn(*renderer);
         } catch (...) {
             // A pass that planned before the failure still holds its frame: encode it, as the inline path would have.
             for (auto& job : encodeJobs) job();
             encodeJobs.clear();
             throw;
         }
-        if (overlay != 0) game.drawOverlay(*renderer);
+        if (overlay != 0) {
+            pictureWhole = false;
+            game.drawOverlay(*renderer);
+            pictureWhole = true;
+        }
         if (renderThread && !offThread) renderer->collectFrame();
+        if (offThread) touchedFrames = std::exchange(rendererTouched, false) ? kTouchMemory : std::max(0, touchedFrames - 1);
+        const bool deferPresent = offThread && touchedFrames > 0;
+        // The page's newest frame goes over the world in the blit (PRD-554), taken as late as the frame allows
+        // (PRD-1034): after the render, or where a present that stays behind is posted, a whole script later.
+        if (presenter && game.uiDraw && !deferPresent) drawUi();
         const double renderMs = metrics ? elapsed(renderBegin) : 0;
         const double renderCpuMs = renderCpuBegin >= 0 ? threadCpuMs() - renderCpuBegin : -1;
+        const double renderInstructions = renderInstructionsBegin >= 0 ? threadInstructions() - renderInstructionsBegin : -1;
         for (const std::string& diagnostic : database.diagnostics())
             std::printf("[Playtest] %s\n", diagnostic.c_str());
         for (const std::string& diagnostic : renderer->diagnostics())
@@ -1387,14 +1679,15 @@ int Session::initialize() {
                 // The jobs hold renderers, never scene data, and the game thread does not touch them until
                 // its next waitRenderThread().
                 renderJobPosted = true;
-                renderThread->post([this, format, queue = context->getQueue(), presentationEpoch,
-                                    deferPresent = std::exchange(rendererTouched, false)]() mutable {
+                renderThread->post([this, format, queue = context->getQueue(), presentationEpoch, deferPresent]() mutable {
                     const double begin = threadCpuMs();
                     try {
                         for (auto& job : encodeJobs) job();
-                        if (auto plan = renderer->prepareBlit(format)) {
-                            auto present = [plan = *plan, presenter = presenter.get(), queue,
-                                            stats = &gpuJobCpuMs, observation = endpoint.get(), presentationEpoch]() mutable {
+                        auto present = [this, format, queue, presentationEpoch] {
+                            auto plan = renderer->prepareBlit(format);
+                            if (!plan) return;
+                            gpuThread->post([plan = *plan, presenter = presenter.get(), queue,
+                                             stats = &gpuJobCpuMs, vblank = &vblankNs, takenAt = &uiTakenAt, uiMs = &uiJobPresentMs, observation = endpoint.get(), presentationEpoch]() mutable {
                                 const double gpuBegin = threadCpuMs();
                                 Presenter::Frame frame;
                                 WGPUCommandBuffer commands = presenter->begin(frame) ? Renderer::encodeBlit(plan, frame.color) : nullptr;
@@ -1402,16 +1695,30 @@ int Session::initialize() {
                                     wgpuQueueSubmit(queue, 1, &commands);
                                     wgpuCommandBufferRelease(commands);
                                     const bool presented = presenter->present();
+                                    if (const auto taken = std::exchange(*takenAt, {}); taken.time_since_epoch().count() != 0)
+                                        *uiMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - taken).count();
                                     if (observation->liveClock()) observation->recordPresentation(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(), presentationEpoch, presented);
+                                    // The next image now: a FIFO acquire waits for a vblank, and a picture taken before that
+                                    // wait is a refresh old when it is drawn (PRD-1034). The next begin() returns this image.
+                                    presenter->begin(frame);
+                                    *vblank = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
                                 } else {
                                     wgpuBindGroupRelease(plan.group);
                                     if (plan.overGroup) wgpuBindGroupRelease(plan.overGroup);
                                 }
                                 *stats = threadCpuMs() - gpuBegin;
+                            });
+                        };
+                        if (deferPresent)
+                            pendingPresent = [this, present] {
+                                if (game.uiDraw) {
+                                    awaitUiState();
+                                    drawUi();
+                                }
+                                present();
                             };
-                            if (deferPresent) pendingPresent = std::move(present);
-                            else gpuThread->post(std::move(present));
-                        }
+                        else
+                            present();
                     } catch (...) {
                         renderError = std::current_exception();
                     }
@@ -1430,6 +1737,7 @@ int Session::initialize() {
                             wgpuCommandBufferRelease(commands);
                             const bool presented = presenter->present();
                             if (observation->liveClock()) observation->recordPresentation(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(), presentationEpoch, presented);
+                            presenter->begin(frame);  // the same early acquire
                         } else {
                             wgpuBindGroupRelease(plan.group);
                             if (plan.overGroup) wgpuBindGroupRelease(plan.overGroup);
@@ -1518,6 +1826,20 @@ int Session::initialize() {
                     {"update", V::makeNumber(updateCpuMs)}}));
                 sample = V::makeObject(std::move(members));
             }
+            if (const auto compiles = CompileMeter::drain(); !compiles.empty()) {
+                // [kind, source line, wall ms, CPU ms, on a worker]: what held this frame, and what ran beside it.
+                using V = json::Value;
+                std::vector<V> rows;
+                for (const CompileSample& c : compiles) {
+                    const std::string file = c.file;
+                    rows.push_back(V::makeArray({V::makeString(c.kind),
+                        V::makeString(file.substr(file.find_last_of("/\\") + 1) + ":" + std::to_string(c.line)),
+                        V::makeNumber(c.wallMs), V::makeNumber(c.cpuMs), V::makeBool(c.worker)}));
+                }
+                auto members = sample.members();
+                members.emplace_back("compiles", V::makeArray(std::move(rows)));
+                sample = V::makeObject(std::move(members));
+            }
             if (renderSplitMs[0] >= 0) {
                 auto members = sample.members();
                 members.emplace_back("renderPrepareMs", json::Value::makeNumber(renderSplitMs[0]));
@@ -1581,6 +1903,11 @@ int Session::initialize() {
                     (updateInstructions + threadInstructions() - instructionsFrameBegin - presentInstructions) / 1e3)));
                 sample = json::Value::makeObject(std::move(members));
             }
+            if (renderInstructions >= 0) {  // the span renderCpuMs covers
+                auto members = sample.members();
+                members.emplace_back("renderKInstructions", json::Value::makeNumber(std::round(renderInstructions / 1e3)));
+                sample = json::Value::makeObject(std::move(members));
+            }
             if (cyclesFrameBegin >= 0) {
                 auto members = sample.members();
                 members.emplace_back("cpuFrameKCycles", json::Value::makeNumber(std::round(
@@ -1592,12 +1919,15 @@ int Session::initialize() {
                 if (renderThreadCpuMs >= 0)  // the previous frame's encode and submit, now off the game thread
                     members.emplace_back("renderThreadCpuMs", json::Value::makeNumber(renderThreadCpuMs));
                 members.emplace_back("renderThreadFallbacks", json::Value::makeNumber(double(renderFallbacks)));
+                members.emplace_back("renderBarriers", json::Value::makeNumber(double(std::exchange(barriers, 0))));
+                members.emplace_back("renderBarrierMs", json::Value::makeNumber(std::exchange(barrierMs, 0.0)));
                 sample = json::Value::makeObject(std::move(members));
             }
             if (gpuThread && gpuThreadCpuMs >= 0) {
                 // The previous frame's submit, acquire, blit and present, now off the game thread.
                 auto members = sample.members();
                 members.emplace_back("gpuThreadCpuMs", json::Value::makeNumber(gpuThreadCpuMs));
+                if (uiPresentMs >= 0) members.emplace_back("uiPresentMs", json::Value::makeNumber(std::exchange(uiPresentMs, -1)));
                 sample = json::Value::makeObject(std::move(members));
             }
             if (spans) {
@@ -1681,6 +2011,7 @@ int Session::step() {
         const int requested = game.exitCode ? game.exitCode() : -1;
         return requested > 0 ? -requested : 0;
     }
+    if (uiGuard) uiGuard->served();
     placement.sweepIfDue();
 
 #if defined(__ANDROID__)
@@ -1744,8 +2075,18 @@ int Session::step() {
     // Counted replays draw in host.step, including untimed captures. While the runner reads
     // checkpoints, keep pumping the UI and GPU without advancing render callbacks on a frozen tick.
     const bool drivenOnly = countedReplay && runner && drivenTicks > 0 && !endpoint->liveClock();
+    // One frame a tick is still too many for a GPU slower than the ticks: each readback then waited three times
+    // as long as the one before it (0.7 s to 53 s in five readbacks). The web host's gate bounds that queue.
+    const bool unpaced = !presenter && (!runner || endpoint->liveClock());
+    if (unpaced && hasRendered && tick() != lastRenderedTick &&
+        headlessGate.decline(renderer->gpu().completedSerial(), nowMs, renderer->lastGpuMs()))
+        lastRenderedTick = tick();  // this tick goes without a picture, as a page skips a frame
     if ((presenter && (!drivenOnly || mailbox->screenshotRequested())) || !hasRendered || tick() != lastRenderedTick) {
         renderFrame();
+        if (unpaced && lastRenderedTick == tick()) {
+            GpuResources::flushSubmits();
+            headlessGate.submitted(renderer->gpu().submittedSerial(), nowMs);
+        }
 #if defined(TN_PS4)
         if (++presentedFrames % 100 == 0) {
             // PRD-784 E5: the game's JS update time and the whole frame's wall time, each averaged
@@ -1774,6 +2115,7 @@ int Session::step() {
 }
 
 Session::~Session() {
+    uiGuard.reset();
     animation::AnimationMixer::cpuTiming = {};
     ProjectedCull::cpuTiming = {};
 #if defined(__APPLE__)

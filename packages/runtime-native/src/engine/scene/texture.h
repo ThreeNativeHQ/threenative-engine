@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <stdexcept>
@@ -20,7 +21,9 @@
 #include <vector>
 
 #include "engine/scene/event.h"
+#include "engine/foundation/buffers.h"
 #include "engine/foundation/math/Vector.h"
+#include "engine/foundation/math/Matrix.h"
 
 namespace tn::engine {
 
@@ -66,6 +69,8 @@ class TextureId {
     TextureId& operator=(const TextureId&) { return *this; }
     ~TextureId() { retire(value_); }
     [[nodiscard]] uint64_t value() const { return value_; }
+    /** Shader nodes share one binding for the texture, even across GPU reallocations. */
+    [[nodiscard]] uint64_t binding() const { return binding_; }
     /** Drop the allocations for a pooled image, including those held by an offscreen renderer. */
     void renew() { retire(std::exchange(value_, next())); }
     /**
@@ -91,6 +96,7 @@ class TextureId {
     }
     static void retire(uint64_t value);
     uint64_t value_;
+    const uint64_t binding_ = value_;
 };
 
 /** The ids retired since the last take(), delivered to one renderer. */
@@ -156,6 +162,9 @@ struct TextureMipmap {
 };
 
 struct TextureSource {
+    uint8_t storageDimensions = 0;
+    bool omittedWidth = false, omittedHeight = false;
+    uint32_t storageRevision = 0;
     std::vector<uint8_t> data;
     /** A compressed image's levels, finest first, in `mipmapFormat`; `data` stays empty then. */
     std::vector<TextureMipmap> mipmaps;
@@ -173,8 +182,11 @@ struct TextureSource {
 class Texture : public EventDispatcher {
 public:
     // Copies share the image source; sampler state, transforms and GPU identity stay per texture.
-    const std::shared_ptr<TextureSource> imageSource = std::make_shared<TextureSource>();
+    std::shared_ptr<TextureSource> imageSource = std::make_shared<TextureSource>();
     Texture() = default;
+    Texture(const Texture&) = default;
+    Texture& operator=(const Texture&) = delete;
+    Texture& copy(const Texture& other, bool deferUpload = false);
     /** A fresh texture (default sampler state, its own GPU identity) over an image another texture decoded. */
     explicit Texture(std::shared_ptr<TextureSource> source) : imageSource(std::move(source)) {}
     virtual ~Texture() = default;
@@ -191,6 +203,18 @@ public:
     uint16_t minFilter = static_cast<uint16_t>(TextureFilter::LinearMipmapLinear);
     uint16_t format = kTextureRGBAFormat;
     uint16_t type = kTextureUnsignedByteType;
+    // r188 public options. Retained for CPU reads and cloning, not consumed by the owned renderer.
+    double channel = 0;
+    std::optional<std::string> internalFormat;
+    bool matrixAutoUpdate = true, normalized = false;
+    // r188 initializes these before DataArrayTexture assigns its image. GPU storage is independent.
+    bool isArrayTexture = false, isPMREMTexture = false;
+    // A cross-class copy can read a property the source does not define.
+    bool missingWrapR = false, missingCompareFunction = false;
+    double unpackAlignment = 4;  // Texture metadata only. The owned WebGPU upload uses its own row layout.
+    bool premultiplyAlpha = false;
+    bool imagePixels = true;  // Decoded image or canvas. r188 uploads typed DataTexture buffers unchanged.
+    const uint8_t* uploadRows(uint32_t first, uint32_t count, std::vector<uint8_t>& staging) const;
     bool flipY = true; // TextureLoader images; DataTexture and GLTFLoader override false.
     bool generateMipmaps = true; // three's Texture default; DataTexture overrides false.
     double anisotropy = 1;       // three's Texture.DEFAULT_ANISOTROPY; used when every filter is linear
@@ -199,31 +223,56 @@ public:
     Vector2 offset{0, 0};
     double rotation = 0;
     Vector2 center{0, 0};
+    Matrix3 matrix;
+    void updateMatrix();
+    std::shared_ptr<Texture> clone() const;
 
+    // Resolve the current source on every access. As with the previous reference members,
+    // a const texture can refer to mutable image data shared with another texture.
     // RGBA bytes, width-major: 4 bytes/texel for UnsignedByteType, 8 for HalfFloatType (binary16
     // bits), 16 for FloatType. Empty until a loader or DataTexture fills it.
-    std::vector<uint8_t>& data = imageSource->data;
-    std::vector<TextureMipmap>& mipmaps = imageSource->mipmaps;  // three's CompressedTexture.mipmaps
-    uint32_t& width = imageSource->width;
-    uint32_t& height = imageSource->height;
-    uint32_t& depth = imageSource->depth;   // slices of a Data3DTexture, stored one after another
+    std::vector<uint8_t>& data() const noexcept { return imageSource->data; }
+    std::vector<TextureMipmap>& mipmaps() const noexcept { return imageSource->mipmaps; }  // three's CompressedTexture.mipmaps
+    uint32_t& width() const noexcept { return imageSource->width; }
+    uint32_t& height() const noexcept { return imageSource->height; }
+    uint32_t& depth() const noexcept { return imageSource->depth; }   // slices of a Data3DTexture, stored one after another
     bool depthTexture = false;
+    uint16_t compareFunction = 0;  // No comparison (three's null).
+    double otherDepthType = 0;
+    [[nodiscard]] double depthType() const { return type ? double(type) : otherDepthType; }
     bool storageTexture = false, mipmapsAutoUpdate = true;
     bool volume = false;  // three's isData3DTexture: uploaded and sampled as a 3D texture, at any depth
     bool array = false;   // three's isDataArrayTexture: `depth` layers of one 2D size, each with its own mip chain
     bool cube = false;    // three's isCubeTexture: an `array` of six faces (+X, -X, +Y, -Y, +Z, -Z) sampled as a cube
-    bool& dataReady = imageSource->dataReady;  // three keeps it on the source
+    bool& dataReady() const noexcept { return imageSource->dataReady; }  // three keeps it on the source
     /**
      * The render target this texture is the colour of (three's `renderTarget.texture`,
      * scene/render_target.h): the renderer samples that target's last render instead of uploading
      * `data`. Type-erased, so this layer does not depend on the target.
      */
     std::weak_ptr<void> renderTarget;
+    // Wrapper ownership only. A layered destination is sampled independently of its hidden pass.
+    std::weak_ptr<void> layerOwner;
     /** The host's decoded image, uploaded in place of `data` (empty then); width and height are its size. */
-    std::shared_ptr<const ExternalImage>& external = imageSource->external;
+    std::shared_ptr<const ExternalImage>& external() const noexcept { return imageSource->external; }
+
+    void addLayerUpdate(double index);
+    void clearLayerUpdates();
+    [[nodiscard]] const std::vector<double>& layerUpdates() const { return pending_.layers; }
+    void addUpdateRange(uint64_t start, uint64_t count);
+    void clearUpdateRanges() const;
+    [[nodiscard]] uint32_t rangeGeneration() const { return pending_.generation; }
+    [[nodiscard]] std::span<const UpdateRange> updateRanges() const { return pending_.ranges; }
 
     /** three.js `texture.needsUpdate`: a GPU record rebuilds when its counter moves. */
-    void needsUpdate() { ++version_; ++imageSource->version; }
+    void needsUpdate(bool dirty = true);
+    void needsPMREMUpdate(bool dirty);
+    void setPmremVersion(uint32_t value) {
+        if (value != pmremVersion_) ++pmremRevision_;
+        pmremVersion_ = value;
+    }
+    [[nodiscard]] uint32_t pmremVersion() const { return pmremVersion_; }
+    [[nodiscard]] uint32_t environmentVersion() const { return version() + pmremRevision_; }
 
     /**
      * Makes this a compressed texture of `levels` empty levels (finest first) in `format`, sized from
@@ -233,39 +282,39 @@ public:
         if (format != kTextureBC7Format && format != kTextureETC2RGBAFormat && format != kTextureETC2RGBFormat)
             throw std::invalid_argument("TN_NATIVE_TEXTURE_UNSUPPORTED: compressed format " + std::to_string(format) +
                                         " (BC7, ETC2 RGB and ETC2 RGBA upload; ASTC is deferred, PRD-867)");
-        if (width == 0 || height == 0 || width % 4 != 0 || height % 4 != 0 || levels == 0 || levels > 32 ||
-            (std::max(width, height) >> (levels - 1)) == 0)
+        if (width() == 0 || height() == 0 || width() % 4 != 0 || height() % 4 != 0 || levels == 0 || levels > 32 ||
+            (std::max(width(), height()) >> (levels - 1)) == 0)
             throw std::invalid_argument("TN_NATIVE_TEXTURE_INVALID: " + std::to_string(levels) + " levels of a " +
-                                        std::to_string(width) + "x" + std::to_string(height) +
+                                        std::to_string(width()) + "x" + std::to_string(height()) +
                                         " compressed texture (a multiple of 4, at most a full chain)");
         if (!imageSource->mipmaps.empty()) ++imageSource->mipRewriteVersion;
         imageSource->mipmaps.assign(levels, {});
         for (uint32_t level = 0; level < levels; ++level)
-            imageSource->mipmaps[level] = {{}, std::max(1u, width >> level), std::max(1u, height >> level)};
+            imageSource->mipmaps[level] = {{}, std::max(1u, width() >> level), std::max(1u, height() >> level)};
         imageSource->mipmapFormat = format;
         imageSource->writtenLevels = 0;
-        data.clear();
+        data().clear();
         needsUpdate();
     }
 
     /** Expand a decoded glTF tail in place before the renderer first allocates it. */
     bool prepareStreamedMipLayout(uint32_t fullWidth, uint32_t fullHeight, uint32_t levels) {
-        if (width == fullWidth && height == fullHeight && mipmaps.size() == levels)
+        if (width() == fullWidth && height() == fullHeight && mipmaps().size() == levels)
             return compressed() && imageSource->streamedMipVersion != 0;
         if (!compressed() || fullWidth == 0 || fullHeight == 0 || fullWidth % 4 || fullHeight % 4 || levels > 16 ||
-            mipmaps.empty() || levels <= mipmaps.size() ||
+            mipmaps().empty() || levels <= mipmaps().size() ||
             (std::max(fullWidth, fullHeight) >> (levels - 1)) == 0)
             return false;
-        const uint32_t first = levels - uint32_t(mipmaps.size());
-        if (std::max(1u, fullWidth >> first) != width || std::max(1u, fullHeight >> first) != height)
+        const uint32_t first = levels - uint32_t(mipmaps().size());
+        if (std::max(1u, fullWidth >> first) != width() || std::max(1u, fullHeight >> first) != height())
             return false;
         std::vector<TextureMipmap> expanded(levels);
         for (uint32_t level = 0; level < first; ++level)
             expanded[level] = {{}, std::max(1u, fullWidth >> level), std::max(1u, fullHeight >> level)};
-        std::move(mipmaps.begin(), mipmaps.end(), expanded.begin() + first);
-        mipmaps = std::move(expanded);
-        width = fullWidth;
-        height = fullHeight;
+        std::move(mipmaps().begin(), mipmaps().end(), expanded.begin() + first);
+        mipmaps() = std::move(expanded);
+        width() = fullWidth;
+        height() = fullHeight;
         imageSource->writtenLevels = ((1u << levels) - 1u) & ~((1u << first) - 1u);
         ++imageSource->streamedMipVersion;
         return true;
@@ -301,10 +350,10 @@ public:
     }
     /** Keep the mip tail and replace the GPU allocation on demand with its smaller extent. */
     bool trimStreamedMipTail(uint32_t keep) {
-        const uint32_t count = uint32_t(mipmaps.size());
+        const uint32_t count = uint32_t(mipmaps().size());
         if (!compressed() || keep == 0 || keep > count || count - keep < residentLevel()) return false;
         const uint32_t base = count - keep;
-        for (uint32_t level = 0; level < base; ++level) std::vector<uint8_t>().swap(mipmaps[level].data);
+        for (uint32_t level = 0; level < base; ++level) std::vector<uint8_t>().swap(mipmaps()[level].data);
         imageSource->writtenLevels &= ~((1u << base) - 1u);
         imageSource->compactMipChain = true;
         ++imageSource->streamedMipVersion;
@@ -315,7 +364,7 @@ public:
     /** WebGPU's compressed allocation starts at a mip whose extent is block aligned. */
     [[nodiscard]] uint32_t mipAllocationBase() const {
         uint32_t base = imageSource->compactMipChain ? residentLevel() : 0;
-        while (base != 0 && (std::max(1u, width >> base) % 4 || std::max(1u, height >> base) % 4)) --base;
+        while (base != 0 && (std::max(1u, width() >> base) % 4 || std::max(1u, height() >> base) % 4)) --base;
         return base;
     }
 
@@ -326,18 +375,19 @@ public:
         return level;
     }
 
-    /**
-     * three's `Texture.dispose()`: the renderer lets the GPU copy go and the texture uploads again on
-     * its next use, so the version moves; then `dispose` is dispatched, as three does.
-     */
-    void dispose() {
-        needsUpdate();
-        Event event{"dispose"};
-        dispatchEvent(event);
-    }
-    [[nodiscard]] uint32_t version() const { return version_ + imageSource->streamedMipVersion; }
+    void initDepth(uint32_t w, uint32_t h, double publicType, bool omitWidth, bool omitHeight);
+    void initStorage(uint32_t w, uint32_t h, uint32_t d, bool isVolume);
+    void setSize(uint32_t w, uint32_t h, uint32_t d);
+    /** Retire the GPU copy without marking the shared image or the texture dirty. */
+    void dispose();
+    [[nodiscard]] uint32_t uploadVersion() const { return version_ + imageSource->streamedMipVersion; }
+    // Retained draws compare the renderer revision. Disposal invalidates a view without a public upload.
+    [[nodiscard]] uint32_t version() const { return revision_ + imageSource->streamedMipVersion + imageSource->storageRevision; }
     /** three's `texture.version = n`: a plain counter a game may set; the renderer compares it. */
-    void setVersion(uint32_t version) { version_ = version - imageSource->streamedMipVersion; }
+    void setVersion(uint32_t version) {
+        if (uploadVersion() != version) ++revision_;
+        version_ = version - imageSource->streamedMipVersion;
+    }
 
     [[nodiscard]] std::string storageFormat() const {
         if (format == kTextureRGBAFormat) {
@@ -359,12 +409,24 @@ public:
         return imageSource->mipmapFormat != 0 && !imageSource->mipmaps.empty() && !imageSource->mipmaps.back().data.empty();
     }
     [[nodiscard]] bool isSRGB() const { return colorSpace == TextureColorSpace::SRGB; }
-    [[nodiscard]] bool hasImage() const { return width > 0 && height > 0 && depth > 0 && (!data.empty() || compressed() || external || !dataReady); }
+    [[nodiscard]] bool hasImage() const { return width() > 0 && height() > 0 && depth() > 0 && (volume || !data().empty() || compressed() || external() || !dataReady()); }
     /** A material can sample it: an uploaded image, or a render target's last render. */
-    [[nodiscard]] bool sampleable() const { return ((depthTexture || storageTexture) && width > 0 && height > 0) || hasImage() || !renderTarget.expired(); }
+    [[nodiscard]] bool sampleable() const { return ((depthTexture || storageTexture) && width() > 0 && height() > 0 && (!volume || depth() > 0)) || hasImage() || !renderTarget.expired(); }
 
 private:
-    uint32_t version_ = 0;
+    // Texture.copy leaves the receiver's pending ranges alone. A clone starts empty.
+    struct PendingRanges {
+        PendingRanges() = default;
+        PendingRanges(const PendingRanges&) {}
+        PendingRanges& operator=(const PendingRanges&) { return *this; }
+        std::vector<double> layers;
+        mutable std::vector<UpdateRange> ranges;
+        mutable uint32_t generation = 0;
+    } pending_;
+    friend class RenderTarget;
+    void copyOptions(const Texture& other);
+    void retireView(bool resized, bool notify = true);
+    uint32_t version_ = 0, revision_ = 0, pmremVersion_ = 0, pmremRevision_ = 0;
 };
 
 /**
@@ -375,6 +437,8 @@ private:
 class DataTexture final : public Texture {
 public:
     DataTexture() {
+        imagePixels = false;
+        unpackAlignment = 1;
         flipY = false;
         generateMipmaps = false;
         // DataTexture's own defaults (three/src/textures/DataTexture.js).
@@ -387,48 +451,65 @@ public:
 
     void setImage(const std::vector<double>& values, const std::string& arrayType, uint32_t w, uint32_t h,
                   uint16_t fmt, uint16_t dataType, bool bump = true) {
-        width = w;
-        height = h;
+        width() = w;
+        height() = h;
         format = fmt;
         type = dataType;
+        external().reset();  // these texels replace a host image
         const bool asFloat = dataType == kTextureFloatType || arrayType == "Float32Array";
-        data.clear();
+        data().clear();
         if (dataType == kTextureHalfFloatType) {
-            data.resize(values.size() * sizeof(uint16_t));
+            data().resize(values.size() * sizeof(uint16_t));
             for (std::size_t i = 0; i < values.size(); ++i) {
                 const auto bits = static_cast<uint16_t>(values[i]);
-                std::memcpy(data.data() + i * sizeof(uint16_t), &bits, sizeof(uint16_t));
+                std::memcpy(data().data() + i * sizeof(uint16_t), &bits, sizeof(uint16_t));
             }
         } else if (asFloat) {
-            data.resize(values.size() * sizeof(float));
+            data().resize(values.size() * sizeof(float));
             for (std::size_t i = 0; i < values.size(); ++i) {
                 const float v = static_cast<float>(values[i]);
-                std::memcpy(data.data() + i * sizeof(float), &v, sizeof(float));
+                std::memcpy(data().data() + i * sizeof(float), &v, sizeof(float));
             }
         } else {
-            data.resize(values.size());
+            data().resize(values.size());
             for (std::size_t i = 0; i < values.size(); ++i)
-                data[i] = static_cast<uint8_t>(values[i] < 0 ? 0 : (values[i] > 255 ? 255 : values[i]));
+                data()[i] = static_cast<uint8_t>(values[i] < 0 ? 0 : (values[i] > 255 ? 255 : values[i]));
         }
         if (bump) needsUpdate();
     }
 
     /** The typed array's own bytes, when they already are the stored layout (Uint16Array binary16,
-     *  Float32Array float, Uint8Array bytes): one copy, no per-value round trip. False otherwise. */
+     *  Float32Array float, Uint8Array bytes): one copy, no per-value round trip. False otherwise.
+     *  `lanes` 1 or 2: the array of a red or two-channel texture, stored as RGBA with (0, 0, 1) in the rest. */
     bool setImageBytes(std::string_view bytes, const std::string& arrayType, uint32_t w, uint32_t h,
-                       uint16_t fmt, uint16_t dataType, bool bump = true) {
+                       uint16_t fmt, uint16_t dataType, bool bump = true, uint8_t lanes = 4) {
         const bool exact = dataType == kTextureHalfFloatType ? arrayType == "Uint16Array"
                            : dataType == kTextureFloatType || arrayType == "Float32Array"
                                ? arrayType == "Float32Array"
                                : arrayType == "Uint8Array" || arrayType == "Uint8ClampedArray";
         if (!exact) return false;
-        width = w;
-        height = h;
+        width() = w;
+        height() = h;
         format = fmt;
         type = dataType;
-        data.assign(bytes.begin(), bytes.end());
+        external().reset();
+        if (lanes == 4) data().assign(bytes.begin(), bytes.end());
+        else if (arrayType == "Float32Array") widenLanes(bytes, lanes, 1.0f);
+        else if (arrayType == "Uint16Array") widenLanes(bytes, lanes, uint16_t{0x3c00});
+        else widenLanes(bytes, lanes, uint8_t{255});
         if (bump) needsUpdate();
         return true;
+    }
+
+private:
+    template <class T>
+    void widenLanes(std::string_view bytes, std::size_t lanes, T one) {
+        const std::size_t texels = bytes.size() / (lanes * sizeof(T));
+        data().assign(texels * 4 * sizeof(T), 0);
+        for (std::size_t i = 0; i < texels; ++i) {
+            std::memcpy(data().data() + i * 4 * sizeof(T), bytes.data() + i * lanes * sizeof(T), lanes * sizeof(T));
+            std::memcpy(data().data() + (i * 4 + 3) * sizeof(T), &one, sizeof(T));
+        }
     }
 };
 

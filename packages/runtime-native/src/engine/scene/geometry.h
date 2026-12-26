@@ -13,8 +13,7 @@
 //     (PRD-508 phase 3).
 //   - `onUpload`/`onUploadCallback`, `toJSON`, `clone` and `dispose`: a callback, a serializer and a
 //     GPU lifecycle that belong to the renderer (PRD-514), not the object model.
-//   - BufferGeometry's `computeTangents`, `lookAt`, `applyQuaternion`, `toJSON`: tangents are later
-//     work; the rest is a serializer or a call the caller can write.
+//   - BufferGeometry's `lookAt`, `applyQuaternion`, `toJSON`: a serializer or a call the caller can write.
 
 #include "engine/foundation/buffers.h"
 #include "engine/scene/object3d.h"
@@ -23,6 +22,7 @@
 #include "engine/foundation/math/Primitives.h"
 #include "engine/foundation/math/Vector.h"
 
+#include <atomic>
 #include <array>
 #include <cstdint>
 #include <limits>
@@ -31,6 +31,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tn::engine {
@@ -51,9 +52,14 @@ public:
                                                        bool normalized = false);
     /** A `Uint16BufferAttribute` or `Uint32BufferAttribute`, chosen by three's arrayNeedsUint32. */
     static std::shared_ptr<BufferAttribute> fromIndices(const std::vector<uint32_t>& values);
+    static std::shared_ptr<BufferAttribute> fromIndexNumbers(const std::vector<double>& values);
 
     std::shared_ptr<BufferStore> store;
     int itemSize = 1;
+    // A missing JS width still needs a positive native stride. Assigning the width later
+    // enables component access but leaves the original NaN count until count is written.
+    bool omittedItemSize = false;
+    bool nanCount = false;
     bool normalized = false;
     uint32_t usage = 35044;  // StaticDrawUsage
     uint32_t gpuType = 1015;  // FloatType
@@ -61,6 +67,10 @@ public:
     uint64_t id = 0;
     /** three's InstancedBufferAttribute: read once per instance (meshPerAttribute 1), not per vertex. */
     bool perInstance = false;
+    // InstancedBufferAttribute.copy reads undefined from a plain attribute. Zero is distinct.
+    std::optional<double> meshPerAttribute = 1;
+    // Constructor identity survives clone and array replacement. A plain BufferAttribute can also store U16/U32.
+    uint8_t indexClassBits = 0;
     uint64_t countLimit = std::numeric_limits<uint64_t>::max();
     /** A live compute queue owns ordered release; other attributes invalidate their store directly. */
     std::weak_ptr<void> gpuReleaseOwner;
@@ -69,6 +79,7 @@ public:
 
     /** Items in the array, or fewer when a game wrote `count` (three keeps `count` apart from the array too). */
     [[nodiscard]] uint64_t count() const {
+        if (omittedItemSize || nanCount) return 0;
         const uint64_t held = store->count() / static_cast<uint64_t>(itemSize);
         return countLimit < held ? countLimit : held;
     }
@@ -101,6 +112,9 @@ public:
     BufferAttribute& setXYZW(uint64_t index, double x, double y, double z, double w);
     Vector3& getXYZ(uint64_t index, Vector3& target) const;
 
+    /** Raw typed-array writes. An out-of-bounds span fails before the first element changes. */
+    bool set(std::span<const double> values, uint64_t offset = 0);
+    bool copyArray(std::span<const double> values);
     BufferAttribute& copyAt(uint64_t index1, const BufferAttribute& attribute, uint64_t index2);
     BufferAttribute& applyMatrix3(const Matrix3& m);
     BufferAttribute& applyMatrix4(const Matrix4& m);
@@ -113,6 +127,8 @@ public:
 
     /** The typed array as plain doubles, exactly what `Array.from(attribute.array)` answers. */
     [[nodiscard]] std::vector<double> toNumbers() const;
+    /** Every component of every item as `getComponent` answers it, in float32: what a shader reads. */
+    [[nodiscard]] std::vector<float> toFloats() const;
 
     /** `attribute.array[i]`: the stored element (NaN past the end, as JS reads undefined). */
     [[nodiscard]] double raw(uint64_t elementIndex) const;
@@ -183,20 +199,33 @@ struct TubeGeometryData {
 
 struct SkinReach;
 
+// A frame can outlive the next assignment on the JS thread. Keep each offset list immutable.
+struct IndirectOffset {
+    double scalar = 0;
+    std::shared_ptr<const std::vector<double>> list;
+    IndirectOffset(double offset = 0) : scalar(offset) {}
+    explicit IndirectOffset(std::vector<double> offsets)
+        : list(std::make_shared<const std::vector<double>>(std::move(offsets))) {}
+    size_t size() const { return list ? list->size() : 1; }
+    double operator[](size_t i) const { return list ? (*list)[i] : scalar; }
+    bool valid(uint64_t bytes, bool indexed) const;
+};
+
 /** three's BufferGeometry: attributes, index, groups, bounds and the mutation methods on them. */
 class BufferGeometry : public EventDispatcher {
 public:
     static uint64_t nextId();
 
     std::map<std::string, std::shared_ptr<BufferAttribute>> attributes;
+    // Three exposes Object.keys(geometry.attributes) in insertion order for named attributes, independent of map lookup.
+    std::vector<std::string> attributeOrder;
     std::shared_ptr<BufferAttribute> index;
     /**
      * three's `setIndirect(attribute, offset)`: the storage attribute holding this geometry's indirect
-     * draw records, and the byte offset of the record that draws it. three also takes one offset per
-     * record; the engine draws one record per geometry, which is what a GPU scene submits.
+     * draw records, and either one byte offset or an ordered list including repeats.
      */
     std::shared_ptr<BufferAttribute> indirect;
-    double indirectOffset = 0;
+    IndirectOffset indirectOffset{};
     // three's morphAttributes.position / .normal (one attribute per target) and morphTargetsRelative.
     std::vector<std::shared_ptr<BufferAttribute>> morphPositions;
     std::vector<std::shared_ptr<BufferAttribute>> morphNormals;
@@ -215,6 +244,9 @@ public:
     /** Times a skinned mesh measured it. */
     mutable uint64_t skinReachScans = 0;
     std::map<std::string, std::string> parameters;  // already-JSON values, keyed by parameter name
+    // Constructor references cannot round-trip through parametersJson().
+    std::shared_ptr<BufferGeometry> wireSource;
+    std::shared_ptr<const std::vector<std::shared_ptr<Vector2>>> lathePoints;
     std::shared_ptr<const ShapeGeometryParams> shapeParameters;
     std::shared_ptr<const ExtrudeGeometryParams> extrudeParameters;
     std::shared_ptr<const TubeGeometryData> tubeData;
@@ -227,16 +259,18 @@ public:
     BufferGeometry() : id(nextId()) {}
 
     [[nodiscard]] uint64_t revision() const { return revision_; }
-    void bumpRevision() { ++revision_; }
+    void bumpRevision() {
+        ++revision_;
+        changes.fetch_add(1, std::memory_order_relaxed);
+    }
+    /** Every geometry's revisions together. A language reads it in place, so a kept attribute lookup needs no call. */
+    static inline std::atomic<uint32_t> changes{0};
 
     [[nodiscard]] std::shared_ptr<BufferAttribute> getIndex() const { return index; }
     void setIndex(const std::shared_ptr<BufferAttribute>& attribute);
     void setIndexFromArray(const std::vector<uint32_t>& values);
     [[nodiscard]] std::shared_ptr<BufferAttribute> getIndirect() const { return indirect; }
-    void setIndirect(const std::shared_ptr<BufferAttribute>& attribute, double offset = 0) {
-        indirect = attribute;
-        indirectOffset = offset;
-    }
+    void setIndirect(const std::shared_ptr<BufferAttribute>& attribute, IndirectOffset offset = {});
 
     void setAttribute(const std::string& name, std::shared_ptr<BufferAttribute> attribute);
     [[nodiscard]] std::shared_ptr<BufferAttribute> getAttribute(const std::string& name) const;
@@ -244,6 +278,8 @@ public:
     [[nodiscard]] bool hasAttribute(const std::string& name) const;
 
     void addGroup(double start, double count, double materialIndex = 0);
+    [[nodiscard]] std::vector<double> groupValues() const;
+    bool setGroupValues(std::span<const double> values);
     void clearGroups();
     void setDrawRange(double start, double count);
 
@@ -255,6 +291,13 @@ public:
      */
     [[nodiscard]] const Box3& morphReachBox() const;
     void computeBoundingSphere();
+    /**
+     * Grows the sphere by the points in the position's update ranges, after one write since `version`.
+     * False when the write named no range, or a point is not a number: then all points must be read again.
+     */
+    bool growBoundingSphere(uint32_t version);
+    enum class TangentResult { Complete, MissingAttributes, InvalidIndex };
+    [[nodiscard]] TangentResult computeTangents();
     void computeVertexNormals();
     void normalizeNormals();
     [[nodiscard]] std::shared_ptr<BufferGeometry> toNonIndexed() const;

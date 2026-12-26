@@ -12,6 +12,8 @@ import {
  * the browser decodes images itself, so no bitmap needs the engine decoder here.
  */
 import { defineCompressedTexture } from "./compressed-texture.js";
+import { decodePicture } from "./decode-picture.js";
+import { createTextureImages, dimensionImage } from "./object-surface.js";
 
 type EngineClass = new (...args: unknown[]) => object;
 
@@ -90,9 +92,18 @@ export function defineTextureSources(
     runtime,
   );
   if (BaseCanvas === undefined) throw new TypeError("TN_BROWSER_UNBOUND: CanvasTexture");
-  const sources = new WeakMap<object, unknown>();
+  const sources = createTextureImages();
+  // The ImageBitmap whose pixels a texture's engine copy already holds. A bitmap never changes, so one read is
+  // enough: the read back is the costly part of a texture load, and every loader sets `needsUpdate` after the build.
+  const bitmaps = new WeakMap<object, unknown>();
+  const isBitmap = (image: unknown): image is ImageBitmap =>
+    typeof ImageBitmap !== "undefined" && image instanceof ImageBitmap;
+  const holds = (texture: object, image: unknown): void => {
+    if (isBitmap(image)) bitmaps.set(texture, image);
+    else bitmaps.delete(texture);
+  };
   const prototype = BaseData.prototype as object;
-  for (const Native of [BaseTexture, BaseData, BaseCanvas, BaseVolume, BaseLayers]) {
+  for (const Native of [BaseCanvas, BaseVolume]) {
     if (Native === undefined) continue;
     const target = Native.prototype as { clone(): object };
     const clone = target.clone;
@@ -102,19 +113,25 @@ export function defineTextureSources(
       return result;
     };
   }
-  // three's `texture.source`: `dataReady = false` tells renderer.initTexture that copyTextureToTexture writes the texels.
-  const dataSources = new WeakMap<object, { dataReady: boolean }>();
-  for (const Native of [BaseTexture, BaseData, BaseCanvas, BaseVolume, BaseLayers]) {
-    if (Native === undefined) continue;
-    Object.defineProperty(Native.prototype, "source", {
-      configurable: true,
-      get(this: object) {
-        const source = dataSources.get(this) ?? { dataReady: true };
-        dataSources.set(this, source);
-        return source;
-      },
-    });
-  }
+  const send = (texture: object, image: unknown) => {
+    if (image === undefined || image === null || bitmaps.get(texture) === image) return;
+    if (isBitmap(image) && runtime.textureImage !== undefined) {
+      runtime.textureImage(engineRef(texture) as IEngineRef, image);
+    } else {
+      const data = pixelsOf(image).data;
+      const pixels =
+        runtime.typedArrays === true && ArrayBuffer.isView(data) && !(data instanceof DataView)
+          ? (data as EngineValue)
+          : Array.from(data);
+      runtime.set(engineRef(texture) as IEngineRef, "image.data", pixels);
+    }
+    holds(texture, image);
+  };
+  const publish = (texture: object) => {
+    if (!(texture instanceof BaseData || (BaseLayers && texture instanceof BaseLayers))) return;
+    const image = sources.get(texture);
+    if (isBitmap(image) || (isPixels(image) && image.data.length > 0)) send(texture, image);
+  };
   /** `image` is the JS source; `needsUpdate` re-sends its pixels, as three re-reads `texture.image`. */
   const followSource = (target: object, name: string): void => {
     const needsUpdate = Object.getOwnPropertyDescriptor(target, "needsUpdate")?.set;
@@ -132,17 +149,11 @@ export function defineTextureSources(
       needsUpdate: {
         configurable: true,
         set(this: object, value: unknown) {
-          const image = value ? sources.get(this) : undefined;
-          if (image !== undefined) {
-            const data = pixelsOf(image).data;
-            const pixels =
-              runtime.typedArrays === true &&
-              ArrayBuffer.isView(data) &&
-              !(data instanceof DataView)
-                ? (data as EngineValue)
-                : Array.from(data);
-            runtime.set(engineRef(this) as IEngineRef, "image.data", pixels);
-          }
+          const image = value === true ? sources.get(this) : undefined;
+          const empty =
+            (name === "DataTexture" || name === "Data3DTexture" || name === "DataArrayTexture") &&
+            (image as { data?: unknown } | undefined)?.data === null;
+          if (!empty) send(this, image);
           needsUpdate.call(this, value);
         },
       },
@@ -153,13 +164,26 @@ export function defineTextureSources(
   if (BaseLayers !== undefined) followSource(BaseLayers.prototype as object, "DataArrayTexture");
   followSource(BaseCanvas.prototype as object, "CanvasTexture");
 
+  for (const Native of [BaseTexture, BaseData, BaseLayers]) {
+    if (Native)
+      sources.install(Native.prototype, (from, to) => holds(to, bitmaps.get(from)), publish);
+  }
+
   /** An engine DataTexture holding `pixels`, re-read from `image` on every needsUpdate. */
   const fromImage = (image: unknown, target: object): object => {
-    const pixels = pixelsOf(image);
-    const texture = new BaseData(pixels.data, pixels.width, pixels.height);
+    let texture: object;
+    if (isBitmap(image) && runtime.textureImage !== undefined) {
+      texture = new BaseData();
+      runtime.textureImage(engineRef(texture) as IEngineRef, image);
+    } else {
+      const pixels = pixelsOf(image);
+      texture = new BaseData(pixels.data, pixels.width, pixels.height);
+    }
     Object.setPrototypeOf(texture, target);
+    runtime.set(engineRef(texture) as IEngineRef, "__tnImagePixels", true);
     Object.assign(texture, IMAGE_DEFAULTS);
     sources.set(texture, image);
+    holds(texture, image);
     return texture;
   };
 
@@ -175,7 +199,7 @@ export function defineTextureSources(
       [data ?? undefined, width, height, ...rest],
       new.target ?? DataTexture,
     );
-    if (data) sources.set(texture, { data, width, height });
+    sources.set(texture, { data: data ?? null, width, height });
     return texture;
   }
   DataTexture.prototype = prototype;
@@ -218,14 +242,7 @@ export function defineTextureSources(
     sources.set(texture, { data: data ?? null, width, height, depth });
     return texture;
   }
-  if (BaseLayers !== undefined) {
-    DataArrayTexture.prototype = BaseLayers.prototype;
-    // three's flags: r185 names the array class both ways.
-    Object.assign(BaseLayers.prototype as object, {
-      isArrayTexture: true,
-      isDataArrayTexture: true,
-    });
-  }
+  if (BaseLayers !== undefined) DataArrayTexture.prototype = BaseLayers.prototype;
 
   /** three's CanvasTexture: the engine's own class over the canvas's pixels, with a full mip chain. */
   function CanvasTexture(this: unknown, canvas: unknown, ...rest: unknown[]) {
@@ -244,8 +261,12 @@ export function defineTextureSources(
 
   /** `new Texture(image)` uploads the image's pixels; with no image it is the engine's Texture. */
   function Texture(this: unknown, image?: unknown, ...rest: unknown[]) {
-    if (image === undefined || image === null)
-      return Reflect.construct(BaseTexture, rest, new.target ?? Texture);
+    if (image === undefined || image === null || (!isBitmap(image) && dimensionImage(image))) {
+      const args = image === undefined || image === null ? rest : [image, ...rest];
+      const texture = Reflect.construct(BaseTexture, args, new.target ?? Texture);
+      sources.set(texture, image ?? null);
+      return texture;
+    }
     return fromImage(image, prototype);
   }
   Texture.prototype = BaseTexture.prototype;
@@ -279,10 +300,8 @@ export function defineTextureSources(
         throw new Error(
           `TN_BROWSER_IMAGE_FETCH: ${this.path + url} answered ${String(response.status)}`,
         );
-      return createImageBitmap(await response.blob(), {
-        ...this.options,
-        colorSpaceConversion: "none",
-      });
+      const type = response.headers.get("content-type") ?? "";
+      return decodePicture(new Uint8Array(await response.arrayBuffer()), type, this.options);
     }
   }
 

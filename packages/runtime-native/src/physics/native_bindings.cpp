@@ -54,10 +54,9 @@ js::JSValueHandle failActuation(js::Engine *engine, int32_t status) {
 
 bool readFiniteNumber(js::Engine *engine, js::JSValueHandle object,
                       const char *name, float &output) {
-  const auto value = engine->getProperty(object, name);
-  if (!engine->isNumber(value))
+  double number = 0;
+  if (engine->readNumber(object, name, number) != js::Engine::NumberRead::Number)
     return false;
-  const double number = engine->toNumber(value);
   if (!std::isfinite(number) || number < -std::numeric_limits<float>::max() ||
       number > std::numeric_limits<float>::max()) {
     return false;
@@ -76,12 +75,12 @@ bool readOptionalFiniteNumber(js::Engine *engine, js::JSValueHandle object,
 
 bool readGroup(js::Engine *engine, js::JSValueHandle object, const char *name,
                uint32_t &output) {
-  const auto value = engine->getProperty(object, name);
-  if (engine->isUndefined(value))
+  double number = 0;
+  const auto kind = engine->readNumber(object, name, number);
+  if (kind == js::Engine::NumberRead::Undefined)
     return true;
-  if (!engine->isNumber(value))
+  if (kind != js::Engine::NumberRead::Number)
     return false;
-  const double number = engine->toNumber(value);
   if (!std::isfinite(number) || number < 0 ||
       number > std::numeric_limits<uint32_t>::max() ||
       std::floor(number) != number) {
@@ -93,10 +92,9 @@ bool readGroup(js::Engine *engine, js::JSValueHandle object, const char *name,
 
 bool readMaxResults(js::Engine *engine, js::JSValueHandle object,
                     uint32_t &output) {
-  const auto value = engine->getProperty(object, "maxResults");
-  if (!engine->isNumber(value))
+  double number = 0;
+  if (engine->readNumber(object, "maxResults", number) != js::Engine::NumberRead::Number)
     return false;
-  const double number = engine->toNumber(value);
   if (!std::isfinite(number) || number < 1 ||
       number > std::numeric_limits<uint32_t>::max() ||
       std::floor(number) != number) {

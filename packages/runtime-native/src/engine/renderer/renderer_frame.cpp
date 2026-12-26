@@ -465,6 +465,15 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     }
     const Matrix& view = camera.matrixWorldInverse;
     ++planSerial_;  // FM2: a program's frame slab is one plan old at most
+    if (planSerial_ % 256 == 0) {
+        std::erase_if(mirrors_, [](const auto& entry) { return entry.second.first.expired(); });
+        for (auto& [key, program] : programs_)
+            if (program) {
+                program->variant.nodes = {};
+                program->variant.positionNode = nullptr;
+                program->graphsDropped = true;
+            }
+    }
     if (ownsPassTimer_) {
         geometry_->cache.sweep();  // GPU copies of attributes released since the last frame
         sweepTextures();    // ...and of textures that no longer exist
@@ -485,7 +494,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     // storage(attribute) reads: each attribute's data is the storage buffer its name binds, synced
     // like a vertex buffer. A new or regrown buffer rebinds the programs' groups before any draw.
     bool storagesMoved = false;
+    indirectCasters_.clear();
     for (const DrawItem& item : items) {
+        if (item.indirect && item.castShadow && !virtualShadows_.empty())
+            indirectCasters_.push_back(std::size_t(&item - items.data()));
         if (!item.nodeStorages) continue;
         for (const auto& [name, attribute] : *item.nodeStorages) {
             const Handle buffer = geometry_->cache.sync(*attribute->store, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
@@ -527,7 +539,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     const auto opaque = items.size() <= 1
         ? (items.empty() ? std::vector<std::pair<double, const DrawItem*>>{}
                          : std::vector<std::pair<double, const DrawItem*>>{{0.0, &items[0]}})
-        : sortDraws(items, camera, features().stablePasses && features().stableRows);
+        : sortDraws(items, camera);
 
     double stageStarted = meterStart(cpuMetered_);
     // The light layout every lit program this frame is specialized for, in three's light order.
@@ -778,6 +790,24 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         // A caster that left the scene with its chain is invalidated by updateCasters' removal pass.
         for (const Box3& bounds : rungChanged) shadow.atlas.invalidate(bounds);
         control.lodChanged.clear();
+        // GPU-written indirect arguments can change even when the caster and its bounds stay
+        // still. Invalidate the old footprint once more on removal or a return to direct draws.
+        auto& previous = shadow.indirectBounds;
+        for (const Box3& bounds : previous) shadow.atlas.invalidate(bounds);
+        std::size_t count = 0;
+        for (const std::size_t index : indirectCasters_) {
+            if (index >= record.size() || !record[index].casts) continue;
+            const auto& bounds = record[index].bounds;
+            if (count == previous.size()) {
+                previous.push_back(bounds);
+                shadow.atlas.invalidate(bounds);
+            } else if (!previous[count].equals(bounds)) {
+                previous[count] = bounds;
+                shadow.atlas.invalidate(bounds);
+            }
+            ++count;
+        }
+        previous.resize(count);
         {
             std::lock_guard lock(shadow.costs->mutex);
             for (const auto& [level, reading] : shadow.costs->levels) {
@@ -804,7 +834,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     if (!compilation) virtualCut_ = false;
 
     addCpuStage(CpuVirtualPages, stageStarted);
-    // Stack-safe box-vs-frustum test (`Primitives.cpp` `Frustum::intersectsBox` holds a function-local `static Vector3`).
+    // Box-vs-frustum test with an optional last-rejecting-plane hint for the next draw.
     const auto frustumIntersectsBox = [](const Frustum& frustum, const Box3& box, uint8_t* hint = nullptr) {
         const auto outside = [&](const Plane& plane) {
             Vector3 corner;
@@ -1040,6 +1070,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     std::vector<float>& bones = storages_["boneMatrices"].data;
     std::vector<float>& morphData = storages_["morphData"].data;
     std::vector<float>& morphInfluences = storages_["morphInfluences"].data;
+    std::unordered_map<const BufferGeometry*, double> morphBases;
     std::vector<float>& instances = storages_["instances"].data;
     std::unordered_map<const DrawItem*, double> instanceBases;
     // Twenty floats per instance: its matrix, then its colour and a pad. TR1: a draw keeps its place from plan to
@@ -1380,7 +1411,6 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         if (const BufferGeometry* g = drawn->morphGeometry) {
             const bool normals = !g->morphNormals.empty();
             const std::size_t vertices = g->morphPositions.front()->count();
-            d.morphBase = double(morphData.size() / 4);
             d.morphVertexCount = double(vertices);
             // three packs a geometry's morph texture once and reuses it (three r187 src/nodes/accessors/Morph.js:93-199
             // getEntry, a WeakMap per geometry); repacking every component every frame cost each morphed draw a
@@ -1414,7 +1444,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 for (const auto& target : g->morphNormals) g->morphPackedAt_.emplace_back(target.get(), target->version());
                 ++morphPacks_;
             }
-            morphData.insert(morphData.end(), g->morphPacked_.begin(), g->morphPacked_.end());
+            // Draws of one geometry read one copy. A face at rest needs it too: the shader reads before it weighs.
+            const auto [base, fresh] = morphBases.try_emplace(g, double(morphData.size() / 4));
+            if (fresh) morphData.insert(morphData.end(), g->morphPacked_.begin(), g->morphPacked_.end());
+            d.morphBase = base->second;
             d.morphInfluenceBase = double(morphInfluences.size());
             double sum = 0;
             for (const double influence : *drawn->morphInfluences) {
@@ -1463,7 +1496,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     // PRD-888 (prepass.h): TN_PREPASS draws masked opaque draws and heavy/instanced lit solid draws depth-only first
     // (solids before masked), then shades them at depth Equal. Pure per-DrawItem eligibility guarantees live
     // frustum-culled renders match compileAsync pipeline keys identically.
-    const bool prepass = !features().stableRows && prepassEnabled();
+    const bool prepass = prepassEnabled();
     // variantOf's inputs that refresh()'s material half does not own (see DepthRowKey).
     const auto depthRowKey = [invariantPosition](const DrawItem& item) {
         DepthRowKey k;
@@ -1522,6 +1555,14 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         }
         v.positionNode = item.positionNode;
         v.nodes = *item.nodes;
+        if ((item.kind == MaterialKind::Lambert || item.kind == MaterialKind::Phong) && item.material) {
+            v.unlit = shader::unlitDiffuse(item.material->lights, v.nodes.lightsNode);
+            // Explicit lights can still shade the surface, but setupMaterialLightings only runs for scene lighting.
+            if (!item.material->lights) v.nodes.lightMapNode.reset();
+            if (!item.material->lights || item.material->combine == shader::LitCombine::Unsupported)
+                v.nodes.envNode.reset();
+            if (v.nodes.envNode) v.combine = item.material->combine;
+        }
         v.environment = item.envMap != nullptr;
         v.map = item.map != nullptr;
         v.normalMap = item.normalMap != nullptr;
@@ -1619,6 +1660,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     job.gpuCullFrustumCount = 1;
     job.staticVsmPasses = 0; job.dispatchVsmCull = false; job.vsmPageDispatches.clear();
     std::vector<Planned>& plan = job.plan;
+    std::vector<const DrawItem*> deferredDraws;  // no pipeline yet: they draw nothing now, but their textures load
     std::vector<Planned>& velocityPlan = job.velocityPlan;
     plan.reserve(opaque.size());
     job.deformationUpserts.reserve(opaque.size());
@@ -1684,7 +1726,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         target.colorWrite = item.colorWrite;
         target.sampleCount = sampleCount_;
         // WebGPU coverage needs a blendable colour target with alpha. RG targets have none.
-        target.alphaToCoverage = sampleCount_ > 1 && target.color == WGPUTextureFormat_RGBA16Float &&
+        target.alphaToCoverage = sampleCount_ > 1 &&
+                                 (target.color == WGPUTextureFormat_RGBA16Float || target.color == WGPUTextureFormat_RGBA8Unorm) &&
                                  item.material && item.material->alphaToCoverage;
         target.layout = program.pipelineLayout;
         if (item.background || !item.depthTest) target.depthCompare = WGPUCompareFunction_Always;
@@ -1929,7 +1972,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         ? limits.maxColorAttachmentBytesPerSample
         : 32u;
     const bool unifiedAux = unifiedAuxEnabled() && (sampleCount_ == 1 || sampleCount_ == 4) && auxTotal > 0 &&
-        (1 + auxTotal <= maxAttachments) && bytesPerSample <= maxBytesPerSample;
+        (1 + auxTotal <= maxAttachments) && bytesPerSample <= maxBytesPerSample &&
+        (sampleCount_ == 1 || 1 + auxTotal <= maxResolvedColours());
     uint64_t mainAuxKey = 0;
     if (unifiedAux) {
         mainAuxKey = hashBytes(&auxMask, sizeof(auxMask)) ^ 0x9e3779b97f4a7c15ull;
@@ -1997,6 +2041,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             }
         }
         Program& program = *built;
+        if (std::exchange(program.graphsDropped, false)) {
+            program.variant.nodes = variant.nodes;
+            program.variant.positionNode = variant.positionNode;
+        }
         if (!compilation && revealed_ && item.instanceCount == 0) continue;
         const bool lit = item.kind != MaterialKind::Basic;
         if (!item.positions || (lit && !item.normals && !item.flatShading) || !item.material) continue;
@@ -2054,6 +2102,15 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         if (compilation) {
             compilation->push_back(pipelines_->getAsync(program.vertex, mainFragment, target));
             if (equalDraw) compilation->push_back(pipelines_->getAsync(program.vertex, prepassFragment(program), depthOnly));
+            if (sendsGeometry_) {
+                const auto send = [&](BufferStore& store, WGPUBufferUsage usage) {
+                    if (pacesGeometry_) geometry_->cache.queue(store, usage);
+                    else geometry_->cache.sync(store, usage, true);
+                };
+                if (item.indices) send(*item.indices, WGPUBufferUsage_Index);
+                for (const auto& attribute : program.vertex.attributes)
+                    if (BufferStore* source = vertexSourceOf(item, attribute)) send(*source, WGPUBufferUsage_Vertex);
+            }
             plan.push_back({&item, &program, nullptr, 0, 0});
             continue;
         }
@@ -2065,7 +2122,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             bool deferred = false;
             pipeline = deferUncompiled_ ? pipelines_->getOrDefer(program.vertex, mainFragment, target, deferred)
                                         : pipelines_->get(program.vertex, mainFragment, target);
-            if (deferred) { incompleteInputs = true; continue; }
+            if (deferred) { incompleteInputs = true; deferredDraws.push_back(&item); continue; }
             if (!pipeline) throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: material program");
             if (cache) { cache->targetKey = targetKey; cache->pipeline = pipeline; cache->prepass = equalDraw; cache->prepassPipeline = nullptr; }
         }
@@ -2078,7 +2135,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 const shader::StageModule* depthFragment = prepassFragment(program);
                 prepassPipeline = deferUncompiled_ ? pipelines_->getOrDefer(program.vertex, depthFragment, depthOnly, deferred)
                                                    : pipelines_->get(program.vertex, depthFragment, depthOnly);
-                if (deferred) { incompleteInputs = true; continue; }  // Equal needs its prepass
+                if (deferred) { incompleteInputs = true; deferredDraws.push_back(&item); continue; }  // Equal needs its prepass
                 if (!prepassPipeline) throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: masked depth prepass");
                 if (cache) cache->prepassPipeline = prepassPipeline;
             }
@@ -2147,6 +2204,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                                   m.emissive[2] * m.emissiveIntensity});
         put(frameUniforms_, f, fs[kSpecular], std::array<double, 3>{m.specular[0], m.specular[1], m.specular[2]});
         put(frameUniforms_, f, fs[kShininess], std::array<double, 1>{m.shininess});
+        put(frameUniforms_, f, fs[kReflectivity], std::array<double, 1>{m.reflectivity});
         put(frameUniforms_, f, fs[kIor], std::array<double, 1>{m.ior});
         put(frameUniforms_, f, fs[kSpecularIntensity], std::array<double, 1>{m.specularIntensity});
         put(frameUniforms_, f, fs[kSpecularColor], std::array<double, 3>{m.specularColor[0], m.specularColor[1], m.specularColor[2]});
@@ -2196,8 +2254,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             if (field.name == "spriteNoAttenuation") put(frameUniforms_, v, &field,
                 std::array<double, 1>{!item.spriteSizeAttenuation && camera.projectionMatrix[11] == -1 ? 1.0 : 0.0});
         }
-        putNodes(frameUniforms_, v, program.vertexNodeUniforms, *item.nodes, frameTime_, frameDelta_, lights);
-        putNodes(frameUniforms_, f, program.fragmentNodeUniforms, *item.nodes, frameTime_, frameDelta_, lights);
+        putNodesPair(frameUniforms_, v, program.vertexNodeUniforms, f, program.fragmentNodeUniforms,
+                     *item.nodes, frameTime_, frameDelta_, lights);
         std::size_t gpuCullPlanIndex = 0;
         if (!compilation && mainGpuCulled[opaqueIdx]) {
             // PRD-914 Phase 3: the draw keeps its full packed store; the compute pass writes its surviving original
@@ -2417,7 +2475,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         // PRD-775 Phase 1: a virtual light's static pages are one batched pass driven by GPU records. Mover pages
         // keep the per-page path (their rows are shared between levels). An indirect caster's instances are the GPU's
         // own vertex stream, which the record path cannot re-index, so it keeps the whole light on the CPU path.
-        bool batchStatic = virtualMap && !compilation && vsmGpuPagesEnabled();
+        const bool gpuPages = virtualMap && vsmGpuPagesEnabled();  // read once a light: each draw below asks
+        bool batchStatic = gpuPages && !compilation;
         if (batchStatic) {
             batchStatic = std::any_of(virtualPages[i].begin(), virtualPages[i].end(),
                                       [](const shadows::AtlasPage& page) { return !page.mover; });
@@ -3541,7 +3600,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 compilation->push_back(pipelines_->getAsync(program.vertex, depthFragment, target));
                 // PRD-775 Phase 1: warm the batched page-record depth pipeline too, so the first granting frame
                 // after startup finds it compiled. The batched variant is kept apart from the mover/lamp cache.
-                if (virtualMap && vsmGpuPagesEnabled()) {
+                if (gpuPages) {
                     shader::VertexVariant batchedVariant = variantOf(item);
                     batchedVariant.gpuCulled = false;
                     batchedVariant.vsmBatched = true;
@@ -3578,7 +3637,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             }
             // PRD-775: warm the batched depth pipeline while an async-loaded caster renders as a mover so settling
             // onto static pages does not compile a late `vsmBatched` shader/pipeline.
-            if (virtualMap && !compilation && page && page->mover && vsmGpuPagesEnabled() && cache &&
+            if (gpuPages && !compilation && page && page->mover && cache &&
                 (!cache->vsmDepthProgram || cache->vsmDepthStamp != item.variantStamp || cache->vsmDepthKey != rowKey ||
                  !cache->vsmDepthPipeline)) {
                 shader::VertexVariant batchedVariant = variantOf(item);
@@ -3918,7 +3977,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                         if (b) { mixDraw(b->version()); mixDraw(b->epoch()); }
                     };
                     const auto mixItem = [&](const DrawItem& item) {
-                        animated |= item.positionNode || item.nodes->shadowPositionNode() ||
+                        animated |= item.indirect || item.positionNode || item.nodes->shadowPositionNode() ||
                                     item.boneMatrices || item.morphGeometry || item.gpuJoints;
                         mixDraw(item.key); mixDrawMatrix(item.matrixWorld); mixDraw(item.instanceCount);
                         mixDraw(std::bit_cast<uint64_t>(item.drawRange.start));
@@ -4811,7 +4870,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         const auto texture = [&](const Texture* map) {
             if (map && !map->volume && !map->compressed() && map->hasImage() && map->generateMipmaps &&
                 map->bytesPerTexel() == 4 &&
-                std::max(map->width, map->height) > 1)
+                std::max(map->width(), map->height()) > 1)
                 copyPipeline(textureFormat(*map), 0, compilation);
         };
         for (const DrawItem& item : items) {
@@ -4952,7 +5011,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             } else if (bytes != 0) {
                 uint64_t firstDirty = bytes;
                 for (uint64_t at = 0; at < commonBytes; at += stride) {
-                    if (std::memcmp(uploaded.data() + at, src.data() + at, stride) != 0) {
+                    if (!sameBytes(uploaded.data() + at, src.data() + at, stride)) {
                         firstDirty = at;
                         break;
                     }
@@ -5024,7 +5083,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             for (uint64_t at = 0; at < common; at += kUniformBlock) {
                 const uint64_t end = std::min(at + kUniformBlock, common);
                 scannedBytes = end;
-                if (std::memcmp(frameUniforms_.data() + at, uploadedUniforms_.data() + at, end - at) != 0) {
+                if (!sameBytes(frameUniforms_.data() + at, uploadedUniforms_.data() + at, end - at)) {
                     if (runEnd == runStart) runStart = at;
                     runEnd = end;
                     dirty += end - at;
@@ -5073,12 +5132,22 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         if (storage.data.empty() && !jointPrefix) continue;
         const uint64_t prefix = name == "boneMatrices" ? jointPrefix : 0;
         if (prefix + storage.data.size() * 4 > storage.capacity) {
-            gpu_.destroy(storage.buffer);
+            const Handle outgrown = storage.buffer;
             storage.capacity = std::max<uint64_t>((prefix + storage.data.size() * 4) * 2, 64 * 1024);
             jointBufferMoved = jointBufferMoved || (name == "boneMatrices" && jointPrefix);
             storage.buffer = gpu_.createBuffer(storage.capacity, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc);
-            storage.uploaded.clear();
-            storage.uploadedBuffer = Handle{};
+            // The GPU moves the bytes it holds to the larger buffer, so only the new ones cross to it: a crowd or a field
+            // that comes into view used to send every instance of the scene again in one frame.
+            const Handle& last = storage.uploadedBuffer;
+            const bool current = last.type == outgrown.type && last.context == outgrown.context &&
+                                 last.index == outgrown.index && last.generation == outgrown.generation;
+            if (current && storage.uploadedPrefix == prefix && gpu_.copyBuffer(outgrown, storage.buffer, prefix, storage.uploaded.size())) {
+                storage.uploadedBuffer = storage.buffer;
+            } else {
+                storage.uploaded.clear();
+                storage.uploadedBuffer = Handle{};
+            }
+            gpu_.destroy(outgrown);
             rebuildGroups();
         }
         if (storage.data.empty()) continue;
@@ -5396,22 +5465,25 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         mix(reinterpret_cast<uintptr_t>(viewportColorView_));
         mix(reinterpret_cast<uintptr_t>(viewportDepthView_));
         mix(groupEpoch_);
+        mix(viewEpoch_);
         return h;
     };
 
     // Refresh every view before selecting groups: a later upload invalidates groups of earlier draws.
-    for (const Planned& p : plan) {
-        if (p.item->normalMap) materialTexture(*p.item->normalMap, !compilation, true);
-        for (const Texture* texture : p.item->pbrMaps) if (texture) materialTexture(*texture, !compilation);
-        if (p.item->map) {
-            if (p.item->background) backgroundCube(*p.item->map);
-            else materialTexture(*p.item->map, !compilation, false, maskedMap(*p.item));
+    const auto loadTextures = [&](const DrawItem& item) {
+        if (item.normalMap) materialTexture(*item.normalMap, !compilation, true);
+        for (const Texture* texture : item.pbrMaps) if (texture) materialTexture(*texture, !compilation);
+        if (item.map) {
+            if (item.background) backgroundCube(*item.map);
+            else materialTexture(*item.map, !compilation, false, maskedMap(item));
         }
-        if (p.item->envMap) environment(*p.item->envMap);
-        if (p.item->pmremMap) environment(*p.item->pmremMap);
-        if (p.item->nodeTextures)
-            for (const auto& [label, texture] : *p.item->nodeTextures) if (texture) materialTexture(*texture);
-    }
+        if (item.envMap) environment(*item.envMap);
+        if (item.pmremMap) environment(*item.pmremMap);
+        if (item.nodeTextures)
+            for (const auto& [label, texture] : *item.nodeTextures) if (texture) materialTexture(*texture);
+    };
+    for (const Planned& p : plan) loadTextures(*p.item);
+    for (const DrawItem* item : deferredDraws) if (item->instanceCount != 0) loadTextures(*item);
     // The post graph's textures are read after the plan; a render target's view that moves there would drop
     // the groups chosen below, so it moves here. A shadow draw's vertex group follows for the same reason.
     for (size_t i = 0; i < postTextureNodes_.size(); ++i) {
@@ -5422,7 +5494,14 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     for (const auto& texture : postTextures_) materialTexture(*texture.second);
     for (const ShadowPass& pass : shadowPasses)
         for (const Planned& draw : pass.draws)
-            if (draw.item->material->alphaHash && draw.item->map) materialTexture(*draw.item->map, !compilation);
+            // A masked caster outside the view is in no main draw, so its textures load here or not before the choice.
+            if (draw.item->material->alphaHash || probesOf(*draw.program).fragmentPerDraw) {
+                if (draw.item->map) materialTexture(*draw.item->map, !compilation);
+                if (draw.item->nodeTextures)
+                    for (const auto& [label, texture] : *draw.item->nodeTextures) if (texture) materialTexture(*texture);
+            }
+    // Read before the first choice: a drop from here on leaves a chosen group released, and encodeFrame refuses it.
+    const uint64_t groupsChosenAt = groupEpoch_;
     for (Planned& draw : velocityPlan) draw.vertexGroup = vertexGroupOf(draw);
     for (ShadowPass& pass : shadowPasses)
         for (Planned& draw : pass.draws) {
@@ -5530,7 +5609,6 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                                                     nullptr, nullptr, nullptr, nullptr, nullptr, draw.item->nodeTextures))
                       .first->second;
         }
-    const uint64_t groupsChosenAt = groupEpoch_;
     for (const auto& [index, pipeline] : responsiveDraws) {
         Planned responsive = plan[index];
         responsive.pipeline = pipeline;
@@ -5567,21 +5645,36 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     // handles from the cache and never reads a store, which JavaScript may write meanwhile (PRD-613).
     // When stablePasses is on, bundleKeyOf below syncs every attribute, index and indirect store for
     // both main and shadow passes; only unstable shadow passes need the upfront sync here.
+    // Validate every authored record before encoding any. An invalid list emits no GPU commands.
+    const auto checkIndirect = [&](Planned& p) {
+        if (p.gpuIndirect) return;
+        const auto& item = *p.item;
+        const auto bytes = geometry_->cache.resolved(*item.indirect).bytes;
+        if (item.indirectOffset.valid(bytes, item.indices != nullptr)) {
+            p.drawCount = static_cast<uint32_t>(item.indirectOffset.size());
+        } else {
+            p.drawCount = 0;
+            std::fprintf(stderr, "TN_NATIVE_INDIRECT_OFFSET_INVALID: unaligned or out-of-bounds record\n");
+        }
+    };
     if (!features().stablePasses) {
         const auto syncSix = [&](const DrawItem& item) {
             for (BufferStore* store : {item.positions, item.normals, item.uvs, item.indices, item.skinIndices, item.skinWeights})
                 if (store) geometry_->cache.sync(*store, store == item.indices ? WGPUBufferUsage_Index : WGPUBufferUsage_Vertex);
         };
-        const auto syncNamed = [&](const Planned& p) {
+        const auto syncNamed = [&](Planned& p) {
             const DrawItem& item = *p.item;
             // A GPU-filled indirect record (PRD-857) is a storage buffer the draw also reads as indirect args.
-            if (item.indirect) geometry_->cache.sync(*item.indirect, WGPUBufferUsage_Indirect);
+            if (item.indirect) {
+                geometry_->cache.sync(*item.indirect, WGPUBufferUsage_Indirect);
+                checkIndirect(p);
+            }
             if (!item.colors && !item.instanceMatrices && !item.instanceColors && item.attributes->empty()) return;
             for (const shader::VertexAttribute& a : p.program->vertex.attributes)
                 if (BufferStore* source = vertexSourceOf(item, a)) geometry_->cache.sync(*source, WGPUBufferUsage_Vertex);
         };
-        for (const ShadowPass& pass : shadowPasses)
-            for (const Planned& p : pass.draws) {
+        for (ShadowPass& pass : shadowPasses)
+            for (Planned& p : pass.draws) {
                 syncSix(*p.item);
                 syncNamed(p);
             }
@@ -5589,7 +5682,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     // A bundle references buffers and offsets, not their contents. Matrix, colour, camera and
     // light writes therefore leave it valid; changed draw order, resources or counts rebuild it.
     // The aux and velocity passes replay their draws the same way, each from its own key.
-    const auto bundleKeyOf = [&](const std::vector<Planned>& draws, std::vector<uint64_t>& key,
+    const auto bundleKeyOf = [&](std::vector<Planned>& draws, std::vector<uint64_t>& key,
                                  std::vector<uint32_t>* rows = nullptr, bool syncStores = true) {
         key.clear();
         key.reserve(draws.size() * 48);
@@ -5597,7 +5690,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             rows->clear();
             rows->reserve(draws.size());
         }
-        for (const Planned& p : draws) {
+        for (Planned& p : draws) {
             if (rows) rows->push_back(static_cast<uint32_t>(key.size()));
             const DrawItem& item = *p.item;
             key.push_back(reinterpret_cast<uintptr_t>(p.pipeline));
@@ -5610,6 +5703,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             key.push_back(p.viewOffset);
             key.push_back(std::bit_cast<uint64_t>(item.drawRange.start));
             key.push_back(std::bit_cast<uint64_t>(item.drawRange.count));
+            key.push_back(reinterpret_cast<uintptr_t>(p.prepass));
             const auto appendStore = [&](BufferStore* store) {
                 const Handle handle = store
                     ? (syncStores ? geometry_->cache.sync(*store,
@@ -5634,7 +5728,12 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 key.push_back(handle.context);
                 key.push_back(handle.index);
                 key.push_back(handle.generation);
-                key.push_back(item.indirectOffset);
+                if (!p.gpuIndirect) {
+                    checkIndirect(p);
+                    key.push_back(p.drawCount);
+                    for (uint32_t i = 0; i < p.drawCount; ++i)
+                        key.push_back(static_cast<uint64_t>(item.indirectOffset[i]));
+                }
             }
             // PRD-914 Phase 3: a GPU-culled draw records the cull's own record; a new buffer or offset is a new row.
             if (p.gpuIndirect) {
@@ -5644,6 +5743,9 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         }
     };
     bundleKeyOf(plan, job.bundleKey, &job.bundleRows, true);
+    // The translucent pass copied its draws before the main plan validated the records.
+    for (auto& sheet : job.translucentPlan)
+        if (sheet.item->indirect) checkIndirect(sheet);
     const bool trackAuxRows = !job.auxPlan.empty() || (auxRows_ && !auxRows_->rows.empty());
     if (trackAuxRows) bundleKeyOf(job.auxPlan, job.auxKey, &auxKeyRows_, false);
     else { job.auxKey.clear(); auxKeyRows_.clear(); }
@@ -5666,7 +5768,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     // PRD-754: a pass as retained rows (UE 5.8.3: Engine/Source/Runtime/Renderer/Private/MeshDrawCommands.cpp keeps
     // cached draw commands across frames; only the visible set and instance counts change). A draw out of view keeps its
     // row with no instances, drawn through an indirect record, so the bundle holds while the visible set changes. Used
-    // while every opaque draw is order-free; `split` ends the rows (the main pass's viewport copy).
+    // for the draws before the first order-bound one; `split` ends the rows.
     // `keyTail` is how many words of `key` the pass itself appends after the last draw's (the main key's split
     // index, the aux key's mask and custom-slot count, the velocity key's zero): a row's words are its draw's,
     // never the pass layout's, or a layout word shifts every row's span and the rows churn on a static scene.
@@ -5680,7 +5782,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         retained.destroys = destroys;
         // The same per-draw key word for word, instance counts too: no row, record or indirect count moves. The row
         // clock stands still, so a frame that changes nothing ages no row either.
-        if (!destroyed && retained.ordered && key == retained.planKey && keyRows == retained.planRows) {
+        const bool stale = ++retained.age > MainRows::kHeldFrames && retained.drifted;
+        if (!stale && !destroyed && retained.ordered && key == retained.planKey && keyRows == retained.planRows) {
             out = retained.last;
             key = {retained.generation, reinterpret_cast<uintptr_t>(out.indirect)};
             keyRows = {0};
@@ -5708,6 +5811,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         const auto fill = [&](MainRow& row, const Planned& p) {
             const DrawItem& item = *p.item;
             row.pipeline = p.pipeline;
+            row.prepass = &retained == mainRows_.get() ? p.prepass : nullptr;
+            row.prepassSolid = p.prepassSolid;
             row.vertexGroup = p.vertexGroup ? p.vertexGroup : p.program->groups[0];
             if (row.vertexGroup == nullptr && !p.program->vertex.bindings.empty())
                 throw std::runtime_error("TN_NATIVE_BINDING_NULL: active draw has no vertex bind group");
@@ -5732,7 +5837,11 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             }
             row.indirect = p.gpuIndirect ? p.gpuIndirect
                 : item.indirect ? geometry_->gpu.buffer(geometry_->cache.resolved(*item.indirect).buffer) : nullptr;
-            row.indirectOffset = p.gpuIndirect ? p.gpuIndirectOffset : item.indirectOffset;
+            row.authored = item.indirect && !p.gpuIndirect;
+            row.drawCount = p.drawCount;
+            row.indirectOffsets = row.authored ? item.indirectOffset.list : nullptr;
+            row.indirectOffset = row.authored && p.drawCount && !row.indirectOffsets
+                ? static_cast<uint64_t>(item.indirectOffset.scalar) : p.gpuIndirectOffset;
             row.index = nullptr;
             if (item.indices) {
                 const auto indices = geometry_->cache.resolved(*item.indices);
@@ -5765,12 +5874,16 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             MainRow& row = retained.at(retained.planSource[k]);
             row.instances = item.instanceCount;
             row.seen = retained.frame;
-            ++out.draws;
-            out.triangles += uint64_t{item.instanceCount} * (row.count / 3);
+            out.draws += draws[k].drawCount;
+            if (draws[k].prepass) out.prepassDraws += draws[k].drawCount;
+            out.triangles += uint64_t{item.instanceCount} * (row.count / 3) * draws[k].drawCount;
             if (item.boneMatrices) {
-                ++out.skinned.draws;
-                if (item.boneStride) { ++out.skinned.batches; out.skinned.instances += item.instanceCount; }
-                else ++out.skinned.exactDraws;
+                const auto count = draws[k].drawCount;
+                out.skinned.draws += count;
+                if (item.boneStride) {
+                    out.skinned.batches += count;
+                    out.skinned.instances += item.instanceCount * count;
+                } else out.skinned.exactDraws += count;
             }
         }
         if (!quiet) {
@@ -5817,10 +5930,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             }
             if (!tail) {
                 const auto before = row->order();
-                row->background = item.background; row->transparent = item.transparent; row->renderOrder = item.renderOrder;
-                row->kind = item.kind; row->side = item.side; row->material = reinterpret_cast<uintptr_t>(item.material);
-                row->positions = reinterpret_cast<uintptr_t>(item.positions); row->indices = reinterpret_cast<uintptr_t>(item.indices);
-                row->id = item.key; row->slot = p.slot;
+                row->background = item.background; row->renderOrder = item.renderOrder; row->slot = p.slot;
                 if (row->order() != before) {
                     changed = true;
                     appended &= fresh && p.slot != 0;
@@ -5829,12 +5939,16 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             row->instances = item.instanceCount;
             row->seen = retained.frame;
             // three's Info.update, as encode counts a recorded draw
-            ++out.draws;
-            out.triangles += uint64_t{item.instanceCount} * (row->count / 3);
+            out.draws += draws[k].drawCount;
+            if (draws[k].prepass) out.prepassDraws += draws[k].drawCount;
+            out.triangles += uint64_t{item.instanceCount} * (row->count / 3) * draws[k].drawCount;
             if (item.boneMatrices) {
-                ++out.skinned.draws;
-                if (item.boneStride) { ++out.skinned.batches; out.skinned.instances += item.instanceCount; }
-                else ++out.skinned.exactDraws;
+                const auto count = draws[k].drawCount;
+                out.skinned.draws += count;
+                if (item.boneStride) {
+                    out.skinned.batches += count;
+                    out.skinned.instances += item.instanceCount * count;
+                } else out.skinned.exactDraws += count;
             }
         }
         if (!quiet) {
@@ -5843,12 +5957,13 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         }
         retained.planKey = key;
         retained.planRows = keyRows;
-        // A row out of view keeps its place with no instances, until it ages out or any GPU resource is destroyed.
+        // A row out of view keeps its place with no instances, until it ages out or any GPU resource is destroyed. A draw
+        // with a record that the game fills leaves at once: only that stops it.
         bool moved = false;
         if (!quiet) for (uint32_t i = 0; i < retained.rows.size();) {
             MainRow& row = retained.rows[i];
             if (row.seen == retained.frame) { ++i; continue; }
-            if (destroyed || retained.frame - row.seen > kSlotFrames) {
+            if (destroyed || row.authored || retained.frame - row.seen > kSlotFrames) {
                 const uint64_t gone = row.slot;
                 if (i + 1 != retained.rows.size()) {
                     row = std::move(retained.rows.back());
@@ -5877,34 +5992,48 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         // Rows first seen this frame follow the kept ones, so the kept rows' bundle records nothing (UE 5.8.3 caches a
         // mesh draw command when its primitive is added). A full sort waits until they outgrow a quarter of the rows.
         const std::size_t fresh = retained.rows.size() - rowsBefore;
-        if (changed && appended && retained.ordered && fresh &&
+        if (!stale && changed && appended && retained.ordered && fresh &&
+            (retained.ordered->empty() || !(retained.rows[rowsBefore].order() < retained.ordered->back().order())) &&
             recordedRows + fresh - retained.sorted <= std::max<std::size_t>(8, retained.sorted / 4)) {
             const auto first = retained.source.size();
-            for (uint32_t i = uint32_t(rowsBefore); i < retained.rows.size(); ++i) retained.source.push_back(i);
-            std::sort(retained.source.begin() + std::ptrdiff_t(first), retained.source.end(),
-                      [&](uint32_t a, uint32_t b) { return retained.rows[a].order() < retained.rows[b].order(); });
+            for (uint32_t i = uint32_t(rowsBefore); i < retained.rows.size(); ++i) {  // in plan order already
+                retained.place.push_back(uint32_t(retained.source.size()));
+                retained.source.push_back(i);
+            }
             auto ordered = std::make_shared<std::vector<MainRow>>(*retained.ordered);
             for (std::size_t at = first; at < retained.source.size(); ++at) snapshot(retained.rows[retained.source[at]], *ordered);
             retained.ordered = std::move(ordered);
             out.cause = RecordCount;
-        } else if (changed || !retained.ordered) {
+        } else if (stale || changed || !retained.ordered) {
+            // This frame's depth order, then the rows out of view.
             std::vector<uint32_t>& source = retained.source;
-            source.clear();
-            for (uint32_t i = 0; i < retained.rows.size(); ++i) source.push_back(i);
-            for (uint32_t i = 0; i < retained.loose.size(); ++i) source.push_back(MainRows::kLoose | i);
-            const auto rowOf = [&](uint32_t at) -> const MainRow& {
-                return at & MainRows::kLoose ? retained.loose[at & ~MainRows::kLoose] : retained.rows[at];
-            };
-            std::sort(source.begin(), source.end(), [&](uint32_t a, uint32_t b) { return rowOf(a).order() < rowOf(b).order(); });
+            source.assign(retained.planSource.begin(), retained.planSource.begin() + std::ptrdiff_t(std::min(split, draws.size())));
+            for (uint32_t i = 0; i < retained.rows.size(); ++i)
+                if (retained.rows[i].seen != retained.frame) source.push_back(i);
+            std::stable_sort(source.begin(), source.end(),
+                             [&](uint32_t a, uint32_t b) { return retained.at(a).order() < retained.at(b).order(); });
+            retained.place.assign(retained.rows.size(), 0);
+            for (uint32_t at = 0; at < source.size(); ++at)
+                if (!(source[at] & MainRows::kLoose)) retained.place[source[at]] = at;
+            retained.age = 0;
             auto ordered = std::make_shared<std::vector<MainRow>>();
             ordered->reserve(source.size());
             for (uint32_t at : source) snapshot(retained.at(at), *ordered);
             retained.ordered = std::move(ordered);
             retained.sorted = source.size();
             ++retained.generation;
-            out.cause = retained.ordered->size() != recordedRows ? RecordCount : RecordOther;
+            out.cause = retained.ordered->size() != recordedRows ? RecordCount : changed ? RecordOther : RecordOrder;
         } else {
             out.cause = RecordNone;
+        }
+        if (!quiet || stale) {
+            retained.drifted = false;
+            uint32_t last = 0;
+            for (std::size_t k = 0; k < std::min(split, draws.size()) && !retained.drifted; ++k)
+                if (const uint32_t at = retained.planSource[k]; !(at & MainRows::kLoose)) {
+                    retained.drifted = retained.place[at] < last;
+                    last = retained.place[at];
+                }
         }
         out.rows = retained.ordered;
         // One indirect record per row: count, instances, starting element, then zero base vertex and first instance.
@@ -5941,18 +6070,18 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         for (auto* rows : {&mainRows_, &auxRows_, &velocityRows_})
             if (!*rows) *rows = std::make_unique<MainRows>();
     job.mainRows = job.auxRows = job.velocityRows = PassRows{};
-    if (features().stablePasses && features().stableRows && !compilation &&
-        std::all_of(plan.begin(), plan.end(), [](const Planned& p) {
+    if (features().stablePasses && features().stableRows && !compilation && !prepassSplit()) {
+        // The rows end at the first draw whose place in the order shows: a transparent one, or an opaque one that writes no
+        // depth or no colour, or tests no depth (a sky dome). The draws from there on keep the plan's order.
+        const auto orderBound = [](const Planned& p) {
             const DrawItem& i = *p.item;
-            return i.transparent || i.background || (i.depthWrite && i.depthTest && i.colorWrite);
-        })) {
+            return i.transparent || (!i.background && !(i.depthWrite && i.depthTest && i.colorWrite));
+        };
         // The draws after the viewport copy record their own bundle, keyed by their rows of the per-draw key.
         // The transparent draws record their own bundle too: their depth order moves with every camera turn, and keeping them
         // as rows cost more than recording them (608 of the web shooter's 717 draws).
         const std::size_t split = job.bundleKey.back();
-        job.tail = std::min<std::size_t>(split, std::find_if(plan.begin(), plan.end(), [](const Planned& p) {
-                                                   return p.item->transparent;
-                                               }) - plan.begin());
+        job.tail = std::min<std::size_t>(split, std::find_if(plan.begin(), plan.end(), orderBound) - plan.begin());
         const auto rowOf = [&](std::size_t k) { return k < plan.size() ? job.bundleRows[k] : job.bundleKey.size() - 1; };
         job.viewportKey.assign(job.bundleKey.begin() + rowOf(split), job.bundleKey.end() - 1);
         job.tailKey.assign(job.bundleKey.begin() + rowOf(job.tail), job.bundleKey.begin() + rowOf(split));
@@ -5961,9 +6090,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         // The aux and velocity passes' transparent draws record their own bundle too, as the main pass's do.
         const auto retainTail = [&](MainRows& retained, const std::vector<Planned>& draws, std::vector<uint64_t>& key,
                                     std::vector<uint32_t>& keyRows, std::size_t keyTail, PassRows& out) {
-            const std::size_t tail = std::find_if(draws.begin(), draws.end(), [](const Planned& p) {
-                return p.item->transparent;
-            }) - draws.begin();
+            const std::size_t tail = std::find_if(draws.begin(), draws.end(), orderBound) - draws.begin();
             std::vector<uint64_t> tailKey(key.begin() + (tail < draws.size() ? keyRows[tail] : key.size() - keyTail),
                                           key.end() - keyTail);
             retainRows(retained, draws, key, keyRows, tail, keyTail, out);
@@ -6022,6 +6149,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     job.groupEpoch = groupsChosenAt;
     job.auxMask = unifiedAux ? 0 : auxMask;
     job.translucentActive = translucentPass;
+    // Every frame but a canvas's plain one resolves its depth: its later passes test it or a post graph samples it.
+    job.readsColor = colorRead_;
+    job.readsDepth = !canvas_ || depthRead_ || post_ || postEffects_ || traa_ || translucentPass || job.auxMask ||
+                     !job.auxMrt.empty();
     // At 4x the velocity pass draws into a multisampled attachment and resolves it; allocated on first
     // use, so a frame without it pays nothing.
     if (sampleCount_ == 4 && traa_ && !msaaAuxColor_) {
@@ -6179,10 +6310,9 @@ bool Renderer::encodeFastQuad(const Mesh& mesh, std::array<double, 4> clear) {
     if (!fastQuad_.vertexNodeUniforms.empty() || !fastQuad_.fragmentNodeUniforms.empty()) {
         static const LightState kEmptyLights{};
         frameUniforms_ = fastQuad_.baseUniforms;
-        putNodes(frameUniforms_, fastQuad_.vertexOffset, fastQuad_.vertexNodeUniforms, mesh.material->nodes, frameTime_,
-                 frameDelta_, kEmptyLights);
-        putNodes(frameUniforms_, fastQuad_.fragmentOffset, fastQuad_.fragmentNodeUniforms, mesh.material->nodes,
-                 frameTime_, frameDelta_, kEmptyLights);
+        putNodesPair(frameUniforms_, fastQuad_.vertexOffset, fastQuad_.vertexNodeUniforms,
+                     fastQuad_.fragmentOffset, fastQuad_.fragmentNodeUniforms, mesh.material->nodes,
+                     frameTime_, frameDelta_, kEmptyLights);
         const uint64_t bytes = frameUniforms_.size();
         if (bytes > 0 && (uploadedUniforms_.size() != bytes ||
                           std::memcmp(frameUniforms_.data(), uploadedUniforms_.data(), bytes) != 0)) {

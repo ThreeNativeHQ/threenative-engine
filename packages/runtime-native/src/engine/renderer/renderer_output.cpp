@@ -1,5 +1,6 @@
 // The renderer: the output pass, post inputs, size and sample count, readbacks, mipmaps, compute and blits. PRD-840 split renderer.cpp by concern; renderer_internal.h holds what they share.
 #include "engine/renderer/renderer_internal.h"
+#include "engine/renderer/compile_meter.h"
 
 namespace tn::engine {
 
@@ -7,6 +8,7 @@ void Renderer::setOutput(const OutputState& output) {
     const bool programChanged = outputVertex_.wgsl.code.empty() || output.toneMapping != output_.toneMapping || output.srgb != output_.srgb || output.customToneMapping != output_.customToneMapping;
     output_ = output;
     if (!programChanged) return;
+    chooseSceneFormat();
     if (postGraph_) {
         post_ = std::make_shared<shader::PostNode>(shader::graph::serializedPost(postGraph_, output.toneMapping, output.srgb, output.customToneMapping));
         postEffects_ = post_->passes.empty() ? nullptr : std::make_unique<PostEffects>(device_, queue_, post_->passes);
@@ -78,7 +80,7 @@ void Renderer::setPostGraph(shader::graph::Node root) {
     if (precachesAfterReveal() && root != postGraph_) switchingPost_ = true;
     postGraph_ = root;
     if (temporal && temporal != liveTraa_) setTraa(TraaOptions{});
-    if (!temporal && liveTraa_) { traa_.reset(); releaseOutputGroup(); applySampleCount(); }
+    if (!temporal && liveTraa_) { traa_.reset(); releaseOutputGroup(); chooseSceneFormat(); applySampleCount(); }
     liveTraa_ = temporal;
     lateTraa_ = temporal && shader::graph::traaResolvesLate(*temporal);
     setSize(width_, height_);
@@ -126,6 +128,7 @@ void Renderer::setTraa(const TraaOptions& options) {
         traaStats_ = gpu_.createBuffer(8, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc);
     traa_->setStatsBuffer(gpu_.buffer(traaStats_));
     releaseOutputGroup();
+    chooseSceneFormat();
     applySampleCount();
     setSize(width_, height_);
     traa_->resize(inputWidth_, inputHeight_, width_, height_);
@@ -150,6 +153,30 @@ void Renderer::readTraaCounts() {
         counts->pixels = measure.pixels;
         counts->frame = measure.frame;
     });
+}
+
+void Renderer::drawsCanvas() {
+    canvas_ = true;
+    chooseSceneFormat();
+}
+
+void Renderer::chooseSceneFormat() {
+    if (!canvas_) return;
+    const bool copied = !output_.toneMapping && !output_.srgb && !output_.customToneMapping && !post_ && !traa_;
+    setSceneFormat(copied ? WGPUTextureFormat_RGBA8Unorm : WGPUTextureFormat_RGBA16Float);
+}
+
+WGPUTextureView Renderer::sceneDepthView() {
+    if (!depthRead_ && canvas_ && sampleCount_ == 4 && msaaDepth_) {  // the last frame left it unresolved
+        flushTargetEncoder();
+        FrameGpuTimer::Scope timerScope(nullptr);  // as initTexture: this is not the frame's GPU time
+        const auto encoder = wgpuDeviceCreateCommandEncoder(device_, nullptr);
+        resolveDepth(encoder);
+        submit(wgpuCommandEncoderFinish(encoder, nullptr));
+        wgpuCommandEncoderRelease(encoder);
+    }
+    depthRead_ = true;
+    return depthView_;
 }
 
 void Renderer::setSceneFormat(WGPUTextureFormat format) {
@@ -229,7 +256,7 @@ void Renderer::resolveDepth(WGPUCommandEncoder encoder) {
         desc.multisample.mask = 0xffffffffu;
         desc.depthStencil = &depth;
         desc.fragment = &fragment;
-        depthResolve_ = wgpuDeviceCreateRenderPipeline(device_, &desc);
+        depthResolve_ = createRenderPipelineNow(device_, &desc);
         wgpuShaderModuleRelease(module);
         if (!depthResolve_) throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: depth resolve");
     }
@@ -281,6 +308,7 @@ void Renderer::setSize(uint32_t width, uint32_t height) {
     const auto inputWidth = std::max(uint32_t(std::ceil(double(width) * 0.25)), uint32_t(std::round(double(width) * scale)));
     const auto inputHeight = std::max(uint32_t(std::ceil(double(height) * 0.25)), uint32_t(std::round(double(height) * scale)));
     if (width == width_ && height == height_ && inputWidth == inputWidth_ && inputHeight == inputHeight_) return;
+    if (beforeTargetsChange) beforeTargetsChange();
     gpu_.sync();  // a posted blit still reads the targets released here
     releaseTargets();
     width_ = width;
@@ -417,8 +445,10 @@ WGPUBindGroup Renderer::bindGroup(WGPUBindGroupLayout layout, const shader::Stag
             // The output and blit passes keep this renderer's own scene colour, also named t_scene.
             const bool sourceDepth =
                 b.name.find("depth") != std::string::npos || b.name.find("Depth") != std::string::npos;
-            if (b.kind == shader::BindingKind::Texture)
-                e.textureView = sourceDepth ? sourceDepth_ : sourceScene_;
+            if (b.kind == shader::BindingKind::Texture) {
+                e.textureView = sourceDepth ? source_->sceneDepthView() : sourceScene_;
+                if (!sourceDepth) source_->colorRead_ = true;
+            }
             else
                 e.sampler = outputSampler_;
         } else if (viewportBinding(b.name)) {
@@ -457,6 +487,7 @@ WGPUBindGroup Renderer::bindGroup(WGPUBindGroupLayout layout, const shader::Stag
             else e.sampler = atlas.sampler;
         } else if (b.kind == shader::BindingKind::Texture && b.name == "t_depth") {
             e.textureView = depthView_;
+            depthRead_ = true;
         } else if (b.depth) {
             // `t_shadow{i}` / `t_shadowCube{i}` and their samplers: direct light i's shadow map (2D, or a
             // point light's cube) and the comparison sampler.
@@ -927,7 +958,7 @@ WGPUCommandBuffer Renderer::encodeBlit(BlitPlan& plan, WGPUTextureView target) {
 }
 
 void Renderer::setOverlay(const uint8_t* pixels, uint32_t width, uint32_t height, uint64_t version, uint32_t stride,
-                          bool bgra) {
+                          bool bgra, std::vector<GpuResources::TextureRect> dirty, uint64_t base) {
     // overlayView_ is set exactly while overlay_ names a live texture.
     const auto release = [this] {
         if (!overlayView_) return;
@@ -954,16 +985,27 @@ void Renderer::setOverlay(const uint8_t* pixels, uint32_t width, uint32_t height
         overlayWidth_ = width;
         overlayHeight_ = height;
         overlayBgra_ = bgra;
+        dirty.clear();
+    } else if (base != overlayVersion_) {
+        dirty.clear();  // the change is against a frame this texture does not hold
     }
-    const uint32_t row = width * 4;
-    if (stride != 0 && stride != row) {
-        overlayRows_.resize(size_t(row) * height);
-        for (uint32_t y = 0; y < height; ++y) std::memcpy(overlayRows_.data() + size_t(y) * row, pixels + size_t(y) * stride, row);
-        pixels = overlayRows_.data();
-    }
-    gpu_.writeTexture(overlay_, pixels, uint64_t(row) * height, true);  // a full-screen copy per HUD change was 4% of Midway
+    // A full-screen copy per HUD change was 4% of Midway.
+    gpu_.writeTextureParts(overlay_, pixels, stride ? stride : width * 4, std::move(dirty));
     overlayVersion_ = version;
     ++overlayUploads_;
+}
+
+void Renderer::setSharedOverlay(const GpuResources::SharedPicture& picture, GpuResources::SharedDone done) {
+    if (!overlayView_ || picture.width != overlayWidth_ || picture.height != overlayHeight_ || !overlayBgra_) {
+        setOverlay(nullptr, 0, 0, 0);
+        overlay_ = gpu_.createTexture(picture.width, picture.height, WGPUTextureFormat_BGRA8Unorm,
+                                      WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst);
+        overlayView_ = view2d(gpu_.texture(overlay_), WGPUTextureFormat_BGRA8Unorm);
+        overlayWidth_ = picture.width;
+        overlayHeight_ = picture.height;
+        overlayBgra_ = true;
+    }
+    if (gpu_.copySharedPicture(overlay_, picture, std::move(done)) == GpuStatus::Ok) ++overlayUploads_;
 }
 
 }  // namespace tn::engine

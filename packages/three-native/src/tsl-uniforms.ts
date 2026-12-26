@@ -8,6 +8,7 @@
 
 import { callerOf } from "./bridge-meter.js";
 import { debugRequested, recordDebug } from "./debug-telemetry.js";
+import { syncGeometryViews, syncIndirectOffsets, syncMaterialLists } from "./object-surface.js";
 
 /** three's update `frame`: the rendering camera and scene, with the frame counter. */
 export interface IUpdateFrame {
@@ -542,6 +543,11 @@ export function liveUniforms<TNode extends object>(
         // Only once every hook returned: one that threw leaves later frame hooks to the next render. A picked
         // sync ran some hooks only, so it does not stand for the frame's.
         if (picked === undefined) hookedFrame = rendererFrame;
+        if (extra?.scene) {
+          syncIndirectOffsets();
+          syncGeometryViews();
+          syncMaterialLists();
+        }
         // Deleted only once written: a sink that throws leaves the rest to retry at the next sync.
         for (const ref of dirty) {
           const node = ref.deref();

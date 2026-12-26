@@ -51,7 +51,8 @@ if (typeof TextDecoder === "undefined") {
 
   function malformed(fatal, out) {
     if (fatal) throw new TypeError("TextDecoder: malformed UTF-8 sequence");
-    out.push("�");
+    out.units[out.length] = 0xfffd;
+    out.length += 1;
   }
 
   // Lead byte -> { needed continuations, first-continuation bounds, point }.
@@ -113,32 +114,62 @@ if (typeof TextDecoder === "undefined") {
     return { incomplete: false, point };
   }
 
+  // Decoded UTF-16 units go to a block of this size, and each block becomes one string part: an
+  // engine takes 8,192 arguments, and the scratch stays bounded instead of twice the input size. One
+  // string for each character made a glTF of a few MB cost hundreds of ms and a garbage collection.
+  const BLOCK_UNITS = 8192;
+
+  function flushUnits(out) {
+    if (out.length === 0) return;
+    out.parts.push(String.fromCharCode.apply(null, out.units.subarray(0, out.length)));
+    out.length = 0;
+  }
+
+  function textOf(out) {
+    flushUnits(out);
+    return out.parts.join("");
+  }
+
   // Decodes bytes as UTF-8. Returns { text, rest }: rest is the incomplete
   // trailing sequence a streaming caller keeps for the next chunk, or null
   // when everything was consumed (a truncated tail on flush is an error).
   function decodeUtf8(bytes, fatal, stream) {
-    const out = [];
+    // No sequence has more UTF-16 units than bytes. A chunk of BLOCK_UNITS - 3 bytes can end in a
+    // sequence of 4, so it writes at most BLOCK_UNITS units.
+    const out = { units: new Uint16Array(Math.min(bytes.length, BLOCK_UNITS)), length: 0, parts: [] };
     const cursor = { index: 0 };
     while (cursor.index < bytes.length) {
-      const lead = bytes[cursor.index];
-      if (lead <= 0x7f) {
-        out.push(String.fromCharCode(lead));
-        cursor.index += 1;
-        continue;
+      flushUnits(out);
+      const stop = Math.min(bytes.length, cursor.index + BLOCK_UNITS - 3);
+      while (cursor.index < stop) {
+        const lead = bytes[cursor.index];
+        if (lead <= 0x7f) {
+          out.units[out.length] = lead;
+          out.length += 1;
+          cursor.index += 1;
+          continue;
+        }
+        const plan = sequencePlan(lead);
+        if (plan === null) {
+          malformed(fatal, out);
+          cursor.index += 1;
+          continue;
+        }
+        const step = consumeSequence(bytes, cursor, plan, fatal, out, stream);
+        if (step.incomplete) return { text: textOf(out), rest: bytes.slice(cursor.index) };
+        if (step.point === null) continue;
+        if (step.point > 0xffff) {
+          out.units[out.length] = 0xd7c0 + (step.point >> 10);
+          out.units[out.length + 1] = 0xdc00 + (step.point & 0x3ff);
+          out.length += 2;
+        } else {
+          out.units[out.length] = step.point;
+          out.length += 1;
+        }
       }
-      const plan = sequencePlan(lead);
-      if (plan === null) {
-        malformed(fatal, out);
-        cursor.index += 1;
-        continue;
-      }
-      const step = consumeSequence(bytes, cursor, plan, fatal, out, stream);
-      if (step.incomplete) return { text: out.join(""), rest: bytes.slice(cursor.index) };
-      if (step.point === null) continue;
-      out.push(String.fromCodePoint(step.point));
     }
     const rest = cursor.index < bytes.length ? bytes.slice(cursor.index, bytes.length) : null;
-    return { text: out.join(""), rest };
+    return { text: textOf(out), rest };
   }
 
   class TextDecoder {
@@ -685,7 +716,7 @@ globalThis.Request = Request;
 
 // Standard `data:` URL body decoding (RFC 2397 / WHATWG fetch). Native games use data URIs for
 // embedded assets — Three.js' SMAANode carries its two lookup tables as base64 PNGs — and the host
-// has no `atob`. Decoding is byte-exact: a malformed escape or base64 digit rejects instead of
+// brings no `atob` of its own. Decoding is byte-exact: a malformed escape or base64 digit rejects instead of
 // yielding truncated bytes.
 const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const BASE64_VALUES = (() => {
@@ -705,22 +736,38 @@ function decodeBase64Bytes(text) {
   else if (data.length % 4 === 0 && data.endsWith("=")) data = data.slice(0, -1);
   if (data.length % 4 === 1 || !/^[A-Za-z0-9+/]*$/.test(data))
     throw new TypeError("fetch: invalid base64 in data: URL");
-  const tail = data.length % 4;
-  const bytes = new Uint8Array(
-    ((data.length - tail) / 4) * 3 + (tail === 2 ? 1 : tail === 3 ? 2 : 0),
-  );
+  const bytes = new Uint8Array(Math.floor((data.length * 3) / 4));
   let write = 0;
-  for (let i = 0; i < data.length; i += 4) {
-    const group = data.slice(i, i + 4);
-    let bits = 0;
-    for (let j = 0; j < group.length; j += 1) bits = bits * 64 + BASE64_VALUES[group.charCodeAt(j)];
-    bits *= 2 ** (6 * (4 - group.length)); // left-align the group to the full 24 bits
-    const carried = group.length - 1;
-    for (let j = 0; j < carried; j += 1) bytes[write + j] = (bits >> (16 - 8 * j)) & 0xff;
-    write += carried;
+  let bits = 0;
+  let held = 0;
+  for (let i = 0; i < data.length; i += 1) {
+    bits = (bits << 6) | BASE64_VALUES[data.charCodeAt(i)];
+    held += 6;
+    if (held < 8) continue;
+    held -= 8;
+    bytes[write] = bits >> held;
+    write += 1;
   }
   return bytes;
 }
+
+globalThis.atob ??= (text) => {
+  let result = "";
+  for (const byte of decodeBase64Bytes(String(text))) result += String.fromCharCode(byte);
+  return result;
+};
+globalThis.btoa ??= (text) => {
+  const source = String(text);
+  let result = "";
+  for (let i = 0; i < source.length; i += 3) {
+    const codes = [0, 1, 2].map((offset) => source.charCodeAt(i + offset) || 0);
+    if (codes.some((code) => code > 255)) throw new RangeError("btoa: a character is outside Latin-1");
+    const bits = codes[0] * 65536 + codes[1] * 256 + codes[2];
+    for (let j = 0; j < 4; j += 1)
+      result += j > source.length - i ? "=" : BASE64_ALPHABET[(bits >> (18 - 6 * j)) & 63];
+  }
+  return result;
+};
 
 function decodePercentBytes(text) {
   const bytes = [];
@@ -769,15 +816,13 @@ function decodeDataUrl(url) {
   const payload = source.slice(comma + 1);
   let bytes;
   if (base64) {
-    // The body is percent-decoded before base64-decoding (WHATWG fetch). Only
-    // ASCII can survive into the base64 alphabet, so a byte above 0x7f rejects.
-    const decoded = decodePercentBytes(payload);
-    let ascii = "";
-    for (let i = 0; i < decoded.length; i += 1) {
-      if (decoded[i] > 0x7f) throw new TypeError("fetch: invalid base64 in data: URL");
-      ascii += String.fromCharCode(decoded[i]);
-    }
-    bytes = decodeBase64Bytes(ascii);
+    // The body is percent-decoded before base64-decoding (WHATWG fetch). A malformed escape or a
+    // byte above 0x7f stays outside the base64 alphabet, so the decoder rejects it.
+    bytes = decodeBase64Bytes(
+      payload.replace(/%([0-9A-Fa-f]{2})/g, (_escape, hex) =>
+        String.fromCharCode(Number.parseInt(hex, 16)),
+      ),
+    );
   } else {
     bytes = decodePercentBytes(payload);
   }
@@ -840,7 +885,7 @@ async function fetchRequest(input, options = {}) {
     });
   }
 
-  // data: URLs - an embedded resource, decoded here because the host has no `atob`. Image loaders
+  // data: URLs - an embedded resource, decoded here because no network stack does. Image loaders
   // and asset code pass Three.js' base64 PNG lookup tables through this path.
   if (/^data:/i.test(url)) {
     return decodeDataUrl(url);
@@ -948,6 +993,12 @@ function fetchFileStreamed(path, url, signal, abortError) {
         // `maxBytes` bounds one read (a BYOB reader's buffer); undefined reads the rest.
         async read(maxBytes) {
           if (cancelled) return null;
+          // A bulk reader takes the whole file in one chunk, read again from the start: joining
+          // the first chunk to the rest would copy every byte once more.
+          if (maxBytes === undefined && pendingFirst !== null && !complete) {
+            pendingFirst = null;
+            offset = 0;
+          }
           if (pendingFirst !== null) {
             const chunk = pendingFirst;
             pendingFirst = null;

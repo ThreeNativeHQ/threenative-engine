@@ -5,6 +5,7 @@
 
 #include "engine/foundation/math/Matrix.h"
 #include "engine/foundation/math/ieee754.h"
+#include "engine/foundation/operation_trace.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -18,10 +19,14 @@ namespace tn::engine {
 // ---------------------------------------------------------------------------------- Curve
 
 template <class V>
-V CurveT<V>::getPointAt(double u) const { return getPoint(getUtoTmapping(u)); }
+V CurveT<V>::getPointAt(double u) const {
+    TN_TRACE_OPERATION();
+    return getPoint(getUtoTmapping(u));
+}
 
 template <class V>
 std::vector<V> CurveT<V>::getPoints(double divisions) const {
+    TN_TRACE_OPERATION();
     std::vector<V> points;
     for (double d = 0; d <= divisions; d += 1) points.push_back(getPoint(d / divisions));
     return points;
@@ -29,6 +34,7 @@ std::vector<V> CurveT<V>::getPoints(double divisions) const {
 
 template <class V>
 std::vector<V> CurveT<V>::getSpacedPoints(double divisions) const {
+    TN_TRACE_OPERATION();
     std::vector<V> points;
     for (double d = 0; d <= divisions; d += 1) points.push_back(getPointAt(d / divisions));
     return points;
@@ -39,11 +45,14 @@ double CurveT<V>::getLength() const { return getLengths().back(); }
 
 template <class V>
 const std::vector<double>& CurveT<V>::getLengths(double divisions) const {
+    TN_TRACE_OPERATION();
     if (!cacheArcLengths_.empty() && static_cast<double>(cacheArcLengths_.size()) == divisions + 1 && !needsUpdate)
         return cacheArcLengths_;
     needsUpdate = false;
     std::vector<double> cache{0};
-    V last = getPoint(0);
+    V last{};
+    const auto* path = dynamic_cast<const Path*>(this);
+    if (divisions >= 1 || !path || !path->curves.empty()) last = getPoint(0);
     double sum = 0;
     for (double p = 1; p <= divisions; p += 1) {
         const V current = getPoint(p / divisions);
@@ -52,6 +61,7 @@ const std::vector<double>& CurveT<V>::getLengths(double divisions) const {
         last = current;
     }
     cacheArcLengths_ = std::move(cache);
+    ++arcRevision_;
     return cacheArcLengths_;
 }
 
@@ -94,6 +104,7 @@ double CurveT<V>::getUtoTmapping(double u, double distance) const {
 
 template <class V>
 V CurveT<V>::getTangent(double t) const {
+    TN_TRACE_OPERATION();
     constexpr double delta = 0.0001;
     const double t1 = std::max(t - delta, 0.0);
     const double t2 = std::min(t + delta, 1.0);
@@ -103,7 +114,10 @@ V CurveT<V>::getTangent(double t) const {
 }
 
 template <class V>
-V CurveT<V>::getTangentAt(double u) const { return getTangent(getUtoTmapping(u)); }
+V CurveT<V>::getTangentAt(double u) const {
+    TN_TRACE_OPERATION();
+    return getTangent(getUtoTmapping(u));
+}
 
 template class CurveT<Vector2>;
 template class CurveT<Vector3>;
@@ -218,7 +232,10 @@ double cubicBezier(double t, double p0, double p1, double p2, double p3) {
 }  // namespace
 
 Vector3 CatmullRomCurve3::getPoint(double t) const {
+    TN_TRACE_OPERATION();
     const auto l = static_cast<double>(points.size());
+    if (l < 2 && !(closed && l == 1))
+        throw std::out_of_range("TN_SPLINE_POINT_OUT_OF_RANGE: missing control points");
     const double p = (l - (closed ? 0 : 1)) * t;
     double intPoint = std::floor(p);
     double weight = p - intPoint;
@@ -229,7 +246,9 @@ Vector3 CatmullRomCurve3::getPoint(double t) const {
         weight = 1;
     }
     const auto at = [&](double index) -> const Vector3& {
-        return *points[static_cast<size_t>(std::fmod(index, l))];
+        const double i = std::fmod(index, l);
+        if (!(i >= 0 && i < l)) throw std::out_of_range("TN_SPLINE_POINT_OUT_OF_RANGE: invalid mapping");
+        return *points[static_cast<size_t>(i)];
     };
     Vector3 p0;
     Vector3 p3;
@@ -267,7 +286,12 @@ Vector3 CatmullRomCurve3::getPoint(double t) const {
 
 // ------------------------------------------------------------------------------- 2D segments
 
+Vector2 LineCurve::getPointAt(double u) const { TN_TRACE_OPERATION(); return getPoint(u); }
+
+Vector2 LineCurve::getTangentAt(double u) const { TN_TRACE_OPERATION(); return getTangent(u); }
+
 Vector2 LineCurve::getPoint(double t) const {
+    TN_TRACE_OPERATION();
     if (t == 1) return v2;
     Vector2 point = v2;
     point.sub(v1).multiplyScalar(t).add(v1);
@@ -275,18 +299,25 @@ Vector2 LineCurve::getPoint(double t) const {
 }
 
 Vector2 LineCurve::getTangent(double) const {
+    TN_TRACE_OPERATION();
     Vector2 tangent;
     tangent.subVectors(v2, v1).normalize();
     return tangent;
 }
 
 Vector3 QuadraticBezierCurve3::getPoint(double t) const {
+    TN_TRACE_OPERATION();
     return {quadraticBezier(t, v0->x, v1->x, v2->x),
             quadraticBezier(t, v0->y, v1->y, v2->y),
             quadraticBezier(t, v0->z, v1->z, v2->z)};
 }
 
+Vector3 LineCurve3::getPointAt(double u) const { TN_TRACE_OPERATION(); return getPoint(u); }
+
+Vector3 LineCurve3::getTangentAt(double u) const { TN_TRACE_OPERATION(); return getTangent(u); }
+
 Vector3 LineCurve3::getPoint(double t) const {
+    TN_TRACE_OPERATION();
     if (t == 1) return *v2;
     Vector3 point = *v2;
     point.sub(*v1).multiplyScalar(t).add(*v1);
@@ -294,25 +325,30 @@ Vector3 LineCurve3::getPoint(double t) const {
 }
 
 Vector3 LineCurve3::getTangent(double) const {
+    TN_TRACE_OPERATION();
     Vector3 tangent;
     tangent.subVectors(*v2, *v1).normalize();
     return tangent;
 }
 
 Vector3 CubicBezierCurve3::getPoint(double t) const {
+    TN_TRACE_OPERATION();
     return {cubicBezier(t, v0->x, v1->x, v2->x, v3->x), cubicBezier(t, v0->y, v1->y, v2->y, v3->y),
             cubicBezier(t, v0->z, v1->z, v2->z, v3->z)};
 }
 
 Vector2 QuadraticBezierCurve::getPoint(double t) const {
+    TN_TRACE_OPERATION();
     return {quadraticBezier(t, v0.x, v1.x, v2.x), quadraticBezier(t, v0.y, v1.y, v2.y)};
 }
 
 Vector2 CubicBezierCurve::getPoint(double t) const {
+    TN_TRACE_OPERATION();
     return {cubicBezier(t, v0.x, v1.x, v2.x, v3.x), cubicBezier(t, v0.y, v1.y, v2.y, v3.y)};
 }
 
 Vector2 EllipseCurve::getPoint(double t) const {
+    TN_TRACE_OPERATION();
     constexpr double twoPi = 6.283185307179586;
     double deltaAngle = aEndAngle - aStartAngle;
     const bool samePoints = std::abs(deltaAngle) < DBL_EPSILON;
@@ -335,6 +371,7 @@ Vector2 EllipseCurve::getPoint(double t) const {
 }
 
 Vector2 SplineCurve::getPoint(double t) const {
+    TN_TRACE_OPERATION();
     const auto n = static_cast<double>(points.size());
     const double p = (n - 1) * t;
     const double intPoint = std::floor(p);
@@ -359,6 +396,7 @@ Path::Path(const std::vector<Vector2>& points) {
 }
 
 Vector2 Path::getPoint(double t) const {
+    TN_TRACE_OPERATION();
     const double d = t * getLength();
     const std::vector<double>& curveLengths = getCurveLengths();
     for (size_t i = 0; i < curveLengths.size(); ++i) {
@@ -383,12 +421,12 @@ double Path::getLength() const {
 
 void Path::updateArcLengths() {
     needsUpdate = true;
-    cacheLengths_.clear();
+    cacheLengths_.reset();
     (void)getCurveLengths();
 }
 
 const std::vector<double>& Path::getCurveLengths() const {
-    if (!cacheLengths_.empty() && cacheLengths_.size() == curves.size()) return cacheLengths_;
+    if (cacheLengths_ && cacheLengths_->size() == curves.size()) return *cacheLengths_;
     std::vector<double> lengths;
     double sums = 0;
     for (const auto& curve : curves) {
@@ -396,17 +434,41 @@ const std::vector<double>& Path::getCurveLengths() const {
         lengths.push_back(sums);
     }
     cacheLengths_ = std::move(lengths);
-    return cacheLengths_;
+    return *cacheLengths_;
 }
 
 std::vector<Vector2> Path::getSpacedPoints(double divisions) const {
+    return getSpacedPoints(divisions, nullptr);
+}
+
+std::vector<Vector2> Path::getSpacedPoints(double divisions, std::vector<bool>* missing) const {
+    TN_TRACE_OPERATION();
     std::vector<Vector2> points;
-    for (double i = 0; i <= divisions; i += 1) points.push_back(getPoint(i / divisions));
-    if (autoClose) points.push_back(points[0]);
+    for (double i = 0; i <= divisions; i += 1) {
+        try {
+            points.push_back(getPoint(i / divisions));
+            if (missing) missing->push_back(false);
+        } catch (const std::out_of_range&) {
+            if (!missing) throw;
+            points.emplace_back();
+            missing->push_back(true);
+        }
+    }
+    if (autoClose && !points.empty()) {
+        points.push_back(points.front());
+        if (missing) missing->push_back(missing->front());
+    }
     return points;
 }
 
 std::vector<Vector2> Path::getPoints(double divisions) const {
+    TN_TRACE_OPERATION();
+    bool appendedFirst;
+    return getPoints(divisions, appendedFirst);
+}
+
+std::vector<Vector2> Path::getPoints(double divisions, bool& appendedFirst) const {
+    TN_TRACE_OPERATION();
     std::vector<Vector2> points;
     for (const auto& curve : curves) {
         double resolution = divisions;
@@ -419,7 +481,8 @@ std::vector<Vector2> Path::getPoints(double divisions) const {
             points.push_back(point);
         }
     }
-    if (autoClose && points.size() > 1 && !points.back().equals(points[0])) points.push_back(points[0]);
+    appendedFirst = autoClose && points.size() > 1 && !points.back().equals(points[0]);
+    if (appendedFirst) points.push_back(points.front());
     return points;
 }
 
@@ -438,23 +501,27 @@ Path& Path::setFromPoints(const std::vector<Vector2>& points) {
 }
 
 Path& Path::moveTo(double x, double y) {
+    TN_TRACE_OPERATION();
     currentPoint.set(x, y);
     return *this;
 }
 
 Path& Path::lineTo(double x, double y) {
+    TN_TRACE_OPERATION();
     curves.push_back(std::make_shared<LineCurve>(currentPoint, Vector2(x, y)));
     currentPoint.set(x, y);
     return *this;
 }
 
 Path& Path::quadraticCurveTo(double aCPx, double aCPy, double aX, double aY) {
+    TN_TRACE_OPERATION();
     curves.push_back(std::make_shared<QuadraticBezierCurve>(currentPoint, Vector2(aCPx, aCPy), Vector2(aX, aY)));
     currentPoint.set(aX, aY);
     return *this;
 }
 
 Path& Path::bezierCurveTo(double aCP1x, double aCP1y, double aCP2x, double aCP2y, double aX, double aY) {
+    TN_TRACE_OPERATION();
     curves.push_back(std::make_shared<CubicBezierCurve>(currentPoint, Vector2(aCP1x, aCP1y), Vector2(aCP2x, aCP2y),
                                                         Vector2(aX, aY)));
     currentPoint.set(aX, aY);
@@ -470,21 +537,25 @@ Path& Path::splineThru(const std::vector<Vector2>& pts) {
 }
 
 Path& Path::arc(double aX, double aY, double aRadius, double aStartAngle, double aEndAngle, bool aClockwise) {
+    TN_TRACE_OPERATION();
     return absarc(aX + currentPoint.x, aY + currentPoint.y, aRadius, aStartAngle, aEndAngle, aClockwise);
 }
 
 Path& Path::absarc(double aX, double aY, double aRadius, double aStartAngle, double aEndAngle, bool aClockwise) {
+    TN_TRACE_OPERATION();
     return absellipse(aX, aY, aRadius, aRadius, aStartAngle, aEndAngle, aClockwise, 0);
 }
 
 Path& Path::ellipse(double aX, double aY, double xRadius, double yRadius, double aStartAngle, double aEndAngle,
                     bool aClockwise, double aRotation) {
+    TN_TRACE_OPERATION();
     return absellipse(aX + currentPoint.x, aY + currentPoint.y, xRadius, yRadius, aStartAngle, aEndAngle, aClockwise,
                       aRotation);
 }
 
 Path& Path::absellipse(double aX, double aY, double xRadius, double yRadius, double aStartAngle, double aEndAngle,
                        bool aClockwise, double aRotation) {
+    TN_TRACE_OPERATION();
     auto curve = std::make_shared<EllipseCurve>(aX, aY, xRadius, yRadius, aStartAngle, aEndAngle, aClockwise, aRotation);
     if (!curves.empty()) {
         const Vector2 firstPoint = curve->getPoint(0);

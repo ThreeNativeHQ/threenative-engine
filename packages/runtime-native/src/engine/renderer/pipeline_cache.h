@@ -1,9 +1,11 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <atomic>
 #include <memory>
+#include <source_location>
 #ifndef __EMSCRIPTEN__
 #include <condition_variable>  // TN_WORKER_ONLY: the compile workers park between jobs
 #include <deque>
@@ -161,9 +163,10 @@ public:
     PipelineCache& operator=(const PipelineCache&) = delete;
 
     /** `fragment` null builds a depth-only pipeline. Returns null when the device refuses it. */
-    WGPURenderPipeline get(const shader::StageModule& vertex, const shader::StageModule* fragment, const PipelineTarget& target);
+    WGPURenderPipeline get(const shader::StageModule& vertex, const shader::StageModule* fragment, const PipelineTarget& target,
+        std::source_location at = std::source_location::current());
 
-    /** Missing keys compile on two native workers, or through WebGPU's browser async entry. */
+    /** Missing keys compile on the native compile workers, or through WebGPU's browser async entry. */
     std::shared_ptr<PipelineCompilation> getAsync(const shader::StageModule& vertex,
         const shader::StageModule* fragment, const PipelineTarget& target);
     /**
@@ -181,8 +184,12 @@ public:
     /** Lookups that had to build the text key: the ones an id did not answer. */
     uint64_t textLookups() const { return textLookups_; }
     size_t size() const { return pipelines_.size(); }
+    /** Shader modules made: one per stage text, however many pipelines read it. */
+    uint64_t shaderModules() const { return shaderModules_; }
     /** Async compiles not adopted yet. It polls first, so a compile that landed no longer counts. */
     size_t pending() { poll(); return compiling_.size(); }
+    /** Pipelines the device refused off the queue. */
+    size_t refused() const { return refused_.size(); }
 
 private:
     /** The same pipeline by the ids of its stages' texts: a lookup that copies and hashes no WGSL. */
@@ -198,12 +205,17 @@ private:
     struct Pending;
     static IdKey idKey(const shader::StageModule& vertex, const shader::StageModule* fragment, const PipelineTarget& target);
     static std::string textKey(const shader::StageModule& vertex, const shader::StageModule* fragment, const PipelineTarget& target);
-    static WGPURenderPipeline create(WGPUDevice device, const shader::StageModule& vertex,
-        const shader::StageModule* fragment, const PipelineTarget& target, const std::shared_ptr<Pending>& pending = {});
+    WGPURenderPipeline create(const shader::StageModule& vertex, const shader::StageModule* fragment,
+        const PipelineTarget& target, const std::shared_ptr<Pending>& pending = {});
+    /** The module of a stage's text, shared by every pipeline that reads it: the driver parses a text once. The cache
+     *  owns it. Safe on the compile workers. */
+    WGPUShaderModule module(const std::string& code);
     std::unordered_map<std::string, std::shared_ptr<Pending>> compiling_;
     std::unordered_set<std::string> refused_;  // keys an async compile refused: getOrDefer compiles them in the draw
 #ifndef __EMSCRIPTEN__
-    std::array<std::thread, 2> workers_;
+    // The driver compiles on the caller's thread, tens of ms a pipeline with a cold shader cache: a large scene's
+    // warm-up of 240 took 8 s on two workers.
+    std::vector<std::thread> workers_ = std::vector<std::thread>(std::clamp(std::thread::hardware_concurrency() / 2, 2u, 8u));
     std::mutex workMutex_;
     std::condition_variable workReady_;  // TN_WORKER_ONLY: the compile workers park between jobs
     std::deque<std::function<void()>> pending_;
@@ -212,6 +224,11 @@ private:
     WGPUDevice device_;
     std::unordered_map<std::string, WGPURenderPipeline> pipelines_;
     std::unordered_map<IdKey, WGPURenderPipeline, IdKeyHash> byId_;  // aliases of pipelines_, never owners
+    std::unordered_map<std::string, WGPUShaderModule> modules_;
+#ifndef __EMSCRIPTEN__
+    std::mutex modulesMutex_;  // the map only: a text is parsed outside it
+#endif
+    std::atomic<uint64_t> shaderModules_{0};
     std::atomic<uint64_t> compiles_{0};  // read by the game thread while the render thread encodes
     uint64_t textLookups_ = 0;
     uint64_t nextRequestId_ = 1;

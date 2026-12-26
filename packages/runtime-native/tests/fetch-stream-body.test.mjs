@@ -274,3 +274,39 @@ test("a finished transfer's unasked rest is kept for a later read", async () => 
   assert.deepEqual(guest(await vm.runInContext("__response.json()", context)), { ok: true });
   assert.deepEqual(stream.pulls, [], "nothing was pulled: the bytes were already here");
 });
+
+test("a bulk body reader gets a file in one chunk, so a FileLoader join copies nothing", async () => {
+  const size = 200 * 1024;
+  const reads = [];
+  const context = setup({
+    __readFileRangeAsync(_path, offset, length, callback) {
+      const bytes = new Uint8Array(size).map((_, i) => i % 251).slice(offset, offset + Math.min(length, size));
+      reads.push({ offset, bytes: bytes.byteLength, buffer: bytes.buffer });
+      setImmediate(() => callback(bytes.buffer, null));
+    },
+    __readFileAsync() {
+      throw new Error("the body path reads ranges");
+    },
+  });
+  context.__reads = reads;
+  // What three's FileLoader does: read the body, feed a new stream, take its arrayBuffer().
+  const result = await vm.runInContext(
+    `(async () => {
+      const response = await fetch("assets/model.glb");
+      const reader = response.body.getReader();
+      const chunks = [];
+      const relay = new ReadableStream({
+        async pull(controller) {
+          const { done, value } = await reader.read();
+          if (done) return controller.close();
+          chunks.push(value.byteLength);
+          controller.enqueue(value);
+        },
+      });
+      const buffer = await new Response(relay).arrayBuffer();
+      return { chunks, length: buffer.byteLength, sum: new Uint8Array(buffer)[100000], same: buffer === __reads.at(-1).buffer };
+    })()`,
+    context,
+  );
+  assert.deepEqual(guest(result), { chunks: [size], length: size, sum: 100000 % 251, same: true });
+});

@@ -1,5 +1,11 @@
+// `new AudioBuffer({ length, sampleRate })` names no context: the newest one makes it, since samples belong to none.
+let bufferSource;
+globalThis.AudioBuffer ??= function AudioBuffer({ length, sampleRate, numberOfChannels = 1 }) {
+  return (bufferSource ?? new globalThis.AudioContext()).createBuffer(numberOfChannels, length, sampleRate);
+};
 globalThis.AudioContext = function AudioContext() {
   const native = globalThis.__tnCreateAudioContext();
+  bufferSource = native;
   Object.defineProperties(this, Object.getOwnPropertyDescriptors(native));
   Object.defineProperty(this, 'currentTime', {
     get: function() {
@@ -38,3 +44,20 @@ globalThis.AudioContext = function AudioContext() {
   return this;
 };
 globalThis.webkitAudioContext = globalThis.AudioContext;
+
+// `new GainNode(context, { gain: 0.5 })` is the other standard spelling of `context.createGain()`.
+for (const [name, create] of [
+  ['GainNode', 'createGain'],
+  ['BiquadFilterNode', 'createBiquadFilter'],
+  ['DynamicsCompressorNode', 'createDynamicsCompressor'],
+]) {
+  // biome-ignore lint/complexity/useArrowFunction: `new` calls it, and an arrow function cannot be constructed.
+  globalThis[name] ??= function (context, options = {}) {
+    const node = context[create]();
+    for (const [key, value] of Object.entries(options)) {
+      if (typeof node[key]?.setValueAtTime === 'function') node[key].value = value;
+      else node[key] = value;
+    }
+    return node;
+  };
+}

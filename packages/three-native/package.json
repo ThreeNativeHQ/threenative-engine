@@ -11,6 +11,7 @@
   },
   "type": "module",
   "scripts": {
+    "coverage:cpp": "node scripts/cpp-coverage.mjs",
     "generate": "pnpm --workspace-root exec tsx packages/three-native/scripts/generate.ts",
     "sync-native-status": "pnpm --workspace-root exec tsx packages/three-native/scripts/sync-native-status.ts",
     "test": "publint --strict",

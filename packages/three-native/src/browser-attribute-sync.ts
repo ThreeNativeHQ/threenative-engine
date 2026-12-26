@@ -8,9 +8,47 @@
 import type { IBrowserRuntime, IEngineRef } from "./browser-abi-types.js";
 import type { TypedArray } from "./browser-marshal.js";
 
+// Keep only the slots a CPU geometry operation reads or writes in sync.
+// Refreshing an unrelated slot would discard retained edits. Sending it could undo GPU work.
+const transformedSlots = ["position", "normal", "tangent"];
+export const geometryWrites: ReadonlyMap<string, readonly string[]> = new Map<
+  string,
+  readonly string[]
+>([
+  ["applyMatrix4", transformedSlots],
+  ["applyQuaternion", transformedSlots],
+  ["lookAt", transformedSlots],
+  ["translate", transformedSlots],
+  ["rotateX", transformedSlots],
+  ["rotateY", transformedSlots],
+  ["rotateZ", transformedSlots],
+  ["scale", transformedSlots],
+  ["center", transformedSlots],
+  ["computeTangents", ["position", "normal", "uv", "tangent"]],
+  ["computeVertexNormals", ["position", "normal"]],
+  ["normalizeNormals", ["normal"]],
+  ["setFromPoints", ["position"]],
+]);
+
+// The public view can have a narrower representation than the engine's float32 store.
+export const HalfArray = Reflect.get(globalThis, "Float16Array") as
+  | (new (
+      array: ArrayLike<number> | number,
+    ) => ArrayLike<number> & { [index: number]: number })
+  | undefined;
+
 /** three's MathUtils.denormalize: a normalized integer lane to [-1, 1] or [0, 1]. */
-export function denormalize(value: number, array: TypedArray | Uint8ClampedArray): number {
-  if (array instanceof Float32Array || array instanceof Float64Array) return value;
+export function denormalize(
+  value: number | undefined,
+  array: TypedArray | Uint8ClampedArray,
+): number | undefined {
+  if (
+    array instanceof Float32Array ||
+    array instanceof Float64Array ||
+    (HalfArray !== undefined && array instanceof HalfArray)
+  )
+    return value;
+  if (value === undefined) return Number.NaN;
   if (array instanceof Uint32Array) return value / 4294967295;
   if (array instanceof Uint16Array) return value / 65535;
   if (array instanceof Uint8Array || array instanceof Uint8ClampedArray) return value / 255;
@@ -27,6 +65,42 @@ export const ATTRIBUTE_CLASSES = new Set([
   "InstancedBufferAttribute",
 ]);
 
+/** The part of a WeakMap a per-object cache uses. */
+export interface ISlot<V> {
+  get(owner: object): V | undefined;
+  set(owner: object, value: V): void;
+  delete(owner: object): void;
+}
+
+/**
+ * A WeakMap for a value read inside vertex loops (`getX`, `count`): the owner carries it under its own symbol,
+ * so a read is a property load and no hash. Not enumerable, and an owner's prototype never answers for it.
+ */
+export function slot<V>(): ISlot<V> {
+  const key = Symbol("tn.slot");
+  type Owner = Record<symbol, { owner: object; value: V | undefined } | undefined>;
+  return {
+    get(owner) {
+      const held = (owner as Owner)[key];
+      return held !== undefined && held.owner === owner ? held.value : undefined;
+    },
+    set(owner, value) {
+      const held = (owner as Owner)[key];
+      if (held !== undefined && held.owner === owner) held.value = value;
+      else
+        Object.defineProperty(owner, key, {
+          configurable: true,
+          value: { owner, value },
+          writable: true,
+        });
+    },
+    delete(owner) {
+      const held = (owner as Owner)[key];
+      if (held !== undefined && held.owner === owner) held.value = undefined;
+    },
+  };
+}
+
 /** What an attribute's shadow needs from the back end that owns the object. */
 export interface IAttributeSyncHost {
   readonly runtime: IBrowserRuntime;
@@ -37,10 +111,10 @@ export interface IAttributeSyncHost {
 export interface IAttributeSync {
   readonly attributeArray: IBrowserRuntime["attributeArray"];
   readonly attributeWrite: IBrowserRuntime["attributeWrite"];
-  readonly arrays: WeakMap<object, { array: TypedArray }>;
-  readonly itemSizes: WeakMap<object, number>;
+  readonly arrays: ISlot<{ array: TypedArray }>;
+  readonly itemSizes: ISlot<number>;
   /** Shape survives data uploads and transform calls; only copy/replacement changes it. */
-  readonly shapes: WeakMap<object, Map<string, unknown>>;
+  readonly shapes: ISlot<Map<string, unknown>>;
   readonly pending: Set<object>;
   /** Item ranges a mesh-level write put in an attribute's array, sent with `pending` (PRD-860). */
   readonly dirty: Map<object, { from: number; to: number }>;
@@ -203,10 +277,10 @@ export function defineAttributeSync(host: IAttributeSyncHost): IAttributeSync {
   // the game the array, so the attribute is `pending` until its array is written back before the next
   // engine call (a per-vertex setter reads no kept array and flushes nothing).
   const { attributeArray, attributeReadInto, attributeWrite } = runtime;
-  const arrays = new WeakMap<object, { array: TypedArray }>();
-  const itemSizes = new WeakMap<object, number>();
+  const arrays = slot<{ array: TypedArray }>();
+  const itemSizes = slot<number>();
   // Shape survives data uploads and transform calls; only copy/replacement changes it.
-  const shapes = new WeakMap<object, Map<string, unknown>>();
+  const shapes = slot<Map<string, unknown>>();
   const pending = new Set<object>();
   const dirty = new Map<object, { from: number; to: number }>();
   const counts = new Map<object, number>();
@@ -243,6 +317,10 @@ export function defineAttributeSync(host: IAttributeSyncHost): IAttributeSync {
     args: readonly unknown[],
     itemSize: number,
   ): readonly [number, number] => {
+    if (method === "copyArray" || method === "set") {
+      const offset = method === "set" ? Math.trunc(Number(args[1])) || 0 : 0;
+      return [offset, (args[0] as ArrayLike<number>).length];
+    }
     const at = Number(args[0]) * itemSize;
     if (method === "copyAt") return [at, itemSize];
     const component = lanes[method];

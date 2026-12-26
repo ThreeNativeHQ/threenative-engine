@@ -1,3 +1,5 @@
+import { hostDocument } from "./platform.js";
+
 /**
  * The init record a game needs before it starts (owner, 2026-12-15: "game shouldnt even start if it
  * doesnt have this threenative.config.ts").
@@ -24,7 +26,7 @@ export interface IThreeNativeInit {
 // No copyable standalone line here: an agent on a core-only install would paste it and carry on.
 // A one-file page reads its route in the guides.
 const FIX =
-  "Scaffold a project with `npm create threenative@latest my-game` (or `pnpm create threenative my-game`). An existing project needs threenative.config.ts at its root and threenative() (exported by the create-threenative package) first in the plugins of vite.config.ts, and a native build runs through `threenative build`. A one-file HTML page with no project and no npm install follows docs/guides/zero-build.md or docs/guides/no-build.md instead.";
+  "Scaffold a project with `npm create threenative@latest my-game` (or `pnpm create threenative my-game`). A project that only installed @threenative/core moves its game code into that new project's src/; do not wire it by hand. A generated project that lost its setup restores threenative.config.ts at its root and threenative() first in the plugins of vite.config.ts, and a native build runs through `threenative build`. A one-file HTML page with no project and no npm install follows docs/guides/zero-build.md or docs/guides/no-build.md instead.";
 
 /** Returns the page's init record, or throws `TN_CONFIG_MISSING` / `TN_CONFIG_INIT_INVALID` with the fix. */
 export function assertThreeNativeInit(): IThreeNativeInit {
@@ -56,5 +58,19 @@ export function assertThreeNativeInit(): IThreeNativeInit {
       `TN_CONFIG_INIT_INVALID: globalThis.${INIT_GLOBAL} is ${shown}, and it must be { route: "project" | "standalone", game: "<non-empty name>" }, so the game does not start. Do not write it by hand in a project: rebuild with threenative() in vite.config.ts or \`threenative build\`. ${FIX}`,
     );
   }
+  // The one-file route inside a project: core came from npm and Vite serves or builds it. Where the package
+  // manager skips install scripts, this line was the last way past the scaffold. An HTML page loads
+  // core from a file no bundler touches, so it has no `import.meta.env.MODE`; the engine's own HTML folder blanks it
+  // in its Vite config. The access stays literal, because Vite replaces exactly that expression
+  // (see `game-dev-tools.ts`).
+  if (
+    route === "standalone" &&
+    hostDocument() !== undefined &&
+    (import.meta as ImportMeta & { env?: Record<"MODE", string | undefined> }).env?.MODE !==
+      undefined
+  )
+    throw new Error(
+      `TN_SCAFFOLD_REQUIRED: this page declares the one-file HTML route, but Vite runs it with @threenative/core from npm, so it is a project and the game does not start. ${FIX}`,
+    );
   return { game, route };
 }

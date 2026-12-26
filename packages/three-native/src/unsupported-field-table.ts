@@ -25,7 +25,6 @@ export const UNSUPPORTED_FIELDS = [
     {
       "channel": 0,
       "internalFormat": null,
-      "matrix": null,
       "matrixAutoUpdate": true,
       "mipmaps": null,
       "mipmapsAutoUpdate": true,
@@ -43,7 +42,6 @@ export const UNSUPPORTED_FIELDS = [
       "channel": 0,
       "internalFormat": null,
       "layerUpdates": null,
-      "matrix": null,
       "matrixAutoUpdate": true,
       "mipmaps": null,
       "mipmapsAutoUpdate": true,
@@ -61,7 +59,6 @@ export const UNSUPPORTED_FIELDS = [
     {
       "channel": 0,
       "internalFormat": null,
-      "matrix": null,
       "matrixAutoUpdate": true,
       "mipmaps": null,
       "mipmapsAutoUpdate": true,
@@ -80,7 +77,6 @@ export const UNSUPPORTED_FIELDS = [
       "channel": 0,
       "compareFunction": null,
       "internalFormat": null,
-      "matrix": null,
       "matrixAutoUpdate": true,
       "mipmaps": null,
       "mipmapsAutoUpdate": true,
@@ -591,7 +587,6 @@ export const UNSUPPORTED_FIELDS = [
     {
       "channel": 0,
       "internalFormat": null,
-      "matrix": null,
       "matrixAutoUpdate": true,
       "mipmaps": null,
       "mipmapsAutoUpdate": null,
@@ -608,7 +603,6 @@ export const UNSUPPORTED_FIELDS = [
     {
       "channel": 0,
       "internalFormat": null,
-      "matrix": null,
       "matrixAutoUpdate": true,
       "mipmaps": null,
       "normalized": false,
@@ -624,7 +618,6 @@ export const UNSUPPORTED_FIELDS = [
     {
       "channel": 0,
       "internalFormat": null,
-      "matrix": null,
       "matrixAutoUpdate": true,
       "mipmaps": null,
       "mipmapsAutoUpdate": true,

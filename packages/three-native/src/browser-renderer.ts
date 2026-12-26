@@ -33,6 +33,7 @@ import { defineSphereReflectionCapture } from "./sphere-reflection-capture.js";
 import { readStorageBytes } from "./storage.js";
 import type { INodeFrame } from "./temp-node.js";
 import { defineToneMappingLibrary } from "./tone-mapping.js";
+import { noteUpload } from "./update-ranges.js";
 
 /** The product host's exports beside the catalog ABI (all numbers: pointers, sizes, status). */
 type HostCall =
@@ -76,7 +77,7 @@ export function isWebHostModule(module: TnAbiModule): module is WebEngineModule 
  * The tnw_* contract this facade speaks (web_host.cpp `kWebHostAbi`). Bump both on every tnw_*
  * signature change: web-host-abi.spec.ts pins the signatures per number, and a mismatch fails init.
  */
-export const WEB_HOST_ABI = 15;
+export const WEB_HOST_ABI = 16;
 
 /**
  * The device features three reads by name, as `tnw_web_device_feature`'s argument (web_host.cpp): every
@@ -718,6 +719,15 @@ export function defineWebRenderer(
       return this.backend.hasFeature(name);
     }
 
+    /**
+     * Whether a draw started now would be declined, because two drawn frames are still on the GPU. Kernels
+     * wait for the next draw, so work that only that draw reads asks here first: queued on every declined
+     * frame it ran all at once, 406 frames of leaf culling in one submission of 20 s.
+     */
+    frameGated(): boolean {
+      return !this.#frameOpen && module._tnw_web_frame(WEB_FRAME_FIELD.gpuBusy) === 1;
+    }
+
     render(scene: unknown, camera: unknown): void {
       if (this.#adapter === undefined)
         throw new Error("TN_WASM_RENDERER: render() before init() finished.");
@@ -730,7 +740,7 @@ export function defineWebRenderer(
       // texture already taken, so refusing it saves no frame and presents the world without it.
       // Measured on Lantern Vale: every cover over a drawn frame was refused, so the loading screen
       // flickered black for the whole environment bake and then showed the unfinished world.
-      if (!this.#frameOpen && module._tnw_web_frame(WEB_FRAME_FIELD.gpuBusy) === 1) {
+      if (this.frameGated()) {
         // A lost device leaves its frames on the GPU for good, so the gate declines every later frame
         // and no draw ever returns a status: name the loss here, where the frame poll just ran.
         if (this.#noticeLost()) return;
@@ -1177,7 +1187,26 @@ export function defineWebRenderer(
       // Lantern Vale that draw compiled 84 synchronously and held the GPU queue for over a second
       // (ready 6.3 s -> 4.5 s). A refusal is the draw's to report, where it compiles that pipeline again.
       // It waits at most half the time left, so a slow compile still leaves the bake its steps.
-      const compiling = this.compileAsync(scene, camera).catch(() => undefined);
+      // One compile for each child, and a task between them: one call for the whole scene builds every
+      // shader in one task, and the page answers no click for over a second (1.0 s on an RTX 2080).
+      // The whole scene comes last, for what no child holds (its background, a batch across children).
+      const children = (scene as { children?: readonly unknown[] }).children ?? [];
+      const compiling = (async () => {
+        const compiles: Promise<unknown>[] = [];
+        let since = performance.now();
+        for (const part of [...children, undefined]) {
+          compiles.push(
+            part === undefined
+              ? this.compileAsync(scene, camera)
+              : this.compileAsync(part, camera, scene),
+          );
+          if (performance.now() - since > 30) {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            since = performance.now();
+          }
+        }
+        await Promise.all(compiles);
+      })().catch(() => undefined);
       const left = (deadlineMs - performance.now()) / 2;
       if (Number.isFinite(left)) {
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1377,6 +1406,7 @@ export function defineWebRenderer(
     if (attachment !== undefined) {
       const name = string(attachment);
       try {
+        noteUpload(); // the read runs the queued kernels, and writes no handle that would flush
         const id = module._tnw_web_read_mrt(name, x, y, width, height);
         if (id === 0) check(1);
         return await take(id, size);

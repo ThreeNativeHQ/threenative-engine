@@ -41,9 +41,9 @@ function implementedRows() {
 
 const RUNTIME_SCRIPT_HASHES = {
   'storage-polyfill.js': '7e03f256b0e11b5370bf86ccb5ae286be221080a1baa8339efe2aa570dd3c25d',
-  'fetch-polyfill.js': '0845b485aab3d8324ca81dd3f133502a17ea52a87f980ded68a6fa90c901db48',
+  'fetch-polyfill.js': 'c3ec47e85afb40a0b8d9b35976ef9a2a5071dfa83c4dd43fe9034b77a0b8b188',
   'streams-polyfill.js': 'b57569ac2079bc5864eb7c8aefef6b03321acad8b6f6364b3de714e2bee64d83',
-  'url-worker-polyfill.js': 'fb709b56f527c82cc7ba4d2c3430a6f17c81e0550f736d145819b25463811af3',
+  'url-worker-polyfill.js': '46f28491943e537054cfdbee822ffa07f103d6c520cb841e81092cb3f273a965',
   'create-element-setup.js': '3891c716e3e7b8801f45306b50c5c8c5990042276524fbaac745b157389d1bee',
   'event-constructors-setup.js': 'a618eb6f8c67db452f3b6bcd2299fed82b79b1d23ec72b5f5631d6ab10aeba6c',
   'image-support-init.js': '1a674470d63a89e607d065c4b19794e28e87b955b292d63dbd2f974e94e1e6ee',
@@ -52,11 +52,11 @@ const RUNTIME_SCRIPT_HASHES = {
   'image-bitmap-polyfill.js': '504b53df4835acd12dc9f9c0527dabb24218e3f6d445f175939bb3d1285b04f1',
   'webtransport-polyfill.js': '7a25c702d467985f89f3b8a6d4a3c222307397c22b9b76ed5381defefd8e8d32',
   'webtransport-stub.js': '9b653430e429a8fad538151523a2c4346b0b9c52a201ec5e01314128b788081e',
-  'audio-context-constructor.js': '1fd4d5a64f8f99fe45a64858d9a80adfe38aa883c289db99a376bc0ce3aed6c4',
+  'audio-context-constructor.js': '690d596b8ccae7a879cac8443801984fab96453a66901e56c4a7f5d362c16e2f',
   'webcodecs-audio-decoder.js': '2a2d9fb97aa32c4045f92da911cd9438d2314766fbf4d4e6e0e23181fbc2de1a',
   'audio-source-properties.js': 'e631cdd093d660c0ada6f9cf23e0627a2bd1f16d22d8c003c52d7f86419d29ef',
   'audio-gain-param.js': 'd12e77670eaafe552e90d9fcc78a95d51f872922880bb95b8d51e1bad23b9723',
-  'audio-param.js': '375719b8424e57c24aec55ccf012d7e7048c39c72af4dfa25c5ee96bc722e683',
+  'audio-param.js': 'a1369411388c6414d848f3d29b39364fc7f14c3dcec9e6663fb820ff6952d563',
   'audio-panner-properties.js': '347b79924b271915fce4259f5cd1ca48ce334d59d76b18730014bd1670cf1cea',
   'canvas2d-properties.js': 'cbf3babc67c09a1ab86f2c4eec79d8c54cd79fcce6aa9f24836ee6e8e7abd7c9',
 };

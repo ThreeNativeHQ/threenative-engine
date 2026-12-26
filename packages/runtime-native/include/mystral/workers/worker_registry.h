@@ -31,7 +31,7 @@ namespace workers {
 /**
  * Callback type for delivering messages to JS Worker objects
  */
-using JSWorkerCallback = std::function<void(int workerId, const WorkerMessage& msg)>;
+using JSWorkerCallback = std::function<void(int workerId, WorkerMessage& msg)>;
 
 /**
  * WorkerRegistry - Manages all worker threads

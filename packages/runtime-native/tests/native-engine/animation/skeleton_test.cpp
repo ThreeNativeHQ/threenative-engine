@@ -295,6 +295,13 @@ void poseVersion() {
     head->matrixAutoUpdate = false;  // the game owns the matrix and writes it with no call: every walk is a new pose
     CHECK(moved());
     CHECK(moved());
+
+    skeleton.deferWorldPalette(1);
+    skeleton.init();
+    const auto updates = skeleton.worldPaletteUpdates;
+    skeleton.ensureWorldPalette();
+    CHECK(skeleton.worldPaletteUpdates == updates);
+    for (float value : skeleton.boneMatrices) CHECK(value == 0);
 }
 
 } // namespace

@@ -25,6 +25,15 @@
 
 namespace tn::adapters::v8adapter {
 
+// Material::copy retains the lit node graph when the source has no node slots.
+// A node source with an unassigned MRT instead clears the previous wrapper.
+static bool retainsMrtOnCopy(tn_handle_t receiver, const tn_value_t& source) {
+    const auto* dst = tn::abi::objectOf(receiver);
+    if (!dst || (dst->cls != "MeshLambertNodeMaterial" && dst->cls != "MeshPhongNodeMaterial")) return false;
+    const auto* src = source.kind == TN_VALUE_HANDLE ? tn::abi::objectOf(source.handle) : nullptr;
+    return src && !src->cls.ends_with("NodeMaterial");
+}
+
 // Only these native clone return paths create fresh scene nodes; never admit arbitrary ABI handles.
 static void trackFreshClone(Adapter& adapter, const std::string& method, const tn_value_t& result) {
     if (!adapter.jsMath() || method != "clone" || result.kind != TN_VALUE_HANDLE) return;
@@ -36,16 +45,25 @@ static void trackFreshClone(Adapter& adapter, const std::string& method, const t
 
 // An engine wrapper's internal fields: 0 is its Wrapper record, 1.. cache the wrappers of its fixed
 // members (`position`, `rotation`, ...) so a read is a slot load, not a property lookup. A
-// PropertyBinding has two fields, so the count also tells the two kinds apart.
-constexpr int kWrapperFields = 8;
+// PropertyBinding has two fields, so the count also tells the two kinds apart. The last field keeps other
+// wrappers alive: the list of those that only this one's object holds, or an action's mixer.
+constexpr int kWrapperFields = 9;
+constexpr int kKeepsField = kWrapperFields - 1;
 
 struct Adapter::Wrapper {
     Adapter* adapter;
     tn_handle_t handle;
     v8::Global<v8::Object> object;
-    std::set<std::string> callbacks;  // JS callbacks set on the object, by name
     bool held = false;                // strong: another engine object references this one
+    bool part = false;                // a member inside its owner's object: each wrapper keeps the other, so no root
     bool undecided = false;           // queued in Adapter::undecided_ for the next safe point
+    Wrapper* holder = nullptr;        // the wrapper that keeps this one, which is no root then (Adapter::keepBy)
+    size_t at = 0;                    // its place in Adapter::order_
+    // What every safe point reads is above, on one cache line.
+    size_t heldAt = 0;                // its place in holder->keeps and in the JS list of kKeepsField
+    std::vector<Wrapper*> keeps;
+    tn_handle_t candidate{};          // who last took this one's object, for tn::abi::soleHolder
+    std::set<std::string> callbacks;  // JS callbacks set on the object, by name
 };
 
 
@@ -82,7 +100,8 @@ Adapter* adapterOf(const v8::FunctionCallbackInfo<v8::Value>& info) {
 // up to eight plain numbers or engine objects. They cross as a stack array, with none of the containers
 // the general converter builds.
 constexpr int kFastArguments = 8;
-bool fastArguments(Adapter& a, const v8::FunctionCallbackInfo<v8::Value>& info, tn_value_t (&out)[kFastArguments]) {
+bool fastArguments(Adapter& a, const v8::FunctionCallbackInfo<v8::Value>& info, tn_value_t (&out)[kFastArguments],
+                   float (&slice)[16]) {
     const int count = info.Length();
     if (count > kFastArguments) return false;
     for (int i = 0; i < count; ++i) {
@@ -90,6 +109,18 @@ bool fastArguments(Adapter& a, const v8::FunctionCallbackInfo<v8::Value>& info, 
         if (info[i]->IsNumber()) {
             out[i].kind = TN_VALUE_NUMBER;
             out[i].number = info[i].As<v8::Number>()->Value();
+        } else if (info[i]->IsBoolean()) {
+            out[i].kind = TN_VALUE_BOOL;
+            out[i].boolean = info[i]->IsTrue();
+        } else if (count == 1 && info[i]->IsFloat32Array()) {
+            // A vector or matrix slice. CopyContents respects byteOffset and keeps the snapshot local to this call.
+            const auto view = info[i].As<v8::Float32Array>();
+            const size_t bytes = view->ByteLength();
+            if (!bytes || bytes > sizeof(slice) || view->CopyContents(slice, bytes) != bytes) return false;
+            out[i].kind = TN_VALUE_BYTES;
+            out[i].text = "Float32Array";
+            out[i].bytes = slice;
+            out[i].count = bytes / sizeof(float);
         } else if (a.unwrapForCall(info[i], out[i].handle)) {
             out[i].kind = TN_VALUE_HANDLE;
         } else {
@@ -199,14 +230,26 @@ bool toValues(Adapter& a, const v8::FunctionCallbackInfo<v8::Value>& info, std::
             a.holdIfCallback(h);
         } else if (stand != nullptr && a.math() != nullptr && a.math()->standIn(arg, *stand, v)) {
             // three's own math value: a native stand-in for the call (copied back if the call changes it)
-        } else if (arg->IsArray()) {
-            v8::Local<v8::Array> array = arg.As<v8::Array>();
+        } else if (arg->IsArray() || (arg->IsProxy() && !arg.As<v8::Proxy>()->IsRevoked() &&
+                                      arg.As<v8::Proxy>()->GetTarget()->IsArray())) {
+            // A live children list proxies an array. Its target alone does not hold the current order.
+            auto array = arg.As<v8::Object>();
+            uint32_t length;
+            if (arg->IsProxy()) {
+                v8::Local<v8::Value> size;
+                if (!array->Get(ctx, str(isolate, "length")).ToLocal(&size) || !size->IsUint32()) return false;
+                length = size.As<v8::Uint32>()->Value();
+            } else {
+                length = arg.As<v8::Array>()->Length();
+            }
             // Object arrays (intersectObjects, Skeleton) use the same handle values as scalar args.
-            values.emplace_back(array->Length());
+            values.emplace_back();
             auto& elements = values.back();
-            for (uint32_t k = 0; k < array->Length(); ++k) {
+            if (!arg->IsProxy()) elements.reserve(length);
+            for (uint32_t k = 0; k < length; ++k) {
                 v8::Local<v8::Value> e;
                 if (!array->Get(ctx, k).ToLocal(&e)) return false;
+                elements.emplace_back();
                 if (e->IsNumber()) { elements[k].kind = TN_VALUE_NUMBER; elements[k].number = e.As<v8::Number>()->Value(); }
                 else if (a.unwrap(e, h)) { elements[k].kind = TN_VALUE_HANDLE; elements[k].handle = h; a.holdIfCallback(h); }
                 else if (stand != nullptr && a.math() != nullptr && a.math()->standIn(e, *stand, elements[k])) {}
@@ -268,12 +311,13 @@ bool toValues(Adapter& a, const v8::FunctionCallbackInfo<v8::Value>& info, std::
             // The array's type crosses with it, so `new BufferAttribute(new Uint32Array(...))` keeps
             // three's storage (a binding that has no use for it ignores it).
             v.text = array->IsFloat32Array() ? "Float32Array" : array->IsUint16Array() ? "Uint16Array"
-                : array->IsUint32Array() ? "Uint32Array" : array->IsUint8Array() ? "Uint8Array"
+                : array->IsUint32Array() ? "Uint32Array" : array->IsUint8ClampedArray() ? "Uint8ClampedArray"
+                : array->IsUint8Array() ? "Uint8Array"
                 : array->IsInt8Array() ? "Int8Array" : array->IsInt16Array() ? "Int16Array"
                 : array->IsInt32Array() ? "Int32Array" : array->IsFloat64Array() ? "Float64Array" : nullptr;
         } else if (arg->IsObject() && !arg->IsFunction() && arg.As<v8::Object>()->InternalFieldCount() == 0) {
             // A plain options object (`{ depth, bevelEnabled }`): own enumerable keys whose values are
-            // numbers, booleans, strings, numeric arrays or native objects. An undefined value is left out, as three
+            // numbers, booleans, strings, native objects, or arrays of numbers or of native objects. An undefined value is left out, as three
             // reads `options.x !== undefined`; anything else is refused.
             v8::Local<v8::Object> object = arg.As<v8::Object>();
             v8::Local<v8::Array> keys;
@@ -295,14 +339,24 @@ bool toValues(Adapter& a, const v8::FunctionCallbackInfo<v8::Value>& info, std::
                 } else if (e->IsArray()) {
                     const auto array = e.As<v8::Array>();
                     arrays.emplace_back();
+                    values.emplace_back();
                     auto& numbers = arrays.back();
+                    auto& objects = values.back();  // a shadow's `lod` command lists the geometries of its rungs
                     numbers.reserve(array->Length());
                     for (uint32_t i = 0; i < array->Length(); ++i) {
                         v8::Local<v8::Value> element;
-                        if (!array->Get(ctx, i).ToLocal(&element) || !element->IsNumber()) return false;
-                        numbers.push_back(element.As<v8::Number>()->Value());
+                        if (!array->Get(ctx, i).ToLocal(&element)) return false;
+                        if (element->IsNumber()) numbers.push_back(element.As<v8::Number>()->Value());
+                        else if (a.unwrap(element, h)) {
+                            tn_value_t object{};
+                            object.kind = TN_VALUE_HANDLE; object.handle = h;
+                            objects.push_back(object);
+                            a.holdIfCallback(h);
+                        } else return false;
                     }
-                    field.kind = TN_VALUE_NUMBERS; field.numbers = numbers.data(); field.count = numbers.size();
+                    if (objects.empty()) { field.kind = TN_VALUE_NUMBERS; field.numbers = numbers.data(); field.count = numbers.size(); }
+                    else if (numbers.empty()) { field.kind = TN_VALUE_ARRAY; field.values = objects.data(); field.count = objects.size(); }
+                    else return false;
                 } else if (a.unwrap(e, h)) { field.kind = TN_VALUE_HANDLE; field.handle = h; a.holdIfCallback(h); }
                 else if (stand != nullptr && a.math() != nullptr && a.math()->standIn(e, *stand, field)) {}
                 else return false;
@@ -324,7 +378,8 @@ bool toValues(Adapter& a, const v8::FunctionCallbackInfo<v8::Value>& info, std::
     return true;
 }
 
-v8::Local<v8::Value> fromValue(Adapter& a, const tn_value_t& v, MathBridge::Stand* stand = nullptr) {
+// `vectors`: the value is the engine's flat ray hits, whose every number list is a vector three makes new per hit.
+v8::Local<v8::Value> fromValue(Adapter& a, const tn_value_t& v, MathBridge::Stand* stand = nullptr, bool vectors = false) {
     v8::Isolate* isolate = a.isolate();
     switch (v.kind) {
         case TN_VALUE_NULL: return v8::Null(isolate);
@@ -346,7 +401,13 @@ v8::Local<v8::Value> fromValue(Adapter& a, const tn_value_t& v, MathBridge::Stan
         case TN_VALUE_ARRAY: {
             // One bulk construction: an element-by-element CreateDataProperty dominated the profile of a scene walk.
             std::vector<v8::Local<v8::Value>> items(v.count);
-            for (uint32_t i = 0; i < v.count; ++i) items[i] = fromValue(a, v.values[i], stand);
+            // A closed curve can end with the very same handle. Convert that math value only once.
+            const bool closed = v.count > 1 && v.values[0].kind == TN_VALUE_HANDLE &&
+                v.values[v.count - 1].kind == TN_VALUE_HANDLE &&
+                std::memcmp(&v.values[0].handle, &v.values[v.count - 1].handle, sizeof(tn_handle_t)) == 0;
+            for (uint32_t i = 0; i < v.count - unsigned(closed); ++i)
+                items[i] = fromValue(a, v.values[i], stand, vectors);
+            if (closed) items.back() = items.front();
             return v8::Array::New(isolate, items.data(), items.size());
         }
         case TN_VALUE_RECORD: {
@@ -354,11 +415,12 @@ v8::Local<v8::Value> fromValue(Adapter& a, const tn_value_t& v, MathBridge::Stan
             for (uint64_t i = 0; i < v.count; ++i) {
                 const auto& key = v.values[i * 2];
                 record->CreateDataProperty(isolate->GetCurrentContext(), str(isolate, std::string(key.text, key.count)),
-                    fromValue(a, v.values[i * 2 + 1], stand)).Check();
+                    fromValue(a, v.values[i * 2 + 1], stand, vectors)).Check();
             }
             return record;
         }
         case TN_VALUE_NUMBERS: {
+            if (v8::Local<v8::Value> made; vectors && a.math()->vector(v.numbers, v.count).ToLocal(&made)) return made;
             // three exposes `elements` and `toArray()` as plain arrays, so JS gets a plain array.
             v8::Local<v8::Value> stack[16];
             std::vector<v8::Local<v8::Value>> heap;
@@ -381,6 +443,10 @@ struct MethodData {
     // names the same native object for the owner's life, so later reads cross nothing.
     v8::Global<v8::Private> cache;
     bool intersections = false;  // intersectObject(s): the only methods whose third argument is a target array
+    // The same query answering plain numbers: with JS math a hit's vectors are three's own objects, so none of
+    // them mints a handle, a view of engine memory and a weak reference to drop again.
+    std::string flatName;
+    tn::abi::MethodSlot flatMethod;
     int slot = 0;                // a fixed member's internal-field cache slot; 0: none left, use the private key
     tn::abi::SetterSlot setter;  // the numeric write's setter for the class last written
     tn::abi::GetterSlot getter;  // the read's getter or member for the class last read
@@ -390,6 +456,9 @@ struct MethodData {
     std::string cls;             // the registry class, for a method that reads its binding
     bool readable = false;       // a holder tail the binding also reads (`morphAttributes.position`)
     bool writable = false;       // a holder tail with a registered setter
+    bool keeps = false;          // clipAction and existingAction: the action answered keeps its mixer
+    bool copies = false;         // a scene object's clone or copy, and SkeletonUtils.clone: see Adapter::recheckShared
+    bool taken = false;          // a geometry or material read: what it answers is held by the object it is read from
 };
 
 // three defines position, rotation, quaternion and scale as read-only own data properties. Once a
@@ -445,7 +514,9 @@ v8::Local<v8::Value> arrayView(v8::Isolate* isolate, const std::shared_ptr<engin
         case engine::Scalar::F32: return v8::Float32Array::New(buffer, 0, n);
         case engine::Scalar::F64: return v8::Float64Array::New(buffer, 0, n);
         case engine::Scalar::I8: return v8::Int8Array::New(buffer, 0, n);
-        case engine::Scalar::U8: return v8::Uint8Array::New(buffer, 0, n);
+        case engine::Scalar::U8:
+            if (store->clamped()) return v8::Uint8ClampedArray::New(buffer, 0, n);
+            return v8::Uint8Array::New(buffer, 0, n);
         case engine::Scalar::I16: return v8::Int16Array::New(buffer, 0, n);
         case engine::Scalar::U16: return v8::Uint16Array::New(buffer, 0, n);
         case engine::Scalar::I32: return v8::Int32Array::New(buffer, 0, n);
@@ -473,6 +544,96 @@ v8::Local<v8::Function> engineConstructor(v8::Isolate* isolate, v8::Local<v8::Va
     return newTarget.As<v8::Function>();
 }
 
+/** The store of the attribute a call is made on, or null after it throws. */
+const std::shared_ptr<engine::BufferStore>* attributeStore(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    Adapter& a = *static_cast<Adapter*>(info.Data().As<v8::External>()->Value());
+    tn_handle_t h{};
+    tn::binding::Object* object = a.unwrap(info.This(), h) ? tn::abi::objectOf(h) : nullptr;
+    if (object == nullptr || !isAttributeClass(object->cls)) {
+        v8::Isolate* isolate = info.GetIsolate();
+        isolate->ThrowException(v8::Exception::TypeError(str(isolate, "TN_NATIVE_UNSUPPORTED array: not an attribute")));
+        return nullptr;
+    }
+    return &static_cast<engine::BufferAttribute*>(object->ptr.get())->store;
+}
+template <bool kExpose>
+void attributeArray(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    const auto* held = attributeStore(info);
+    if (held == nullptr) return;
+    const auto& store = *held;
+    if (kExpose) store->expose();
+    v8::Isolate* isolate = info.GetIsolate();
+    v8::Local<v8::Context> ctx = isolate->GetCurrentContext();
+    v8::Local<v8::Private> viewKey = v8::Private::ForApi(isolate, str(isolate, "tn:array-view"));
+    v8::Local<v8::Private> storeKey = v8::Private::ForApi(isolate, str(isolate, "tn:array-store"));
+    v8::Local<v8::Value> cached, cachedStore;
+    if (info.This()->GetPrivate(ctx, viewKey).ToLocal(&cached) && cached->IsTypedArray() &&
+        info.This()->GetPrivate(ctx, storeKey).ToLocal(&cachedStore) && cachedStore->IsExternal() &&
+        cachedStore.As<v8::External>()->Value() == store.get()) {
+        info.GetReturnValue().Set(cached);
+        return;
+    }
+    v8::Local<v8::Value> view = arrayView(isolate, store);
+    info.This()->SetPrivate(ctx, viewKey, view).Check();
+    info.This()->SetPrivate(ctx, storeKey, v8::External::New(isolate, store.get())).Check();
+    info.GetReturnValue().Set(view);
+}
+// BufferStore::itemWrites in place: a script that writes an item through the view records it there with no call.
+void attributeItemWrites(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    const auto* store = attributeStore(info);
+    if (store == nullptr) return;
+    (*store)->acquireLease();
+    auto backing = v8::ArrayBuffer::NewBackingStore((*store)->itemWrites(), engine::BufferStore::kItemWriteWords * sizeof(uint32_t),
+                                                    releaseArrayView, new ArrayViewHold{*store});
+    info.GetReturnValue().Set(v8::Uint32Array::New(v8::ArrayBuffer::New(info.GetIsolate(), std::move(backing)), 0,
+                                                   engine::BufferStore::kItemWriteWords));
+}
+
+// The typed array an attribute was made from (`source`) against the engine's storage, with `synced` as both were at
+// the last call: what the game changed goes to the engine, what the engine changed comes back, and the game wins a tie.
+template <typename T>
+void syncSource(engine::BufferStore& store, std::byte* sourceBytes, std::byte* syncedBytes) {
+    constexpr size_t kBlock = 1024 / sizeof(T);
+    T* const source = reinterpret_cast<T*>(sourceBytes);
+    T* const synced = reinterpret_cast<T*>(syncedBytes);
+    T* const view = reinterpret_cast<T*>(store.writableBytesNoDirty());
+    const size_t count = store.byteLength() / sizeof(T);
+    for (size_t at = 0; at < count; at += kBlock) {
+        const size_t n = std::min(kBlock, count - at);
+        if (std::memcmp(source + at, synced + at, n * sizeof(T)) == 0 && std::memcmp(view + at, synced + at, n * sizeof(T)) == 0) continue;
+        T* const s = source + at;
+        T* const was = synced + at;
+        T* const v = view + at;
+        T wrote = 0;
+        for (size_t i = 0; i < n; ++i) {
+            const T next = s[i] != was[i] ? s[i] : v[i];
+            wrote |= next ^ v[i];
+            s[i] = was[i] = v[i] = next;
+        }
+        if (wrote != 0) store.markWritten(at * sizeof(T), n * sizeof(T));
+    }
+}
+void attributeSyncSource(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    const auto* held = attributeStore(info);
+    if (held == nullptr) return;
+    engine::BufferStore& store = **held;
+    std::byte* bytes[2]{};
+    for (int i = 0; i < 2; ++i) {
+        v8::Local<v8::TypedArray> array = info[i]->IsTypedArray() ? info[i].As<v8::TypedArray>() : v8::Local<v8::TypedArray>();
+        if (array.IsEmpty() || array->ByteLength() != store.byteLength() || array->Length() != store.count()) {
+            info.GetIsolate()->ThrowException(v8::Exception::TypeError(
+                str(info.GetIsolate(), "TN_NATIVE_ATTRIBUTE_SOURCE: the arrays do not fit the attribute")));
+            return;
+        }
+        bytes[i] = static_cast<std::byte*>(array->Buffer()->Data()) + array->ByteOffset();
+    }
+    switch (engine::scalarSize(store.scalar())) {
+        case 1: return syncSource<uint8_t>(store, bytes[0], bytes[1]);
+        case 2: return syncSource<uint16_t>(store, bytes[0], bytes[1]);
+        case 4: return syncSource<uint32_t>(store, bytes[0], bytes[1]);
+        default: return syncSource<uint64_t>(store, bytes[0], bytes[1]);
+    }
+}
 }  // namespace
 
 Adapter::Adapter(v8::Isolate* isolate, tn_context_t* context) : tsl_(std::make_unique<Tsl>(isolate)), isolate_(isolate), context_(context) {
@@ -492,7 +653,7 @@ Adapter::~Adapter() {
     }
     // The isolate may outlive this adapter: wrappers left alive stop pointing at it, and the engine
     // stops calling into it.
-    for (auto& [k, w] : wrappers_) {
+    for (Wrapper* w : order_) {
         for (const std::string& name : w->callbacks) {
             tn_diagnostic_t diagnostic{nullptr, 0};
             tn_set_callback(w->handle, name.c_str(), nullptr, nullptr, nullptr, &diagnostic);
@@ -514,6 +675,13 @@ void Adapter::forget(uint64_t k) {
     }
     tn_object_release(it->second->handle, &diagnostic);
     tn_diagnostic_release(&diagnostic);
+    for (Wrapper* kept : it->second->keeps) kept->holder = nullptr;
+    // A kept wrapper goes only together with its holder's, so the JS list needs no edit.
+    if (it->second->holder != nullptr) unlist(it->second);
+    Wrapper* last = order_.back();
+    last->at = it->second->at;
+    order_[last->at] = last;
+    order_.pop_back();
     delete it->second;
     wrappers_.erase(it);
 }
@@ -534,7 +702,6 @@ v8::Local<v8::Value> Adapter::wrap(tn_handle_t handle) {
     }
     auto* w = new Wrapper{this, handle, {}};
     track(w, object);
-    wrappers_[k] = w;
     decideAtNextSafePoint(w);
     return scope.Escape(object);
 }
@@ -563,6 +730,9 @@ bool Adapter::unwrapForCall(v8::Local<v8::Value> value, tn_handle_t& out) {
 void Adapter::track(Wrapper* w, v8::Local<v8::Object> object) {
     object->SetAlignedPointerInInternalField(0, w);
     w->object.Reset(isolate_, object);
+    w->at = order_.size();
+    order_.push_back(w);
+    wrappers_[key(w->handle)] = w;
     weak(w);
 }
 
@@ -583,7 +753,9 @@ void Adapter::strong(Wrapper* w) {
 
 void Adapter::holdIfCallback(tn_handle_t handle) {
     const auto it = wrappers_.find(key(handle));
-    if (it != wrappers_.end() && !it->second->callbacks.empty()) {
+    if (it == wrappers_.end()) return;
+    if (it->second->holder != nullptr) passed_.push_back(it->first);
+    if (!it->second->callbacks.empty()) {
         strong(it->second);
         decideAtNextSafePoint(it->second);
     }
@@ -595,32 +767,138 @@ void Adapter::decideAtNextSafePoint(Wrapper* w) {
     undecided_.push_back(key(w->handle));
 }
 
+Adapter::OwnershipNote::OwnershipNote(Adapter& adapter, const v8::FunctionCallbackInfo<v8::Value>& info, bool decides)
+    : adapter_(adapter), info_(info), decides_(decides), before_(tn::abi::ownershipEpoch()), listed_(std::exchange(adapter.passed_, {})) {}
+Adapter::OwnershipNote::~OwnershipNote() {
+    if (tn::abi::ownershipEpoch() == before_) return;
+    const auto note = [this](v8::Local<v8::Value> value) {
+        tn_handle_t h{};
+        if (!adapter_.unwrap(value, h)) return;
+        auto* w = static_cast<Wrapper*>(value.As<v8::Object>()->GetAlignedPointerFromInternalField(0));
+        adapter_.recheck(w);
+        if (decides_) adapter_.decideAtNextSafePoint(w);
+    };
+    if (decides_) note(info_.This());
+    for (int i = 0; i < info_.Length(); ++i) note(info_[i]);
+    for (const uint64_t k : listed_)
+        if (const auto it = adapter_.wrappers_.find(k); it != adapter_.wrappers_.end()) adapter_.recheck(it->second);
+}
+
+// Takes `w` out of its holder's list; the last one fills its place. Returns that place.
+size_t Adapter::unlist(Wrapper* w) {
+    auto& keeps = w->holder->keeps;
+    keeps.back()->heldAt = w->heldAt;
+    keeps[w->heldAt] = keeps.back();
+    keeps.pop_back();
+    w->holder = nullptr;
+    return w->heldAt;
+}
+
+void Adapter::recheck(Wrapper* w) {
+    if (w->holder == nullptr || tn::abi::holdsAlone(w->holder->handle, w->handle)) return;
+    strong(w);
+    decideAtNextSafePoint(w);
+}
+
+void Adapter::recheckShared(v8::Local<v8::Value> source) {
+    tn_handle_t root{};
+    if (!unwrap(source, root)) return;
+    for (const tn_handle_t drawn : tn::abi::drawnUnder(root))
+        if (const auto it = wrappers_.find(key(drawn)); it != wrappers_.end()) recheck(it->second);
+}
+
+Adapter::Wrapper* Adapter::holderOf(Wrapper* w) {
+    const tn_handle_t holder = tn::abi::soleHolder(w->handle, w->candidate);
+    if (holder.generation == 0) return nullptr;
+    const auto it = wrappers_.find(key(holder));
+    return it == wrappers_.end() ? nullptr : it->second;
+}
+
+void Adapter::keepBy(Wrapper* w, Wrapper* holder) {
+    if (w->holder == holder) return;
+    v8::HandleScope scope(isolate_);
+    // A list write below can collect, and nothing else may hold either of these.
+    const v8::Local<v8::Object> kept = w->object.Get(isolate_);
+    const v8::Local<v8::Object> keeper = holder ? holder->object.Get(isolate_) : v8::Local<v8::Object>();
+    v8::Local<v8::Context> ctx = context_v8_.Get(isolate_);
+    v8::Context::Scope contextScope(ctx);  // a safe point of the player runs outside any context
+    if (Wrapper* from = w->holder) {
+        const auto list = from->object.Get(isolate_)->GetInternalField(kKeepsField).As<v8::Value>().As<v8::Array>();
+        const size_t at = unlist(w);
+        if (at < from->keeps.size()) list->Set(ctx, static_cast<uint32_t>(at), from->keeps[at]->object.Get(isolate_)).Check();
+        list->Set(ctx, static_cast<uint32_t>(from->keeps.size()), v8::Undefined(isolate_)).Check();
+    }
+    if (holder == nullptr) return;
+    v8::Local<v8::Value> field = keeper->GetInternalField(kKeepsField).As<v8::Value>();
+    if (!field->IsArray()) {
+        field = v8::Array::New(isolate_);
+        keeper->SetInternalField(kKeepsField, field);
+    }
+    field.As<v8::Array>()->Set(ctx, static_cast<uint32_t>(holder->keeps.size()), kept).Check();
+    w->holder = holder;
+    w->heldAt = holder->keeps.size();
+    holder->keeps.push_back(w);
+}
+
+void Adapter::tookBy(v8::Local<v8::Value> value, tn_handle_t holder) {
+    tn_handle_t h{};
+    if (unwrap(value, h)) static_cast<Wrapper*>(value.As<v8::Object>()->GetAlignedPointerFromInternalField(0))->candidate = holder;
+}
+
+void Adapter::partOf(v8::Local<v8::Value> value, v8::Local<v8::Object> owner, tn_handle_t handle) {
+    tn_handle_t h{};
+    if (!unwrap(value, h) || !tn::abi::partOf(h, handle)) return;
+    static_cast<Wrapper*>(value.As<v8::Object>()->GetAlignedPointerFromInternalField(0))->part = true;
+    value.As<v8::Object>()->SetInternalField(kKeepsField, owner);
+}
+
 void Adapter::visit(Wrapper* w) {
     ++collectVisits_;
     w->undecided = false;
-    if (tn::abi::engineReferences(w->handle) > 0) strong(w);
-    else if (w->held) weak(w);
+    if (w->part) {
+        if (w->held) weak(w);
+        return;
+    }
+    const uint32_t references = tn::abi::engineReferences(w->handle);
+    if (references == 1 && w->holder != nullptr && !w->held) return;  // a call that moved it made it a root (recheck)
+    Wrapper* holder = references == 1 ? holderOf(w) : nullptr;
+    const bool root = references > 0 && holder == nullptr;
+    if (root) strong(w);
+    keepBy(w, holder);
+    if (!root && w->held) weak(w);
 }
 
 // Which wrappers the engine still holds only changes when it starts or stops holding an object, and the ABI
 // counts those moments (ownershipEpoch). With the epoch unmoved, only a wrapper made or held by a call since
 // the last safe point needs a decision, so a steady frame decides for none of them. Something the epoch cannot
-// see, an engine-side drop with no call and no hierarchy change, is caught by the full pass every
-// kFullEvery safe points, so a wrapper is never kept longer than that by a missed change.
+// see, an engine-side drop with no call and no hierarchy change, is caught by the full round every
+// kFullEvery safe points.
+// A round is spread over at most kRoundPoints safe points: with 10,000 wrappers, a game that added one object a
+// frame paid 1.1 ms in each of them for the whole round. A late decision only releases an object some frames later,
+// and the objects of the call that moved the epoch (`parent.remove(child)`) do not wait for it: see OwnershipNote.
+// The other direction cannot be late: promote() holds what the engine took before any collection.
 void Adapter::collect() {
     constexpr unsigned kFullEvery = 512;
+    // The list writes of keepBy end no JS call that may run promise jobs: one could collect or change what visit() reads.
+    v8::Isolate::SuppressMicrotaskExecutionScope noJobs(isolate_);
     drainArrayViews();
     if (math_) math_->drain();
     const uint64_t epoch = tn::abi::ownershipEpoch();
     if (epoch != ownershipSeen_ || ++safePointsSinceFull_ >= kFullEvery) {
         ownershipSeen_ = epoch;
         safePointsSinceFull_ = 0;
-        for (auto& [k, w] : wrappers_) visit(w);
-    } else {
-        for (const uint64_t k : undecided_)
-            if (const auto it = wrappers_.find(k); it != wrappers_.end()) visit(it->second);
+        roundLeft_ = order_.size();
     }
+    for (const uint64_t k : undecided_)
+        if (const auto it = wrappers_.find(k); it != wrappers_.end()) visit(it->second);
     undecided_.clear();
+    constexpr size_t kRoundPoints = 16, kLeastVisits = 512;
+    size_t visits = std::min({roundLeft_, order_.size(), std::max(kLeastVisits, order_.size() / kRoundPoints + 1)});
+    roundLeft_ -= visits;
+    for (; visits > 0; --visits) {
+        if (roundNext_ == 0 || roundNext_ > order_.size()) roundNext_ = order_.size();
+        visit(order_[--roundNext_]);
+    }
 }
 
 void Adapter::enableGcTelemetry() {
@@ -651,8 +929,10 @@ void Adapter::promote(v8::Isolate*, v8::GCType, v8::GCCallbackFlags, void* data)
     // Only up: a wrapper the engine took since the last safe point survives this collection. Down
     // waits for collect(), which also ends holdIfCallback's hold.
     auto* a = static_cast<Adapter*>(data);
-    for (auto& [k, w] : a->wrappers_) {
-        if (!w->held && tn::abi::engineReferences(w->handle) > 0) a->strong(w);
+    // One that its holder keeps is not asked: recheck() ran in the call that could change it. To ask 50,000 of them
+    // here cost 12 to 20 ms in each young collection.
+    for (Wrapper* w : a->order_) {
+        if (!w->held && w->holder == nullptr && !w->part && tn::abi::engineReferences(w->handle) > 0) a->strong(w);
     }
 }
 
@@ -682,6 +962,12 @@ tn_status_t Adapter::invokeCallback(void* context, const tn_value_t* args, uint3
         return TN_ERROR_INVALID_STATE;
     }
     return TN_OK;
+}
+
+// An action lives in its mixer, and reaches the root through it: its wrapper keeps the mixer's, which keeps the root's.
+void keepMixer(v8::Local<v8::Value> action, v8::Local<v8::Object> mixer) {
+    if (action->IsObject() && action.As<v8::Object>()->InternalFieldCount() == kWrapperFields)
+        action.As<v8::Object>()->SetInternalField(kKeepsField, mixer);
 }
 
 // The listener arrays by type, created on demand.
@@ -727,13 +1013,22 @@ tn_status_t Adapter::invokeEvent(void* context, const tn_value_t* args, uint32_t
     v8::Context::Scope contextScope(ctx);
     const auto it = a.wrappers_.find(data->wrapper);
     if (it == a.wrappers_.end()) return TN_OK;  // the wrapper and its listeners are gone
+    // fromValue can insert a fresh child and invalidate the wrapper map iterator.
+    const auto target = it->second->object.Get(isolate);
     v8::Local<v8::Value> event = count == 1 ? fromValue(a, args[0]) : v8::Local<v8::Value>();
     if (event.IsEmpty() || !event->IsObject()) {
         std::snprintf(error, capacity, "TN_V8_EVENT_INVALID %s", data->name.c_str());
         return TN_ERROR_INVALID_STATE;
     }
     v8::TryCatch tryCatch(isolate);
-    if (!callListeners(a, it->second->object.Get(isolate), event.As<v8::Object>())) {
+    v8::Local<v8::Value> action;
+    if (event.As<v8::Object>()->Get(ctx, str(isolate, "action")).ToLocal(&action)) keepMixer(action, target);
+    if (!callListeners(a, target, event.As<v8::Object>())) {
+        if (a.listenerFailure_ && a.listenerFailure_->IsEmpty() && tryCatch.HasCaught()) {
+            a.listenerFailure_->Reset(isolate, tryCatch.Exception());
+            std::snprintf(error, capacity, "the listener threw");
+            return TN_ERROR_INVALID_STATE;
+        }
         v8::String::Utf8Value message(isolate, tryCatch.Exception());
         std::snprintf(error, capacity, "%s", *message ? *message : "the listener threw");
         return TN_ERROR_INVALID_STATE;
@@ -784,7 +1079,7 @@ void Adapter::eventListener(const v8::FunctionCallbackInfo<v8::Value>& info) {
     tn_diagnostic_t diagnostic{nullptr, 0};
     if (d->name == "addEventListener") {
         if (at >= 0) return;
-        if (list.IsEmpty()) {
+        if (list.IsEmpty() || list->Length() == 0) {
             list = v8::Array::New(isolate);
             // The engine calls back for a native event type only once something listens to it.
             if (native.contains(type)) {
@@ -805,11 +1100,9 @@ void Adapter::eventListener(const v8::FunctionCallbackInfo<v8::Value>& info) {
     auto rest = v8::Array::New(isolate);
     for (uint32_t i = 0; i < list->Length(); ++i)
         if (static_cast<int>(i) != at) rest->Set(ctx, rest->Length(), list->Get(ctx, i).ToLocalChecked()).Check();
-    if (rest->Length() > 0) {
-        table->Set(ctx, info[0], rest).Check();
-        return;
-    }
-    table->Delete(ctx, info[0]).Check();
+    // Three still clears event.target on dispatch after the last listener is removed.
+    table->Set(ctx, info[0], rest).Check();
+    if (rest->Length() > 0) return;
     if (native.contains(type) && tn_set_callback(h, type.c_str(), nullptr, nullptr, nullptr, &diagnostic) != TN_OK)
         throwStatus(isolate, diagnostic);
 }
@@ -895,8 +1188,20 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                     isolate->ThrowException(v8::Exception::TypeError(str(isolate, "TN_ABI_VALUE: unsupported argument")));
                     return;
                 }
+                // Mesh constructors read morph lists, which may have changed through a retained JS array.
+                if (!args.empty() && args.front().kind == TN_VALUE_HANDLE) {
+                    const std::string_view name(*cls);
+                    if (name == "Mesh" || name == "SkinnedMesh" || name == "InstancedMesh" || name == "Line" ||
+                        name == "LineSegments" || name == "LineLoop" || name == "Points") {
+                        auto ctx = isolate->GetCurrentContext();
+                        v8::Local<v8::Value> sync;
+                        if (!info[0].As<v8::Object>()->Get(ctx, str(isolate, "__tnSyncGeometryViews")).ToLocal(&sync)) return;
+                        if (sync->IsFunction() && sync.As<v8::Function>()->Call(ctx, info[0], 0, nullptr).IsEmpty()) return;
+                    }
+                }
                 tn_handle_t h{};
                 tn_diagnostic_t diagnostic{nullptr, 0};
+                const OwnershipNote note(a, info, false);
                 if (tn_construct(a.context(), *cls, args.data(), static_cast<uint32_t>(args.size()), &h, &diagnostic) != TN_OK) {
                     throwStatus(isolate, diagnostic);
                     return;
@@ -909,7 +1214,13 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                 v8::Local<v8::Object> object = info.This();
                 auto* w = new Wrapper{&a, h, {}};
                 a.track(w, object);
-                a.wrappers_[key(h)] = w;
+                for (int i = 0; i < info.Length(); ++i) a.tookBy(info[i], h);
+                if (info.Length() > 1 && info[1]->IsArray() && tn::binding::isObject3DClass(*cls)) {
+                    auto ctx = isolate->GetCurrentContext();
+                    v8::Local<v8::Value> retain, list = info[1];
+                    if (!object->Get(ctx, str(isolate, "__tnRetainMaterials")).ToLocal(&retain)) return;
+                    if (retain->IsFunction() && retain.As<v8::Function>()->Call(ctx, object, 1, &list).IsEmpty()) return;
+                }
                 if (parameters) setValues(a, isolate, *cls, object, info[0].As<v8::Object>());
             },
             self);
@@ -923,7 +1234,12 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                             method == "hasEventListener" || method == "dispatchEvent"))
                 continue;
             auto* data = keep(new MethodData{this, method});
+            if (binding.getters.count("mrtNode") && (method == "clone" || method == "copy"))
+                data->cache.Reset(isolate_, v8::Private::ForApi(isolate_, str(isolate_, "tn:mrt")));
             data->intersections = method == "intersectObject" || method == "intersectObjects";
+            data->keeps = name == "AnimationMixer" && (method == "clipAction" || method == "existingAction");
+            data->copies = (method == "clone" || method == "copy") && (name == "SkeletonUtils" || tn::binding::isObject3DClass(name));
+            if (data->intersections) data->flatName = method == "intersectObject" ? "__tnIntersectObject" : "__tnIntersectObjects";
             proto->Set(str(isolate_, method),
                        v8::FunctionTemplate::New(
                            isolate_,
@@ -935,23 +1251,43 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                    isolate->ThrowException(v8::Exception::TypeError(str(isolate, "not an engine object")));
                                    return;
                                }
+                               // The ABI reports callback errors as text. Preserve the exact thrown JS value.
+                               struct ListenerScope {
+                                   v8::Global<v8::Value> error;
+                                   v8::Global<v8::Value>*& slot;
+                                   v8::Global<v8::Value>* previous;
+                                   explicit ListenerScope(v8::Global<v8::Value>*& current)
+                                       : slot(current), previous(std::exchange(current, &error)) {}
+                                   ~ListenerScope() { slot = previous; }
+                               } listeners(d->adapter->listenerFailure_);
+                               const auto fail = [&](tn_diagnostic_t& diagnostic) {
+                                   if (listeners.error.IsEmpty()) return throwStatus(isolate, diagnostic);
+                                   tn_diagnostic_release(&diagnostic);
+                                   isolate->ThrowException(listeners.error.Get(isolate));
+                               };
                                tn_value_t fast[kFastArguments];
-                               if (!d->intersections && fastArguments(*d->adapter, info, fast)) {
+                               float slice[16];
+                               if (!d->intersections && d->cache.IsEmpty() && fastArguments(*d->adapter, info, fast, slice)) {
                                    tn_value_t result{};
                                    tn_diagnostic_t diagnostic{nullptr, 0};
+                                   const OwnershipNote note(*d->adapter, info);
                                    if (tn::abi::invokeMethod(h, d->method, d->name, fast, static_cast<uint32_t>(info.Length()), &result,
                                                              &diagnostic) != TN_OK) {
-                                       throwStatus(isolate, diagnostic);
+                                       fail(diagnostic);
                                        return;
                                    }
                                    trackFreshClone(*d->adapter, d->name, result);
+                                   if (d->copies) d->adapter->recheckShared(info.Length() > 0 && info[0]->IsObject() ? info[0] : info.This().As<v8::Value>());
                                    // A chaining call answers the object it was called on: that is this wrapper.
                                    if (result.kind == TN_VALUE_HANDLE && result.handle.index == h.index &&
                                        result.handle.generation == h.generation && result.handle.type == h.type &&
                                        result.handle.context == h.context)
                                        info.GetReturnValue().Set(info.This());
-                                   else
-                                       info.GetReturnValue().Set(fromValue(*d->adapter, result));
+                                   else {
+                                       v8::Local<v8::Value> answer = fromValue(*d->adapter, result);
+                                       if (d->keeps) keepMixer(answer, info.This());
+                                       info.GetReturnValue().Set(answer);
+                                   }
                                    return;
                                }
                                std::vector<tn_value_t> args;
@@ -966,14 +1302,28 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                }
                                tn_value_t result{};
                                tn_diagnostic_t diagnostic{nullptr, 0};
-                               if (tn::abi::invokeMethod(h, d->method, d->name, args.data(), static_cast<uint32_t>(args.size()), &result,
-                                                         &diagnostic) != TN_OK) {
-                                   throwStatus(isolate, diagnostic);
+                               const bool flat = intersections && d->adapter->math() != nullptr;
+                               const OwnershipNote note(*d->adapter, info);
+                               if (tn::abi::invokeMethod(h, flat ? d->flatMethod : d->method, flat ? d->flatName : d->name, args.data(),
+                                                         static_cast<uint32_t>(args.size()), &result, &diagnostic) != TN_OK) {
+                                   fail(diagnostic);
                                    return;
                                }
                                stand.copyBack();
                                trackFreshClone(*d->adapter, d->name, result);
-                               auto converted = fromValue(*d->adapter, result, &stand);
+                               if (d->copies) d->adapter->recheckShared(info.Length() > 0 && info[0]->IsObject() ? info[0] : info.This().As<v8::Value>());
+                               auto converted = fromValue(*d->adapter, result, &stand, flat);
+                               // Keep the assigned MRT wrapper, including pass markers that are not graph nodes.
+                               if (!d->cache.IsEmpty() && converted->IsObject() &&
+                                   !(d->name == "copy" && !args.empty() && retainsMrtOnCopy(h, args[0]))) {
+                                   const auto ctx = isolate->GetCurrentContext();
+                                   const auto key = d->cache.Get(isolate);
+                                   auto source = d->name == "clone" ? info.This() : info[0].As<v8::Object>();
+                                   v8::Local<v8::Value> mrt;
+                                   if (source->GetPrivate(ctx, key).ToLocal(&mrt))
+                                       converted.As<v8::Object>()->SetPrivate(ctx, key, mrt).Check();
+                               }
+                               if (d->keeps) keepMixer(converted, info.This());
                                if (intersections && info.Length() > 2 && !info[2]->IsUndefined()) {
                                    if (!info[2]->IsArray() || !converted->IsArray()) {
                                        isolate->ThrowException(v8::Exception::TypeError(str(isolate, "intersection target must be an array"))); return;
@@ -1128,9 +1478,9 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
         // first, then the rest in registry order, while slots last.
         std::map<std::string, int> slots;
         for (const char* hot : {"position", "rotation", "quaternion", "scale"})
-            if (binding.fixedMembers.count(hot) && int(slots.size()) + 1 < kWrapperFields) slots[hot] = int(slots.size()) + 1;
+            if (binding.fixedMembers.count(hot) && int(slots.size()) + 1 < kKeepsField) slots[hot] = int(slots.size()) + 1;
         for (const auto& [path, settable, fixed] : properties)
-            if (fixed && !slots.count(path) && int(slots.size()) + 1 < kWrapperFields) slots[path] = int(slots.size()) + 1;
+            if (fixed && !slots.count(path) && int(slots.size()) + 1 < kKeepsField) slots[path] = int(slots.size()) + 1;
         // three keeps a material's slots as own fields, and games find textures with
         // Object.values(material): a material instance carries its accessors as own ones too.
         std::vector<v8::Local<v8::ObjectTemplate>> slotTemplates{proto};
@@ -1149,8 +1499,20 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                             if (d->name == "mrtNode") {
                                 v8::Isolate* isolate = info.GetIsolate();
                                 v8::Local<v8::Context> ctx = isolate->GetCurrentContext();
+                                v8::Local<v8::Value> assigned;
+                                const auto key = v8::Private::ForApi(isolate, str(isolate, "tn:mrt"));
+                                if (!info.This()->GetPrivate(ctx, key).ToLocal(&assigned)) return;
+                                if (!assigned->IsUndefined()) {
+                                    info.GetReturnValue().Set(assigned);
+                                    return;
+                                }
+                                const auto slots = tn::abi::mrtOutputs(h);
+                                if (slots.empty()) {
+                                    info.GetReturnValue().Set(v8::Null(isolate));
+                                    return;
+                                }
                                 v8::Local<v8::Object> outputs = v8::Object::New(isolate);
-                                for (const auto& [slot, node] : tn::abi::mrtOutputs(h))
+                                for (const auto& [slot, node] : slots)
                                     outputs->Set(ctx, str(isolate, slot), d->adapter->tsl().wrap(node)).Check();
                                 v8::Local<v8::Object> mrt = v8::Object::New(isolate);
                                 mrt->Set(ctx, str(isolate, "isMRTNode"), v8::True(isolate)).Check();
@@ -1174,9 +1536,13 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                         // three's MRTNode: unwrap each named output and set its own slot path, as the browser
                         // facade does over the C ABI; a removed output clears its slot.
                         if (d->name == "mrtNode") {
+                            const auto keyMrt = v8::Private::ForApi(isolate, str(isolate, "tn:mrt"));
                             std::vector<std::pair<std::string, engine::shader::graph::Node>> slots;
                             if (info.Length() != 1 || info[0]->IsNull()) {
-                                try { tn::abi::setMrtOutputs(h, {}); } catch (const std::exception& e) {
+                                try {
+                                    tn::abi::setMrtOutputs(h, {});
+                                    info.This()->DeletePrivate(ctx, keyMrt).Check();
+                                } catch (const std::exception& e) {
                                     isolate->ThrowException(v8::Exception::TypeError(str(isolate, e.what())));
                                 }
                                 return;
@@ -1205,7 +1571,10 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                 }
                                 slots.emplace_back(*name ? *name : "", node);
                             }
-                            try { tn::abi::setMrtOutputs(h, std::move(slots)); } catch (const std::exception& e) {
+                            try {
+                                tn::abi::setMrtOutputs(h, std::move(slots));
+                                info.This()->SetPrivate(ctx, keyMrt, info[0]).Check();
+                            } catch (const std::exception& e) {
                                 isolate->ThrowException(v8::Exception::TypeError(str(isolate, e.what())));
                             }
                             return;
@@ -1226,11 +1595,28 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
             }
             auto* data = keep(new MethodData{this, path, {}});
             data->own = fixed && !settable;
+            data->taken = path == "geometry" || path == "material";
             if (fixed && slots.count(path)) { data->slot = slots[path]; data->type = type; }
             else if (fixed || (name == "AnimationMixer" && path == "stats")) data->cache.Reset(isolate_, v8::Private::New(isolate_, str(isolate_, "tn:" + path)));
-            for (v8::Local<v8::ObjectTemplate> on : slotTemplates)
+            // Keep the own enumerable material field, forwarding to the prototype
+            // accessor so the shared facade can retain a caller-supplied plane array.
+            const bool planeList = path == "clippingPlanes" && name.ends_with("Material");
+            if (planeList) {
+                ctor->InstanceTemplate()->SetAccessorProperty(str(isolate_, path),
+                    v8::FunctionTemplate::New(isolate_, [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+                        auto* isolate = info.GetIsolate();
+                        v8::Local<v8::Value> value;
+                        if (info.This()->Get(isolate->GetCurrentContext(), str(isolate, "__tnMaterialPlanes")).ToLocal(&value))
+                            info.GetReturnValue().Set(value);
+                    }),
+                    v8::FunctionTemplate::New(isolate_, [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+                        auto* isolate = info.GetIsolate();
+                        if (info.This()->Set(isolate->GetCurrentContext(), str(isolate, "__tnMaterialPlanes"), info[0]).IsNothing()) return;
+                    }));
+            }
+            for (v8::Local<v8::ObjectTemplate> on : slotTemplates) if (!planeList || on == proto)
             on->SetAccessorProperty(
-                str(isolate_, path),
+                str(isolate_, planeList ? "__tnMaterialPlanes" : path),
                 v8::FunctionTemplate::New(
                     isolate_,
                     [](const v8::FunctionCallbackInfo<v8::Value>& info) {
@@ -1320,10 +1706,13 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                             return;
                         }
                         v8::Local<v8::Value> value = fromValue(*d->adapter, result);
+                        if (d->taken) d->adapter->tookBy(value, h);
+                        const bool kept = owner || (d->slot == 0 && !d->cache.IsEmpty());
+                        if (kept) d->adapter->partOf(value, self, h);
                         if (owner) {
                             self->SetInternalField(d->slot, value);
                             if (d->own) adopt(isolate, ctx, self, d->name, value);
-                        } else if (d->slot == 0 && !d->cache.IsEmpty()) self->SetPrivate(ctx, d->cache.Get(isolate), value).Check();
+                        } else if (kept) self->SetPrivate(ctx, d->cache.Get(isolate), value).Check();
                         info.GetReturnValue().Set(value);
                     },
                     v8::External::New(isolate_, data)),
@@ -1334,6 +1723,16 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                    tn_handle_t h{};
                                    if (!d->adapter->unwrap(info.This(), h)) return;
                                    tn_diagnostic_t diagnostic{nullptr, 0};
+                                   if (d->name == "blendColor" && d->adapter->math() && info.Length() == 1) {
+                                       tn_value_t color{};
+                                       if (d->adapter->math()->retainColor(info[0], color)) {
+                                           if (color.kind != TN_VALUE_HANDLE) return; // JS view construction threw
+                                           const auto status = tn_set(h, "blendColor", &color, &diagnostic);
+                                           tn::abi::dropHandle(color.handle);
+                                           if (status != TN_OK) throwStatus(info.GetIsolate(), diagnostic);
+                                           return;
+                                       }
+                                   }
                                    if (info.Length() == 1 && info[0]->IsNumber()) {
                                        tn_value_t number{};
                                        number.kind = TN_VALUE_NUMBER;
@@ -1346,16 +1745,19 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                std::deque<std::vector<tn_value_t>> values;
                                    std::vector<std::vector<double>> arrays;
                                    MathBridge::Stand stand(d->adapter->math());
-                                   if (!toValues(*d->adapter, info, args, texts, arrays, values, -1, &stand) || args.size() != 1 ||
-                                       tn_set(h, d->name.c_str(), &args[0], &diagnostic) != TN_OK) {
+                                   const bool converted = toValues(*d->adapter, info, args, texts, arrays, values, -1, &stand);
+                                   const OwnershipNote note(*d->adapter, info, false);
+                                   if (!converted || args.size() != 1 || tn_set(h, d->name.c_str(), &args[0], &diagnostic) != TN_OK) {
                                        throwStatus(info.GetIsolate(), diagnostic);
+                                       return;
                                    }
+                                   d->adapter->tookBy(info[0], h);
                                },
                                v8::External::New(isolate_, data))
                          : v8::Local<v8::FunctionTemplate>(),
                 // three hides `id` (`Object.defineProperty(this, "id", { value })`), so a copy loop
                 // never writes the getter-only field.
-                path == "id" ? v8::DontEnum : v8::None);
+                path == "id" || planeList ? v8::DontEnum : v8::None);
         }
         // Dotted fields without a member object use a holder, including read-only texture.image
         // extents. Each accessor forwards its full path and preserves the binding's read/write access.
@@ -1432,7 +1834,7 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                     info.GetReturnValue().Set(holder);
                 }, v8::External::New(isolate_, tails)));
         }
-        if (!binding.events.empty()) {
+        if (!binding.events.empty() || name == "EventDispatcher") {
             if (listenersKey_.IsEmpty()) listenersKey_.Reset(isolate_, v8::Private::New(isolate_, str(isolate_, "tn:listeners")));
             for (const char* method : {"addEventListener", "removeEventListener", "hasEventListener", "dispatchEvent"}) {
                 auto* data = keep(new MethodData{this, method, {}});
@@ -1499,57 +1901,62 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
         if (!cls->second.Get(isolate_)->GetFunction(context).ToLocalChecked()->Get(context, str(isolate_, "prototype")).ToLocal(&prototype) ||
             !prototype->IsObject())
             continue;
-        prototype.As<v8::Object>()->SetAccessorProperty(str(isolate_, "array"),
-            v8::Function::New(context, [](const v8::FunctionCallbackInfo<v8::Value>& info) {
-                v8::Isolate* isolate = info.GetIsolate();
-                Adapter& a = *static_cast<Adapter*>(info.Data().As<v8::External>()->Value());
-                tn_handle_t h{};
-                tn::binding::Object* object = a.unwrap(info.This(), h) ? tn::abi::objectOf(h) : nullptr;
-                if (object == nullptr || !isAttributeClass(object->cls)) {
-                    isolate->ThrowException(v8::Exception::TypeError(str(isolate, "TN_NATIVE_UNSUPPORTED array: not an attribute")));
-                    return;
-                }
-                const auto& store = static_cast<engine::BufferAttribute*>(object->ptr.get())->store;
-                v8::Local<v8::Context> ctx = isolate->GetCurrentContext();
-                v8::Local<v8::Private> viewKey = v8::Private::ForApi(isolate, str(isolate, "tn:array-view"));
-                v8::Local<v8::Private> storeKey = v8::Private::ForApi(isolate, str(isolate, "tn:array-store"));
-                v8::Local<v8::Value> cached, cachedStore;
-                if (info.This()->GetPrivate(ctx, viewKey).ToLocal(&cached) && cached->IsTypedArray() &&
-                    info.This()->GetPrivate(ctx, storeKey).ToLocal(&cachedStore) && cachedStore->IsExternal() &&
-                    cachedStore.As<v8::External>()->Value() == store.get()) {
-                    info.GetReturnValue().Set(cached);
-                    return;
-                }
-                v8::Local<v8::Value> view = arrayView(isolate, store);
-                info.This()->SetPrivate(ctx, viewKey, view).Check();
-                info.This()->SetPrivate(ctx, storeKey, v8::External::New(isolate, store.get())).Check();
-                info.GetReturnValue().Set(view);
-            }, v8::External::New(isolate_, this)).ToLocalChecked());
+        // `__view` is the same array for core-three.mjs, which tells the store what it writes (`__itemWrites`,
+        // `__syncSource`). A game that reads `array` can write anywhere, so its next `needsUpdate` counts as a write.
+        const auto method = [&](v8::FunctionCallback callback) {
+            return v8::Function::New(context, callback, v8::External::New(isolate_, this)).ToLocalChecked();
+        };
+        prototype.As<v8::Object>()->SetAccessorProperty(str(isolate_, "array"), method(&attributeArray<true>));
+        prototype.As<v8::Object>()->SetAccessorProperty(str(isolate_, "__view"), method(&attributeArray<false>), {}, v8::DontEnum);
+        prototype.As<v8::Object>()->SetAccessorProperty(str(isolate_, "__itemWrites"), method(&attributeItemWrites), {}, v8::DontEnum);
+        prototype.As<v8::Object>()->DefineOwnProperty(context, str(isolate_, "__syncSource"), method(&attributeSyncSource), v8::DontEnum).Check();
     }
     // Keep array mutations and the renderer's range clearing on the same native store.
-    const char* rangesSource = R"JS((prototype) => {
+    const char* rangesSource = R"JS((prototype, texture) => {
         const read = Object.getOwnPropertyDescriptor(prototype, "updateRanges").get;
         const add = prototype.addUpdateRange, clear = prototype.clearUpdateRanges;
         const states = new WeakMap();
+
         Object.defineProperty(prototype, "updateRanges", { configurable: true, get() {
             if (states.has(this)) return states.get(this);
             const owner = this, target = [];
             let snapshot;
+            // Clearing then re-adding identical values must still detach the old records.
+            let generation = texture && owner.__tnRangeGeneration;
             const refresh = () => {
+                const epoch = texture && owner.__tnRangeGeneration;
+                if (epoch !== generation) {
+                    generation = epoch;
+                    snapshot = undefined;
+                }
                 const current = read.call(owner);
                 if (current !== snapshot) {
-                    target.splice(0, target.length, ...JSON.parse(current));
+                    const next = JSON.parse(current);
+                    // A texture append preserves earlier entries and edits waiting for needsUpdate.
+                    if (texture && snapshot !== undefined) {
+                        const previous = JSON.parse(snapshot);
+                        for (const [index, record] of next.entries()) {
+                            const old = previous[index];
+                            if (old && old.start === record.start && old.count === record.count)
+                                next[index] = target[index];
+                        }
+                    }
+                    target.splice(0, target.length, ...next);
                     snapshot = current;
                 }
             };
-            const write = () => {
-                for (const range of target) {
+            const validate = (ranges) => {
+                for (const range of ranges) {
                     if (!range || !Number.isSafeInteger(range.start) || range.start < 0 ||
                         !Number.isSafeInteger(range.count) || range.count < 0)
                         throw new TypeError("TN_NATIVE_UNSUPPORTED updateRanges: expected nonnegative integer start and count");
                 }
+            };
+            const write = () => {
+                validate(target);
                 clear.call(owner);
                 for (const range of target) add.call(owner, range.start, range.count);
+                generation = texture && owner.__tnRangeGeneration;
                 snapshot = read.call(owner);
             };
             const mutators = new Set(["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin"]);
@@ -1560,6 +1967,12 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                         "use strict";
                         if (this !== proxy) return Array.prototype[key].apply(this, arguments);
                         refresh();
+                        if (texture && key === "push") {
+                            validate(arguments);
+                            for (const range of arguments) add.call(owner, range.start, range.count);
+                            snapshot = JSON.stringify([...JSON.parse(snapshot), ...arguments], ["count", "start"]);
+                            return array.push(...arguments);
+                        }
                         const previous = array.slice();
                         try {
                             const result = Array.prototype[key].apply(array, arguments);
@@ -1575,18 +1988,24 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                     try { Reflect.set(array, key, value); write(); return true; }
                     catch (error) { array.splice(0, array.length, ...previous); throw error; }
                 },
+                has(array, key) { refresh(); return Reflect.has(array, key); },
                 ownKeys(array) { refresh(); return Reflect.ownKeys(array); },
                 getOwnPropertyDescriptor(array, key) { refresh(); return Reflect.getOwnPropertyDescriptor(array, key); }
             });
             // A range record is an ordinary JS object; copy edits before needsUpdate publishes it.
             const update = Object.getOwnPropertyDescriptor(prototype, "needsUpdate").set;
             Object.defineProperty(owner, "needsUpdate", { configurable: true, set(value) {
-                if (value) { refresh(); write(); }
+                if (value === true) {
+                    refresh();
+                    if (!texture || JSON.stringify(target, ["count", "start"]) !== snapshot) write();
+                }
                 update.call(owner, value);
             } });
             states.set(owner, proxy);
             return proxy;
         } });
+        // Each texture method enters its native implementation once, without replaying earlier adds.
+        if (texture) return;
         prototype.addUpdateRange = function(start, count) {
             this.updateRanges.push({ start, count });
         };
@@ -1595,15 +2014,17 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
     if (!v8::Script::Compile(context, str(isolate_, rangesSource)).ToLocalChecked()->Run(context).ToLocal(&rangesFactory))
         throw std::runtime_error("TN_NATIVE_UPDATE_RANGES: cannot install array binding");
     for (const auto& [name, binding] : registry()) {
-        if (!isAttributeClass(name)) continue;
+        const bool texture = name.ends_with("Texture") && binding.getters.count("updateRanges") != 0;
+        if (!texture && !isAttributeClass(name)) continue;
         const auto cls = classes_.find(tn_type_id(name.c_str()));
         if (cls == classes_.end()) continue;
         v8::Local<v8::Value> prototype;
         if (!cls->second.Get(isolate_)->GetFunction(context).ToLocalChecked()->Get(context, str(isolate_, "prototype")).ToLocal(&prototype))
-            throw std::runtime_error("TN_NATIVE_UPDATE_RANGES: attribute prototype missing");
+            throw std::runtime_error("TN_NATIVE_UPDATE_RANGES: prototype missing for " + name);
+        v8::Local<v8::Value> args[] = {prototype, v8::Boolean::New(isolate_, texture)};
         v8::Local<v8::Value> installed;
-        if (!rangesFactory.As<v8::Function>()->Call(context, target, 1, &prototype).ToLocal(&installed))
-            throw std::runtime_error("TN_NATIVE_UPDATE_RANGES: cannot bind attribute array");
+        if (!rangesFactory.As<v8::Function>()->Call(context, target, 2, args).ToLocal(&installed))
+            throw std::runtime_error("TN_NATIVE_UPDATE_RANGES: cannot bind array for " + name);
     }
     // three's Object3D.raycast(raycaster, intersects): push this object's own hits (no recursion) onto the
     // caller's array. The engine answers them through Raycaster.intersectObject, which runs the object's
@@ -1691,6 +2112,34 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
             tn_diagnostic_t diagnostic{nullptr, 0};
             if (tn_anim_tick(a.context(), a.animHandles_.data(), a.animValues_.data(), count, status, &diagnostic) != TN_OK)
                 throwStatus(isolate, diagnostic);
+        },
+        v8::External::New(isolate_, this)).ToLocalChecked()).Check();
+    // The web back end's __tnAnimationPose, same JS contract: core's `poseMixers` hands it a crowd whose clip times
+    // the game owns. False when a mixer is not this engine's, so that core poses the crowd with its own methods.
+    target->Set(context, str(isolate_, "__tnAnimationPose"), v8::Function::New(context,
+        [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+            v8::Isolate* isolate = info.GetIsolate();
+            Adapter& a = *static_cast<Adapter*>(info.Data().As<v8::External>()->Value());
+            if (info.Length() < 2 || !info[0]->IsArray() || !info[1]->IsNumber()) {
+                isolate->ThrowException(v8::Exception::TypeError(
+                    str(isolate, "TN_ANIM_ARGUMENT: __tnAnimationPose(mixers: array, delta: number)")));
+                return;
+            }
+            const auto mixers = info[0].As<v8::Array>();
+            const uint32_t count = mixers->Length();
+            a.animHandles_.resize(count);
+            for (uint32_t i = 0; i < count; ++i) {
+                v8::Local<v8::Value> mixer;
+                if (!mixers->Get(isolate->GetCurrentContext(), i).ToLocal(&mixer)) return;
+                if (!a.unwrap(mixer, a.animHandles_[i])) return info.GetReturnValue().Set(false);
+            }
+            if (count != 0) {
+                tn::abi::noteCrossing("tn_anim_pose");
+                tn_diagnostic_t diagnostic{nullptr, 0};
+                if (tn_anim_pose(a.context(), a.animHandles_.data(), count, info[1].As<v8::Number>()->Value(), &diagnostic) != TN_OK)
+                    return throwStatus(isolate, diagnostic);
+            }
+            info.GetReturnValue().Set(true);
         },
         v8::External::New(isolate_, this)).ToLocalChecked()).Check();
     // Last, so the math classes replace the native ones as globals.

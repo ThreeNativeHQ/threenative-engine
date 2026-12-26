@@ -100,6 +100,7 @@ A GPU that is idle with a slow `render` phase is an object-count problem, not a 
 | One directional shadow over an open world | `VirtualShadowNode` | Camera-centred, texel-snapped clip levels; movers sort themselves; `trackCaster` pins one, `pinStatic` excludes one |
 | Distance detail swaps | three's `LOD` | Standard, and the engine can still batch it |
 | Raycasts over a large static scene | `GPUSceneBVH` / `ScenePicker` | Built once, queried many times |
+| A measured hot loop over hundreds of items with no built-in | A C++ kernel: `node_modules/create-threenative/agent-docs/references/cpp-kernels.md` | Your own C++, compiled by the build and called once per tick |
 
 ## The shortcuts that cost a frame
 

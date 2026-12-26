@@ -10,7 +10,7 @@
  * also takes one stack for each name read redundantly, so the verdict names the caller.
  *
  * **The rule is derived, never a constant an author revisits.** It fires when the redundant reads,
- * at this host's own measured cost per crossing, take more than `REDUNDANT_SHARE` of the frame: its
+ * at this host's own measured cost per crossing, take more than `REDUNDANT_SHARE` of the frame (and `REDUNDANT_FLOOR_MS`): its
  * median interval or the census frame's own length, the longer, so the guard holds on Xvfb, on a
  * loaded host and across a frame that rebuilds a scene. The line
  * is `TN_BRIDGE_WARNING`, which a playtest fails on (`packages/playtest` perf warnings).
@@ -50,6 +50,12 @@ export const WARMUP_FRAMES = 120;
 export const WINDOW_FRAMES = 120;
 /** The share of the frame that redundant reads may take; past it the waste is worth a named fix. */
 export const REDUNDANT_SHARE = 1 / 50;
+/**
+ * And the milliseconds they must take, whatever the frame: 3% of a 60 Hz frame. The share alone fired on
+ * 0.1 ms of a 5 ms frame. Of 98 lines reported in 30 days, 72 cost under 0.34 ms and 25 cost over 0.5 ms.
+ * A repeated `.array` read is exempt: each one sends the whole buffer, which the price of a crossing leaves out.
+ */
+export const REDUNDANT_FLOOR_MS = 0.5;
 
 interface ICensus {
   dropped: number;
@@ -193,7 +199,9 @@ export function createBridgeMeter(host: IBridgeMeterHost): IBridgeMeter {
     const frameMs = Math.max(medianFrameMs(), intervals[intervals.length - 1] as number);
     const crossingUs = costMicros();
     const redundantMs = (redundant * crossingUs) / 1000;
-    if (!(redundantMs > frameMs * REDUNDANT_SHARE)) return;
+    const sendsArrays = [...done.redundantByName.keys()].some((name) => name.endsWith(".array"));
+    const floorMs = sendsArrays ? 0 : REDUNDANT_FLOOR_MS;
+    if (!(redundantMs > Math.max(frameMs * REDUNDANT_SHARE, floorMs))) return;
     const top = [...done.redundantByName]
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5)

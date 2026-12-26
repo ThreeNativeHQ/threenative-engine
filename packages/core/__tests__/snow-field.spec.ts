@@ -613,3 +613,95 @@ describe("SnowField validation", () => {
     expect(snow.memoryBytes).toBe(cells * 5 * Float32Array.BYTES_PER_ELEMENT);
   });
 });
+
+describe("SnowField recovery windows", () => {
+  it("rewrites two distant tracks as two windows, with the same surface", () => {
+    const build = (): SnowField => {
+      const field = new Heightfield({
+        columns: 101,
+        depth: 50,
+        heights: new Float32Array(101 * 101),
+        origin: { x: 0, z: 0 },
+        rows: 101,
+        width: 50,
+      });
+      const snow = new SnowField({ field });
+      for (const corner of [-18, 18])
+        snow.stamp({
+          area: 0.07,
+          footprint: snowDiscFootprint(0.6),
+          load: 800,
+          x: corner,
+          z: corner,
+        });
+      snow.takeDirtyRegions();
+      return snow;
+    };
+    const snow = build();
+    const version = snow.version;
+    snow.recover(1 / 60, 0.5, 0.4);
+    expect(snow.version).toBe(version + 1);
+    const windows = snow.takeDirtyRegions();
+    expect(windows).toHaveLength(2);
+    const written = windows.reduce((sum, window) => sum + window.columns * window.rows, 0);
+    expect(written).toBeLessThan(400);
+    // Every sample equals a full rewrite: the cells between the windows never changed.
+    const recovered = snow.field.heights;
+    const rewritten = build();
+    rewritten.recover(1 / 60, 0.5, 0.4);
+    const depth = rewritten.depth;
+    rewritten.setDepth(depth + 0.1);
+    rewritten.setDepth(depth);
+    expect(recovered).toEqual(rewritten.field.heights);
+  });
+
+  it("keeps the whole surface when the tracks pass the window cap", () => {
+    // 36 tracks, one in each recovery block, are more than the 32 windows a field keeps apart.
+    const spots = [0, 1, 2, 3, 4, 5].map((block) => -21 + 8 * block);
+    const build = (): SnowField => {
+      const snow = new SnowField({
+        field: new Heightfield({
+          columns: 101,
+          depth: 50,
+          heights: new Float32Array(101 * 101),
+          origin: { x: 0, z: 0 },
+          rows: 101,
+          width: 50,
+        }),
+      });
+      for (const x of spots)
+        for (const z of spots)
+          snow.stamp({ area: 0.07, footprint: snowDiscFootprint(0.6), load: 800, x, z });
+      snow.takeDirtyRegions();
+      return snow;
+    };
+    const snow = build();
+    const version = snow.version;
+    snow.recover(1 / 60, 0.5, 0.4);
+    expect(snow.version).toBe(version + 1);
+    const windows = snow.takeDirtyRegions();
+    expect(windows.length).toBeGreaterThan(0);
+    expect(windows.length).toBeLessThanOrEqual(32);
+    for (const x of spots)
+      for (const z of spots) {
+        const column = (x + 25) * 2;
+        const row = (z + 25) * 2;
+        expect(
+          windows.some(
+            (w) =>
+              column >= w.column &&
+              column < w.column + w.columns &&
+              row >= w.row &&
+              row < w.row + w.rows,
+          ),
+        ).toBe(true);
+      }
+    const rewritten = build();
+    rewritten.recover(1 / 60, 0.5, 0.4);
+    // Another depth and back writes every sample; the same depth would return before the write.
+    const depth = rewritten.depth;
+    rewritten.setDepth(depth + 0.1);
+    rewritten.setDepth(depth);
+    expect(snow.field.heights).toEqual(rewritten.field.heights);
+  });
+});

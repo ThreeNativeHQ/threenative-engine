@@ -20,6 +20,15 @@
 namespace tn::engine {
 
 /**
+ * Frees a texture that its owner replaces. A release alone is not enough in a browser: the memory then waits for the
+ * page's garbage collector, which does not see graphics memory. Work that is already submitted still finishes.
+ */
+inline void destroyTexture(WGPUTexture texture) {
+    wgpuTextureDestroy(texture);
+    wgpuTextureRelease(texture);
+}
+
+/**
  * WebGPU callbacks fire during a non-blocking poll; their results land here and run only when the
  * engine drains the queue at a frame boundary (PRD-509, §12). Nothing in the engine waits on the
  * device, so the same code runs on browser WebGPU.
@@ -117,10 +126,30 @@ public:
 
     /** The queue copies the bytes before returning, so the caller's memory is free at once. */
     GpuStatus writeBuffer(Handle buffer, uint64_t offset, const void* data, uint64_t size);
+    /** Copies the same byte range from one buffer to another on the GPU, before any later write. False copies nothing. */
+    bool copyBuffer(Handle from, Handle to, uint64_t offset, uint64_t size);
     /** Bytes sent through queue writes so far; the geometry cache test bounds it. */
     uint64_t queueWriteBytes() const { return queueWriteBytes_; }
-    // `borrowed`: the caller keeps `pixels` alive until the GPU thread's next wait(), so a posted write needs no copy.
-    GpuStatus writeTexture(Handle texture, const void* pixels, uint64_t size, bool borrowed = false);
+    /** Bytes that writeTextureParts sent so far. */
+    uint64_t texturePartBytes() const { return texturePartBytes_; }
+    GpuStatus writeTexture(Handle texture, const void* pixels, uint64_t size);
+    struct TextureRect {
+        uint32_t x, y, width, height;
+    };
+    /** Writes only `parts` of a picture whose rows are `stride` bytes apart; none means all of it. The caller keeps
+     *  `pixels` alive until the GPU thread's next wait(), so a posted write needs no copy. */
+    GpuStatus writeTextureParts(Handle texture, const uint8_t* pixels, uint32_t stride, std::vector<TextureRect> parts = {});
+    /** A picture of another process on the same graphics card: a Linux DMA-BUF with one B,G,R,A plane. */
+    struct SharedPicture {
+        uint64_t buffer = 0;                // for `done`
+        uint64_t memory = 0, modifier = 0;  // the same number for each picture in the same memory; its DRM layout
+        uint32_t width = 0, height = 0, stride = 0, offset = 0;
+        int fd = -1, fence = -1;  // borrowed until `done`; a sync file that signals when it is drawn, taken over here
+    };
+    /** Given the buffer and a sync file (or -1) that signals when the copy has ended, on the thread that submitted it. */
+    using SharedDone = std::function<void(uint64_t buffer, int fence)>;
+    /** Copies `picture` into a texture of its size on the graphics card. No CPU reads a pixel of it. */
+    GpuStatus copySharedPicture(Handle texture, const SharedPicture& picture, SharedDone done);
 
     /** Completes on a later drain of the event queue, never inside this call. */
     GpuStatus readBuffer(Handle buffer, uint64_t offset, uint64_t size, ReadbackCallback done);
@@ -211,11 +240,17 @@ private:
         // Completed readback leases wait here, by exact size, until the next read of that size.
         std::mutex stagingMutex;
         std::vector<IdleStaging> idleStaging;
+        // Mapped buffers a borrowed texture write fills on the GPU thread (writeTexture), all of one size.
+        std::vector<WGPUBuffer> mappedUploads;
+        uint64_t mappedUploadSize = 0;
+        size_t mappedUploadsMade = 0;
         ~Shared();
         void collect();
     };
 
     static void release(Record& record);
+    static WGPUBuffer leaseMappedUpload(const std::shared_ptr<Shared>& shared, WGPUInstance instance, WGPUDevice device, uint64_t size);
+    static void remapUpload(const std::shared_ptr<Shared>& shared, WGPUBuffer buffer, uint64_t size);
     static void recycleStaging(const std::shared_ptr<Shared>& shared, WGPUBuffer staging, uint64_t size);
     WGPUBuffer leaseStaging(uint64_t size);
     static void complete(const std::shared_ptr<void>& owner, uint64_t serial);
@@ -233,6 +268,9 @@ private:
     std::vector<Record> records_;
     std::shared_ptr<Shared> shared_ = std::make_shared<Shared>();
     uint64_t queueWriteBytes_ = 0;
+    struct SharedImports;
+    std::shared_ptr<SharedImports> sharedImports_;  // used on the thread that submits
+    uint64_t texturePartBytes_ = 0;
     bool batching_ = false;
 };
 

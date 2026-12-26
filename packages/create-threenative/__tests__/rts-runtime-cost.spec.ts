@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { OrthographicCamera, Scene, Texture, Vector2 } from "three";
+import { InstancedMesh, OrthographicCamera, Scene, StaticDrawUsage, Texture, Vector2 } from "three";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { lodPixelScale } from "../../core/src/index.js";
@@ -779,6 +779,92 @@ describe("rts kit ordinary-frame runtime cost", () => {
     terrain.root.removeFromParent();
     resources.root.removeFromParent();
     army.root.removeFromParent();
+    army.dispose();
+    models.dispose();
+  });
+
+  it("blurs and uploads the fog only when the vision moved, not on every simulation tick", async () => {
+    const { createTerrain } = await import("../templates/rts/src/render/terrain.js");
+    const uploads: Texture[] = [];
+    const setter = vi.spyOn(Texture.prototype, "needsUpdate", "set").mockImplementation(function (
+      this: Texture,
+    ) {
+      uploads.push(this);
+    });
+    try {
+      const game = new Game();
+      const terrain = createTerrain();
+      uploads.length = 0;
+      terrain.updateFog(game);
+      expect(uploads, "the first fog").toHaveLength(1);
+      const bytes = uploads[0]?.image as { data: Uint8Array };
+      for (let tick = 0; tick < 6; tick += 1) terrain.updateFog(game);
+      expect(uploads, "the vision stood still").toHaveLength(1);
+
+      const before = bytes.data.slice();
+      const cell = game.visible.indexOf(0);
+      game.visible[cell] = 1;
+      terrain.updateFog(game);
+      expect(uploads, "one cell came into sight").toHaveLength(2);
+      expect(bytes.data).not.toEqual(before);
+      game.visible[cell] = 0;
+      terrain.updateFog(game);
+      expect(bytes.data, "and left it again").toEqual(before);
+    } finally {
+      setter.mockRestore();
+    }
+  });
+
+  it("writes and uploads only the batches with a copy that moved", async () => {
+    const { createArmy } = await import("../templates/rts/src/render/army.js");
+    const { createUnitModels } = await import("../templates/rts/src/render/models.js");
+    const game = new Game();
+    const models = createUnitModels();
+    const army = createArmy(models);
+    const camera = new OrthographicCamera(-53, 53, 30, -30, 1, 600);
+    const none = new Set<number>();
+    const sync = () => army.sync(game, none, 0, DT, camera, 10, 1, camera.position);
+    const parts = () =>
+      army.root.children.filter(
+        (child): child is InstancedMesh => child instanceof InstancedMesh && child.castShadow,
+      );
+    const versions = () => parts().map((part) => part.instanceMatrix.version);
+    sync();
+    const drawn = versions();
+    sync();
+    expect(versions(), "nothing moved").toEqual(drawn);
+
+    const worker = game.entities.find((entity) => entity.team === 0 && !entity.building);
+    if (worker === undefined) throw new Error("the match starts with a worker");
+    worker.x += 1;
+    sync();
+    const moved = versions();
+    const changed = moved.filter((version, index) => version !== drawn[index]).length;
+    expect(changed).toBe(models.parts(worker.type, 0).length);
+
+    // three sends the whole buffer of a dynamic attribute in each draw that has no range.
+    for (const part of parts()) expect(part.instanceMatrix.usage).toBe(StaticDrawUsage);
+
+    // A copy that comes back is sent again, also at its old place.
+    const workers = game.entities.filter((entity) => entity.type === worker.type && !entity.team);
+    const last = workers.at(-1);
+    if (last === undefined || last === worker) throw new Error("the match starts with workers");
+    last.garrisonId = 1;
+    worker.x += 1;
+    sync();
+    const without = versions();
+    last.garrisonId = null;
+    sync();
+    expect(versions(), "a worker left its shelter").not.toEqual(without);
+    moved.splice(0, moved.length, ...versions());
+
+    // A site that grows is drawn again too.
+    const site = game.entities.find((entity) => entity.team === 0 && entity.building);
+    if (site === undefined) throw new Error("the match starts with a building");
+    site.built = false;
+    site.progress = 0.5;
+    sync();
+    expect(versions()).not.toEqual(moved);
     army.dispose();
     models.dispose();
   });

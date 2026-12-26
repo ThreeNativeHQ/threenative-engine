@@ -209,10 +209,11 @@ inline bool sameUniforms(const Material& a, const Material& b) {
            a.polygonOffsetUnits == b.polygonOffsetUnits &&
            a.blending == b.blending && a.blendFactors() == b.blendFactors() &&
            a.side == b.side && a.visible == b.visible &&
-           a.toneMapped == b.toneMapped && a.fog == b.fog &&
-           ((a.opacity == b.opacity) & (a.alphaTest == b.alphaTest) & (a.alphaHash == b.alphaHash) & (a.alphaToCoverage == b.alphaToCoverage) & eq(a.emissive, b.emissive) &
+           a.toneMapped == b.toneMapped && a.fog == b.fog && a.lights == b.lights &&
+           ((a.opacity == b.opacity) & (a.alphaTest == b.alphaTest) & (a.alphaHash == b.alphaHash) & (a.alphaToCoverage == b.alphaToCoverage) & (a.depthPrepass == b.depthPrepass) & eq(a.emissive, b.emissive) &
             (a.emissiveIntensity == b.emissiveIntensity) & (a.roughness == b.roughness) &
             (a.metalness == b.metalness) & eq(a.specular, b.specular) & (a.shininess == b.shininess) &
+            (a.combine == b.combine) & (a.reflectivity == b.reflectivity) &
             (a.ior == b.ior) & (a.specularIntensity == b.specularIntensity) & eq(a.specularColor, b.specularColor) &
             (a.clearcoat == b.clearcoat) & (a.clearcoatRoughness == b.clearcoatRoughness) &
             (a.clearcoatNormalScale.x == b.clearcoatNormalScale.x) & (a.clearcoatNormalScale.y == b.clearcoatNormalScale.y) &
@@ -289,6 +290,8 @@ inline std::size_t uniformHash(const Material& m) {
                      m.specular.g,
                      m.specular.b,
                      m.shininess,
+                     m.combine,
+                     m.reflectivity,
                      m.ior,
                      m.specularIntensity,
                      m.specularColor.r,
@@ -305,6 +308,7 @@ inline std::size_t uniformHash(const Material& m) {
                      m.anisotropyRotation,
                      m.dispersion,
                      m.envMapIntensity,
+                     double(m.lights),
                      double(m.fog),
                      double(m.vertexColors),
                      double(m.flatShading),
@@ -713,7 +717,12 @@ inline Decision decide(Object3D& scene, int minMeshes = 200, bool skinnedVerdict
         for (Mesh* mesh : group.members)
             if (!materialClaimed.count(mesh) && !uniformClaimed(mesh)) predicted += 1;
     }
-    if (predicted > d.sourceRenderables * kWorthwhileDrawRatio) {
+    // The ratio is what core's mirror of the whole scene must save. The renderer (`drawnOnly`) builds no mirror and
+    // reads this for its rigs alone, so one group of them is worth its draw whatever the rest of the scene is.
+    const bool rigsBatch = drawnOnly && std::any_of(skinnedGroups.begin(), skinnedGroups.end(), [](const auto& group) {
+        return int(group.second.members.size()) >= kMinBatchMembers;
+    });
+    if (!rigsBatch && predicted > d.sourceRenderables * kWorthwhileDrawRatio) {
         d.reasonCode = "notWorthwhile";
         // declineCause: a mesh drawing alone whose content class has too few meshes in the scene is
         // held back by its geometry, one whose class has enough by its material or flags.

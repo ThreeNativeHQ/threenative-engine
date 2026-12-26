@@ -32,7 +32,7 @@ export const canvas = {
 // mode, __tnPointerCapture): core's captureMouse/releaseMouse, with the pointerlockchange they await.
 const pointerLock = (on) => {
   globalThis.__tnPointerCapture(on);
-  for (const callback of [...(listeners.get("pointerlockchange") ?? [])]) callback({ type: "pointerlockchange" });
+  for (const callback of [...(listeners.get("pointerlockchange") ?? [])]) callback({ type: "pointerlockchange", captured: on });
 };
 // The legacy host installs the drawing surface as a global too; a script entry (the load test) reads it there.
 globalThis.canvas = canvas;
@@ -40,12 +40,14 @@ globalThis.canvas = canvas;
 // the player's input reaches the window's listeners as it reaches the canvas's.
 globalThis.addEventListener = canvas.addEventListener;
 globalThis.removeEventListener = canvas.removeEventListener;
+// The window lost the focus: the lock ends, and core's input map hears it, as from a browser.
+globalThis.__tnPointerLost = () => pointerLock(false);
 canvas.requestPointerLock = () => pointerLock(true);
 canvas.exitPointerLock = () => pointerLock(false);
 // A real monotonic clock, as a page has: ticks and timers keep their fixed-step time, but
 // intra-frame phases and startup milestones must read real milliseconds.
 globalThis.performance = { now: typeof globalThis.__tnWallMs === "function" ? globalThis.__tnWallMs : () => time };
-globalThis.console = Object.fromEntries(["log", "info", "warn", "error"].map((name) => [name, (...args) => globalThis.tn.log(...args)]));
+globalThis.console = Object.fromEntries(["debug", "log", "info", "warn", "error"].map((name) => [name, (...args) => globalThis.tn.log(...args)]));
 globalThis.requestAnimationFrame = (callback) => {
   frames.set(++nextId, callback);
   return nextId;
@@ -70,7 +72,10 @@ const runnerAttached = () => globalThis.TN_PLAYTEST_ENDPOINT !== undefined;
 // A window the person resized reaches core's viewport (camera aspect) before the next frame draws.
 const resizeCallbacks = new Set();
 let lastSize = "";
+let soundsDue = false;
 globalThis.tn.onFrame((frameMs) => {
+  // No tick since the last picture: a runner holds the ticks until the scene it asks for has loaded.
+  if (turnTicks >= TICKS_PER_PICTURE) openTurn();
   const { width, height } = surface();
   const size = `${width}x${height}`;
   if (size !== lastSize) {
@@ -84,6 +89,10 @@ globalThis.tn.onFrame((frameMs) => {
   // Keep both on one clock so a capture cannot move the next timestamp backwards.
   const timestamp = runnerAttached() ? globalThis.performance.now() : frameMs;
   for (const callback of pending) callback(timestamp);
+  // Each voice reads its world matrix, so a catch-up frame pushes the poses once, not once per tick.
+  if (soundsDue) audio.updateAudio();
+  soundsDue = false;
+  turnTicks = TICKS_PER_PICTURE; // the next tick opens a turn, after the wait for the screen
 });
 
 // A person's input from the player's window (SDL through the legacy host's DOM translation), as the events
@@ -99,19 +108,57 @@ globalThis.__tnDispatchInput = (event) => {
 // `assets.resolve()` answers `tnpk:<path>` on the player, and a game reads that URL with fetch (procedural-animals
 // loads its `.animal` packs so). This fetch serves the installed package's Buffer entries and nothing else: a
 // network URL is refused by name. Blob and data URLs use the local shim.
+// The package answers at once, so a chain of loads would hold the thread until the last one and the window
+// would show nothing, not even a loading screen. A browser's fetch settles in a later task. Here a load that
+// starts after its turn's budget is spent waits for a later turn, so frames are presented between the loads.
+// The budget is per picture: the ticks that catch up with a slow one share it, or five loads would run in a row.
+const TURN_BUDGET_MS = 12;
+const TICKS_PER_PICTURE = 6;
+let turnTicks = TICKS_PER_PICTURE;
+let turnBegan = globalThis.performance.now();
+const turnWaiters = [];
+const openTurn = () => {
+  turnTicks = 0;
+  turnBegan = undefined; // set by the turn's first load: the game's own work must not spend the budget of every turn
+  turnWaiters.splice(0).forEach((go, index) => go(index === 0)); // the oldest load always gets its turn
+};
+const turnSpent = () => {
+  const now = globalThis.performance.now();
+  turnBegan ??= now;
+  return now - turnBegan > TURN_BUDGET_MS;
+};
+globalThis.__tnTurn = async () => {
+  while (turnSpent()) if (await new Promise((go) => turnWaiters.push(go))) return;
+};
 const fetchEmbedded = globalThis.__tnFetchEmbedded;
 delete globalThis.__tnFetchEmbedded;
 globalThis.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : String(input?.url ?? input);
+  await globalThis.__tnTurn();
   if (fetchEmbedded && /^(?:blob|data):/i.test(url)) return fetchEmbedded(input, init);
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url))
     throw new TypeError(`TN_NATIVE_FETCH_NETWORK_UNSUPPORTED: ${url} (the native player reads only its installed package)`);
   init?.signal?.throwIfAborted?.();
   // core-textures' logicalPath, inlined: that module reads engine globals at import, which this host precedes.
   const hash = url.indexOf("#");
-  const path = url.startsWith("tnpk:") ? url.slice(5) : hash < 0 ? url : url.slice(hash + 1);
+  const written = url.startsWith("tnpk:") ? url.slice(5) : hash < 0 ? url : url.slice(hash + 1);
+  // As a URL does: a cooked model names its shared images `../shared/images/...` beside itself.
+  const parts = [];
+  for (const part of written.split("/")) {
+    if (part === "..") { if (parts.length > (parts[0] === "" ? 1 : 0)) parts.pop(); }
+    else if (part !== ".") parts.push(part);
+  }
+  const path = parts.join("/");
   return new Response(globalThis.tn.loadAsset("buffer", path).value, { url });
 };
+
+// V8 leaves the streaming calls to its embedder, so without these only a browser has them. The package is
+// already here: read the whole response, then compile it.
+if (typeof WebAssembly === "object" && !WebAssembly.instantiateStreaming) {
+  const bytes = async (source) => (await source).arrayBuffer();
+  WebAssembly.compileStreaming = async (source) => WebAssembly.compile(await bytes(source));
+  WebAssembly.instantiateStreaming = async (source, imports) => WebAssembly.instantiate(await bytes(source), imports);
+}
 
 // The host supplies a POST-only primitive on dev launches. It owns the destination and TLS.
 const postTelemetry = globalThis.__tnPostTelemetry;
@@ -159,7 +206,9 @@ if (typeof postTelemetry === "function" && globalThis.__TN_BUILD_ID__ === undefi
   });
 }
 
-function pumpTimers(limit = Number.POSITIVE_INFINITY) {
+// A timer that a callback sets waits for the next pump, as on a page: a callback that sets itself again
+// with no delay would otherwise hold this loop forever.
+function pumpTimers(limit = nextId) {
   for (const [id, timer] of timers) {
     if (id > limit) break;
     if (timer.due > time) continue;
@@ -171,6 +220,8 @@ function pumpTimers(limit = Number.POSITIVE_INFINITY) {
 
 globalThis.tn.onUpdate((dt) => {
   time += dt * 1000;
+  // A startup check draws no picture, so ticks alone open a turn too.
+  if (++turnTicks >= TICKS_PER_PICTURE) openTurn();
   // Every held key by code (KeyW, ArrowUp), as keydown/keyup events with the DOM key beside the code.
   const now = new Set(globalThis.__tnHeldCodes());
   const send = (type, code) => {
@@ -191,7 +242,7 @@ globalThis.tn.onUpdate((dt) => {
       try { void bridge.advance(1, { render: false }); } finally { globalThis.__tnGameSpan?.(GAME_SPANS.playtest, 1); }
     }
   }
-  audio.updateAudio();
+  soundsDue = true;
 });
 
 const readSize = () => {

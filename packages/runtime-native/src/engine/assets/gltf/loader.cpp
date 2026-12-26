@@ -23,6 +23,7 @@
 #endif
 #include "engine/animation/skinning/skeleton.h"
 #include "engine/assets/gltf/image_decode.h"
+#include "engine/assets/gltf/accessor_copy.h"
 #include "engine/foundation/job_pool.h"
 #include "engine/foundation/json.h"
 #include "engine/scene/geometry.h"
@@ -165,6 +166,7 @@ class Builder {
         if (!error_.empty()) return fail(result);
         resolveMeshes();
         if (!error_.empty()) return fail(result);
+        collectExtras(result);
         if (used_.count("TN_discrete_lod")) collectDiscreteLods(result);
         if (!error_.empty()) return fail(result);
         bindSkins();
@@ -494,6 +496,18 @@ class Builder {
         }
     }
 
+    // assignExtrasToUserData: a mesh's extras go to each primitive's mesh, then the node's own and the scene's.
+    void collectExtras(LoadResult& result) {
+        const auto collect = [&](const std::shared_ptr<Object3D>& object, const char* list, std::size_t at) {
+            const Value* extras = member(item(member(&json_, list), at), "extras");
+            if (object && extras && extras->isObject()) result.extras.push_back({object, json::stringify(*extras)});
+        };
+        for (const MeshUse& use : uses_)
+            for (const auto& mesh : use.meshes) collect(mesh, "meshes", use.mesh);
+        for (std::size_t n = 0; n < nodes_.size(); ++n) collect(nodes_[n], "nodes", n);
+        for (std::size_t s = 0; s < result.scenes.size(); ++s) collect(result.scenes[s], "scenes", s);
+    }
+
     // The cook's baked detail chains: each names index accessors over the primitive's own vertices. An
     // index the file does not have is left out, and core's reader refuses that chain by name.
     void collectDiscreteLods(LoadResult& result) {
@@ -579,8 +593,8 @@ class Builder {
                 if (name == "NORMAL") normal = accessor(*target.data);
                 if (!error_.empty()) return geometry;
             }
-            if (hasPosition) geometry->morphPositions.push_back(position ? position : zeroLike(geometry->attributes["position"]));
-            if (hasNormal) geometry->morphNormals.push_back(normal ? normal : zeroLike(geometry->attributes["normal"]));
+            if (hasPosition) geometry->morphPositions.push_back(position ? position : zeroLike(geometry->getAttribute("position")));
+            if (hasNormal) geometry->morphNormals.push_back(normal ? normal : zeroLike(geometry->getAttribute("normal")));
         }
         if (primitive.targets_count) geometry->morphTargetsRelative = true;
         return geometry;
@@ -810,9 +824,7 @@ class Builder {
                 return false;
             }
             const std::size_t stride = a.buffer_view->stride ? a.buffer_view->stride : itemBytes;
-            if (stride == itemBytes) std::memcpy(out, base + a.offset, a.count * itemBytes);
-            else
-                for (std::size_t i = 0; i < a.count; ++i) std::memcpy(out + i * itemBytes, base + a.offset + i * stride, itemBytes);
+            copyAccessorItems(out, base + a.offset, a.count, stride, itemBytes);
         }
         if (a.is_sparse) {
             const cgltf_accessor_sparse& s = a.sparse;
@@ -1055,7 +1067,7 @@ class Builder {
             applySampler(*made, index);
             if (!decoded) {
                 decodeImage(*made);
-                if (!key.empty() && (!made->data.empty() || made->compressed())) decodedUriImage(key, made->imageSource);
+                if (!key.empty() && (!made->data().empty() || made->compressed())) decodedUriImage(key, made->imageSource);
             }
             texture = made;
         }
@@ -1123,10 +1135,18 @@ class Builder {
         return static_cast<int>(number(member(basisu ? basisu : webp ? webp : def, "source"), -1));
     }
 
+    /** The host's own picture for this image, asked for once: every texture over it shares the answer. */
+    std::shared_ptr<const ExternalImage> hostImage(int source) {
+        if (!options_.externalImage) return nullptr;
+        const auto [entry, asked] = hostImages_.try_emplace(source);
+        if (asked) entry->second = options_.externalImage(static_cast<std::size_t>(source));
+        return entry->second;
+    }
+
     /** The decode-once key of an image read through readUri; empty for embedded or host-decoded images. */
     std::string sharedImageKey(int source) {
-        if (source < 0 || static_cast<std::size_t>(source) >= data_.images_count || options_.externalImage ||
-            !options_.readUri)
+        if (source < 0 || static_cast<std::size_t>(source) >= data_.images_count || !options_.readUri ||
+            hostImage(source))
             return {};
         // Once per image per load: predecodeImages and every texture over the image ask for it.
         if (const auto known = imageKeys_.find(source); known != imageKeys_.end()) return known->second;
@@ -1147,19 +1167,17 @@ class Builder {
 
     void decodeImage(Texture& texture) {
         if (texture.source < 0 || static_cast<std::size_t>(texture.source) >= data_.images_count) return;
-        if (options_.externalImage) {
-            if (auto image = options_.externalImage(static_cast<std::size_t>(texture.source))) {
-                texture.width = image->width;
-                texture.height = image->height;
-                texture.external = std::move(image);
-                return;
-            }
+        if (auto image = hostImage(texture.source)) {
+            texture.width() = image->width;
+            texture.height() = image->height;
+            texture.external() = std::move(image);
+            return;
         }
         if (const auto found = predecoded_.find(texture.source); found != predecoded_.end()) {
-            texture.width = found->second.width;
-            texture.height = found->second.height;
-            texture.data = std::move(found->second.data);
-            texture.mipmaps = std::move(found->second.mipmaps);
+            texture.width() = found->second.width;
+            texture.height() = found->second.height;
+            texture.data() = std::move(found->second.data);
+            texture.mipmaps() = std::move(found->second.mipmaps);
             texture.imageSource->mipmapFormat = found->second.mipmapFormat;
             predecoded_.erase(found);  // a second texture over this image decodes it again, as before
             return;
@@ -1196,7 +1214,7 @@ class Builder {
         }
         if (bytes && imageFormat(bytes, size) != ImageFormat::Unknown &&
             !gltf::decodeImage(bytes, size, *texture.imageSource)) {
-            texture.width = texture.height = 0;
+            texture.width() = texture.height() = 0;
             refuse("TN_NATIVE_GLTF_IMAGE_INVALID image " + std::to_string(texture.source));
         } else if (bytes && imageFormat(bytes, size) == ImageFormat::Ktx2) {
             gltf::reportKtx2(*texture.imageSource);
@@ -1213,7 +1231,6 @@ class Builder {
      * image that fails here decodes again there, which refuses the model by name as before.
      */
     void predecodeImages() {
-        if (options_.externalImage) return;
         struct Job {
             int source;
             std::span<const uint8_t> bytes;
@@ -1227,6 +1244,7 @@ class Builder {
             const int source = textureSource(item(textures, index));
             if (source < 0 || static_cast<std::size_t>(source) >= data_.images_count || queued[source]) continue;
             queued[source] = true;
+            if (hostImage(source)) continue;
             const cgltf_image& image = data_.images[source];
             std::span<const uint8_t> bytes;
             if (image.buffer_view) {
@@ -1403,6 +1421,7 @@ class Builder {
     std::map<std::string, std::shared_ptr<Material>> finalMaterials_;
     std::map<std::size_t, std::shared_ptr<Texture>> textures_;
     std::map<int, std::string> imageKeys_;      // sharedImageKey by glTF image index
+    std::map<int, std::shared_ptr<const ExternalImage>> hostImages_;
     std::map<const cgltf_buffer_view*, DecodedView> decodedViews_;  // meshopt views, decoded once
     std::map<int, TextureSource> predecoded_;  // predecodeImages' pixels by glTF image index, until a texture takes them
 };

@@ -29,6 +29,7 @@
 #include "mystral/webgpu/checked_handle.h"
 #include "mystral/webgpu/async_image_decode.h"
 #include "bindings_presentation.h"
+#include <utility>
 #include <ctime>
 #include <iostream>
 #include <vector>
@@ -228,7 +229,9 @@ static bool acquireMappedUploadStagingBlock(BindingsState* state) {
     while (!mapData.completed && polls < 400) {
 #if defined(MYSTRAL_WEBGPU_WGPU)
         wgpuDevicePoll(state->device, false, nullptr);
+        if (mapData.completed) break;
 #endif
+        ++staging.mapSleeps;
         std::this_thread::sleep_for(std::chrono::microseconds(50));
         polls++;
     }
@@ -301,6 +304,7 @@ void flushUploadStaging(BindingsState* state) {
         return;
     }
 
+    ++staging.flushes;
     staging.retired.push_back(staging.current);
     staging.current = {};
     staging.pendingCopies.clear();
@@ -475,6 +479,9 @@ void destroyBindingsState(BindingsState*& state) {
         }
         if (state->presentation.currentTexture && state->surface) {
             wgpuTextureRelease(state->presentation.currentTexture);
+        }
+        if (state->presentation.linearTexture) {
+            wgpuTextureRelease(state->presentation.linearTexture);
         }
         if (state->presentation.srgbPresentationPipeline) {
             wgpuRenderPipelineRelease(state->presentation.srgbPresentationPipeline);
@@ -1165,7 +1172,7 @@ static js::JSValueHandle handleWebGpuDecodeImageData(BindingsState* state, Bindi
                         // The ImageBitmap-like object the polyfill wraps: dimensions and the RGBA
                         // payload as an ArrayBuffer, built here because only this thread owns V8.
                         result = engine->newObject();
-                        auto arrayBuffer = engine->newArrayBuffer(image.rgba.data(), image.rgba.size());
+                        auto arrayBuffer = engine->newArrayBufferOwned(std::move(image.rgba));
                         engine->setProperty(result, "width", engine->newNumber(image.width));
                         engine->setProperty(result, "height", engine->newNumber(image.height));
                         engine->setProperty(result, "_data", arrayBuffer);
@@ -1917,38 +1924,61 @@ static js::JSValueHandle handleGpuQueueSubmit(BindingsState* state, BindingDesti
 }
 
 
+// Each limit with its WebGPU default (https://www.w3.org/TR/webgpu/#limits).
+#define TN_WGPU_LIMIT_FIELDS(X) \
+    X(maxTextureDimension1D, 8192) X(maxTextureDimension2D, 8192) X(maxTextureDimension3D, 2048) \
+    X(maxTextureArrayLayers, 256) X(maxBindGroups, 4) X(maxBindingsPerBindGroup, 1000) \
+    X(maxDynamicUniformBuffersPerPipelineLayout, 8) X(maxDynamicStorageBuffersPerPipelineLayout, 4) \
+    X(maxSampledTexturesPerShaderStage, 16) X(maxSamplersPerShaderStage, 16) X(maxStorageBuffersPerShaderStage, 8) \
+    X(maxStorageTexturesPerShaderStage, 4) X(maxUniformBuffersPerShaderStage, 12) \
+    X(maxUniformBufferBindingSize, 65536) X(maxStorageBufferBindingSize, 134217728) \
+    X(minUniformBufferOffsetAlignment, 256) X(minStorageBufferOffsetAlignment, 256) X(maxVertexBuffers, 8) \
+    X(maxBufferSize, 268435456) X(maxVertexAttributes, 16) X(maxVertexBufferArrayStride, 2048) \
+    X(maxColorAttachments, 8) X(maxColorAttachmentBytesPerSample, 32) X(maxComputeWorkgroupStorageSize, 16384) \
+    X(maxComputeInvocationsPerWorkgroup, 256) X(maxComputeWorkgroupSizeX, 256) X(maxComputeWorkgroupSizeY, 256) \
+    X(maxComputeWorkgroupSizeZ, 64) X(maxComputeWorkgroupsPerDimension, 65535)
+
+// A GPUSupportedLimits object; null is a query that failed. wgpu-native on Android leaves some limits 0 and
+// still enforces their defaults (maxColorAttachmentBytesPerSample: 32), and a game that reads 0 reads no
+// limit. The device asked for nothing above what the adapter reported, so the default is what holds.
+js::JSValueHandle limitsObject(BindingsState* state, const WGPULimits* limits) {
+    auto out = state->engine->newObject();
+    if (!limits) {
+        static bool reported = false;
+        if (!std::exchange(reported, true))
+            std::cerr << "TN_GPU_LIMITS_FAILED: the limits query failed; limits is empty" << std::endl;
+        return out;
+    }
+    std::string unreported;
+#define TN_WGPU_LIMIT(name, fallback)                                                                \
+    {                                                                                                \
+        double value = static_cast<double>(limits->name);                                            \
+        if (value == 0) {                                                                            \
+            value = fallback;                                                                        \
+            unreported += " " #name;                                                                 \
+        }                                                                                            \
+        state->engine->setProperty(out, #name, state->engine->newNumber(value));                     \
+    }
+    TN_WGPU_LIMIT_FIELDS(TN_WGPU_LIMIT)
+#undef TN_WGPU_LIMIT
+    static bool reported = false;
+    if (!unreported.empty() && !std::exchange(reported, true))
+        std::cout << "TN_GPU_LIMITS_UNREPORTED: WebGPU defaults stand in for" << unreported << std::endl;
+    return out;
+}
+
 // GPUSupportedLimits answered from the real adapter/device: the device is created with the
 // adapter's limits (context.cpp), so a hand-written subset misreports what the GPU allows and
 // hides limits (maxBufferSize, compute workgroup sizes) that games check before allocating.
-#define TN_WGPU_LIMIT_FIELDS(X) \
-    X(maxTextureDimension1D) X(maxTextureDimension2D) X(maxTextureDimension3D) X(maxTextureArrayLayers) \
-    X(maxBindGroups) X(maxBindingsPerBindGroup) X(maxDynamicUniformBuffersPerPipelineLayout) \
-    X(maxDynamicStorageBuffersPerPipelineLayout) X(maxSampledTexturesPerShaderStage) X(maxSamplersPerShaderStage) \
-    X(maxStorageBuffersPerShaderStage) X(maxStorageTexturesPerShaderStage) X(maxUniformBuffersPerShaderStage) \
-    X(maxUniformBufferBindingSize) X(maxStorageBufferBindingSize) X(minUniformBufferOffsetAlignment) \
-    X(minStorageBufferOffsetAlignment) X(maxVertexBuffers) X(maxBufferSize) X(maxVertexAttributes) \
-    X(maxVertexBufferArrayStride) X(maxColorAttachments) X(maxColorAttachmentBytesPerSample) \
-    X(maxComputeWorkgroupStorageSize) X(maxComputeInvocationsPerWorkgroup) X(maxComputeWorkgroupSizeX) \
-    X(maxComputeWorkgroupSizeY) X(maxComputeWorkgroupSizeZ) X(maxComputeWorkgroupsPerDimension)
 template <typename Handle, typename Query>
 static js::JSValueHandle realLimits(BindingsState* state, Handle handle, Query query) {
-    auto out = state->engine->newObject();
 #if defined(MYSTRAL_WEBGPU_DAWN) || defined(MYSTRAL_WEBGPU_WGPU_MODERN)
     WGPULimits limits = {};
-    if (query(handle, &limits) != WGPUStatus_Success) return out;
-#define TN_WGPU_LIMIT(name) state->engine->setProperty(out, #name, state->engine->newNumber(static_cast<double>(limits.name)));
-#elif defined(MYSTRAL_WEBGPU_WGPU)
-    WGPUSupportedLimits supported = {};
-    if (!query(handle, &supported)) return out;
-    const WGPULimits& limits = supported.limits;
-#define TN_WGPU_LIMIT(name) state->engine->setProperty(out, #name, state->engine->newNumber(static_cast<double>(limits.name)));
+    return limitsObject(state, query(handle, &limits) == WGPUStatus_Success ? &limits : nullptr);
 #else
-#define TN_WGPU_LIMIT(name)
-    (void)handle; (void)query;
+    WGPUSupportedLimits supported = {};
+    return limitsObject(state, query(handle, &supported) ? &supported.limits : nullptr);
 #endif
-    TN_WGPU_LIMIT_FIELDS(TN_WGPU_LIMIT)
-#undef TN_WGPU_LIMIT
-    return out;
 }
 
 static js::JSValueHandle handleGpuAdapterRequestDevice(BindingsState* state, BindingDestination bindingDestination, const std::vector<js::JSValueHandle>& args) {
@@ -3009,7 +3039,8 @@ void endDawnFrame(BindingsState* state) {
     // individual queue.submit (a frame may contain several submits).
     emitAndroidJsNativeProfile(state, 0, state->profiling.lastPresentNs);
 #endif
-    // Composite Canvas 2D content to WebGPU if the main canvas uses 2D context
+    const uint64_t presentsBefore = state->profiling.presentCount;
+    // Composite Canvas 2D content to WebGPU if the main canvas uses 2D context (this path presents the frame itself)
     compositeCanvas2DToWebGPU(state);
 
     // The native UI layer, over whatever the world left in the frame's colour target and before
@@ -3023,7 +3054,6 @@ void endDawnFrame(BindingsState* state) {
     }
 
     // Every pass this frame has been submitted; put the one image on screen.
-    const uint64_t presentsBefore = state->profiling.presentCount;
     const steady::time_point presentBegin = steady::now();
     presentPendingSurface(state);
     const uint64_t presentNs = static_cast<uint64_t>(

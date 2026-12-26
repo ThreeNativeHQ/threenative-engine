@@ -7,7 +7,9 @@
 
 #include "engine/foundation/math/Vector.h"
 
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,11 +36,13 @@ public:
     std::string type = "Curve";
     double arcLengthDivisions = 200;
     mutable bool needsUpdate = false;
-    /** three's `cacheArcLengths`: empty until the first getLengths (three's null). */
+    void editArcLengths(const std::vector<double>& values) { cacheArcLengths_ = values; }
+    [[nodiscard]] uint64_t arcRevision() const { return arcRevision_; }
     [[nodiscard]] const std::vector<double>& cachedArcLengths() const { return cacheArcLengths_; }
 
 private:
     mutable std::vector<double> cacheArcLengths_;
+    mutable uint64_t arcRevision_ = 0;
 };
 
 using Curve = CurveT<Vector3>;
@@ -84,9 +88,9 @@ public:
         type = "LineCurve3";
     }
     [[nodiscard]] Vector3 getPoint(double t) const override;
-    [[nodiscard]] Vector3 getPointAt(double u) const override { return getPoint(u); }
+    [[nodiscard]] Vector3 getPointAt(double u) const override;
     [[nodiscard]] Vector3 getTangent(double t) const override;
-    [[nodiscard]] Vector3 getTangentAt(double u) const override { return getTangent(u); }
+    [[nodiscard]] Vector3 getTangentAt(double u) const override;
 
     std::shared_ptr<Vector3> v1, v2;
 };
@@ -109,9 +113,9 @@ class LineCurve final : public Curve2 {
 public:
     LineCurve(Vector2 v1, Vector2 v2) : v1(v1), v2(v2) { type = "LineCurve"; }
     [[nodiscard]] Vector2 getPoint(double t) const override;
-    [[nodiscard]] Vector2 getPointAt(double u) const override { return getPoint(u); }
+    [[nodiscard]] Vector2 getPointAt(double u) const override;
     [[nodiscard]] Vector2 getTangent(double t) const override;
-    [[nodiscard]] Vector2 getTangentAt(double u) const override { return getTangent(u); }
+    [[nodiscard]] Vector2 getTangentAt(double u) const override;
     Vector2 v1, v2;
 };
 
@@ -163,10 +167,12 @@ public:
     [[nodiscard]] double getLength() const override;
     void updateArcLengths() override;
     [[nodiscard]] const std::vector<double>& getCurveLengths() const;
-    /** three's `cacheLengths`: empty until the first getCurveLengths (three's null). */
-    [[nodiscard]] const std::vector<double>& cachedCurveLengths() const { return cacheLengths_; }
+    /** three's `cacheLengths`: null before the first query, then an array even on an empty path. */
+    [[nodiscard]] const std::optional<std::vector<double>>& cachedCurveLengths() const { return cacheLengths_; }
     [[nodiscard]] std::vector<Vector2> getSpacedPoints(double divisions = 40) const override;
+    [[nodiscard]] std::vector<Vector2> getSpacedPoints(double divisions, std::vector<bool>* missing) const;
     [[nodiscard]] std::vector<Vector2> getPoints(double divisions = 12) const override;
+    [[nodiscard]] std::vector<Vector2> getPoints(double divisions, bool& appendedFirst) const;
     Path& closePath();
 
     Path& setFromPoints(const std::vector<Vector2>& points);
@@ -187,7 +193,7 @@ public:
     Vector2 currentPoint;
 
 private:
-    mutable std::vector<double> cacheLengths_;
+    mutable std::optional<std::vector<double>> cacheLengths_;
 };
 
 class Shape final : public Path {

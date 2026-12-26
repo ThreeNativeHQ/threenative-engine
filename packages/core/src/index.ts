@@ -48,6 +48,22 @@ export const version = CORE_VERSION;
  * @example const player = new AnimationPlayer({ clips, root: rig, strideRoot: body });
  */
 export { AnimationPlayer } from "./animation.js";
+/**
+ * Pose a crowd whose clip times the game owns in one call: step every mixer by `delta` (default 0) and compose
+ * the world matrices under each mixer's root, so the caller can read any bone's `matrixWorld` right after. The
+ * Wasm engine runs the rigs on its threads with one crossing for the whole crowd; a loop over `mixer.update`
+ * and `updateMatrixWorld` costs two crossings a rig on one thread. A game that lets clips run on their own
+ * uses `AnimationPlayer`, which batches by itself.
+ * @situation pose many animated characters whose clip time the game owns
+ * @situation update a crowd of AnimationMixers in one call on engine threads
+ * @situation a crowd of zombies, soldiers or villagers whose animation costs too much CPU time
+ * @constraint Compose the parents of the roots first; the call composes from each root down.
+ * @constraint Mixer events (`finished`, `loop`) are dispatched after every rig is posed, in the order given.
+ * @constraint Rigs that share objects, for example a rider under his horse, are posed in order on one thread.
+ * @example for (const man of crowd) man.action.time = man.clipTime;
+ * poseMixers(crowd.map((man) => man.mixer));
+ */
+export { type IPosableMixer, poseMixers } from "./animation-batch.js";
 export type {
   IAnimationPlayerOptions,
   IAnimationPlayOptions,
@@ -236,6 +252,8 @@ export type {
  * @constraint refDistance and rolloffFactor tune positional falloff and apply to playAt only
  * @constraint compressor takes threshold, knee, ratio, attack and release from the game and takes effect on the bus sum
  * @supersedes new Audio(
+ * @situation duck effects while dialogue is playing and restore the latest volume
+ * @constraint duck returns an idempotent release function. The smallest active gain factor wins
  * @example const effects = new AudioBus({ camera });
  */
 export { AudioBus } from "./audio.js";
@@ -334,6 +352,7 @@ export type { ISkyCaptureOptions } from "./render/sky-capture.js";
 /**
  * Register game-owned IComputeDriven objects with the shared compute lifetime.
  * @situation use IComputeDriven for a cloth, fluid, boid, or other GPU simulation
+ * @situation run a compute shader every frame
  * @situation run a cloth or fluid simulation with ordered GPU passes
  * @situation keep IComputeDriven kernels warm before the first visible frame
  * @constraint add the object through ctx.add so it attaches, dispatches, and releases with its scene
@@ -966,6 +985,10 @@ export type { GIMethod, IGIBudgetOptions, IGIBudgetReport } from "./render/gi-bu
  * own frame-rate-dependent work, and `TN_FRAME_BUDGET` reports the resolved target and its source
  * on every window.
  * @situation my game does frame-rate-dependent work and must not hardcode 60
+ * @situation cap the frame rate to save battery
+ * @situation limit the game to 30 or 60 fps
+ * @situation the device overheats, throttles or drains the battery
+ * @situation unlock the frame rate above 60 on a high refresh display
  * @constraint pass the measured display rate when you have one; without it the answer is the 60 fallback and says so
  * @example resolveTargetFps(config, getPlatform()).targetFps;
  */
@@ -1529,6 +1552,7 @@ export type { IVirtualShadowOptions, IVirtualShadowStats } from "./render/virtua
 /**
  * Attach hundreds of built objects to the scene in slices with an 8 ms default budget, presenting a frame between each.
  * @situation add hundreds of built objects to the scene without one multi-second frame
+ * @situation split work over several frames while adding objects
  * @situation stream a detail tier in behind a loading curtain without the page looking hung
  * @constraint the objects, and where each one goes, stay the game's; this decides only when each joins the graph
  * @constraint input order is the attach order and cannot be changed
@@ -1540,6 +1564,15 @@ export type { IVirtualShadowOptions, IVirtualShadowStats } from "./render/virtua
  * });
  */
 export { addInSlices } from "./streaming.js";
+/**
+ * Share the streaming frame budget between custom asset builders, yielding only when spent.
+ * @situation yield between pieces of loading work while building a scene
+ * @situation keep input responsive during procedural asset preparation
+ * @constraint await between bounded pieces of work, since one synchronous piece cannot be interrupted
+ * @constraint before reveal the host can advance without a rendered frame
+ * @example for (const tile of tiles) { buildTile(tile); await yieldForLoading(); }
+ */
+export { yieldForLoading } from "./streaming.js";
 export type {
   IAddInSlicesOptions,
   IAddInSlicesProgress,
@@ -1555,6 +1588,16 @@ export type {
  * @example const species = await loadAll(names, (name) => ctx.assets.model(`flora/${name}.glb`));
  */
 export { loadAll } from "./streaming.js";
+/**
+ * Send a loaded model's pictures to the graphics card now, not in the first frame that draws them.
+ * @situation the first frame after a loading screen freezes while hundreds of textures upload
+ * @situation a model loaded with three's own GLTFLoader behind a loading screen
+ * @constraint `ctx.assets.model` does this by itself while the game starts; call it for a model that came another way
+ * @constraint set `colorSpace`, `flipY` and the filters first: a later change of these sends the picture again
+ * @override leave the call out, and a picture is sent by the first draw that shows it
+ * @example const gun = await new GLTFLoader().loadAsync("/gun.glb"); void uploadTextures(ctx.renderer.raw, gun.scene);
+ */
+export { uploadTextures } from "./streamed-textures.js";
 export type { ILoadAllOptions, ILoadAllProgress } from "./streaming.js";
 export { warmUpScene } from "./warmup.js";
 export type {
@@ -1642,15 +1685,69 @@ export type {
 } from "./grass-field.js";
 
 /**
+ * Draw a dense, realistic meadow on the GPU: hundreds of thousands of blades in four draw calls
+ * @situation realistic dense grass across a whole field or landscape
+ * @situation a realistic grass field with flowers and wind
+ * @situation a first-person walk through tall wild grass, wildflowers and seed heads
+ * @situation grass costs too many draw calls or too much CPU time
+ * @situation GPU-driven grass with compute culling and indirect draws
+ * @situation a wheat field, a lawn over the hills or an open grassy field
+ * @constraint add it with `ctx.add`: it dispatches and culls itself every rendered frame, with no `update` call
+ * @constraint WebGPU only, on the browser and the native host; `GrassField3D` is the choice for a WebGL2 fallback
+ * @constraint `getHeight` is sampled once over `bounds`; call `resample()` after the ground moves
+ * @constraint the look comes from the game or from `meadowGrass()` in `@threenative/procedural-environment/meadow`
+ * @override density, fullDensityRadius, drawDistance, heightSampleSpacing; `clock` pins the wind; the look's own options change every plant
+ * @example
+ * // meadowGrass: @threenative/procedural-environment/meadow
+ * const bounds = { minX: -200, minZ: -200, maxX: 200, maxZ: 200 };
+ * ctx.add(new MeadowGrass3D({ look: meadowGrass({ sun }), getHeight: height, bounds }));
+ */
+export { MeadowGrass3D } from "./meadow-grass.js";
+export type {
+  IGrassAdmitted,
+  IGrassCandidate,
+  IGrassLook,
+  IMeadowGrass3DOptions,
+} from "./meadow-grass.js";
+/**
+ * Draw bushes and trees leaf by leaf on the GPU: thousands of plants in four draw calls
+ * @situation many bushes, shrubs or trees with real leaves, close up and out to the horizon
+ * @situation a treeline, hedge or undergrowth that costs too many draw calls or triangles
+ * @situation tree and bush shade on grass and ground without a shadow map
+ * @constraint add it with `ctx.add`: it dispatches and culls itself every rendered frame, with no `update` call
+ * @constraint WebGPU only, on the browser and the native host
+ * @constraint the plants are fixed once built; a plant that moves or falls is its own mesh
+ * @constraint the ground shade reaches what samples `groundShade(xz)`; the leaves cast into no engine shadow map
+ * @override leafPixels, shade; `clock` pins the sway; the look's own options change every plant
+ * @example
+ * // meadowFoliage, meadowGrass: @threenative/procedural-environment/meadow
+ * const look = meadowFoliage({ plants: [shrub.scene], sun });
+ * const bushes = ctx.add(new LeafFoliage3D({ look, placements: [{ plant: 0, x: 3, y: 0, z: -4 }] }));
+ * ctx.add(new MeadowGrass3D({ look: meadowGrass({ sun, shade: (xz) => bushes.groundShade(xz, 1) }), getHeight, bounds }));
+ */
+export { LeafFoliage3D } from "./leaf-foliage.js";
+export type {
+  IFoliageLook,
+  IFoliagePlacement,
+  IFoliagePrototype,
+  ILeafFoliage3DOptions,
+  ILeafNodes,
+  IStemNodes,
+} from "./leaf-foliage.js";
+export type { IScatterGroup, IScatterView, ScatterEmit } from "./gpu-scatter.js";
+
+/**
  * Stream instanced copies of any baked mesh around a follow point, with distance thinning and levels
  * of detail, from the game's own placement rule.
  * @situation scatter fallen logs, twigs, leaf litter, stones and ferns over a forest floor
  * @situation scatter fallen logs, twigs and leaf litter on the forest floor
  * @situation stream instanced props around the player without one draw per prop
  * @situation place rocks, debris or plants on a heightfield with distance thinning and level of detail
+ * @situation small scattered objects or props cost too many draw calls
  * @constraint call `update(follow)` once per rendered frame
  * @constraint `place` runs once per candidate per tile build: return false for paths and clearings
  * @constraint rotating or scaling the field is not supported; translating it is
+ * @override mergeBelow: opaque tiles with fewer instances share one draw per part and level (default 128, 0 turns it off)
  * @requires npm i -D @threenative/procedural-environment for the bake these instances come from
  * @example
  * const floor = new ScatterField3D({ parts: [{ lods, material }], getHeight, density: 0.05, place });
@@ -1670,6 +1767,7 @@ export type {
  * Dispatch a game-owned particle surface and process function through a pooled system.
  * @situation emit sparks, smoke, or other transient effects
  * @situation update many small visual particles
+ * @situation too many particles drop the frame rate
  * @situation emit floating fireflies or drifting dust motes
  * @situation trail dust, exhaust, or spray behind a moving object
  * @situation emit cannon smoke and muzzle flash particles
@@ -1868,6 +1966,7 @@ export { applyTriplanarUvs } from "./look/environment-preset.js";
 /**
  * Pool travelling bullet-streak meshes for hitscan shots.
  * @situation show where a hitscan round went
+ * @situation pool bullets instead of creating a mesh for each shot
  * @situation show each round a weapon fires, one tracer per trigger press
  * @situation draw incoming fire without spawning projectiles
  * @constraint the surface comes from the game; pooling, travel, and fading belong to the engine
@@ -1888,10 +1987,13 @@ export { PathFollow3D } from "./path-follow.js";
  * Keep a rendered model's feet on a surface while preserving an auditable override.
  * @situation keep a character's feet on the floor
  * @situation correct visual grounding after an animation update
+ * @situation a crowd, horde or army floats, or grounding it makes the frame slow
  * @constraint import from `@threenative/core`; this moves the rendered model, not its physics collider
  * @override enabled controls whether correction is applied while clearance is still measured
  * @example import { GroundSnap } from "@threenative/core";
  * const snap = new GroundSnap(character, { enabled: true });
+ * // A crowd: update every character first, then ground them all in one engine call.
+ * GroundSnap.applyAll(crowd.map((npc) => ({ snap: npc.snap, group: npc.root, surfaceY: npc.floorY, dt })));
  */
 export { GroundSnap } from "./grounding.js";
 /**
@@ -1996,7 +2098,7 @@ export type {
   IFlightState,
   IFlightVector3,
 } from "./flight.js";
-export type { IGroundSnapOptions } from "./grounding.js";
+export type { IGroundSnapOptions, IGroundSnapRequest } from "./grounding.js";
 /**
  * Measure a Three.js pose for grounded or attachment-aware checks.
  * @situation inspect a skinned model's posed bounds
@@ -2070,6 +2172,7 @@ export type {
 /**
  * Raycast the game scene using the framework's picker.
  * @situation select an object under the pointer
+ * @situation raycast against a large scene every frame is slow
  * @situation interact with the first collider or mesh hit
  * @situation find which target a shot hit, so the struck target can score and react
  * @supersedes new Raycaster(
@@ -2336,6 +2439,8 @@ export type {
  * @situation the controller does nothing in Firefox on Linux
  * @situation a second controller or a wheel steals the input from the pad the player holds
  * @situation show a controls hint or key legend that follows the live bindings instead of a hardcoded string
+ * @situation suppress a held fire action after a menu click until release
+ * @constraint suppressUntilRelease consumes current button state and edges for one action
  * @alias gamepad
  * @alias controller
  * @alias joypad
@@ -2378,3 +2483,27 @@ export type {
   IVfxPresetOverrides,
   VfxPresetCategory,
 } from "./vfx/catalog.js";
+
+/**
+ * Count external Three loader completions and custom work toward a startup hold.
+ * @situation keep startup responsive while loading files outside ctx.assets
+ * @constraint counts all completions on the manager, including errors. Call finish in finally to release the hold and restore the prior listener
+ * @example const loads = trackStartupLoads(ctx.startup, manager, "models"); try { await loadModels(); } finally { loads.finish(); }
+ */
+export { trackStartupLoads } from "./streaming.js";
+
+/**
+ * Prepare the latest crowd poses once per rendered frame, then settle attachments after all matrices update.
+ * @situation coalesce crowd animation poses across fixed steps before rendering
+ * @constraint call beginStep once per simulation step. Earlier requests are discarded and their elapsed time is carried forward. Keep gameplay events outside the queue
+ * @example const batch = createPoseBatch(ctx); batch.beginStep(dt); batch.push((elapsed, mixers) => { mixers.push(mixer); });
+ */
+export { createPoseBatch } from "./animation-batch.js";
+
+/**
+ * Signal two slow drawn windows after excluding the worst frame in each.
+ * @situation detect sustained low frame rate without changing graphics settings
+ * @constraint ignore marks the current window ineligible. Compiling windows and fewer than five samples do not count. The threshold is 95% of the target
+ * @example const speed = createSlowdownMonitor(); if (speed.observe(report, 60)) showPerformanceHint();
+ */
+export { createSlowdownMonitor } from "./frame-budget.js";

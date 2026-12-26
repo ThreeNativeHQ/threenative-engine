@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -33,8 +34,10 @@ function findThreenativeManifest(root) {
  * The loader is resolved from the project, not imported by this package: create-threenative
  * already runs these scripts, and a dependency back would be a cycle. A project with no
  * create-threenative is not a create-threenative project, so it is refused by name.
+ *
+ * Returns the loader module too: the engine bundler compiles the game's C++ kernels with it.
  */
-export async function loadProjectConfig(project) {
+export async function loadProject(project) {
   const root = resolve(project);
   if (!existsSync(join(root, 'threenative.config.ts'))) {
     throw new Error(
@@ -65,5 +68,69 @@ export async function loadProjectConfig(project) {
       `TN_CONFIG_LOADER_MISSING: the create-threenative at '${dirname(manifestPath)}' exports no loadConfig, so it is too old to validate '${root}/threenative.config.ts' for a native build. Update it (\`npm install -D create-threenative@latest\`; in an engine checkout, \`pnpm --filter create-threenative build\`).`,
     );
   }
-  return loadConfig(root);
+  return { loader, config: await loadConfig(root) };
+}
+
+/** The validated config alone. */
+export async function loadProjectConfig(project) {
+  return (await loadProject(project)).config;
+}
+
+/**
+ * The `define` values of the game's own Vite config, which its web and Android builds apply.
+ * A project with no Vite or no Vite config has none.
+ */
+export async function loadProjectDefines(project) {
+  const root = resolve(project);
+  let vite;
+  try {
+    vite = createRequire(join(root, 'package.json')).resolve('vite');
+  } catch {
+    return {};
+  }
+  const { loadConfigFromFile } = await import(pathToFileURL(vite).href);
+  const loaded = await loadConfigFromFile({ command: 'build', mode: 'production' }, undefined, root);
+  return Object.fromEntries(
+    Object.entries(loaded?.config.define ?? {}).map(([name, value]) => [
+      name,
+      typeof value === 'string' ? value : JSON.stringify(value),
+    ]),
+  );
+}
+
+/** Whether esbuild takes `value` as it is: a dotted name or a JSON literal. */
+function isLiteral(value) {
+  if (/^[\w$]+(?:\.[\w$]+)*$/u.test(value)) return true;
+  try {
+    JSON.parse(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The same values in the form esbuild accepts, as Vite's own build applies them. esbuild takes only a
+ * literal or a dotted name, so any other expression becomes a global that `head` sets before the game.
+ * `const env = import.meta.env` reads the whole object, so `head` builds that from its members.
+ */
+export function esbuildDefines(values) {
+  const define = {};
+  const head = [];
+  const env = [];
+  for (const [name, value] of Object.entries(values)) {
+    define[name] = value;
+    if (!isLiteral(value)) {
+      define[name] = `globalThis.__TN_DEFINE_${head.length}__`;
+      head.push(`${define[name]} = (${value});`);
+    }
+    // The object reads the global too, so an expression runs once.
+    const member = /^import\.meta\.env\.(\w+)$/u.exec(name)?.[1];
+    if (member !== undefined) env.push(`${member}: ${define[name]}`);
+  }
+  if (define['import.meta.env'] === undefined) {
+    define['import.meta.env'] = env.length === 0 ? '{}' : 'globalThis.__TN_ENV__';
+    if (env.length > 0) head.push(`globalThis.__TN_ENV__ = { ${env.join(', ')} };`);
+  }
+  return { define, head };
 }

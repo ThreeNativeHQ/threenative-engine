@@ -22,7 +22,7 @@ import {
   Matrix4,
   Mesh,
   Object3D,
-  Sphere,
+  type Sphere,
   Vector3,
 } from "three";
 import type { InterleavedBufferAttribute } from "three";
@@ -396,6 +396,14 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
   #focus: IWorldTilesFollowPosition | undefined;
   #lodView: IWorldTilesLodView | undefined;
   readonly #lodErrors: number[] = [];
+  /** The one view record level selection reads, rewritten per tile: selection is synchronous. */
+  readonly #lodViews: (IWorldTilesLodView & { degenerate: boolean; depth: number })[] = [];
+  /** Each tile's finest world sphere and scale, dropped when this node's world matrix changes. */
+  #lodSpheres = new WeakMap<IResidentTile, { sphere: Sphere; scale: number }>();
+  readonly #lodWorld = new Matrix4();
+  /** What level selection read, now and at the last pass that moved no tile. */
+  readonly #lodInputs: number[] = [];
+  readonly #lodSettled: number[] = [];
   #peakBytes = 0;
   #peakTiles = 0;
   #lodTransitions = 0;
@@ -839,8 +847,10 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
     }
     const targets = new Map<IResidentTile, number>();
     const missing: typeof selected = [];
+    const unchanged = view !== undefined && this.#lodUnchanged(view);
     for (const candidate of selected) {
       const resident = this.#resident.get(keyFor(candidate.tileX, candidate.tileZ));
+      if (resident !== undefined && unchanged) continue;
       if (resident !== undefined)
         targets.set(resident, this.#targetLod(resident, candidate.distance));
       // A selected tile keeps its construction progress when sub-tile camera motion changes the
@@ -929,7 +939,8 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
   ): void {
     if (this.#released) return;
     this.#setLodView(view);
-    if (view !== undefined && this.#focus !== undefined) {
+    if (view !== undefined && this.#focus !== undefined && !this.#lodUnchanged(view)) {
+      const epoch = this.#ringEpoch;
       const targets = new Map<IResidentTile, number>();
       for (const tile of this.#resident.values())
         targets.set(
@@ -940,6 +951,9 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
           ),
         );
       this.#applyLodTargets(targets);
+      // A pass that moved a tile may move another from there, so only a still one is remembered.
+      if (this.#ringEpoch === epoch)
+        this.#lodSettled.splice(0, Number.POSITIVE_INFINITY, ...this.#lodInputs);
     }
     const lodFrame = this.#validate ? this.#captureLodFrame() : undefined;
     this.#advanceLodTransitions();
@@ -1480,33 +1494,80 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
         "TerrainTiles needs a positive raster height/pixel budget and hysteresis in [0, 1).",
       );
     this.#lodView = view;
-    view?.camera.updateWorldMatrix(true, false);
+    if (view === undefined) return;
+    view.camera.updateWorldMatrix(true, false);
+    this.updateWorldMatrix(true, false);
+    if (this.#lodWorld.equals(this.matrixWorld)) return;
+    this.#lodWorld.copy(this.matrixWorld);
+    this.#lodSpheres = new WeakMap();
+  }
+
+  /**
+   * Whether the last pass that moved no tile read exactly what this one would: the same camera,
+   * raster, follow point, node pose and ring. Selecting again could then only answer the same, so a
+   * still camera costs this compare instead of a selection for every resident tile.
+   */
+  #lodUnchanged(view: IWorldTilesLodView): boolean {
+    const camera = view.camera as Camera & { fov?: number; near?: number };
+    const inputs = this.#lodInputs;
+    inputs.length = 0;
+    inputs.push(
+      this.#ringEpoch,
+      this.#focus?.x ?? Number.NaN,
+      this.#focus?.z ?? Number.NaN,
+      view.viewportHeight,
+      view.maxPixelError,
+      view.hysteresis,
+      camera.fov ?? 0,
+      camera.near ?? 0,
+    );
+    for (const matrix of [camera.matrixWorldInverse, camera.projectionMatrix, this.#lodWorld])
+      for (let index = 0; index < 16; index += 1) inputs.push(matrix.elements[index] as number);
+    return (
+      this.#lodSettled.length === inputs.length &&
+      this.#lodSettled.every((value, index) => value === inputs[index])
+    );
   }
 
   #targetLod(tile: IResidentTile, distance: number): number {
     const floor = Math.min(lodLevelForDistance(distance, this.#lodDistances), tile.maxLodLevel);
     const view = this.#lodView;
     if (view === undefined) return floor;
-    const finest = tile.levels[0];
-    const bounds = finest?.geometry.boundingSphere;
-    if (finest === undefined || bounds == null) return 0;
-    finest.mesh.updateWorldMatrix(true, false);
-    const sphere = worldSphere(bounds, finest.mesh);
+    let cached = this.#lodSpheres.get(tile);
+    if (cached === undefined) {
+      const finest = tile.levels[0];
+      const bounds = finest?.geometry.boundingSphere;
+      if (finest === undefined || bounds == null) return 0;
+      finest.mesh.updateWorldMatrix(true, false);
+      cached = {
+        sphere: worldSphere(bounds, finest.mesh),
+        scale: finest.mesh.matrixWorld.getMaxScaleOnAxis(),
+      };
+      this.#lodSpheres.set(tile, cached);
+    }
     // The raw depth, deliberately: terrain selection never took the adaptive LOD bias, and passing
     // `biased` here moved a tile's level whenever `setLodBias` raised it.
     const { depth, degenerate } = selectLodFor(
       view.camera,
-      sphere,
+      cached.sphere,
       (view.camera as Camera & { near?: number }).near ?? 0,
     );
-    const scale = finest.mesh.matrixWorld.getMaxScaleOnAxis();
     // Selection is synchronous; overwrite and truncate before another tile or view reuses these.
     for (let index = 0; index <= floor; index += 1)
-      this.#lodErrors[index] = (tile.levels[index] as ILevelGeometry).surfaceError * scale;
+      this.#lodErrors[index] = (tile.levels[index] as ILevelGeometry).surfaceError * cached.scale;
     this.#lodErrors.length = floor + 1;
-    return selectLodLevel(this.#lodErrors, tile.lodLevel, view.maxPixelError, view.hysteresis, [
-      { ...view, degenerate, depth },
-    ]);
+    let selected = this.#lodViews[0];
+    if (selected === undefined) {
+      selected = { ...view, degenerate, depth };
+      this.#lodViews[0] = selected;
+    } else Object.assign(selected, view, { degenerate, depth });
+    return selectLodLevel(
+      this.#lodErrors,
+      tile.lodLevel,
+      view.maxPixelError,
+      view.hysteresis,
+      this.#lodViews,
+    );
   }
 
   #syncMorphEdges(): void {
@@ -1666,8 +1727,8 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
         Math.min(1, transition.elapsedFrames / LOD_TRANSITION_FRAMES),
       );
       if (transition.remainingFrames > 0) {
-        // The validating CPU blend moved; GPU morphs keep shared edges canonical.
-        this.#ringEpoch += 1;
+        // The validating CPU blend moved vertices. A GPU morph moves only weights: no seam to check.
+        if (this.#validate) this.#ringEpoch += 1;
         continue;
       }
       this.#ringEpoch += 1;

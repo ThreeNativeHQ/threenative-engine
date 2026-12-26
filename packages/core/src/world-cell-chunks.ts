@@ -229,6 +229,7 @@ function mergeChunk(
   const skipped = new Set<Mesh>();
   const materialsWithUv = new Set<Material>();
   let instanced = 0;
+  let keptInstanced = 0;
   chunk.traverse((object) => {
     const mesh = object as Mesh & { isInstancedMesh?: boolean };
     if (mesh.isMesh !== true) return;
@@ -250,11 +251,14 @@ function mergeChunk(
   // A shared material can have both UV layouts. Keep the unmapped parts and merge their peers.
   for (const mesh of meshes) {
     if (
-      !Array.isArray(mesh.material) &&
-      materialsWithUv.has(mesh.material) &&
-      !mesh.geometry.hasAttribute("uv")
+      skipped.has(mesh) ||
+      Array.isArray(mesh.material) ||
+      !materialsWithUv.has(mesh.material) ||
+      mesh.geometry.hasAttribute("uv")
     )
-      skipped.add(mesh);
+      continue;
+    skipped.add(mesh);
+    if ((mesh as Mesh & { isInstancedMesh?: boolean }).isInstancedMesh === true) keptInstanced += 1;
   }
   const before = meshes.length;
   let result: Mesh[];
@@ -269,7 +273,6 @@ function mergeChunk(
     return undefined;
   }
   const kept = new Set(skipped);
-  let keptInstanced = 0;
   for (const mesh of result) {
     if ((mesh as Mesh & { isInstancedMesh?: boolean }).isInstancedMesh !== true) continue;
     kept.add(mesh);
@@ -1055,6 +1058,7 @@ export class CellChunks {
         this.#host.addChunk(cell, object);
         // A loaded chunk is placed once and never rewritten: its transforms, geometry and material
         // are the ones the export gave it, so it is the one subtree here with nothing to announce.
+        // Only from here on is the freeze this world's to release: see `CellResidency`.
         markStatic(object);
         // The proxies' shadow pipelines are the one thing a compile cannot build — three creates a
         // shadow variant on the first pass that draws the caster, and the pass is the levels'. So

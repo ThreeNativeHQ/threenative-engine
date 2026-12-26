@@ -7,6 +7,7 @@
 
 #include "mystral/webgpu/context.h"
 #include "mystral/webgpu/presentation.h"
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <SDL3/SDL.h>
@@ -14,6 +15,7 @@
 #include <iterator>
 #include <cstring>
 #include <memory>
+#include <algorithm>
 #include <vector>
 #include <thread>
 #include <chrono>
@@ -264,7 +266,12 @@ static void reportFatalDeviceLoss(const std::string& detail) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ThreeNative", body.c_str(), nullptr);
     }
 #endif
-    std::exit(1);
+    // Not std::exit: this runs inside Dawn's callback while render and worker threads still use the globals that
+    // exit would destroy. After a real driver reset that crashed the player or left it hanging for good.
+    // Only stdout is flushed: fflush(nullptr) waits for a stream another thread blocks on. A telemetry event
+    // still in the queue is lost.
+    std::fflush(stdout);
+    std::_Exit(1);
 }
 
 #if WGPU_USES_CALLBACK_INFO_PATTERN
@@ -573,6 +580,14 @@ static RequiredFeatures buildRequiredFeatures(WGPUAdapter adapter,
     appendIfSupported(WGPUFeatureName_SharedTextureMemoryOpaqueFD, "shared-texture-memory-opaque-fd");
     appendIfSupported(WGPUFeatureName_SharedFenceVkSemaphoreOpaqueFD, "shared-fence-vk-semaphore-opaque-fd");
 #endif
+#if defined(MYSTRAL_WEBGPU_DAWN) && defined(__linux__) && !defined(__ANDROID__) && !defined(MYSTRAL_HAS_VULKAN_RT)
+    // The web UI's pictures come from WPE WebKit's process as DMA-BUFs with a sync file (PRD-1034).
+    // Dawn allows one kind of shared fence on a device, so a ray tracing host keeps its own.
+    if (const char* wpe = std::getenv("TN_UI_WPE"); !wpe || std::strcmp(wpe, "0") != 0) {
+        appendIfSupported(WGPUFeatureName_SharedTextureMemoryDmaBuf, "shared-texture-memory-dma-buf");
+        appendIfSupported(WGPUFeatureName_SharedFenceSyncFD, "shared-fence-sync-fd");
+    }
+#endif
     appendIfSupported(WGPUFeatureName_RG11B10UfloatRenderable, "rg11b10ufloat-renderable");
     // Float LUTs need linear filtering for continuous color grading.
     appendIfSupported(WGPUFeatureName_Float32Filterable, "float32-filterable");
@@ -588,6 +603,27 @@ static RequiredFeatures buildRequiredFeatures(WGPUAdapter adapter,
     appendIfSupported(WGPUFeatureName_CoreFeaturesAndLimits, "core-features-and-limits");
 #endif
     return result;
+}
+
+std::vector<uint64_t> Context::sharedPictureLayouts() const {
+    std::vector<uint64_t> layouts;
+#if defined(MYSTRAL_WEBGPU_DAWN) && defined(__linux__) && !defined(__ANDROID__)
+    if (!device_ || !wgpuDeviceHasFeature(device_, WGPUFeatureName_SharedTextureMemoryDmaBuf) ||
+        !wgpuDeviceHasFeature(device_, WGPUFeatureName_SharedFenceSyncFD) ||
+        !wgpuAdapterHasFeature(adapter_, WGPUFeatureName_DawnDrmFormatCapabilities))
+        return layouts;
+    WGPUDawnDrmFormatCapabilities drm = WGPU_DAWN_DRM_FORMAT_CAPABILITIES_INIT;
+    WGPUDawnFormatCapabilities capabilities = WGPU_DAWN_FORMAT_CAPABILITIES_INIT;
+    capabilities.nextInChain = &drm.chain;
+    if (wgpuAdapterGetFormatCapabilities(adapter_, WGPUTextureFormat_BGRA8Unorm, &capabilities) != WGPUStatus_Success)
+        return layouts;
+    for (size_t i = 0; i < drm.propertiesCount; ++i)
+        if (drm.properties[i].modifierPlaneCount == 1) layouts.push_back(drm.properties[i].modifier);
+    wgpuDawnDrmFormatCapabilitiesFreeMembers(drm);
+    // Every vendor numbers its larger tiles higher, and 0 is linear.
+    std::sort(layouts.rbegin(), layouts.rend());
+#endif
+    return layouts;
 }
 
 Context::Context() = default;

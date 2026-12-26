@@ -33,10 +33,34 @@ pub struct TnUiFrame {
     pub height: u32,
     pub stride: u32,
     pub counter: u64,
+    /// `dirty_count` rectangles that changed since the frame `base`: a reader that shows `base` copies
+    /// only those. They live as long as `pixels`.
+    pub dirty: *const crate::offscreen::Rect,
+    pub dirty_count: usize,
+    pub base: u64,
 }
 
 /// Attach the offscreen web view, serving the built UI from `ui_root`.
 ///
+/// `tn_ui_overlay_set_screen` tells what is only known to the game, before `tn_ui_overlay_attach`: the DRM layouts of
+/// a picture that its device imports, best first, and the refresh rate of its screen.
+///
+/// # Safety
+/// `layouts` points at `count` numbers, or is null with a `count` of 0.
+#[no_mangle]
+pub unsafe extern "C" fn tn_ui_overlay_set_screen(
+    layouts: *const u64,
+    count: usize,
+    refresh_mhz: u32,
+) {
+    let layouts = if layouts.is_null() {
+        Vec::new()
+    } else {
+        std::slice::from_raw_parts(layouts, count).to_vec()
+    };
+    crate::wpe::set_screen(layouts, refresh_mhz);
+}
+
 /// `parent` is accepted and unused on Linux: there is no window to attach to any more, and the
 /// signature is shared with the Windows and macOS hosts, which do attach to one.
 ///
@@ -59,10 +83,11 @@ pub extern "C" fn tn_ui_overlay_attach(
         return -5;
     };
     crate::HIT_REGIONS.with(|regions| regions.borrow_mut().clear());
-    // WebKit can attach yet paint nothing through DMA buffers on NVIDIA/GBM.
-    // Keep an explicit environment value as the diagnostic override.
-    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
-        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    // WebKit can attach yet paint nothing through DMA buffers on NVIDIA/GBM, so its renderer
+    // hands frames over in shared memory. An explicit environment value stays the override;
+    // WEBKIT_DISABLE_DMABUF_RENDERER=1 puts the page back on the CPU.
+    if std::env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none() {
+        std::env::set_var("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1");
     }
     OVERLAY.with(|slot| {
         if slot.borrow().is_some() {
@@ -95,7 +120,7 @@ pub extern "C" fn tn_ui_overlay_post(frame: *const c_char) -> c_int {
     };
     OVERLAY.with(|slot| match slot.borrow().as_ref() {
         Some(overlay) => {
-            overlay.shared.push_command(Command::Post(frame.to_string()));
+            overlay.shared.send(Command::Post(frame.to_string()));
             0
         }
         None => -1,
@@ -151,6 +176,9 @@ pub extern "C" fn tn_ui_overlay_frame(out: *mut TnUiFrame) -> c_int {
                 height,
                 stride,
                 counter,
+                dirty,
+                dirty_count,
+                base,
             }) => {
                 unsafe {
                     *out = TnUiFrame {
@@ -160,6 +188,9 @@ pub extern "C" fn tn_ui_overlay_frame(out: *mut TnUiFrame) -> c_int {
                         height,
                         stride,
                         counter,
+                        dirty,
+                        dirty_count,
+                        base,
                     };
                 }
                 1
@@ -167,6 +198,36 @@ pub extern "C" fn tn_ui_overlay_frame(out: *mut TnUiFrame) -> c_int {
             None => 0,
         }
     })
+}
+
+/// The newest picture that stays on the graphics card, written into `out`: 1 once for each, else 0.
+///
+/// The reader copies it, and then calls `tn_ui_overlay_shared_done` with the same `buffer`.
+#[no_mangle]
+pub extern "C" fn tn_ui_overlay_shared_frame(out: *mut crate::wpe::SharedFrame) -> c_int {
+    if out.is_null() {
+        return -5;
+    }
+    OVERLAY.with(|slot| match slot.borrow().as_ref().and_then(|overlay| overlay.shared.pictures.take()) {
+        Some(frame) => {
+            unsafe { *out = frame };
+            1
+        }
+        None => 0,
+    })
+}
+
+/// 1 when the page's newest picture shows the newest posted state, or when this page does not say.
+#[no_mangle]
+pub extern "C" fn tn_ui_overlay_state_drawn() -> c_int {
+    c_int::from(crate::wpe::state_drawn())
+}
+
+/// The reader's copy of `buffer` is submitted, and `fence` (taken over here, -1 for none) signals its end.
+/// Any thread may call it, also after the overlay is gone.
+#[no_mangle]
+pub extern "C" fn tn_ui_overlay_shared_done(buffer: u64, fence: c_int) {
+    crate::wpe::done(buffer, fence);
 }
 
 /// How many frames the web view has published. Monotonic; 0 before the first paint.
@@ -186,7 +247,7 @@ pub extern "C" fn tn_ui_overlay_set_bounds(_x: i32, _y: i32, width: u32, height:
     }
     OVERLAY.with(|slot| match slot.borrow().as_ref() {
         Some(overlay) => {
-            overlay.shared.push_command(Command::Resize { width, height });
+            overlay.shared.send(Command::Resize { width, height });
             0
         }
         None => -1,
@@ -244,7 +305,7 @@ pub extern "C" fn tn_ui_overlay_inject_pointer(
                 // worker is still catching up with the corresponding DOM blur.
                 overlay.shared.set_keyboard_captured(false);
             }
-            overlay.shared.push_command(Command::Pointer {
+            overlay.shared.send(Command::Pointer {
                 kind: kind.to_string(),
                 nx,
                 ny,
@@ -265,7 +326,7 @@ pub extern "C" fn tn_ui_overlay_inject_key(
     if keycode > u16::MAX as u32 || group > 3 || !(0..=1).contains(&down) { return -5; }
     OVERLAY.with(|slot| match slot.borrow().as_ref() {
         Some(overlay) => {
-            overlay.shared.push_command(Command::Key { keycode, modifiers, group, time, down: down != 0 });
+            overlay.shared.send(Command::Key { keycode, modifiers, group, time, down: down != 0 });
             0
         }
         None => -1,

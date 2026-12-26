@@ -123,6 +123,8 @@ try {
     await call("input.pointer", { type, x: 1000, y: 360, buttons });
     await call("advance", 2);
   }
+  // The answer file can be there before the last line of the player's log.
+  for (let i = 0; i < 100 && !/pointerup x=1000 buttons=0[^\n]* button=-1 /u.test(output.slice(pointerStart)); ++i) await new Promise((done) => setTimeout(done, 20));
   const buttonEvents = [...output.slice(pointerStart).matchAll(/GAME_POINTER (pointer\w+) x=1000 buttons=(\d+)[^\n]* button=(-?\d+) pointerType=mouse/gu)]
     .map((match) => `${match[1]}:${match[2]}:${match[3]}`);
   assert.deepEqual(buttonEvents, ["pointerdown:2:2", "pointerup:0:2", "pointerdown:4:1", "pointerup:0:1",

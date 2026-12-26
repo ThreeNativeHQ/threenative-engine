@@ -7,7 +7,7 @@ import { readFile, mkdir, rm, writeFile, rename, unlink } from "node:fs/promises
 import { createRequire } from "node:module";
 import nodePath, { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { loadProjectConfig } from "./project-config.mjs";
+import { esbuildDefines, loadProject, loadProjectDefines } from "./project-config.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repo = resolve(native, "../..");
@@ -71,6 +71,32 @@ export function coreSourcePath(specifier, root = core) {
     throw new Error(`TN_NATIVE_ENGINE_CORE_SUBPATH: @threenative/core/${subpath} is not exported.`);
   return resolve(root, "src", target.replace(/^\.\/dist\//u, "").replace(/\.js$/u, ".ts"));
 }
+
+// Vite's ways to name a file beside a module: `./a.wasm?url`, `./a.html?raw` and
+// `new URL("./a.glb", import.meta.url)`. The player has no module folder to read them from, so the
+// bundle carries the bytes and its fetch reads the `data:` address.
+// ponytail: base64 costs a third more than the file. A game with large files keeps them in its assets folder.
+const viteFiles = { name: "vite-files", setup(builder) {
+  builder.onResolve({ filter: /\?(?:url|raw)$/ }, (args) => {
+    const [, file, kind] = /^(.+)\?(url|raw)$/.exec(args.path);
+    return { path: resolve(args.resolveDir, file), namespace: `vite-${kind}` };
+  });
+  builder.onLoad({ filter: /.*/, namespace: "vite-url" }, async (args) => ({ contents: await readFile(args.path), loader: "dataurl" }));
+  builder.onLoad({ filter: /.*/, namespace: "vite-raw" }, async (args) => ({ contents: await readFile(args.path), loader: "text" }));
+  builder.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (args) => {
+    const source = await readFile(args.path, "utf8");
+    const files = [];
+    const contents = source.replace(/new URL\(\s*(["'])(\.{1,2}\/[^"'\n]+)\1\s*,\s*import\.meta\.url\s*,?\s*\)/g, (whole, _quote, file) => {
+      // A module address starts a worker, which is not a file to read.
+      if (/\.[cm]?[jt]sx?$/.test(file) || !existsSync(resolve(dirname(args.path), file))) return whole;
+      return `new URL(__tnFile${files.push(file) - 1})`;
+    });
+    if (files.length === 0) return;
+    // On the first line, so every line number in the source map stays right.
+    const head = files.map((file, index) => `import __tnFile${index} from ${JSON.stringify(`${file}?url`)};`).join("");
+    return { contents: head + contents, loader: /\.[cm]?([jt]sx?)$/.exec(args.path)[1], resolveDir: dirname(args.path) };
+  });
+} };
 
 function rejectUpstream(metafile) {
   const upstream = Object.keys(metafile.inputs).filter((file) =>
@@ -164,13 +190,23 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
   // entry that starts no game is unaffected.
   // The record names the config's game only after create-threenative's loader validated it.
   let initGame;
+  // The game's C++ kernels (PRD-1029), compiled as its Vite build compiles them.
+  const kernels = { name: "game-kernels", setup() {} };
   if (project !== undefined) {
-    initGame = (await loadProjectConfig(project)).app.name;
+    const { loader, config } = await loadProject(project);
+    initGame = config.app.name;
+    kernels.setup = (builder) => builder.onLoad({ filter: /\.cpp$/ }, async (args) =>
+      ({ contents: (await loader.compileKernel(resolve(project), args.path)).code, loader: "js" }));
     gameName ??= initGame;
   }
   // React and its reconciler branch on `process.env.NODE_ENV`; the player has no `process` (Vite defines it
-  // on the desktop path, bundle.mjs). A caller's own define wins.
-  define = { "process.env.NODE_ENV": JSON.stringify(process.env.NODE_ENV ?? "production"), ...define };
+  // on the desktop path, bundle.mjs). The game's Vite config wins over it, and a caller's own define over both.
+  const defines = esbuildDefines({
+    "process.env.NODE_ENV": JSON.stringify(process.env.NODE_ENV ?? "production"),
+    ...(project === undefined ? {} : await loadProjectDefines(project)),
+    ...define,
+  });
+  define = defines.define;
   let engineCommit;
   try {
     const git = (args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -187,7 +223,7 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
   // compatibility denominator merely because the package's index reexports them.
   const game = await build({
     entryPoints: [entry], bundle: true, write: false, format: "esm", platform: "neutral",
-    target: "es2022", conditions: ["threenative-native"], define: { "import.meta.env": "{}", ...define },
+    target: "es2022", conditions: ["threenative-native"], define,
     external: ["three", "three/*", "three-mesh-bvh", "three-mesh-bvh/*",
       "@threenative/core", "@threenative/core/*"],
     logLevel: "silent", metafile: true, sourcemap: "inline", sourcesContent: true,
@@ -196,7 +232,7 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
     loader: { ".css": "empty" },
     // Relative imports from fixtures inline core's source in this first pass. Route the browser-only
     // modules here too, before their imports reach native binding validation.
-    plugins: [packageImports, { name: "native-assets", setup(builder) {
+    plugins: [packageImports, kernels, viteFiles, { name: "native-assets", setup(builder) {
       builder.onResolve({ filter: /(?:^|\/)(?:assets|compressed-texture-preparation)\.js$/ }, (args) => {
         const source = resolve(args.resolveDir, args.path);
         if (source === resolve(core, "src/assets.js"))
@@ -252,6 +288,8 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
     "three/addons/loaders/LUTCubeLoader.js": resolve(player, "core-lut.mjs"),
     "three/addons/loaders/HDRLoader.js": resolve(player, "core-hdr.mjs"),
     "three/addons/loaders/GLTFLoader.js": resolve(threeNative, "src/addons/gltf-loader-web.ts"),
+    // The engine's glTF loader decodes EXT/KHR_meshopt_compression itself: a game may still hand it three's decoder.
+    "three/addons/libs/meshopt_decoder.module.js": resolve(player, "core-unused.mjs"),
     "three-mesh-bvh": resolve(threeNative, "src/addons/mesh-bvh.ts"),
     "three-mesh-bvh/webgpu": resolve(player, "core-unused.mjs"),
     "three/addons/utils/BufferGeometryUtils.js": resolve(threeNative, "src/addons/buffer-geometry-utils.ts"),
@@ -275,19 +313,21 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
     initGame === undefined ? undefined : `globalThis.__TN_INIT__ = ${JSON.stringify({ route: "project", game: initGame })};`,
     gameName === undefined ? undefined : `globalThis.__TN_GAME__ = ${JSON.stringify(gameName)};`,
     engine === undefined ? undefined : `globalThis.__TN_ENGINE__ = ${JSON.stringify(engine)};`,
+    ...defines.head,
   ].filter((line) => line !== undefined);
   const bundled = await build({
     stdin: { contents: boot
       ? `import ${JSON.stringify(resolve(player, "core-host.mjs"))}; import game from "tn:game"; globalThis.tn.__booting = true; void game.start().then(() => { globalThis.tn.__booting = false; game.ctx.renderer.render(game.ctx.scene, game.ctx.camera); }).catch(error => { globalThis.tn.__startupError = String(error.stack ?? error); });`
       : `${host ? `import ${JSON.stringify(resolve(player, "core-host.mjs"))}; ` : ""}import "tn:game";`, resolveDir: repo },
     bundle: true, write: false, format: "iife", platform: "neutral", target: "es2022",
-    conditions: ["threenative-native"], define: { "import.meta.env": "{}", ...define }, metafile: true,
+    conditions: ["threenative-native"], define, metafile: true,
     logLevel: "silent", outfile, sourcemap: "external", sourcesContent: true,
     ...(brand.length > 0 && { banner: { js: brand.join("\n") } }),
     loader: { ".css": "empty" },
     plugins: [packageImports, { name: "native-engine", setup(builder) {
+      // By target, not by importer: the game's own `@threenative/core` imports come from the virtual module above.
       builder.onResolve({ filter: /(?:^|\/)assets\.js$/ }, (args) => {
-        if (insideDirectory(args.importer, resolve(core, "src")))
+        if (resolve(args.resolveDir, args.path) === resolve(core, "src/assets.js"))
           return { path: resolve(player, "core-assets.mjs") };
       });
       // The browser WebGPU upload lane; the engine uploads compressed textures itself.

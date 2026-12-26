@@ -2,7 +2,10 @@
 #include "mystral/audio/audio_context.h"
 #include "mystral/js/engine.h"
 
+#include <SDL3/SDL.h>
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -64,6 +67,56 @@ int main() {
 #endif
 
     AudioContext context;
+
+#if defined(__linux__) && !defined(__ANDROID__)
+    // The game thread never waits for a sound device. SDL holds the device's lock during a callback, as it
+    // does while it moves a stream to another output: a second stream on the same device keeps it here.
+    {
+        const auto since = [](std::chrono::steady_clock::time_point began) {
+            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+        };
+        for (int i = 0; i < 200 && !context.hasOutput(); i++) sleepMs(10);
+        static std::atomic<bool> held{false};
+        static std::atomic<bool> letGo{false};
+        const SDL_AudioSpec spec{SDL_AUDIO_F32, 2, 44100};
+        SDL_AudioStream* slow = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec,
+            [](void*, SDL_AudioStream*, int, int) {
+                if (held.exchange(true)) return;
+                for (int i = 0; i < 400 && !letGo; i++) sleepMs(10);
+            }, nullptr);
+        SDL_ResumeAudioStreamDevice(slow);
+        for (int i = 0; i < 200 && !held; i++) sleepMs(10);
+        if (!context.hasOutput() || !held) {
+            std::cerr << "the dummy sound device did not start, so nothing was tested: " << SDL_GetError() << std::endl;
+            return 1;
+        }
+        auto began = std::chrono::steady_clock::now();
+        context.resume();
+        context.suspend();
+        auto second = std::make_unique<AudioContext>();
+        const double waited = since(began);
+        // The end of a context, and so of the game, does not wait for the device either.
+        began = std::chrono::steady_clock::now();
+        second->resume();
+        second.reset();
+        const double ended = since(began);
+        letGo = true;
+        if (waited > 500 || ended > 1500) {
+            std::cerr << "a held sound device stopped the caller for " << waited << " ms and the end for " << ended << " ms" << std::endl;
+            return 1;
+        }
+        SDL_DestroyAudioStream(slow);
+    }
+    // Two contexts that start together both get an output.
+    {
+        AudioContext first, other;
+        for (int i = 0; i < 200 && !(first.hasOutput() && other.hasOutput()); i++) sleepMs(10);
+        if (!first.hasOutput() || !other.hasOutput()) {
+            std::cerr << "a context that starts beside another one got no output" << std::endl;
+            return 1;
+        }
+    }
+#endif
 
     // A loop at fractional speed keeps both phase and interpolation through a live rate change.
     {
@@ -370,6 +423,42 @@ int main() {
     if (!(rms(openFiltered, 1024) > filteredEnergy)) {
         std::cerr << "opening the low-pass did not restore energy\n";
         return 1;
+    }
+
+    // A shelf moves its own side of the corner by its gain, and leaves the other side alone.
+    const auto shelved = [&context](const char* type, float hz) {
+        auto source = context.createBufferSource();
+        source->setBuffer(toneBuffer(context, hz));
+        auto shelf = context.createBiquadFilter();
+        if (!shelf->setType(type) || shelf->type() != type) return -1.0f;
+        shelf->frequency().setValue(1000.0f);
+        shelf->gain().setValue(6.0f);
+        source->connect(shelf.get());
+        shelf->connect(context.destination());
+        source->start();
+        float samples[4096] = {};
+        source->process(samples, 2048, 2);
+        // The second half, after the filter has settled.
+        return rms(samples + 2048, 2048);
+    };
+    const auto bare = [&context](float hz) {
+        auto source = context.createBufferSource();
+        source->setBuffer(toneBuffer(context, hz));
+        source->connect(context.destination());
+        source->start();
+        float samples[4096] = {};
+        source->process(samples, 2048, 2);
+        return rms(samples + 2048, 2048);
+    };
+    constexpr float kSixDecibels = 1.995f;
+    const float lifts[] = {shelved("highshelf", 10000.0f) / bare(10000.0f), shelved("lowshelf", 100.0f) / bare(100.0f)};
+    const float keeps[] = {shelved("highshelf", 100.0f) / bare(100.0f), shelved("lowshelf", 10000.0f) / bare(10000.0f)};
+    for (int i = 0; i < 2; i++) {
+        if (std::abs(lifts[i] - kSixDecibels) > 0.1f || std::abs(keeps[i] - 1.0f) > 0.05f) {
+            std::cerr << (i == 0 ? "highshelf" : "lowshelf") << " of 6 dB lifts by " << lifts[i]
+                      << " and passes by " << keeps[i] << '\n';
+            return 1;
+        }
     }
 
     // The bus compressor: post-mix, so it holds down a sum rather than one voice. Two voices at

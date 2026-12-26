@@ -3,18 +3,23 @@
 #include "engine/abi/binding.h"
 
 #include <memory>
+#include <span>
 #include <initializer_list>
 #include <string>
 
 namespace tn::engine {
 class BufferAttribute;
+struct UpdateRange;
 class Color;
 class EventDispatcher;
+class Plane;
 class Frustum;
 class Sprite;
 }
 
 namespace tn::binding {
+
+Value updateRangesJson(std::span<const engine::UpdateRange> ranges);
 
 /** The math classes (PRD-501): Vector2/3/4, Matrix3/4, Quaternion, Euler, Color and primitives. */
 void registerMathBindings(Registry& classes);
@@ -40,6 +45,8 @@ std::string viewLayoutJson();
 inline constexpr const char* kEulerOrderNames[6] = {"XYZ", "YXZ", "ZXY", "ZYX", "YZX", "XZY"};
 
 /** The scene graph (PRD-508): Object3D, Scene, Group, Mesh and the cameras. */
+Value clippingPlaneRefs(Store& store, const std::vector<std::shared_ptr<engine::Plane>>& planes);
+std::vector<std::shared_ptr<engine::Plane>> clippingPlaneList(const Value& value, Store& store);
 void registerSceneBindings(Registry& classes);
 /** Existing native EventDispatcher callbacks, surfaced by both language adapters. */
 void registerEventBindings(ClassBinding& binding, engine::EventDispatcher* (*dispatcher)(void*),

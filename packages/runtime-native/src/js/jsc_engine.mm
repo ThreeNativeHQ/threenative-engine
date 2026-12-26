@@ -16,10 +16,16 @@
 #include <chrono>
 #include <utility>
 
-#if defined(MYSTRAL_JS_JSC) && defined(__APPLE__)
+// Apple builds this file as Objective-C++. The JSC engine test also compiles it as C++ on Linux
+// against javascriptcoregtk-4.1, which has the same C API, so only NSLog stays Apple-only.
+#if defined(MYSTRAL_JS_JSC)
 
+#if defined(__APPLE__)
 #import <Foundation/Foundation.h>
 #import <JavaScriptCore/JavaScriptCore.h>
+#else
+#include <JavaScriptCore/JavaScript.h>
+#endif
 
 namespace mystral {
 namespace js {
@@ -56,6 +62,11 @@ public:
         nativeFunctionDefinition.finalize = &finalizeNativeFunction;
         nativeFunctionDefinition.callAsFunction = &nativeCallback;
         nativeFunctionClass_ = JSClassCreate(&nativeFunctionDefinition);
+
+        descriptorValueName_ = JSStringCreateWithUTF8CString("value");
+        descriptorWritableName_ = JSStringCreateWithUTF8CString("writable");
+        descriptorEnumerableName_ = JSStringCreateWithUTF8CString("enumerable");
+        descriptorConfigurableName_ = JSStringCreateWithUTF8CString("configurable");
 
         cacheIntrinsics();
 
@@ -94,6 +105,10 @@ public:
         }
         if (nativeFunctionClass_) JSClassRelease(nativeFunctionClass_);
         if (ordinaryObjectClass_) JSClassRelease(ordinaryObjectClass_);
+        for (JSStringRef name : {descriptorValueName_, descriptorWritableName_,
+                                 descriptorEnumerableName_, descriptorConfigurableName_}) {
+            if (name) JSStringRelease(name);
+        }
         if (contextGroup_) {
             JSContextGroupRelease(contextGroup_);
         }
@@ -300,12 +315,12 @@ public:
             }
             exception = nullptr;
 
-            // Try to get TypedArray data
-            data = JSObjectGetTypedArrayBytesPtr(context_, obj, &exception);
+            // JSObjectGetTypedArrayBytesPtr gives the start of the backing buffer, not of the view.
+            JSObjectRef buffer = JSObjectGetTypedArrayBuffer(context_, obj, &exception);
+            data = !exception && buffer ? JSObjectGetArrayBufferBytesPtr(context_, buffer, &exception) : nullptr;
             if (!exception && data) {
-                size_t len = JSObjectGetTypedArrayByteLength(context_, obj, &exception);
-                if (size) *size = len;
-                return data;
+                if (size) *size = JSObjectGetTypedArrayByteLength(context_, obj, &exception);
+                return static_cast<uint8_t*>(data) + JSObjectGetTypedArrayByteOffset(context_, obj, &exception);
             }
         }
 
@@ -549,11 +564,32 @@ public:
     // ========================================================================
 
     bool setProperty(JSValueHandle obj, const char* name, JSValueHandle value) override {
+        JSObjectRef object = (JSObjectRef)obj.ptr;
         JSStringRef nameStr = JSStringCreateWithUTF8CString(name);
+        // A host object with no such property on itself or its prototype chain has no setter
+        // that a plain set could run, so it takes an ordinary set instead of a descriptor object
+        // and a call to Object.defineProperty (X085). The check after the set keeps the old
+        // failure for an object that refused the new property (frozen or not extensible).
+        if (ordinaryObjectClass_ &&
+            JSValueIsObjectOfClass(context_, object, ordinaryObjectClass_) &&
+            !JSObjectHasProperty(context_, object, nameStr)) {
+            JSValueRef exception = nullptr;
+            JSObjectSetProperty(
+                context_, object, nameStr, (JSValueRef)value.ptr,
+                kJSPropertyAttributeNone, &exception);
+            if (exception != nullptr) {
+                JSStringRelease(nameStr);
+                recordException(exception);
+                return false;
+            }
+            if (JSObjectHasProperty(context_, object, nameStr)) {
+                JSStringRelease(nameStr);
+                return true;
+            }
+        }
         JSValueRef propertyName = JSValueMakeString(context_, nameStr);
         JSStringRelease(nameStr);
-        return defineOwnDataProperty(
-            (JSObjectRef)obj.ptr, propertyName, (JSValueRef)value.ptr);
+        return defineOwnDataProperty(object, propertyName, (JSValueRef)value.ptr);
     }
 
     JSValueHandle getProperty(JSValueHandle obj, const char* name) override {
@@ -730,10 +766,14 @@ public:
     }
 
     bool setPropertyIndex(JSValueHandle arr, uint32_t index, JSValueHandle value) override {
-        return setPropertyWithReflect(
-            (JSObjectRef)arr.ptr,
-            JSValueMakeNumber(context_, static_cast<double>(index)),
-            (JSValueRef)value.ptr);
+        JSValueRef exception = nullptr;
+        JSObjectSetPropertyAtIndex(
+            context_, (JSObjectRef)arr.ptr, index, (JSValueRef)value.ptr, &exception);
+        if (exception != nullptr) {
+            recordException(exception);
+            return false;
+        }
+        return true;
     }
 
     JSValueHandle getPropertyIndex(JSValueHandle arr, uint32_t index) override {
@@ -865,15 +905,32 @@ public:
     // Private Data
     // ========================================================================
 
+    // Every newObject() is of ordinaryObjectClass_, so its pointer lives in the object's own
+    // private slot and dies with it (X086). Only receivers of another class stay in
+    // privateDataMap_: arrays, functions and objects that the game made. JSC has no private slot
+    // for those, so their entries live until shutdown and keep the address-reuse risk.
     void setPrivateData(JSValueHandle obj, void* data) override {
-        // JSC doesn't have a direct "set private data" - we'd need to use a weak map
-        // or create a custom class. For now, use a property with a special name.
-        // A better approach would be to use JSObjectSetPrivate with a custom class.
-        privateDataMap_[(JSObjectRef)obj.ptr] = data;
+        JSObjectRef object = (JSObjectRef)obj.ptr;
+        if (!object || !JSValueIsObject(context_, object)) return;
+        if (ordinaryObjectClass_ &&
+            JSValueIsObjectOfClass(context_, object, ordinaryObjectClass_) &&
+            JSObjectSetPrivate(object, data)) {
+            return;
+        }
+        privateDataMap_[object] = data;
     }
 
     void* getPrivateData(JSValueHandle obj) override {
-        auto it = privateDataMap_.find((JSObjectRef)obj.ptr);
+        return privateDataOf((JSValueRef)obj.ptr);
+    }
+
+    void* privateDataOf(JSValueRef value) {
+        if (!value || !JSValueIsObject(context_, value)) return nullptr;
+        JSObjectRef object = (JSObjectRef)value;
+        if (ordinaryObjectClass_ && JSValueIsObjectOfClass(context_, object, ordinaryObjectClass_)) {
+            return JSObjectGetPrivate(object);
+        }
+        auto it = privateDataMap_.find(object);
         return it != privateDataMap_.end() ? it->second : nullptr;
     }
 
@@ -1004,18 +1061,17 @@ private:
         JSObjectSetPrototype(context_, descriptor, JSValueMakeNull(context_));
         JSValueRef exception = nullptr;
         const auto setDescriptorProperty = [this, descriptor, &exception](
-            const char* name, JSValueRef descriptorValue) {
-            JSStringRef propertyName = JSStringCreateWithUTF8CString(name);
+            JSStringRef propertyName, JSValueRef descriptorValue) {
             JSObjectSetProperty(
                 context_, descriptor, propertyName, descriptorValue,
                 kJSPropertyAttributeNone, &exception);
-            JSStringRelease(propertyName);
             return exception == nullptr;
         };
-        if (!setDescriptorProperty("value", value) ||
-            !setDescriptorProperty("writable", JSValueMakeBoolean(context_, true)) ||
-            !setDescriptorProperty("enumerable", JSValueMakeBoolean(context_, true)) ||
-            !setDescriptorProperty("configurable", JSValueMakeBoolean(context_, true))) {
+        const JSValueRef yes = JSValueMakeBoolean(context_, true);
+        if (!setDescriptorProperty(descriptorValueName_, value) ||
+            !setDescriptorProperty(descriptorWritableName_, yes) ||
+            !setDescriptorProperty(descriptorEnumerableName_, yes) ||
+            !setDescriptorProperty(descriptorConfigurableName_, yes)) {
             recordException(exception);
             return false;
         }
@@ -1091,7 +1147,9 @@ private:
                 }
                 const std::string output = message.str();
                 std::cout << output << std::endl;
+#if defined(__APPLE__)
                 NSLog(@"%s", output.c_str());
+#endif
                 return JSValueHandle{(void*)JSValueMakeUndefined(context), ctx};
             });
         };
@@ -1171,13 +1229,7 @@ private:
         // reports the missing receiver.
         JSValueHandle result;
         if (callbackData->method) {
-            void* receiverPrivate = nullptr;
-            if (thisObject && JSValueIsObject(ctx, thisObject)) {
-                const auto it = callbackData->engine->privateDataMap_.find(thisObject);
-                if (it != callbackData->engine->privateDataMap_.end()) {
-                    receiverPrivate = it->second;
-                }
-            }
+            void* receiverPrivate = callbackData->engine->privateDataOf(thisObject);
             result = (*callbackData->method)(*callbackData->engine, receiverPrivate, args);
         } else {
             result = callbackData->callback((void*)ctx, args);
@@ -1216,6 +1268,10 @@ private:
     JSObjectRef functionPrototype_ = nullptr;
     JSClassRef ordinaryObjectClass_ = nullptr;
     JSClassRef nativeFunctionClass_ = nullptr;
+    JSStringRef descriptorValueName_ = nullptr;
+    JSStringRef descriptorWritableName_ = nullptr;
+    JSStringRef descriptorEnumerableName_ = nullptr;
+    JSStringRef descriptorConfigurableName_ = nullptr;
     JSValueRef lastException_ = nullptr;
     int nativeCallbackDepth_ = 0;
     bool exceptionFromNativeCallback_ = false;
@@ -1234,4 +1290,4 @@ std::unique_ptr<Engine> createJSCEngine() {
 }  // namespace js
 }  // namespace mystral
 
-#endif  // MYSTRAL_JS_JSC && __APPLE__
+#endif  // MYSTRAL_JS_JSC

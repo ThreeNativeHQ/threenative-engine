@@ -60,6 +60,17 @@ EM_JS(void, tn_web_refresh_views, (), {
 
 using namespace tn::engine;
 
+// The browser copies a decoded ImageBitmap to the GPU itself. The read back into this heap (canvas, getImageData, a copy,
+// writeTexture) took 20 to 32 ms of the main thread for one 2048 x 2048 picture; this copy takes 2.
+EM_JS_DEPS(tn_web_images, "$WebGPU");
+EM_JS(int, tn_web_copy_image, (WGPUQueue queue, WGPUTexture texture, uint32_t id, int flipY, int premultiplyAlpha), {
+    const source = Module["tnImages"]?.get(id);
+    if (!source || !source.width) return 0;  // a closed bitmap has no size
+    WebGPU.getJsObject(queue).copyExternalImageToTexture({source, flipY : !!flipY},
+        {texture : WebGPU.getJsObject(texture), premultipliedAlpha : !!premultiplyAlpha}, [ source.width, source.height ]);
+    return 1;
+});
+
 namespace {
 // The tnw_* contract with the facade (browser-renderer.ts `WEB_HOST_ABI`). Bump both on every tnw_*
 // signature change: web-host-abi.spec.ts pins the signatures per number, and a mismatch fails init.
@@ -74,7 +85,8 @@ namespace {
 // 12 = tnw_web_load_gltf_begin/done/finish (PRD-860, the loader thread).
 // 13 = the merged host: the Strata lane's 12 and 13 (tnw_web_load_gltf returns every scene, tnw_web_device_feature)
 // over PRD-860's 12, with tnw_web_load_gltf_finish returning the scenes too.
-constexpr uint32_t kWebHostAbi = 15;
+// 16 = tnw_web_texture_image and tnw_web_gltf_image (a decoded ImageBitmap goes to the GPU without a read back).
+constexpr uint32_t kWebHostAbi = 16;
 
 enum WebState : int { Pending = 0, Ready = 1, Failed = 2 };
 
@@ -239,9 +251,14 @@ void onDevice(WGPURequestDeviceStatus status, WGPUDevice result, WGPUStringView 
     setenv("TN_GPU_PASSES", EM_ASM_INT({ return globalThis.TN_GPU_PASSES === true; }) ? "1" : "0", 1);
     renderer = std::make_unique<Renderer>(instance, device, queue, events, RenderFeatures::web());
     renderer->setGpuTimer(timestampTracking);
+    renderer->setExternalImageCopy([](uint32_t image, WGPUTexture texture, bool flipY, bool premultiplyAlpha) {
+        return tn_web_copy_image(queue, texture, image, flipY, premultiplyAlpha) != 0;
+    });
     if (presentationHeld) renderer->deferUncompiledDraws(true);
     renderer->setPresentationRevealed(!presentationHeld);
+    renderer->paceGeometry(!presentationHeld);
     configureWebSurface();
+    renderer->drawsCanvas();
     renderer->setOutput(output);
     outputChanged = false;
     if (pendingPost) renderer->setPostGraph(pendingPost);
@@ -411,6 +428,7 @@ extern "C" void tnw_web_set_presentation_hold(int held) {
     if ((held || presentationHeld) && renderer) renderer->deferUncompiledDraws(true);
     if (presentationHeld != (held != 0)) firstPresentedSerial = 0;
     if (renderer) renderer->setPresentationRevealed(held == 0);
+    if (renderer) renderer->paceGeometry(held == 0);
     presentationHeld = held != 0;
 }
 
@@ -611,7 +629,11 @@ extern "C" int tnw_web_prepare_environment(const tn_handle_t* sceneHandle, const
 
 namespace {
 // three's compileAsync, by the id tnw_web_compile_async returned: the pipelines still compiling.
-std::map<uint32_t, std::vector<std::shared_ptr<PipelineCompilation>>> compilations;
+struct Compilation {
+    std::vector<std::shared_ptr<PipelineCompilation>> pipelines;
+    uint64_t geometry = 0;  // renderer->geometryQueued() at its end
+};
+std::map<uint32_t, Compilation> compilations;
 uint32_t nextCompilation = 1;
 } // namespace
 
@@ -644,7 +666,8 @@ extern "C" uint32_t tnw_web_compile_async(const tn_handle_t* rootHandle, const t
         RenderDatabase compiling;  // the frame's own database keeps its records for the draws
         compiling.shadowMapEnabled = shadowMap;
         compiling.shadowMapType = shadowMapType;
-        compilations[nextCompilation] = compiling.compileAsync(*renderer, *root, *camera, scene, surfaceFormat);
+        auto pipelines = compiling.compileAsync(*renderer, *root, *camera, scene, surfaceFormat);
+        compilations[nextCompilation] = {std::move(pipelines), renderer->geometryQueued()};
         for (const std::string& diagnostic : compiling.diagnostics()) refuse(diagnostic);
     } catch (const std::exception& error) {
         refuse(std::string("TN_WASM_COMPILE: ") + error.what());
@@ -653,7 +676,7 @@ extern "C" uint32_t tnw_web_compile_async(const tn_handle_t* rootHandle, const t
     return nextCompilation++;
 }
 
-/** 0 while a pipeline of compilation `id` still compiles, 1 once every one is built, -1 when one was refused (named by tnw_web_error). */
+/** 0 while a pipeline of compilation `id` still compiles or its geometry is on the way, 1 once all of it is ready to draw, -1 when one was refused (named by tnw_web_error). */
 extern "C" int tnw_web_compile_status(uint32_t id) {
     tnw_web_poll();
     const auto found = compilations.find(id);
@@ -665,10 +688,14 @@ extern "C" int tnw_web_compile_status(uint32_t id) {
         refuse("TN_WASM_COMPILE: no compilation " + std::to_string(id));
         return -1;
     }
-    for (const auto& pipeline : found->second)
+    if (renderer->geometrySettled() < found->second.geometry) {
+        renderer->sendQueuedGeometry(emscripten_get_now());
+        if (renderer->geometrySettled() < found->second.geometry) return 0;
+    }
+    for (const auto& pipeline : found->second.pipelines)
         if (!pipeline->ready()) return 0;
     std::string refused;
-    for (const auto& pipeline : found->second) {
+    for (const auto& pipeline : found->second.pipelines) {
         try { pipeline->get(); } catch (const std::exception& error) { refused = error.what(); break; }
     }
     compilations.erase(found);
@@ -804,6 +831,14 @@ extern "C" uint32_t tnw_web_read_target(const tn_handle_t* targetHandle, uint32_
 }
 
 namespace {
+/** The facade's bitmap `id` as an engine image; the facade's hold ends with its last owner. */
+std::shared_ptr<const ExternalImage> hostImage(uint32_t id, uint32_t w, uint32_t h) {
+    return std::make_shared<const ExternalImage>(id, w, h, [](uint32_t released) {
+        // The last owner can end on a pool worker, whose Module is another object.
+        MAIN_THREAD_ASYNC_EM_ASM({ Module["tnImages"]?.delete($0); }, released);
+    });
+}
+
 /** Any texture class, as the renderer reads it: the cast every material map takes (abi/bindings_material.cpp). */
 Texture* textureOf(const tn_handle_t* handle) {
     auto* object = handle == nullptr ? nullptr : tn::abi::objectOf(*handle);
@@ -824,13 +859,28 @@ extern "C" int tnw_web_init_texture(const tn_handle_t* textureHandle, int texels
     auto* texture = textureOf(textureHandle);
     if (texture == nullptr) return refuse("TN_WASM_INIT_TEXTURE: not a texture");
     try {
-        texture->dataReady = texelsOnGpu == 0;
+        texture->dataReady() = texelsOnGpu == 0;
         renderer->initTexture(*texture);
-        if (texelsOnGpu != 0) std::vector<uint8_t>().swap(texture->data);
+        if (texelsOnGpu != 0) std::vector<uint8_t>().swap(texture->data());
         return 0;
     } catch (const std::exception& error) {
         return refuse(error.what());
     }
+}
+
+/**
+ * `texture.image` is the ImageBitmap the facade holds as `id` in the module's `tnImages`: the texture keeps no bytes, and
+ * the renderer copies the picture at the upload. The facade's hold ends with the last texture that shares the image.
+ */
+extern "C" int tnw_web_texture_image(const tn_handle_t* textureHandle, uint32_t id, uint32_t w, uint32_t h) {
+    auto* texture = textureOf(textureHandle);
+    if (texture == nullptr || texture->volume || texture->array || texture->cube || w == 0 || h == 0)
+        return refuse("TN_WASM_TEXTURE_IMAGE: an ImageBitmap with a size goes into a 2D texture only");
+    std::vector<uint8_t>().swap(texture->data());
+    texture->width() = w;
+    texture->height() = h;
+    texture->external() = hostImage(id, w, h);
+    return 0;
 }
 
 /**
@@ -1003,7 +1053,7 @@ uint32_t nextStorageRead = 0;
 
 std::shared_ptr<BufferAttribute> attributeOf(const tn_handle_t* handle) {
     auto* object = handle == nullptr ? nullptr : tn::abi::objectOf(*handle);
-    if (object == nullptr || object->cls != "BufferAttribute") return nullptr;
+    if (!object || (object->cls != "BufferAttribute" && object->cls != "InstancedBufferAttribute")) return nullptr;
     return std::static_pointer_cast<BufferAttribute>(object->ptr);
 }
 }  // namespace
@@ -1116,10 +1166,17 @@ struct GltfFile {
 };
 using GltfFiles = std::map<std::string, GltfFile>;
 GltfFiles modelFiles;
+// The pictures inside the next model that the browser decoded, by glTF image index.
+using GltfImages = std::map<std::size_t, std::shared_ptr<const ExternalImage>>;
+GltfImages modelImages;
 
 #if TN_WEB_GLTF
-gltf::LoadResult loadModel(std::span<const uint8_t> bytes, const GltfFiles& files) {
+gltf::LoadResult loadModel(std::span<const uint8_t> bytes, const GltfFiles& files, const GltfImages& images) {
     gltf::LoadOptions options;
+    if (!images.empty()) options.externalImage = [&images](std::size_t index) -> std::shared_ptr<const ExternalImage> {
+        const auto found = images.find(index);
+        return found == images.end() ? nullptr : found->second;
+    };
     options.readUri = [&files](const std::string& uri) -> std::span<const uint8_t> {
         const auto found = files.find(uri);
         return found == files.end() ? std::span<const uint8_t>{} : std::span<const uint8_t>(found->second.bytes);
@@ -1183,6 +1240,7 @@ int shareModel(tn_context_t* context, const gltf::LoadResult& loaded, tn_handle_
 struct GltfJob {
     std::vector<uint8_t> bytes;
     GltfFiles files;
+    GltfImages images;
     gltf::LoadResult result;
     std::atomic<uint32_t> done{0};
 };
@@ -1190,9 +1248,10 @@ std::map<uint32_t, std::shared_ptr<GltfJob>> gltfJobs;  // main thread only
 uint32_t lastGltfJob = 0;
 
 void runGltfJob(GltfJob& job) {
-    job.result = loadModel(job.bytes, job.files);
+    job.result = loadModel(job.bytes, job.files, job.images);
     job.bytes = {};
     job.files = {};
+    job.images = {};
     job.done.store(1, std::memory_order_release);
 #ifdef __EMSCRIPTEN_PTHREADS__
     emscripten_futex_wake(&job.done, 1);
@@ -1279,8 +1338,18 @@ extern "C" int tnw_web_has_decoded_image(const char* uri) {
 #endif
 }
 
-/** Drops every file tnw_web_gltf_file kept. */
-extern "C" void tnw_web_gltf_files_clear() { modelFiles.clear(); }
+/** Image `index` of the next model is the bitmap the facade holds as `id`: the loader decodes and keeps no bytes of it. */
+extern "C" int tnw_web_gltf_image(uint32_t index, uint32_t id, uint32_t w, uint32_t h) {
+    if (w == 0 || h == 0) return 1;
+    modelImages[index] = hostImage(id, w, h);
+    return 0;
+}
+
+/** Drops every file and picture kept for the next model. */
+extern "C" void tnw_web_gltf_files_clear() {
+    modelFiles.clear();
+    modelImages.clear();
+}
 
 /** Why the last tnw_web_load_gltf call refused, or empty. */
 extern "C" const char* tnw_web_load_error() { return loadFailure.c_str(); }
@@ -1300,7 +1369,7 @@ extern "C" int tnw_web_load_gltf(tn_context_t* context, const uint8_t* bytes, ui
     loadFailure.clear();
 #if TN_WEB_GLTF
     if (!context || !bytes || !size || !count || !scenes) return loadFailure = "TN_WASM_GLTF: invalid arguments", 1;
-    return shareModel(context, loadModel(std::span<const uint8_t>(bytes, size), modelFiles), out, capacity, count, scenes);
+    return shareModel(context, loadModel(std::span<const uint8_t>(bytes, size), modelFiles, modelImages), out, capacity, count, scenes);
 #else
     (void)context; (void)bytes; (void)size; (void)out; (void)capacity; (void)count; (void)scenes;
     loadFailure = "TN_WASM_GLTF_UNAVAILABLE: this web engine was built without cgltf";
@@ -1322,6 +1391,7 @@ extern "C" uint32_t tnw_web_load_gltf_begin(const uint8_t* bytes, uint32_t size)
     auto job = std::make_shared<GltfJob>();
     job->bytes.assign(bytes, bytes + size);
     job->files = std::exchange(modelFiles, {});
+    job->images = std::exchange(modelImages, {});
     gltfJobs[++lastGltfJob] = job;
     queueGltfJob(std::move(job));
     return lastGltfJob;
@@ -1439,7 +1509,7 @@ extern "C" double tnw_web_frame(int field) {
         case TN_WEB_FRAME_TEXTURE_COMPRESSION_BC: return compressedTextureTarget().load() == kTextureBC7Format ? 1 : 0;
         case TN_WEB_FRAME_GPU_BUSY:
             tnw_web_poll();  // delivers the work-done callbacks that advance completedSerial
-            return frameGate.decline(renderer->gpu().completedSerial(), emscripten_get_now()) ? 1 : 0;
+            return frameGate.decline(renderer->gpu().completedSerial(), emscripten_get_now(), renderer->lastGpuMs()) ? 1 : 0;
         case TN_WEB_FRAME_ENVIRONMENT_PENDING: return renderer->environmentPending() ? 1 : 0;
         case TN_WEB_FRAME_TEMPORAL_ACTIVE: return renderer->temporalStatus().active ? 1 : 0;
         case TN_WEB_FRAME_TEMPORAL_FRAME: return double(renderer->temporalStatus().frame);

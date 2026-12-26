@@ -42,29 +42,34 @@ public:
         return out;
     }
 
+    // CubeRenderTarget and RenderTarget3D render a 2D pass into each face or slice of this destination.
+    struct LayerSettings {
+        bool depthBuffer = true, stencilBuffer = false;
+        bool resolveColorBuffer = true, resolveDepthBuffer = true, resolveStencilBuffer = true;
+        bool storeMultisampledColorBuffer = true, storeMultisampledDepthBuffer = true, storeMultisampledStencilBuffer = true;
+        bool multiview = false, useArrayDepthTexture = false;
+        double samples = 0;
+    } layerSettings;
+    void attachLayerTextures(const RenderTarget* source = nullptr);
+    void copyLayer(const RenderTarget& source);
+    std::shared_ptr<Texture> layerTexture;
+    uint32_t imageDepth = 1;  // a cube has six GPU layers independent of its public image depth
+    bool setSize(uint32_t w, uint32_t h, uint32_t d);
+
     /** three's setSize: the next render draws at the new extent (zero clamps to 1). */
     void setSize(uint32_t w, uint32_t h) {
         width = std::max<uint32_t>(w, 1);
         height = std::max<uint32_t>(h, 1);
-        texture->width = width;
-        texture->height = height;
+        texture->width() = width;
+        texture->height() = height;
         for (const auto& attachment : more) attachment->setSize(w, h);
-        if (depthTexture && (depthTexture->width != width || depthTexture->height != height)) {
-            depthTexture->width = width; depthTexture->height = height; depthTexture->needsUpdate();
+        if (depthTexture && (depthTexture->width() != width || depthTexture->height() != height)) {
+            depthTexture->imageSource->omittedWidth = depthTexture->imageSource->omittedHeight = false;
+            depthTexture->width() = width; depthTexture->height() = height; depthTexture->needsUpdate();
         }
     }
-    /**
-     * three's dispose: the GPU state goes, the target can render again and rebuilds it, and `dispose`
-     * is dispatched on the target (then its texture's own `dispose`, as three does), as is every
-     * further attachment's.
-     */
-    void dispose() {
-        gpu.reset();
-        Event event{"dispose"};
-        dispatchEvent(event);
-        if (texture) texture->dispose();
-        for (const auto& attachment : more) attachment->dispose();
-    }
+    /** r188 RenderTarget.js:508 dispatches only on the target. Its textures remain reusable. */
+    void dispose();
 
     uint32_t width = 1, height = 1;
     std::shared_ptr<Texture> depthTexture;
@@ -82,6 +87,7 @@ public:
     bool halfPrecision = false;
 
 private:
+    void releaseGpuState();
     RenderTarget() = default;
 };
 

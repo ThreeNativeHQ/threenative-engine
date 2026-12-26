@@ -145,3 +145,40 @@ it("measures the sky light a traced hit takes from a CPU environment", async () 
   expect(cube?.[0]?.[1]).toBeCloseTo(1, 1);
   expect(skyAmbientCube(null)).toBeUndefined();
 });
+
+it("the ambient cube asks for one sine and cosine per column and row, not per texel", async () => {
+  const { DataTexture, SRGBColorSpace } = await import("three");
+  const { skyAmbientCube } = await import("../src/look/reflection-trace.js");
+  const [width, height] = [64, 32];
+  const data = new Uint8Array(width * height * 4).map((_, i) => (i * 37) % 256);
+  const sky = new DataTexture(data, width, height);
+  sky.colorSpace = SRGBColorSpace;
+  const cosine = vi.spyOn(Math, "cos");
+  const cube = skyAmbientCube(sky);
+  const calls = cosine.mock.calls.length;
+  cosine.mockRestore();
+  expect(calls).toBeLessThanOrEqual(width + height);
+
+  // The direct sum over every texel.
+  const want = Array.from({ length: 6 }, () => [0, 0, 0]);
+  for (let row = 0; row < height; row++)
+    for (let column = 0; column < width; column++) {
+      const elevation = ((row + 0.5) / height - 0.5) * Math.PI;
+      const azimuth = ((column + 0.5) / width - 0.5) * 2 * Math.PI;
+      const weight = (2 * Math.PI * Math.cos(elevation)) / (width * height);
+      const direction = [
+        Math.cos(elevation) * Math.cos(azimuth),
+        Math.sin(elevation),
+        Math.cos(elevation) * Math.sin(azimuth),
+      ];
+      for (const [axis, along] of direction.entries())
+        for (let c = 0; c < 3; c++) {
+          const v = (data[(row * width + column) * 4 + c] as number) / 255;
+          const linear = v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+          const sum = want[2 * axis + (along >= 0 ? 0 : 1)] as number[];
+          sum[c] = (sum[c] as number) + linear * Math.abs(along) * weight;
+        }
+    }
+  for (const [side, rgb] of want.entries())
+    for (const [c, value] of rgb.entries()) expect(cube?.[side]?.[c]).toBeCloseTo(value, 10);
+});

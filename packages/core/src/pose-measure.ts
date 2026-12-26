@@ -1,7 +1,7 @@
 import { AttachedBindMode, Box3, type Object3D, Quaternion, Vector3 } from "three";
 import type { Mesh, SkinnedMesh } from "three";
 import { flushAnimationTicks } from "./animation-batch.js";
-import { sphereBoundsHook } from "./engine-hooks.js";
+import { type ISphereBoundsHooks, sphereBoundsHook } from "./engine-hooks.js";
 
 /**
  * Brings every attached-mode skinned mesh under `root` to the bind state the renderer would give it.
@@ -201,8 +201,9 @@ function staticSphereRadius(mesh: Mesh): number | undefined {
   return worldRadius + offset;
 }
 
-function preciseMinimumY(meshes: readonly Object3D[]): number {
-  let minimum = Number.POSITIVE_INFINITY;
+/** The exact lowest world Y: `skinnedMinimum` for the skinned meshes, already walked, then the rest. */
+function preciseMinimumY(meshes: readonly Object3D[], skinnedMinimum: number): number {
+  let minimum = skinnedMinimum;
   const bounds = new Box3();
   for (const object of meshes) {
     const mesh = asMesh(object);
@@ -280,34 +281,39 @@ function rawBounds(envelope: IPosedBoundsEnvelope, target: IRawBounds): void {
   }
 }
 
+function emptyResult(): IPosedBoundsResult {
+  return { min: [0, 0, 0], max: [0, 0, 0], size: [0, 0, 0] };
+}
+
 function createEnvelope(
   root: Object3D,
   meshes: readonly Object3D[],
   selection: IPosedBoundsEnvelope["selection"],
+  result: IPosedBoundsResult = emptyResult(),
 ): IPosedBoundsEnvelope {
   root.updateWorldMatrix(true, true);
   syncSkinBindings(root);
   for (const mesh of meshes) syncSkinBindings(mesh);
   const radii = new Map<Object3D, number>();
   const statics: IStaticSphere[] = [];
+  const unskinned: Object3D[] = [];
   const vertex = new Vector3();
+  let skinnedMinimum = Number.POSITIVE_INFINITY;
 
   for (const object of meshes) {
     const mesh = asMesh(object);
-    if (mesh === undefined) continue;
-    if (!addSkinnedMesh(mesh, radii, vertex)) {
-      const radius = staticSphereRadius(mesh);
-      if (radius !== undefined) statics.push({ object, radius });
+    const lowest = mesh && addSkinnedMesh(mesh, radii, vertex);
+    if (lowest !== undefined) {
+      skinnedMinimum = Math.min(skinnedMinimum, lowest);
+      continue;
     }
+    unskinned.push(object);
+    const radius = mesh && staticSphereRadius(mesh);
+    if (radius !== undefined) statics.push({ object, radius });
   }
 
   const bones: IBoneSphere[] = [];
   for (const [bone, radius] of radii) bones.push({ bone, radius });
-  const result: IPosedBoundsResult = {
-    min: [0, 0, 0],
-    max: [0, 0, 0],
-    size: [0, 0, 0],
-  };
   const raw: IRawBounds = {
     minX: 0,
     minY: 0,
@@ -326,12 +332,17 @@ function createEnvelope(
     result,
   };
   rawBounds(envelope, raw);
-  const minimumY = preciseMinimumY(meshes);
+  const minimumY = preciseMinimumY(unskinned, skinnedMinimum);
   envelope.biasY = minimumY - raw.minY;
   return envelope;
 }
 
-function addSkinnedMesh(mesh: Mesh, radii: Map<Object3D, number>, vertex: Vector3): boolean {
+/** Grows the sphere of each bone that dominates a vertex, and answers the mesh's lowest world Y. */
+function addSkinnedMesh(
+  mesh: Mesh,
+  radii: Map<Object3D, number>,
+  vertex: Vector3,
+): number | undefined {
   const skinned = asSkinnedMesh(mesh);
   const position = mesh.geometry.getAttribute("position");
   const skinIndex = mesh.geometry.getAttribute("skinIndex");
@@ -342,9 +353,10 @@ function addSkinnedMesh(mesh: Mesh, radii: Map<Object3D, number>, vertex: Vector
     skinIndex === undefined ||
     skinWeight === undefined
   ) {
-    return false;
+    return undefined;
   }
 
+  let lowest = Number.POSITIVE_INFINITY;
   skinned.skeleton.update();
   // Loop invariants are read once: on the native host each read crosses to the engine.
   const bones = skinned.skeleton.bones;
@@ -353,14 +365,15 @@ function addSkinnedMesh(mesh: Mesh, radii: Map<Object3D, number>, vertex: Vector
   for (let index = 0, count = position.count; index < count; index += 1) {
     skinned.getVertexPosition(index, vertex);
     vertex.applyMatrix4(world);
+    lowest = Math.min(lowest, vertex.y);
     const dominant = dominantSkinIndex(skinIndex, skinWeight, index);
     const bone = bones[dominant];
     const head = heads[dominant];
     if (bone === undefined || head === undefined) continue;
     const radius = Math.hypot(vertex.x - head[12], vertex.y - head[13], vertex.z - head[14]);
-    if (radius > (radii.get(bone) ?? 0)) radii.set(bone, radius);
+    if (radius > (radii.get(bone) ?? -1)) radii.set(bone, radius);
   }
-  return true;
+  return lowest;
 }
 
 function dominantSkinIndex(
@@ -406,7 +419,9 @@ function getEnvelope(
 
   const meshes = requestedMeshes === undefined ? collectMeshes(root) : [...requestedMeshes];
   if (meshes.length === 0) throw new Error("posedBounds could not find any mesh geometry.");
-  const envelope = createEnvelope(root, meshes, selection);
+  // A caller may hold the result of the engine-built envelope for this selection: keep writing that one.
+  const result = nativeEnvelopeFor(root, requestedMeshes)?.result;
+  const envelope = createEnvelope(root, meshes, selection, result);
   if (cached === undefined) posedBoundsCache.set(root, [envelope]);
   else cached.push(envelope);
   return envelope;
@@ -423,27 +438,75 @@ function getEnvelope(
 const engineEnvelope = new WeakMap<Object3D, object>();
 
 interface INativeEnvelopeEntry {
-  readonly selection: "default" | "explicit";
+  /** The requested meshes; undefined is the default selection, every mesh below the root. */
   readonly meshes: readonly Object3D[] | undefined;
+  /** The engine holds its spheres weakly: these keep a removed mesh or bone measurable. */
+  retained: readonly Object3D[];
   readonly biasY: number;
+  readonly raw: IRawBounds;
+  readonly result: IPosedBoundsResult;
 }
 
-const nativeEnvelopeCache = new WeakMap<Object3D, INativeEnvelopeEntry[]>();
+/** The one envelope the engine built for each root. */
+const nativeEnvelope = new WeakMap<Object3D, INativeEnvelopeEntry>();
 
-function findNativeEnvelope(
+function nativeEnvelopeFor(
   root: Object3D,
-  selection: "default" | "explicit",
   meshes: readonly Object3D[] | undefined,
 ): INativeEnvelopeEntry | undefined {
-  const entries = nativeEnvelopeCache.get(root);
-  if (entries === undefined) return undefined;
-  for (const entry of entries) {
-    if (entry.selection !== selection) continue;
-    if (selection === "default") return entry;
-    if (entry.meshes !== undefined && meshes !== undefined && sameMeshes(entry.meshes, meshes))
+  const entry = nativeEnvelope.get(root);
+  if (entry?.meshes === undefined || meshes === undefined)
+    return entry?.meshes === meshes ? entry : undefined;
+  return sameMeshes(entry.meshes, meshes) ? entry : undefined;
+}
+
+/**
+ * Hands `root`'s envelope to the engine when it is not the one held, and answers it. The engine builds
+ * the first envelope of a root. That build walks every vertex and the engine keeps one envelope per
+ * root, so a second mesh selection, or a rig the engine refused, takes the cached JavaScript envelope.
+ */
+function attachEnvelope(
+  root: Object3D,
+  meshes: readonly Object3D[] | undefined,
+  hook: ISphereBoundsHooks,
+): INativeEnvelopeEntry | IPosedBoundsEnvelope {
+  const held = engineEnvelope.get(root);
+  const native = nativeEnvelopeFor(root, meshes);
+  if (native !== undefined && held === native) return native;
+  // The list goes over even for the default selection: the engine's own walk would add Points and Lines.
+  const build = held === undefined ? hook.buildEnvelope : undefined;
+  const measured = build && [...(meshes ?? collectMeshes(root))];
+  if (build !== undefined && measured !== undefined && measured.length > 0) {
+    const biasY = build.call(root, measured);
+    if (Number.isFinite(biasY)) {
+      const entry: INativeEnvelopeEntry = {
+        meshes: meshes === undefined ? undefined : measured,
+        retained: measured.flatMap<Object3D>((mesh) => [
+          mesh,
+          ...((mesh as SkinnedMesh).skeleton?.bones ?? []),
+        ]),
+        biasY,
+        raw: { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 },
+        result: emptyResult(),
+      };
+      nativeEnvelope.set(root, entry);
+      engineEnvelope.set(root, entry);
       return entry;
+    }
   }
-  return undefined;
+  const envelope = getEnvelope(root, meshes);
+  if (held !== envelope) {
+    hook.attach.call(
+      root,
+      [...envelope.bones.map((s) => s.bone), ...envelope.statics.map((s) => s.object)],
+      [...envelope.bones.map((s) => s.radius), ...envelope.statics.map((s) => s.radius)],
+    );
+    engineEnvelope.set(root, envelope);
+    // The engine dropped the envelope it built: only its result object is still of use.
+    const displaced = nativeEnvelope.get(root);
+    if (displaced !== undefined) displaced.retained = [];
+  }
+  return envelope;
 }
 
 /**
@@ -464,52 +527,7 @@ export function groundSnapApplyNative(
   const hook = sphereBoundsHook(root);
   if (hook?.groundSnapApply === undefined) return undefined;
   flushAnimationTicks();
-  if (hook.buildEnvelope !== undefined && (meshes === undefined || meshes.length > 0)) {
-    const selection = meshes === undefined ? "default" : "explicit";
-    let entry = findNativeEnvelope(root, selection, meshes);
-    if (entry === undefined || engineEnvelope.get(root) !== entry) {
-      const biasY = hook.buildEnvelope.call(root, meshes ?? null);
-      if (Number.isFinite(biasY)) {
-        entry = { selection, meshes: meshes === undefined ? undefined : [...meshes], biasY };
-        const cached = nativeEnvelopeCache.get(root) ?? [];
-        const existingIndex = cached.findIndex((item) =>
-          selection === "default"
-            ? item.selection === "default"
-            : item.selection === "explicit" &&
-              item.meshes !== undefined &&
-              meshes !== undefined &&
-              sameMeshes(item.meshes, meshes),
-        );
-        if (existingIndex >= 0) cached[existingIndex] = entry;
-        else cached.push(entry);
-        nativeEnvelopeCache.set(root, cached);
-        engineEnvelope.set(root, entry);
-      } else {
-        entry = undefined;
-      }
-    }
-    if (entry !== undefined) {
-      const clearance = hook.groundSnapApply.call(
-        root,
-        group,
-        surfaceY,
-        dt,
-        maxRate ?? -1,
-        enabled,
-        entry.biasY,
-      );
-      return Number.isFinite(clearance) ? clearance : null;
-    }
-  }
-  const envelope = getEnvelope(root, meshes);
-  if (engineEnvelope.get(root) !== envelope) {
-    hook.attach.call(
-      root,
-      [...envelope.bones.map((s) => s.bone), ...envelope.statics.map((s) => s.object)],
-      [...envelope.bones.map((s) => s.radius), ...envelope.statics.map((s) => s.radius)],
-    );
-    engineEnvelope.set(root, envelope);
-  }
+  const { biasY } = attachEnvelope(root, meshes, hook);
   const clearance = hook.groundSnapApply.call(
     root,
     group,
@@ -517,30 +535,69 @@ export function groundSnapApplyNative(
     dt,
     maxRate ?? -1,
     enabled,
-    envelope.biasY,
+    biasY,
   );
   return Number.isFinite(clearance) ? clearance : null;
 }
 
+/** One character of a `GroundSnap.applyAll` call, as the engine takes it. */
+export interface IGroundSnapInput {
+  readonly model: Object3D;
+  readonly meshes: readonly Object3D[] | undefined;
+  readonly group: Object3D;
+  readonly surfaceY: number;
+  readonly dt: number;
+  readonly maxRate: number | undefined;
+  readonly enabled: boolean;
+}
+
+/**
+ * The same for many characters in one engine call (`__tnGroundSnapApplyAll`): one clearance per input, in order.
+ * `undefined` when the engine has no batch, or a model is listed twice: the engine keeps one envelope per model.
+ */
+export function groundSnapApplyAllNative(
+  inputs: readonly IGroundSnapInput[],
+): readonly (number | null)[] | undefined {
+  const first = inputs[0]?.model;
+  if (first === undefined) return [];
+  const applyAll = sphereBoundsHook(first)?.groundSnapApplyAll;
+  if (applyAll === undefined) return undefined;
+  const models = inputs.map((input) => input.model);
+  if (new Set(models).size !== models.length) return undefined;
+  flushAnimationTicks();
+  const values: number[] = [];
+  for (const { model, meshes, surfaceY, dt, maxRate, enabled } of inputs) {
+    const hook = sphereBoundsHook(model);
+    if (hook === undefined) return undefined;
+    const { biasY } = attachEnvelope(model, meshes, hook);
+    values.push(surfaceY, dt, maxRate ?? -1, enabled ? 1 : 0, biasY);
+  }
+  const clearances = applyAll.call(
+    first,
+    models,
+    inputs.map((input) => input.group),
+    values,
+  );
+  if (clearances.length !== inputs.length)
+    throw new Error(
+      `TN_GROUND_SNAP_BATCH: ${inputs.length} characters in, ${clearances.length} answers out.`,
+    );
+  return clearances.map((clearance) => (Number.isFinite(clearance) ? clearance : null));
+}
+
 export function posedBounds(root: Object3D, meshes?: readonly Object3D[]): IThreePoseBounds {
   flushAnimationTicks();
-  const envelope = getEnvelope(root, meshes);
-  const raw = envelope.raw;
   // PRD-898 J4: on the owned engine the matrix pass and every sphere read are one call.
   const engine = sphereBoundsHook(root);
+  let envelope: INativeEnvelopeEntry | IPosedBoundsEnvelope;
   if (engine === undefined) {
+    const built = getEnvelope(root, meshes);
     root.updateWorldMatrix(true, true);
-    rawBounds(envelope, raw);
+    rawBounds(built, built.raw);
+    envelope = built;
   } else {
-    // The engine keeps one sphere set per root: hand this envelope's over when it is not the one held.
-    if (engineEnvelope.get(root) !== envelope) {
-      engine.attach.call(
-        root,
-        [...envelope.bones.map((s) => s.bone), ...envelope.statics.map((s) => s.object)],
-        [...envelope.bones.map((s) => s.radius), ...envelope.statics.map((s) => s.radius)],
-      );
-      engineEnvelope.set(root, envelope);
-    }
+    envelope = attachEnvelope(root, meshes, engine);
+    const raw = envelope.raw;
     const box = engine.bounds.call(root);
     raw.minX = box[0] ?? Number.POSITIVE_INFINITY;
     raw.minY = box[1] ?? Number.POSITIVE_INFINITY;
@@ -549,6 +606,7 @@ export function posedBounds(root: Object3D, meshes?: readonly Object3D[]): IThre
     raw.maxY = box[4] ?? Number.NEGATIVE_INFINITY;
     raw.maxZ = box[5] ?? Number.NEGATIVE_INFINITY;
   }
+  const raw = envelope.raw;
   const min = envelope.result.min;
   const max = envelope.result.max;
   const size = envelope.result.size;

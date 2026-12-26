@@ -51,11 +51,14 @@ class RenderDatabase {
     explicit RenderDatabase(RenderFeatures features = kBuildRenderFeatures) : features_(checkedRenderFeatures(features)) {}
     /** The render choices this database makes; a pinned build returns a constant (render_features.h). */
     const RenderFeatures& features() const { return effectiveRenderFeatures(features_); }
+    /** A database is planning or encoding on this thread, a script callback inside it included: the renderer is mid-frame. */
+    static bool rendering() { return rendering_ != 0; }
     uint64_t render(Renderer& renderer, Object3D& scene, Camera& camera, std::array<double, 4> clear = {0, 0, 0, 0},
                     std::array<double, 2>* cpuMs = nullptr);
 
     std::vector<std::shared_ptr<PipelineCompilation>> compileAsync(Renderer& renderer, Object3D& root,
-        Camera& camera, Object3D* targetScene = nullptr, WGPUTextureFormat outputFormat = WGPUTextureFormat_RGBA8Unorm);
+        Camera& camera, Object3D* targetScene = nullptr, WGPUTextureFormat outputFormat = WGPUTextureFormat_RGBA8Unorm,
+        bool sendGeometry = true);
 
     /** Startup warm-up's PMREM step: advances the bake render() would gate on, draws nothing; true once every environment the scene samples is baked. */
     bool prepareEnvironments(Renderer& renderer, Object3D& scene, Camera& camera);
@@ -75,6 +78,10 @@ class RenderDatabase {
     [[nodiscard]] uint64_t matrixWalks() const { return matrixWalks_; }
     /** Nodes projection visited since construction; a chain of bones costs one visit (PRD-878). */
     [[nodiscard]] uint64_t projectVisits() const { return projectVisits_; }
+    /** Scans for hidden subtrees, the ones still to compile, and the nodes that their compiles visited. */
+    [[nodiscard]] uint64_t hiddenScans() const { return hiddenScans_; }
+    [[nodiscard]] std::size_t hiddenPending() const { return hiddenQueue_.size(); }
+    [[nodiscard]] uint64_t hiddenVisits() const { return hiddenPrecache_ ? hiddenPrecache_->projectVisits_ : 0; }
     /** What the last prepare drew, before sorting. */
     [[nodiscard]] const std::vector<DrawItem>& drawn() const { return items_; }
     /** The database behind a reflector's pass, null before its first frame. */
@@ -149,8 +156,10 @@ class RenderDatabase {
     /** How many projection decisions batching has made (PRD-613): a settled scene makes none per frame. */
     [[nodiscard]] uint64_t batchDecisions() const { return batchDecisions_; }
     [[nodiscard]] uint64_t paletteBuilds() const { return paletteBuilds_; }
-    /** Shadow LOD chains built so far, the hidden precache's included. */
+    /** Shadow LOD chains built so far on this thread, by every database. */
     [[nodiscard]] uint64_t autoShadowLodBuilds() const { return autoShadowLods_->builds; }
+    /** As Renderer::setBetweenUploads, before each automatic shadow mesh is built. */
+    std::function<void()> betweenBuilds;
 
     /** Refreshed texture(object) bindings when `material` has no reflectors, storages, or PMREM source. */
     const std::vector<std::pair<std::string, const Texture*>>* simpleMaterialTextures(const Material& material) {
@@ -160,9 +169,10 @@ class RenderDatabase {
     }
 
   private:
+    static inline thread_local int rendering_ = 0;
     // A material's pmremTexture source and reflectors, walked once per material version: the graph
     // roots are kept so a new material at a freed one's address never reads the old answer.
-    // ponytail: entries for released materials stay until the database goes; prune if materials churn.
+    // Each entry shares the graph's textures and mirror passes, so one no draw asked for leaves by age.
     struct GraphSources {
         uint32_t version = 0;
         std::array<const void*, shader::kMaterialGraphRoots> roots{};  // one per MaterialNodes::pointers()
@@ -174,6 +184,7 @@ class RenderDatabase {
         std::vector<std::pair<std::string, const Texture*>> textures;  // texture(object) samples
         std::vector<shader::graph::Node> textureNodes;
         std::vector<std::pair<std::string, const BufferAttribute*>> storages;  // storage(attribute) reads
+        uint64_t seen = 0;  // the prepare that last asked
     };
     std::unordered_map<const Material*, GraphSources> graphSources_;
     const GraphSources& graphSources(const Material& material);
@@ -205,9 +216,12 @@ class RenderDatabase {
      */
     void precacheHidden(Renderer& renderer, Object3D& scene, Camera& camera);
     std::unique_ptr<RenderDatabase> hiddenPrecache_;
+    uint32_t hiddenIdle_ = 0;  // renders since it last had work
     std::unordered_set<uint64_t> hiddenPrecached_;  // object ids already compiled
-    uint64_t hiddenScanVersion_ = ~uint64_t{0};
-    bool hiddenPending_ = false;                    // a budgeted scan left roots for the next frame
+    Object3D::SubtreeKey hiddenScanKey_ = Object3D::kNoSubtree;
+    std::vector<Object3D*> hiddenQueue_;            // what that scan found, last first; valid while the version holds
+    uint64_t hiddenScans_ = 0;
+    bool skipEmptySets_ = false;                    // render(): past the reveal, a set that stays empty is not projected
     struct ReflectionFilterEntry {
         bool valid = false;
         const void* geometry = nullptr;
@@ -228,6 +242,26 @@ class RenderDatabase {
     bool ranCallbacks_ = false;  // this prepare ran onBeforeRender hooks, which may have moved objects
     uint64_t matrixWalks_ = 0;
     uint64_t projectVisits_ = 0;
+    // Which slots of a large parent hold a child core's AutoBatch draws in a merge: a town keeps thousands of
+    // merged sources, and asking each one every frame costs a cache miss. The walk still reads the live children
+    // list, and a slot counts only while it holds the same pointer and no batch flag has moved since; the kept
+    // pointer is compared, never read.
+    struct BatchHiddenChildren {
+        uint64_t asOf = ~uint64_t(0);
+        std::vector<const Object3D*> slots;
+        bool holds(std::size_t i, const Object3D* child) {
+            if (const uint64_t now = Object3D::batchHiddenVersion(); asOf != now) {
+                asOf = now;
+                slots.clear();
+            }
+            if (i < slots.size() && slots[i] == child) return true;
+            if (!child->batchHidden()) return false;
+            if (i >= slots.size()) slots.resize(i + 1);
+            slots[i] = child;
+            return true;
+        }
+    };
+    std::unordered_map<const Object3D*, BatchHiddenChildren> batchHiddenChildren_;
     void renderReflections(Renderer& renderer, Object3D& scene, Camera& camera, std::vector<DrawItem>& items,
                            std::array<double, 4> clear);
     std::shared_ptr<BufferGeometry> backgroundGeometry_;
@@ -267,6 +301,7 @@ class RenderDatabase {
         bool maxScaleValid = false;
         bool drawable = false, materialized = false;
         bool materialResolved = false;
+        bool drewEmpty = false;  // an InstancedMesh whose last projected draw held no instance (skipEmptySets_)
         bool convertedInputs = false;  // a colour or custom attribute is a converted (non-float) copy
         bool dirtyTracked = false;
         bool dirtyGeomChanged = false;
@@ -292,6 +327,8 @@ class RenderDatabase {
             shader::MaterialNodes nodes;
             std::vector<DrawItem::CustomAttribute> attributes;
             shadows::ShadowLodChain lodShadowChain;
+            // Another callback can replace the geometry's record before this draw is submitted.
+            std::shared_ptr<BufferStore> indirectStore;
             DrawItem item;
         };
         std::unique_ptr<Draw> draw; // materialize only actual draws, not every batched member
@@ -351,6 +388,8 @@ class RenderDatabase {
     std::unordered_map<const Light*, DirectLight::Shadow> shadowByLight_;
     /** A light whose shadow has `autoUpdate` off keeps the matrices of its last refresh, by light id. */
     struct RequestedShadow {
+        // SpotLight.copy replaces the shadow and clones its camera without changing the light id.
+        uint64_t cameraId = 0;
         DirectLight::Shadow shadow;
         Frustum frustum;
     };
@@ -360,11 +399,11 @@ class RenderDatabase {
     DirectLight::Shadow shadowOnPolicy(const Light& light, LightShadow& shadow, uint32_t layersMask, Frustum* frustum, Build&& build);
     bool shadowPointLightActive_ = false;
     bool virtualShadows_ = false;
-    // Directional, spot and point lights under `shadowLightsRoot_` in walk order, visible or not;
-    // rebuilt when any add/remove/attach/destructor moves Object3D::hierarchyVersion().
+    // Directional, spot and point lights under `shadowLightsKey_` in walk order, visible or not;
+    // rebuilt when an add, remove, attach or destructor under that root moves its subtreeVersion().
     std::vector<Object3D*> shadowLights_;
-    const Object3D* shadowLightsRoot_ = nullptr;
-    uint64_t shadowLightsVersion_ = ~uint64_t(0);
+    Object3D::SubtreeKey shadowLightsKey_ = Object3D::kNoSubtree;
+    const std::vector<Object3D*>& lightsUnder(Object3D& root);
     void collectShadowFrustums(Object3D& root, const Camera& mainCamera);
     bool boundingSphereOf(Object3D& object, std::string_view type, Sphere& sphere);
     bool inShadowFrustum(const Object3D& object, const Sphere* sphere);
@@ -375,18 +414,20 @@ class RenderDatabase {
     std::unordered_map<const Object3D*, BoneChain> boneChains_;
     bool bonesOnly(const Object3D& bone);
     std::vector<std::unique_ptr<SkinnedPalette>> skinnedPalettes_; // dense slots, borrowed by this frame's draws
-    uint64_t paletteHierarchy_ = ~uint64_t(0), paletteRecords_ = ~uint64_t(0), paletteDecision_ = ~uint64_t(0);
+    Object3D::SubtreeKey paletteHierarchy_ = Object3D::kNoSubtree;
+    uint64_t paletteRecords_ = ~uint64_t(0), paletteDecision_ = ~uint64_t(0);
     // core's DECLINE_RESCAN_FRAMES: a settled projection decline re-judges on this cadence, not per
     // frame. Starts at the interval so the first batch always scans.
     static constexpr std::size_t kDeclineRescanFrames = 60;
     std::size_t framesSinceDeclineScan_ = kDeclineRescanFrames;
     uint64_t batchDecisions_ = 0;
     uint64_t paletteBuilds_ = 0;
-    projection::Decision batchDecision_;  // the last one, held while its scene's structure holds
+    projection::Decision batchDecision_;  // the last one, held while the rigs it judged hold
     const Object3D* batchScene_ = nullptr;
-    uint64_t batchHierarchy_ = ~uint64_t(0);
-    double batchStamp_ = -1;
-    std::vector<std::pair<const SkinnedMesh*, uintptr_t>> batchRigs_;  // its rigs and their lane keys
+    // What the decision read off each rig: geometry, material, flags and lane. The keys are compared, not followed:
+    // a rig may be gone.
+    using JudgedRig = std::tuple<const void*, const void*, double, uintptr_t>;
+    std::unordered_map<const SkinnedMesh*, JudgedRig> batchRigs_;
     std::size_t batchGroups_ = 0, batchMembers_ = 0;
 
     std::vector<DrawItem> items_;
@@ -492,6 +533,8 @@ class RenderDatabase {
     };
     std::unordered_map<const BufferAttribute*, Converted> converted_;
     std::size_t convertedSweepAt_ = 64;
+    // Consecutive packed spans can share the same immutable (0,1,0) fallback.
+    std::weak_ptr<BufferStore> lastFallbackNormals_;
 
     struct AutoShadowLodEntry {
         std::weak_ptr<const BufferGeometry> owner;
@@ -500,15 +543,18 @@ class RenderDatabase {
         uint32_t posVersion = 0;
         uint32_t skinIndexVersion = 0;
         uint32_t skinWeightVersion = 0;
-        bool skinned = false;
+        uint32_t edits = 0;  // changes seen after the first build
         shadows::ShadowLodChain chain;
     };
     struct AutoShadowLods {
-        std::unordered_map<const BufferGeometry*, AutoShadowLodEntry> entries;
+        // A rigid draw and a skinned one of the same geometry need different chains: [0] and [1].
+        std::unordered_map<const BufferGeometry*, std::array<AutoShadowLodEntry, 2>> entries;
         std::size_t sweepAt = 64;
         uint64_t builds = 0;
     };
-    std::shared_ptr<AutoShadowLods> autoShadowLods_ = std::make_shared<AutoShadowLods>();
+    /** One cache for every database of the thread: a chain simplifies a whole mesh and depends on nothing but the mesh. */
+    static const std::shared_ptr<AutoShadowLods>& sharedShadowLods();
+    std::shared_ptr<AutoShadowLods> autoShadowLods_ = sharedShadowLods();
     const shadows::ShadowLodChain* autoShadowLodFor(const std::shared_ptr<const BufferGeometry>& geometry,
                                                     const BufferAttribute* skinIndex,
                                                     const BufferAttribute* skinWeight);

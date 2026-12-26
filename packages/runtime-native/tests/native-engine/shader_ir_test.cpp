@@ -6,12 +6,42 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
+#include <new>
 #include <string>
 #include <vector>
 
 using namespace tn::engine::shader;
 
+static std::size_t allocations = 0;
+void* operator new(std::size_t bytes) {
+    ++allocations;
+    if (void* memory = std::malloc(bytes)) return memory;
+    throw std::bad_alloc();
+}
+void operator delete(void* memory) noexcept { std::free(memory); }
+void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
+// The library's temporary buffers (std::stable_sort) come from nothrow new and go to the delete above.
+// ASan replaces nothrow new on its own, so it has to be replaced here too, or the pair mismatches.
+void* operator new(std::size_t bytes, const std::nothrow_t&) noexcept {
+    try { return ::operator new(bytes); } catch (...) { return nullptr; }
+}
+
 namespace {
+
+// A material asks for the same constants and sums many times over; each ask built a string.
+void knownExpressionsAllocateNothing() {
+    Program p(Stage::Fragment);
+    const auto sum = [&] { return p.add(p.constant(1.0f), p.constant(2.0f)); };
+    const ExprId first = sum();
+    const std::size_t before = allocations;
+    CHECK(sum() == first);
+    CHECK(allocations == before);
+    // Everything that makes an expression its own stays in the key.
+    CHECK(p.constant(int32_t(1)) != p.constant(true));
+    CHECK(p.add(p.constant(2.0f), p.constant(1.0f)) != first);
+    CHECK(p.mul(p.constant(1.0f), p.constant(2.0f)) != first);
+}
 
 void textureBias() {
     Program p(Stage::Fragment);
@@ -430,4 +460,4 @@ void deepNesting() {
 
 }  // namespace
 
-TN_TEST_MAIN({"storage_textures", storageTextures}, {"order", order}, {"types", types}, {"unsupported", unsupported}, {"prune_dead", pruneDead}, {"workgroup_memory", workgroupMemory}, {"deep_nesting", deepNesting})
+TN_TEST_MAIN({"known_expressions_allocate_nothing", knownExpressionsAllocateNothing}, {"storage_textures", storageTextures}, {"order", order}, {"types", types}, {"unsupported", unsupported}, {"prune_dead", pruneDead}, {"workgroup_memory", workgroupMemory}, {"deep_nesting", deepNesting})

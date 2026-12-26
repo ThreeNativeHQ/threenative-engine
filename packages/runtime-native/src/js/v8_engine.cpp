@@ -407,15 +407,10 @@ public:
         dumpCpuProfile();
 #endif
         // Clean up any remaining frame handles
-        for (auto* handle : frameHandles_) {
-            releasePersistent(handle);
-        }
+        for (HandleSlot& slot : handleSlots_) slot.Reset();
         frameHandles_.clear();
-        releasePersistent(undefinedHandle_);
         undefinedHandle_ = nullptr;
-        protectedHandles_.clear();
-        for (auto* pooled : persistentPool_) delete pooled;
-        persistentPool_.clear();
+        freeSlots_.clear();
         for (auto* ref : nativeFunctionRefs_) {
             ref->persistent.Reset();
             delete ref->function;
@@ -575,7 +570,7 @@ public:
 
         // Store persistent handle
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, result);
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
@@ -655,7 +650,7 @@ public:
         coldStart.executed();
 
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, result);
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
@@ -668,7 +663,7 @@ public:
         v8::Local<v8::Context> context = context_.Get(isolate_);
         v8::Local<v8::Object> global = context->Global();
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, global);
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
@@ -697,7 +692,7 @@ public:
         global->Get(context, v8::String::NewFromUtf8(isolate_, name).ToLocalChecked()).ToLocal(&result);
 
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, result);
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
@@ -714,7 +709,7 @@ public:
         // trampoline's release path, so this one outlives every call and is never pooled.
         if (undefinedHandle_ == nullptr) {
             undefinedHandle_ = acquirePersistent(isolate_, v8::Undefined(isolate_));
-            protectedHandles_.insert(undefinedHandle_);
+            slotOf(undefinedHandle_)->isProtected = true;
         }
         return {undefinedHandle_, isolate_};
     }
@@ -722,28 +717,28 @@ public:
     JSValueHandle newNull() override {
         V8EntryScope entry_scope(isolate_);
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, v8::Null(isolate_));
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
     JSValueHandle newBoolean(bool value) override {
         V8EntryScope entry_scope(isolate_);
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, v8::Boolean::New(isolate_, value));
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
     JSValueHandle newNumber(double value) override {
         V8EntryScope entry_scope(isolate_);
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, v8::Number::New(isolate_, value));
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
     JSValueHandle newString(const char* value) override {
         V8EntryScope entry_scope(isolate_);
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, v8::String::NewFromUtf8(isolate_, value).ToLocalChecked());
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
@@ -758,7 +753,7 @@ public:
             v8::True(isolate_)).Check();
         v8::Persistent<v8::Value>* persistent =
             acquirePersistent(isolate_, object);
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
@@ -792,7 +787,7 @@ public:
             bindingDestinationKey_.Get(isolate_),
             v8::True(isolate_)).Check();
         auto* persistent = acquirePersistent(isolate_, object);
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
@@ -801,7 +796,7 @@ public:
         v8::Local<v8::Context> context = context_.Get(isolate_);
         entry_scope.enterContext(context);
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, v8::Array::New(isolate_, (int)length));
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
@@ -811,8 +806,13 @@ public:
         entry_scope.enterContext(context);
 
         // Create a backing store with a copy of the data
+#if V8_MAJOR_VERSION >= 13
         std::unique_ptr<v8::BackingStore> backingStore = v8::ArrayBuffer::NewBackingStore(
-            isolate_, length);
+            isolate_, length,
+            data ? v8::BackingStoreInitializationMode::kUninitialized : v8::BackingStoreInitializationMode::kZeroInitialized);
+#else  // Android links V8 11, which always fills the store with zeros.
+        std::unique_ptr<v8::BackingStore> backingStore = v8::ArrayBuffer::NewBackingStore(isolate_, length);
+#endif
 
         // Copy the data into the backing store
         if (data && length > 0) {
@@ -824,7 +824,22 @@ public:
             isolate_, std::move(backingStore));
 
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, arrayBuffer);
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
+        return {persistent, isolate_};
+    }
+
+    JSValueHandle newArrayBufferOwned(std::vector<uint8_t>&& bytes) override {
+        if (bytes.empty()) return newArrayBuffer(nullptr, 0);
+        V8EntryScope entry_scope(isolate_);
+        v8::Local<v8::Context> context = context_.Get(isolate_);
+        entry_scope.enterContext(context);
+        // The store owns the vector: V8 may free it on another thread, and the deleter touches nothing else.
+        auto* owned = new std::vector<uint8_t>(std::move(bytes));
+        std::unique_ptr<v8::BackingStore> backingStore = v8::ArrayBuffer::NewBackingStore(
+            owned->data(), owned->size(), [](void*, size_t, void* vector) { delete static_cast<std::vector<uint8_t>*>(vector); }, owned);
+        v8::Persistent<v8::Value>* persistent =
+            acquirePersistent(isolate_, v8::ArrayBuffer::New(isolate_, std::move(backingStore)));
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
@@ -845,7 +860,7 @@ public:
             isolate_, std::move(backingStore));
 
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, arrayBuffer);
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
@@ -890,7 +905,7 @@ public:
         v8::Local<v8::Float32Array> typedArray = v8::Float32Array::New(arrayBuffer, 0, count);
 
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, typedArray);
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
@@ -910,7 +925,7 @@ public:
         v8::Local<v8::Float32Array> typedArray = v8::Float32Array::New(arrayBuffer, 0, count);
 
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, typedArray);
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
@@ -928,7 +943,7 @@ public:
         v8::Local<v8::Uint32Array> typedArray = v8::Uint32Array::New(arrayBuffer, 0, count);
 
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, typedArray);
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
@@ -948,7 +963,7 @@ public:
         v8::Local<v8::Uint8Array> typedArray = v8::Uint8Array::New(arrayBuffer, 0, count);
 
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, typedArray);
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
@@ -985,7 +1000,7 @@ public:
         }, v8::WeakCallbackType::kParameter);
 
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, func);
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
@@ -1021,7 +1036,7 @@ public:
         }, v8::WeakCallbackType::kParameter);
 
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, func);
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
@@ -1138,6 +1153,22 @@ public:
         return result.FromJust();
     }
 
+    NumberRead readNumber(JSValueHandle obj, const char* name, double& out) override {
+        V8EntryScope entry_scope(isolate_);
+        v8::Local<v8::Context> context = context_.Get(isolate_);
+        entry_scope.enterContext(context);
+
+        v8::TryCatch try_catch(isolate_);
+        v8::Local<v8::Value> value;
+        if (!localValue(obj).As<v8::Object>()->Get(context, internedKey(isolate_, name)).ToLocal(&value)) {
+            reportException(try_catch);
+            return NumberRead::Undefined;
+        }
+        if (!value->IsNumber()) return value->IsUndefined() ? NumberRead::Undefined : NumberRead::Other;
+        out = value.As<v8::Number>()->Value();
+        return NumberRead::Number;
+    }
+
     JSValueHandle getProperty(JSValueHandle obj, const char* name) override {
         V8EntryScope entry_scope(isolate_);
         v8::Local<v8::Context> context = context_.Get(isolate_);
@@ -1153,7 +1184,7 @@ public:
         }
 
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, result);
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
@@ -1227,7 +1258,7 @@ public:
                 }
                 if (!readBoolean("writable", info.writable)) return false;
                 auto* persistent = acquirePersistent(isolate_, value);
-                frameHandles_.insert(persistent);
+                trackHandle(persistent);
                 info.kind = JSPropertyKind::Data;
                 info.value = {persistent, isolate_};
                 return true;
@@ -1260,7 +1291,7 @@ public:
         if (info.kind == JSPropertyKind::Data && info.value.ptr) {
             auto* persistent =
                 static_cast<v8::Persistent<v8::Value>*>(info.value.ptr);
-            frameHandles_.erase(persistent);
+            untrackHandle(persistent);
             releasePersistent(persistent);
         }
         info = {};
@@ -1320,7 +1351,7 @@ public:
         objLocal->Get(context, index).ToLocal(&result);
 
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, result);
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
@@ -1353,7 +1384,7 @@ public:
         }
 
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, result);
-        frameHandles_.insert(persistent);
+        trackHandle(persistent);
         return {persistent, isolate_};
     }
 
@@ -1362,15 +1393,15 @@ public:
     // ========================================================================
 
     void freezeHandle(JSValueHandle value) override {
-        if (!value.ptr) return;
+        if (!value.ptr || value.ptr == undefinedHandle_) return;  // the shared undefined already outlives every call
         if (value.borrowed) {
             throwException("borrowed callback handle must be retained before it can be frozen");
             return;
         }
         // Mark this handle as protected in this engine's set. nativeCallback will check it
         // and skip deletion for protected handles.
-        protectedHandles_.insert(value.ptr);
-        frameHandles_.insert(static_cast<v8::Persistent<v8::Value>*>(value.ptr));
+        slotOf(static_cast<v8::Persistent<v8::Value>*>(value.ptr))->isProtected = true;
+        trackHandle(static_cast<v8::Persistent<v8::Value>*>(value.ptr));
     }
 
     JSValueHandle retainHandle(JSValueHandle value) override {
@@ -1379,18 +1410,16 @@ public:
             return value;
         }
         auto* persistent = acquirePersistent(isolate_, localValue(value));
-        frameHandles_.insert(persistent);
-        protectedHandles_.insert(persistent);
+        trackHandle(persistent);
+        slotOf(persistent)->isProtected = true;
         return {persistent, isolate_};
     }
 
     void freeHandle(JSValueHandle value) override {
-        if (!value.ptr || value.borrowed) return;
+        if (!value.ptr || value.borrowed || value.ptr == undefinedHandle_) return;
         v8::Persistent<v8::Value>* persistent = (v8::Persistent<v8::Value>*)value.ptr;
-        const auto it = frameHandles_.find(persistent);
-        if (it == frameHandles_.end()) return;
-        protectedHandles_.erase(value.ptr);
-        frameHandles_.erase(it);
+        if (slotOf(persistent)->tracked == HandleSlot::kUntracked) return;
+        untrackHandle(persistent);
         releasePersistent(persistent);
     }
 
@@ -1407,7 +1436,11 @@ public:
         V8EntryScope entry_scope(isolate_);
         v8::Local<v8::Context> context = context_.Get(isolate_);
         entry_scope.enterContext(context);
-        while (v8::platform::PumpMessageLoop(g_platform.get(), isolate_)) {
+        // V8 cuts a long job, such as marking the heap, into tasks, and each task posts the next one. A loop until the
+        // queue is empty ran the whole job inside one frame. After 1 ms the rest waits for the next call.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1);
+        while (v8::platform::PumpMessageLoop(g_platform.get(), isolate_) &&
+               std::chrono::steady_clock::now() < deadline) {
         }
         isolate_->PerformMicrotaskCheckpoint();
     }
@@ -1441,14 +1474,14 @@ public:
     }
 
     void clearFrameHandles() override {
-        for (auto it = frameHandles_.begin(); it != frameHandles_.end();) {
-            auto* handle = *it;
-            if (protectedHandles_.find(handle) == protectedHandles_.end()) {
-                releasePersistent(handle);
-                it = frameHandles_.erase(it);
-            } else {
-                ++it;
+        for (size_t i = 0; i < frameHandles_.size();) {
+            HandleSlot* slot = frameHandles_[i];
+            if (slot->isProtected) {
+                ++i;
+                continue;
             }
+            untrackHandle(slot);  // the last handle moves into i
+            releasePersistent(slot);
         }
 
         inFrame_ = false;
@@ -1909,11 +1942,9 @@ private:
         if (result.ptr) info.GetReturnValue().Set(engine->localValue(result));
 
         if (result.ptr && !result.borrowed &&
-            (!engine || engine->protectedHandles_.find(result.ptr) == engine->protectedHandles_.end())) {
+            !slotOf(static_cast<v8::Persistent<v8::Value>*>(result.ptr))->isProtected) {
             auto* resPersistent = static_cast<v8::Persistent<v8::Value>*>(result.ptr);
-            if (engine) {
-                engine->frameHandles_.erase(resPersistent);
-            }
+            engine->untrackHandle(resPersistent);
             engine->releasePersistent(resPersistent);
         }
 #if TN_ANDROID_JS_PROFILE
@@ -2016,11 +2047,9 @@ private:
         if (result.ptr) info.GetReturnValue().Set(engine->localValue(result));
 
         if (result.ptr && !result.borrowed &&
-            (!engine || engine->protectedHandles_.find(result.ptr) == engine->protectedHandles_.end())) {
+            !slotOf(static_cast<v8::Persistent<v8::Value>*>(result.ptr))->isProtected) {
             auto* resPersistent = static_cast<v8::Persistent<v8::Value>*>(result.ptr);
-            if (engine) {
-                engine->frameHandles_.erase(resPersistent);
-            }
+            engine->untrackHandle(resPersistent);
             engine->releasePersistent(resPersistent);
         }
 #if TN_ANDROID_JS_PROFILE
@@ -2068,19 +2097,26 @@ private:
     std::unordered_map<std::string, v8::Global<v8::Module>> moduleCache_;
     std::unordered_map<std::string, v8::Global<v8::ObjectTemplate>> nativeObjectTemplates_;
     std::unordered_map<int, std::string> moduleIdToPath_;  // Reverse lookup: module hash -> path
-    std::unordered_set<v8::Persistent<v8::Value>*> frameHandles_;  // Handles to free at end of frame
-    std::unordered_set<void*> protectedHandles_;
+    /**
+     * One JS handle and its own bookkeeping, so a crossing that makes and frees a handle hashes nothing and
+     * allocates nothing: `tracked` is its place in frameHandles_, which a removal fills with the last entry.
+     */
+    struct HandleSlot : v8::Persistent<v8::Value> {
+        static constexpr size_t kUntracked = SIZE_MAX;
+        size_t tracked = kUntracked;
+        bool isProtected = false;
+    };
+    // Every slot, for the engine's life: a released slot is reused and its memory stays readable, so a second
+    // free of the same handle finds it untracked. Bounded by the most handles ever live at once.
+    std::deque<HandleSlot> handleSlots_;
+    std::vector<HandleSlot*> freeSlots_;
+    std::vector<HandleSlot*> frameHandles_;  // Handles to free at end of frame
     std::unordered_set<NativeFunctionRef*> nativeFunctionRefs_;
     std::unordered_set<WeakRef*> weakRefs_;
     // Handlers read the same few property names ("length", "offset", "data", …) thousands of
     // times per frame; interning them replaces a NewFromUtf8 allocation per read with one map
     // lookup. The set of names is tiny and bounded by the host's own call sites.
     std::unordered_map<std::string, v8::Global<v8::String>> internedKeys_;
-    // Dead Persistent owners recycled across handles. The bridge creates and destroys
-    // thousands of handles per frame, and every one of them was a heap allocation pair —
-    // scudo allocate/deallocate owned measurable self time in the simpleperf capture.
-    std::vector<v8::Persistent<v8::Value>*> persistentPool_;
-    static constexpr size_t kPersistentPoolCap = 4096;
     // One arg vector per callback nesting depth, reused across callbacks on this thread.
     // A crossing used to heap-allocate its argument vector even when it had arguments.
     std::deque<std::vector<JSValueHandle>> callbackArgsPool_;
@@ -2110,26 +2146,42 @@ private:
     /** The one `undefined` this engine hands out; protected, so no call releases it. */
     v8::Persistent<v8::Value>* undefinedHandle_ = nullptr;
 
+    static HandleSlot* slotOf(v8::Persistent<v8::Value>* persistent) { return static_cast<HandleSlot*>(persistent); }
+
     v8::Persistent<v8::Value>* acquirePersistent(v8::Isolate* isolate, v8::Local<v8::Value> value) {
-        v8::Persistent<v8::Value>* persistent;
-        if (!persistentPool_.empty()) {
-            persistent = persistentPool_.back();
-            persistentPool_.pop_back();
+        HandleSlot* slot;
+        if (freeSlots_.empty()) {
+            slot = &handleSlots_.emplace_back();
         } else {
-            persistent = new v8::Persistent<v8::Value>();
+            slot = freeSlots_.back();
+            freeSlots_.pop_back();
         }
-        persistent->Reset(isolate, value);
-        return persistent;
+        slot->Reset(isolate, value);
+        return slot;
+    }
+
+    void trackHandle(v8::Persistent<v8::Value>* persistent) {
+        HandleSlot* slot = slotOf(persistent);
+        if (slot->tracked != HandleSlot::kUntracked) return;
+        slot->tracked = frameHandles_.size();
+        frameHandles_.push_back(slot);
+    }
+
+    void untrackHandle(v8::Persistent<v8::Value>* persistent) {
+        HandleSlot* slot = slotOf(persistent);
+        if (slot->tracked == HandleSlot::kUntracked) return;
+        HandleSlot* last = frameHandles_.back();
+        frameHandles_[slot->tracked] = last;
+        last->tracked = slot->tracked;
+        frameHandles_.pop_back();
+        slot->tracked = HandleSlot::kUntracked;
     }
 
     void releasePersistent(v8::Persistent<v8::Value>* persistent) {
-        if (!persistent) return;
-        persistent->Reset();
-        if (persistentPool_.size() < kPersistentPoolCap) {
-            persistentPool_.push_back(persistent);
-        } else {
-            delete persistent;
-        }
+        HandleSlot* slot = slotOf(persistent);
+        slot->Reset();
+        slot->isProtected = false;
+        freeSlots_.push_back(slot);
     }
 };
 
