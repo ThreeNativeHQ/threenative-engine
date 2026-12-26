@@ -233,6 +233,8 @@ PRD-1032 owns these rows.
 | S-2 | The V8 bridge refuses a list of engine objects in an options object. A native game with a level-of-detail model and a virtual shadow ends in its first frames with `TN_ABI error` | FIXED, found by the stress lab. Red and green test |
 | S-3 | JS Rapier host (`engine: "threejs"`): no sensor exit event after `setBodyTransform` | NOT REPRODUCED. A reviewer saw it one time. A new probe moved each of 4 body types into and out of 2 sensor types with `setBodyTransform`, in the JavaScript and in the Wasm host: both hosts gave the same events, and a dynamic body gave enter and exit |
 | S-4 | The stress lab ends in a segmentation fault on an Intel HD Graphics 620 (Mesa 26.2.5) after 16 to 39 ticks. The fault is inside `libvulkan_intel.so`, called from `RecordBeginRenderPass` in Dawn | open. The engine of 20 December does the same, so the waves did not cause it. Not known yet if the driver or an argument of the engine is wrong. A Debian laptop with Iris Xe ran the lab on 20 December |
+| S-5 | Web: a weight change of an animation action threw away its kept clip and root, so each read crossed the bridge again. Beach game, `getClip` calls: 3,596 in 65 pictures at the shore and 4,060 in 66 pictures on a walk | FIXED in #1033, not merged yet: 121 in 69 pictures and 58 in 65. Count only, no frame time claim (loaded host). The owner of #1033 measured it |
+| S-6 | Web: `getWorldPosition` and the other world queries uploaded all waiting geometry edits first, also of other objects | FIXED in #1033, not merged yet. 3 full vertex uploads to 0 until a draw or a raycast needs them |
 
 ## E. Closed, parked or rejected
 
