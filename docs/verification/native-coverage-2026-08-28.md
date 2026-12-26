@@ -25,10 +25,10 @@ targets could not be built and are named below.
 | `src/webgpu/` | 10367 | 7961 | 76.79% |
 | `src/websocket/` | 491 | 444 | 90.43% |
 | `src/webtransport/` | 1391 | 1088 | 78.22% |
-| `src/workers/` | 641 | 557 | 86.90% |
-| **TOTAL** | **89234** | **73244** | **82.08%** |
+| `src/workers/` | 641 | 560 | 87.36% |
+| **TOTAL** | **89234** | **73247** | **82.08%** |
 
-Source digest: `sha256:9e778c67bfc293874cd69ffb1e2fdc62da94381d522c665b1919e75b12b75d7c`
+Source digest: `sha256:b828e4e0d6fbdf7bcd3882937d046de522ebd73aeac4c04cfa6f7e90febcb097`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
