@@ -873,6 +873,14 @@ void registerBufferGeometry(ClassBinding& b) {
         as<BufferGeometry>(self)->computeBoundingSphere();
         return Value::undefined();
     };
+    b.methods["computeTangents"] = [](void* self, const Args&, Store&) {
+        const auto result = as<BufferGeometry>(self)->computeTangents();
+        if (result == BufferGeometry::TangentResult::InvalidIndex)
+            throw Unsupported{"computeTangents needs complete triangles with valid vertex indices"};
+        // The public facade reports missing inputs on the host console, as three does.
+        if (result == BufferGeometry::TangentResult::MissingAttributes) return Value::of(false);
+        return Value::undefined();
+    };
     b.methods["computeVertexNormals"] = [](void* self, const Args&, Store&) {
         as<BufferGeometry>(self)->computeVertexNormals();
         return Value::undefined();

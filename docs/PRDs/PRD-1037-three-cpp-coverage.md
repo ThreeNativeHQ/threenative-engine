@@ -243,6 +243,12 @@ All 69 toNonIndexed cases now match on native and Wasm. Both targets initially l
 
 The paired pass count is 10,487/20,150. Ordered C++ matches reached 5,609 across 70 method IDs. All earlier cases and passes remain. TypeScript, 239 focused tests, six native geometry checks, three ABI cases and eight V8 checks passed. Native fixtures stayed at 96 passes and 111 blocked. Each target still has 767 gaps, 4,992 class-blocked cases, 3,259 unsupported and 715 upstream refusals.
 
+### Shared tangent calculation
+
+Replaced the JS tangent calculation with shared C++ and kept the missing-input diagnostic on the host. The same 48 tangent cases passed on both targets after 26 mismatches each. Cases include retained arrays, mirrored UVs, degenerate UVs, grouped and unused vertices and resizing. The original box, plane and sphere checks now exercise real Wasm with the same five-decimal tolerance. A missing-index regression first overwrote a retained 73 with 0.5. The browser smoke now passes with that edit intact. No GPU or visual result is claimed.
+
+The paired sweep has 10,535 passes across 20,175 cases. All previous passes remain. Ordered C++ matches reached 5,657 across 71 sampled method IDs, with 7,013 IDs still unsampled. Raw core is 1,297/2,727. TypeScript, 189 focused tests, eight V8 and three ABI cases passed. Native fixtures had 96 passes and 111 blocked. Each target still has 767 gaps. The baseline and both acceptance checks remain open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

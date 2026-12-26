@@ -4,8 +4,6 @@
  * abstract `Material` base. The engine owns the data; these are views over its bindings.
  */
 
-import { makeComputeTangents } from "./compute-tangents.js";
-
 type Constructor = abstract new (...args: never[]) => object;
 type Prototype = Record<string, unknown> & object;
 
@@ -19,7 +17,7 @@ export interface ISurfaceClasses {
   readonly raycaster?: Constructor;
   readonly cameras?: readonly Constructor[];
   readonly skeleton?: Constructor;
-  /** The back end's BufferAttribute, which `computeTangents` builds the tangent attribute from. */
+  /** The base attribute prototype used when restoring typed index views. */
   readonly bufferAttribute?: new (
     array: Float32Array,
     itemSize: number,
@@ -61,8 +59,6 @@ function defineGeometrySurface(
   bufferAttribute?: ISurfaceClasses["bufferAttribute"],
   indexClasses?: ISurfaceClasses["indexClasses"],
 ): void {
-  const computeTangents =
-    bufferAttribute === undefined ? undefined : makeComputeTangents(bufferAttribute);
   const attributeViews = new WeakMap<object, object>();
   // An index created from numbers has a typed subclass. Preserve the prototype of a supplied attribute.
   const viewed = new WeakSet<object>();
@@ -161,13 +157,17 @@ function defineGeometrySurface(
         writable: true,
       });
     }
-    // three's computeTangents, over the attribute views below, where the engine has none of its own.
-    if (computeTangents !== undefined && typeof prototype.computeTangents !== "function")
+    // The engine computes the tangents. Only the host can report three's missing-input diagnostic.
+    const tangents = Object.getOwnPropertyDescriptor(prototype, "computeTangents");
+    if (typeof tangents?.value === "function")
       Object.defineProperty(prototype, "computeTangents", {
-        configurable: true,
-        enumerable: false,
-        value: computeTangents,
-        writable: true,
+        ...tangents,
+        value() {
+          if (tangents.value.call(this) === false)
+            console.error(
+              "THREE.BufferGeometry: .computeTangents() failed. Missing required attributes (index, position, normal or uv)",
+            );
+        },
       });
     // Each geometry class carries its own `attributes` accessor, so every one gets the view.
     Object.defineProperty(prototype, "attributes", {

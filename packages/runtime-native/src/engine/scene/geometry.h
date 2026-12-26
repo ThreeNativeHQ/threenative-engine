@@ -13,8 +13,7 @@
 //     (PRD-508 phase 3).
 //   - `onUpload`/`onUploadCallback`, `toJSON`, `clone` and `dispose`: a callback, a serializer and a
 //     GPU lifecycle that belong to the renderer (PRD-514), not the object model.
-//   - BufferGeometry's `computeTangents`, `lookAt`, `applyQuaternion`, `toJSON`: tangents are later
-//     work; the rest is a serializer or a call the caller can write.
+//   - BufferGeometry's `lookAt`, `applyQuaternion`, `toJSON`: a serializer or a call the caller can write.
 
 #include "engine/foundation/buffers.h"
 #include "engine/scene/object3d.h"
@@ -271,6 +270,8 @@ public:
      * False when the write named no range, or a point is not a number: then all points must be read again.
      */
     bool growBoundingSphere(uint32_t version);
+    enum class TangentResult { Complete, MissingAttributes, InvalidIndex };
+    [[nodiscard]] TangentResult computeTangents();
     void computeVertexNormals();
     void normalizeNormals();
     [[nodiscard]] std::shared_ptr<BufferGeometry> toNonIndexed() const;

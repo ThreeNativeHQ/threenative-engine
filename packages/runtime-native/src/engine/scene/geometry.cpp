@@ -777,6 +777,83 @@ bool BufferGeometry::growBoundingSphere(uint32_t version) {
     return true;
 }
 
+// three r188 BufferGeometry.computeTangents: accumulate the two UV derivatives, then
+// orthogonalize once per referenced vertex. Existing unused tangent entries stay intact.
+BufferGeometry::TangentResult BufferGeometry::computeTangents() {
+    TN_TRACE_OPERATION();
+    const auto position = getAttribute("position");
+    const auto normal = getAttribute("normal");
+    const auto uv = getAttribute("uv");
+    if (!index || !position || !normal || !uv) return TangentResult::MissingAttributes;
+
+    struct Directions {
+        Vector3 s, t;
+        bool used = false;
+    };
+    const uint64_t count = position->count();
+    std::vector<Directions> directions(count);
+    const uint64_t total = index->count();
+    const auto accumulate = [&](double start, double length) {
+        const double end = std::min(static_cast<double>(total), start + length);
+        if (!(start < end) || std::isnan(length)) return true;
+        if (start < 0 || std::floor(start) != start) return false;
+        for (uint64_t j = static_cast<uint64_t>(start); static_cast<double>(j) < end; j += 3) {
+            if (total - j < 3) return false;
+            uint64_t vertices[3];
+            for (unsigned k = 0; k < 3; ++k) {
+                const double v = index->getX(j + k);
+                if (!(v >= 0 && v < static_cast<double>(count)) || std::floor(v) != v) return false;
+                vertices[k] = static_cast<uint64_t>(v);
+                directions[vertices[k]].used = true;
+            }
+            const auto [a, b, c] = vertices;
+            const double u = uv->getX(a), v = uv->getY(a);
+            const double ub = uv->getX(b) - u, vb = uv->getY(b) - v;
+            const double uc = uv->getX(c) - u, vc = uv->getY(c) - v;
+            const double r = 1.0 / (ub * vc - uc * vb);
+            if (!std::isfinite(r)) continue;
+            Vector3 origin, ab, ac, s, t;
+            position->getXYZ(a, origin);
+            position->getXYZ(b, ab).sub(origin);
+            position->getXYZ(c, ac).sub(origin);
+            s.copy(ab).multiplyScalar(vc).addScaledVector(ac, -vb).multiplyScalar(r);
+            t.copy(ac).multiplyScalar(ub).addScaledVector(ab, -uc).multiplyScalar(r);
+            for (const auto vertex : vertices) {
+                directions[vertex].s.add(s);
+                directions[vertex].t.add(t);
+            }
+        }
+        return true;
+    };
+    if (groups.empty()) {
+        if (!accumulate(0, static_cast<double>(total))) return TangentResult::InvalidIndex;
+    } else {
+        for (const auto& group : groups)
+            if (!accumulate(group.start, group.count)) return TangentResult::InvalidIndex;
+    }
+
+    auto tangent = getAttribute("tangent");
+    if (!tangent || tangent->count() != count) {
+        tangent = std::make_shared<BufferAttribute>(Scalar::F32, 4 * count, 4);
+        setAttribute("tangent", tangent);
+    }
+    for (uint64_t i = 0; i < count; ++i) {
+        const auto& d = directions[i];
+        if (!d.used) continue;
+        Vector3 n, axis, cross;
+        normal->getXYZ(i, n);
+        axis.copy(d.s).addScaledVector(n, -n.dot(d.s)).normalize();
+        if (axis.lengthSq() == 0) {
+            const Vector3 basis = std::abs(n.x) < 0.9 ? Vector3(1, 0, 0) : Vector3(0, 1, 0);
+            axis.crossVectors(n, basis).normalize();
+        }
+        const double w = cross.crossVectors(n, d.s).dot(d.t) < 0 ? -1 : 1;
+        tangent->setXYZW(i, axis.x, axis.y, axis.z, w);
+    }
+    transformed = true;
+    return TangentResult::Complete;
+}
+
 void BufferGeometry::computeVertexNormals() {
     TN_TRACE_OPERATION();
     const std::shared_ptr<BufferAttribute> position = getAttribute("position");

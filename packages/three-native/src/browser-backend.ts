@@ -923,7 +923,7 @@ export function defineBrowserClasses(
   };
   const uploadGeometry = (geometry: object, method: string): void => {
     const attributes = geometryAttributes(geometry);
-    if (method === "toNonIndexed") {
+    if (method === "toNonIndexed" || method === "computeTangents") {
       // A retained view can change again after the pending write was flushed.
       const source = geometry as {
         index: object | null;
@@ -931,8 +931,11 @@ export function defineBrowserClasses(
       };
       const index = source.index;
       if (!index) return;
-      const morph = source.morphAttributes;
-      attributes.push(index, ...(morph.position ?? []), ...(morph.normal ?? []));
+      attributes.push(index);
+      if (method === "toNonIndexed") {
+        const morph = source.morphAttributes;
+        attributes.push(...(morph.position ?? []), ...(morph.normal ?? []));
+      }
     }
     for (const attribute of attributes) {
       const entry = arrays.get(attribute);
@@ -981,6 +984,7 @@ export function defineBrowserClasses(
     "rotateZ",
     "scale",
     "center",
+    "computeTangents",
     "computeVertexNormals",
     "normalizeNormals",
     "setFromPoints",
@@ -1357,7 +1361,9 @@ export function defineBrowserClasses(
           } else if (transformMethod) {
             const entry = arrays.get(this);
             if (entry !== undefined) syncFull(this, entry);
-          } else if (geometryWrite) refreshGeometry(this);
+          } else if (geometryWrite && !(method === "computeTangents" && result === false)) {
+            refreshGeometry(this);
+          }
           if (intersections && args[2] !== undefined) {
             if (!Array.isArray(args[2]) || !Array.isArray(result))
               throw new TypeError("intersection target must be an array");

@@ -3205,4 +3205,5 @@ if (runtime.tsl !== undefined) {
   const [got, want] = [probe(web), probe(upstream)];
   check(got === want, `PRD-961 Phase 3 parity mismatch:\nweb   ${got}\nthree ${want}`);
 }
+await (await import("./compute-tangents.js")).checkTangents(createTnAbi);
 process.stdout.write("TN_BROWSER_BACKEND_OK\n");

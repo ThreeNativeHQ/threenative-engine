@@ -19,7 +19,7 @@ import {
   Vector3,
 } from "three";
 import { Uint16BufferAttribute, Uint32BufferAttribute } from "three/webgpu";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   argumentLists,
@@ -1131,6 +1131,41 @@ it("retains null, explicit undefined and omitted trailing arguments as distinct 
       { name: "second", type: "boolean", optional: true },
     ]),
   ).toEqual(expect.arrayContaining(["true, true", "true", "false", ""]));
+});
+
+it("checks indexed tangent handedness, degenerate UVs, untouched slots and retained arrays", () => {
+  const upstream = { BufferGeometry, Float32BufferAttribute };
+  const { cases } = buildCases(upstream, new Map());
+  const check = (
+    shape: string,
+    corrupt: (geometry: BufferGeometry, tangent: BufferAttribute) => void,
+  ) => {
+    const id = `BufferGeometry.computeTangents() [${shape}]`;
+    const selected = cases.filter((test) => test.id === id);
+    class Wrong extends BufferGeometry {
+      override computeTangents() {
+        super.computeTangents();
+        corrupt(this, this.getAttribute("tangent") as BufferAttribute);
+      }
+    }
+    expect(runCases(selected, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(
+      runCases(selected, upstream, () => ({ ...upstream, BufferGeometry: Wrong })).outcomes[id],
+    ).toBe("mismatch");
+  };
+  check("grouped", (_, attr) => attr.setX(0, 0));
+  check("grouped", (_, attr) => attr.setX(3, 0));
+  check("grouped", (_, attr) => attr.setW(6, 1));
+  check("grouped", (_, attr) => attr.setXYZ(9, 0, 0, 0));
+  check("grouped", (geometry, attr) => geometry.setAttribute("tangent", attr.clone()));
+  check("resize", (geometry) => geometry.deleteAttribute("tangent"));
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    check("unindexed", (_, attr) => attr.setW(0, 1));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("computeTangents() failed"));
+  } finally {
+    error.mockRestore();
+  }
 });
 
 it("rejects a matching void return when normal values, identity or version differ", () => {

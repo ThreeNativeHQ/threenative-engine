@@ -415,6 +415,74 @@ function observedEffect(
   return undefined;
 }
 
+function tangentCase(owner: string, shape: "default" | "grouped" | "resize" | "unindexed"): ICase {
+  return {
+    owner,
+    id: `${owner}.computeTangents()${shape === "default" ? "" : ` [${shape}]`}`,
+    run(ns, measure) {
+      const target = receiver(ns, owner);
+      const buffer = target as unknown as import("three").BufferGeometry;
+      if (shape !== "default") {
+        const { Float32BufferAttribute } = ns as typeof import("three");
+        const attr = (values: number[], width: number) =>
+          new Float32BufferAttribute(new Float32Array(values), width);
+        // Four disjoint triangles: ordinary, excluded by groups, mirrored and collapsed UVs.
+        const triangle = [0, 0, 0, 2, 0, 0, 0, 3, 0];
+        const normals = [0, 0, 1, 0, 0, 1, 0, 0, 1];
+        const uv = [0, 0, 1, 0, 0, 1];
+        buffer.clearGroups();
+        buffer.setAttribute(
+          "position",
+          attr([...triangle, ...triangle, ...triangle, ...triangle], 3),
+        );
+        // Include both fallback axes among the last three normals.
+        buffer.setAttribute(
+          "normal",
+          attr([...normals, ...normals, ...normals, 1, 0, 0, 0, 0, 1, 0, 1, 0], 3),
+        );
+        const coords = attr([...uv, ...uv, ...uv, 0, 0, 0, 0, 0, 0], 2);
+        buffer.setAttribute("uv", coords);
+        buffer.setIndex(shape === "unindexed" ? null : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+        if (shape === "grouped") {
+          buffer.addGroup(0, 3, 0);
+          buffer.addGroup(6, 6, 1);
+        }
+        const prior = new Float32BufferAttribute(
+          new Float32Array(shape === "resize" ? 4 : 48).fill(17),
+          4,
+        );
+        buffer.setAttribute("tangent", prior);
+        coords.array[14] = -1; // A kept array edit must reach the indexed computation.
+      }
+      const index = buffer.getIndex();
+      const held = buffer.getAttribute("tangent");
+      const array = held?.array;
+      const result = measure(() => buffer.computeTangents(), target);
+      // Observe the held view before another engine call can refresh it.
+      const immediate = array ? Array.from(array) : [];
+      const tangent = buffer.getAttribute("tangent");
+      const state = [
+        Number(result === undefined),
+        Number(index === buffer.getIndex()),
+        Number(tangent === undefined),
+        Number(tangent === held),
+        Number(tangent?.array === array),
+        ...immediate,
+      ];
+      if (tangent)
+        state.push(
+          Number(tangent.array instanceof Float32Array),
+          Number(tangent.normalized),
+          tangent.count,
+          tangent.itemSize,
+          (tangent as import("three").BufferAttribute).version,
+          ...Array.from(tangent.array),
+        );
+      return new ObservedEffect(state);
+    },
+  };
+}
+
 function lineCase(owner: string, shape: "default" | "strip" | "empty" | "odd"): ICase {
   return {
     owner,
@@ -2083,6 +2151,15 @@ function methodCases(
     }
     for (const parameters of signatures)
       for (const list of typedLists(`${className}.${method}`, parameters, ungenerated)) {
+        if (sample.isBufferGeometry && method === "computeTangents" && !list.label) {
+          for (const shape of ["default", "grouped", "resize", "unindexed"] as const) {
+            if (className !== "BufferGeometry" && (shape === "resize" || shape === "unindexed"))
+              continue;
+            const test = tangentCase(className, shape);
+            cases.set(test.id, test);
+          }
+          continue;
+        }
         if (
           method === "computeLineDistances" &&
           !list.label &&
