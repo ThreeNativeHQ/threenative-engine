@@ -551,6 +551,7 @@ A counter from `Area3D` removed the walk between contacts, with tests. The walk 
 - **Input:** the player gave keys and mouse to the game at the 60 Hz tick only. It now gives them before each picture, as a browser does.
 - **Against web at 60 Hz, four paired runs of 25 samples (load 6 to 11), medians:** key 32 to 35 ms, before 48 to 61 ms, web 16 to 31 ms. Mouse 31 to 34 ms, before 33 to 35 ms, web 17 to 31 ms. In two of the four runs web was one refresh faster than in the other two.
 - **Open:** the slowest 5% of the keys take 47 to 51 ms, on web 27 to 37 ms. A finished picture waits 7 to 24 ms in the display queue, because the frame loop drifts against the refresh. [PRD-1034](../PRDs/performance/PRD-1034-the-react-hud-costs-the-same-on-native-as-on-web.md) holds the numbers.
+- **Open lever, measured with a test layer only (2026-12-26):** Dawn creates the vsync swapchain with 3 images, so a finished picture waits one place longer in the queue. With 2 images, at 60 Hz, 25 samples a cell, load 6 to 9: mouse median 25 and 28 ms against 30 to 32, key 23 and 29 ms against 32 to 36, p95 39 to 45 ms against 45 to 50, still 60 presents a second. Dawn has no option for the image count, and a heavy game with 2 images is not measured.
 
 ### P1: CPU profiles of real kits
 
