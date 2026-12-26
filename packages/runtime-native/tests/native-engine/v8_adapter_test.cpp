@@ -81,7 +81,9 @@ std::string run(Runtime& rt, Adapter& adapter, const char* source,
 }
 
 Runtime& runtime() {
-    static Runtime rt;
+    // Dispose the isolate before static destructors run. Its final backing-store
+    // callbacks still enqueue leases in the adapter's process-wide release queue.
+    thread_local Runtime rt;
     return rt;
 }
 

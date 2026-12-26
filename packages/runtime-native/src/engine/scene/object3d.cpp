@@ -829,7 +829,10 @@ Object3D* Object3D::getObjectById(uint64_t id) {
     return nullptr;
 }
 
-Object3D* Object3D::getObjectByName(std::string_view name) { return getObjectByProperty("name", name); }
+Object3D* Object3D::getObjectByName(std::string_view name) {
+    TN_TRACE_OPERATION();
+    return getObjectByProperty("name", name);
+}
 
 Object3D* Object3D::getObjectByProperty(std::string_view property, std::string_view value) {
     // three compares `this[property] === value`, so a property Object3D does not have matches nothing.
@@ -844,23 +847,27 @@ Object3D* Object3D::getObjectByProperty(std::string_view property, std::string_v
 // ------------------------------------------------------------------------------ world queries
 
 Vector3& Object3D::getWorldPosition(Vector3& target) {
+    TN_TRACE_OPERATION();
     updateWorldMatrix(true, false);
     return target.setFromMatrixPosition(matrixWorld);
 }
 
 Quaternion& Object3D::getWorldQuaternion(Quaternion& target) {
+    TN_TRACE_OPERATION();
     updateWorldMatrix(true, false);
     matrixWorld.decompose(scratchPosition, target, scratchScale);
     return target;
 }
 
 Vector3& Object3D::getWorldScale(Vector3& target) {
+    TN_TRACE_OPERATION();
     updateWorldMatrix(true, false);
     matrixWorld.decompose(scratchPosition, scratchQuaternion, target);
     return target;
 }
 
 Vector3& Object3D::getWorldDirection(Vector3& target) {
+    TN_TRACE_OPERATION();
     updateWorldMatrix(true, false);
     const double* e = matrixWorld.elements.data();
     return target.set(e[8], e[9], e[10]).normalize();

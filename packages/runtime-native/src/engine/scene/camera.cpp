@@ -38,7 +38,10 @@ bool viewEnabled(const std::optional<ViewOffset>& view) { return view.has_value(
 
 // ------------------------------------------------------------------------------ Camera
 
-Vector3& Camera::getWorldDirection(Vector3& target) { return Object3D::getWorldDirection(target).negate(); }
+Vector3& Camera::getWorldDirection(Vector3& target) {
+    TN_TRACE_OPERATION();
+    return Object3D::getWorldDirection(target).negate();
+}
 
 void Camera::updateViewMatrix() {
     // Exclude scale from the view matrix to be glTF conform. Locals, not shared scratch: the matrix walk

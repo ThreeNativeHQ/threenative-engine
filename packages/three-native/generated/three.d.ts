@@ -1194,6 +1194,10 @@ version: number;
 depthPrepass: boolean;
 linecap: "butt" | "round" | "square";
 linejoin: "round" | "bevel" | "miter";
+clipIntersection: boolean;
+clipShadows: boolean;
+dithering: boolean;
+precision: ("highp" | "mediump" | "lowp") | null;
 
   clone(): this;
 
@@ -1642,6 +1646,10 @@ depthPrepass: boolean;
 wireframeLinecap: "round" | "bevel" | "miter";
 wireframeLinejoin: "round" | "bevel" | "miter";
 wireframeLinewidth: number;
+clipIntersection: boolean;
+clipShadows: boolean;
+dithering: boolean;
+precision: ("highp" | "mediump" | "lowp") | null;
 
   clone(): this;
 
@@ -1826,6 +1834,10 @@ depthPrepass: boolean;
 wireframeLinecap: "round" | "bevel" | "miter";
 wireframeLinejoin: "round" | "bevel" | "miter";
 wireframeLinewidth: number;
+clipIntersection: boolean;
+clipShadows: boolean;
+dithering: boolean;
+precision: ("highp" | "mediump" | "lowp") | null;
 
   clone(): this;
 
@@ -1960,6 +1972,10 @@ maskShadowNode: Node | null;
 alphaToCoverage: boolean;
 version: number;
 depthPrepass: boolean;
+clipIntersection: boolean;
+clipShadows: boolean;
+dithering: boolean;
+precision: ("highp" | "mediump" | "lowp") | null;
 
   clone(): this;
 
@@ -2382,6 +2398,10 @@ map: Texture | null;
 alphaToCoverage: boolean;
 version: number;
 depthPrepass: boolean;
+clipIntersection: boolean;
+clipShadows: boolean;
+dithering: boolean;
+precision: ("highp" | "mediump" | "lowp") | null;
 
   clone(): this;
 
@@ -2901,6 +2921,10 @@ visible: boolean;
 alphaToCoverage: boolean;
 version: number;
 depthPrepass: boolean;
+clipIntersection: boolean;
+clipShadows: boolean;
+dithering: boolean;
+precision: ("highp" | "mediump" | "lowp") | null;
 
   clone(): this;
 
@@ -3700,6 +3724,10 @@ depthPrepass: boolean;
 wireframeLinecap: "round" | "bevel" | "miter";
 wireframeLinejoin: "round" | "bevel" | "miter";
 wireframeLinewidth: number;
+clipIntersection: boolean;
+clipShadows: boolean;
+dithering: boolean;
+precision: ("highp" | "mediump" | "lowp") | null;
 
   clone(): this;
 
@@ -3758,6 +3786,10 @@ depthPrepass: boolean;
 wireframeLinecap: "round" | "bevel" | "miter";
 wireframeLinejoin: "round" | "bevel" | "miter";
 wireframeLinewidth: number;
+clipIntersection: boolean;
+clipShadows: boolean;
+dithering: boolean;
+precision: ("highp" | "mediump" | "lowp") | null;
 
   clone(): this;
 

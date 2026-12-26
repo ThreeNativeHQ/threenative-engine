@@ -339,6 +339,14 @@ The original class failed construction on both targets. C++ now owns the group, 
 
 Both targets pass 12,358 cases, with 659 gaps, 2,068 unsupported, 4,886 class-blocked and 715 upstream refusals each. There are 6,122 ordered samples across 130 IDs, including 24 newly instrumented methods, Object3D.copy and BundleGroup.needsUpdate. The remaining 6,954 IDs have no sample. Direct core stays 1,312/2,727. Seven ABI groups, eight V8 groups, native and Wasm clone checks, type checking and 282 focused tests passed. Native fixtures retained 96 passes and 111 blocked. The full baseline check is red. Neither acceptance condition is complete.
 
+### Material state, world queries and retained geometry inputs
+
+Both targets matched 52 previously failing material property reads, including constructor overrides, independent clones, resets, copy and version checks. C++ owns clipIntersection, clipShadows, dithering and precision. Both targets stayed silent on defaults and warned once per field on repeated nondefault writes. These fields still have no renderer effect. A native geometry translation previously updated only the backing store. The two retained storage cases now match Wasm and upstream. Float64 storage precision and C++ item dispatch remain open.
+
+The strengthened world query, lookup and clone observers converted 132 unsupported outcomes to paired passes. All prior passes remain. Counts are 12,544/20,619 paired passes, 607 gaps, 1,936 unsupported, 4,886 class-blocked and 715 upstream refusals per target. There are 6,220 ordered matches across 135 IDs, with 6,949 IDs unsampled. Core direct coverage remains 1,312/2,727. The baseline check is red and neither acceptance condition is complete.
+
+V8 attribute array shutdown aborted 10 times in 50 runs. The core backtrace showed releaseArrayView called during isolate disposal from the static runtime destructor. Disposing the test runtime before static teardown passed 200/200 repetitions. Ten V8 groups including runtime churn and GC release, seven ABI groups, Wasm smoke, 284 focused tests and type checking passed. Native fixtures retained 96 passes and 111 blocked.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

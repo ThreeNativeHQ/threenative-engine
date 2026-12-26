@@ -111,6 +111,9 @@ public:
     /** Asks for the depth prepass (prepass.h) on an opaque draw it skips by default, an unlit or custom-fragment one:
      *  worth it where a dense draw covers itself many times over, such as near grass. */
     bool depthPrepass = false;
+    // Per-material settings retained by three. The owned renderer does not consume them.
+    bool clipIntersection = false, clipShadows = false, dithering = false;
+    std::optional<std::string> precision;
     bool depthTest = true;
     bool depthWrite = true;
     bool colorWrite = true;  // three's: false draws depth only, with every colour channel masked

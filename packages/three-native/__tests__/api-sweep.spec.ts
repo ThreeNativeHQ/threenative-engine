@@ -705,6 +705,26 @@ it("observes valid storage receivers independently of the unchanged empty receiv
   expect(Object.values(runCases(valid, upstream, () => upstream).outcomes)).toEqual(
     valid.map(() => "pass"),
   );
+  const transforms = cases.filter(({ id }) => id.includes(" [retained Storage"));
+  expect(transforms).toHaveLength(2);
+  const reference = { ...upstream, BufferGeometry };
+  expect(Object.values(runCases(transforms, reference, () => reference).outcomes)).toEqual([
+    "pass",
+    "pass",
+  ]);
+  class Detached extends BufferGeometry {
+    override translate(x: number, y: number, z: number) {
+      const attr = this.getAttribute("position");
+      if (!attr) throw Error("missing position");
+      this.setAttribute("position", attr.clone());
+      return super.translate(x, y, z);
+    }
+  }
+  expect(
+    Object.values(
+      runCases(transforms, reference, () => ({ ...reference, BufferGeometry: Detached })).outcomes,
+    ),
+  ).toEqual(["mismatch", "mismatch"]);
   class RefuseEmpty extends StorageBufferAttribute {
     constructor(...args: ConstructorParameters<typeof StorageBufferAttribute>) {
       if (args[1] === undefined) throw Error("missing itemSize");
@@ -884,6 +904,36 @@ it("observes layered resize dimensions, attached images, rectangles and disposal
     const probe = selected.filter((c) => c.id === id);
     expect(runCases(probe, upstream, () => candidate).outcomes[id]).toBe("mismatch");
   }
+});
+
+it("checks material option writes, resets and independent copied state", () => {
+  const upstream = { MeshBasicMaterial };
+  const cases = buildCases(upstream, new Map()).cases.filter(({ id }) =>
+    /\.(clipIntersection|clipShadows|dithering|precision) \(read\)$/u.test(id),
+  );
+  expect(cases).toHaveLength(4);
+  expect(Object.values(runCases(cases, upstream, () => upstream).outcomes)).toEqual(
+    cases.map(() => "pass"),
+  );
+  class DefaultOnly extends MeshBasicMaterial {
+    constructor(_ignored?: unknown) {
+      super();
+    }
+  }
+  class DropsFields extends MeshBasicMaterial {
+    override copy(source: MeshBasicMaterial) {
+      super.copy(source);
+      this.clipIntersection = false;
+      this.clipShadows = false;
+      this.dithering = false;
+      this.precision = null;
+      return this;
+    }
+  }
+  for (const wrong of [DefaultOnly, DropsFields])
+    expect(
+      Object.values(runCases(cases, upstream, () => ({ MeshBasicMaterial: wrong })).outcomes),
+    ).toEqual(cases.map(() => "mismatch"));
 });
 
 it("checks line style overrides, edits and independent copies", () => {
@@ -1472,6 +1522,74 @@ it("observes Object3D copy state, recursion, independent descendants and metadat
     expect(
       runCases(group, upstream, () => ({ ...upstream, Object3D: Candidate })).outcomes[id],
     ).toBe("mismatch");
+  }
+});
+
+it("checks world output identity and lanes, depth-first names and independent graph clones", () => {
+  const upstream = { Object3D, Vector3, Quaternion, AnimationClip };
+  const methods = (
+    [
+      ["getWorldPosition", "Vector3"],
+      ["getWorldDirection", "Vector3"],
+      ["getWorldScale", "Vector3"],
+      ["getWorldQuaternion", "Quaternion"],
+      ["getObjectByName", "string"],
+      ["clone", "boolean"],
+    ] as const
+  ).map(([name, type]) => ({
+    name,
+    overloads: [{ parameters: [{ name: "target", type, optional: name === "clone" }] }],
+  }));
+  const { cases } = buildCases(
+    upstream,
+    new Map([["Object3D", { name: "Object3D", kind: "class", constructor: [], methods }]]),
+  );
+  class Wrong extends Object3D {
+    override getWorldPosition(output: Vector3) {
+      return super.getWorldPosition(output).clone();
+    }
+    override getWorldScale(output: Vector3) {
+      return output.copy(this.scale);
+    }
+    override getWorldDirection(output: Vector3) {
+      return super.getWorldDirection(output).negate();
+    }
+    override getWorldQuaternion(output: Quaternion) {
+      super.getWorldQuaternion(output);
+      output.w = 1;
+      return output;
+    }
+    override getObjectByName(name: string) {
+      return this.children.find((item) => item.name === name) ?? super.getObjectByName(name);
+    }
+    override clone(recursive = true): this {
+      return super.clone(!recursive);
+    }
+  }
+  class Alias extends Object3D {
+    override clone(recursive = true): this {
+      const copy = super.clone(recursive);
+      copy.userData = { ...this.userData };
+      return copy;
+    }
+  }
+  for (const suffix of [
+    "getWorldPosition(Vector3)",
+    "getWorldDirection(Vector3)",
+    "getWorldScale(Vector3)",
+    "getWorldQuaternion(Quaternion)",
+    "getObjectByName('a')",
+    "clone()",
+    "clone(false)",
+    "clone(true)",
+  ]) {
+    const id = `Object3D.${suffix}`;
+    const selected = cases.filter((c) => c.id === id);
+    const outcome = (ctor: typeof Object3D) =>
+      runCases(selected, upstream, () => ({ ...upstream, Object3D: ctor })).outcomes[id];
+    expect(outcome(Object3D)).toBe("pass");
+    expect(outcome(Wrong)).toBe("mismatch");
+    if (suffix.startsWith("clone(")) expect(outcome(Alias)).toBe("mismatch");
   }
 });
 

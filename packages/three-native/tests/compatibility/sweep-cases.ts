@@ -497,6 +497,33 @@ function storageAttributeCases(name: string): ICase[] {
       return new ObservedEffect(values);
     },
   }));
+  if (!indirect)
+    cases.push({
+      id: `BufferGeometry.translate(5, 0, 0) [retained ${name}]`,
+      run(ns, measure) {
+        const held = new Float32Array([1, 2, 3, 1, 4, 5, 6, 1]);
+        const attr = neu(ns, name, held, 4) as unknown as import("three").BufferAttribute;
+        const raw = neu(ns, "BufferGeometry");
+        const geometry = raw as unknown as import("three").BufferGeometry;
+        geometry.setAttribute("position", attr);
+        const version = attr.version;
+        const answer = measure(() => geometry.translate(5, 0, 0), raw);
+        const values = [
+          ...held,
+          Number(answer === geometry),
+          Number(attr.array === held),
+          Number(geometry.getAttribute("position") === attr),
+          attr.getX(0),
+          attr.getX(1),
+          attr.version - version,
+        ];
+        // Restore an earlier value: a stale comparison baseline would drop the edit.
+        held[0] = 1;
+        attr.needsUpdate = true;
+        geometry.translate(2, 0, 0);
+        return new ObservedEffect([...values, ...held, attr.getX(0), attr.version - version]);
+      },
+    });
   cases.push({
     id: `${name}.setXYZW(1, 23, 29, 31, 37) [new ${name}(2, 4)]`,
     run(ns, measure) {
@@ -1887,7 +1914,91 @@ function renderableCopyEffect(
   return new ObservedEffect(values);
 }
 
-function lookupEffect(ns: Ns, target: Obj, label: string, args: unknown[], invoke: () => unknown) {
+// Only classes that inherit Object3D.copy. Other clones also have class-specific resources.
+function graphCloneEffect(ns: Ns, target: Obj, invoke: () => unknown) {
+  const { Object3D, AnimationClip } = ns as typeof import("three");
+  type Node = import("three").Object3D & { animations: import("three").AnimationClip[] };
+  const source = target as unknown as Node;
+  const parent = new Object3D();
+  const child = new Object3D() as Node;
+  const leaf = new Object3D();
+  parent.add(source);
+  source.add(child);
+  child.add(leaf);
+  child.position.x = -13;
+  leaf.position.y = 17;
+  const clip = new AnimationClip("idle", 1, []);
+  child.animations = [clip];
+  const nested = { amount: 7 };
+  source.userData = { nested };
+  source.name = "source";
+  source.position.set(3, -5, 7);
+  source.quaternion.set(0.2, 0.4, 0.4, 0.8);
+  source.scale.set(2, 3, 4);
+  source.visible = false;
+  source.static = !source.static;
+  source.updateMatrixWorld();
+  const copy = invoke() as Node;
+  const branch = copy.children[0] as Node | undefined;
+  const descendant = branch?.children[0];
+  const data = copy.userData.nested as { amount: number };
+  const values = [
+    Number(copy !== source && copy.constructor === source.constructor && copy.type === source.type),
+    Number(copy.id !== source.id && copy.uuid !== source.uuid),
+    Number(copy.parent === null && source.parent === parent && parent.children[0] === source),
+    Number(copy.name === "source"),
+    Number(copy.visible),
+    Number(copy.static),
+    Number(
+      copy.position !== source.position &&
+        copy.quaternion !== source.quaternion &&
+        copy.scale !== source.scale,
+    ),
+    copy.position.x,
+    copy.position.y,
+    copy.position.z,
+    copy.quaternion.x,
+    copy.quaternion.y,
+    copy.quaternion.z,
+    copy.quaternion.w,
+    copy.scale.x,
+    copy.scale.y,
+    copy.scale.z,
+    Number(copy.matrix !== source.matrix && copy.matrixWorld !== source.matrixWorld),
+    ...copy.matrix.elements,
+    ...copy.matrixWorld.elements,
+    Number(copy.userData !== source.userData && data !== nested),
+    data.amount,
+    copy.children.length,
+    Number(branch !== child && branch?.parent === copy),
+    branch?.position.x ?? 0,
+    branch?.children.length ?? 0,
+    Number(descendant !== leaf && descendant !== undefined && descendant.parent === branch),
+    descendant?.position.y ?? 0,
+    Number(branch?.animations !== child.animations && branch?.animations[0] === clip),
+  ];
+  copy.position.x = 23;
+  data.amount = 29;
+  if (branch) branch.animations.length = 0;
+  if (descendant) descendant.position.y = 31;
+  return new ObservedEffect([
+    ...values,
+    source.position.x,
+    nested.amount,
+    child.animations.length,
+    leaf.position.y,
+    Number(source.children[0] === child && child.parent === source && leaf.parent === child),
+  ]);
+}
+
+function lookupEffect(
+  ns: Ns,
+  target: Obj,
+  label: string,
+  args: unknown[],
+  invoke: () => unknown,
+  byName = false,
+) {
   const { Object3D } = ns as typeof import("three");
   const node = target as unknown as import("three").Object3D;
   const parent = new Object3D();
@@ -1899,6 +2010,31 @@ function lookupEffect(ns: Ns, target: Obj, label: string, args: unknown[], invok
   node.add(hidden);
   hidden.visible = false;
   hidden.add(leaf);
+  if (byName) {
+    const name = args[0] as string;
+    const missing = node.getObjectByName(name);
+    parent.name = name;
+    leaf.name = name;
+    const later = new Object3D();
+    later.name = name;
+    node.add(later);
+    const found = invoke();
+    leaf.name = "renamed";
+    const after = node.getObjectByName(name);
+    node.name = name;
+    return new ObservedEffect([
+      Number(missing === undefined),
+      Number(found === leaf),
+      Number(after === later),
+      Number(node.getObjectByName(name) === node),
+      Number(node.parent === parent && hidden.parent === node && leaf.parent === hidden),
+      Number(hidden.visible),
+      node.children.length,
+      Number(
+        node.children[0] === child && node.children[1] === hidden && node.children[2] === later,
+      ),
+    ]);
+  }
   if (label === "detached.id") {
     node.getObjectById(leaf.id); // Warm any lookup cache before the hierarchy changes.
     hidden.remove(leaf);
@@ -2644,6 +2780,10 @@ function methodCase(
           ...(cache ?? []),
         ]);
       }
+      if (method === "clone" && /^(Object3D|Group|BundleGroup|Bone)$/u.test(className))
+        return graphCloneEffect(ns, target, invoke);
+      if (object3D && method === "getObjectByName")
+        return lookupEffect(ns, target, list.label, args, invoke, true);
       if (method === "copy" && /^(Object3D|Group|BundleGroup|Bone)$/u.test(className))
         return objectCopyEffect(ns, target, args, invoke);
       if (
@@ -2668,11 +2808,13 @@ function methodCase(
         return levelEffect(ns, target, args, invoke, "");
       if (object3D && /^(add|remove|clear|removeFromParent|attach)$/u.test(method))
         return hierarchyEffect(ns, method, target, args, invoke);
+      const worldQuery = /^getWorld(Position|Quaternion|Scale|Direction)$/u.test(method);
       if (
         object3D &&
-        /^(rotate(OnAxis|OnWorldAxis|[XYZ])|translate(OnAxis|[XYZ])|localToWorld|worldToLocal|applyQuaternion)$/u.test(
-          method,
-        )
+        (worldQuery ||
+          /^(rotate(OnAxis|OnWorldAxis|[XYZ])|translate(OnAxis|[XYZ])|localToWorld|worldToLocal|applyQuaternion)$/u.test(
+            method,
+          ))
       ) {
         const node = target as unknown as import("three").Object3D;
         const { Object3D } = ns as typeof import("three");
@@ -2687,7 +2829,14 @@ function methodCase(
             method === "applyQuaternion"
               ? neu(ns, "Quaternion", 0, 0, 0.6, 0.8)
               : neu(ns, "Vector3", 0.6, 0.8, 0);
-        const converts = method === "localToWorld" || method === "worldToLocal";
+        if (worldQuery) {
+          parent.quaternion.set(0, 0.6, 0, 0.8);
+          parent.scale.set(3, 3, 3);
+          if (method === "getWorldQuaternion")
+            (args[0] as import("three").Quaternion).set(13, -17, 19, 23);
+          else (args[0] as import("three").Vector3).set(13, -17, 19);
+        }
+        const converts = worldQuery || method === "localToWorld" || method === "worldToLocal";
         const result = invoke();
         const { position, rotation, quaternion, scale } = node;
         const argument = args[0] as import("three").Vector3;
@@ -2715,7 +2864,10 @@ function methodCase(
             ? Array.from((node as import("three").Camera).matrixWorldInverse.elements)
             : []),
           ...(typeof argument === "object" ? [argument.x, argument.y, argument.z] : []),
-          ...(method === "applyQuaternion" ? [(args[0] as import("three").Quaternion).w] : []),
+          ...(method === "applyQuaternion" || method === "getWorldQuaternion"
+            ? [(args[0] as import("three").Quaternion).w]
+            : []),
+          ...(worldQuery ? [Number(node.parent === parent), ...parent.matrix.elements] : []),
         ]);
       }
       if (rotated) {
@@ -3816,6 +3968,53 @@ function fieldCases(
       owner: className,
       run: (ns, measure) => {
         const target = receiver(ns, className);
+        if (
+          sample.isMaterial &&
+          /^(clipIntersection|clipShadows|dithering|precision)$/u.test(field)
+        ) {
+          const initial = measure(() => target[field], target);
+          const changed = field === "precision" ? "highp" : true;
+          // Bare NodeMaterial has no parameters object. Exercise the setter directly there.
+          const source =
+            className === "NodeMaterial"
+              ? receiver(ns, className)
+              : neu(ns, className, { [field]: changed });
+          if (className === "NodeMaterial") source[field] = changed;
+          const values = [
+            Number(initial === value),
+            Number(source[field] === changed),
+            Number(target[field] === value),
+            Number(Object.keys(source).includes(field)),
+          ];
+          source[field] = value;
+          values.push(Number(source[field] === value));
+          const written = field === "precision" ? "mediump" : true;
+          source[field] = written;
+          const clone = (source.clone as Fn).call(source) as Obj;
+          const copied = (target.copy as Fn).call(target, source);
+          values.push(
+            Number(copied === target),
+            Number(clone !== source && clone !== target),
+            Number(source[field] === written),
+            Number(clone[field] === written),
+            Number(target[field] === written),
+          );
+          source[field] = value;
+          values.push(
+            Number(source[field] === value),
+            Number(clone[field] === written),
+            Number(target[field] === written),
+          );
+          clone[field] = field === "precision" ? "lowp" : false;
+          values.push(
+            Number(clone[field] === (field === "precision" ? "lowp" : false)),
+            Number(target[field] === written),
+            Number(source.version),
+            Number(clone.version),
+            Number(target.version),
+          );
+          return new ObservedEffect(values);
+        }
         if (
           sample.isMaterial &&
           /^(wireframeLine(width|cap|join)|linecap|linejoin)$/u.test(field)

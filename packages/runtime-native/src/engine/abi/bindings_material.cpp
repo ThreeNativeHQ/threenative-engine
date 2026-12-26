@@ -22,6 +22,11 @@
 #include "engine/shader/standard.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cstdio>
+#ifdef __EMSCRIPTEN__
+#include <emscripten/console.h>
+#endif
 #include <cmath>
 #include <map>
 #include <memory>
@@ -126,6 +131,30 @@ void strokeString(ClassBinding& b, const char* name, std::string Material::Strok
     };
 }
 
+// Bound material slots are own properties in both adapters, so prototype warnings cannot
+// intercept them. Preserve PRD-961's once-per-field diagnostics without storing JS state.
+template <auto Field> void warnMaterialOption(const Material& material, const char* name) {
+    static std::atomic_flag warned{};
+    if (warned.test_and_set(std::memory_order_relaxed)) return;
+    const auto message = "TN_NATIVE_FIELD_UNSUPPORTED: " + std::string(material.typeName()) + "." + name +
+        " is not rendered by the owned engine; the value is kept and has no effect. Set engine: \"threejs\" to render it.";
+#ifdef __EMSCRIPTEN__
+    emscripten_console_warn(message.c_str());
+#else
+    std::fprintf(stderr, "%s\n", message.c_str());
+#endif
+}
+
+template <bool Material::*Field> void materialOption(ClassBinding& b, const char* name) {
+    b.getters[name] = [](void* self) { return Value::of(as<Material>(self)->*Field); };
+    b.setters[name] = [name](void* self, const Value& v) {
+        auto& material = *as<Material>(self);
+        if (v.kind == Value::Kind::Undefined || v.kind == Value::Kind::Null) return;
+        material.*Field = flag(v);
+        if (material.*Field) warnMaterialOption<Field>(material, name);
+    };
+}
+
 void registerMaterialBase(ClassBinding& b) {
     b.methods["clone"] = [](void* self, const Args&, Store& store) {
         const std::shared_ptr<Material> copy = as<Material>(self)->clone();
@@ -159,6 +188,23 @@ void registerMaterialBase(ClassBinding& b) {
         if (v.kind == Value::Kind::Bool && v.flag) as<Material>(self)->requestUpdate();
     };
 
+    materialOption<&Material::clipIntersection>(b, "clipIntersection");
+    materialOption<&Material::clipShadows>(b, "clipShadows");
+    materialOption<&Material::dithering>(b, "dithering");
+    b.getters["precision"] = [](void* self) {
+        const auto& precision = as<Material>(self)->precision;
+        return precision ? string(*precision) : Value{};
+    };
+    b.setters["precision"] = [](void* self, const Value& v) {
+        auto& material = *as<Material>(self);
+        if (v.kind == Value::Kind::Undefined) return;
+        if (v.kind == Value::Kind::Null) material.precision.reset();
+        else {
+            if (v.kind != Value::Kind::String) throw Unsupported{"precision must be a string or null"};
+            material.precision = v.text;
+            warnMaterialOption<&Material::precision>(material, "precision");
+        }
+    };
     materialBool(b, "transparent", &Material::transparent);
     materialBool(b, "depthTest", &Material::depthTest);
     materialBool(b, "depthWrite", &Material::depthWrite);

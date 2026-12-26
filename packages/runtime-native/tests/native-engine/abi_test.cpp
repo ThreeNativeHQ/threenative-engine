@@ -631,6 +631,39 @@ void material() {
         CHECK(tn_object_release(surface, &d.value) == TN_OK);
     }
 
+    // CPU material settings must survive actual engine copies, independent of JS wrappers.
+    for (const char* name : {"MeshBasicMaterial", "MeshPhysicalNodeMaterial", "NodeMaterial"}) {
+        tn_handle_t source{}, target{};
+        CHECK(tn_construct(ctx, name, nullptr, 0, &source, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, name, nullptr, 0, &target, &d.value) == TN_OK);
+        const auto on = boolean(true), off = boolean(false);
+        const tn_value_t high{TN_VALUE_STRING, 0, 0, {}, 0, "highp", 5, {}}, clear{};
+        const auto checkFields = [&](tn_handle_t handle, bool changed) {
+            for (const char* field : {"clipIntersection", "clipShadows", "dithering"}) {
+                CHECK(tn_get(handle, field, &result, &d.value) == TN_OK);
+                CHECK(result.kind == TN_VALUE_BOOL && bool(result.boolean) == changed);
+            }
+            CHECK(tn_get(handle, "precision", &result, &d.value) == TN_OK);
+            CHECK(changed ? result.kind == TN_VALUE_STRING && text(result) == "highp" : result.kind == TN_VALUE_NULL);
+            CHECK(tn_get(handle, "version", &result, &d.value) == TN_OK && result.number == 0);
+        };
+        checkFields(source, false);
+        for (const char* field : {"clipIntersection", "clipShadows", "dithering"})
+            CHECK(tn_set(source, field, &on, &d.value) == TN_OK);
+        CHECK(tn_set(source, "precision", &high, &d.value) == TN_OK);
+        checkFields(source, true);
+        CHECK(tn_invoke(source, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto clone = result.handle;
+        const auto from = ref(source);
+        CHECK(tn_invoke(target, "copy", &from, 1, &result, &d.value) == TN_OK && same(result.handle, target));
+        for (const char* field : {"clipIntersection", "clipShadows", "dithering"})
+            CHECK(tn_set(source, field, &off, &d.value) == TN_OK);
+        CHECK(tn_set(source, "precision", &clear, &d.value) == TN_OK);
+        checkFields(source, false);
+        checkFields(target, true);
+        checkFields(clone, true);
+    }
+
     // A parameters object is out of scope; the no-argument constructor is the only one.
     const tn_value_t one = num(1);
     tn_handle_t refused{};

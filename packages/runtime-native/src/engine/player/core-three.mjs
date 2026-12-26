@@ -707,6 +707,25 @@ CatmullRomCurve3.prototype.isCatmullRomCurve3 = true;
 // `geometry.attributes.position` inside a vertex loop is a plain property in three. Here each was an engine call, so
 // an answer is kept until any geometry changes, as the browser back end keeps it.
 const geometryChanges = globalThis.tn.geometryChanges;
+// A geometry transform writes its attributes in C++, bypassing the public attribute methods.
+// Only geometries given a retained storage array need to reconcile the two views.
+const storageGeometries = new WeakSet();
+const transformedAttributes = ["position", "normal", "tangent"];
+const geometryWrites = {
+  applyMatrix4: transformedAttributes,
+  applyQuaternion: transformedAttributes,
+  lookAt: transformedAttributes,
+  translate: transformedAttributes,
+  rotateX: transformedAttributes,
+  rotateY: transformedAttributes,
+  rotateZ: transformedAttributes,
+  scale: transformedAttributes,
+  center: transformedAttributes,
+  computeTangents: ["tangent"],
+  computeVertexNormals: ["normal"],
+  normalizeNormals: ["normal"],
+  setFromPoints: ["position"],
+};
 for (const { prototype } of new Set([BufferGeometry, ...geometries])) {
   if (!Object.hasOwn(prototype, "getAttribute")) continue;
   const lookup = prototype.getAttribute;
@@ -724,6 +743,30 @@ for (const { prototype } of new Set([BufferGeometry, ...geometries])) {
       return entry.attributes.get(name);
     },
   });
+  const get = prototype.getAttribute;
+  for (const name of ["setAttribute", "copyAttributesFrom", ...Object.keys(geometryWrites)]) {
+    const method = Object.getOwnPropertyDescriptor(prototype, name);
+    if (typeof method?.value !== "function") continue;
+    Object.defineProperty(prototype, name, {
+      ...method,
+      value(...args) {
+        if (name === "setAttribute" || name === "copyAttributesFrom") {
+          const result = method.value.apply(this, args);
+          if (name === "setAttribute" ? attributeSources.get(args[1])?.storage : storageGeometries.has(args[0]))
+            storageGeometries.add(this);
+          return result;
+        }
+        if (!storageGeometries.has(this)) return method.value.apply(this, args);
+        // Resolve the current slots so replacing or deleting an attribute detaches its old array.
+        const retained = geometryWrites[name].map((slot) => get.call(this, slot))
+          .filter((attribute) => attributeSources.get(attribute)?.storage);
+        for (const attribute of retained) syncAttributeSource(attribute);
+        const result = method.value.apply(this, args);
+        for (const attribute of retained) syncAttributeSource(attribute);
+        return result;
+      },
+    });
+  }
 }
 // attributes/groups, shape.holes and the abstract Material: shared with the Wasm back end.
 defineObjectSurface({
