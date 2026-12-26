@@ -31,11 +31,13 @@
 #include <vector>
 
 #include "engine/abi/abi_internal.h"
+#include "engine/animation/mixer.h"
 #include "engine/animation/tick_batch.h"
 #include "engine/foundation/waste_counters.h"
 #include "engine/scene/geometry.h"
 #include "engine/scene/object3d.h"
 #include "engine/scene/nodes.h"
+#include "engine/scene/raycaster.h"
 #include "engine/abi/tsl_call.h"
 #include "engine/scene/material.h"
 #include "engine/abi/bindings.h"
@@ -119,6 +121,17 @@ bool holdsObjects(const tn::binding::Object& object) {
         object.holdsObjects = std::find(std::begin(kMath), std::end(kMath), object.cls) == std::end(kMath);
     }
     return object.holdsObjects != 0;
+}
+
+enum HolderKind : int8_t { kOther, kNode, kMesh, kMixer };
+HolderKind holderKind(const tn::binding::Object& object) {
+    if (object.holderKind < 0) {
+        object.holderKind = kOther;
+        if (object.cls == "AnimationMixer") object.holderKind = kMixer;
+        else if (tn::binding::isObject3DClass(object.cls))
+            object.holderKind = dynamic_cast<tn::engine::Mesh*>(static_cast<tn::engine::Object3D*>(object.ptr.get())) != nullptr ? kMesh : kNode;
+    }
+    return static_cast<HolderKind>(object.holderKind);
 }
 
 }  // namespace
@@ -512,6 +525,17 @@ void tn_object_engine_references(const tn_handle_t* objects, uint32_t count, uin
     for (uint32_t i = 0; i < count; ++i) out_counts[i] = tn::abi::engineReferences(objects[i]);
 }
 
+void tn_object_sole_holders(const tn_handle_t* objects, const tn_handle_t* candidates, uint32_t count, tn_handle_t* out_holders) {
+    if (!objects || !candidates || !out_holders) return;
+    for (uint32_t i = 0; i < count; ++i) out_holders[i] = tn::abi::soleHolder(objects[i], candidates[i]);
+}
+
+uint32_t tn_object_drawn_under(tn_handle_t root, tn_handle_t* out_drawn, uint32_t capacity) {
+    const std::vector<tn_handle_t> drawn = tn::abi::drawnUnder(root);
+    if (out_drawn) std::copy_n(drawn.begin(), std::min<size_t>(drawn.size(), capacity), out_drawn);
+    return static_cast<uint32_t>(drawn.size());
+}
+
 tn_status_t tn_object_release(tn_handle_t object, tn_diagnostic_t* diagnostic) {
     tn_context* context = contextFor(object.context);
     if (!context) return report(diagnostic, TN_ERROR_INVALID_HANDLE, 0, "TN_HANDLE_CONTEXT: no live context owns this handle");
@@ -897,6 +921,66 @@ uint32_t engineReferences(tn_handle_t handle) {
     const auto* entry = static_cast<const Entry*>(object->ownEntry);
     const long others = entry->first.use_count() - static_cast<long>(entry->second);
     return others > 0 ? static_cast<uint32_t>(others) : 0;
+}
+
+bool holdsAlone(tn_handle_t holder, tn_handle_t handle) {
+    if (engineReferences(handle) != 1) return false;
+    const tn::binding::Object* kept = objectOf(handle);
+    const tn::binding::Object* by = objectOf(holder);
+    if (!by) return false;
+    // A child's one reference is its parent's: the parent takes one when it takes the child.
+    if (holderKind(*kept) == kNode || holderKind(*kept) == kMesh)
+        if (const auto* parent = static_cast<const engine::Object3D*>(kept->ptr.get())->parent) return parent == by->ptr.get();
+    if (holderKind(*by) == kMixer) return &static_cast<const engine::animation::AnimationMixer*>(by->ptr.get())->getRoot() == kept->ptr.get();
+    if (holderKind(*by) != kMesh) return false;
+    const auto* mesh = static_cast<const engine::Mesh*>(static_cast<const engine::Object3D*>(by->ptr.get()));
+    return mesh->geometry.get() == kept->ptr.get() || mesh->material.get() == kept->ptr.get();
+}
+
+bool partOf(tn_handle_t handle, tn_handle_t owner) {
+    const tn::binding::Object* part = objectOf(handle);
+    const tn::binding::Object* whole = objectOf(owner);
+    return part && whole && part != whole && tn_context::sameOwner(part->ptr, whole->ptr);
+}
+
+tn_handle_t soleHolder(tn_handle_t handle, tn_handle_t candidate) {
+    if (partOf(handle, candidate)) return candidate;
+    const tn::binding::Object* object = objectOf(handle);
+    if (object && (holderKind(*object) == kNode || holderKind(*object) == kMesh))
+        if (const auto* parent = static_cast<const engine::Object3D*>(object->ptr.get())->parent) {
+            const tn_context* context = contextFor(handle.context);
+            const auto known = context->records_.find(parent);
+            if (known == context->records_.end()) return {};
+            candidate = known->second.primary;
+        }
+    return holdsAlone(candidate, handle) ? candidate : tn_handle_t{};
+}
+
+std::vector<tn_handle_t> drawnUnder(tn_handle_t root) {
+    struct Walk {
+        tn_context* context;
+        std::vector<tn_handle_t> found;
+    } walk{contextFor(root.context), {}};
+    const tn::binding::Object* object = objectOf(root);
+    if (!object || (holderKind(*object) != kNode && holderKind(*object) != kMesh)) return {};
+    // A copy of an LOD clones its levels too, and one can have another parent by now.
+    std::vector<engine::Object3D*> roots{static_cast<engine::Object3D*>(object->ptr.get())};
+    for (size_t at = 0; at < roots.size(); ++at)
+        roots[at]->traverse([](engine::Object3D& node, void* data) {
+            auto& all = *static_cast<std::vector<engine::Object3D*>*>(data);
+            const auto* lod = dynamic_cast<const engine::LOD*>(&node);
+            if (!lod) return;
+            for (const auto& level : lod->levels)
+                if (level.object->parent != &node && std::find(all.begin(), all.end(), level.object) == all.end()) all.push_back(level.object);
+        }, &roots);
+    for (engine::Object3D* each : roots) each->traverse([](engine::Object3D& node, void* data) {
+        auto& [context, found] = *static_cast<Walk*>(data);
+        const auto* mesh = dynamic_cast<const engine::Mesh*>(&node);
+        if (!mesh) return;
+        for (const void* drawn : {static_cast<const void*>(mesh->geometry.get()), static_cast<const void*>(mesh->material.get())})
+            if (const auto known = context->records_.find(drawn); known != context->records_.end()) found.push_back(known->second.primary);
+    }, &walk);
+    return std::move(walk.found);
 }
 
 struct ViewClaim {

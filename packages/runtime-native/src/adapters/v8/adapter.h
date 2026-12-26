@@ -51,7 +51,9 @@ public:
      * object (a parent, a material slot, a mixer), so its JS state (userData, expandos, a subclass)
      * survives while only the engine reaches it, and weakly otherwise. The JS -> engine reference
      * does not count, so a detached object, its closures and its wrapper are a plain JS cycle the
-     * collector reclaims, and the reclaimed wrapper releases the object. The host calls this
+     * collector reclaims, and the reclaimed wrapper releases the object. An object that one engine
+     * object alone holds (its parent, its mesh, its mixer) is kept by the wrapper of that holder and
+     * not as a root, so a ring that goes through the engine is reclaimed too (PRD-1036). The host calls this
      * between frames; a GC prologue also promotes wrappers the engine took since the last one.
      * It decides only for wrappers made or held by a call since the last safe point, unless the
      * engine's ownership epoch moved (tn::abi::ownershipEpoch), when it decides for every wrapper, a part at a time.
@@ -92,11 +94,27 @@ private:
     static uint64_t key(tn_handle_t h) { return (uint64_t{h.index} << 32) | h.generation; }
     void forget(uint64_t key);
     void visit(Wrapper* wrapper);
+    /** A call moved who holds what, `wrapper`'s object maybe too: it is a root again unless its holder still holds it alone. */
+    void recheck(Wrapper* wrapper);
+    /** A clone or a copy of `source` shares the geometries and materials under it. */
+    void recheckShared(v8::Local<v8::Value> source);
+    /** The live wrapper of the one engine object that keeps `wrapper`'s, or null. */
+    Wrapper* holderOf(Wrapper* wrapper);
+    size_t unlist(Wrapper* wrapper);
+    /** `value`, a fixed member just read from `owner`: a part of its object keeps it, and is no root (PRD-1036). */
+    void partOf(v8::Local<v8::Value> value, v8::Local<v8::Object> owner, tn_handle_t handle);
+    /** Moves the JS edge that keeps `wrapper` to `holder`'s wrapper; null takes it away. */
+    void keepBy(Wrapper* wrapper, Wrapper* holder);
+    /** `value` was given to `holder` as an argument or read from it: holderOf asks there. */
+    void tookBy(v8::Local<v8::Value> value, tn_handle_t holder);
     void decideAtNextSafePoint(Wrapper* wrapper);
-    /** Around one engine call: when it moved the ownership epoch, its objects are decided for at the next safe point. */
+    /**
+     * Around one engine call: when it moved the ownership epoch, its objects are decided for at the next safe point.
+     * A constructor and a setter (`decides` false) leave that to the round, and only recheck what they were given.
+     */
     class OwnershipNote {
     public:
-        OwnershipNote(Adapter& adapter, const v8::FunctionCallbackInfo<v8::Value>& info);
+        OwnershipNote(Adapter& adapter, const v8::FunctionCallbackInfo<v8::Value>& info, bool decides = true);
         ~OwnershipNote();
         OwnershipNote(const OwnershipNote&) = delete;
         OwnershipNote& operator=(const OwnershipNote&) = delete;
@@ -104,7 +122,9 @@ private:
     private:
         Adapter& adapter_;
         const v8::FunctionCallbackInfo<v8::Value>& info_;
+        bool decides_;
         uint64_t before_;
+        std::vector<uint64_t> listed_;  // the call's objects in lists and option records (Adapter::passed_)
     };
     void track(Wrapper* wrapper, v8::Local<v8::Object> object);
     void strong(Wrapper* wrapper);
@@ -132,6 +152,7 @@ private:
     unsigned safePointsSinceFull_ = 0;
     size_t roundLeft_ = 0;                // wrappers that the round over order_ has still to decide for
     size_t roundNext_ = 0;                // the round goes down from here, and wraps
+    std::vector<uint64_t> passed_;        // kept wrappers in the arguments converted for the next call, by key
     std::vector<uint64_t> undecided_;     // wrappers new or held by a call since the last safe point, by key
     std::vector<tn_handle_t> animHandles_;  // the packed rigs of __tnAnimationTick and __tnAnimationPose, reused across frames
     std::vector<double> animValues_;

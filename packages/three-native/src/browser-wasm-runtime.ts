@@ -22,6 +22,8 @@ import {
 import { SCALARS, TYPED, type TypedArray } from "./browser-marshal.js";
 import { debugTelemetry } from "./debug-telemetry.js";
 
+const NO_HANDLE = new HandleRef(0, 0, 0);
+
 /**
  * Opt-in boundary census for `pnpm profile:wasm-page --calls`: while the page sets
  * `globalThis.__tnCallCounts` to a Map, every engine get, set and invoke counts under
@@ -489,6 +491,49 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
         const v = view();
         return refs.map((_, i) => v.getUint32(out + i * 4, true));
       }),
+    ...(abi._tn_object_sole_holders === undefined
+      ? {}
+      : {
+          soleHolders: (refs, candidates) =>
+            scoped(() => {
+              const size = Math.max(1, refs.length) * HANDLE;
+              const handles = alloc(size);
+              const named = alloc(size);
+              const out = alloc(size);
+              refs.forEach((ref, i) => {
+                writeHandle(handles + i * HANDLE, ref);
+                writeHandle(named + i * HANDLE, candidates[i] ?? NO_HANDLE);
+              });
+              (abi._tn_object_sole_holders as (...args: number[]) => number)(
+                handles,
+                named,
+                refs.length,
+                out,
+              );
+              // The candidate answers as itself, and a parent as one ref for all its children in a row.
+              let last: IEngineRef = NO_HANDLE;
+              return refs.map((_, i) => {
+                last = keyOf(out + i * HANDLE, candidates[i] ?? last);
+                return last.type === 0 ? null : last;
+              });
+            }),
+        }),
+    ...(abi._tn_object_drawn_under === undefined
+      ? {}
+      : {
+          drawnUnder: (root) =>
+            scoped(() => {
+              const under = abi._tn_object_drawn_under as (...args: number[]) => number;
+              const self = handleOf(root);
+              let room = 0;
+              let out = 0;
+              for (let count = under(self, 0, 0); count > room; count = under(self, out, room)) {
+                room = count;
+                out = alloc(room * HANDLE);
+              }
+              return Array.from({ length: room }, (_, i) => keyOf(out + i * HANDLE));
+            }),
+        }),
     // PRD-828: the rig batch, one crossing. Handles are three words each; a rig without an action or
     // a stride body repeats its mixer's handle there, and the flags word says which of the two exist.
     animTick: (batch) => {
