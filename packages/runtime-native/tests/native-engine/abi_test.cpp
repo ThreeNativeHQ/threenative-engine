@@ -2849,6 +2849,37 @@ void data_texture_bytes() {
     const auto* layerData = engineObject<tn::engine::DataTexture>(layers);
     CHECK(layerData && layerData->array && !layerData->volume && layerData->depth == 3 && layerData->hasImage());
     CHECK(layerData && same(layerData->data, layerBytes, sizeof(layerBytes)));
+    const auto mirrored = num(1002);
+    CHECK(tn_set(layers, "wrapR", &mirrored, &d.value) == TN_OK);
+    if (layerData) {
+        const auto copy = layerData->clone();
+        CHECK(copy->array && copy->wrapR == 1002 && copy->imageSource == layerData->imageSource);
+        CHECK(copy->ident.value() != layerData->ident.value());
+    }
+
+    tn::engine::Texture depth;
+    depth.depthTexture = true;
+    depth.width = 13;
+    depth.height = 7;
+    depth.type = 1015;
+    depth.format = 1026;
+    depth.dataReady = false;
+    depth.offset.x = 0.25;
+    depth.matrix.elements[6] = 0.125;
+    depth.needsUpdate();
+    depth.needsUpdate();
+    const auto depthCopy = depth.clone();
+    CHECK(depthCopy->depthTexture && depthCopy->width == 13 && depthCopy->height == 7);
+    CHECK(depthCopy->format == 1026 && depthCopy->type == 1015);
+    CHECK(depthCopy->offset.x == 0.25 && depthCopy->matrix.elements[6] == 0.125);
+    CHECK(depthCopy->imageSource != depth.imageSource && depthCopy->dataReady);
+    CHECK(depthCopy->version() == 1 && depthCopy->imageSource->version == 0);
+    CHECK(depth.version() == 2 && depth.imageSource->version == 3 && !depth.dataReady);
+    depthCopy->width = 29;
+    CHECK(depthCopy->imageSource->width == 29 && depth.width == 13);
+    CHECK(&depthCopy->data == &depthCopy->imageSource->data);
+    CHECK(&depthCopy->mipmaps == &depthCopy->imageSource->mipmaps);
+    CHECK(&depthCopy->external == &depthCopy->imageSource->external);
     const tn_value_t shortLayers[4] = {bytes("Uint8Array", layerBytes, 2 * 2 * 2 * 4), num(2), num(2), num(3)};
     tn_handle_t refusedLayers{};
     CHECK(tn_construct(ctx, "DataArrayTexture", shortLayers, 4, &refusedLayers, &d.value) != TN_OK);
@@ -2909,6 +2940,15 @@ void attribute_view_writes() {
     lease = tnw_attribute_view(&attribute, out);
     CHECK(out[3] != seen);
     tnw_attribute_view_release(lease);
+
+    const uint8_t pixels[] = {1, 2, 3};
+    for (const bool clamped : {false, true}) {
+        const tn_value_t args[2] = {bytes(clamped ? "Uint8ClampedArray" : "Uint8Array", pixels, 3), num(3)};
+        CHECK(tn_construct(ctx, "BufferAttribute", args, 2, &attribute, &d.value) == TN_OK);
+        lease = tnw_attribute_view(&attribute, out);
+        CHECK(lease != 0 && out[1] == 3 && out[2] == (clamped ? 8u : 3u));
+        tnw_attribute_view_release(lease);
+    }
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 

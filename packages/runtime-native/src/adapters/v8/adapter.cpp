@@ -282,7 +282,8 @@ bool toValues(Adapter& a, const v8::FunctionCallbackInfo<v8::Value>& info, std::
             // The array's type crosses with it, so `new BufferAttribute(new Uint32Array(...))` keeps
             // three's storage (a binding that has no use for it ignores it).
             v.text = array->IsFloat32Array() ? "Float32Array" : array->IsUint16Array() ? "Uint16Array"
-                : array->IsUint32Array() ? "Uint32Array" : array->IsUint8Array() ? "Uint8Array"
+                : array->IsUint32Array() ? "Uint32Array" : array->IsUint8ClampedArray() ? "Uint8ClampedArray"
+                : array->IsUint8Array() ? "Uint8Array"
                 : array->IsInt8Array() ? "Int8Array" : array->IsInt16Array() ? "Int16Array"
                 : array->IsInt32Array() ? "Int32Array" : array->IsFloat64Array() ? "Float64Array" : nullptr;
         } else if (arg->IsObject() && !arg->IsFunction() && arg.As<v8::Object>()->InternalFieldCount() == 0) {
@@ -474,7 +475,9 @@ v8::Local<v8::Value> arrayView(v8::Isolate* isolate, const std::shared_ptr<engin
         case engine::Scalar::F32: return v8::Float32Array::New(buffer, 0, n);
         case engine::Scalar::F64: return v8::Float64Array::New(buffer, 0, n);
         case engine::Scalar::I8: return v8::Int8Array::New(buffer, 0, n);
-        case engine::Scalar::U8: return v8::Uint8Array::New(buffer, 0, n);
+        case engine::Scalar::U8:
+            if (store->clamped()) return v8::Uint8ClampedArray::New(buffer, 0, n);
+            return v8::Uint8Array::New(buffer, 0, n);
         case engine::Scalar::I16: return v8::Int16Array::New(buffer, 0, n);
         case engine::Scalar::U16: return v8::Uint16Array::New(buffer, 0, n);
         case engine::Scalar::I32: return v8::Int32Array::New(buffer, 0, n);
@@ -875,13 +878,15 @@ tn_status_t Adapter::invokeEvent(void* context, const tn_value_t* args, uint32_t
     v8::Context::Scope contextScope(ctx);
     const auto it = a.wrappers_.find(data->wrapper);
     if (it == a.wrappers_.end()) return TN_OK;  // the wrapper and its listeners are gone
+    // fromValue can insert a fresh child and invalidate the wrapper map iterator.
+    const auto target = it->second->object.Get(isolate);
     v8::Local<v8::Value> event = count == 1 ? fromValue(a, args[0]) : v8::Local<v8::Value>();
     if (event.IsEmpty() || !event->IsObject()) {
         std::snprintf(error, capacity, "TN_V8_EVENT_INVALID %s", data->name.c_str());
         return TN_ERROR_INVALID_STATE;
     }
     v8::TryCatch tryCatch(isolate);
-    if (!callListeners(a, it->second->object.Get(isolate), event.As<v8::Object>())) {
+    if (!callListeners(a, target, event.As<v8::Object>())) {
         v8::String::Utf8Value message(isolate, tryCatch.Exception());
         std::snprintf(error, capacity, "%s", *message ? *message : "the listener threw");
         return TN_ERROR_INVALID_STATE;
@@ -1070,6 +1075,8 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                             method == "hasEventListener" || method == "dispatchEvent"))
                 continue;
             auto* data = keep(new MethodData{this, method});
+            if (binding.getters.count("mrtNode") && (method == "clone" || method == "copy"))
+                data->cache.Reset(isolate_, v8::Private::ForApi(isolate_, str(isolate_, "tn:mrt")));
             data->intersections = method == "intersectObject" || method == "intersectObjects";
             if (data->intersections) data->flatName = method == "intersectObject" ? "__tnIntersectObject" : "__tnIntersectObjects";
             proto->Set(str(isolate_, method),
@@ -1085,7 +1092,7 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                }
                                tn_value_t fast[kFastArguments];
                                float slice[16];
-                               if (!d->intersections && fastArguments(*d->adapter, info, fast, slice)) {
+                               if (!d->intersections && d->cache.IsEmpty() && fastArguments(*d->adapter, info, fast, slice)) {
                                    tn_value_t result{};
                                    tn_diagnostic_t diagnostic{nullptr, 0};
                                    const OwnershipNote note(*d->adapter, info);
@@ -1126,6 +1133,15 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                stand.copyBack();
                                trackFreshClone(*d->adapter, d->name, result);
                                auto converted = fromValue(*d->adapter, result, &stand, flat);
+                               // Keep the assigned MRT wrapper, including pass markers that are not graph nodes.
+                               if (!d->cache.IsEmpty() && converted->IsObject()) {
+                                   const auto ctx = isolate->GetCurrentContext();
+                                   const auto key = d->cache.Get(isolate);
+                                   auto source = d->name == "clone" ? info.This() : info[0].As<v8::Object>();
+                                   v8::Local<v8::Value> mrt;
+                                   if (source->GetPrivate(ctx, key).ToLocal(&mrt))
+                                       converted.As<v8::Object>()->SetPrivate(ctx, key, mrt).Check();
+                               }
                                if (intersections && info.Length() > 2 && !info[2]->IsUndefined()) {
                                    if (!info[2]->IsArray() || !converted->IsArray()) {
                                        isolate->ThrowException(v8::Exception::TypeError(str(isolate, "intersection target must be an array"))); return;
@@ -1301,8 +1317,20 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                             if (d->name == "mrtNode") {
                                 v8::Isolate* isolate = info.GetIsolate();
                                 v8::Local<v8::Context> ctx = isolate->GetCurrentContext();
+                                v8::Local<v8::Value> assigned;
+                                const auto key = v8::Private::ForApi(isolate, str(isolate, "tn:mrt"));
+                                if (!info.This()->GetPrivate(ctx, key).ToLocal(&assigned)) return;
+                                if (!assigned->IsUndefined()) {
+                                    info.GetReturnValue().Set(assigned);
+                                    return;
+                                }
+                                const auto slots = tn::abi::mrtOutputs(h);
+                                if (slots.empty()) {
+                                    info.GetReturnValue().Set(v8::Null(isolate));
+                                    return;
+                                }
                                 v8::Local<v8::Object> outputs = v8::Object::New(isolate);
-                                for (const auto& [slot, node] : tn::abi::mrtOutputs(h))
+                                for (const auto& [slot, node] : slots)
                                     outputs->Set(ctx, str(isolate, slot), d->adapter->tsl().wrap(node)).Check();
                                 v8::Local<v8::Object> mrt = v8::Object::New(isolate);
                                 mrt->Set(ctx, str(isolate, "isMRTNode"), v8::True(isolate)).Check();
@@ -1326,9 +1354,13 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                         // three's MRTNode: unwrap each named output and set its own slot path, as the browser
                         // facade does over the C ABI; a removed output clears its slot.
                         if (d->name == "mrtNode") {
+                            const auto keyMrt = v8::Private::ForApi(isolate, str(isolate, "tn:mrt"));
                             std::vector<std::pair<std::string, engine::shader::graph::Node>> slots;
                             if (info.Length() != 1 || info[0]->IsNull()) {
-                                try { tn::abi::setMrtOutputs(h, {}); } catch (const std::exception& e) {
+                                try {
+                                    tn::abi::setMrtOutputs(h, {});
+                                    info.This()->DeletePrivate(ctx, keyMrt).Check();
+                                } catch (const std::exception& e) {
                                     isolate->ThrowException(v8::Exception::TypeError(str(isolate, e.what())));
                                 }
                                 return;
@@ -1357,7 +1389,10 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                 }
                                 slots.emplace_back(*name ? *name : "", node);
                             }
-                            try { tn::abi::setMrtOutputs(h, std::move(slots)); } catch (const std::exception& e) {
+                            try {
+                                tn::abi::setMrtOutputs(h, std::move(slots));
+                                info.This()->SetPrivate(ctx, keyMrt, info[0]).Check();
+                            } catch (const std::exception& e) {
                                 isolate->ThrowException(v8::Exception::TypeError(str(isolate, e.what())));
                             }
                             return;

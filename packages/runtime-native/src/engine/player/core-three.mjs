@@ -552,11 +552,17 @@ for (const name of [
 }
 defineTypeFlags(globalThis);
 defineClassStatics(globalThis);
-// three gives Material, Texture and BufferGeometry a userData too: as on Wasm (browser-backend.ts), every engine
-// class with a dispose method (prd493's terrain splat writes material.userData.TN_TERRAIN_SPLAT).
+// The Wasm facade gets these flags from the catalog. Keep native wrapper chains intact since
+// a base class method can require a different native receiver.
+Object.assign(BatchedMesh.prototype, { isMesh: true, isObject3D: true });
+Data3DTexture.prototype.isTexture = true;
+MeshPhysicalMaterial.prototype.isMeshStandardMaterial = true;
+if (globalThis.MeshPhysicalNodeMaterial)
+  globalThis.MeshPhysicalNodeMaterial.prototype.isMeshStandardNodeMaterial = true;
+// As on Wasm, AnimationClip and classes with a dispose method also expose per-instance userData.
 for (const name of Object.getOwnPropertyNames(globalThis)) {
   const prototype = typeof globalThis[name] === "function" ? globalThis[name].prototype : undefined;
-  if (typeof prototype?.dispose === "function" && !Object.hasOwn(prototype, "userData"))
+  if ((prototype === AnimationClip.prototype || typeof prototype?.dispose === "function") && !Object.hasOwn(prototype, "userData"))
     Object.defineProperty(prototype, "userData", userData);
 }
 defineObjectDispose(globalThis);
@@ -627,6 +633,8 @@ for (const value of [
   Matrix4,
   Box3,
   Plane,
+  Fog,
+  FogExp2,
   Texture,
   DepthTexture,
   DataTexture,

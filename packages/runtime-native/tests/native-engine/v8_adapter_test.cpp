@@ -753,6 +753,7 @@ void mrtNode() {
         CHECK(ran);
         return result;
     };
+    CHECK(evaluate("new MeshStandardNodeMaterial().mrtNode === null")->IsTrue());
     const auto material = evaluate(R"JS(
         const m = new MeshStandardNodeMaterial();
         m.mrtNode = { isMRTNode: true, outputs: { diagnostic: tsl.vec4(1, 0, 0, 1), coverage: tsl.float(0.5) } };
@@ -784,6 +785,17 @@ void mrtNode() {
     CHECK(withSlots.size() == 2 && withSlots[0].first == "normal" && withSlots[1].first == "diagnostic");
     evaluate("mrtMaterial.mrtNode = null; 0");
     CHECK(tn::abi::mrtOutputs(handle).empty());
+    CHECK(evaluate("mrtMaterial.mrtNode === null")->IsTrue());
+    CHECK(evaluate(R"JS((() => {
+        const empty = { isMRTNode: true, outputs: {} };
+        mrtMaterial.mrtNode = empty;
+        const copy = new MeshStandardNodeMaterial().copy(mrtMaterial);
+        const clone = mrtMaterial.clone();
+        if (mrtMaterial.mrtNode !== empty || copy.mrtNode !== empty || clone.mrtNode !== empty) return false;
+        mrtMaterial.mrtNode = null;
+        copy.copy(mrtMaterial);
+        return copy.mrtNode === null && clone.mrtNode === empty;
+    })())JS")->IsTrue());
 }
 
 void tslApi() {
@@ -1667,6 +1679,16 @@ void skeletal() {
             node.addEventListener(type, (e) => graph.push(e.type + ':' + tag(e.target) + (e.child ? '>' + tag(e.child) : '')));
         parentNode.add(childNode); parentNode.remove(childNode);
         check(graph.join(' ')==='added:child childadded:parent>child removed:child childremoved:parent>child', 'graph events ' + graph.join(' '));
+        // Each fresh clone may grow the wrapper table during event conversion.
+        const sourceNode = new Object3D(), copiedNode = new Object3D(), delivered = [];
+        for (let i = 0; i < 256; ++i) sourceNode.add(new Object3D());
+        copiedNode.addEventListener('childadded', function (e) {
+            check(e.target === copiedNode && this === copiedNode, 'copy event target');
+            delivered.push(e.child);
+        });
+        copiedNode.copy(sourceNode);
+        const copies = copiedNode.children;
+        check(delivered.length === 256 && delivered.every((child, i) => child === copies[i]), 'copy event children');
         // A "finished" listener that uncaches its action runs after the update's loops, so the
         // other active action still advances and the loop never reads past the shrunk list.
         const mixer2 = new AnimationMixer(root);
@@ -1728,6 +1750,17 @@ void attributeArrays() {
         const index = new BoxGeometry().getIndex();
         const wide = new BufferAttribute(new Uint32Array([7, 8]), 1);
         wide.array[1] = 9;
+        for (const View of [Uint8Array, Uint8ClampedArray]) {
+            const bytes = new BufferAttribute(new View([1, 2, 3, 4]), 1);
+            const held = bytes.array;
+            held[0] = -1;
+            held[1] = 256;
+            bytes.setX(2, 3.5);
+            const expected = View === Uint8ClampedArray ? '0,255,4,4' : '255,0,3,4';
+            if (!(held instanceof View) || held !== bytes.array || held.join() !== expected ||
+                !(bytes.clone().array instanceof View) || bytes.getX(0) !== held[0])
+                throw new Error(View.name + ' lost storage semantics: ' + held);
+        }
         // instanceMatrix is assignable, as in three: a stand-in sharing the source's buffer sees its later writes.
         const source = new InstancedMesh(new BoxGeometry(), new MeshBasicMaterial(), 2);
         const standIn = new InstancedMesh(source.geometry, source.material, 2);

@@ -205,6 +205,14 @@ The new observations cover currentPoint identity, ordered segments, joins, windi
 
 Typecheck, 213 focused tests, scene and geometry_shapes passed. Registry matched and native fixtures retained 96 passes and 111 blocked. Paired passes rose to 9,574 of 19,629 with no prior pass lost. There are 5,018 ordered C++ matches across 63 sampled method IDs and 7,021 inventory IDs without samples. Both acceptance checks stay open. The full check fails with 781 Wasm and 889 native gaps.
 
+### Integrated base and native typed views
+
+The coordinated update to develop at 4ab2f23f38 retained all 9,574 paired passes and 5,018 ordered matches. Both CPU targets rebuilt. The registry matched. The fixture driver retained 96 passes and 111 blocked. Typecheck, 214 focused tests, four HDR tests and 14 native tests passed.
+
+V8 returned -1, 256 and 3.5 in a clamped view. It now preserves the typed array tag and exposes clamped storage. All 95 clamped failures passed. Five empty MRT reads and eight missing flag or metadata cases passed too. The material keeps assigned MRT identity across clone and copy, including an empty assignment and a later clear. Review identified an event conversion that could invalidate its wrapper iterator. Delivery now obtains a local V8 handle first. Eight V8 tests and three ABI tests passed, including the 256-child event check and depth texture clone.
+
+Of 19,629 cases, 9,682 pass together. There are 5,051 ordered C++ matches across 63 sampled method IDs. Game metadata and wrapper flags receive no C++ credit. Both targets still have 781 gaps, including meshPerAttribute assignment with different failure modes. Of the original 1,728 Wasm gaps, 962 pass on both targets. Neither acceptance condition is complete.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.
