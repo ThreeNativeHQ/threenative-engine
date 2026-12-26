@@ -418,9 +418,13 @@ inline BufferStore* vertexSourceOf(const DrawItem& item, const shader::VertexAtt
 // Bit i set: the vertex stage's attribute i is one of the draw's InstancedBufferAttributes.
 inline uint64_t instanceStepMask(const shader::StageModule& vertex, const DrawItem& item) {
     uint64_t mask = 0;
-    for (std::size_t i = 0; i < vertex.attributes.size() && i < 64; ++i)
-        for (const DrawItem::CustomAttribute& custom : *item.attributes)
-            if (custom.perInstance && custom.name == vertex.attributes[i].name) mask |= uint64_t(1) << i;
+    // Regular (per-vertex) attributes cannot set a bit. Visit the usually sparse
+    // instanced attributes first instead of scanning every regular attribute for each slot.
+    for (const DrawItem::CustomAttribute& custom : *item.attributes) {
+        if (!custom.perInstance) continue;
+        for (std::size_t i = 0; i < vertex.attributes.size() && i < 64; ++i)
+            if (custom.name == vertex.attributes[i].name) mask |= uint64_t(1) << i;
+    }
     return mask;
 }
 

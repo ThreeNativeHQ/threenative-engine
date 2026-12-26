@@ -340,6 +340,31 @@ Reproducer: `bash benchmark/geometry-cpu/run-streaming-cull.sh /tmp/streaming-cu
    Reproduce: `bash benchmark/geometry-cpu/run-resolved-cache.sh /tmp/resolved-cache 3 /path/to/pinned-dawn`.
    [Raw observations](../../../benchmark/geometry-cpu/results-resolved-cache-2026-12-26.json).
 
+7. Pipeline instance step mask: iterate the usually sparse per-instance custom attributes first.
+   Regular custom attributes (tangent, secondary UV, etc.) cannot set any slot bit. No caching or
+   layout change; all matching shader slots still receive their bit, including duplicate names.
+   Actual renderer helper oracle on both arms: 64 generated masks, including missing names, duplicate
+   entries, mixed per-instance flags, and bit 63 with larger layouts. Paired CPU benchmark with
+   32 draws-loop repeats per observation, 32 observations, 3 A/A and 5 alternating A/B processes.
+
+   | Draws / shader and custom attributes | Before (ms) | After (ms) | Pairs beyond noise |
+   | --- | ---: | ---: | ---: |
+   | 64 / no custom | 0.000475 | 0.000053 | 5/5 |
+   | 1,000 / no custom | 0.008670 | 0.000872 | 5/5 |
+   | 1,000 / regular custom | 0.027699 | 0.003183 | 5/5 |
+   | 4,000 / regular custom | 0.113738 | 0.019024 | 5/5 |
+   | 4,000 / sparse instanced custom | 0.119925 | 0.027148 | 5/5 |
+   | 4,000 / mixed custom | 0.188001 | 0.069859 | 5/5 |
+   | 4,000 / three slots, regular custom | 0.037200 | 0.019338 | 5/5 |
+   | 4,000 / three slots, all custom instanced | 0.039802 | 0.040798 | 0/5 |
+   | 4,000 / dense all-instanced stress control | 0.497962 | 0.510309 | 0/5 |
+
+   1,440 identical paired mask hashes. The all-instanced controls are within A/A noise;
+   no gain or meaningful regression established there. Actual renderer component only, not
+   pipeline creation, frame time or GPU performance. Reproduce:
+   `bash benchmark/geometry-cpu/run-instance-mask.sh /tmp/instance-mask 3 /path/to/pinned-dawn`.
+   [Raw observations](../../../benchmark/geometry-cpu/results-instance-mask-2026-12-26.json).
+
 Remaining work: current hardware first-use trace; per-store content duplicate and use chronology;
 actual settlement A/B; draw-plan miss counters and targeted reuse; image
 staging only if the real trace warrants it. Keep other open PR owners' changes separate.
