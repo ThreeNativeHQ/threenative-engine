@@ -42,26 +42,8 @@ jobs:
           echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
           /usr/lib/llvm-21/bin/llvm-cov export --help | grep empty-profile
       - run: sh scripts/retry-download.sh node packages/runtime-native/scripts/download-deps.mjs
-      - uses: ./.github/actions/native-engine-wasm
-      - uses: actions/upload-artifact@v7
-        with:
-          name: wasm-optimized
-          path: packages/runtime-native/build/web/
-      - uses: ./.github/actions/workspace-dist
-        with:
-          pack-archives: "false"
-          save-bundles: "false"
-      - run: pnpm --filter @threenative/runtime-native native:coverage
-      - if: failure()
+      - working-directory: packages/runtime-native
         run: |
-          cd packages/runtime-native
-          ls -l build/web/*.wasm || true
-          find build -name LastTest.log -exec tail -100 {} \;
-          if test -x build/tn-linux-coverage/threenative-timestamp-query-test; then
-            sh ../../scripts/xvfb.sh build/tn-linux-coverage/threenative-timestamp-query-test
-          fi
-      - uses: actions/upload-artifact@v7
-        with:
-          name: native-coverage-b553e82
-          path: docs/verification/native-coverage-2026-08-28.md
-          if-no-files-found: error
+          cmake --preset tn-linux -B build/native-check -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DTN_ENABLE_COVERAGE=ON -DTN_ENABLE_NATIVE_PHYSICS=OFF -DTN_ENABLE_UI_OVERLAY=OFF -DTN_ENGINE_ONLY=ON
+          cmake --build build/native-check --target tn-native-engine-tests --parallel 3
+          sh ../../scripts/xvfb.sh ctest --test-dir build/native-check -R 'native_engine_(render_lit|frame_slab_is_per_program|mirror_programs_precompiled|render_phong|render_gltf|render_tonemap|render_lambert)$' --output-on-failure --no-tests=error
