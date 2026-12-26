@@ -67,6 +67,14 @@ The same six empty and populated bounds comparisons failed before and passed aft
 
 The fresh registry now covers 1,283 of 2,727 core IDs (47.05%). All 7,084 inventory IDs remained present. A truncated base report previously passed. The r188 inventory fingerprint now rejects it, and the scanner regression and local CI base comparison passed. Independent review confirmed the recorded IDs and both five-case reductions.
 
+### Executed bindings and clone parity
+
+For isolated test builds, configure both CMake trees with `-DCMAKE_CXX_FLAGS=-DTN_TEST_BINDING_SITES` and rebuild the two sweep targets. The per-case sites record the entered C++ binding at its registration line, separately from ABI traffic. A getter used by a JS method can produce a site, so site counts do not establish ownership. The JS Vector3.add control had no site. Both targets entered bindings_scene.cpp for BatchedMesh.computeBoundingBox and bindings_material.cpp for StorageTexture.clone.
+
+After syncing develop through 3c5bc8c49f, both storage texture clones threw on both targets. Capturing the class name by value fixed the dangling pointer. Independent review found version inheritance. After two source updates both clones now start at version one and retain their shared source and independent offset. Only these two cases changed in each paired repair. Native scene and geometry_shapes passed, 96 fixtures passed and 111 remained blocked, and all 52 TSL graphs matched.
+
+The 15 sweep tests passed. Optional, null and undefined forms added 1,794 IDs and preserved all 16,565 prior verdicts. The 18,359 IDs now include 4,096 paired passes. The additional inputs revealed 15 more gaps on each target, leaving 1,048 Wasm gaps and 1,009 native gaps, including 70 failed constructor probes per target. There are 7,848 unsupported Wasm and 7,899 unsupported native comparisons, 4,752 class-blocked cases and 673 upstream refusals per target. The generator separately reports 240 untyped methods and 1,501 ungenerated classes, methods or signatures. The full sweep remains red.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

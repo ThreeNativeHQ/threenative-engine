@@ -152,12 +152,12 @@ it("isolates method dispatch from receiver construction and JS-only fallbacks", 
       return 1;
     }
     invoke() {
-      names.push("invoke");
+      names.push("invoke", "@site engine/abi/bindings_scene.cpp:502");
       return 1;
     }
   }
   const { cases } = buildCases({ A }, new Map());
-  const { crossings, outcomes } = runCases(
+  const { crossings, outcomes, sites } = runCases(
     cases,
     { A },
     () => ({ A }),
@@ -169,6 +169,8 @@ it("isolates method dispatch from receiver construction and JS-only fallbacks", 
   expect(outcomes["A.fallback()"]).toBe("pass");
   expect(crossings["A.fallback()"]).toEqual([]);
   expect(crossings["A.invoke()"]).toEqual(["invoke"]);
+  expect(sites["A.invoke()"]).toEqual(["engine/abi/bindings_scene.cpp:502"]);
+  expect(sites["A.fallback()"]).toEqual([]);
 });
 
 it("requires matching passes on both targets before closing a gap", () => {
@@ -215,4 +217,63 @@ it("detects a setter that always resets the quaternion to identity", () => {
   const { outcomes } = runCases(setters, upstream, () => ({ Object3D: Reset, Quaternion }));
   expect(outcomes["Object3D.setRotationFromQuaternion(Quaternion)"]).toBe("pass");
   expect(outcomes["Object3D.setRotationFromQuaternion(rotated Quaternion)"]).toBe("mismatch");
+});
+
+it("retains ungenerated classes, skipped methods and unsupported overload shapes", () => {
+  class A {
+    load() {
+      throw Error("network disabled");
+    }
+    read() {
+      return 1;
+    }
+  }
+  class DemoLoader {}
+  const required = { name: "input", type: "ExternalResource", optional: false };
+  const result = buildCases(
+    { A, DemoLoader },
+    new Map([
+      [
+        "A",
+        {
+          name: "A",
+          kind: "class",
+          constructor: [required],
+          methods: [
+            {
+              name: "read",
+              overloads: [
+                { parameters: [required] },
+                { parameters: [{ ...required, optional: true }] },
+              ],
+            },
+          ],
+        },
+      ],
+    ]),
+  );
+  expect(result.cases.map((entry) => entry.id)).toContain("A.read()");
+  expect(result.ungenerated).toEqual(
+    expect.arrayContaining([
+      "class DemoLoader",
+      "method A.load",
+      "new A(ExternalResource)",
+      "A.read(ExternalResource)",
+      "A.read(ExternalResource?)",
+    ]),
+  );
+});
+
+it("retains null, explicit undefined and omitted trailing arguments as distinct calls", () => {
+  const lists = argumentLists([
+    { name: "value", type: "boolean | null | undefined", optional: true },
+  ]);
+  expect(lists?.map(({ label }) => label)).toEqual(["true", "false", "null", "undefined", ""]);
+  expect(lists?.map(({ make }) => make({}))).toEqual([[true], [false], [null], [undefined], []]);
+  expect(
+    labels([
+      { name: "first", type: "boolean", optional: true },
+      { name: "second", type: "boolean", optional: true },
+    ]),
+  ).toEqual(expect.arrayContaining(["true, true", "true", "false", ""]));
 });

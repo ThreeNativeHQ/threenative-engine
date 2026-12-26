@@ -189,7 +189,7 @@ function nativeSweep(driver: string): ReturnType<typeof runSweep> {
 const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 type Report = ReturnType<typeof runSweep>;
 
-export function validateSweep(report: Omit<Report, "untyped">, expected: Outcomes) {
+export function validateSweep(report: Omit<Report, "untyped" | "ungenerated">, expected: Outcomes) {
   const ids = Object.keys(report.outcomes);
   if (
     !ids.length ||
@@ -214,7 +214,10 @@ export function validateSweep(report: Omit<Report, "untyped">, expected: Outcome
   for (const id of compared) {
     if (failed.has(id) !== (report.outcomes[id] !== "pass"))
       throw Error(`Contradictory gap for ${id}`);
-    if (report.outcomes[id] === "pass" && !Array.isArray(report.crossings[id]))
+    if (
+      report.outcomes[id] === "pass" &&
+      (!Array.isArray(report.crossings[id]) || !Array.isArray(report.sites[id]))
+    )
       throw Error(`Missing trace for ${id}`);
   }
 }
@@ -232,12 +235,16 @@ function receipt(target: string, report: Report, known: string[], peer?: Outcome
     pass: Object.values(outcomes).filter((v) => v === "pass").length,
     unsupported: Object.values(outcomes).filter((v) => v === "unsupported").length,
     classBlocked: Object.values(outcomes).filter((v) => v === "class-blocked").length,
+    passingWithBindingSite: Object.entries(report.sites).filter(
+      ([id, sites]) => outcomes[id] === "pass" && sites.length > 0,
+    ).length,
     noCrossing: Object.values(report.crossings).filter((names) => names.length === 0).length,
     compared,
     refusedByThree: refused,
     gaps: gaps.length,
     groups: ranked.length,
     untypedMethods: untyped.length,
+    ungenerated: report.ungenerated.length,
   };
   process.stdout.write(`${target} ${JSON.stringify(summary)}\n`);
   for (const [key, ids] of ranked.slice(0, 40))

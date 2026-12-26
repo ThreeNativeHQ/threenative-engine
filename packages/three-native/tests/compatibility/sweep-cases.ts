@@ -183,16 +183,17 @@ const INTEGER_NAME =
   /index|count|start|offset|id$|width|height|depth|segments|size|level|layer|divisions|length/iu;
 
 function shapes(type: string): readonly IVariant[] | null {
-  const members = type
-    .split("|")
-    .map((part) => part.trim())
-    .filter((part) => part !== "null" && part !== "undefined");
+  const members = type.split("|").map((part) => part.trim());
   const out: IVariant[] = [];
   for (const member of members) {
+    if (member === "null" || member === "undefined") continue;
     const known = SHAPES[member];
     if (known === undefined) return null;
     out.push(...known);
   }
+  // Preserve the original base argument when the declaration puts null first.
+  if (members.includes("null")) out.push(variant("null", () => null));
+  if (members.includes("undefined")) out.push(variant("undefined", () => undefined));
   return out.length === 0 ? null : out;
 }
 
@@ -219,31 +220,34 @@ interface IArgumentList {
 /** Argument lists: the base call, then each later variant of one parameter at a time. */
 export function argumentLists(
   parameters: readonly IParameter[],
+  onUnsupported?: () => void,
 ): { label: string; make: (ns: Ns) => unknown[] }[] | null {
   const per: (readonly IVariant[])[] = [];
   for (const parameter of parameters) {
     const type = parameter.rest === true ? parameter.type.replace(/\[\]$/u, "") : parameter.type;
     const found = shapes(type === "number" && INTEGER_NAME.test(parameter.name) ? "integer" : type);
     if (found === null) {
+      onUnsupported?.();
       if (parameter.optional) break; // stop at the first optional parameter we cannot build
       return null;
     }
     per.push(found);
   }
-  const base = per.map((variants) => variants[0] as IVariant);
-  const lists = [
-    { label: base.map((v) => v.label).join(", "), make: (ns: Ns) => base.map((v) => v.make(ns)) },
-  ];
-  per.forEach((variants, index) => {
-    for (const next of variants.slice(1)) {
-      const args = base.map((v, at) => (at === index ? next : v));
-      lists.push({
-        label: args.map((v) => v.label).join(", "),
-        make: (ns) => args.map((v) => v.make(ns)),
-      });
-    }
-  });
-  return lists;
+  const lists = new Map<string, IArgumentList>();
+  function add(args: IVariant[]) {
+    const label = args.map((v) => v.label).join(", ");
+    if (!lists.has(label)) lists.set(label, { label, make: (ns) => args.map((v) => v.make(ns)) });
+  }
+  for (let length = per.length; ; length--) {
+    const supplied = per.slice(0, length);
+    const base = supplied.map((variants) => variants[0] as IVariant);
+    add(base);
+    supplied.forEach((variants, index) => {
+      for (const next of variants.slice(1)) add(base.map((v, at) => (at === index ? next : v)));
+    });
+    if (!length || !parameters[length - 1]?.optional) break;
+  }
+  return [...lists.values()];
 }
 
 function prototypeMethods(instance: object): string[] {
@@ -326,11 +330,25 @@ function overloadsOf(
   return null;
 }
 
-/** `new C(...)` with each constructor shape: `new Fog('#fff')` is as much API as `fog.color.set('#fff')`. */
-function constructorCases(className: string, entry: ICatalogClass | undefined): ICase[] {
+function typedLists(name: string, parameters: readonly IParameter[], ungenerated: string[]) {
+  return (
+    argumentLists(parameters, () => {
+      const types = parameters.map(
+        (p) => `${p.rest ? "..." : ""}${p.type}${p.optional ? "?" : ""}`,
+      );
+      ungenerated.push(`${name}(${types.join(", ")})`);
+    }) ?? []
+  );
+}
+
+function constructorCases(
+  className: string,
+  entry: ICatalogClass | undefined,
+  ungenerated: string[],
+): ICase[] {
   const parameters = entry?.constructor;
   if (!Array.isArray(parameters) || parameters.length === 0) return [];
-  return (argumentLists(parameters) ?? []).map((list) => ({
+  return typedLists(`new ${className}`, parameters, ungenerated).map((list) => ({
     id: `new ${className}(${list.label})`,
     run: (ns: Ns, measure: Measure) => {
       const args = list.make(ns);
@@ -536,6 +554,37 @@ function methodCase(
           2,
           3,
         );
+      if (
+        method === "clone" &&
+        (className === "StorageTexture" || className === "Storage3DTexture")
+      ) {
+        target.name = "storage source";
+        target.needsUpdate = true;
+        target.needsUpdate = true;
+        (target.offset as Obj).x = 0.25;
+        const copy = measure(() => (fn as Fn).apply(target, args)) as Obj;
+        const offset = copy.offset as { x: number };
+        const x = offset.x;
+        offset.x = 0.75;
+        return new ObservedEffect([
+          Number(copy !== target),
+          Number(Object.getPrototypeOf(copy) === Object.getPrototypeOf(target)),
+          Number(copy.isStorageTexture === true),
+          Number(copy.name === target.name),
+          target.version as number,
+          copy.version as number,
+          Number(copy.source != null && copy.source === target.source),
+          Number(copy.offset !== target.offset),
+          x,
+          offset.x,
+          (target.offset as Obj).x as number,
+          copy.magFilter as number,
+          copy.minFilter as number,
+          className === "Storage3DTexture"
+            ? (copy.wrapR as number)
+            : Number(copy.wrapR === undefined),
+        ]);
+      }
       const answer = measure(() => (fn as Fn).apply(target, args));
       return answer === undefined ? observedEffect(method, target, object3D) : answer;
     },
@@ -548,10 +597,14 @@ function methodCases(
   typedAs: readonly string[],
   sample: Obj,
   untyped: string[],
+  ungenerated: string[],
 ): ICase[] {
   const cases = new Map<string, ICase>();
   for (const method of prototypeMethods(sample)) {
-    if (SKIP_METHOD.test(method)) continue;
+    if (SKIP_METHOD.test(method)) {
+      ungenerated.push(`method ${className}.${method}`);
+      continue;
+    }
     // No typed overload: a method upstream declares with no parameters is still called bare.
     const overloads =
       firstOf(typedAs, (name) => overloadsOf(classes, name, method)) ??
@@ -561,7 +614,7 @@ function methodCases(
       continue;
     }
     for (const parameters of overloads)
-      for (const list of argumentLists(parameters) ?? []) {
+      for (const list of typedLists(`${className}.${method}`, parameters, ungenerated)) {
         if (
           className === "BatchedMesh" &&
           (method === "computeBoundingBox" || method === "computeBoundingSphere") &&
@@ -639,24 +692,26 @@ function upstreamSample(upstream: Ns, className: string): Obj | null {
   }
 }
 
-export function buildCases(
-  upstream: Ns,
-  classes: Map<string, ICatalogClass>,
-): { cases: ICase[]; untyped: string[] } {
+export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
   const cases: ICase[] = [];
   const untyped: string[] = [];
+  const ungenerated: string[] = [];
   for (const className of Object.keys(upstream).sort()) {
     const sample = upstreamSample(upstream, className);
-    if (sample === null) continue;
+    if (sample === null) {
+      if (typeof upstream[className] === "function" && /^[A-Z]/u.test(className))
+        ungenerated.push(`class ${className}`);
+      continue;
+    }
     if (className === "BatchedMesh") cases.push(...batchQueries());
     const typedAs = catalogAncestors(classes, upstream[className] as Ctor);
     cases.push(
-      ...constructorCases(className, classes.get(className)),
-      ...methodCases(classes, className, typedAs, sample, untyped),
+      ...constructorCases(className, classes.get(className), ungenerated),
+      ...methodCases(classes, className, typedAs, sample, untyped, ungenerated),
       ...fieldCases(classes, className, typedAs, sample),
     );
   }
-  return { cases, untyped };
+  return { cases, untyped, ungenerated };
 }
 
 /** The comparable part of an answer: scalars as they are, an object as its kind, nothing else. */
@@ -748,6 +803,7 @@ type Outcomes = Record<string, Verdict>;
 export function runCases(cases: readonly ICase[], upstream: Ns, engine: () => Ns, trace?: Trace) {
   const gaps: IGap[] = [];
   const crossings: Record<string, string[]> = {};
+  const sites: Record<string, string[]> = {};
   const probes: Outcomes = Object.create(null);
   const outcomes: Outcomes = {};
   let compared = 0;
@@ -782,7 +838,11 @@ export function runCases(cases: readonly ICase[], upstream: Ns, engine: () => Ns
       try {
         return call();
       } finally {
-        crossings[one.id] = trace(false).split("\n").filter(Boolean);
+        const lines = trace(false).split("\n").filter(Boolean);
+        crossings[one.id] = lines.filter((line) => !line.startsWith("@site "));
+        sites[one.id] = lines
+          .filter((line) => line.startsWith("@site "))
+          .map((line) => line.slice(6));
       }
     };
     const gap = compareCase(one, expected, ns, measure);
@@ -803,7 +863,7 @@ export function runCases(cases: readonly ICase[], upstream: Ns, engine: () => Ns
     )
       ns = engine();
   }
-  return { gaps, compared, refused, outcomes, probes, crossings };
+  return { gaps, compared, refused, outcomes, probes, crossings, sites };
 }
 
 export function runSweep(
@@ -815,7 +875,7 @@ export function runSweep(
   const classes = new Map(
     entries.filter((entry) => entry.kind === "class").map((entry) => [entry.name, entry]),
   );
-  const { cases, untyped } = buildCases(upstream, classes);
+  const { cases, untyped, ungenerated } = buildCases(upstream, classes);
   if (!cases.length) throw Error("Empty differential sweep");
-  return { ...runCases(cases, upstream, engine, trace), untyped };
+  return { ...runCases(cases, upstream, engine, trace), untyped, ungenerated };
 }

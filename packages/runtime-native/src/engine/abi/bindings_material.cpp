@@ -905,7 +905,7 @@ void textureVector2(ClassBinding& b, const char* field, Vector2 Owner::*member) 
     });
 }
 
-void registerTextureFields(ClassBinding& b, const char* cls) {
+void registerTextureFields(ClassBinding& b, std::string cls) {
     b.methods["clone"] = [cls](void* self, const Args&, Store& store) {
         const auto* texture = as<Texture>(self);
         std::shared_ptr<Texture> clone;
@@ -913,6 +913,7 @@ void registerTextureFields(ClassBinding& b, const char* cls) {
             clone = std::make_shared<DataTexture>(*data);
         else
             clone = std::make_shared<Texture>(*texture);
+        clone->setVersion(0);  // Texture.clone starts a new upload history over the shared source.
         clone->needsUpdate();
         return store.share(cls, std::move(clone));
     };
@@ -1311,7 +1312,7 @@ void registerTextureBindings(Registry& classes) {
         const std::string extents = name + " needs integer extents in [1, " + (volume ? "2048" : "16384") + "]";
         const auto whole = [limit](double n) { return n >= 1 && n <= limit && n == std::floor(n); };
         auto& storage = classes[name];
-        registerTextureFields(storage, name.c_str());
+        registerTextureFields(storage, name);
         storage.ctor = [volume, extents, whole](const Args& a, Store&) -> std::shared_ptr<void> {
             const double width = optional(a, 0, 1), height = optional(a, 1, 1), depth = volume ? optional(a, 2, 1) : 1;
             if (a.size() > (volume ? 3u : 2u) || !whole(width) || !whole(height) || !whole(depth)) throw Unsupported{extents};

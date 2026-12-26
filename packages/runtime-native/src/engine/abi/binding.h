@@ -5,6 +5,9 @@
 // fixture driver by string ids, the C ABI (and the VMs above it: V8, browser JS over Wasm) by
 // handles. A caller implements Store; a binding never knows which caller it serves.
 
+#ifdef TN_TEST_BINDING_SITES
+#include <source_location>
+#endif
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -22,6 +25,11 @@
 #include "engine/shader/graph/graph.h"
 
 namespace tn::binding {
+
+#ifdef TN_TEST_BINDING_SITES
+// Isolated differential builds only. Record the binding that actually ran, not the ABI lookup.
+inline thread_local void (*bindingSite)(std::source_location) = nullptr;
+#endif
 
 struct Value {
     enum class Kind : uint8_t { Null, Number, String, Bool, Ref, Numbers, Refs, Array, Record, Undefined, ShaderNode };
@@ -153,8 +161,16 @@ public:
     Fn() = default;
     Fn(std::nullptr_t) {}
     template <typename F, typename = std::enable_if_t<!std::is_same_v<std::decay_t<F>, Fn> && std::is_invocable_r_v<R, std::decay_t<F>&, A...>>>
+#ifdef TN_TEST_BINDING_SITES
+    Fn(F original, std::source_location at = std::source_location::current()) {
+        auto f = [fn = std::move(original), at](A... args) mutable -> R {
+            if (bindingSite) bindingSite(at);
+            return fn(std::forward<A>(args)...);
+        };
+#else
     Fn(F f) {
-        using D = std::decay_t<F>;
+#endif
+        using D = std::decay_t<decltype(f)>;
         if constexpr (sizeof(D) <= kInline && alignof(D) <= alignof(void*) && std::is_trivially_copyable_v<D>) {
             ::new (static_cast<void*>(buf_)) D(std::move(f));
             call_ = [](void* self, A&&... a) -> R { return (*static_cast<D*>(self))(std::forward<A>(a)...); };
