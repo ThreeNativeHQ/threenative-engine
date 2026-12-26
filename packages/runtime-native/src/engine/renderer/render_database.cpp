@@ -1091,8 +1091,9 @@ DirectLight::Shadow RenderDatabase::shadowOnPolicy(const Light& light, LightShad
     static std::atomic<uint64_t> requests{0};
     auto [held, first] = requestedShadows_.try_emplace(light.id());
     RequestedShadow& kept = held->second;
-    if (first || shadow.needsUpdate) {
+    if (first || kept.cameraId != shadow.camera->id() || shadow.needsUpdate) {
         kept.shadow = build(&kept.frustum);
+        kept.cameraId = shadow.camera->id();
         kept.shadow.request = ++requests;
         if (!compiling_) shadow.needsUpdate = false;  // a warm-up draws no map: the request is the frame's
     }
@@ -1159,14 +1160,14 @@ void RenderDatabase::collectShadowFrustums(Object3D& root, const Camera& mainCam
             auto& l = static_cast<SpotLight&>(obj);
             if (l.castShadow()) {
                 constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
-                auto& shadowCamera = static_cast<PerspectiveCamera&>(*l.shadow.camera);
-                shadowCamera.fov = kRadToDeg * 2 * l.angle * l.shadow.focus;
-                shadowCamera.aspect = (l.shadow.mapSize.x / l.shadow.mapSize.y) * l.shadow.aspect;
+                auto& shadowCamera = static_cast<PerspectiveCamera&>(*l.shadow->camera);
+                shadowCamera.fov = kRadToDeg * 2 * l.angle * l.shadow->focus;
+                shadowCamera.aspect = (l.shadow->mapSize.x / l.shadow->mapSize.y) * l.shadow->aspect;
                 shadowCamera.far = l.distance != 0 ? l.distance : shadowCamera.far;
                 const auto from = worldPosition(l), to = worldPosition(*l.target);
                 Frustum f;
                 const uint32_t mask = effectiveShadowLayersMask(shadowCamera, mainCamera);
-                shadowByLight_[&l] = shadowOnPolicy(l, l.shadow, mask, &f, [&](Frustum* out) { return shadowOf(l.shadow, from, to, mask, out); });
+                shadowByLight_[&l] = shadowOnPolicy(l, *l.shadow, mask, &f, [&](Frustum* out) { return shadowOf(*l.shadow, from, to, mask, out); });
                 shadowFrustums_.push_back({f, mask});
             }
         } else if (type == "PointLight") {
@@ -1264,12 +1265,12 @@ void RenderDatabase::collectLight(Object3D& object, const Camera& camera, LightS
             } else {
                 // SpotLightShadow.updateMatrices: the camera's fov covers the cone (times focus), its
                 // aspect is the map's, and its far is the light's distance when it has one.
-                auto& shadowCamera = static_cast<PerspectiveCamera&>(*l.shadow.camera);
-                shadowCamera.fov = kRadToDeg * 2 * l.angle * l.shadow.focus;
-                shadowCamera.aspect = (l.shadow.mapSize.x / l.shadow.mapSize.y) * l.shadow.aspect;
+                auto& shadowCamera = static_cast<PerspectiveCamera&>(*l.shadow->camera);
+                shadowCamera.fov = kRadToDeg * 2 * l.angle * l.shadow->focus;
+                shadowCamera.aspect = (l.shadow->mapSize.x / l.shadow->mapSize.y) * l.shadow->aspect;
                 shadowCamera.far = l.distance != 0 ? l.distance : shadowCamera.far;
-                d.shadow = shadowOnPolicy(l, l.shadow, effectiveShadowLayersMask(*l.shadow.camera, camera), nullptr, [&](Frustum* out) {
-                    return shadowOf(l.shadow, d.position, to, effectiveShadowLayersMask(*l.shadow.camera, camera), out);
+                d.shadow = shadowOnPolicy(l, *l.shadow, effectiveShadowLayersMask(*l.shadow->camera, camera), nullptr, [&](Frustum* out) {
+                    return shadowOf(*l.shadow, d.position, to, effectiveShadowLayersMask(*l.shadow->camera, camera), out);
                 });
             }
         }

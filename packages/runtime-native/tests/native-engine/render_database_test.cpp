@@ -9,6 +9,7 @@
 #include "engine/foundation/job_pool.h"
 #include "engine/foundation/waste_counters.h"
 #include "engine/animation/mixer.h"
+#include "engine/animation/skinning/skeleton.h"
 #include "engine/renderer/post/traa.h"
 #include "engine/renderer/render_database.h"
 #include "engine/renderer/shadows/shadow_lod_auto.h"
@@ -6521,8 +6522,8 @@ void lampSourceRadius() {
     SpotLight spot{Color(1, 1, 1), 60};
     const int pointPcf = edgeWidth(point, point.shadow, std::nullopt), pointHard = edgeWidth(point, point.shadow, none),
               pointSoft = edgeWidth(point, point.shadow, wide), pointScaled = edgeWidth(point, point.shadow, resolved);
-    const int spotPcf = edgeWidth(spot, spot.shadow, std::nullopt), spotHard = edgeWidth(spot, spot.shadow, none),
-              spotSoft = edgeWidth(spot, spot.shadow, wide), spotScaled = edgeWidth(spot, spot.shadow, resolved);
+    const int spotPcf = edgeWidth(spot, *spot.shadow, std::nullopt), spotHard = edgeWidth(spot, *spot.shadow, none),
+              spotSoft = edgeWidth(spot, *spot.shadow, wide), spotScaled = edgeWidth(spot, *spot.shadow, resolved);
     std::printf("lamp source radius edge px: point pcf %d, r0 %d, r0.5 %d, r0.5 x0.6 %d; spot pcf %d, r0 %d, r0.5 %d, r0.5 x0.6 %d\n",
                 pointPcf, pointHard, pointSoft, pointScaled, spotPcf, spotHard, spotSoft, spotScaled);
     // A 0.5 m radius: a 1 m penumbra, 16 pixels. A disk light's edge is a circular segment's area, whose
@@ -6600,8 +6601,8 @@ void lampSourceRadiusWall() {
     PointLight point{Color(1, 1, 1), 60};
     SpotLight spot{Color(1, 1, 1), 60};
     spot.target->position.set(-2, 1.3, 0);  // the edge's height on the wall
-    const int pointWall = edgeWidth(point, point.shadow, nullptr, 1), spotWall = edgeWidth(spot, spot.shadow, spot.target.get(), 1);
-    const int pointKept = edgeWidth(point, point.shadow, nullptr, 0.6), spotKept = edgeWidth(spot, spot.shadow, spot.target.get(), 0.6);
+    const int pointWall = edgeWidth(point, point.shadow, nullptr, 1), spotWall = edgeWidth(spot, *spot.shadow, spot.target.get(), 1);
+    const int pointKept = edgeWidth(point, point.shadow, nullptr, 0.6), spotKept = edgeWidth(spot, *spot.shadow, spot.target.get(), 0.6);
     std::printf("lamp source radius wall edge px: point %d, spot %d; at penumbraScale 0.6: point %d, spot %d\n", pointWall,
                 spotWall, pointKept, spotKept);
     // The plate the lamp sees at a slant has a depth that falls across the search cone, so the blocker average
@@ -7108,7 +7109,7 @@ void lampAtlas() {
     std::printf("lamp atlas: still %u, moving %u, settled %u\n", still, moving, settled);
     CHECK(moving * 2 == still);
     CHECK(settled == still);
-    spot.shadow.mapSize.set(300, 300);
+    spot.shadow->mapSize.set(300, 300);
     sizeFrom(2);
     CHECK(renderer.lampShadowSize(0) == 300);  // the game's mapSize overrides, and says so
     CHECK(std::any_of(renderer.diagnostics().begin(), renderer.diagnostics().end(),
@@ -7755,6 +7756,46 @@ void pointShadowCubeFaces() {
                 red(0, reach), red(0, -reach), red(0, 0));
     CHECK(lit > 64);
     for (const auto& site : sites) CHECK(red(site[0] * reach, site[1] * reach) < lit / 2);
+}
+
+// A copied SpotLight gets a fresh shadow and camera, even if both lights freeze their maps.
+void copiedManualShadow() {
+    Scene scene;
+    PerspectiveCamera camera;
+    RenderDatabase database;
+    database.shadowMapEnabled = true;
+    SpotLight spot, source;
+    spot.setCastShadow(true);
+    source.setCastShadow(true);
+    spot.position.set(2, 6, 1);
+    source.position.set(-3, 7, 2);
+    spot.shadow->autoUpdate = source.shadow->autoUpdate = false;
+    scene.add(spot);
+    const auto prepare = [&] {
+        LightState lights;
+        database.prepare(scene, camera, lights);
+        CHECK(lights.direct.size() == 1 && lights.direct[0].shadow.has_value());
+        if (lights.direct.empty() || !lights.direct[0].shadow) return DirectLight::Shadow{};
+        return *lights.direct[0].shadow;
+    };
+    const auto first = prepare();
+    CHECK(first.request != 0 && prepare().request == first.request);
+    const auto previous = spot.shadow;
+    std::string error;
+    CHECK(copyObject(spot, source, false, error));
+    CHECK(spot.shadow != previous && spot.shadow != source.shadow);
+    CHECK(!spot.shadow->autoUpdate && !spot.shadow->needsUpdate);
+    const auto copied = prepare();
+    CHECK(copied.request != 0 && copied.request != first.request && copied.view != first.view);
+    CHECK(spot.shadow->camera->position.x == -3 && previous->camera->position.x == 2);
+    spot.position.x = 5;
+    const auto frozen = prepare();
+    CHECK(frozen.request == copied.request && frozen.view == copied.view);
+    source.shadow->needsUpdate = true;
+    CHECK(copyObject(spot, source, false, error));
+    CHECK(spot.shadow->needsUpdate && !spot.shadow->autoUpdate);
+    CHECK(prepare().request != frozen.request);
+    CHECK(!spot.shadow->needsUpdate && source.shadow->needsUpdate);
 }
 
 // three.js projectObject frustum-culls shadow casters against each shadow camera frustum.
@@ -13229,15 +13270,15 @@ void gpuInstanceCullKeepsShadow(bool plainSun) {
             camera.updateProjectionMatrix();
             database.shadowMapEnabled = true;
 
-            const auto addLight = [&](auto& light) {
+            const auto addLight = [&](auto& light, LightShadow& shadow) {
                 light.position.set(0, 10, 8);
                 light.setCastShadow(true);
-                light.shadow.mapSize = Vector2(128, 128);
+                shadow.mapSize = Vector2(128, 128);
                 scene.add(light);
                 scene.add(*light.target);
             };
-            if (plainSun) addLight(sun);
-            else addLight(spot);
+            if (plainSun) addLight(sun, sun.shadow);
+            else addLight(spot, *spot.shadow);
 
             auto mat = std::make_shared<Material>(MaterialType::Standard);
             floor = std::make_shared<Mesh>(makeBoxGeometry(40, 0.2, 16), mat);
@@ -13535,12 +13576,12 @@ void spotLightShadowSelectsCoarserLodRung() {
     spot.position.set(0, 0, 0);
     spot.target->position.set(0, 0, -40);
     spot.setCastShadow(true);
-    if (auto* spotCam = dynamic_cast<PerspectiveCamera*>(spot.shadow.camera.get())) {
+    if (auto* spotCam = dynamic_cast<PerspectiveCamera*>(spot.shadow->camera.get())) {
         spotCam->near = 1;
         spotCam->far = 80;
         spotCam->updateProjectionMatrix();
     }
-    spot.shadow.mapSize = Vector2(512, 512);
+    spot.shadow->mapSize = Vector2(512, 512);
     scene.add(spot);
     scene.add(*spot.target);
 
@@ -13643,12 +13684,12 @@ void gpuJointFragmentNodeMaterialAndBounds() {
     spot.position.set(0, 4, -30);
     spot.target->position.set(0, 0, -40);
     spot.setCastShadow(true);
-    if (auto* spotCam = dynamic_cast<PerspectiveCamera*>(spot.shadow.camera.get())) {
+    if (auto* spotCam = dynamic_cast<PerspectiveCamera*>(spot.shadow->camera.get())) {
         spotCam->near = 1;
         spotCam->far = 50;
         spotCam->updateProjectionMatrix();
     }
-    spot.shadow.mapSize.set(256, 256);
+    spot.shadow->mapSize.set(256, 256);
     scene.add(spot);
     scene.add(*spot.target);
 
@@ -13976,7 +14017,7 @@ void gpuJointBatchFrustumAndSpotCull() {
             spot.position.set(0, 7, 3);
             spot.target->position.set(0, 0, 0);
             spot.setCastShadow(true);
-            spot.shadow.mapSize = Vector2(256, 256);
+            spot.shadow->mapSize = Vector2(256, 256);
             scene.add(spot);
             scene.add(*spot.target);
 
@@ -15213,12 +15254,12 @@ void vsmMoverAndSpotUseAutoShadowLod() {
     spot.position.set(0, 0, 0);
     spot.target->position.set(0, 0, -45);
     spot.setCastShadow(true);
-    if (auto* spotCam = dynamic_cast<PerspectiveCamera*>(spot.shadow.camera.get())) {
+    if (auto* spotCam = dynamic_cast<PerspectiveCamera*>(spot.shadow->camera.get())) {
         spotCam->near = 1;
         spotCam->far = 120;
         spotCam->updateProjectionMatrix();
     }
-    spot.shadow.mapSize = Vector2(256, 256);
+    spot.shadow->mapSize = Vector2(256, 256);
     scene.add(spot);
     scene.add(*spot.target);
 
@@ -15413,6 +15454,7 @@ TN_TEST_MAIN({"shared_draw_state_is_set_once", sharedDrawStateIsSetOnce}, {"stil
              {"virtual_sun_level_sizes", virtualSunLevelSizes},
              {"virtual_sun_auto_map_size", virtualSunAutoMapSize},
              {"batched_vs_unbatched", batchedVsUnbatched}, {"stable_passes_match_direct", stablePassesMatchDirect}, {"camera_cull_keeps_bundle", cameraCull}, {"skinned_crowd", skinnedCrowdPixels}, {"skinned_decline_cadence", skinnedDeclineCadence}, {"skinned_crowd_beside_exact_draws", skinnedCrowdBesideExactDraws}, {"skinned_projecting_cadence", skinnedProjectingCadence}, {"skinned_normalized_weights", skinnedNormalizedWeights}, {"normal_map_tilt", normalMapTilt}, {"unsupported_map_slot", unsupportedMapSlot}, {"env_map_slot_is_read", envMapSlotIsRead}, {"converted_copies_swept", convertedCopiesAreSwept}, {"converted_copy_survives_update", convertedCopySurvivesUpdate}, {"gpu_timer_covers_offscreen", gpuTimerCoversOffscreen}, {"gpu_timer_splits_the_gather", gpuTimerSplitsTheLabelledGather}, {"gpu_timer_covers_shadows", gpuTimerCoversShadows}, {"overlay_over_frame", overlayOverFrame}, {"gpu_timer_is_opt_in", gpuTimerIsOptIn}, {"msaa_edges", msaaEdges}, {"shadow_camera_layers", shadowCameraLayers}, {"flat_shading_needs_no_normals", flatShadingNeedsNoNormals}, {"map_sampleability_changes", mapSampleabilityChanges}, {"batch_caches_stay_put", batchCachesStayPut}, {"batch_keeps_member_id", batchKeepsMemberId}, {"frustum_culling", frustumCulling},
+             {"copied_manual_shadow", copiedManualShadow},
              {"nested_lights_keep_their_shadow_casters", nestedLightsKeepTheirShadowCasters}, {"auto_shadow_lod_chain_is_pinned", autoShadowLodChainIsPinned}, {"shadow_caster_frustum_culling", shadowCasterFrustumCulling}, {"skinned_shadow_caster_frustum_culling", skinnedShadowCasterFrustumCulling}, {"masked_shadow", maskedShadow}, {"alpha_test_node", alphaTestNode}, {"leaf_receiver", leafReceiver}, {"shadow_noise_frame", shadowNoiseFrame},{"foliage_transmission", foliageTransmission}, {"rough_diffuse", roughDiffuse}, {"point_shadow_cube_faces", pointShadowCubeFaces}, {"lamp_source_radius", lampSourceRadius}, {"lamp_source_radius_wall", lampSourceRadiusWall}, {"lamp_source_radius_crate", lampSourceRadiusCrate}, {"contact_shadow_foot", contactShadowFoot}, {"virtual_sun_contact_foot", virtualSunContactFoot}, {"lamp_cache", lampCache}, {"cached_lamp_has_no_uniform_upload", cachedLampHasNoUniformUpload}, {"sun_cache", sunCache}, {"shadow_manual_update", shadowManualUpdate}, {"sun_gpu_instance_cull", sunGpuInstanceCull}, {"lamp_atlas", lampAtlas}, {"gpu_timer_splits_lamp_shadows", gpuTimerSplitsLampShadows}, {"shadow_lights_follow_hierarchy", shadowLightsFollowHierarchy}, {"records_survive_siblings", recordsSurviveSiblings}, {"steady_frame_hashes_no_record", steadyFrameHashesNoRecord}, {"nested_record_cache", nestedRecordCache}, {"frustum_record_retention", frustumRecordRetention}, {"world_sphere_measured_once", worldSphereMeasuredOnce}, {"reflection_reuse", reflectionReuse}, {"program_probes_are_resolved_once", programProbesAreResolvedOnce}, {"late_program_builds_only_after_reveal", lateProgramBuildsOnlyAfterReveal}, {"precache_covers_hidden_objects_and_every_lod_level", precacheCoversHiddenObjectsAndEveryLodLevel}, {"idle_precache_covers_hidden_objects", idlePrecacheCoversHiddenObjects}, {"empty_instanced_sets_are_not_projected", emptyInstancedSetsAreNotProjected}, {"hidden_precache_visits_what_it_compiles", hiddenPrecacheVisitsWhatItCompiles}, {"single_instance_batch_keeps_its_culled_pipeline", singleInstanceBatchKeepsItsCulledPipeline}, {"shadow_depth_pipeline_defers_after_reveal", shadowDepthPipelineDefersAfterReveal}, {"deferred_draw_still_loads_its_textures", deferredDrawStillLoadsItsTextures}, {"virtual_shadow_caster_returns_after_its_pipeline_lands", virtualShadowCasterReturnsAfterItsPipelineLands}, {"maps_share_one_pipeline", mapsShareOnePipeline}, {"serial_uniforms_share_one_pipeline", serialUniformsShareOnePipeline}, {"mirror_programs_precompiled", mirrorProgramsPrecompiled}, {"bone_chains_are_not_projected", boneChainsAreNotProjected}, {"merged_sources_are_not_projected", mergedSourcesAreNotProjected}, {"batch_compacts_in_place", batchCompactsInPlace}, {"gpu_scene_dirty_uploads", gpuSceneDirtyUploads}, {"static_shadow_casters_batch_under_virtual_shadows", staticShadowCastersBatchUnderVirtualShadows}, {"static_shadow_casters_batch_with_their_lod_chain", staticShadowCastersBatchWithTheirLodChain}, {"different_lod_chains_never_share_a_shadow_batch", differentLodChainsNeverShareAShadowBatch}, {"record_cached_scale_and_det_follow_transform_edits", recordCachedScaleAndDetFollowTransformEdits}, {"batch_instance_rows_read_the_scene", batchInstanceRowsReadTheScene}, {"batch_rows_follow_moves_seen_by_another_prepare", batchRowsFollowMovesSeenByAnotherPrepare}, {"transparent_contiguous_runs_batch", transparentContiguousRunsBatchInBackToFrontOrder}, {"spot_light_shadow_selects_coarser_lod_rung", spotLightShadowSelectsCoarserLodRung}, {"spot_light_gpu_instance_cull_keeps_storage_compact", spotLightGpuInstanceCullKeepsStorageCompact}, {"gpu_cull_obb_frustum", gpuCullObbFrustum}, {"fast_quad_rtt_shared_encoder", fastQuadRttSharedEncoder}, {"virtual_shadow_mover_pages_cull_rigid_and_instanced_movers", virtualShadowMoverPagesCullRigidAndInstancedMovers}, {"auto_shadow_lod_chain_reduces_skinned_mesh_with_exact_error", autoShadowLodChainReducesSkinnedMeshWithExactError}, {"vsm_mover_and_spot_use_auto_shadow_lod", vsmMoverAndSpotUseAutoShadowLod})
 
 

@@ -36,6 +36,7 @@
 #include "engine/scene/nodes.h"
 #include "engine/scene/texture.h"
 #include "engine/foundation/job_pool.h"
+#include "engine/scene/lights.h"
 #include "engine/scene/object3d.h"
 #include "engine/scene/pose_history.h"
 
@@ -168,7 +169,7 @@ Value foundObject(Store& store, Object3D* found) {
     if (found == nullptr) return Value{};
     std::shared_ptr<Object3D> shared = found->weak_from_this().lock();
     if (!shared) throw Unsupported{"the object found is not shared-owned"};
-    return store.share(std::string(found->type()), std::static_pointer_cast<void>(shared));
+    return store.share(std::string(bindingType(*found)), std::static_pointer_cast<void>(shared));
 }
 
 // The projected-size cull's state for a root, kept while the root lives (a freed root's slot is
@@ -1604,7 +1605,7 @@ void registerObject3D(ClassBinding& b) {
         std::string error;
         std::shared_ptr<Object3D> copy = cloneObject(*as<Object3D>(self), boolean(a, 0, true), error);
         if (!copy) throw Unsupported{error};
-        const std::string type(copy->type());
+        const std::string type(bindingType(*copy));
         return store.adopt(type, std::static_pointer_cast<void>(copy));
     };
     b.methods["removeFromParent"] = [](void* self, const Args&, Store&) {
@@ -3248,7 +3249,7 @@ void registerPropertyBinding(ClassBinding& b) {
         if (!object) return Value{};
         auto owner = object->weak_from_this().lock();
         if (!owner) throw Unsupported{"TN_NATIVE_PROPERTY_BINDING: node has no shared owner"};
-        return store.share(std::string(object->type()), std::move(owner));
+        return store.share(std::string(bindingType(*object)), std::move(owner));
     };
     b.ctor = [shared, path](const Args& a, Store& store) -> std::shared_ptr<void> {
         auto bound = std::make_shared<BoundProperty>();
@@ -4082,7 +4083,7 @@ void registerSceneBindings(Registry& classes) {
         std::string error;
         std::shared_ptr<Object3D> copy = cloneSkeleton(objectArg(store, a.at(0)), error);
         if (!copy) throw Unsupported{error};
-        const std::string type(copy->type());
+        const std::string type(bindingType(*copy));
         return store.adopt(type, std::static_pointer_cast<void>(copy));
     };
     registerSkinnedMesh(classes["SkinnedMesh"]);

@@ -385,6 +385,7 @@ NodeMaterial.prototype.isNodeMaterial = true;
 export const RendererUtils = defineRendererUtils(Color);
 // Refused at use: only VirtualShadowNode.setup builds one, and the engine draws that map in C++.
 export const AssignNode = unsupportedExport("AssignNode");
+export const IESSpotLight = globalThis.IESSpotLight ?? unsupportedExport("IESSpotLight");
 export const ClippingGroup = globalThis.ClippingGroup ?? unsupportedExport("ClippingGroup");
 export const BundleGroup = globalThis.BundleGroup ?? unsupportedExport("BundleGroup");
 export const EventNode = unsupportedExport("EventNode");

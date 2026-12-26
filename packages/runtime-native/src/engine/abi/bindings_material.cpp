@@ -23,6 +23,7 @@
 #include "engine/shader/standard.h"
 
 #include <algorithm>
+#include <type_traits>
 #include <atomic>
 #include <cstdio>
 #ifdef __EMSCRIPTEN__
@@ -551,29 +552,41 @@ void shadowMapSize(ClassBinding& b, const std::string& prefix, Size sizeOf) {
     }
 }
 
+template <typename L>
+LightShadow& shadowRecord(void* self) {
+    if constexpr (std::is_same_v<L, SpotLight>) return *as<L>(self)->shadow;
+    else return as<L>(self)->shadow;
+}
+
 // `light.shadow` by path: its numbers, the map size and the shadow camera's own numbers, which the
 // renderer re-projects every frame it draws the map (the spot camera's fov, aspect and far are
 // SpotLightShadow.updateMatrices' to set, so only near and far are bound there).
 template <typename L, typename C>
 void shadowBindings(ClassBinding& b, const char* shadowClass, std::vector<const char*> cameraNames,
                     std::vector<double C::*> cameraFields) {
-    // `light.shadow` as an object: the light's own shadow record, the same one for its life.
-    fixedMember(b, "shadow", [shadowClass](void* self, const Args&, Store& store) {
-        return store.adoptAlias(shadowClass, &as<L>(self)->shadow, self);
-    });
+    if constexpr (std::is_same_v<L, SpotLight>) {
+        // SpotLight.copy replaces its shadow. A retained wrapper must keep the old one alive.
+        b.members["shadow"] = [shadowClass](void* self, const Args&, Store& store) {
+            return store.share(shadowClass, as<L>(self)->shadow);
+        };
+    } else {
+        fixedMember(b, "shadow", [shadowClass](void* self, const Args&, Store& store) {
+            return store.adoptAlias(shadowClass, &as<L>(self)->shadow, self);
+        });
+    }
     const auto number = [&b](const std::string& path, double LightShadow::*field) {
-        b.getters[path] = [field](void* self) { return Value::of(as<L>(self)->shadow.*field); };
-        b.setters[path] = [field](void* self, const Value& v) { as<L>(self)->shadow.*field = tn::binding::number(v); };
+        b.getters[path] = [field](void* self) { return Value::of(shadowRecord<L>(self).*field); };
+        b.setters[path] = [field](void* self, const Value& v) { shadowRecord<L>(self).*field = tn::binding::number(v); };
     };
     for (const auto& [name, field] : std::initializer_list<std::pair<const char*, double LightShadow::*>>{
              {"bias", &LightShadow::bias}, {"normalBias", &LightShadow::normalBias}, {"radius", &LightShadow::radius},
              {"intensity", &LightShadow::intensity}, {"focus", &LightShadow::focus}})
         number(std::string("shadow.") + name, field);
-    shadowMapSize(b, "shadow.mapSize.", [](void* self) -> Vector2& { return as<L>(self)->shadow.mapSize; });
+    shadowMapSize(b, "shadow.mapSize.", [](void* self) -> Vector2& { return shadowRecord<L>(self).mapSize; });
     for (std::size_t i = 0; i < cameraNames.size(); ++i) {
         const std::string path = std::string("shadow.camera.") + cameraNames[i];
         double C::*field = cameraFields[i];
-        auto camera = [](void* self) { return static_cast<C*>(as<L>(self)->shadow.camera.get()); };
+        auto camera = [](void* self) { return static_cast<C*>(shadowRecord<L>(self).camera.get()); };
         b.getters[path] = [field, camera](void* self) { return Value::of(camera(self)->*field); };
         b.setters[path] = [field, camera](void* self, const Value& v) { camera(self)->*field = tn::binding::number(v); };
     }
@@ -1007,7 +1020,7 @@ void registerDirectionalLight(ClassBinding& b) {
     b.members["target"] = [](void* self, const Args&, Store& store) -> Value {
         DirectionalLight* light = as<DirectionalLight>(self);
         if (light->target == nullptr) return Value{};
-        return store.share(std::string(light->target->type()), light->target);
+        return store.share(std::string(bindingType(*light->target)), light->target);
     };
     b.setters["target"] = [](void* self, const Value& value, Store& store) {
         Object3D& target = objectArg(store, value);
@@ -1064,16 +1077,40 @@ void registerPointLight(ClassBinding& b) {
     shadowBindings<PointLight, PerspectiveCamera>(b, "PointLightShadow", {"near", "far"}, {&PerspectiveCamera::near, &PerspectiveCamera::far});
 }
 
+template <class L, SpotLight::MapSlot L::*Field>
+void lightMap(ClassBinding& b, const char* name) {
+    b.members[name] = [](void* self, const Args&, Store& store) {
+        const auto& slot = as<L>(self)->*Field;
+        if (slot.texture) return store.share(slot.className, slot.texture);
+        return slot.undefined ? Value::undefined() : Value{};
+    };
+    b.setters[name] = [name](void* self, const Value& value, Store& store) {
+        auto& light = *as<L>(self);
+        auto& slot = light.*Field;
+        if (value.kind == Value::Kind::Null || value.kind == Value::Kind::Undefined) {
+            slot = {nullptr, {}, value.kind == Value::Kind::Undefined};
+            return;
+        }
+        const Object* texture = store.find(value);
+        if (!texture || (!isGpuTextureClass(texture->cls) && texture->cls != "Storage3DTexture"))
+            throw Unsupported{std::string(name) + " must be a Texture or null"};
+        slot = {std::static_pointer_cast<Texture>(texture->ptr), texture->cls, false};
+        warnIgnoredOption<Field>(bindingType(light), name);
+    };
+}
+
 // three's SpotLight(color, intensity, distance = 0, angle = PI / 3, penumbra = 0, decay = 2).
-void registerSpotLight(ClassBinding& b) {
+template <typename L> void registerSpotLight(ClassBinding& b) {
     registerObject3DBindings(b);
     b.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
         Color color = a.empty() ? Color(1, 1, 1) : colorArg(a.at(0), store);
-        return std::static_pointer_cast<void>(std::make_shared<SpotLight>(
-            color, optional(a, 1, 1), optional(a, 2, 0), optional(a, 3, 1.0471975511965976), optional(a, 4, 0),
-            optional(a, 5, 2)));
+        const auto arg = [&](size_t index, double fallback) {
+            return index >= a.size() || a[index].kind == Value::Kind::Undefined ? fallback : number(a[index]);
+        };
+        return std::make_shared<L>(color, arg(1, 1), arg(2, 0), arg(3, std::numbers::pi / 3), arg(4, 0), arg(5, 2));
     };
     registerLightBase(b);
+    lightMap<SpotLight, &SpotLight::map>(b, "map");
     lightPower<SpotLight>(b, std::numbers::pi);
     numberField<SpotLight>(b, "distance", &SpotLight::distance);
     numberField<SpotLight>(b, "angle", &SpotLight::angle);
@@ -1083,7 +1120,7 @@ void registerSpotLight(ClassBinding& b) {
     b.members["target"] = [](void* self, const Args&, Store& store) -> Value {
         SpotLight* light = as<SpotLight>(self);
         if (light->target == nullptr) return Value{};
-        return store.share(std::string(light->target->type()), light->target);
+        return store.share(std::string(bindingType(*light->target)), light->target);
     };
     b.setters["target"] = [](void* self, const Value& value, Store& store) {
         Object3D& target = objectArg(store, value);
@@ -1487,7 +1524,9 @@ void registerMaterialBindings(Registry& classes) {
     registerDirectionalLight(classes["DirectionalLight"]);
     registerPointLight(classes["PointLight"]);
     registerRectAreaLight(classes["RectAreaLight"]);
-    registerSpotLight(classes["SpotLight"]);
+    registerSpotLight<SpotLight>(classes["SpotLight"]);
+    registerSpotLight<IESSpotLight>(classes["IESSpotLight"]);
+    lightMap<IESSpotLight, &IESSpotLight::iesMap>(classes["IESSpotLight"], "iesMap");
     registerHemisphereLight(classes["HemisphereLight"]);
     // three's setValues(values): each defined key is written through the setter an assignment would use, so a
     // Color takes `set(value)` and a Vector2 member copies. A key the class does not bind is refused by name,

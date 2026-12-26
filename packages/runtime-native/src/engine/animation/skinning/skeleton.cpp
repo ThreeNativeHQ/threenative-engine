@@ -551,7 +551,7 @@ namespace {
 
 // three's LightShadow.copy: the receiver-side settings and the shadow camera's own frustum, which is
 // what a mirrored light needs to cast the shadow the game's light casts.
-void copyShadow(LightShadow& to, const LightShadow& from) {
+void copyShadowSettings(LightShadow& to, const LightShadow& from) {
     to.intensity = from.intensity;
     to.bias = from.bias;
     to.normalBias = from.normalBias;
@@ -559,6 +559,10 @@ void copyShadow(LightShadow& to, const LightShadow& from) {
     to.mapSize = from.mapSize;
     to.focus = from.focus;
     to.aspect = from.aspect;
+}
+
+void copyShadow(LightShadow& to, const LightShadow& from) {
+    copyShadowSettings(to, from);
     if (from.camera->type() == "OrthographicCamera")
         static_cast<OrthographicCamera&>(*to.camera).copy(static_cast<const OrthographicCamera&>(*from.camera));
     else if (from.camera->type() == "PerspectiveCamera")
@@ -567,7 +571,7 @@ void copyShadow(LightShadow& to, const LightShadow& from) {
 
 // Construct an empty instance of `source`'s concrete Object3D subclass; null for unsupported kinds.
 std::shared_ptr<Object3D> makeEmptyClone(const Object3D& source, std::string& error) {
-    const auto kind = source.type();
+    const auto kind = bindingType(source);
     if (kind == "Object3D") return std::make_shared<Object3D>();
     if (kind == "Group") return std::make_shared<Group>();
     if (kind == "ClippingGroup") return std::make_shared<ClippingGroup>();
@@ -596,6 +600,7 @@ std::shared_ptr<Object3D> makeEmptyClone(const Object3D& source, std::string& er
     if (kind == "DirectionalLight") return std::make_shared<DirectionalLight>();
     if (kind == "PointLight") return std::make_shared<PointLight>();
     if (kind == "RectAreaLight") return std::make_shared<RectAreaLight>();
+    if (kind == "IESSpotLight") return std::make_shared<IESSpotLight>();
     if (kind == "SpotLight") return std::make_shared<SpotLight>();
     error = "TN_NATIVE_CLONE_UNSUPPORTED: " + std::string(kind);
     return nullptr;
@@ -656,46 +661,6 @@ bool copyObject(Object3D& target, const Object3D& source, bool recursive, std::s
     if (auto* dstSprite = dynamic_cast<Sprite*>(&target)) {
         if (const auto* srcSprite = dynamic_cast<const Sprite*>(&source)) dstSprite->center = srcSprite->center;
     }
-    if (auto* dstLight = dynamic_cast<Light*>(&target)) {
-        if (const auto* srcLight = dynamic_cast<const Light*>(&source)) {
-            dstLight->color.copy(srcLight->color);
-            dstLight->intensity = srcLight->intensity;
-        }
-        if (auto* dstArea = dynamic_cast<RectAreaLight*>(dstLight)) {
-            if (const auto* srcArea = dynamic_cast<const RectAreaLight*>(&source)) {
-                dstArea->width = srcArea->width;
-                dstArea->height = srcArea->height;
-            }
-        } else if (auto* dstHemi = dynamic_cast<HemisphereLight*>(dstLight)) {
-            if (const auto* srcHemi = dynamic_cast<const HemisphereLight*>(&source))
-                dstHemi->groundColor.copy(srcHemi->groundColor);
-        } else if (auto* dstDir = dynamic_cast<DirectionalLight*>(dstLight)) {
-            if (const auto* srcDir = dynamic_cast<const DirectionalLight*>(&source)) {
-                dstDir->target = std::make_shared<Object3D>();
-                if (srcDir->target) dstDir->target->copy(*srcDir->target);
-                copyShadow(dstDir->shadow, srcDir->shadow);
-            }
-        } else if (auto* dstPt = dynamic_cast<PointLight*>(dstLight)) {
-            if (const auto* srcPt = dynamic_cast<const PointLight*>(&source)) {
-                dstPt->distance = srcPt->distance;
-                dstPt->decay = srcPt->decay;
-                dstPt->sourceRadius = srcPt->sourceRadius;
-                copyShadow(dstPt->shadow, srcPt->shadow);
-            }
-        } else if (auto* dstSpot = dynamic_cast<SpotLight*>(dstLight)) {
-            if (const auto* srcSpot = dynamic_cast<const SpotLight*>(&source)) {
-                dstSpot->distance = srcSpot->distance;
-                dstSpot->angle = srcSpot->angle;
-                dstSpot->penumbra = srcSpot->penumbra;
-                dstSpot->decay = srcSpot->decay;
-                dstSpot->sourceRadius = srcSpot->sourceRadius;
-                dstSpot->target = std::make_shared<Object3D>();
-                if (srcSpot->target) dstSpot->target->copy(*srcSpot->target);
-                copyShadow(dstSpot->shadow, srcSpot->shadow);
-            }
-        }
-    }
-
     // three's LOD.copy ignores `recursive` and re-clones every level object into `levels` (which adds them as children).
     if (auto* dstLod = dynamic_cast<LOD*>(&target)) {
         if (const auto* srcLod = dynamic_cast<const LOD*>(&source)) {
@@ -730,6 +695,85 @@ bool copyObject(Object3D& target, const Object3D& source, bool recursive, std::s
             target.add(*next);
         }
     }
+    if (auto* dstLight = dynamic_cast<Light*>(&target)) {
+        if (const auto* srcLight = dynamic_cast<const Light*>(&source)) {
+            dstLight->color.copy(srcLight->color);
+            dstLight->intensity = srcLight->intensity;
+        }
+        if (auto* dstArea = dynamic_cast<RectAreaLight*>(dstLight)) {
+            if (const auto* srcArea = dynamic_cast<const RectAreaLight*>(&source)) {
+                dstArea->width = srcArea->width;
+                dstArea->height = srcArea->height;
+            }
+        } else if (auto* dstHemi = dynamic_cast<HemisphereLight*>(dstLight)) {
+            if (const auto* srcHemi = dynamic_cast<const HemisphereLight*>(&source))
+                dstHemi->groundColor.copy(srcHemi->groundColor);
+        } else if (auto* dstDir = dynamic_cast<DirectionalLight*>(dstLight)) {
+            if (const auto* srcDir = dynamic_cast<const DirectionalLight*>(&source)) {
+                dstDir->target = std::make_shared<Object3D>();
+                if (srcDir->target) dstDir->target->copy(*srcDir->target);
+                copyShadow(dstDir->shadow, srcDir->shadow);
+            }
+        } else if (auto* dstPt = dynamic_cast<PointLight*>(dstLight)) {
+            if (const auto* srcPt = dynamic_cast<const PointLight*>(&source)) {
+                dstPt->distance = srcPt->distance;
+                dstPt->decay = srcPt->decay;
+                dstPt->sourceRadius = srcPt->sourceRadius;
+                copyShadow(dstPt->shadow, srcPt->shadow);
+            }
+        } else if (auto* dstSpot = dynamic_cast<SpotLight*>(dstLight)) {
+            if (const auto* srcSpot = dynamic_cast<const SpotLight*>(&source)) {
+                // SpotLight.copy clones both subgraphs even for copy(source, false).
+                // A target or shadow camera can lead back to a light outside the scene tree.
+                static thread_local std::vector<const SpotLight*> copying;
+                if (std::find(copying.begin(), copying.end(), srcSpot) != copying.end()) {
+                    error = "TN_NATIVE_CLONE_UNSUPPORTED: cyclic SpotLight target or shadow camera";
+                    return false;
+                }
+                copying.push_back(srcSpot);
+                struct Pop {
+                    std::vector<const SpotLight*>& path;
+                    ~Pop() { path.pop_back(); }
+                } pop{copying};
+                dstSpot->distance = srcSpot->distance;
+                dstSpot->angle = srcSpot->angle;
+                dstSpot->penumbra = srcSpot->penumbra;
+                dstSpot->decay = srcSpot->decay;
+                const auto aim = srcSpot->target;
+                const auto shadow = srcSpot->shadow;
+                if (!aim || !shadow || !shadow->camera) {
+                    error = "SpotLight.copy requires a target and shadow camera";
+                    return false;
+                }
+                auto targetClone = cloneObject(*aim, true, error);
+                if (!targetClone) return false;
+                // Publish each clone's game metadata before assignment, as for ordinary children.
+                Event copiedTarget{"__tnCopyChild", nullptr, targetClone.get()};
+                target.dispatchEvent(copiedTarget);
+                dstSpot->target = std::move(targetClone);
+                dstSpot->map = srcSpot->map;
+                auto camera = std::dynamic_pointer_cast<PerspectiveCamera>(cloneObject(*shadow->camera, true, error));
+                if (!camera) {
+                    if (error.empty()) error = "SpotLight.copy needs a perspective shadow camera";
+                    return false;
+                }
+                Event copiedCamera{"__tnCopyChild", nullptr, camera.get()};
+                target.dispatchEvent(copiedCamera);
+                auto next = std::make_shared<LightShadow>(std::move(camera));
+                copyShadowSettings(*next, *shadow);
+                next->autoUpdate = shadow->autoUpdate;
+                next->needsUpdate = shadow->needsUpdate;
+                next->sourceRadiusFilter = shadow->sourceRadiusFilter;
+                dstSpot->shadow = std::move(next);
+                if (auto* ies = dynamic_cast<IESSpotLight*>(dstSpot)) {
+                    if (const auto* from = dynamic_cast<const IESSpotLight*>(srcSpot)) ies->iesMap = from->iesMap;
+                    else ies->iesMap = SpotLight::MapSlot{nullptr, {}, true};
+                }
+                dstSpot->sourceRadius = srcSpot->sourceRadius;
+            }
+        }
+    }
+
     if (auto* mesh = dynamic_cast<Mesh*>(&target)) {
         const auto* from = dynamic_cast<const Mesh*>(&source);
         const auto* sprite = dynamic_cast<const Sprite*>(from);

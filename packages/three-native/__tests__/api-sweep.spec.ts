@@ -57,6 +57,7 @@ import {
   ClippingGroup,
   CubeRenderTarget,
   Group,
+  IESSpotLight,
   IndirectStorageBufferAttribute,
   QuadMesh,
   RenderTarget3D,
@@ -611,6 +612,162 @@ it("checks every box, plane and sphere constructor and independent parameter rec
         () => ({ ...upstream, ...wrong }),
       ).outcomes[id],
     ).toBe("mismatch");
+});
+
+it("checks IES and inherited spot-light defaults, maps, graph copies and shadow isolation", () => {
+  const upstream = { AnimationClip, Color, IESSpotLight, Object3D, SpotLight, Texture, Vector3 };
+  const parameters = ["color", "intensity", "distance", "angle", "penumbra", "decay"].map(
+    (name) => ({
+      name,
+      type: name === "color" ? "ColorRepresentation" : "number",
+      optional: true,
+    }),
+  );
+  const classes = new Map(
+    ["SpotLight", "IESSpotLight"].map(
+      (name) =>
+        [
+          name,
+          {
+            name,
+            kind: "class" as const,
+            constructor: parameters,
+            methods: [
+              {
+                name: "clone",
+                overloads: [
+                  { parameters: [{ name: "recursive", type: "boolean", optional: true }] },
+                ],
+              },
+              {
+                name: "copy",
+                overloads: [
+                  { parameters: [{ name: "source", type: "Object3D", optional: false }] },
+                ],
+              },
+            ],
+          },
+        ] as const,
+    ),
+  );
+  const { cases } = buildCases(upstream, classes);
+  const selected = cases.filter(({ id }) =>
+    /^(new (IES)?SpotLight\(|(IES)?SpotLight\.(power = |copy\((IES)?SpotLight|clone\(|(iesMap|map) \(read\)))/u.test(
+      id,
+    ),
+  );
+  const good = runCases(selected, upstream, () => upstream);
+  expect(Object.values(good.outcomes)).toEqual(selected.map(() => "pass"));
+  class WrongDefaults extends IESSpotLight {
+    constructor() {
+      super();
+      this.decay = 2;
+    }
+  }
+  class Shared extends IESSpotLight {
+    override copy(source: IESSpotLight, recursive?: boolean) {
+      super.copy(source, recursive);
+      this.shadow = source.shadow;
+      return this;
+    }
+  }
+  class LostTarget extends IESSpotLight {
+    override copy(source: IESSpotLight, recursive?: boolean) {
+      super.copy(source, recursive);
+      this.target.userData = {};
+      return this;
+    }
+  }
+  class ShallowCamera extends IESSpotLight {
+    override copy(source: IESSpotLight, recursive?: boolean) {
+      super.copy(source, recursive);
+      this.shadow.camera.clear();
+      return this;
+    }
+  }
+  class CopiedMaps extends IESSpotLight {
+    override copy(source: IESSpotLight, recursive?: boolean) {
+      super.copy(source, recursive);
+      this.map = source.map?.clone() ?? null;
+      this.iesMap = source.iesMap?.clone() ?? null;
+      return this;
+    }
+  }
+  class Aliased extends IESSpotLight {
+    constructor() {
+      super();
+      Object.defineProperty(this, "iesMap", {
+        get: () => this.map,
+        set: (map) => {
+          this.map = map;
+        },
+      });
+    }
+  }
+  class Reset extends IESSpotLight {
+    override copy(source: IESSpotLight, recursive?: boolean) {
+      super.copy(source, recursive);
+      this.iesMap ??= null;
+      return this;
+    }
+  }
+  for (const [id, wrong] of [
+    ["new IESSpotLight(undefined, 2, undefined, 0.4, undefined, 0)", WrongDefaults],
+    ["IESSpotLight.iesMap (read)", Aliased],
+    ["IESSpotLight.map (read)", Aliased],
+    ["IESSpotLight.clone(false)", CopiedMaps],
+    ["IESSpotLight.clone(false)", LostTarget],
+    ["IESSpotLight.copy(IESSpotLight, false)", ShallowCamera],
+    ["IESSpotLight.copy(IESSpotLight, true)", Shared],
+    ["IESSpotLight.copy(SpotLight)", Reset],
+  ] as const) {
+    const probe = selected.filter((one) => one.id === id);
+    expect(good.outcomes[id]).toBe("pass");
+    expect(
+      runCases(probe, upstream, () => ({ ...upstream, IESSpotLight: wrong })).outcomes[id],
+    ).toBe("mismatch");
+  }
+});
+
+it("detects lost spot-light self-copy data and wrongly ordered circular copy failures", () => {
+  const upstream = { AnimationClip, IESSpotLight, Object3D, SpotLight, Texture };
+  const cases = buildCases(upstream, new Map()).cases.filter(({ id }) =>
+    /^(IES)?SpotLight\.copy\(.+, false\) \[(metadata|circular (target|shadow camera) data)\]$/u.test(
+      id,
+    ),
+  );
+  expect(cases).toHaveLength(6);
+  expect(Object.values(runCases(cases, upstream, () => upstream).outcomes)).toEqual(
+    cases.map(() => "pass"),
+  );
+  class Early extends SpotLight {
+    declare animations: AnimationClip[];
+    override copy(source: SpotLight, recursive?: boolean): this {
+      if (source !== this) throw new TypeError("circular metadata");
+      const original = this.animations;
+      super.copy(source, recursive);
+      this.animations = original;
+      return this;
+    }
+  }
+  class Late extends IESSpotLight {
+    override copy(source: IESSpotLight, recursive?: boolean): this {
+      try {
+        super.copy(source, recursive);
+      } catch (error) {
+        this.iesMap = source.iesMap;
+        throw error;
+      }
+      this.shadow.camera.userData = {};
+      return this;
+    }
+  }
+  const wrong = runCases(cases, upstream, () => ({
+    ...upstream,
+    SpotLight: Early,
+    IESSpotLight: Late,
+  }));
+  expect(Object.values(wrong.outcomes)).toEqual(cases.map(() => "mismatch"));
 });
 
 it("observes RectAreaLight constructor, luminous power, graph and independent copies", () => {

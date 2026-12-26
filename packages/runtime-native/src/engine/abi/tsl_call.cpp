@@ -122,7 +122,8 @@ g::Node tslCall(const std::string& name, const TslArg* receiver, const std::vect
     if (!method && name == "lightShadowMatrix") {
         arity(1);
         if (args[0].kind != TslArg::Kind::Object || !args[0].object ||
-            (args[0].cls != "DirectionalLight" && args[0].cls != "SpotLight" && args[0].cls != "PointLight"))
+            (args[0].cls != "DirectionalLight" && args[0].cls != "SpotLight" && args[0].cls != "IESSpotLight" &&
+             args[0].cls != "PointLight"))
             throw std::runtime_error("lightShadowMatrix requires a shadow-casting light");
         const auto light = std::static_pointer_cast<const engine::Light>(args[0].object);
         auto node = std::make_shared<g::NodeData>(); node->kind = g::Kind::Uniform;
@@ -137,7 +138,7 @@ g::Node tslCall(const std::string& name, const TslArg* receiver, const std::vect
         for (const TslArg& light : args) {
             if (light.kind != TslArg::Kind::Object || !light.object ||
                 (light.cls != "AmbientLight" && light.cls != "DirectionalLight" && light.cls != "HemisphereLight" &&
-                 light.cls != "PointLight" && light.cls != "SpotLight"))
+                 light.cls != "PointLight" && light.cls != "IESSpotLight" && light.cls != "SpotLight"))
                 throw std::runtime_error("lights requires an array of lights");
             auto entry = std::make_shared<g::NodeData>();
             entry->object = light.object;

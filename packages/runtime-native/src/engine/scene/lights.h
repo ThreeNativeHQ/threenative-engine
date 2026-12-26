@@ -2,9 +2,10 @@
 
 // three@0.185.1's lights the native renderer draws (PRD-514): Light, AmbientLight, DirectionalLight,
 // HemisphereLight, PointLight and SpotLight, and their shadows. RectAreaLight has CPU state only. Skipped: LightProbe
-// (not yet drawn), SpotLight.map, VSM and basic shadow types, dispose, toJSON.
+// (not yet drawn), projected and IES map shading, VSM and basic shadow types, dispose, toJSON.
 
 #include <memory>
+#include <string>
 
 #include "engine/foundation/math/Color.h"
 #include "engine/foundation/math/Vector.h"
@@ -13,6 +14,8 @@
 #include "engine/renderer/shadows/virtual/atlas.h"
 
 namespace tn::engine {
+
+class Texture;
 
 class Light : public Object3D {
 public:
@@ -119,9 +122,31 @@ public:
     double sourceRadius = 0;
     /** Shared like a DirectionalLight's, so a scene that holds it as a child can hand it to a walk. */
     std::shared_ptr<Object3D> target;
+    // Keep the texture subclass when a scene outlives the original handle.
+    struct MapSlot {
+        std::shared_ptr<Texture> texture;
+        std::string className;
+        bool undefined = false;
+    };
+    MapSlot map;
     /** SpotLightShadow: a PerspectiveCamera(50, 1, 0.5, 500) fitted to the cone each frame. */
-    LightShadow shadow{std::make_shared<PerspectiveCamera>(50, 1, 0.5, 500)};
+    std::shared_ptr<LightShadow> shadow =
+        std::make_shared<LightShadow>(std::make_shared<PerspectiveCamera>(50, 1, 0.5, 500));
 };
+
+// r188 inherits type == "SpotLight". An untextured IES light uses the ordinary cone.
+class IESSpotLight final : public SpotLight {
+public:
+    using SpotLight::SpotLight;
+    MapSlot iesMap;
+};
+
+// Wrapper identity can be more specific than the scene type used by the renderer.
+inline std::string_view bindingType(const Object3D& object) {
+    const auto type = object.type();
+    if (type == "SpotLight" && dynamic_cast<const IESSpotLight*>(&object)) return "IESSpotLight";
+    return type;
+}
 
 class HemisphereLight : public Light {
 public:

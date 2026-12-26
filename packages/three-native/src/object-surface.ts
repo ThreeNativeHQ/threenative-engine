@@ -549,16 +549,32 @@ export function createGraphMetadata() {
     const raw = animations.get(from);
     animations.set(to, Array.isArray(raw) ? raw.slice() : raw);
   };
-  type Graph = { isLOD?: boolean; children?: object[]; levels?: { object: object }[] };
+  type Graph = {
+    isLOD?: boolean;
+    children?: object[];
+    levels?: { object: object }[];
+    isSpotLight?: boolean;
+    target?: Graph;
+    shadow?: { camera?: Graph };
+  };
   const copiedChildren = (from: Graph, to: Graph, recursive: boolean) => {
     // LOD.addLevel sorts levels, but adds children in the order they were cloned.
     if (to.isLOD && from.isLOD) return (from.levels ?? []).map((level) => level.object);
     return recursive ? (from.children ?? []) : [];
   };
+  // SpotLight.copy clones both of these graphs even when the light's children are omitted.
+  const syncSpotMetadata = (from: Graph, to: Graph, deep: boolean): void => {
+    if (!from.isSpotLight || !to.isSpotLight) return;
+    if (from.target && to.target) syncGraphMeta(from.target, to.target, true, deep);
+    const camera = from.shadow?.camera;
+    const copy = to.shadow?.camera;
+    if (camera && copy) syncGraphMeta(camera, copy, true, deep);
+  };
   const syncGraphMeta = (from: Graph, to: Graph, recursive: boolean, deep = true): void => {
     if (from === to || !graphMetaTouched) return;
     copyUserData(from, to, deep);
     copyAnimations(from, to);
+    syncSpotMetadata(from, to, deep);
     const src = copiedChildren(from, to, recursive);
     if (!src.length) return;
     const dst = to.children ?? [];
@@ -582,21 +598,33 @@ export function createGraphMetadata() {
     Object.defineProperty(prototype, "copy", {
       value(this: Receiver, ...args: unknown[]) {
         const source = args[0] as Graph;
-        if (!graphMetaTouched || !source || source === this) return original.apply(this, args);
+        if (!graphMetaTouched || !source || (source === this && !source.isSpotLight))
+          return original.apply(this, args);
         const snapshot = {};
         copyUserData(source, snapshot, true);
         copyAnimations(source, snapshot);
-        const children = copiedChildren(source, this, Boolean(args[1] ?? true));
+        const children = [...copiedChildren(source, this, Boolean(args[1] ?? true))];
+        // SpotLight.copy clones these after Object3D.copy, including for shallow self-copy.
+        if (source.isSpotLight && this.isSpotLight && source.target && source.shadow?.camera) {
+          children.push(source.target, source.shadow.camera);
+        }
         let index = 0;
         const publish = () => {
           copyUserData(snapshot, this, false);
           copyAnimations(snapshot, this);
         };
+        // Wasm returns callback failures as text. Keep the original JS exception for copy().
+        let failure: { error: unknown } | undefined;
         const onChild = ({ child }: { child: Graph }) => {
           if (active !== onChild) return;
           if (!index) publish();
           const from = children[index++];
-          if (from) syncGraphMeta(from, child, true);
+          try {
+            if (from) syncGraphMeta(from, child, true);
+          } catch (error) {
+            failure = { error };
+            throw error;
+          }
         };
         const previous = active;
         if (children.length) this.addEventListener("__tnCopyChild", onChild);
@@ -605,6 +633,8 @@ export function createGraphMetadata() {
           const result = original.apply(this, args);
           if (!index) publish();
           return result;
+        } catch (error) {
+          throw failure ? failure.error : error;
         } finally {
           active = previous;
           if (children.length) this.removeEventListener("__tnCopyChild", onChild);

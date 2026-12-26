@@ -1117,7 +1117,9 @@ export function defineBrowserClasses(
     // These constructors distinguish defaulted arguments from explicit null.
     const preserveUndefined = (value: unknown) =>
       value === undefined ? undefined : toEngine(value);
+    const spotLight = name === "SpotLight" || name === "IESSpotLight";
     const constructorArgument =
+      spotLight ||
       name === "LightShadow" ||
       name === "DepthTexture" ||
       name === "RectAreaLight" ||
@@ -2020,7 +2022,8 @@ export function defineBrowserClasses(
                   runtime.set(
                     refOf(this),
                     property,
-                    name === "LightShadow" && property === "camera"
+                    (name === "LightShadow" && property === "camera") ||
+                      (spotLight && (property === "map" || property === "iesMap"))
                       ? preserveUndefined(value)
                       : toEngine(value),
                   );

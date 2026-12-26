@@ -671,6 +671,18 @@ function constructorCases(
       },
     );
   }
+  if (className === "SpotLight" || className === "IESSpotLight") {
+    lists.push(
+      {
+        label: "undefined, 2, undefined, 0.4, undefined, 0",
+        make: () => [undefined, 2, undefined, 0.4, undefined, 0],
+      },
+      {
+        label: "0xff0000, undefined, 7, undefined, 0.25, undefined",
+        make: () => [0xff0000, undefined, 7, undefined, 0.25, undefined],
+      },
+    );
+  }
   if (className === "DepthTexture") {
     // Keep every numeric variant, and exercise the two supported depth attachment types as well.
     lists.push(
@@ -765,13 +777,20 @@ function constructorCases(
         vector.x = -7;
         return new ObservedEffect([...values, vector.x, peer.x, peer.y, peer.z]);
       }
-      if (className === "SpotLight") {
+      if (className === "SpotLight" || className === "IESSpotLight") {
         const light = result as import("three").SpotLight;
+        const { SpotLight } = ns as typeof import("three");
         const target = light.target;
         const peer = neu(ns, className, ...args) as unknown as import("three").SpotLight;
         return new ObservedEffect([
           Number(light.constructor === ns[className]),
-          Number(light.type === className),
+          Number(light.type === "SpotLight"),
+          Number(light instanceof SpotLight),
+          Number(Reflect.get(light, "isIESSpotLight") === undefined),
+          Number(light.map === null),
+          Number(
+            Reflect.get(light, "iesMap") === (className === "IESSpotLight" ? null : undefined),
+          ),
           Number(Reflect.get(light, "isSpotLight") === true),
           Number(Reflect.get(light, "isLight") === true),
           light.color.r,
@@ -3550,6 +3569,119 @@ function methodCase(
         ]);
       }
       if (
+        (className === "SpotLight" || className === "IESSpotLight") &&
+        (method === "clone" || (method === "copy" && /^(IES)?SpotLight(,|$)/u.test(list.label)))
+      ) {
+        const { Texture, SpotLight } = ns as typeof import("three");
+        type Spot = import("three").SpotLight & { iesMap?: import("three").Texture | null };
+        const light = target as unknown as Spot;
+        const source = method === "clone" ? light : (args[0] as Spot);
+        type Animated = import("three").Object3D & { animations: import("three").AnimationClip[] };
+        const map = new Texture();
+        const profile = new Texture();
+        const existingTarget = light.target;
+        const existingShadow = light.shadow;
+        if (method === "copy") {
+          light.map = profile;
+          if (className === "IESSpotLight") light.iesMap = map;
+        }
+        source.map = map;
+        if ("iesMap" in source) source.iesMap = profile;
+        source.color.setRGB(0.1, 0.35, 0.7);
+        source.intensity = 2.75;
+        source.distance = 17;
+        source.angle = 0.63;
+        source.penumbra = 0.31;
+        source.decay = 1.25;
+        source.target.position.set(-2, 3, 5);
+        source.shadow.bias = 0.125;
+        let result = light;
+        const { Object3D, AnimationClip } = ns as typeof import("three");
+        const clip = new AnimationClip("spin", 1, []);
+        for (const [i, root] of [source.target, source.shadow.camera].entries()) {
+          const child = new Object3D() as Animated;
+          child.position.z = 21 + i;
+          child.userData = { nested: { tag: 31 + i } };
+          root.userData = { nested: { tag: 41 + i } };
+          child.animations = [clip];
+          root.add(child);
+        }
+
+        const perform = () => {
+          result = invoke() as Spot;
+          return result;
+        };
+        const graph =
+          method === "clone"
+            ? graphCloneEffect(ns, target, perform)
+            : objectCopyEffect(ns, target, args, perform);
+        const values = [
+          ...graph.values,
+          Number(result instanceof SpotLight && result.constructor === ns[className]),
+          Number(result.type === "SpotLight"),
+          Number(result.map === map),
+          Number("iesMap" in result),
+          Number(result.iesMap === profile),
+          Number(result.iesMap === undefined),
+          Number(result.color !== source.color),
+          result.color.r,
+          result.color.g,
+          result.color.b,
+          result.intensity,
+          result.power,
+          result.distance,
+          result.angle,
+          result.penumbra,
+          result.decay,
+          Number(result.target !== source.target),
+          Number(result.target !== existingTarget),
+          result.target.position.x,
+          result.target.position.y,
+          result.target.position.z,
+          Number(result.shadow !== source.shadow),
+          Number(result.shadow !== existingShadow),
+          Number(result.shadow.camera !== source.shadow.camera),
+          result.shadow.bias,
+        ];
+        for (const [original, copied] of [
+          [source.target, result.target],
+          [source.shadow.camera, result.shadow.camera],
+        ] as const) {
+          const child = copied.children[0] as Animated | undefined;
+          const before = original.children[0] as Animated | undefined;
+          values.push(
+            copied.children.length,
+            Number(child !== before && child?.parent === copied),
+            child?.position.z ?? -1,
+            Number(copied.userData.nested !== original.userData.nested),
+            copied.userData.nested?.tag ?? -1,
+            Number(child?.userData.nested !== before?.userData.nested),
+            child?.userData.nested?.tag ?? -1,
+            Number(child?.animations !== before?.animations && child?.animations[0] === clip),
+          );
+          if (child?.userData.nested) child.userData.nested.tag = -7;
+          if (copied.userData.nested) copied.userData.nested.tag = -9;
+          values.push(before?.userData.nested?.tag ?? -1, original.userData.nested?.tag ?? -1);
+        }
+        result.target.position.x = 19;
+        result.shadow.bias = -2;
+        result.color.g = 0.75;
+        result.map = null;
+        if ("iesMap" in result) result.iesMap = null;
+        return new ObservedEffect([
+          ...values,
+          source.target.position.x,
+          source.shadow.bias,
+          existingTarget.position.x,
+          existingShadow.bias,
+          source.color.g,
+          Number(result.map === null),
+          Number(source.map === map),
+          Number(result.iesMap === null),
+          Number(source.iesMap === profile),
+        ]);
+      }
+      if (
         className === "RectAreaLight" &&
         (method === "clone" || (method === "copy" && list.label.startsWith("RectAreaLight")))
       ) {
@@ -4239,6 +4371,26 @@ function methodCases(
           sample,
         );
         cases.set(test.id, test);
+      }
+    }
+    if ((className === "SpotLight" || className === "IESSpotLight") && method === "copy") {
+      for (const kind of ["SpotLight", "IESSpotLight"]) {
+        if (!classes.has(kind)) continue;
+        for (const recursive of [undefined, true, false]) {
+          const test = methodCase(
+            className,
+            method,
+            {
+              label: recursive === undefined ? kind : `${kind}, ${recursive}`,
+              make(ns) {
+                const source = receiver(ns, kind);
+                return recursive === undefined ? [source] : [source, recursive];
+              },
+            },
+            sample,
+          );
+          cases.set(test.id, test);
+        }
       }
     }
     if (className === "RectAreaLight" && method === "copy") {
@@ -5020,6 +5172,40 @@ function fieldCases(
         }
         if (sample.isObject3D && (field === "rotation" || field === "quaternion"))
           return objectOrientationEffect(ns, className, target, field, measure);
+        if (
+          (className === "SpotLight" || className === "IESSpotLight") &&
+          (field === "map" || field === "iesMap")
+        ) {
+          const { Texture } = ns as typeof import("three");
+          const peer = receiver(ns, className);
+          const first = new Texture(),
+            second = new Texture();
+          const other = field === "map" ? "iesMap" : "map";
+          const initial = measure(() => target[field], target);
+          if (className === "IESSpotLight") target[other] = second;
+          target[field] = first;
+          const held = target[field] as import("three").Texture;
+          held.name = "retained";
+          const values = [
+            Number(initial === null),
+            Number(held === first),
+            Number(target[field] === held),
+            Number(first.name === "retained"),
+            Number(peer[field] === null),
+            Number(target[other] === second),
+          ];
+          target[field] = second;
+          values.push(Number(target[field] === second), Number(held === first));
+          target[field] = undefined;
+          values.push(Number(target[field] === undefined));
+          target[field] = null;
+          return new ObservedEffect([
+            ...values,
+            Number(target[field] === null),
+            Number(target[other] === second),
+            Number(peer[field] === null),
+          ]);
+        }
         if (className === "ClippingGroup" && field === "clippingPlanes") {
           const { Frustum, Plane } = ns as typeof import("three/webgpu");
           const group = target as unknown as import("three/webgpu").ClippingGroup;
@@ -6125,7 +6311,134 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
           },
         });
     }
-    if (className === "PointLight" || className === "SpotLight" || className === "RectAreaLight")
+    if (className === "SpotLight" || className === "IESSpotLight") {
+      cases.push({
+        owner: className,
+        id: `${className}.copy(self, false) [metadata]`,
+        run(ns, measure) {
+          const { AnimationClip, Object3D, Texture } = ns as typeof import("three");
+          const light = receiver(ns, className) as unknown as import("three").SpotLight;
+          const child = new Object3D();
+          light.add(child);
+          const { target, shadow } = light;
+          const map = new Texture(),
+            profile = new Texture();
+          light.map = map;
+          if (className === "IESSpotLight") Reflect.set(light, "iesMap", profile);
+          const clip = new AnimationClip("retained", 1, []);
+          type Animated = import("three").Object3D & {
+            animations: import("three").AnimationClip[];
+          };
+          const original = ([light, target, shadow.camera] as Animated[]).map((node, index) => {
+            const nested = { tag: 17 + index };
+            node.userData = { nested };
+            node.animations = [clip];
+            return { data: node.userData, nested, clips: node.animations };
+          });
+          const copied = measure(() => light.copy(light, false), light as unknown as Obj);
+          const values = [
+            Number(copied === light),
+            Number(light.target !== target),
+            Number(light.shadow !== shadow),
+            Number(light.shadow.camera !== shadow.camera),
+            Number(light.map === map),
+            Number(Reflect.get(light, "iesMap") === profile),
+            light.children.length,
+            Number(light.children[0] === child && child.parent === light),
+          ];
+          for (const [index, node] of (
+            [light, light.target, light.shadow.camera] as Animated[]
+          ).entries()) {
+            const old = original[index];
+            if (!old) throw Error("Missing original light metadata");
+            values.push(
+              Number(node.userData !== old.data),
+              Number(node.userData.nested !== old.nested),
+              node.userData.nested?.tag ?? -1,
+              Number(node.animations !== old.clips),
+              node.animations.length,
+              Number(node.animations[0] === clip),
+            );
+            if (node.userData.nested) node.userData.nested.tag = -9;
+            node.animations.length = 0;
+            values.push(old.nested.tag, old.clips.length);
+          }
+          return new ObservedEffect(values);
+        },
+      });
+      for (const part of ["target", "shadow camera"])
+        cases.push({
+          owner: className,
+          id: `${className}.copy(${className}, false) [circular ${part} data]`,
+          run(ns, measure) {
+            const { Texture } = ns as typeof import("three");
+            const source = receiver(ns, className) as unknown as import("three").SpotLight;
+            const light = receiver(ns, className) as unknown as typeof source;
+            const { target, shadow } = light;
+            const camera = shadow.camera;
+            const map = new Texture(),
+              old = new Texture();
+            source.map = map;
+            light.map = old;
+            if (className === "IESSpotLight") {
+              Reflect.set(source, "iesMap", old);
+              Reflect.set(light, "iesMap", map);
+            }
+            source.position.z = 23;
+            source.userData = { nested: { tag: 31 } };
+            source.intensity = 7;
+            source.decay = 5;
+            source.target.position.y = 29;
+            source.target.userData = { marker: 41 };
+            source.shadow.bias = 0.25;
+            target.position.y = -11;
+            shadow.bias = 0.75;
+            const bad = (part === "target" ? source.target : source.shadow.camera).userData;
+            bad.self = bad;
+            let circular = false;
+            try {
+              // The metadata copy can fail after earlier assignments but before later slots.
+              measure(() => light.copy(source, false));
+            } catch (error) {
+              if (!(error instanceof TypeError) || !/circular|cyclic/iu.test(error.message))
+                throw error;
+              circular = true;
+            }
+            return new ObservedEffect([
+              Number(circular),
+              light.position.z,
+              light.intensity,
+              light.decay,
+              light.userData.nested?.tag ?? -1,
+              Number(light.userData.nested !== source.userData.nested),
+              Number(light.target === target),
+              Number(light.target !== source.target),
+              light.target.position.y,
+              light.target.userData.marker ?? -1,
+              Number(light.map === map),
+              Number(light.map === old),
+              Number(light.shadow === shadow),
+              Number(light.shadow.camera === camera),
+              Number(shadow.camera === camera),
+              light.shadow.bias,
+              Number(Reflect.get(light, "iesMap") === map),
+              target.position.y,
+              shadow.bias,
+              Number(bad.self === bad),
+              Number(source.map === map),
+              Number(Reflect.get(source, "iesMap") === old),
+              source.target.position.y,
+              source.shadow.bias,
+            ]);
+          },
+        });
+    }
+    if (
+      className === "PointLight" ||
+      className === "SpotLight" ||
+      className === "IESSpotLight" ||
+      className === "RectAreaLight"
+    )
       for (const power of [0, -2, 11.5])
         cases.push({
           id: `${className}.power = ${power}`,

@@ -702,7 +702,7 @@ function classEntry(name: string): MutableClass {
   return {
     name,
     kind: "class",
-    source: name === "ClippingGroup" ? "three/webgpu" : "three",
+    source: name === "ClippingGroup" || name === "IESSpotLight" ? "three/webgpu" : "three",
     status: SUPPORTED,
     extends: null,
     constructor: [],
@@ -788,7 +788,13 @@ function ensureSupportedClasses(
     }
     entry.status = SUPPORTED;
     const parent = nearestCataloguedParent(name, (candidate) => byName.has(candidate));
-    if (name === "LightShadow") {
+    if (name === "IESSpotLight") {
+      const spot = byName.get("SpotLight");
+      if (!spot || parent !== "SpotLight")
+        throw Error("Expected IESSpotLight to inherit SpotLight");
+      entry.extends = parent;
+      entry.constructor = spot.constructor.map((parameter) => ({ ...parameter }));
+    } else if (name === "LightShadow") {
       entry.constructor = [{ name: "camera", type: "Camera | null", optional: true }];
     } else if (parent === "LightShadow") {
       // Attached shadows expose their own registry surface without standalone-only queries.

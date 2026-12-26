@@ -386,6 +386,8 @@ class RenderDatabase {
     std::unordered_map<const Light*, DirectLight::Shadow> shadowByLight_;
     /** A light whose shadow has `autoUpdate` off keeps the matrices of its last refresh, by light id. */
     struct RequestedShadow {
+        // SpotLight.copy replaces the shadow and clones its camera without changing the light id.
+        uint64_t cameraId = 0;
         DirectLight::Shadow shadow;
         Frustum frustum;
     };

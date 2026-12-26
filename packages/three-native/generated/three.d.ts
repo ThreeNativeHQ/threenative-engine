@@ -3986,6 +3986,7 @@ target: Object3D;
 readonly shadow: SpotLightShadow;
 sourceRadius: number;
 power: number;
+map: Texture | null;
 }
 
 /** Catalog supported: three/AnimationAction. */
@@ -4665,4 +4666,10 @@ shadowNode: Node | null;
   getViewport(viewportIndex: number): Vector4 | undefined;
 
   getViewportCount(): number;
+}
+
+/** Catalog supported: three/webgpu/IESSpotLight. */
+export declare class IESSpotLight extends SpotLight {
+constructor(color?: ColorRepresentation, intensity?: number, distance?: number, angle?: number, penumbra?: number, decay?: number);
+iesMap: Texture | null;
 }

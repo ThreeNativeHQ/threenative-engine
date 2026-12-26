@@ -35,6 +35,7 @@
 #include "engine/animation/tick_batch.h"
 #include "engine/foundation/waste_counters.h"
 #include "engine/scene/geometry.h"
+#include "engine/scene/lights.h"
 #include "engine/scene/object3d.h"
 #include "engine/scene/nodes.h"
 #include "engine/scene/raycaster.h"
@@ -340,7 +341,7 @@ struct tn_context : tn::binding::Store {
         if (object == nullptr) return {};
         // A borrowed object (no shared owner) has no handle to give.
         std::shared_ptr<const tn::engine::Object3D> shared = object->weak_from_this().lock();
-        return shared ? valueOf(std::string(object->type()), shared) : tn_value_t{};
+        return shared ? valueOf(std::string(tn::engine::bindingType(*object)), shared) : tn_value_t{};
     }
     std::vector<double> numbers(const tn::binding::Value& arg) override {
         return tn::binding::numbersOf(arg);
@@ -960,30 +961,33 @@ tn_handle_t soleHolder(tn_handle_t handle, tn_handle_t candidate) {
 }
 
 std::vector<tn_handle_t> drawnUnder(tn_handle_t root) {
-    struct Walk {
-        tn_context* context;
-        std::vector<tn_handle_t> found;
-    } walk{contextFor(root.context), {}};
-    const tn::binding::Object* object = objectOf(root);
+    const auto* object = objectOf(root);
     if (!object || (holderKind(*object) != kNode && holderKind(*object) != kMesh)) return {};
-    // A copy of an LOD clones its levels too, and one can have another parent by now.
-    std::vector<engine::Object3D*> roots{static_cast<engine::Object3D*>(object->ptr.get())};
-    for (size_t at = 0; at < roots.size(); ++at)
-        roots[at]->traverse([](engine::Object3D& node, void* data) {
-            auto& all = *static_cast<std::vector<engine::Object3D*>*>(data);
-            const auto* lod = dynamic_cast<const engine::LOD*>(&node);
-            if (!lod) return;
+    const auto* context = contextFor(root.context);
+    std::vector<tn_handle_t> found;
+    // Clone also reaches detached LOD levels and both SpotLight subgraphs. They can
+    // intersect the normal child tree or lead back to the same light.
+    using Node = const engine::Object3D*;
+    std::vector<Node> pending{static_cast<Node>(object->ptr.get())};
+    std::unordered_set<Node> visited;
+    while (!pending.empty()) {
+        const auto* node = pending.back();
+        pending.pop_back();
+        if (!node || !visited.insert(node).second) continue;
+        if (const auto* lod = dynamic_cast<const engine::LOD*>(node))
             for (const auto& level : lod->levels)
-                if (level.object->parent != &node && std::find(all.begin(), all.end(), level.object) == all.end()) all.push_back(level.object);
-        }, &roots);
-    for (engine::Object3D* each : roots) each->traverse([](engine::Object3D& node, void* data) {
-        auto& [context, found] = *static_cast<Walk*>(data);
-        const auto* mesh = dynamic_cast<const engine::Mesh*>(&node);
-        if (!mesh) return;
+                if (level.object && level.object->parent != node) pending.push_back(level.object);
+        if (const auto* spot = dynamic_cast<const engine::SpotLight*>(node)) {
+            if (spot->shadow) pending.push_back(spot->shadow->camera.get());
+            pending.push_back(spot->target.get());
+        }
+        pending.insert(pending.end(), node->children.rbegin(), node->children.rend());
+        const auto* mesh = dynamic_cast<const engine::Mesh*>(node);
+        if (!mesh) continue;
         for (const void* drawn : {static_cast<const void*>(mesh->geometry.get()), static_cast<const void*>(mesh->material.get())})
             if (const auto known = context->records_.find(drawn); known != context->records_.end()) found.push_back(known->second.primary);
-    }, &walk);
-    return std::move(walk.found);
+    }
+    return found;
 }
 
 struct ViewClaim {

@@ -74,6 +74,35 @@ describe("the browser-JS back end", () => {
     expect(Object.keys(classes).sort()).toEqual(supported.sort());
   });
 
+  it("passes omitted spot-light values and nullable maps through without coercion", () => {
+    const args: (readonly EngineValue[])[] = [];
+    const writes: [string, EngineValue][] = [];
+    const engine: IBrowserRuntime = {
+      ...surfaceOnly(),
+      construct(name, values) {
+        args.push(values);
+        return { key: name, type: engine.typeId(name) };
+      },
+      set(_ref, name, value) {
+        writes.push([name, value]);
+      },
+    };
+    const { classes } = defineBrowserClasses(registry, engine);
+    for (const name of ["SpotLight", "IESSpotLight"]) {
+      const Light = classes[name] as new (...args: unknown[]) => Record<string, unknown>;
+      const light = new Light(undefined, 2, undefined, 0.4, undefined, 0);
+      expect(args.at(-1)).toStrictEqual([undefined, 2, undefined, 0.4, undefined, 0]);
+      for (const field of name === "SpotLight" ? ["map"] : ["map", "iesMap"]) {
+        light[field] = undefined;
+        light[field] = null;
+        expect(writes.slice(-2)).toStrictEqual([
+          [field, undefined],
+          [field, null],
+        ]);
+      }
+    }
+  });
+
   it("gives each class exactly its registry members", () => {
     for (const [name, binding] of Object.entries(registry.classes)) {
       const prototype = classes[name]?.prototype as object;
