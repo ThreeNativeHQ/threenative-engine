@@ -1226,7 +1226,9 @@ const std::vector<Node>& uniformList(const Graph& graph) {
         std::unordered_set<const NodeData*> seen;
         const std::function<void(Node)> visit = [&](Node n) {
             if (!n || !seen.insert(n.get()).second) return;
-            if (n->kind == Kind::Uniform) list->push_back(n);
+            // The root sits in its own memo without ownership (aliasing an empty pointer): an owning entry
+            // would be a cycle that never frees a graph whose root is a uniform.
+            if (n->kind == Kind::Uniform) list->push_back(n == graph ? Node(Node{}, n.get()) : n);
             for (const auto* children : {&n->args, &n->body, &n->otherwise})
                 for (const auto& child : *children) visit(child);
         };
@@ -1278,7 +1280,7 @@ std::vector<Node> uniformNodes(const Graph& graph) {
     std::vector<Node> result;
     if (!graph) return result;
     for (const Node& n : uniformList(graph))
-        if (!n->values.empty()) result.push_back(n);
+        if (!n->values.empty()) result.push_back(n == graph ? graph : n); // hand out an owning root
     return result;
 }
 

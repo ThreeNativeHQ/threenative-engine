@@ -9,7 +9,8 @@ export function runNativeBehavior(executable, expectedProofs, args = []) {
     throw new Error("native behavior expected proof list is empty");
   }
 
-  const result = spawnSync(executable, args, { encoding: "utf8" });
+  // A polling test prints more on a slow host: Node's 1 MB default ends it with ENOBUFS.
+  const result = spawnSync(executable, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   const stderr = result.stderr.trim();
   if (result.error) throw result.error;
   if (result.status !== 0) {

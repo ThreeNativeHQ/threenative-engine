@@ -34,6 +34,10 @@ function(tn_native_engine_target target)
         target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
         target_link_options(${target} PRIVATE -fsanitize=address,undefined)
     endif()
+    # The libFuzzer targets steer by coverage, so the engine they link has to report it.
+    if(TN_ENGINE_FUZZ)
+        target_compile_options(${target} PRIVATE -fsanitize=fuzzer-no-link)
+    endif()
     if(TN_ENGINE_TSAN)
         target_compile_options(${target} PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
         target_link_options(${target} PRIVATE -fsanitize=thread)
@@ -425,7 +429,8 @@ endif()
 
 tn_native_engine_test(tn-native-engine-tsl-shared-node-test tests/native-engine/tsl_shared_node_test.cpp
     native_engine_tsl_shared_node=shared
-    native_engine_tsl_shared_node_scopes=scopes)
+    native_engine_tsl_shared_node_scopes=scopes
+    native_engine_tsl_shared_node_uniform_root=uniform_root)
 target_link_libraries(tn-native-engine-tsl-shared-node-test PRIVATE tn_engine_shader)
 
 tn_native_engine_test(tn-native-engine-tsl-material-accessors-test tests/native-engine/tsl_material_accessors_test.cpp
