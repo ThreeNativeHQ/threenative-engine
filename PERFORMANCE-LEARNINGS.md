@@ -1755,3 +1755,16 @@ no COOP/COEP); that lane is open.
 - Rejected adjacent store memoization, matrix-column-only sync and storage-usage cache after
   screening: no repeatable broad improvement. No hardware or Wasm speedup claim.
   [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-26 — Fixed-width GLB accessor deinterleave — CANDIDATE
+
+- The native glTF importer called variable-sized memcpy per item for interleaved accessor data.
+  Dispatch common widths (including six-byte quantized XYZ) once, with exactly the same bytes,
+  contiguous path, arbitrary-width fallback and sparse handling.
+- Real checked-in terrain fir and mannequin buffers: **0.420 → 0.067** and **0.051 → 0.008 ms**
+  per measured set of interleaved accessor copies, 5/5 wins each and 240 identical paired digests.
+  3,072 oracle cases pass optimized and under ASan/UBSan; production loader and hierarchy-test
+  syntax pass. Full loader runtime and game-startup qualification remain open.
+- Rejected quaternion angle cache after testing actual mannequin walk/jog/idle tracks rather
+  than synthetic rotations alone; also rejected small/noisy Matrix4 SIMD screen. No frame claim.
+  [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
