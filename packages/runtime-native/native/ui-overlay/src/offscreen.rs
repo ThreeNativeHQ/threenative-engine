@@ -1716,6 +1716,8 @@ impl Driver {
     /// Draw the view into the kept surface and copy it out, or `None` when the frame is partial.
     fn read_view(&mut self) -> Option<Picture> {
         use gtk::cairo::{Context, Format, ImageSurface, Operator};
+        // A new size can still wait for GTK's own turn, which comes after this read. GTK draws no widget before that.
+        self.window.check_resize();
         let (width, height) = (self.view.allocated_width(), self.view.allocated_height());
         if width <= 0 || height <= 0 {
             return None;
@@ -2222,6 +2224,37 @@ requestAnimationFrame(next);
     #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]
     fn a_css_animation_draws_no_more_than_the_page_clock() {
         a_moving_page_draws_once_a_refresh("");
+    }
+
+    /// The read of a committed picture came before GTK gave the view its new size, and GTK logged a critical fault.
+    /// A playtest counts that as an error of the game.
+    #[test]
+    #[ignore = "requires an X11 display with WebKitGTK; run through test:ui-native"]
+    fn a_page_is_drawn_only_after_gtk_gave_it_its_size() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::time::Duration;
+        static FAULTS: AtomicU32 = AtomicU32::new(0);
+        std::env::set_var("TN_UI_WPE", "0");
+        gtk::glib::log_set_default_handler(|domain, level, message| {
+            eprintln!("{} {level:?}: {message}", domain.unwrap_or(""));
+            if level == gtk::glib::LogLevel::Critical {
+                FAULTS.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        let directory = std::env::temp_dir().join(format!("tn-ui-size-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("index.html"), r#"<!doctype html>
+<style>@keyframes go { to { transform: translateX(200px) } }</style>
+<div style="width:64px;height:64px;background:red;animation:go 1s linear infinite alternate"></div>"#).unwrap();
+        let mut overlay = super::spawn(directory.clone(), 320, 180).expect("the page must start");
+        std::thread::sleep(Duration::from_secs(2));
+        for round in 1..=60 {
+            overlay.shared.send(Command::Resize { width: 320 + round % 2 * 64, height: 180 + round % 3 * 20 });
+            std::thread::sleep(Duration::from_millis(u64::from(30 + round % 17)));
+        }
+        overlay.detach();
+        std::fs::remove_dir_all(directory).unwrap();
+        assert_eq!(FAULTS.load(Ordering::Relaxed), 0, "GTK logged critical faults");
     }
 
     /// The page's script and the animation each drew a picture, 85 to 108 a second, and a slow graphics card lost a

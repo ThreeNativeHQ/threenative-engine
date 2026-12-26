@@ -66,6 +66,7 @@ const after = log.slice(log.search(/KILLED \d+/u), log.indexOf("QUIT"));
 assert((after.match(/TICK/gu)?.length ?? 0) >= 4, `the game stood still after its page died: ${why}`);
 // 143 when a wrapper takes the signal.
 assert.match(log, /ENDED (?:0|143)\n/u, `the game did not quit normally after its page died: ${why}`);
+assert.doesNotMatch(log, /-CRITICAL \*\*/u, `GTK or GLib logged a fault: ${why}`);
 if (process.env.TN_UI_PICTURES === "shared")
   assert.deepEqual(log.match(/"pictures":"\w+"/gu), ['"pictures":"shared"'], `the page's pictures did not stay on the card: ${why}`);
 console.log("PASS a select list opens in the page, and the game outlives its page");

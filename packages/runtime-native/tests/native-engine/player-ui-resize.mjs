@@ -66,6 +66,7 @@ for (const [index, [width, height]] of sizes.entries()) {
   assert.deepEqual(seen, ["100", "100", "000", "010", "010", "000", "001", "001", "000", "110", "110", "000"],
     `the page does not fill the window at ${width}x${height} (size ${index}): ${why}`);
 }
+assert.doesNotMatch(log, /-CRITICAL \*\*/u, `GTK or GLib logged a fault: ${why}`);
 if (process.env.TN_UI_PICTURES === "shared")
   assert.deepEqual(log.match(/"pictures":"\w+"/gu), ['"pictures":"shared"'], `the page's pictures did not stay on the card: ${why}`);
 console.log("PASS the page follows the window's size");

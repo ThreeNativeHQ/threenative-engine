@@ -52,6 +52,7 @@ try {
     "ordinary_controls_use_native_focus_and_editing",
     "a_page_frame_is_read_as_soon_as_webkit_commits_it",
     "a_page_that_keeps_talking_does_not_hold_the_exit",
+    "a_page_is_drawn_only_after_gtk_gave_it_its_size",
     ...(wpe
       ? [
           "a_page_whose_pictures_cannot_be_shared_is_shown_and_does_not_grow",
