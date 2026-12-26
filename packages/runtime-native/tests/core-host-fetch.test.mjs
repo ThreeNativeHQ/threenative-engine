@@ -80,6 +80,18 @@ it.each(["picture", "tick"])("loads on when the game's own work spends the budge
   }, { timeout: 500, interval: 1 });
 });
 
+it("compiles a wasm file of the package through the streaming calls that V8 leaves to its embedder", async () => {
+  // (func (export "f") (result i32) i32.const 42)
+  const wasm = Uint8Array.from(Buffer.from("0061736d010000000105016000017f03020100070501016600000a06010400412a0b", "hex"));
+  const { compile, instantiate, Module } = WebAssembly;
+  vi.stubGlobal("WebAssembly", { compile, instantiate, Module });
+  globalThis.tn.loadAsset = () => ({ value: wasm.buffer });
+  await import("../src/engine/player/core-host.mjs");
+  const { instance } = await WebAssembly.instantiateStreaming(globalThis.fetch("tnpk:sim.wasm"));
+  expect(instance.exports.f()).toBe(42);
+  expect(await WebAssembly.compileStreaming(await globalThis.fetch("tnpk:sim.wasm"))).toBeInstanceOf(Module);
+});
+
 it("refuses a network URL by name", async () => {
   await import("../src/engine/player/core-host.mjs");
   await expect(globalThis.fetch("https://example.com/wolf.animal")).rejects.toThrow(/TN_NATIVE_FETCH_NETWORK_UNSUPPORTED/);

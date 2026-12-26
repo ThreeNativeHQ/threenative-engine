@@ -2836,12 +2836,15 @@ int main(int argc, char** argv) {
             // and SDL both take X11 before either starts, even inside a Wayland session.
             SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "x11", SDL_HINT_OVERRIDE);
             setenv("GDK_BACKEND", "x11", 1);
+            // WebKit's GL video sink shows a solid green film with the NVIDIA driver. The page's process inherits this,
+            // and a value of the user stays. Here, because a later setenv would race with other threads.
+            if (std::filesystem::exists("/sys/module/nvidia")) setenv("WEBKIT_GST_DISABLE_GL_SINK", "1", 0);
         }
 #endif
-        configured.uiAttach = [root = uiRoot.string(), cssUi](SDL_Window* window) {
+        configured.uiAttach = [root = uiRoot.string(), cssUi](SDL_Window* window, const std::vector<uint64_t>& layouts) {
             mystral::platform::setUiOverlayWindow(window);
             const bool attached = cssUi ? mystral::platform::attachDesktopCssUi(root)
-                                        : mystral::platform::attachDesktopUiOverlay(root);
+                                        : mystral::platform::attachDesktopUiOverlay(root, layouts);
             if (!attached)
                 std::printf("TN_UI_LOAD_FAILED: the %s UI in %s could not attach\n", cssUi ? "native-css" : "web",
                             root.c_str());

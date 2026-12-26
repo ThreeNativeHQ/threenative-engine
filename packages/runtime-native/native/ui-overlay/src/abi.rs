@@ -42,6 +42,25 @@ pub struct TnUiFrame {
 
 /// Attach the offscreen web view, serving the built UI from `ui_root`.
 ///
+/// `tn_ui_overlay_set_screen` tells what is only known to the game, before `tn_ui_overlay_attach`: the DRM layouts of
+/// a picture that its device imports, best first, and the refresh rate of its screen.
+///
+/// # Safety
+/// `layouts` points at `count` numbers, or is null with a `count` of 0.
+#[no_mangle]
+pub unsafe extern "C" fn tn_ui_overlay_set_screen(
+    layouts: *const u64,
+    count: usize,
+    refresh_mhz: u32,
+) {
+    let layouts = if layouts.is_null() {
+        Vec::new()
+    } else {
+        std::slice::from_raw_parts(layouts, count).to_vec()
+    };
+    crate::wpe::set_screen(layouts, refresh_mhz);
+}
+
 /// `parent` is accepted and unused on Linux: there is no window to attach to any more, and the
 /// signature is shared with the Windows and macOS hosts, which do attach to one.
 ///

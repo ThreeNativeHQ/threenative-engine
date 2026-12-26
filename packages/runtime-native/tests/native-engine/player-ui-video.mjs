@@ -37,7 +37,7 @@ globalThis.__tnUiGameReceive = (frame) => globalThis.tn.log("UI_RECEIVED " + fra
 `);
 await bundleNativeEngine({ entry, outfile, boot: false });
 mkdirSync(resolve(work, "ui"));
-const encoded = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=0x00c000:s=640x360:r=30:d=20",
+const encoded = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=0xc00000:s=640x360:r=30:d=20",
   "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20",
   "-c:v", "libx264", "-profile:v", "high", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
   "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", resolve(work, "ui/film.m4s")], { encoding: "utf8" });
@@ -115,7 +115,8 @@ assert.match(logged, /tone=[1-9]/u, `the page's MP3 file never played: ${why}`);
 const shot = PNG.sync.read(readFileSync(picture));
 const at = (Math.floor(shot.height * 0.45) * shot.width + Math.floor(shot.width / 2)) * 4;
 const [red, green, blue] = shot.data.subarray(at, at + 3);
-assert(green > 120 && red < 80 && blue < 80, `the film is not in the presented frame (centre ${red},${green},${blue}): ${why}`);
+// Red, because an empty YUV picture is green: WebKit's GL video sink showed that on an NVIDIA card.
+assert(red > 120 && green < 80 && blue < 80, `the film is not in the presented frame (centre ${red},${green},${blue}): ${why}`);
 
 rmSync(resolve(work, "gstreamer-1.0"), { force: true });
 const bare = play("bare", '"name":"refused', {
