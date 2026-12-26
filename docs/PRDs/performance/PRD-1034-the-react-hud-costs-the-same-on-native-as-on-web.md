@@ -55,9 +55,9 @@ Owner, 2026-12-26: "we should hold FPS still". The bar: with the HUD on, the gam
 - [x] Closed levers, each measured on that beach or on a page with one moving marker: WebKit without Skia's compositor (76 to 80 frames, 5%), its damage switches (100% of the picture is repainted with each of them), and reading the picture in strips of 64 rows without its empty tiles (the HUD's thread used 31% more processor time in the game, not 40% less).
 - [x] The way around the processor works on this card. WPE WebKit hands each picture over as a DMA-BUF with a fence, and Dawn imports it. 1,645 pictures in three runs: 62 a second, none torn, none empty, 0.85 to 1.36 ms of processor time a picture against about 7.5 ms today.
 - [ ] The player shows a WPE page (`native/ui-overlay/src/wpe.rs`, `GpuResources::copySharedPicture`). A system without WPE keeps the WebKitGTK page. Until the bar holds it needs `TN_UI_WPE=1`.
-- [ ] The bar holds on the beach, twice.
-- [ ] A page in WPE takes keys, keyboard layouts, select lists, sound and video like the WebKitGTK page, and the 11 page tests pass on it.
-- [ ] WPE reaches the player of a game: it is 150 MB, and its processes are looked up in `/usr/lib/wpe-webkit-2.0`.
+- [ ] The bar holds on the beach, twice. First run, 2026-12-26 02:54: void. The graphics card ran out of memory while the game loaded, and the picture was black. On an Intel HD 620 the page uses the memory it uses today (197 MB) and at most 3 picture buffers in 1,600 pictures, with no device error, so the cause is open.
+- [ ] A page in WPE takes keys, keyboard layouts, select lists, sound and video like the WebKitGTK page, and the 11 page tests pass on it. So far `ordinary_controls_use_native_focus_and_editing` and `a_page_that_keeps_talking_does_not_hold_the_exit` pass on both pages, 3 of 3 runs each, software renderer.
+- [ ] WPE reaches the player of a game. Decided 2026-12-26: as a system package, like WebKitGTK today (`wpewebkit` on Arch, `libwpewebkit-2.0-1` on Debian and Ubuntu), and not in the game's download (148 MB, 42 MB packed, and its processes are looked up in a fixed system folder). Without it, or with a version before 2.54, the game keeps the WebKitGTK page. Debian 13 has 2.48, so it stays on that page.
 - [ ] A visual judge that did not write the change returns NEUTRAL or IMPROVEMENT.
 
 ## Acceptance criteria

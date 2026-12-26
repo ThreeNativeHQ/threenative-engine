@@ -85,6 +85,8 @@ macro_rules! api {
 }
 
 api! {
+    webkit_get_major_version: fn() -> c_uint;
+    webkit_get_minor_version: fn() -> c_uint;
     wpe_display_headless_new: fn() -> Ptr;
     wpe_display_set_primary: fn(Ptr);
     wpe_display_connect: fn(Ptr, *mut *mut g::GError) -> c_int;
@@ -600,6 +602,21 @@ pub fn web_thread(
     ready: &Sender<bool>,
 ) -> Option<()> {
     let api = Api::load()?;
+    // SAFETY: two getters without state.
+    let version = unsafe {
+        (
+            (api.webkit_get_major_version)(),
+            (api.webkit_get_minor_version)(),
+        )
+    };
+    if version < (2, 54) {
+        // The classes below have another layout there.
+        eprintln!(
+            "TN_UI_WPE_REFUSED: WPE WebKit {}.{} is older than 2.54",
+            version.0, version.1
+        );
+        return None;
+    }
     gtk::init().ok()?; // the display and its keyboard layout, no widget
     let main_loop = glib::MainLoop::new(None, false);
     // SAFETY: every object here is created, used and released on this thread.
