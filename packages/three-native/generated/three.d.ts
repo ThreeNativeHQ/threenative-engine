@@ -1198,6 +1198,17 @@ clipIntersection: boolean;
 clipShadows: boolean;
 dithering: boolean;
 precision: ("highp" | "mediump" | "lowp") | null;
+allowOverride: boolean;
+blendAlpha: number;
+depthFunc: DepthModes;
+stencilFail: StencilOp;
+stencilFunc: StencilFunc;
+stencilFuncMask: number;
+stencilRef: number;
+stencilWrite: boolean;
+stencilWriteMask: number;
+stencilZFail: StencilOp;
+stencilZPass: StencilOp;
 
   clone(): this;
 
@@ -1650,6 +1661,17 @@ clipIntersection: boolean;
 clipShadows: boolean;
 dithering: boolean;
 precision: ("highp" | "mediump" | "lowp") | null;
+allowOverride: boolean;
+blendAlpha: number;
+depthFunc: DepthModes;
+stencilFail: StencilOp;
+stencilFunc: StencilFunc;
+stencilFuncMask: number;
+stencilRef: number;
+stencilWrite: boolean;
+stencilWriteMask: number;
+stencilZFail: StencilOp;
+stencilZPass: StencilOp;
 
   clone(): this;
 
@@ -1838,6 +1860,17 @@ clipIntersection: boolean;
 clipShadows: boolean;
 dithering: boolean;
 precision: ("highp" | "mediump" | "lowp") | null;
+allowOverride: boolean;
+blendAlpha: number;
+depthFunc: DepthModes;
+stencilFail: StencilOp;
+stencilFunc: StencilFunc;
+stencilFuncMask: number;
+stencilRef: number;
+stencilWrite: boolean;
+stencilWriteMask: number;
+stencilZFail: StencilOp;
+stencilZPass: StencilOp;
 
   clone(): this;
 
@@ -1976,6 +2009,17 @@ clipIntersection: boolean;
 clipShadows: boolean;
 dithering: boolean;
 precision: ("highp" | "mediump" | "lowp") | null;
+allowOverride: boolean;
+blendAlpha: number;
+depthFunc: DepthModes;
+stencilFail: StencilOp;
+stencilFunc: StencilFunc;
+stencilFuncMask: number;
+stencilRef: number;
+stencilWrite: boolean;
+stencilWriteMask: number;
+stencilZFail: StencilOp;
+stencilZPass: StencilOp;
 
   clone(): this;
 
@@ -2402,6 +2446,17 @@ clipIntersection: boolean;
 clipShadows: boolean;
 dithering: boolean;
 precision: ("highp" | "mediump" | "lowp") | null;
+allowOverride: boolean;
+blendAlpha: number;
+depthFunc: DepthModes;
+stencilFail: StencilOp;
+stencilFunc: StencilFunc;
+stencilFuncMask: number;
+stencilRef: number;
+stencilWrite: boolean;
+stencilWriteMask: number;
+stencilZFail: StencilOp;
+stencilZPass: StencilOp;
 
   clone(): this;
 
@@ -2926,6 +2981,17 @@ clipIntersection: boolean;
 clipShadows: boolean;
 dithering: boolean;
 precision: ("highp" | "mediump" | "lowp") | null;
+allowOverride: boolean;
+blendAlpha: number;
+depthFunc: DepthModes;
+stencilFail: StencilOp;
+stencilFunc: StencilFunc;
+stencilFuncMask: number;
+stencilRef: number;
+stencilWrite: boolean;
+stencilWriteMask: number;
+stencilZFail: StencilOp;
+stencilZPass: StencilOp;
 
   clone(): this;
 
@@ -3735,6 +3801,17 @@ clipIntersection: boolean;
 clipShadows: boolean;
 dithering: boolean;
 precision: ("highp" | "mediump" | "lowp") | null;
+allowOverride: boolean;
+blendAlpha: number;
+depthFunc: DepthModes;
+stencilFail: StencilOp;
+stencilFunc: StencilFunc;
+stencilFuncMask: number;
+stencilRef: number;
+stencilWrite: boolean;
+stencilWriteMask: number;
+stencilZFail: StencilOp;
+stencilZPass: StencilOp;
 
   clone(): this;
 
@@ -3797,6 +3874,17 @@ clipIntersection: boolean;
 clipShadows: boolean;
 dithering: boolean;
 precision: ("highp" | "mediump" | "lowp") | null;
+allowOverride: boolean;
+blendAlpha: number;
+depthFunc: DepthModes;
+stencilFail: StencilOp;
+stencilFunc: StencilFunc;
+stencilFuncMask: number;
+stencilRef: number;
+stencilWrite: boolean;
+stencilWriteMask: number;
+stencilZFail: StencilOp;
+stencilZPass: StencilOp;
 
   clone(): this;
 

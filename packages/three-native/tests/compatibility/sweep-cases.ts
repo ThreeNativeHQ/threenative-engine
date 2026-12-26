@@ -4529,10 +4529,17 @@ function fieldCases(
         const target = receiver(ns, className);
         if (
           sample.isMaterial &&
-          /^(clipIntersection|clipShadows|dithering|precision)$/u.test(field)
+          /^(clipIntersection|clipShadows|dithering|precision|allowOverride|depthFunc)$/u.test(
+            field,
+          )
         ) {
           const initial = measure(() => target[field], target);
-          const changed = field === "precision" ? "highp" : true;
+          const [changed, written, edited] =
+            field === "precision"
+              ? ["highp", "mediump", "lowp"]
+              : field === "depthFunc"
+                ? [0, 7, 5]
+                : [!value, !value, value];
           // Bare NodeMaterial has no parameters object. Exercise the setter directly there.
           const source =
             className === "NodeMaterial"
@@ -4547,7 +4554,6 @@ function fieldCases(
           ];
           source[field] = value;
           values.push(Number(source[field] === value));
-          const written = field === "precision" ? "mediump" : true;
           source[field] = written;
           const clone = (source.clone as Fn).call(source) as Obj;
           const copied = (target.copy as Fn).call(target, source);
@@ -4564,14 +4570,20 @@ function fieldCases(
             Number(clone[field] === written),
             Number(target[field] === written),
           );
-          clone[field] = field === "precision" ? "lowp" : false;
+          clone[field] = edited;
           values.push(
-            Number(clone[field] === (field === "precision" ? "lowp" : false)),
+            Number(clone[field] === edited),
             Number(target[field] === written),
             Number(source.version),
             Number(clone.version),
             Number(target.version),
           );
+          if (field === "depthFunc") {
+            for (let mode = 0; mode <= 7; mode++) {
+              source[field] = mode;
+              values.push(Number(source[field] === mode), Number(source.version));
+            }
+          }
           return new ObservedEffect(values);
         }
         if (
@@ -4612,6 +4624,92 @@ function fieldCases(
             Number(target.version),
           );
           return new ObservedEffect(values);
+        }
+        if (sample.isMaterial && field.startsWith("stencil")) {
+          const initial = measure(() => target[field], target);
+          const options: Record<string, boolean | number> = {
+            stencilWriteMask: 0x1234,
+            stencilFunc: 514,
+            stencilRef: -7,
+            stencilFuncMask: 0x5a,
+            stencilFail: 7681,
+            stencilZFail: 34055,
+            stencilZPass: 5386,
+            stencilWrite: true,
+          };
+          if (!Object.hasOwn(options, field)) throw Error(`Unhandled stencil field ${field}`);
+          const source =
+            className === "NodeMaterial"
+              ? receiver(ns, className)
+              : neu(ns, className, { ...options });
+          if (className === "NodeMaterial") Object.assign(source, options);
+          const written = options[field];
+          const intact = (object: Obj) =>
+            Number(Object.entries(options).every(([key, expected]) => object[key] === expected));
+          const values = [
+            Number(initial === value),
+            Number(target[field] === value),
+            Number(Object.keys(source).includes(field)),
+            Number(source[field] === written),
+            intact(source),
+          ];
+          source[field] = value;
+          values.push(Number(source[field] === value));
+          source[field] = written;
+          const clone = (source.clone as Fn).call(source) as Obj;
+          const copied = (target.copy as Fn).call(target, source);
+          values.push(
+            Number(copied === target),
+            Number(clone !== source && clone !== target),
+            intact(source),
+            intact(clone),
+            intact(target),
+          );
+          source[field] = value;
+          values.push(Number(source[field] === value), intact(clone), intact(target));
+          clone[field] = value;
+          values.push(
+            Number(clone[field] === value),
+            intact(target),
+            Number(source.version),
+            Number(clone.version),
+            Number(target.version),
+          );
+          return new ObservedEffect(values);
+        }
+        if (sample.isMaterial && field === "blendAlpha") {
+          const initial = measure(() => target.blendAlpha, target);
+          const source =
+            className === "NodeMaterial"
+              ? receiver(ns, className)
+              : neu(ns, className, { blendAlpha: 0.375 });
+          if (className === "NodeMaterial") source.blendAlpha = 0.375;
+          const values = [
+            Number(initial === value),
+            Number(source.blendAlpha === 0.375),
+            Number(target.blendAlpha === value),
+          ];
+          source.blendAlpha = -0.25;
+          const clone = (source.clone as Fn).call(source) as Obj;
+          const copied = (target.copy as Fn).call(target, source);
+          values.push(
+            Number(copied === target),
+            Number(clone !== source && clone !== target),
+            Number(source.blendAlpha === -0.25),
+            Number(clone.blendAlpha === -0.25),
+            Number(target.blendAlpha === -0.25),
+          );
+          source.blendAlpha = 1.75;
+          clone.blendAlpha = 0;
+          return new ObservedEffect([
+            ...values,
+            Number(source.blendAlpha === 1.75),
+            Number(clone.blendAlpha === 0),
+            Number(target.blendAlpha === -0.25),
+            Number(source.version),
+            Number(clone.version),
+            Number(target.version),
+          ]);
         }
         if (sample.isBufferGeometry && field === "drawRange") {
           const geometry = target as unknown as import("three").BufferGeometry;

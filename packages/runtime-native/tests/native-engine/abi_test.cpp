@@ -679,6 +679,10 @@ void material() {
                 CHECK(tn_get(handle, field, &result, &d.value) == TN_OK);
                 CHECK(result.kind == TN_VALUE_BOOL && bool(result.boolean) == changed);
             }
+            CHECK(tn_get(handle, "depthFunc", &result, &d.value) == TN_OK);
+            CHECK(result.kind == TN_VALUE_NUMBER && result.number == (changed ? 7 : 3));
+            CHECK(tn_get(handle, "allowOverride", &result, &d.value) == TN_OK);
+            CHECK(result.kind == TN_VALUE_BOOL && bool(result.boolean) == !changed);
             CHECK(tn_get(handle, "precision", &result, &d.value) == TN_OK);
             CHECK(changed ? result.kind == TN_VALUE_STRING && text(result) == "highp" : result.kind == TN_VALUE_NULL);
             CHECK(tn_get(handle, "version", &result, &d.value) == TN_OK && result.number == 0);
@@ -686,6 +690,12 @@ void material() {
         checkFields(source, false);
         for (const char* field : {"clipIntersection", "clipShadows", "dithering"})
             CHECK(tn_set(source, field, &on, &d.value) == TN_OK);
+        for (int mode = 0; mode <= 7; ++mode) {
+            const auto depth = num(mode);
+            CHECK(tn_set(source, "depthFunc", &depth, &d.value) == TN_OK);
+            CHECK(tn_get(source, "depthFunc", &result, &d.value) == TN_OK && result.number == mode);
+        }
+        CHECK(tn_set(source, "allowOverride", &off, &d.value) == TN_OK);
         CHECK(tn_set(source, "precision", &high, &d.value) == TN_OK);
         checkFields(source, true);
         CHECK(tn_invoke(source, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
@@ -694,10 +704,56 @@ void material() {
         CHECK(tn_invoke(target, "copy", &from, 1, &result, &d.value) == TN_OK && same(result.handle, target));
         for (const char* field : {"clipIntersection", "clipShadows", "dithering"})
             CHECK(tn_set(source, field, &off, &d.value) == TN_OK);
+        const auto lessEqual = num(3);
+        CHECK(tn_set(source, "depthFunc", &lessEqual, &d.value) == TN_OK);
+        CHECK(tn_set(source, "allowOverride", &on, &d.value) == TN_OK);
         CHECK(tn_set(source, "precision", &clear, &d.value) == TN_OK);
         checkFields(source, false);
         checkFields(target, true);
         checkFields(clone, true);
+    }
+
+    // Each stencil slot has its own value, including masks and the three operations.
+    for (const char* name : {"MeshBasicMaterial", "MeshStandardNodeMaterial", "NodeMaterial"}) {
+        struct Slot { const char* field; double initial, edited; };
+        const Slot slots[] = {
+            {"stencilWriteMask", 255, 0x1234}, {"stencilFunc", 519, 514}, {"stencilRef", 0, -7},
+            {"stencilFuncMask", 255, 0x5a}, {"stencilFail", 7680, 7681},
+            {"stencilZFail", 7680, 34055}, {"stencilZPass", 7680, 5386},
+        };
+        tn_handle_t source{}, target{};
+        CHECK(tn_construct(ctx, name, nullptr, 0, &source, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, name, nullptr, 0, &target, &d.value) == TN_OK);
+        const auto checkStencil = [&](tn_handle_t object, bool changed) {
+            for (const auto& slot : slots) {
+                CHECK(tn_get(object, slot.field, &result, &d.value) == TN_OK);
+                CHECK(result.kind == TN_VALUE_NUMBER && result.number == (changed ? slot.edited : slot.initial));
+            }
+            CHECK(tn_get(object, "stencilWrite", &result, &d.value) == TN_OK);
+            CHECK(result.kind == TN_VALUE_BOOL && bool(result.boolean) == changed);
+            CHECK(tn_get(object, "version", &result, &d.value) == TN_OK && result.number == 0);
+        };
+        const auto writeStencil = [&](bool changed) {
+            for (const auto& slot : slots) {
+                const auto value = num(changed ? slot.edited : slot.initial);
+                CHECK(tn_set(source, slot.field, &value, &d.value) == TN_OK);
+            }
+            const auto enabled = boolean(changed);
+            CHECK(tn_set(source, "stencilWrite", &enabled, &d.value) == TN_OK);
+        };
+        checkStencil(source, false);
+        writeStencil(true);
+        checkStencil(source, true);
+        checkStencil(target, false);
+        CHECK(tn_invoke(source, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto clone = result.handle;
+        const auto from = ref(source);
+        CHECK(tn_invoke(target, "copy", &from, 1, &result, &d.value) == TN_OK && same(result.handle, target));
+        writeStencil(false);
+        checkStencil(source, false);
+        checkStencil(target, true);
+        checkStencil(clone, true);
+        for (const auto object : {source, target, clone}) CHECK(tn_object_release(object, &d.value) == TN_OK);
     }
 
     // A parameters object is out of scope; the no-argument constructor is the only one.
@@ -705,6 +761,31 @@ void material() {
     tn_handle_t refused{};
     CHECK(tn_construct(ctx, "MeshBasicMaterial", &one, 1, &refused, &d.value) == TN_ERROR_UNSUPPORTED);
     CHECK(d.message().find("TN_NATIVE_UNSUPPORTED") != std::string::npos);
+
+    // Constant blend alpha is an unclamped value. It does not tick the public material version.
+    for (const char* name : {"MeshBasicMaterial", "MeshPhysicalNodeMaterial", "NodeMaterial"}) {
+        tn_handle_t source{}, target{};
+        CHECK(tn_construct(ctx, name, nullptr, 0, &source, &d.value) == TN_OK);
+        CHECK(tn_construct(ctx, name, nullptr, 0, &target, &d.value) == TN_OK);
+        const auto alpha = [&](tn_handle_t handle, double expected) {
+            CHECK(tn_get(handle, "blendAlpha", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NUMBER && result.number == expected);
+            CHECK(tn_get(handle, "version", &result, &d.value) == TN_OK && result.number == 0);
+        };
+        alpha(source, 0);
+        const auto negative = num(-0.25), large = num(1.75), reset = num(0), from = ref(source);
+        CHECK(tn_set(source, "blendAlpha", &negative, &d.value) == TN_OK);
+        alpha(source, -0.25);
+        CHECK(tn_invoke(source, "clone", nullptr, 0, &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+        const auto clone = result.handle;
+        CHECK(tn_invoke(target, "copy", &from, 1, &result, &d.value) == TN_OK && same(result.handle, target));
+        CHECK(tn_set(source, "blendAlpha", &large, &d.value) == TN_OK);
+        alpha(source, 1.75);
+        alpha(target, -0.25);
+        CHECK(tn_set(target, "blendAlpha", &reset, &d.value) == TN_OK);
+        alpha(target, 0);
+        alpha(clone, -0.25);
+        for (const auto handle : {source, target, clone}) CHECK(tn_object_release(handle, &d.value) == TN_OK);
+    }
 
     // `material.color = ref` copies through the Store; the member reads back as one alias Ref.
     tn_handle_t paint{};

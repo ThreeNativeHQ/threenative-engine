@@ -1037,9 +1037,11 @@ it("observes layered resize dimensions, attached images, rectangles and disposal
 it("checks material option writes, resets and independent copied state", () => {
   const upstream = { MeshBasicMaterial };
   const cases = buildCases(upstream, new Map()).cases.filter(({ id }) =>
-    /\.(clipIntersection|clipShadows|dithering|precision) \(read\)$/u.test(id),
+    /\.(clipIntersection|clipShadows|dithering|precision|allowOverride|depthFunc) \(read\)$/u.test(
+      id,
+    ),
   );
-  expect(cases).toHaveLength(4);
+  expect(cases).toHaveLength(6);
   expect(Object.values(runCases(cases, upstream, () => upstream).outcomes)).toEqual(
     cases.map(() => "pass"),
   );
@@ -1051,6 +1053,8 @@ it("checks material option writes, resets and independent copied state", () => {
   class DropsFields extends MeshBasicMaterial {
     override copy(source: MeshBasicMaterial) {
       super.copy(source);
+      this.depthFunc = 3;
+      this.allowOverride = true;
       this.clipIntersection = false;
       this.clipShadows = false;
       this.dithering = false;
@@ -1090,6 +1094,29 @@ it("checks line style overrides, edits and independent copies", () => {
   expect(Object.values(runCases(cases, upstream, () => broken).outcomes)).toEqual(
     cases.map(() => "mismatch"),
   );
+});
+
+it("checks blendAlpha defaults, constructor values and independent unclamped copies", () => {
+  const upstream = { MeshBasicMaterial };
+  const id = "MeshBasicMaterial.blendAlpha (read)";
+  const cases = buildCases(upstream, new Map()).cases.filter((one) => one.id === id);
+  const outcome = (candidate: typeof MeshBasicMaterial) =>
+    runCases(cases, upstream, () => ({ MeshBasicMaterial: candidate })).outcomes[id];
+  class DropParameters extends MeshBasicMaterial {
+    constructor(_ignored?: unknown) {
+      super();
+    }
+  }
+  class ClampCopy extends MeshBasicMaterial {
+    override copy(source: MeshBasicMaterial) {
+      super.copy(source);
+      this.blendAlpha = Math.max(0, this.blendAlpha);
+      return this;
+    }
+  }
+  expect(outcome(MeshBasicMaterial)).toBe("pass");
+  expect(outcome(DropParameters)).toBe("mismatch");
+  expect(outcome(ClampCopy)).toBe("mismatch");
 });
 
 it("compares storage dimensions, live image identity and resize disposal on both texture kinds", () => {
@@ -1396,6 +1423,47 @@ it("detects a shared depth source and a reset array wrap mode", () => {
     expect(wrong.outcomes[id]).toBe("mismatch");
     expect(correct.outcomes[id]).toBe("pass");
   }
+});
+
+it("checks all eight independent stencil options, copies and version stability", () => {
+  const upstream = { MeshBasicMaterial };
+  const cases = buildCases(upstream, new Map()).cases.filter(
+    ({ id }) => id.startsWith("MeshBasicMaterial.stencil") && id.endsWith("(read)"),
+  );
+  expect(cases).toHaveLength(8);
+  expect(Object.values(runCases(cases, upstream, () => upstream).outcomes)).toEqual(
+    cases.map(() => "pass"),
+  );
+  class IgnoreOverrides extends MeshBasicMaterial {
+    constructor(_ignored?: unknown) {
+      super();
+    }
+  }
+  class DropOperations extends MeshBasicMaterial {
+    override copy(source: MeshBasicMaterial) {
+      super.copy(source);
+      this.stencilZFail = source.stencilFail;
+      return this;
+    }
+  }
+  class NarrowMask extends MeshBasicMaterial {
+    override copy(source: MeshBasicMaterial) {
+      super.copy(source);
+      this.stencilWriteMask &= 0xff;
+      return this;
+    }
+  }
+  class Dirty extends MeshBasicMaterial {
+    override copy(source: MeshBasicMaterial) {
+      super.copy(source);
+      this.needsUpdate = true;
+      return this;
+    }
+  }
+  for (const wrong of [IgnoreOverrides, DropOperations, NarrowMask, Dirty])
+    expect(
+      Object.values(runCases(cases, upstream, () => ({ MeshBasicMaterial: wrong })).outcomes),
+    ).toEqual(cases.map(() => "mismatch"));
 });
 
 it("checks material identity, version, color ownership and shared texture slots on copy and clone", () => {

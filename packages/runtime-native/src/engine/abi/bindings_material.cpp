@@ -144,13 +144,24 @@ template <auto Field> void warnIgnoredOption(std::string_view type, const char* 
 #endif
 }
 
-template <bool Material::*Field> void materialOption(ClassBinding& b, const char* name) {
+template <bool Material::*Field, bool Default = false> void materialOption(ClassBinding& b, const char* name) {
     b.getters[name] = [](void* self) { return Value::of(as<Material>(self)->*Field); };
     b.setters[name] = [name](void* self, const Value& v) {
         auto& material = *as<Material>(self);
         if (v.kind == Value::Kind::Undefined || v.kind == Value::Kind::Null) return;
         material.*Field = flag(v);
-        if (material.*Field) warnIgnoredOption<Field>(material.typeName(), name);
+        if (material.*Field != Default) warnIgnoredOption<Field>(material.typeName(), name);
+    };
+}
+
+template <double Material::*Field>
+void materialNumberOption(ClassBinding& b, const char* name, double initial) {
+    b.getters[name] = [](void* self) { return Value::of(as<Material>(self)->*Field); };
+    b.setters[name] = [name, initial](void* self, const Value& v) {
+        if (v.kind == Value::Kind::Undefined || v.kind == Value::Kind::Null) return;
+        auto& material = *as<Material>(self);
+        material.*Field = number(v);
+        if (material.*Field != initial) warnIgnoredOption<Field>(material.typeName(), name);
     };
 }
 
@@ -187,6 +198,8 @@ void registerMaterialBase(ClassBinding& b) {
         if (v.kind == Value::Kind::Bool && v.flag) as<Material>(self)->requestUpdate();
     };
 
+    materialNumberOption<&Material::depthFunc>(b, "depthFunc", 3);
+    materialOption<&Material::allowOverride, true>(b, "allowOverride");
     materialOption<&Material::clipIntersection>(b, "clipIntersection");
     materialOption<&Material::clipShadows>(b, "clipShadows");
     materialOption<&Material::dithering>(b, "dithering");
@@ -213,6 +226,14 @@ void registerMaterialBase(ClassBinding& b) {
     materialBool(b, "polygonOffset", &Material::polygonOffset);
     materialNumber(b, "polygonOffsetFactor", &Material::polygonOffsetFactor);
     materialNumber(b, "polygonOffsetUnits", &Material::polygonOffsetUnits);
+    materialNumberOption<&Material::stencilWriteMask>(b, "stencilWriteMask", 0xff);
+    materialNumberOption<&Material::stencilFunc>(b, "stencilFunc", 519);
+    materialNumberOption<&Material::stencilRef>(b, "stencilRef", 0);
+    materialNumberOption<&Material::stencilFuncMask>(b, "stencilFuncMask", 0xff);
+    materialNumberOption<&Material::stencilFail>(b, "stencilFail", 7680);
+    materialNumberOption<&Material::stencilZFail>(b, "stencilZFail", 7680);
+    materialNumberOption<&Material::stencilZPass>(b, "stencilZPass", 7680);
+    materialOption<&Material::stencilWrite>(b, "stencilWrite");
     materialBool(b, "visible", &Material::visible);
     materialBool(b, "toneMapped", &Material::toneMapped);
     materialBool(b, "fog", &Material::fog);
@@ -259,6 +280,7 @@ void registerMaterialBase(ClassBinding& b) {
         as<Material>(self)->blending = static_cast<Blending>(static_cast<int>(blending));
         as<Material>(self)->needsUpdate();
     };
+    materialNumberOption<&Material::blendAlpha>(b, "blendAlpha", 0);
     materialBool(b, "premultipliedAlpha", &Material::premultipliedAlpha);
     // three's CustomBlending factors (ZeroFactor 200 ... OneMinusConstantAlphaFactor 214) and equations (AddEquation 100
     // ... MaxEquation 104); the alpha ones also take null, which uses the colour one.

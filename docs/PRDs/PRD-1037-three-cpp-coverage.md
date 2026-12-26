@@ -383,6 +383,11 @@ Twelve new comparisons failed on each target before the C++ geometry operations 
 - The three power writes matched the current RectAreaLight::setPower binding, receiver and body on both targets. Stale-line, duplicate, getter, swapped-order and wrong-owner controls fail closed. Only the setter was sampled. Ordered matches rose to 6,371 across 136 IDs with 6,948 unsampled.
 - TypeScript, 359 focused tests, ten V8 groups, nine ABI groups, Wasm smoke and registry comparison passed. Native fixtures retained 96 passes and 111 blocks. Both targets pass 13,395/20,893 cases with 566 gaps including class probes, 1,569 unsupported, 4,687 blocked and 744 refused. The full check remains red and both acceptance conditions remain open.
 
+### Material stencil state, depth function, override and blend alpha
+
+- The native material ABI failed the new field checks. Both old engines failed all 143 targeted reads across 13 classes. On the same input shapes and observers, 132 exceptions and 11 mismatches changed to pass on each rebuilt target with no other verdict changes. Shared C++ stores eight stencil fields, depthFunc, allowOverride and blendAlpha through construction, assignment, copy and clone. This covers CPU state only. Both real adapters stayed silent at defaults and warned once per option on repeated nondefault writes. Shading and GPU state remain open.
+- TypeScript, 361 focused tests, ten V8 groups, eight ABI groups, Wasm smoke and registry comparison passed. Native fixtures kept 96 passes and 111 blocks. Direct coverage stayed 1,324/2,727. Both targets pass 13,538/20,893 with 423 gaps including class probes, 1,569 unsupported, 4,687 blocked and 744 refused. 1,304 of 1,728 original Wasm gaps now pass on both. All 6,371 ordered matches were retained across 136 sampled IDs with 6,948 unsampled. The full check remains red. Independent review confirmed the prior math and power checkpoint and identified a camera-transform test gap for project and unproject.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

@@ -112,11 +112,17 @@ public:
      *  worth it where a dense draw covers itself many times over, such as near grass. */
     bool depthPrepass = false;
     // Per-material settings retained by three. The owned renderer does not consume them.
+    double depthFunc = 3;  // LessEqualDepth
+    bool allowOverride = true;
     bool clipIntersection = false, clipShadows = false, dithering = false;
     std::optional<std::string> precision;
     bool depthTest = true;
     bool depthWrite = true;
     bool colorWrite = true;  // three's: false draws depth only, with every colour channel masked
+    // r188 CPU state only. The renderer still ignores stencil operations.
+    double stencilWriteMask = 0xff, stencilFunc = 519, stencilRef = 0, stencilFuncMask = 0xff;
+    double stencilFail = 7680, stencilZFail = 7680, stencilZPass = 7680;
+    bool stencilWrite = false;
     /** three's polygonOffset, polygonOffsetFactor and polygonOffsetUnits: a depth bias. */
     bool polygonOffset = false;
     double polygonOffsetFactor = 0, polygonOffsetUnits = 0;
@@ -129,6 +135,7 @@ public:
      *  takes the colour value, as three's blendSrcAlpha/blendDstAlpha/blendEquationAlpha do. */
     int16_t blendSrc = 204, blendDst = 205, blendEquation = 100;  // SrcAlphaFactor, OneMinusSrcAlphaFactor, AddEquation
     int16_t blendSrcAlpha = -1, blendDstAlpha = -1, blendEquationAlpha = -1;
+    double blendAlpha = 0;  // r188 constant blend alpha. Stored only, not consumed by the renderer.
     /** Everything besides `blending` that picks the blend state, packed for keys: premultipliedAlpha in bit 54, then
      *  blendSrc, blendDst, blendEquation, blendSrcAlpha, blendDstAlpha, blendEquationAlpha, 9 bits each, value + 1. */
     [[nodiscard]] uint64_t blendFactors() const {
