@@ -5549,6 +5549,20 @@ void overlayOverFrame() {
     CHECK(renderer.overlayUploads() == uploads);  // the same version: no copy
     renderer.setOverlay(page.data(), 4, 4, 2);
     CHECK(renderer.overlayUploads() == uploads + 1);
+    // Only the parts that changed go to the graphics card, and only over the version that they changed from.
+    std::vector<uint8_t> blue(page.size());
+    for (size_t i = 0; i < blue.size(); i += 4) blue[i + 2] = blue[i + 3] = 128;
+    const uint64_t whole = renderer.gpu().texturePartBytes();
+    renderer.setOverlay(blue.data(), 4, 4, 3, 0, false, {{0, 0, 1, 1}}, 2);
+    CHECK(renderer.gpu().texturePartBytes() == whole + 4);
+    CHECK(frame() == over);  // the centre lies outside the part: the page there is the old one
+    renderer.setOverlay(blue.data(), 4, 4, 4, 0, false, {{1, 1, 3, 2}, {1, 3, 1, 1}}, 3);
+    CHECK(renderer.gpu().texturePartBytes() == whole + 4 + 28);
+    const auto moved = frame();
+    CHECK(std::abs(moved[2] - blend(128, world[2])) <= 2 && std::abs(moved[0] - blend(0, world[0])) <= 2);
+    renderer.setOverlay(page.data(), 4, 4, 6, 0, false, {{0, 0, 1, 1}}, 5);  // version 5 was never shown here
+    CHECK(renderer.gpu().texturePartBytes() == whole + 4 + 28 + 64);
+    CHECK(frame() == over);
     renderer.setOverlay(nullptr, 0, 0, 0);
     const auto back = frame();
     CHECK(back == world);
