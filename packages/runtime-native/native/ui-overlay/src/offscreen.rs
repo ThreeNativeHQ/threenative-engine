@@ -2032,14 +2032,14 @@ send('loaded');
         let mut overlay = started.expect("WebKit must start");
         wait(&overlay.shared, "loaded");
         for (kind, buttons) in [("pointerdown", 1), ("pointerup", 0)] {
-            overlay.shared.push_command(Command::Pointer {
+            overlay.shared.send(Command::Pointer {
                 kind: kind.into(), nx: 0.1, ny: 0.08, buttons, pointer_id: 1,
             });
         }
         wait(&overlay.shared, "focused");
         let key = |keycode, modifiers, group| {
             for down in [true, false] {
-                overlay.shared.push_command(Command::Key {
+                overlay.shared.send(Command::Key {
                     keycode, modifiers, group, time: 0, down,
                 });
             }
@@ -2061,19 +2061,19 @@ send('loaded');
         key(53, 0, 0); // Cancelled X.
         wait(&overlay.shared, "cancelled");
         for (kind, buttons) in [("pointerdown", 1), ("pointerup", 0)] {
-            overlay.shared.push_command(Command::Pointer {
+            overlay.shared.send(Command::Pointer {
                 kind: kind.into(), nx: 0.4, ny: 0.08, buttons, pointer_id: 1,
             });
         }
         wait(&overlay.shared, "done=A");
         assert!(!overlay.shared.keyboard_captured());
         for (kind, buttons) in [("pointerdown", 1), ("pointerup", 0)] {
-            overlay.shared.push_command(Command::Pointer {
+            overlay.shared.send(Command::Pointer {
                 kind: kind.into(), nx: 0.1, ny: 0.08, buttons, pointer_id: 1,
             });
         }
         wait(&overlay.shared, "focused");
-        overlay.shared.push_command(Command::Pointer {
+        overlay.shared.send(Command::Pointer {
             kind: "pointercancel".into(), nx: 0.8, ny: 0.8, buttons: 0, pointer_id: 1,
         });
         wait(&overlay.shared, "blurred");

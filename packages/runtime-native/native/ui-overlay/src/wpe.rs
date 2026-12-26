@@ -103,6 +103,7 @@ api! {
     wpe_view_event: fn(Ptr, Ptr);
     wpe_event_pointer_button_new: fn(c_int, Ptr, c_int, u32, c_uint, c_uint, c_double, c_double, c_uint) -> Ptr;
     wpe_event_pointer_move_new: fn(c_int, Ptr, c_int, u32, c_uint, c_double, c_double, c_double, c_double) -> Ptr;
+    wpe_event_keyboard_new: fn(c_int, Ptr, c_int, u32, c_uint, c_uint, c_uint) -> Ptr;
     wpe_event_unref: fn(Ptr);
     wpe_buffer_dma_buf_get_type: fn() -> usize;
     wpe_buffer_get_width: fn(Ptr) -> c_int;
@@ -380,6 +381,34 @@ impl Page {
     }
 }
 
+impl Page {
+    /// An X11 key. GDK reads the keyboard layout, as for the WebKitGTK page: both count keys and symbols as X11.
+    fn key(&self, keycode: u32, state: u32, group: u32, time: u32, down: bool) {
+        let Some(keymap) = gtk::gdk::Display::default()
+            .and_then(|display| gtk::gdk::Keymap::for_display(&display))
+        else {
+            return;
+        };
+        let held = gtk::gdk::ModifierType::from_bits_truncate(state);
+        let Some((symbol, _, _, _)) = keymap.translate_keyboard_state(keycode, held, group as i32)
+        else {
+            return;
+        };
+        // X11 has Shift, Lock, Control, Alt, Super in bits 0, 1, 2, 3, 6; WPE Control, Shift, Alt, Meta, Lock in 0 to 4.
+        let bit = |from: u32, to: u32| (state >> from & 1) << to;
+        let modifiers = bit(2, 0) | bit(0, 1) | bit(3, 2) | bit(6, 3) | bit(1, 4);
+        // SAFETY: the view is live, and the event is released after the view took it.
+        unsafe {
+            let kind = if down { 7 } else { 8 };
+            let event = (self.api.wpe_event_keyboard_new)(
+                kind, self.wpe, 0, time, modifiers, keycode, symbol,
+            );
+            (self.api.wpe_view_event)(self.wpe, event);
+            (self.api.wpe_event_unref)(event);
+        }
+    }
+}
+
 /// Runs the commands the game queued. Called on the web thread.
 pub fn service() {
     Page::with(|page| {
@@ -411,7 +440,13 @@ pub fn service() {
                     buttons,
                     ..
                 } => page.pointer(&kind, nx, ny, buttons),
-                Command::Key { .. } => {}
+                Command::Key {
+                    keycode,
+                    modifiers,
+                    group,
+                    time,
+                    down,
+                } => page.key(keycode, modifiers, group, time, down),
             }
         }
     });
@@ -555,6 +590,7 @@ pub fn web_thread(
     ready: &Sender<bool>,
 ) -> Option<()> {
     let api = Api::load()?;
+    gtk::init().ok()?; // the display and its keyboard layout, no widget
     let main_loop = glib::MainLoop::new(None, false);
     // SAFETY: every object here is created, used and released on this thread.
     unsafe {
