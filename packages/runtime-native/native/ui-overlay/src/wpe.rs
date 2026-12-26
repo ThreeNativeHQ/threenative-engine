@@ -123,6 +123,7 @@ api! {
     webkit_user_script_new: fn(*const c_char, c_int, c_int, Ptr, Ptr) -> Ptr;
     webkit_website_policies_get_type: fn() -> usize;
     webkit_web_view_get_wpe_view: fn(Ptr) -> Ptr;
+    webkit_web_view_get_settings: fn(Ptr) -> Ptr;
     webkit_web_view_set_background_color: fn(Ptr, *const [c_double; 4]);
     webkit_web_view_load_uri: fn(Ptr, *const c_char);
     webkit_web_view_stop_loading: fn(Ptr);
@@ -468,6 +469,16 @@ unsafe extern "C" fn message(_manager: Ptr, value: Ptr, focus: Ptr) {
     });
 }
 
+/// The page's process is gone, and the page with it. `reason` is a number in the place of the pointer.
+unsafe extern "C" fn terminated(_view: Ptr, reason: Ptr, _: Ptr) {
+    eprintln!(
+        "TN_UI_WPE_PAGE_DIED: {}",
+        ["crashed", "used too much memory", "was ended"]
+            .get(reason as usize)
+            .unwrap_or(&"?")
+    );
+}
+
 unsafe extern "C" fn serve(request: Ptr, _: Ptr) {
     use glib::translate::*;
     Page::with(|page| {
@@ -606,6 +617,13 @@ pub fn web_thread(
             manager,
             (api.webkit_user_script_new)(select.as_ptr(), 1, 0, null_mut(), null_mut()),
         );
+        // Without an audio sink the page's process dies on the first media element that loads, so on such a
+        // system none does: each one fails as it does for a film that a browser cannot decode.
+        let mut policy = null::<c_char>();
+        if !offscreen::gstreamer_has(c"autoaudiosink") {
+            eprintln!("{}", offscreen::MEDIA_UNAVAILABLE);
+            policy = c"media-src 'none'".as_ptr();
+        }
         let policies = gobject::g_object_new(
             (api.webkit_website_policies_get_type)(),
             c"autoplay".as_ptr(),
@@ -622,10 +640,21 @@ pub fn web_thread(
             manager,
             c"website-policies".as_ptr(),
             policies,
+            c"default-content-security-policy".as_ptr(),
+            policy,
             null::<c_char>(),
         )
         .cast();
         (api.webkit_web_view_set_background_color)(view, &[0.0; 4]);
+        let settings = (api.webkit_web_view_get_settings)(view);
+        let set = |name: &CStr, on: c_int| {
+            gobject::g_object_set(settings.cast(), name.as_ptr(), on, null::<c_char>())
+        };
+        set(
+            c"enable-write-console-messages-to-stdout",
+            c_int::from(std::env::var_os("TN_UI_CONSOLE").is_some()),
+        );
+        connect(view, c"web-process-terminated", terminated, null_mut());
         let wpe = (api.webkit_web_view_get_wpe_view)(view);
         let class = (*wpe.cast::<gobject::GTypeInstance>())
             .g_class

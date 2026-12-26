@@ -640,10 +640,7 @@ fn web_thread(
     // the page is told: `play()` rejects, as a browser's does for a film it cannot decode.
     let media = gstreamer_has(c"autoaudiosink");
     if !media {
-        eprintln!(
-            "TN_UI_MEDIA_UNAVAILABLE: the page's video and audio do not play: GStreamer has no autoaudiosink. \
-             Install gst-plugins-good and gst-plugins-base (Debian: gstreamer1.0-plugins-good, -base)."
-        );
+        eprintln!("{MEDIA_UNAVAILABLE}");
         content_manager.add_script(&webkit2gtk::UserScript::new(
             "HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException('no media backend', 'NotSupportedError'));",
             webkit2gtk::UserContentInjectedFrames::AllFrames,
@@ -736,8 +733,11 @@ fn read_frames_as_committed(window: &gtk::OffscreenWindow) {
     window.freeze_updates();
 }
 
+pub(crate) const MEDIA_UNAVAILABLE: &str = "TN_UI_MEDIA_UNAVAILABLE: the page's video and audio do not play: GStreamer has no autoaudiosink. \
+     Install gst-plugins-good and gst-plugins-base (Debian: gstreamer1.0-plugins-good, -base).";
+
 /// Whether GStreamer, which WebKitGTK plays media with and has already linked, has `element`.
-fn gstreamer_has(element: &std::ffi::CStr) -> bool {
+pub(crate) fn gstreamer_has(element: &std::ffi::CStr) -> bool {
     use std::ffi::{c_char, c_int, c_void};
     extern "C" {
         fn dlopen(file: *const c_char, mode: c_int) -> *mut c_void;
