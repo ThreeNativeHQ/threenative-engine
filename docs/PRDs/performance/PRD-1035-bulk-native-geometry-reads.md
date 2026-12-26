@@ -33,7 +33,7 @@ engines. This is a load/assembly lever, not evidence of a per-frame rendering bo
 
 ### Phase 2 — qualify the engine change
 
-- [x] Run all twelve existing geometry edge cases on both arms, including expanded controls. proof: standalone build of `geometry_edges_test.cpp`, 12/12 on both; ASan/UBSan 12/12 on the candidate (LeakSanitizer unavailable under sandbox ptrace).
+- [x] Run all thirteen geometry edge cases on both arms, including expanded controls. proof: standalone build of `geometry_edges_test.cpp`, 13/13 on both; ASan/UBSan 13/13 on the candidate (LeakSanitizer unavailable under sandbox ptrace).
 - [ ] Refresh native coverage using the exact candidate and verify the full native suite. proof: `pnpm --filter @threenative/runtime-native native:coverage`.
 - [ ] Measure the equivalent production game load on a real graphics adapter, with matched assets. proof: existing packed-game playtest and loading report on both arms.
 
@@ -331,6 +331,34 @@ Reproducer: `bash benchmark/geometry-cpu/run-streaming-cull.sh /tmp/streaming-cu
    no gain or meaningful regression established there. Actual renderer component only, not
    pipeline creation, frame time or GPU performance. Reproduce:
    `bash benchmark/geometry-cpu/run-instance-mask.sh /tmp/instance-mask 3 /path/to/pinned-dawn`.
+
+- [x] Native x86 SSE2 bounding-box scan (proof: ordered_float_bounds and paired-bounds-simd.py): compare the three float axes at once, with scalar
+  tail, exact ties (including signed zero), and non-finite fallback. AABB construction is used
+  in both geometry box and sphere creation. The fourth lane is masked and the final vertex is
+  scalar, preventing an overread or interpretation of padding. Other architectures keep the
+  existing scalar implementation. An ordered scalar oracle covers 120 stride/count/edge cases
+  and non-finite positions, signed zero, read-only operation and partial tails. All 13 geometry
+  cases pass baseline/candidate and candidate ASan/UBSan (leak detection disabled).
+
+  | Vertices / stride / method | Before (ms) | After (ms) | Pairs beyond noise |
+  | --- | ---: | ---: | ---: |
+  | 8 / 3 / box | 0.0000605 | 0.0000470 | 4/5 |
+  | 4,096 / 3 / box | 0.011696 | 0.003141 | 5/5 |
+  | 65,536 / 3 / box | 0.188077 | 0.061663 | 5/5 |
+  | 262,144 / 3 / box | 0.818659 | 0.248147 | 5/5 |
+  | 65,536 / 4 / box | 0.379500 | 0.108861 | 4/5 |
+  | 4,096 / 3 / sphere | 0.019513 | 0.011285 | 0/5 |
+  | 65,536 / 3 / sphere | 0.330623 | 0.194223 | 5/5 |
+  | 262,144 / 3 / sphere | 1.308218 | 0.776333 | 5/5 |
+  | 4,096 / 3 / non-finite box | 0.073436 | 0.064541 | 5/5 |
+
+  All 1,080 paired output digests match. Small sphere timings are inconclusive. Portable
+  Linux x86 component benchmark only; the Wasm, ARM and hardware game results remain unmeasured.
+  Reproduce: `bash benchmark/geometry-cpu/run-bounds-simd.sh /tmp/bounds-simd 3`.
+  [Raw observations](../../../benchmark/geometry-cpu/results-bounds-simd-2026-12-26.json).
+  Rejected additional per-row geometry-handle memoization and specialized matrix-column sync:
+  steady selection did not reproducibly improve ordinary and mixed rows. A storage usage lookup
+  cache also regressed larger workloads and is not shipped.
 
 Remaining work: current hardware first-use trace; per-store content duplicate and use chronology;
 actual settlement A/B; draw-plan miss counters and targeted reuse; image
