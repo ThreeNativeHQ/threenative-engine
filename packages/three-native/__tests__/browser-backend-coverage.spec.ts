@@ -408,6 +408,8 @@ interface IAttribute {
   setX(index: number, value: number): unknown;
   setY(index: number, value: number): unknown;
   setXYZ(index: number, x: number, y: number, z: number): unknown;
+  set(values: ArrayLike<number>, offset?: number): unknown;
+  copyArray(values: ArrayLike<number>): unknown;
   copyAt(index: number, attribute: unknown, source: number): unknown;
   addUpdateRange(start: number, count: number): unknown;
   clearUpdateRanges(): unknown;
@@ -596,6 +598,10 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
         case "copy":
           store(self).set(store(args[0] as IEngineRef) as never);
           updateRanges.delete(self.key);
+          return null;
+        case "copyArray":
+        case "set":
+          store(self).set(args[0] as number[], method === "set" ? Number(args[1]) : 0);
           return null;
         case "copyAt": {
           const source = args[1] as IEngineRef;
@@ -947,6 +953,31 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
     expect(counts.reads).toBeLessThan(300 * 3000);
   });
 
+  it("does not enqueue a full array upload for a short or rejected write", () => {
+    const { classes, flush, counts } = facade();
+    const Attribute = attributeClass(classes);
+    const dest = new Attribute(new Float32Array(3000), 3);
+    flush();
+    const before = counts.writes;
+    dest.set([1, 2], 3);
+    expect(() => dest.set([1, 2], 2999)).toThrow(RangeError);
+    flush();
+    expect(counts.writes).toBe(before);
+  });
+
+  it("keeps bulk writes at their element offset without losing adjacent caller edits", () => {
+    const { classes } = facade();
+    const Attribute = attributeClass(classes);
+    const attribute = new Attribute(new Float32Array(6), 3);
+    const held = attribute.array;
+    held[5] = 99;
+    attribute.set(new Float32Array([4, 5, 6, 7]).subarray(1, 3), 2.75);
+    attribute.copyArray([8, 9]);
+    attribute.set([], 6);
+    expect(Array.from(held)).toEqual([8, 9, 5, 6, 0, 99]);
+    expect(attribute.array).toBe(held);
+  });
+
   it("uploads the destination width when copyAt reads across source items", () => {
     const { classes } = facade();
     const Attribute = attributeClass(classes);
@@ -1085,6 +1116,12 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
     expect(p.getX(0)).toBe(new Half([value])[0]);
     p.setComponent(0, 1, -value);
     expect(p.getY(0)).toBe(new Half([-value])[0]);
+    const values = [value];
+    p.set(values, 2);
+    p.copyArray([-value]);
+    expect(p.getZ(0)).toBe(new Half([value])[0]);
+    expect(p.getX(0)).toBe(new Half([-value])[0]);
+    expect(values).toEqual([value]);
   });
 
   it("leaves a fractional component absent without refreshing a nonexistent lane", () => {

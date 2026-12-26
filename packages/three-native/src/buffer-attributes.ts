@@ -51,3 +51,25 @@ export function defineUploadCallbacks(classes: readonly unknown[]): void {
       });
   }
 }
+
+/** Plain array-like inputs need numeric slots, not the ABI's options-object encoding. */
+export function defineBulkWrites(prototype: object, length: (target: object) => number): void {
+  for (const name of ["set", "copyArray"]) {
+    const write = Object.getOwnPropertyDescriptor(prototype, name)?.value;
+    if (typeof write !== "function") continue;
+    Object.defineProperty(prototype, name, {
+      value(this: object, input: ArrayLike<number>, offset = 0) {
+        const at = name === "set" ? Math.trunc(offset) || 0 : 0;
+        const count = Math.max(0, Math.trunc(input.length) || 0);
+        const capacity = length(this);
+        if (at < 0 || at > capacity || count > capacity - at)
+          throw new RangeError("Source exceeds buffer attribute");
+        const source =
+          Array.isArray(input) || (ArrayBuffer.isView(input) && !(input instanceof DataView))
+            ? input
+            : Array.from({ length: count }, (_, i) => Number(input[i]));
+        return name === "set" ? write.call(this, source, at) : write.call(this, source);
+      },
+    });
+  }
+}

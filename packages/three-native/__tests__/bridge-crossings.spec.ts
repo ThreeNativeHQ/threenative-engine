@@ -377,6 +377,33 @@ function growableModule() {
   return { module, grow };
 }
 
+it("keeps all four attribute view words clear of the handle and restores clamped bytes", () => {
+  const { module } = growableModule();
+  const self = { key: "5:0:1:1", type: 5 };
+  const released: number[] = [];
+  let tag = 8;
+  module._tnw_attribute_view = (handle, out) => {
+    const handleBytes = module.HEAPU8.slice(handle, handle + 12);
+    const view = new DataView(module.HEAPU8.buffer);
+    view.setBigUint64(out, 1024n, true);
+    view.setBigUint64(out + 8, 4n, true);
+    view.setBigUint64(out + 16, BigInt(tag), true);
+    view.setBigUint64(out + 24, 123n, true);
+    expect(module.HEAPU8.subarray(handle, handle + 12)).toEqual(handleBytes);
+    return 42;
+  };
+  module._tnw_attribute_view_release = (lease) => released.push(lease);
+  const runtime = createWasmRuntime(module);
+  const values = new Float64Array([-1, 2.5, 3.5, 258]);
+  runtime.attributeWrite?.(self, values);
+  expect(runtime.attributeArray?.(self)).toEqual(new Uint8ClampedArray(values));
+  expect(runtime.attributeArray?.(self, 1, 2)).toBeInstanceOf(Uint8ClampedArray);
+  tag = 3;
+  runtime.attributeWrite?.(self, values);
+  expect(runtime.attributeArray?.(self)).toEqual(new Uint8Array(values));
+  expect(released).toEqual([42, 42, 42, 42, 42]);
+});
+
 describe("Wasm memory growth under the bridge", () => {
   // The threaded build's memory is shared, and a pool worker can grow it. Emscripten refreshes a
   // thread's views only inside its own glue, so this thread's HEAPU8 stays at the old length while the

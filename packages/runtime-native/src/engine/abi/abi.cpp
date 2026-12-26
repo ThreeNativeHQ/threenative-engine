@@ -1521,8 +1521,8 @@ extern "C" tn_status_t tn_tsl_compile(tn_handle_t material, const char* wgsl_pat
 // with a typed array over the attribute's own storage, so an element write is a write to the
 // attribute. The view leases the store, so it cannot reallocate under the view, until
 // tnw_attribute_view_release. out[0] is the data address, out[1] the element count, out[2] the
-// Scalar and out[3] the store's write count, which the view itself leaves: the JS side writes through
-// it only the copy it keeps. The result is the lease (0: not an attribute).
+// view tag (Scalar or 8 for Uint8ClampedArray) and out[3] the store's write count. The view itself
+// leaves that count unchanged. The result is the lease (0: not an attribute).
 extern "C" uintptr_t tnw_attribute_view(const tn_handle_t* attribute, uint64_t* out) {
     tn::binding::Object* object = attribute ? tn::abi::objectOf(*attribute) : nullptr;
     if (object == nullptr || out == nullptr) return 0;
@@ -1534,7 +1534,7 @@ extern "C" uintptr_t tnw_attribute_view(const tn_handle_t* attribute, uint64_t* 
     store->acquireLease();
     out[0] = reinterpret_cast<uintptr_t>(std::as_const(*store).data());
     out[1] = store->count();
-    out[2] = static_cast<uint64_t>(store->scalar());
+    out[2] = store->clamped() ? 8 : static_cast<uint64_t>(store->scalar());
     out[3] = store->writes();
     return reinterpret_cast<uintptr_t>(new std::shared_ptr<tn::engine::BufferStore>(std::move(store)));
 }

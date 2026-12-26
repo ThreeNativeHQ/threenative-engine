@@ -40,6 +40,7 @@ import {
   defineValueViews,
   valuePlans,
 } from "./browser-value-views.js";
+import { defineBulkWrites } from "./buffer-attributes.js";
 import { debugTelemetry, debugWritesRequested } from "./debug-telemetry.js";
 import { disposeObject } from "./object-surface.js";
 import { isCustomMrtOutput } from "./pass-node.js";
@@ -985,6 +986,8 @@ export function defineBrowserClasses(
     "setXYZW",
     "setComponent",
     "copyAt",
+    "set",
+    "copyArray",
   ]);
   const transformMethods = new Set([
     "applyMatrix3",
@@ -1119,6 +1122,7 @@ export function defineBrowserClasses(
       // kept arrays: a geometry transform sends and refreshes its attributes' shadows. The three
       // kinds are exclusive, so an attribute setter never enumerates a geometry and vice versa.
       const rangeMethod = attributeClass && rangeMethods.has(method);
+      const bulk = attributeClass && (method === "set" || method === "copyArray");
       const transformMethod = attributeClass && transformMethods.has(method);
       // Update-range bookkeeping reads no attribute bytes, so it flushes no shadow: a streamed batch
       // that clears and re-adds its range each write sent every pending array, whole, twice.
@@ -1192,11 +1196,13 @@ export function defineBrowserClasses(
             halfLane &&
             arrays.get(this)?.array instanceof HalfArray
           ) {
-            for (let i = method === "setComponent" ? 2 : 1; i < args.length; i++) {
-              if (typeof args[i] !== "number") continue;
-              halfLane[0] = Number(args[i]);
-              args[i] = halfLane[0];
-            }
+            if (bulk) args[0] = new HalfArray(args[0] as ArrayLike<number>);
+            else
+              for (let i = method === "setComponent" ? 2 : 1; i < args.length; i++) {
+                if (typeof args[i] !== "number") continue;
+                halfLane[0] = Number(args[i]);
+                args[i] = halfLane[0];
+              }
           }
           // three's toArray(array, offset) writes the lanes into the array it is given and answers that array; the
           // engine answers a new one, since a plain array crosses by value.
@@ -1364,7 +1370,7 @@ export function defineBrowserClasses(
                 Number(args[0]) >= 0 &&
                 Number.isFinite(offset) &&
                 !Number.isInteger(offset);
-              if (!absent) syncRange(this, entry, offset, count);
+              if (!absent && !(bulk && count === 0)) syncRange(this, entry, offset, count);
             }
           } else if (transformMethod) {
             const entry = arrays.get(this);
@@ -2154,7 +2160,14 @@ export function defineBrowserClasses(
   let draws = 0;
   for (const name of ATTRIBUTE_CLASSES) {
     const cls = classes[name];
-    if (cls !== undefined) withUpdateRanges(cls.prototype);
+    if (cls !== undefined) {
+      withUpdateRanges(cls.prototype);
+      defineBulkWrites(
+        cls.prototype,
+        (target) =>
+          arrays.get(target)?.array.length ?? Number(runtime.get(refOf(target), "array.length")),
+      );
+    }
   }
   const firstSends = new WeakMap<object, number>();
   if (attributeArray !== undefined && attributeWrite !== undefined) {

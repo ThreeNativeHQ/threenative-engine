@@ -17,7 +17,7 @@ import { defineGridHelper } from "../../../../three-native/src/grid-helper.ts";
 import { AnimationUtils, defineCreateInterpolant } from "../../../../three-native/src/animation-utils.ts";
 import { defineBox2 } from "../../../../three-native/src/box2.ts";
 import { ATTRIBUTE_CLASSES, denormalize } from "../../../../three-native/src/browser-attribute-sync.ts";
-import { defineFloat16BufferAttribute, defineTypedBufferAttribute, defineUploadCallbacks } from "../../../../three-native/src/buffer-attributes.ts";
+import { defineFloat16BufferAttribute, defineTypedBufferAttribute, defineUploadCallbacks, defineBulkWrites } from "../../../../three-native/src/buffer-attributes.ts";
 import { defineEdgesGeometry } from "../../../../three-native/src/edges-geometry.ts";
 import { defineLayeredTargets } from "../../../../three-native/src/render-target.ts";
 import { defineUnsupportedFieldWarnings } from "../../../../three-native/src/unsupported-fields.ts";
@@ -307,6 +307,7 @@ function readAttributesInJs(prototype) {
         field.set.call(this, value);
       },
     });
+  defineBulkWrites(prototype, (target) => target.__view.length);
   const copy = find("copy").value;
   const read = (attribute, index, lane) => {
     const { array, itemSize, normalized } = shapeOf(attribute);

@@ -351,7 +351,8 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
       const call = abi._tnw_attribute_view;
       if (call === undefined)
         throw new TypeError("TN_WASM_MODULE: this module exports no attribute views");
-      const out = alloc(24);
+      // Four uint64 words: address, count, view tag and write count.
+      const out = alloc(32);
       const lease = call(handleOf(self), out);
       if (lease === 0) throw new TypeError("TN_NATIVE_UNSUPPORTED array: not an attribute");
       try {
@@ -359,7 +360,7 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
         const [address, count, scalar] = [0, 8, 16].map((at) =>
           Number(v.getBigUint64(out + at, true)),
         );
-        const Typed = SCALARS[scalar ?? -1];
+        const Typed = scalar === 8 ? Uint8ClampedArray : SCALARS[scalar ?? -1];
         if (Typed === undefined)
           throw new TypeError(`TN_NATIVE_UNSUPPORTED array: scalar ${String(scalar)}`);
         reach((address ?? 0) + (count ?? 0) * Typed.BYTES_PER_ELEMENT);

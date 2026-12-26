@@ -96,6 +96,15 @@ int64_t jsToInteger(double value, int bits, bool isSigned) {
     return static_cast<int64_t>(wrapped);
 }
 
+// ECMAScript ToUint8Clamp rounds exact halves to even, independent of the host rounding mode.
+uint8_t jsToUint8Clamp(double value) {
+    if (!(value > 0)) return 0;  // includes NaN
+    if (value >= 255) return 255;
+    const auto lower = static_cast<uint8_t>(value);
+    const double midpoint = lower + 0.5;
+    return static_cast<uint8_t>(lower + (value > midpoint || (value == midpoint && (lower & 1))));
+}
+
 // One typed write loop for a freshly sized store: `values.size()` equals the store's count, so
 // the per-element bounds check and validate of `setRaw` are dead weight over a million elements.
 template <typename T, typename Source, typename Convert>
@@ -227,7 +236,9 @@ void BufferAttribute::setRaw(uint64_t elementIndex, double value) {
         case Scalar::F32: return storeValue(*store, elementIndex, static_cast<float>(value));
         case Scalar::F64: return storeValue(*store, elementIndex, value);
         case Scalar::I8: return storeValue(*store, elementIndex, static_cast<int8_t>(jsToInteger(value, 8, true)));
-        case Scalar::U8: return storeValue(*store, elementIndex, static_cast<uint8_t>(jsToInteger(value, 8, false)));
+        case Scalar::U8:
+            return storeValue(*store, elementIndex, store->clamped() ? jsToUint8Clamp(value)
+                                                                    : static_cast<uint8_t>(jsToInteger(value, 8, false)));
         case Scalar::I16: return storeValue(*store, elementIndex, static_cast<int16_t>(jsToInteger(value, 16, true)));
         case Scalar::U16: return storeValue(*store, elementIndex, static_cast<uint16_t>(jsToInteger(value, 16, false)));
         case Scalar::I32: return storeValue(*store, elementIndex, static_cast<int32_t>(jsToInteger(value, 32, true)));
@@ -358,7 +369,12 @@ BufferAttribute& BufferAttribute::setXYZ(uint64_t index, double x, double y, dou
     }
     if (const uint64_t offset = itemOffset(*store, itemSize, index); offset != kNoItem) {
         const double xyz[3] = {normalize(x), normalize(y), normalize(z)};
-        writeThree(store->scalar(), store->data() + offset, xyz);
+        if (store->clamped()) {
+            const uint8_t bytes[3] = {jsToUint8Clamp(xyz[0]), jsToUint8Clamp(xyz[1]), jsToUint8Clamp(xyz[2])};
+            std::memcpy(store->data() + offset, bytes, sizeof(bytes));
+        } else {
+            writeThree(store->scalar(), store->data() + offset, xyz);
+        }
         return *this;
     }
     index *= static_cast<uint64_t>(itemSize);
@@ -415,6 +431,18 @@ Vector3& BufferAttribute::getXYZ(uint64_t index, Vector3& target) const {
     target.y = getY(index);
     target.z = getZ(index);
     return target;
+}
+
+bool BufferAttribute::set(std::span<const double> values, uint64_t offset) {
+    TN_TRACE_OPERATION();
+    if (offset > store->count() || values.size() > store->count() - offset) return false;
+    for (const double value : values) setRaw(offset++, value);
+    return true;
+}
+
+bool BufferAttribute::copyArray(std::span<const double> values) {
+    TN_TRACE_OPERATION();
+    return set(values);
 }
 
 BufferAttribute& BufferAttribute::copyAt(uint64_t index1, const BufferAttribute& attribute,
@@ -741,6 +769,7 @@ void BufferGeometry::normalizeNormals() {
 
 std::shared_ptr<BufferAttribute> BufferAttribute::clone() const {
     auto copy = std::make_shared<BufferAttribute>(store->scalar(), store->count(), itemSize, normalized);
+    copy->store->setClamped(store->clamped());
     copy->store->write(0, std::as_const(*store).data(), store->byteLength());
     copy->name = name;
     copy->usage = usage;
@@ -762,6 +791,7 @@ BufferAttribute& BufferAttribute::copy(const BufferAttribute& source) {
     // A new store, as three's `new source.array.constructor(source.array)`: a GPU copy keyed to the old one is not reused.
     auto next = std::make_shared<BufferStore>(source.store->scalar(), source.store->count());
     next->write(0, std::as_const(*source.store).data(), source.store->byteLength());
+    next->setClamped(source.store->clamped());
     next->setVersion(store->version());
     store = std::move(next);
     itemSize = source.itemSize;
@@ -868,6 +898,7 @@ std::shared_ptr<BufferGeometry> BufferGeometry::toNonIndexed() const {
         const uint64_t size = static_cast<uint64_t>(attribute->itemSize);
         auto copy = std::make_shared<BufferAttribute>(attribute->store->scalar(), indices.size() * size,
                                                       attribute->itemSize, attribute->normalized);
+        copy->store->setClamped(attribute->store->clamped());
         // An in-range item is its bytes; only an index past the end goes element by element.
         const uint64_t elementBytes = scalarSize(attribute->store->scalar());
         const uint64_t itemBytes = size * elementBytes;
@@ -922,7 +953,9 @@ std::string BufferGeometry::mergeFrom(const std::vector<const BufferGeometry*>& 
         const BufferAttribute& first = *lists[n].front();
         uint64_t total = 0;
         for (const BufferAttribute* attribute : lists[n]) {
-            const char* field = attribute->store->scalar() != first.store->scalar() ? "array"
+            const bool sameType = attribute->store->scalar() == first.store->scalar() &&
+                                  attribute->store->clamped() == first.store->clamped();
+            const char* field = !sameType                                           ? "array"
                                 : attribute->itemSize != first.itemSize             ? "itemSize"
                                 : attribute->normalized != first.normalized         ? "normalized"
                                 : attribute->gpuType != first.gpuType               ? "gpuType"
@@ -931,6 +964,7 @@ std::string BufferGeometry::mergeFrom(const std::vector<const BufferGeometry*>& 
             total += attribute->store->count();
         }
         auto merged = std::make_shared<BufferAttribute>(first.store->scalar(), total, first.itemSize, first.normalized);
+        merged->store->setClamped(first.store->clamped());
         merged->gpuType = first.gpuType;
         std::byte* to = merged->store->data();
         for (const BufferAttribute* attribute : lists[n]) {

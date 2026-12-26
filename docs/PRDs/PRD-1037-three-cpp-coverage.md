@@ -165,6 +165,16 @@ The copyAt comparison exposed five Wasm failures with a four-component destinati
 
 Typecheck and 196 related tests passed. Debian passed 796 package tests with three scriptw checks skipped after installing the core dependencies. Independent review confirmed the five Wasm repairs without losing earlier passes or traces. The generator check passed separately on desktop.
 
+### Bulk attribute writes and clamped storage
+
+Both targets lacked 91 callable set and copyArray shapes. Raw writes now run in shared C++, which checks the span before changing storage. The first repair passed 83 on both. Review exposed array-like records, explicit undefined offsets, DataView, half rounding and unnecessary whole-buffer uploads. Targeted controls now cover those paths, including a two-element update that had sent all 3,000 elements. All 22 callable oversized-write probes agreed on RangeError and preserved contents. Original upstream refusals remain visible. Rejected calls in the facade do not prove C++ execution.
+
+The Wasm view descriptor wrote four 64-bit words into space for three. A regression reproduced corruption of the adjacent handle and passed after reserving 32 bytes. Shared U8 storage now preserves clamped writes, including ties to even. The C++ typed write test failed before the change and passed after it. Wasm cleared 17 clamping mismatches. The V8 adapter still needs to identify and return the clamped view after the coordinated base update. All 95 native clamped failures stay open.
+
+The expanded sweep passed 8,578 of 19,319 cases on both targets. Wasm has 790 gaps and native 922. Every earlier case ID and passing verdict survived. Across the original 91 failures and subsequent controls, unresolved clamped inputs changed from missing or throwing to mismatching and received no credit. Ordered C++ matches reached 4,229 across 52 sampled inventory IDs. Direct bindings reached 1,290 of 2,727. Both full checks still fail.
+
+Typecheck, 202 related tests, 11 native geometry checks, scene, geometry_shapes, the scanner regression and fresh registry verification passed. Native fixtures retained 96 passes and 111 blocked. Independent review led to the smaller upload and DataView fixes.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

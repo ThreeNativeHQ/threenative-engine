@@ -28,6 +28,33 @@ void jsNumbers() {
 
 // Typed-array writes wrap as ToUintN/ToIntN do; Float32 rounds as Math.fround.
 void typedWrites() {
+    BufferAttribute bulk(Scalar::U8, 4, 2, true);
+    const double values[] = {-1, 2.5, 260};
+    CHECK(bulk.set(values, 1));
+    CHECK(bulk.raw(1) == 255 && bulk.raw(2) == 2 && bulk.raw(3) == 4);
+    CHECK(!bulk.set(values, 2) && !bulk.set(values, UINT64_MAX));
+    CHECK(bulk.set({}, 4) && !bulk.set({}, 5));
+    CHECK(bulk.raw(2) == 2 && bulk.raw(3) == 4);
+    CHECK(bulk.copyArray(values));
+    CHECK(bulk.raw(0) == 255 && bulk.raw(1) == 2 && bulk.raw(2) == 4 && bulk.raw(3) == 4);
+
+    BufferAttribute clamped(Scalar::U8, 6, 3);
+    clamped.store->setClamped(true);
+    const double bytes[] = {-1, 258, 2.5, 3.5, 2.6, 254.5};
+    CHECK(clamped.copyArray(bytes));
+    CHECK(clamped.raw(0) == 0 && clamped.raw(1) == 255 && clamped.raw(2) == 2);
+    CHECK(clamped.raw(3) == 4 && clamped.raw(4) == 3 && clamped.raw(5) == 254);
+    clamped.setXYZ(1, -INFINITY, INFINITY, std::nan(""));
+    CHECK(clamped.raw(3) == 0 && clamped.raw(4) == 255 && clamped.raw(5) == 0);
+    auto clone = clamped.clone();
+    clone->setXYZ(0, 3.5, 2.5, 258);
+    CHECK(clone->raw(0) == 4 && clone->raw(1) == 2 && clone->raw(2) == 255);
+    CHECK(clamped.raw(0) == 0);
+    clone->copy(bulk).setRaw(0, -1);
+    CHECK(clone->raw(0) == 255);
+    clone->copy(clamped).setComponent(0, 0, 258);
+    CHECK(clone->raw(0) == 255);
+
     auto u16 = std::make_shared<BufferAttribute>(Scalar::U16, 4, 1);
     u16->setRaw(0, -1);
     u16->setRaw(1, 65536);

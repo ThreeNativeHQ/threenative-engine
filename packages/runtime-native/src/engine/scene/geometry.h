@@ -102,6 +102,9 @@ public:
     BufferAttribute& setXYZW(uint64_t index, double x, double y, double z, double w);
     Vector3& getXYZ(uint64_t index, Vector3& target) const;
 
+    /** Raw typed-array writes. An out-of-bounds span fails before the first element changes. */
+    bool set(std::span<const double> values, uint64_t offset = 0);
+    bool copyArray(std::span<const double> values);
     BufferAttribute& copyAt(uint64_t index1, const BufferAttribute& attribute, uint64_t index2);
     BufferAttribute& applyMatrix3(const Matrix3& m);
     BufferAttribute& applyMatrix4(const Matrix4& m);

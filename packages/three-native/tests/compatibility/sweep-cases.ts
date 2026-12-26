@@ -109,6 +109,9 @@ const RECIPES: Record<string, (ns: Ns) => Obj> = {
   Float16BufferAttribute: (ns) => neu(ns, "Float16BufferAttribute", new Uint16Array(12), 3),
 };
 
+const shortView = variant("Float32Array[3]", () =>
+  new Float32Array([55, 1.5, -2, 260, 66]).subarray(1, 4),
+);
 const SHAPES: Record<string, readonly IVariant[]> = {
   number: [variant("1", () => 1), variant("0", () => 0), variant("2.5", () => 2.5)],
   /** A count, index or extent: three floors nothing, so a fraction there is a caller bug, not a shape. */
@@ -167,6 +170,7 @@ const SHAPES: Record<string, readonly IVariant[]> = {
   BufferAttribute: [variant("BufferAttribute", (ns) => receiver(ns, "BufferAttribute"))],
   Texture: [of("Texture"), variant("DataTexture", (ns) => receiver(ns, "DataTexture"))],
   EventListener: [variant("fn", () => () => {})],
+  ArrayBufferView: [shortView],
   "ArrayLike<number>": [variant("number[16]", () => Array.from({ length: 16 }, (_, i) => i))],
   "number[]": [variant("number[16]", () => Array.from({ length: 16 }, (_, i) => i))],
   "number[] | ArrayLike<number>": [
@@ -1103,11 +1107,13 @@ function methodCase(
       }
       if (
         sample.isBufferAttribute &&
-        /^(copyAt|getComponent|set(Component|[XYZW]|XY|XYZ|XYZW))$/u.test(method)
+        /^(copyArray|copyAt|getComponent|set|set(Component|[XYZW]|XY|XYZ|XYZW))$/u.test(method)
       ) {
         const attribute = target as unknown as import("three").BufferAttribute;
         const array = attribute.array;
         for (let i = 0; i < array.length; i++) array[i] = i + 7;
+        const bulk =
+          method === "copyArray" || method === "set" ? (args[0] as ArrayLike<number>) : undefined;
         const source =
           method === "copyAt" ? (args[1] as import("three").BufferAttribute) : undefined;
         const input = source?.array;
@@ -1119,6 +1125,7 @@ function methodCase(
         const held = Array.from(array);
         const sourceHeld = input ? Array.from(input) : [];
         const tag = Object.prototype.toString.call(array);
+        const bulkValues = bulk ? Array.from(bulk) : [];
         const current = attribute.array;
         const read = method === "getComponent";
         if (read && result !== undefined && typeof result !== "number") return result;
@@ -1127,6 +1134,7 @@ function methodCase(
             ? [Number(result === undefined), Number(result ?? 0)]
             : [Number(result === target)]),
           Number(current === array),
+          ...(bulk ? [bulkValues.length, ...bulkValues] : []),
           tag.length,
           ...Array.from(tag, (c) => c.charCodeAt(0)),
           ...(source && input
@@ -1291,6 +1299,27 @@ function methodCases(
       ungenerated.push(`method ${className}.${method}`);
       continue;
     }
+    if (className === "Uint8ClampedBufferAttribute") {
+      // setComponent crosses the ABI. setX and setXYZ can also write a retained view directly.
+      for (const value of [-1, 3.5, 258, Number.NaN, Number.POSITIVE_INFINITY]) {
+        const args =
+          method === "setX"
+            ? [1, value]
+            : method === "setComponent"
+              ? [1, 0, value]
+              : method === "setXYZ"
+                ? [1, value, 2.5, 3.5]
+                : null;
+        if (!args) break;
+        const test = methodCase(
+          className,
+          method,
+          { label: args.join(", "), make: () => [...args] },
+          sample,
+        );
+        cases.set(test.id, test);
+      }
+    }
     // No typed overload: a method upstream declares with no parameters is still called bare.
     const overloads =
       firstOf(typedAs, (name) => overloadsOf(classes, name, method)) ??
@@ -1393,6 +1422,112 @@ function methodCases(
             cases.set(interior.id, interior);
           }
           cases.set(seeded.id, seeded);
+        }
+        if (
+          sample.isBufferAttribute &&
+          (method === "copyArray" || method === "set") &&
+          list.label.startsWith("number[16]")
+        ) {
+          if (list.label === "number[16]") {
+            const view = methodCase(
+              className,
+              method,
+              {
+                label: "DataView",
+                make: () => [new DataView(new ArrayBuffer(8))],
+              },
+              sample,
+            );
+            cases.set(view.id, view);
+            // Keep the original refused inputs. Separately compare failure type and atomicity.
+            const id = `${className}.${method}(oversized) [RangeError]`;
+            cases.set(id, {
+              id,
+              owner: className,
+              run(ns, measure) {
+                const dest = receiver(ns, className) as unknown as import("three").BufferAttribute;
+                const held = dest.array;
+                held.fill(23);
+                const version = dest.version;
+                const large = new Float32Array(held.length + 1).fill(88);
+                let range = false;
+                try {
+                  measure(
+                    () => (method === "set" ? dest.set(large) : dest.copyArray(large)),
+                    dest as unknown as Obj,
+                    "version",
+                  );
+                } catch (error) {
+                  if (!(error instanceof RangeError)) throw error;
+                  range = true;
+                }
+                const beforeRead = Array.from(held);
+                return new ObservedEffect([
+                  Number(range),
+                  ...beforeRead,
+                  Number(held === dest.array),
+                  dest.version - version,
+                  ...dest.array,
+                ]);
+              },
+            });
+          }
+          const short = methodCase(
+            className,
+            method,
+            {
+              label: list.label.replace("number[16]", "number[3]"),
+              make: (ns) => [[1.5, -2, 260], ...list.make(ns).slice(1)],
+            },
+            sample,
+          );
+          cases.set(short.id, short);
+          const record = methodCase(
+            className,
+            method,
+            {
+              label: list.label.replace("number[16]", "ArrayLike"),
+              make: (ns) => [{ 0: 7, 1: 8, length: 2 }, ...list.make(ns).slice(1)],
+            },
+            sample,
+          );
+          cases.set(record.id, record);
+          if (method === "set" && list.label === "number[16]") {
+            const omitted = methodCase(
+              className,
+              method,
+              {
+                label: "number[3], undefined",
+                make: () => [[1.5, -2, 260], undefined],
+              },
+              sample,
+            );
+            cases.set(omitted.id, omitted);
+          }
+          if (className === "Float16BufferAttribute" && list.label === "number[16]") {
+            const midpoint = methodCase(
+              className,
+              method,
+              {
+                label: "number[1] near half midpoint",
+                make: () => [[1 + 2 ** -11 + 2 ** -25]],
+              },
+              sample,
+            );
+            cases.set(midpoint.id, midpoint);
+          }
+          if (method === "copyArray") {
+            const typed = methodCase(
+              className,
+              method,
+              {
+                label: shortView.label,
+                make: (ns) => [shortView.make(ns)],
+              },
+              sample,
+            );
+            cases.set(typed.id, typed);
+          }
         }
         const one = methodCase(className, method, list, sample);
         if (!cases.has(one.id)) cases.set(one.id, one);

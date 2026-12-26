@@ -864,6 +864,34 @@ it("distinguishes a cleared update range from a no-op or a replacement array", (
   expect(runCases(clear, upstream, () => upstream).outcomes).toEqual({ [id]: "pass" });
 });
 
+it("detects wrapping or truncating writes to a clamped byte attribute", () => {
+  class Uint8ClampedBufferAttribute {
+    isBufferAttribute = true;
+    array = new Uint8ClampedArray(12);
+    version = 0;
+    setComponent(index: number, component: number, value: number) {
+      this.array[index * 3 + component] = value;
+      return this;
+    }
+  }
+  class Truncated extends Uint8ClampedBufferAttribute {
+    override setComponent(index: number, component: number, value: number) {
+      return super.setComponent(index, component, Math.trunc(value) & 255);
+    }
+  }
+  const upstream = { Uint8ClampedBufferAttribute };
+  const { cases } = buildCases(upstream, new Map());
+  const selected = cases.filter((one) =>
+    one.id.startsWith("Uint8ClampedBufferAttribute.setComponent("),
+  );
+  const outcomes = runCases(selected, upstream, () => ({
+    Uint8ClampedBufferAttribute: Truncated,
+  })).outcomes;
+  for (const value of [-1, 3.5, 258, Number.POSITIVE_INFINITY])
+    expect(outcomes[`Uint8ClampedBufferAttribute.setComponent(1, 0, ${value})`]).toBe("mismatch");
+  expect(outcomes["Uint8ClampedBufferAttribute.setComponent(1, 0, NaN)"]).toBe("pass");
+});
+
 it("rejects stale arc lengths and empty paths that return a numeric length", () => {
   class Stale extends LineCurve {
     override updateArcLengths() {}
@@ -898,6 +926,79 @@ it("rejects stale arc lengths and empty paths that return a numeric length", () 
       runCases(selected, upstream, () => ({ LineCurve: Stale, CurvePath: Empty })).outcomes,
     ),
   ).toEqual(Array(3).fill("mismatch"));
+});
+
+it("observes typed subviews, bulk offsets, caller storage and partial copies", () => {
+  class NoOpSet extends Float32BufferAttribute {
+    override set() {
+      return this;
+    }
+  }
+  class Misplaced extends Float32BufferAttribute {
+    override set(values: ArrayLike<number>) {
+      return super.set(values, 0);
+    }
+  }
+  class NoOp extends Float32BufferAttribute {
+    override copyArray() {
+      return this;
+    }
+  }
+  class Corrupt extends Float32BufferAttribute {
+    override copyArray(values: number[]) {
+      super.copyArray(values);
+      values[0] = 42;
+      return this;
+    }
+  }
+  const upstream = { Float32BufferAttribute };
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "Float32BufferAttribute",
+        {
+          name: "Float32BufferAttribute",
+          kind: "class",
+          constructor: [],
+          methods: [
+            {
+              name: "set",
+              overloads: [
+                {
+                  parameters: [
+                    { name: "value", type: "ArrayLike<number> | ArrayBufferView", optional: false },
+                    { name: "offset", type: "number", optional: true },
+                  ],
+                },
+              ],
+            },
+            {
+              name: "copyArray",
+              overloads: [
+                { parameters: [{ name: "array", type: "ArrayLike<number>", optional: false }] },
+              ],
+            },
+          ],
+        },
+      ],
+    ]),
+  );
+  for (const [suffix, impl] of [
+    ["set(Float32Array[3], 1)", Misplaced],
+    ["copyArray(number[3])", NoOp],
+    ["set(number[3], undefined)", NoOpSet],
+    ["set(ArrayLike, 1)", Misplaced],
+    ["copyArray(ArrayLike)", Corrupt],
+    ["copyArray(Float32Array[3])", Corrupt],
+  ] as const) {
+    const id = `Float32BufferAttribute.${suffix}`;
+    const selected = cases.filter((one) => one.id === id);
+    expect(
+      runCases(selected, upstream, () => ({ Float32BufferAttribute: impl })).outcomes[id],
+    ).toBe("mismatch");
+    expect(runCases(selected, upstream, () => upstream).outcomes[id]).toBe("pass");
+  }
 });
 
 it("checks the copied item and retains the source and destination arrays", () => {

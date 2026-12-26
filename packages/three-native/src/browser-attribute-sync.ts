@@ -295,6 +295,10 @@ export function defineAttributeSync(host: IAttributeSyncHost): IAttributeSync {
     args: readonly unknown[],
     itemSize: number,
   ): readonly [number, number] => {
+    if (method === "copyArray" || method === "set") {
+      const offset = method === "set" ? Math.trunc(Number(args[1])) || 0 : 0;
+      return [offset, (args[0] as ArrayLike<number>).length];
+    }
     const at = Number(args[0]) * itemSize;
     if (method === "copyAt") return [at, itemSize];
     const component = lanes[method];

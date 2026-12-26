@@ -380,16 +380,23 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
         const double deferred = list && bytes.empty() && a.at(0).numbers.empty() ? a.at(0).number : 0;
         if (deferred > 0 && !same) throw Unsupported{"deferred contents need storage of the array's own type"};
         std::shared_ptr<BufferAttribute> attribute;
+        const bool clamped = array == "Uint8ClampedArray";
         if (deferred > 0) {
             attribute = std::make_shared<BufferAttribute>(scalar, static_cast<uint64_t>(deferred), static_cast<int>(itemSize), normalized);
         } else if (same && !bytes.empty()) {
             attribute = std::make_shared<BufferAttribute>(scalar, bytes.size() / typedArrayElementBytes(array),
                                                           static_cast<int>(itemSize), normalized);
             attribute->store->write(0, bytes.data(), bytes.size());
+        } else if (clamped && list) {
+            attribute = std::make_shared<BufferAttribute>(scalar, a.at(0).numbers.size(), static_cast<int>(itemSize), normalized);
         } else if (!bytes.empty()) {
             attribute = BufferAttribute::fromDoubles(scalar, typedArrayNumbers(array, bytes), static_cast<int>(itemSize), normalized);
         } else {
             attribute = BufferAttribute::fromDoubles(scalar, list ? a.at(0).numbers : none, static_cast<int>(itemSize), normalized);
+        }
+        if (clamped) {
+            attribute->store->setClamped(true);
+            if (list && bytes.empty() && !a.at(0).numbers.empty()) attribute->set(a.at(0).numbers);
         }
         attribute->perInstance = std::string_view(cls) == "InstancedBufferAttribute";
         return std::static_pointer_cast<void>(attribute);
@@ -532,6 +539,23 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
                                            number(a.at(2)), number(a.at(3)), number(a.at(4)));
         return chain();
     };
+    for (const bool copy : {false, true}) {
+        b.methods[copy ? "copyArray" : "set"] = [copy](void* self, const Args& a, Store&) {
+            auto& attribute = *as<BufferAttribute>(self);
+            const Value& source = a.at(0);
+            if (source.kind != Value::Kind::Numbers) throw Unsupported{"expected an array of numbers"};
+            // TypedArray.set converts the offset to an integer, with NaN becoming zero.
+            const double start = copy ? 0 : std::trunc(optional(a, 1, 0));
+            if (start < 0 || start > double(attribute.store->count())) throw Unsupported{"offset outside attribute"};
+            const uint64_t offset = std::isnan(start) ? 0 : static_cast<uint64_t>(start);
+            const auto write = [&](std::span<const double> values) {
+                return copy ? attribute.copyArray(values) : attribute.set(values, offset);
+            };
+            if (!(source.bytes.empty() ? write(source.numbers) : write(typedArrayNumbers(source.text, source.bytes))))
+                throw Unsupported{"source exceeds attribute length"};
+            return chain();
+        };
+    }
     b.methods["copyAt"] = [](void* self, const Args& a, Store& store) {
         as<BufferAttribute>(self)->copyAt(jsIndex(a.at(0)),
                                           attributeArg(store, a.at(1)), jsIndex(a.at(2)));
