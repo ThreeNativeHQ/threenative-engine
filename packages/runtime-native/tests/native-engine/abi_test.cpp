@@ -33,6 +33,7 @@
 #include "engine/renderer/lod/model_lod.h"
 
 #include <algorithm>
+#include <atomic>
 #include <fstream>
 #include <cstdlib>
 #include <chrono>
@@ -47,7 +48,7 @@
 #include <string>
 #include <stdexcept>
 
-static std::size_t allocations = 0;
+static std::atomic<std::size_t> allocations = 0;  // job-pool workers allocate too
 void* operator new(std::size_t bytes) {
     ++allocations;
     if (void* memory = std::malloc(bytes ? bytes : 1)) return memory;
@@ -55,6 +56,11 @@ void* operator new(std::size_t bytes) {
 }
 void operator delete(void* memory) noexcept { std::free(memory); }
 void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
+// The library's temporary buffers (std::stable_sort) come from nothrow new and go to the delete above.
+// ASan replaces nothrow new on its own, so it has to be replaced here too, or the pair mismatches.
+void* operator new(std::size_t bytes, const std::nothrow_t&) noexcept {
+    try { return ::operator new(bytes); } catch (...) { return nullptr; }
+}
 
 namespace tn::binding {
 // How many times the matrix walk's node count was recounted (bindings_scene.cpp).

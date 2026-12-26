@@ -271,6 +271,8 @@ export interface IRendererLike {
    * the `TN_ALPHA_ANTIALIASING` marker is printed either way, so nothing is only readable here.
    */
   alphaAntialiasing?: () => IAlphaAntialiasingReport;
+  /** @internal Puts a scene's cutout materials on the coverage mask now, as the next compile would. */
+  convertCutouts?(scene: Object3D): void;
   /**
    * The `adapter.info` field value that identifies a CPU rasteriser — `swiftshader`, `llvmpipe`,
    * a `Microsoft Basic Render Driver` — when the adapter named one, else absent.
@@ -1222,6 +1224,7 @@ function wrapRenderer(
     }),
     surfaceDrawingBufferHeight: () => applied.height,
     alphaAntialiasing: () => alphaAntialiasing.report(),
+    convertCutouts: (scene) => alphaAntialiasing.convertTree(scene),
     ...(softwareAdapter === undefined ? {} : { softwareAdapter }),
     ...(gpuClass === undefined ? {} : { gpuClass }),
     domElement: raw.domElement,

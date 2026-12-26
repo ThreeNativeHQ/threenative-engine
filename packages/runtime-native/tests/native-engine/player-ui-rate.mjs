@@ -1,7 +1,10 @@
 // The page reaches the screen at 60 pictures a second or more at 1920x1080, in step with the game:
 // a menu under a moving mouse, a HUD with a marker that moves each frame, and a full-screen CSS animation.
+// And `vsync`: on a 60 Hz display a game with 8 ms of script keeps 60 frames a second under the HUD, and the page's
+// picture goes to its present at once. It once lost 8 frames a second to extra presents, and the picture waited there
+// for the next refresh.
 // It needs gamescope (a hidden 240 Hz display on the real graphics card) and xdotool.
-//   node packages/runtime-native/tests/native-engine/player-ui-rate.mjs <tn-native-engine-player-v8> [menu|hud|anim ...]
+//   node packages/runtime-native/tests/native-engine/player-ui-rate.mjs <tn-native-engine-player-v8> [menu|hud|anim|vsync ...]
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -12,7 +15,7 @@ import { bundleNativeEngine } from "../../scripts/bundle-native-engine.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const [executable, ...only] = process.argv.slice(2);
-assert(executable, "Usage: player-ui-rate.mjs <tn-native-engine-player-v8> [menu|hud|anim ...]");
+assert(executable, "Usage: player-ui-rate.mjs <tn-native-engine-player-v8> [menu|hud|anim|vsync ...]");
 const LIMIT = 60;
 
 const page = (style, body, script = "") => `<!doctype html><html><style>
@@ -57,6 +60,8 @@ const CASES = {
   `, `<div class="back"></div>${vignette}<div class="panel">Loading</div>`),
 };
 
+CASES.vsync = CASES.hud;
+
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const work = await mkdtemp(resolve(native, "build/player-ui-rate-"));
 process.once("exit", () => rmSync(work, { recursive: true, force: true }));
@@ -67,14 +72,22 @@ import { Scene, PerspectiveCamera } from "three";
 globalThis.tn.scene = new Scene();
 globalThis.tn.camera = new PerspectiveCamera();
 let frames = 0, since = performance.now();
-globalThis.tn.onUpdate(() => {
+let scriptMs = 0;
+globalThis.tn.onUpdate(() => {});  // the player asks for one
+globalThis.tn.onFrame(() => {
+  if (scriptMs) globalThis.tn.pipelineCounts();  // reaches the renderer, as a game that draws a target does
+  for (const until = performance.now() + scriptMs; performance.now() < until;);
   frames++;
   const now = performance.now();
   if (now - since < 1000) return;
   globalThis.tn.log("GAME_FPS " + Math.round(frames * 1000 / (now - since)));
   frames = 0; since = now;
 });
-globalThis.__tnUiGameReceive = (frame) => { globalThis.tn.log("SEEN page " + JSON.parse(frame).name); };
+globalThis.__tnUiGameReceive = (frame) => {
+  const { name } = JSON.parse(frame);
+  if (name === "script") scriptMs = 8;
+  globalThis.tn.log("SEEN page " + name);
+};
 `);
 await bundleNativeEngine({ entry, outfile, boot: false });
 
@@ -82,11 +95,13 @@ const results = {};
 for (const [name, html] of Object.entries(CASES)) {
   if (only.length && !only.includes(name)) continue;
   mkdirSync(resolve(work, "ui"), { recursive: true });
-  writeFileSync(resolve(work, "ui/index.html"), html);
+  const vsync = name === "vsync";
+  writeFileSync(resolve(work, "ui/index.html"), vsync ? html.replace("setTimeout(() => {", `setTimeout(() => {
+    send({ type: "tn:intent", name: "script" });`) : html);
   const env = { ...process.env, SDL_VIDEODRIVER: "x11", SDL_AUDIODRIVER: "dummy", TN_PLAYER_METRICS: "1",
     TN_PLAYER_WIDTH: "1920", TN_PLAYER_HEIGHT: "1080" };
   delete env.WAYLAND_DISPLAY;
-  const run = spawn("gamescope", ["--backend", "headless", "-W", "1920", "-H", "1080", "-w", "1920", "-h", "1080", "-r", "240", "--",
+  const run = spawn("gamescope", ["--backend", "headless", "-W", "1920", "-H", "1080", "-w", "1920", "-h", "1080", "-r", vsync ? "60" : "240", "--",
     "stdbuf", "-oL", resolve(executable), outfile], { env, detached: true });
   let text = "";
   const log = [];
@@ -138,10 +153,16 @@ for (const [name, html] of Object.entries(CASES)) {
     drawMs: median(reports.map((report) => report.drawMs)),
     copyMs: median(reports.map((report) => report.copyMs)),
     capture: last.capture,
+    presentMs: median(lines.flatMap((line) => /TN_PLAYER_FRAME:.*"uiPresentMs":([\d.]+)/u.exec(line)?.[1] ?? []).map(Number)),
   };
   console.log(name, JSON.stringify(results[name]));
 }
 for (const [name, result] of Object.entries(results)) {
+  if (name === "vsync") {
+    assert(result.gameFps >= 58, `vsync: the game ran at ${result.gameFps} frames a second on a 60 Hz display`);
+    assert(result.presentMs < 4, `vsync: the page's picture waited ${result.presentMs} ms for its present`);
+    continue;
+  }
   assert(result.pictures >= LIMIT, `${name}: ${result.pictures} pictures a second, the limit is ${LIMIT} (${JSON.stringify(results)})`);
 }
 console.log(`PASS ${JSON.stringify(results)}`);

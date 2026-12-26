@@ -90,6 +90,7 @@
     "native:coverage": "sh ../../scripts/xvfb.sh node scripts/measure-native-coverage.mjs",
     "native:test:cpp": "node scripts/measure-native-coverage.mjs --ctest",
     "native:test:asan": "node scripts/measure-native-coverage.mjs --sanitizers",
+    "native:test:engine-sanitizers": "node scripts/measure-native-coverage.mjs --engine-sanitizers",
     "native:physics:cross": "node scripts/build-native-physics.mjs",
     "native:physics:measure": "node scripts/measure-physics-divergence.mjs",
     "native:physics:parity": "pnpm --dir ../.. exec vitest run packages/physics/__tests__/parity.spec.ts && cargo test --manifest-path native/physics/Cargo.toml --lib --test parity -- --nocapture",

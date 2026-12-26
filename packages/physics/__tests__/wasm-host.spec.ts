@@ -127,6 +127,49 @@ function hullDrop(world: IPhysicsRuntimeSimulation): number[] {
   return [p.x, p.y, p.z, q.x, q.y, q.z, q.w];
 }
 
+/** The web backend over Rapier's own JS build; call after `RAPIER.init()`. */
+function compat(): IPhysicsRuntimeSimulation {
+  return createWebPhysicsSimulation({
+    eventQueue: new RAPIER.EventQueue(true),
+    rapier: RAPIER,
+    version: RAPIER.version(),
+    world: new RAPIER.World({ x: 0, y: -9.81, z: 0 }),
+  });
+}
+
+/** A walker capsule (radius 0.3, half height 0.6) standing on a floor at `x`. */
+function addWalker(scene: IPhysicsRuntimeSimulation, x: number, sensor = false): number {
+  const shape = { ...box(0.6, 0.3, 0, 1, sensor), kind: "capsule" as const };
+  const { id } = scene.createBody(body("character", { x, y: 0.92, z: 0 }, shape)).body;
+  scene.configureCharacter(id, {
+    autostep: { includeDynamicBodies: false, maxHeight: 0.4, minWidth: 0.2 },
+    maxSlopeClimbAngle: Math.PI / 4,
+    offset: 0.01,
+    oneWayLayers: 0,
+    pushesDynamicBodies: false,
+    snapToGround: 0.3,
+  });
+  return id;
+}
+
+/** Steps `walker` by `dx`, `dz` and 3 cm down for `ticks`; `before` runs before each step. */
+function walk(
+  scene: IPhysicsRuntimeSimulation,
+  walker: number,
+  [dx, dz]: readonly [number, number],
+  ticks: number,
+  before = () => {},
+) {
+  const at = () => scene.readBodyTransform?.(walker)?.position ?? { x: Number.NaN, y: 0, z: 0 };
+  for (let tick = 0; tick < ticks; tick += 1) {
+    before();
+    const { x, y, z } = at();
+    const input = new Float32Array([walker, x + dx, y - 0.03, z + dz, 0, 0, 0, 1]);
+    scene.step(1 / 60, { kinematicCount: 1, kinematicTransforms: input });
+  }
+  return at();
+}
+
 /** Two capsules (radius 0.3, half height 0.6) that each ask for one fixed step a tick. */
 function walkers(
   world: IPhysicsRuntimeSimulation,
@@ -445,13 +488,6 @@ describe("Wasm physics host (PRD-899)", () => {
     // Two pedestrians that spawned on one corner stood in each other for good, and each cost
     // 100 to 650 us a step: Rapier spends its 20 move iterations on a contact it cannot leave.
     await RAPIER.init();
-    const compat = () =>
-      createWebPhysicsSimulation({
-        eventQueue: new RAPIER.EventQueue(true),
-        rapier: RAPIER,
-        version: RAPIER.version(),
-        world: new RAPIER.World({ x: 0, y: -9.81, z: 0 }),
-      });
     for (const world of [compat, simulation]) {
       for (const start of [0, 0.2]) {
         const [left, right] = walkers(
@@ -554,6 +590,58 @@ describe("Wasm physics host (PRD-899)", () => {
       // Half a centimetre a second towards an overlapped one adds up to nothing, far out too.
       const [slow] = walkers(world(), pair(0.59), [[0.00009, 0], still], 2000);
       expect(slow.x).toBeLessThan(0.02);
+    }
+  });
+
+  it("sees a character added or teleported just before the step, on both backends", async () => {
+    // A walker asks for 5 cm a tick towards a capsule 1 cm away. A capsule that the query tree did
+    // not hold yet let it walk 4 cm into the other one, and there it stood for good.
+    await RAPIER.init();
+    const none = { kinematicCount: 0, kinematicTransforms: new Float32Array(0) };
+    for (const world of [compat, simulation]) {
+      for (const late of ["added", "teleported"] as const) {
+        const scene = world();
+        scene.createBody(body("fixed", { x: 0, y: -0.5, z: 0 }, box(20, 0.5, 20)));
+        const walker = addWalker(scene, 0);
+        const far = late === "teleported" ? addWalker(scene, 10) : undefined;
+        scene.step(1 / 60, none);
+        if (far === undefined) addWalker(scene, 0.61);
+        else scene.setBodyTransform(far, { x: 0.61, y: 0.92, z: 0 });
+        expect(walk(scene, walker, [0.05, 0], 10).x, `${world.name} ${late}`).toBeLessThan(0.011);
+        scene.dispose();
+      }
+    }
+  });
+
+  it("lets a walker leave or pass a character teleported onto it each tick, on both backends", async () => {
+    // The cast at a character that is not in the query tree yet held a walker that overlapped or
+    // touched it, and stopped a walker for a sensor that the controller itself ignores.
+    await RAPIER.init();
+    const none = { kinematicCount: 0, kinematicTransforms: new Float32Array(0) };
+    for (const world of [compat, simulation]) {
+      // Along an overlapped one, a step towards a shallow overlap, and one towards a touching one.
+      for (const [gap, move] of [
+        [0.4, [0, 0.05]],
+        [0.58, [0.001, 0.05]],
+        [0.605, [0.001, 0.05]],
+      ] as const) {
+        const scene = world();
+        scene.createBody(body("fixed", { x: 0, y: -0.5, z: 0 }, box(20, 0.5, 20)));
+        const walker = addWalker(scene, 0);
+        const other = addWalker(scene, 5);
+        scene.step(1 / 60, none);
+        const teleport = () => scene.setBodyTransform(other, { x: gap, y: 0.92, z: 0 });
+        const end = walk(scene, walker, move, 40, teleport);
+        expect(Math.hypot(end.x, end.z), `${world.name} ${gap}`).toBeGreaterThan(1.9);
+        scene.dispose();
+      }
+      const scene = world();
+      scene.createBody(body("fixed", { x: 0, y: -0.5, z: 0 }, box(20, 0.5, 20)));
+      const walker = addWalker(scene, 0);
+      scene.step(1 / 60, none);
+      addWalker(scene, 0.61, true);
+      expect(walk(scene, walker, [0.05, 0], 1).x, `${world.name} sensor`).toBeGreaterThan(0.045);
+      scene.dispose();
     }
   });
 

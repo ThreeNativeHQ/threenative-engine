@@ -617,6 +617,32 @@ describe("createWebEnginePlugin", () => {
     }
   });
 
+  // A CI runner that stalled past 10 s ran one playtest on the WebGL fallback, where it timed out.
+  it("waits longer for the adapter only when a playtest on a software adapter asks for it", async () => {
+    const root = await project(true);
+    const page = globalThis as Record<string, unknown>;
+    page.__THREENATIVE_ADAPTER_ANSWER_MS__ = 40_000;
+    vi.useFakeTimers();
+    const late = () =>
+      new Promise((resolve) => {
+        setTimeout(() => resolve({}), 20_000);
+      });
+    const bind = vi.fn(async () => {
+      page.__tnWebThreads = "on (4 workers)";
+      return {};
+    });
+    const boot = await bootGenerated(root, { bind, requestAdapter: late });
+    try {
+      await vi.advanceTimersByTimeAsync(20_000);
+      await boot.done;
+      expect(bind).toHaveBeenCalledOnce();
+    } finally {
+      boot.restore();
+      vi.useRealTimers();
+      page.__THREENATIVE_ADAPTER_ANSWER_MS__ = undefined;
+    }
+  });
+
   it("refuses a page or a pool without worker threads everywhere but a Vite build", async () => {
     const root = await project(false);
     const wasm = path.join(root, "engine/tn-native-engine-web.mjs");

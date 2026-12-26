@@ -71,6 +71,9 @@ struct TnUiFrameLayout {
     uint32_t height;
     uint32_t stride;
     uint64_t counter;
+    const mystral::platform::UiOverlayRect* dirty;
+    size_t dirtyCount;
+    uint64_t base;
 };
 int tn_ui_overlay_frame(TnUiFrameLayout* out);
 uint64_t tn_ui_overlay_frames_published();
@@ -875,6 +878,9 @@ bool uiOverlayFrame(UiOverlayFrame& frame) {
     if (!uiOverlayAttached()) return false;
     TnUiFrameLayout layout{};
     if (tn_ui_overlay_frame(&layout) != 1) return false;
+    frame.dirty = layout.dirty;
+    frame.dirtyCount = layout.dirtyCount;
+    frame.base = layout.base;
     frame.pixels = layout.pixels;
     frame.length = layout.length;
     frame.width = layout.width;
