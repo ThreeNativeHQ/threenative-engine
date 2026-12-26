@@ -693,15 +693,26 @@ fn is_newest(newest: &mut u64, picture: u64) -> bool {
 /// Whether WebKit's sandbox starts here. WPE has no page without it, and ends the whole game when it fails.
 fn sandbox_starts(bwrap: &str) -> bool {
     // The namespaces of WebKit's page process and of its bus proxy.
-    std::process::Command::new(bwrap)
+    let probe = std::process::Command::new(bwrap)
         .args(["--unshare-uts", "--unshare-pid", "--unshare-ipc", "--unshare-net", "--new-session"])
         .args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"])
         .args(["--", "/usr/bin/xdg-dbus-proxy", "--version"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+        .spawn();
+    let Ok(mut probe) = probe else { return false };
+    // The game waits for the page, so a sandbox that hangs counts as one that does not start.
+    let end = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < end {
+        match probe.try_wait() {
+            Ok(None) => std::thread::sleep(Duration::from_millis(2)),
+            done => return done.is_ok_and(|status| status.is_some_and(|status| status.success())),
+        }
+    }
+    let _ = probe.kill();
+    let _ = probe.wait();
+    false
 }
 
 /// Whether this system can show the page this way. Nothing of WPE is started when it answers no.
@@ -935,5 +946,13 @@ mod tests {
     fn a_system_without_the_sandbox_is_seen_before_wpe_starts() {
         assert!(!super::sandbox_starts("/nonexistent/bwrap"));
         assert!(!super::sandbox_starts("false"));
+        // One that hangs.
+        let hang = std::env::temp_dir().join(format!("tn-ui-hang-{}", std::process::id()));
+        std::fs::write(&hang, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&hang, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let start = std::time::Instant::now();
+        assert!(!super::sandbox_starts(hang.to_str().unwrap()));
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        std::fs::remove_file(hang).unwrap();
     }
 }
