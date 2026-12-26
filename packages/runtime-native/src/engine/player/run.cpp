@@ -892,8 +892,9 @@ struct ThreadPlacement {
             const int tid = std::atoi(entry->d_name);
             if (tid <= 0) continue;
             if (placed && (!self || tid != game)) sched_setaffinity(tid, sizeof helpers, &helpers);
-            const std::string name = self ? commOf(pid, entry->d_name) : std::string();
-            int* critical = !self ? &readout.page : tid == game ? &readout.game : name == "tn-render" ? &readout.render
+            const std::string name = commOf(pid, entry->d_name);
+            // The sandbox of WPE WebKit keeps a `bwrap` that only waits for the page's process, and refuses the raise.
+            int* critical = !self ? (name == "bwrap" ? nullptr : &readout.page) : tid == game ? &readout.game : name == "tn-render" ? &readout.render
                                                          : name == "tn-gpu" ? &readout.present
                                                          : name == mystral::platform::kFrameJobThreadName ? &readout.jobs
                                                                            : nullptr;
@@ -901,7 +902,7 @@ struct ThreadPlacement {
                 if (priority) raise(tid);
                 // The worst value in the class: the job pool has several threads and reports the least raised.
                 if (const int value = niceOf(tid); value != INT_MIN && value > *critical) *critical = value;
-            } else if (knownBackground(name)) {
+            } else if (self && knownBackground(name)) {
                 if (priority) lower(tid);
                 else if (const int value = niceOf(tid); value != INT_MIN) readout.background = std::min(readout.background, value);
             }

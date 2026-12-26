@@ -120,7 +120,8 @@ const median = times[times.length >> 1];
 const pictures = (reports.at(-1)?.counter ?? 0) - (reports[0]?.counter ?? 0);
 const seen = `a still page used ${cpu}% of a core, a hover took ${median} ms (${times.join(" ")}), ${pictures} new pictures`;
 assert(reports.length > 5, `the overlay reported nothing: ${whole.slice(-1500)}`);
-assert(reports.every((report) => report.capture === "compositor"), `the overlay gave up on the page's own frames: ${seen}`);
+// WPE WebKit says how it hands a picture over: `shared` on the graphics card, else through `memory`.
+assert(reports.every((report) => ["compositor", "shared", "memory"].includes(report.capture)), `the overlay gave up on the page's own frames: ${seen}`);
 assert(cpu < 10, seen);
 assert(median < 100, seen);
 assert(pictures >= 10, `the hovers did not reach the picture: ${seen}`);

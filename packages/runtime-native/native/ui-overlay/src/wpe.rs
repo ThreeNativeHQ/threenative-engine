@@ -9,13 +9,16 @@
 //! names of WebKitGTK's, so it is loaded with a scope of its own, and only one of the two is ever started.
 
 use crate::offscreen::{self, Command, Shared, WholePictures};
-use gtk::glib::{self, ffi as g, gobject_ffi as gobject};
+use gtk::glib::translate::ToGlibPtr;
+use gtk::glib::{self, ffi as g, gobject_ffi as gobject, ToVariant};
+use gtk::prelude::GtkSettingsExt;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::{c_char, c_double, c_int, c_uint, c_void, CStr, CString};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -93,6 +96,8 @@ api! {
     wpe_display_set_primary: fn(Ptr);
     wpe_display_connect: fn(Ptr, *mut *mut g::GError) -> c_int;
     wpe_display_get_drm_device: fn(Ptr) -> Ptr;
+    wpe_display_get_settings: fn(Ptr) -> Ptr;
+    wpe_settings_set_value: fn(Ptr, *const c_char, *mut g::GVariant, c_int, *mut *mut g::GError) -> c_int;
     wpe_buffer_formats_builder_new: fn(Ptr) -> Ptr;
     wpe_buffer_formats_builder_append_group: fn(Ptr, Ptr, c_int);
     wpe_buffer_formats_builder_append_format: fn(Ptr, u32, u64);
@@ -126,6 +131,8 @@ api! {
     webkit_user_content_manager_new: fn() -> Ptr;
     webkit_user_content_manager_register_script_message_handler: fn(Ptr, *const c_char, *const c_char) -> c_int;
     webkit_user_content_manager_add_script: fn(Ptr, Ptr);
+    webkit_user_content_manager_add_style_sheet: fn(Ptr, Ptr);
+    webkit_user_style_sheet_new: fn(*const c_char, c_int, c_int, Ptr, Ptr) -> Ptr;
     webkit_user_script_new: fn(*const c_char, c_int, c_int, Ptr, Ptr) -> Ptr;
     webkit_website_policies_get_type: fn() -> usize;
     webkit_web_view_get_wpe_view: fn(Ptr) -> Ptr;
@@ -185,7 +192,10 @@ pub struct SharedFrame {
 /// The newest picture nobody took.
 #[derive(Default)]
 pub struct SharedFrames {
-    pending: Mutex<Option<SharedFrame>>,
+    pending: Mutex<Option<(SharedFrame, Instant)>>,
+    drawn: AtomicU64,
+    taken: AtomicU64,
+    age_us: AtomicU64,
 }
 
 /// The buffers whose copy is submitted, each with the fence of that copy.
@@ -209,10 +219,15 @@ pub fn done(buffer: u64, fence: c_int) {
 impl SharedFrames {
     /// The newest picture, once.
     pub fn take(&self) -> Option<SharedFrame> {
-        self.pending
+        let (frame, drawn_at) = self
+            .pending
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .take()
+            .take()?;
+        self.taken.fetch_add(1, Ordering::Relaxed);
+        let age = drawn_at.elapsed().as_micros() as u64;
+        self.age_us.store(age, Ordering::Relaxed);
+        Some(frame)
     }
 }
 
@@ -279,17 +294,39 @@ impl Page {
                 fd: (api.wpe_buffer_dma_buf_get_fd)(buffer, 0),
                 fence: (api.wpe_buffer_take_rendering_fence)(buffer),
             };
+            self.shared.pictures.drawn.fetch_add(1, Ordering::Relaxed);
             let missed = self
                 .shared
                 .pictures
                 .pending
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
-                .replace(frame);
-            if let Some(missed) = missed {
+                .replace((frame, Instant::now()));
+            if let Some((missed, _)) = missed {
                 self.release(missed.buffer, missed.fence);
             }
         }
+    }
+
+    /// The line of the WebKitGTK page, once a second. `lastRoundTripMs` is a picture's wait for the game.
+    fn report(&self) {
+        let pictures = &self.shared.pictures;
+        let (drawn, taken, age, capture) = match self.in_memory {
+            Some(_) => {
+                let (drawn, taken, age) = self.shared.frames.counts();
+                (drawn, taken, age, "memory")
+            }
+            None => (
+                pictures.drawn.load(Ordering::Relaxed),
+                pictures.taken.load(Ordering::Relaxed),
+                pictures.age_us.load(Ordering::Relaxed),
+                "shared",
+            ),
+        };
+        let age = age as f64 / 1000.0;
+        offscreen::emit_snapshot_line(&format!(
+            "TN_UI_SNAPSHOT:{{\"counter\":{drawn},\"taken\":{taken},\"ageMs\":{age:.1},\"lastRoundTripMs\":{age:.0},\"capture\":\"{capture}\"}}"
+        ));
     }
 
     /// Publish a picture as the WebKitGTK page does, through memory.
@@ -692,6 +729,22 @@ pub fn web_thread(
         (*class).get_preferred_buffer_formats = preferred_formats;
         (*class).use_explicit_sync = explicit_sync;
 
+        // What the WebKitGTK page reads from GTK itself: the desktop's font, and whether motion is reduced.
+        if let Some(desktop) = gtk::Settings::default() {
+            let settings = (api.wpe_display_get_settings)(display);
+            let still = std::env::var("TN_UI_REDUCED_MOTION")
+                .map_or(!desktop.is_gtk_enable_animations(), |pin| pin == "1");
+            let font = desktop.gtk_font_name().map(|name| name.to_variant());
+            for (key, value) in [
+                (c"/wpe-platform/font-name", font),
+                (c"/wpe-platform/reduced-motion", Some(still.to_variant())),
+            ] {
+                if let Some(value) = value {
+                    (api.wpe_settings_set_value)(settings, key.as_ptr(), value.to_glib_none().0, 1, null_mut());
+                }
+            }
+        }
+
         let context = (api.webkit_web_context_new)();
         (api.webkit_web_context_register_uri_scheme)(
             context,
@@ -728,6 +781,12 @@ pub fn web_thread(
         (api.webkit_user_content_manager_add_script)(
             manager,
             (api.webkit_user_script_new)(select.as_ptr(), 1, 0, null_mut(), null_mut()),
+        );
+        let order =
+            CString::new(offscreen::LAYER_ORDER_STYLE).expect("the style has no zero byte");
+        (api.webkit_user_content_manager_add_style_sheet)(
+            manager,
+            (api.webkit_user_style_sheet_new)(order.as_ptr(), 0, 0, null_mut(), null_mut()),
         );
         // Without an audio sink the page's process dies on the first media element that loads, so on such a
         // system none does: each one fails as it does for a film that a browser cannot decode.
@@ -804,6 +863,10 @@ pub fn web_thread(
         load(view, c"threenative://localhost/index.html".as_ptr());
     }
     println!("TN_UI_WPE:{{\"attached\":true}}");
+    glib::source::timeout_add_local(Duration::from_secs(1), || {
+        Page::with(|page| page.report());
+        glib::ControlFlow::Continue
+    });
     if ready.send(true).is_ok() {
         main_loop.run();
     }

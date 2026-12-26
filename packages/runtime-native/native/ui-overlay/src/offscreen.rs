@@ -62,7 +62,7 @@ fn gpu_compositing() -> bool {
 /// WebKitGTK 2.54 paints a composited `::before` or `::after` at `z-index:-1`, that has only a border
 /// image, behind its parent's own background: a button's animated glow was gone until a hover. An
 /// outline nobody sees keeps the order. A page's own outline still wins over this user style.
-const LAYER_ORDER_STYLE: &str = "*::before,*::after{outline:1px solid transparent}";
+pub const LAYER_ORDER_STYLE: &str = "*::before,*::after{outline:1px solid transparent}";
 
 /// The private script-message channel the page reports keyboard focus on.
 ///
@@ -276,6 +276,11 @@ impl Mailbox {
     /// How many frames the web view has published. Monotonic for the life of the overlay.
     pub fn published(&self) -> u64 {
         self.counter.load(Ordering::Acquire)
+    }
+
+    /// Pictures published, pictures the game took, and how old the last one was then, in microseconds.
+    pub fn counts(&self) -> (u64, u64, u64) {
+        (self.published(), self.taken.load(Ordering::Relaxed), self.age_us.load(Ordering::Relaxed))
     }
 
     /// Time since the game last took a frame, and how long its frames take.
@@ -1177,7 +1182,7 @@ fn write_snapshot_line(line: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-fn emit_snapshot_line(line: &str) {
+pub fn emit_snapshot_line(line: &str) {
     if let Err(error) = write_snapshot_line(line) {
         use std::io::Write;
         let _ = writeln!(std::io::stderr().lock(), "UI snapshot diagnostic write failed: {error}");
