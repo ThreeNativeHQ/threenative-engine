@@ -63,7 +63,16 @@ try {
   const result = await page.evaluate(() => {
     workload.setup(128, 640, 360);
     const samples = [];
+    // Trace one warmed update separately. An exported malloc counts adapter
+    // overflow and intern misses, not allocations internal to C++.
+    workload.update(0);
     const invoke = abi._tn_invoke;
+    const malloc = abi._malloc;
+    let bridgeMallocs = 0;
+    abi._malloc = (size) => {
+      bridgeMallocs++;
+      return malloc(size);
+    };
     let calls = 0;
     const methods = {};
     abi._tn_invoke = (...args) => {
@@ -79,6 +88,8 @@ try {
     }
     if (calls !== 896) throw Error(`Expected 896 engine calls, got ${calls}`);
     abi._tn_invoke = invoke;
+    abi._malloc = malloc;
+    if (bridgeMallocs) throw Error(`Warmed bridge made ${bridgeMallocs} heap allocations`);
     for (let frame = 0; frame < 1500; frame++) {
       const start = performance.now();
       workload.update(frame);
@@ -89,6 +100,7 @@ try {
     return {
       calls,
       methods,
+      bridgeMallocs,
       frames: samples.length,
       updateP95Ms: samples.sort((a, b) => a - b)[1139],
     };

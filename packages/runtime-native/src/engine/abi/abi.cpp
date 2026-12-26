@@ -177,7 +177,18 @@ struct tn_context : tn::binding::Store {
     // Registry entries live for the process. Keep the registry's key, never the caller's method buffer.
     const tn::binding::ClassBinding* lastClass = nullptr;
     const std::pair<const std::string, tn::binding::Method>* lastMethod = nullptr;
-    tn::binding::Args scratchArgs;
+    // A nested callback can grow this deque without moving its caller's arguments.
+    std::deque<tn::binding::Args> scratchArgs;
+    size_t argumentDepth = 0;
+    struct Arguments {
+        tn_context& context;
+        explicit Arguments(tn_context& c) : context(c) {
+            if (c.argumentDepth == c.scratchArgs.size()) c.scratchArgs.emplace_back();
+            ++c.argumentDepth;
+        }
+        tn::binding::Args& get() { return context.scratchArgs[context.argumentDepth - 1]; }
+        ~Arguments() { context.scratchArgs[--context.argumentDepth].clear(); }
+    };
     std::string scratchText;                  // a returned string, valid until the next call
     std::deque<std::vector<tn_value_t>> scratchValues;
     std::deque<std::string> scratchStrings;
@@ -952,14 +963,11 @@ tn_status_t invokeMethod(tn_handle_t self, MethodSlot& slot, const std::string& 
         slot = {&binding, &m->second};
     }
     return guarded(diagnostic, [&]() -> tn_status_t {
-        // As tn_invoke: a callback can re-enter, so lend the capacity and keep each call's values local.
-        tn::binding::Args in;
-        in.swap(context->scratchArgs);
+        tn_context::Arguments frame(*context);
+        auto& in = frame.get();
         if (!toBinding(context, args, count, in)) return report(diagnostic, TN_ERROR_INVALID_ARGUMENT, 0, "TN_ABI_VALUE: bad value kind");
         numberArguments(in);
         fromBinding(context, self, (*slot.method)(object->ptr.get(), in, *context), result);
-        in.clear();
-        in.swap(context->scratchArgs);
         return ok(diagnostic);
     });
 }
@@ -1116,9 +1124,8 @@ tn_status_t tn_invoke(tn_handle_t self, const char* method, const tn_value_t* ar
         context->lastMethod = entry = &*found;
     }
     return guarded(diagnostic, [&]() -> tn_status_t {
-        // A callback can re-enter tn_invoke. Lend the capacity, keeping each call's values local.
-        tn::binding::Args in;
-        in.swap(context->scratchArgs);
+        tn_context::Arguments frame(*context);
+        auto& in = frame.get();
         if (!toBinding(context, args, arg_count, in)) return report(diagnostic, TN_ERROR_INVALID_ARGUMENT, 0, "TN_ABI_VALUE: bad value kind");
         numberArguments(in);
         void* target = object->ptr.get();
@@ -1131,8 +1138,6 @@ tn_status_t tn_invoke(tn_handle_t self, const char* method, const tn_value_t* ar
             }
         }
 #endif
-        in.clear();
-        in.swap(context->scratchArgs);
         return ok(diagnostic);
     });
 }

@@ -37,7 +37,7 @@ The Wasm adapter already caches names, refreshes heap views and uses an arena. E
 
 ### Phase 2 — Remove repeated conversions
 
-- [ ] Pass repeated scalar and handle calls without temporary heap allocations after warmup. Preserve return values, thrown errors and nested callback state. proof: `pnpm exec vitest run packages/three-native/__tests__/web-host-abi.spec.ts` and Phase 1 scalar traces on both targets.
+- [x] Pass repeated scalar and handle calls without temporary heap allocations after warmup. Preserve return values, thrown errors and nested callback state. proof: `pnpm exec vitest run packages/three-native/__tests__/web-host-abi.spec.ts` and Phase 1 scalar traces on both targets. Native allocation probe and browser bridge malloc count both zero after warmup. Scope is ABI argument scratch, excluding the caller’s argument arrays and user-visible results.
 - [ ] Reuse resident buffers and batch independent work inside C++. Require zero payload copies for unchanged resident data and fewer crossings for the repeated workload. Exercise subarrays, detached buffers, memory growth, disposal and reads between writes. proof: Phase 1 bulk traces and native and Wasm conformance cases.
 
 ### Phase 3 — Shrink platform glue
@@ -71,6 +71,8 @@ XDG_RUNTIME_DIR=/run/user/$(id -u) SDL_AUDIO_DRIVER=pipewire sh scripts/xvfb.sh 
 Both replays produced pressed → released, pointer down → up, one callback, five source starts and six stops (the fade and teardown both stop the stolen source). Cue labels were first → second → third. The desktop PipeWire trace recorded cue times 545/546/547 ms, 1.150 ms input, 0.003 ms callback, 2.321 ms audio, 0.014 ms source submission and 3.488 ms total. Chromium recorded 1687/1687/1688 ms, 0.700 ms input, 1.500 ms audio and 2.200 ms total. Callback and source submission were below browser timer resolution. These are single scripted bursts with silent PCM. Submission measures the synchronous start/stop calls only. They do not measure audio thread underruns or establish a speedup.
 
 After the develop merge, 127 native ABI and V8 tests and 173 focused Vitest cases passed. The second five-pair Chromium sample gave 3.2 → 2.0 ms median update p95 but individual runs varied from 1.5 to 4.9 ms. No threshold is claimed.
+
+The second invocation of a nested Vector3.set and Vector3.add pair allocated before the scratch change. The native test named_read_allocates_nothing now counts zero operator new calls for the warmed pair. Each recursion depth retains separate storage through exceptions. The rebuilt desktop workload recorded 896 calls and zero generic conversions per update. Chromium reported 896 calls, including 256 set calls and 256 add calls, with zero adapter mallocs on a warmed update. This counter excludes C++ allocations inside Wasm. All 127 native ABI/V8 tests passed again, as did the Node 20 Wasm smoke.
 
 ## Acceptance criteria
 

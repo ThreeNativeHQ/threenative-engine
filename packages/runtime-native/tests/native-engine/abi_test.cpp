@@ -90,6 +90,35 @@ void named_read_allocates_nothing() {
     const std::size_t before = allocations;
     CHECK(tn_get(mesh, "matrixWorldAutoUpdate", &value, &d.value) == TN_OK);
     CHECK(allocations == before);
+    // A reentrant invocation also needs its own warm argument capacity.
+    struct Probe { tn_handle_t a{}, b{}; size_t calls = 0, allocated = 0; } probe;
+    CHECK(tn_construct(context, "Vector3", nullptr, 0, &probe.a, &d.value) == TN_OK);
+    CHECK(tn_construct(context, "Vector3", nullptr, 0, &probe.b, &d.value) == TN_OK);
+    tn_handle_t parent{};
+    CHECK(tn_construct(context, "Group", nullptr, 0, &parent, &d.value) == TN_OK);
+    auto nested = [](void* data, const tn_value_t*, uint32_t, char*, uint32_t) -> tn_status_t {
+        auto& p = *static_cast<Probe*>(data);
+        tn_value_t xyz[3]{}, other{}, result{};
+        for (auto& lane : xyz) lane.kind = TN_VALUE_NUMBER;
+        other.kind = TN_VALUE_HANDLE;
+        other.handle = p.b;
+        const size_t start = allocations;
+        if (tn_invoke(p.a, "set", xyz, 3, &result, nullptr) != TN_OK ||
+            tn_invoke(p.a, "add", &other, 1, &result, nullptr) != TN_OK) return TN_ERROR_INVALID_STATE;
+        p.allocated = allocations - start;
+        ++p.calls;
+        return TN_OK;
+    };
+    CHECK(tn_set_callback(mesh, "added", nested, &probe, nullptr, &d.value) == TN_OK);
+    tn_value_t child{};
+    child.kind = TN_VALUE_HANDLE;
+    child.handle = mesh;
+    for (int repeat = 0; repeat < 2; ++repeat) {
+        CHECK(tn_invoke(parent, "add", &child, 1, &value, &d.value) == TN_OK);
+        CHECK(tn_invoke(parent, "remove", &child, 1, &value, &d.value) == TN_OK);
+    }
+    CHECK(probe.calls == 2);
+    CHECK(probe.allocated == 0);
     CHECK(tn_context_destroy(context, &d.value) == TN_OK);
 }
 
