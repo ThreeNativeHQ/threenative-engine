@@ -11,7 +11,7 @@
 use crate::offscreen::{self, Command, Shared, WholePictures};
 use gtk::glib::translate::ToGlibPtr;
 use gtk::glib::{self, ffi as g, gobject_ffi as gobject, ToVariant};
-use gtk::prelude::GtkSettingsExt;
+use gtk::prelude::{GtkSettingsExt, ObjectExt};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::{c_char, c_double, c_int, c_uint, c_void, CStr, CString};
@@ -729,13 +729,22 @@ pub fn web_thread(
         (*class).get_preferred_buffer_formats = preferred_formats;
         (*class).use_explicit_sync = explicit_sync;
 
-        // What the WebKitGTK page reads from GTK itself: the desktop's font, and whether motion is reduced.
+        // What the WebKitGTK page reads from GTK itself: the desktop's font, its hinting (it decides the width of
+        // small text, and WPE's own default is another one), and whether motion is reduced.
         if let Some(desktop) = gtk::Settings::default() {
             let settings = (api.wpe_display_get_settings)(display);
             let still = std::env::var("TN_UI_REDUCED_MOTION")
                 .map_or(!desktop.is_gtk_enable_animations(), |pin| pin == "1");
             let font = desktop.gtk_font_name().map(|name| name.to_variant());
+            let hinting = match desktop.property::<Option<String>>("gtk-xft-hintstyle").as_deref() {
+                _ if desktop.property::<i32>("gtk-xft-hinting") == 0 => 0u8,
+                Some("hintnone") => 0,
+                Some("hintslight") => 1,
+                Some("hintfull") => 3,
+                _ => 2,
+            };
             for (key, value) in [
+                (c"/wpe-platform/font-hinting-style", Some(hinting.to_variant())),
                 (c"/wpe-platform/font-name", font),
                 (c"/wpe-platform/reduced-motion", Some(still.to_variant())),
             ] {

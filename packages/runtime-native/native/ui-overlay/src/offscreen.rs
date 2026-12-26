@@ -2233,6 +2233,54 @@ requestAnimationFrame(next);
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+    /// WPE has its own font and hinting, so small text was narrower than in the WebKitGTK page.
+    #[test]
+    #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]
+    fn text_is_as_wide_in_both_pages() {
+        use std::time::{Duration, Instant};
+        if std::env::var_os("TN_TEST_WIDTHS").is_none() {
+            // One process for each page: the two WebKits have the same type names.
+            let widths = |wpe: &str| {
+                let output = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--ignored", "--nocapture", "text_is_as_wide_in_both_pages"])
+                    .env("TN_TEST_WIDTHS", "1")
+                    .env("TN_UI_WPE", wpe)
+                    .output()
+                    .unwrap();
+                let text = String::from_utf8_lossy(&output.stdout).into_owned();
+                text.lines().find_map(|line| line.split_once("WIDTHS ").map(|(_, widths)| widths.to_string())).expect("widths")
+            };
+            assert_eq!(widths("1"), widths("0"));
+            return;
+        }
+        std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+        let directory = std::env::temp_dir().join(format!("tn-ui-widths-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("index.html"), r#"<!doctype html><body><script>
+const width = (font) => {
+  const text = document.createElement("span");
+  text.style.cssText = `position:absolute;white-space:nowrap;font:${font}`;
+  text.textContent = "Soldat Helmut Kieserling 2 grenades";
+  document.body.append(text);
+  return text.getBoundingClientRect().width;
+};
+setTimeout(() => window.webkit.messageHandlers.tnHost.postMessage(
+  "WIDTHS " + ["11px system-ui", "13px system-ui", "700 18px monospace"].map(width).join(" ")), 300);
+</script>"#).unwrap();
+        let mut overlay = super::spawn(directory.clone(), 640, 360).expect("the page must start");
+        let start = Instant::now();
+        let widths = loop {
+            if let Some(widths) = overlay.shared.take_inbound() {
+                break widths;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "the page must answer");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        println!("{widths}");
+        overlay.detach();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     /// GDK's own 60 Hz clock stood between the page's frame and its read: 33 ms at the median, now 3.
     #[test]
     #[ignore = "requires an X11 display with WebKitGTK; run through test:ui-native"]
