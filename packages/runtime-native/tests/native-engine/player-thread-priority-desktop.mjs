@@ -1,6 +1,6 @@
 // PRD-859 on Windows and macOS (Linux: player-thread-placement.mjs). The game thread wins the CPU.
 // Windows: the frame-critical threads read THREAD_PRIORITY_HIGHEST (2) and join MMCSS "Games", and every other player thread
-// THREAD_PRIORITY_NORMAL (0). The test reads each thread back through .NET (ProcessThread.PriorityLevel), apart
+// THREAD_PRIORITY_NORMAL (0). The test reads each thread back through .NET (base and current priority), apart
 // from the player's own GetThreadPriority line.
 // macOS: the frame-critical threads read QOS_CLASS_USER_INTERACTIVE (pthread_get_qos_class_np on each thread, which
 // only that thread can read, so the report line is the readout).
@@ -37,10 +37,10 @@ await bundleNativeEngine({ entry, outfile, boot: false, host: true });
 
 /** Every thread of `pid` with its .NET priority level (AboveNormal, Lowest, Normal, ...). */
 const windowsThreads = (pid) => execFileSync("powershell", ["-NoProfile", "-Command",
-  `(Get-Process -Id ${pid}).Threads | ForEach-Object { "$($_.Id) $($_.PriorityLevel) $($_.BasePriority) $($_.CurrentPriority)" }`], { encoding: "utf8" })
+  `$player = Get-Process -Id ${pid}; $player.Threads | ForEach-Object { "$($_.Id) $($_.PriorityLevel) $($_.BasePriority) $($_.CurrentPriority) $($player.BasePriority)" }`], { encoding: "utf8" })
   .trim().split(/\r?\n/).map((line) => {
-    const [tid, level, base, current] = line.trim().split(/\s+/);
-    return { tid: Number(tid), level, base: Number(base), current: Number(current) };
+    const [tid, level, base, current, processBase] = line.trim().split(/\s+/);
+    return { tid: Number(tid), level, base: Number(base), current: Number(current), processBase: Number(processBase) };
   });
 
 async function run(extra = {}) {
@@ -59,16 +59,7 @@ async function run(extra = {}) {
   assert(await ready, `player exited before PRIORITY_READY: ${output.slice(-2000)}`);
   await new Promise((done) => setTimeout(done, 1_500));  // one more sweep for threads started late
   const latest = () => [...output.matchAll(/^TN_PROCESS_PRIORITY (.*?)\r?$/gm)].at(-1)?.[1] ?? "";
-  const before = latest();
-  let threads = process.platform === "win32" ? windowsThreads(child.pid) : [];
-  // Run 51987403858: .NET sampled -12 between the player's one-second priority sweeps.
-  // Observe once more after the next sweep. Never count -12 as raised or retry the override.
-  if (env.TN_PLAYER_PRIORITY !== "normal" && before.includes("gameMmcss=1") &&
-      threads.some((thread) => thread.level === "-12" && before.includes(`gameTid=${thread.tid} `))) {
-    console.warn("Windows priority before the next sweep:", threads);
-    await new Promise((done) => setTimeout(done, 1_100));
-    threads = windowsThreads(child.pid);
-  }
+  const threads = process.platform === "win32" ? windowsThreads(child.pid) : [];
   child.kill();
   await closed; clearTimeout(timer);
   const report = latest();
@@ -90,22 +81,37 @@ if (process.platform === "win32") {
   for (const key of critical(raised)) assert.equal(raised.field(key), "2", `${key} reads THREAD_PRIORITY_HIGHEST: ${raised.report}`);
   assert.equal(raised.field("background"), "0", `every background thread reads THREAD_PRIORITY_NORMAL: ${raised.report}`);
   assert.equal(raised.field("source"), "SetThreadPriority");
-  // Read back outside the player: the frame-critical threads were raised — AboveNormal, or the
-  // higher priority MMCSS "Games" gives them (a level .NET prints as its number) — and the rest
-  // Normal.
-  const elevated = (t) =>
-    t.level === "AboveNormal" || t.level === "Highest" || (Number.isInteger(Number(t.level)) && Number(t.level) >= 1);
-  const above = raised.threads.filter(elevated);
-  const others = raised.threads.filter((t) => !elevated(t));
-  assert.equal(above.length, critical(raised).length, `frame-critical threads: ${JSON.stringify(raised.threads)}`);
-  for (const key of critical(raised)) {
-    const tid = Number(raised.field(`${key}Tid`));
-    assert(above.some((t) => t.tid === tid), `${key} thread ${tid} was not elevated`);
+  // The same MMCSS game thread at 17/17 was labelled both 4 and -12 by .NET across runs.
+  // Compare scheduler priorities directly. A transient current boost cannot raise the base.
+  const criticalIds = new Set(critical(raised).map((key) => Number(raised.field(`${key}Tid`))));
+  assert.equal(criticalIds.size, critical(raised).length, "distinct critical threads");
+  assert(raised.threads.length > criticalIds.size, "background thread missing");
+  for (const t of raised.threads) {
+    const detail = JSON.stringify(t);
+    assert.equal(t.processBase, 13, `HIGH_PRIORITY_CLASS: ${detail}`);
+    if (criticalIds.delete(t.tid)) {
+      assert(t.base >= t.processBase + 2 && t.current >= t.processBase + 2, `frame-critical priority: ${detail}`);
+      if (t.base > 15) {
+        assert.equal(raised.field("mmcss"), `${critical(raised).length}/${critical(raised).length}`, detail);
+        if (t.tid === Number(raised.field("gameTid"))) assert.equal(raised.field("gameMmcss"), "1", detail);
+      } else {
+        assert.equal(t.level, "Highest", detail);
+      }
+    } else {
+      assert.equal(t.level, "Normal", detail);
+      assert.equal(t.base, t.processBase, detail);
+    }
   }
+  assert.equal(criticalIds.size, 0, "missing frame-critical thread");
   assert.equal(normal.field("gameMmcss"), "0");
-  assert(normal.threads.some((t) => t.tid === Number(normal.field("gameTid"))), "override game thread missing");
-  for (const t of others) assert.equal(t.level, "Normal", `thread ${t.tid} reads ${t.level}`);
-  for (const t of normal.threads) assert.equal(t.level, "Normal", `override: thread ${t.tid} reads ${t.level}`);
+  assert.equal(normal.field("source"), "none");
+  for (const key of critical(raised)) {
+    assert(normal.threads.some((t) => t.tid === Number(normal.field(`${key}Tid`))), `override ${key} thread missing`);
+  }
+  for (const t of normal.threads) {
+    assert.equal(t.level, "Normal", `override: thread ${t.tid} reads ${t.level}`);
+    assert.equal(t.base, t.processBase, `override: thread ${t.tid} base`);
+  }
   for (const key of critical(normal)) assert.equal(normal.field(key), "0", `override: ${key} keeps THREAD_PRIORITY_NORMAL`);
 } else {
   for (const key of critical(raised)) assert.equal(raised.field(key), "user-interactive", `${key} reads QOS_CLASS_USER_INTERACTIVE: ${raised.report}`);
