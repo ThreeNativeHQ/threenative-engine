@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1032 — Track Three.js C++ coverage and close parity gaps
 
-**Status:** IN PROGRESS
+**Status:** PARTIAL — phase 1 verified
 **Priority:** P1 — shared Three.js API gaps send games back through JS and obscure native correctness.
 **Owner:** João
 **Depends on:** PRD-960 (completed)
@@ -15,17 +15,19 @@ Every Three.js operation reachable through TN should run in the owned C++ engine
 
 The native registry describes bindings. The PRD-960 sweep describes behavior on exercised shapes. Neither proves execution ownership. A shared Material implementation or TSL dispatch can be native without an individual class binding. A registered function can still defer to JS. Count these signals separately.
 
-## Phase 1 — Inventory
+## Implementation order
 
-- [ ] Publish the pinned upstream inventory with per-surface rates and stable missing IDs. proof: `pnpm --filter @threenative/three-native coverage:cpp`
-- [ ] Reject newly missing or lost IDs against a previous report. proof: `node --test packages/three-native/scripts/cpp-coverage.test.mjs`
+### Phase 1 — Inventory
 
-## Phase 2 — Establish execution evidence
+- [x] Publish the pinned upstream inventory with per-surface rates and stable missing IDs. proof: `pnpm --filter @threenative/three-native coverage:cpp` → 1,279 of 2,726 core IDs, 45 sweep candidates, exit 0
+- [x] Reject newly missing or lost IDs against a previous report. proof: `node --test packages/three-native/scripts/cpp-coverage.test.mjs` → 1 passed, clean comparison accepted and missing Vector3.add rejected
+
+### Phase 2 — Establish execution evidence
 
 - [ ] Check a freshly built C++ registry against the committed snapshot in CI and compare the report against the base revision. proof: native registry CI job and coverage regression check
 - [ ] Trace direct, shared, factory, TSL and addon paths on both targets. Require a native implementation location and an exercised receiver and overload for credit. proof: native and Wasm conformance runs with a JS fallback control
 
-## Phase 3 — Close gaps
+### Phase 3 — Close gaps
 
 - [ ] Move remaining JS computation into C++ by shared cause, retaining the existing facade. proof: native and Wasm execution reports with no uncovered or fallback IDs
 - [ ] Resolve observable mismatches and previously untested signatures. proof: PRD-960 sweep and differential fixtures for uncovered shapes
@@ -43,3 +45,20 @@ The native registry describes bindings. The PRD-960 sweep describes behavior on 
 - [ ] All supported signatures agree with upstream on a clean rebuild. proof: fresh native and Wasm differential runs with zero mismatches and zero skipped shapes
 
 The raw registry percentage is a diagnostic. A green regression comparison permits existing gaps. Neither ends the loop. Only both acceptance checks together establish completion.
+
+## Command reference
+
+Run from the workspace root with the pinned dependencies installed.
+
+```sh
+pnpm --filter @threenative/three-native coverage:cpp
+node packages/three-native/scripts/cpp-coverage.mjs --out before.json
+node packages/three-native/scripts/cpp-coverage.mjs --registry fresh-registry.json --check before.json --out after.json --details
+node --test packages/three-native/scripts/cpp-coverage.test.mjs
+```
+
+Use the output from tn-native-engine-registry-dump as fresh-registry.json. Without that flag the command reads the committed snapshot. Keep reports untracked. The priorities array intersects missing direct bindings with receiver and member names in the saved sweep. Reproduce each candidate before changing code. The optional details table includes signatures and inherited names. The saved sweep is historical evidence.
+
+Core counts each runtime export and own public member once per kind, merging type declarations and reflection. Overloads share a row. WebGPU counts incremental names. Addons use static exports and exclude the aggregate barrel. Class keys, constants, method and callback names, and field access paths measure registry visibility. Static members lack a dedicated channel. Source matches and literal TSL names only suggest places to inspect. A registry miss can therefore be a shared implementation. A direct match cannot prove behavior.
+
+Use --strict only to diagnose unmapped direct IDs. It exits nonzero while any remain. Never loop on that flag alone. Compare with --check against an immutable same-revision report to catch new gaps, lost bindings and disappearing inventory. Invalidate the comparison after an upstream version change and review the API delta explicitly.
