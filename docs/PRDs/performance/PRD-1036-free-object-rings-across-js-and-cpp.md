@@ -1,6 +1,6 @@
 # PRD-1036: free object rings that go through JavaScript and C++
 
-**Status:** open, found by PRD-1032 (map row S-11).
+**Status:** in work, found by PRD-1032 (map row S-11).
 
 ## Problem
 
@@ -37,7 +37,7 @@ a new parent inside C++, or an ancestor can have no wrapper yet. Each edge needs
 ## Phase 1: the rule and its tests
 
 - [ ] The seven cases above are in `tests/browser-backend-gc.ts` and in a V8 adapter test. proof: four are red.
-- [ ] Tests for early release: a child moves to another parent, a parent without a wrapper, an object in two holders. proof: green on the old code.
+- [ ] Tests for early release: a child moves to another parent, a parent without a wrapper, an object in two holders. proof: green on the old code. Web is done in `tests/browser-backend-gc.ts`: all three keep their data on `25688614f0`, and exactly the four rings of the table are red. The V8 test is open.
 
 ## Phase 2: the fix
 
