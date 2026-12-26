@@ -737,7 +737,7 @@ struct ThreadPlacement {
     }
     bool placed = false, priority = false, scoped = false;
     pid_t game = 0;
-    std::set<int> tried;              // tids a raise was asked for, once each
+    std::set<int> refused;            // tids whose raise setpriority refused, asked for once each
     std::string source = "none", reason, rtkitProblem, reported;
     struct Readout { int game = INT_MIN, render = INT_MIN, present = INT_MIN, jobs = INT_MIN, page = INT_MIN, background = INT_MAX; };
     Readout readout;
@@ -805,12 +805,13 @@ struct ThreadPlacement {
         return status >= 0;
     }
     void raise(int tid) {
-        if (!tried.insert(tid).second || niceOf(tid) <= kRaised) return;
+        if (niceOf(tid) <= kRaised || refused.count(tid)) return;
         if (setpriority(PRIO_PROCESS, static_cast<id_t>(tid), kRaised) == 0) {
             source = "setpriority";
             return;
         }
         const int error = errno;
+        refused.insert(tid);
         if (rtkitRaise(tid)) {
             source = "rtkit";
             return;
@@ -892,8 +893,9 @@ struct ThreadPlacement {
             const int tid = std::atoi(entry->d_name);
             if (tid <= 0) continue;
             if (placed && (!self || tid != game)) sched_setaffinity(tid, sizeof helpers, &helpers);
-            const std::string name = self ? commOf(pid, entry->d_name) : std::string();
-            int* critical = !self ? &readout.page : tid == game ? &readout.game : name == "tn-render" ? &readout.render
+            const std::string name = commOf(pid, entry->d_name);
+            // The sandbox of WPE WebKit keeps a `bwrap` that only waits for the page's process, and refuses the raise.
+            int* critical = !self ? (name == "bwrap" ? nullptr : &readout.page) : tid == game ? &readout.game : name == "tn-render" ? &readout.render
                                                          : name == "tn-gpu" ? &readout.present
                                                          : name == mystral::platform::kFrameJobThreadName ? &readout.jobs
                                                                            : nullptr;
@@ -901,7 +903,7 @@ struct ThreadPlacement {
                 if (priority) raise(tid);
                 // The worst value in the class: the job pool has several threads and reports the least raised.
                 if (const int value = niceOf(tid); value != INT_MIN && value > *critical) *critical = value;
-            } else if (knownBackground(name)) {
+            } else if (self && knownBackground(name)) {
                 if (priority) lower(tid);
                 else if (const int value = niceOf(tid); value != INT_MIN) readout.background = std::min(readout.background, value);
             }

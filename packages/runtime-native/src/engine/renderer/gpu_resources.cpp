@@ -18,6 +18,10 @@
 #endif
 #endif
 
+#if defined(MYSTRAL_WEBGPU_DAWN) && defined(__linux__) && !defined(__ANDROID__)
+#include <unistd.h>
+#endif
+
 #if !WGPU_BUFFER_MAP_USES_CALLBACK_INFO
 #error "the native engine needs the callback-info WebGPU API (Dawn or wgpu-native 25+)"
 #endif
@@ -395,6 +399,145 @@ GpuStatus GpuResources::writeTextureParts(Handle texture, const uint8_t* pixels,
     waste::debugAdd(waste::counters().textureUploadBytes, bytes);
     return GpuStatus::Ok;
 }
+
+#if defined(MYSTRAL_WEBGPU_DAWN) && defined(__linux__) && !defined(__ANDROID__)
+struct GpuResources::SharedImports {
+    struct Import {
+        uint64_t name = 0;
+        WGPUSharedTextureMemory memory = nullptr;
+        WGPUTexture texture = nullptr;
+    };
+    static constexpr int kNotCopied = -2;  // the page hands this picture and the next ones over in memory
+    static constexpr size_t kKept = 8;  // the writer goes round fewer, and an import holds its memory
+    std::vector<Import> imports;        // oldest first
+    uint32_t width = 0, height = 0;
+    ~SharedImports() { clear(); }
+    void clear() {
+        for (const Import& import : imports) release(import);
+        imports.clear();
+    }
+    static void release(const Import& import) {
+        if (import.texture) wgpuTextureRelease(import.texture);
+        if (import.memory) wgpuSharedTextureMemoryRelease(import.memory);
+    }
+
+    /** The memory's texture, imported once. Another size means another set of buffers. */
+    Import& find(WGPUDevice device, const SharedPicture& picture) {
+        if (picture.width != width || picture.height != height) clear();
+        width = picture.width;
+        height = picture.height;
+        for (Import& known : imports)
+            if (known.name == picture.memory) return known;
+        if (imports.size() == kKept) {
+            release(imports.front());
+            imports.erase(imports.begin());
+        }
+        Import& import = imports.emplace_back();
+        import.name = picture.memory;
+        WGPUSharedTextureMemoryDmaBufPlane plane = {};
+        plane.fd = picture.fd;
+        plane.offset = picture.offset;
+        plane.stride = picture.stride;
+        WGPUSharedTextureMemoryDmaBufDescriptor dmaBuf = WGPU_SHARED_TEXTURE_MEMORY_DMA_BUF_DESCRIPTOR_INIT;
+        dmaBuf.size = {width, height, 1};
+        dmaBuf.drmFormat = 0x34325241;  // DRM_FORMAT_ARGB8888
+        dmaBuf.drmModifier = picture.modifier;
+        dmaBuf.planeCount = 1;
+        dmaBuf.planes = &plane;
+        WGPUSharedTextureMemoryDescriptor descriptor = WGPU_SHARED_TEXTURE_MEMORY_DESCRIPTOR_INIT;
+        descriptor.nextInChain = &dmaBuf.chain;
+        import.memory = wgpuDeviceImportSharedTextureMemory(device, &descriptor);
+        WGPUTextureDescriptor texture = WGPU_TEXTURE_DESCRIPTOR_INIT;
+        texture.usage = WGPUTextureUsage_CopySrc;
+        texture.size = dmaBuf.size;
+        texture.format = WGPUTextureFormat_BGRA8Unorm;
+        import.texture = wgpuSharedTextureMemoryCreateTexture(import.memory, &texture);
+        return import;
+    }
+
+    /** Copies one picture. Returns the sync file of the copy's end, -1 without one, or kNotCopied. */
+    int copy(WGPUDevice device, WGPUQueue queue, const SharedPicture& picture, WGPUTexture target) {
+        Import& import = find(device, picture);
+        WGPUSharedFence drawn = nullptr;
+        if (picture.fence >= 0) {
+            WGPUSharedFenceSyncFDDescriptor file = WGPU_SHARED_FENCE_SYNC_FD_DESCRIPTOR_INIT;
+            file.handle = picture.fence;
+            WGPUSharedFenceDescriptor descriptor = WGPU_SHARED_FENCE_DESCRIPTOR_INIT;
+            descriptor.nextInChain = &file.chain;
+            drawn = wgpuDeviceImportSharedFence(device, &descriptor);
+            close(picture.fence);  // Dawn keeps a duplicate
+        }
+        const uint64_t signaled = 1;
+        WGPUSharedTextureMemoryVkImageLayoutBeginState before = WGPU_SHARED_TEXTURE_MEMORY_VK_IMAGE_LAYOUT_BEGIN_STATE_INIT;
+        before.oldLayout = before.newLayout = 1;  // VK_IMAGE_LAYOUT_GENERAL
+        WGPUSharedTextureMemoryBeginAccessDescriptor begin = WGPU_SHARED_TEXTURE_MEMORY_BEGIN_ACCESS_DESCRIPTOR_INIT;
+        begin.nextInChain = &before.chain;
+        begin.initialized = true;
+        begin.fenceCount = drawn ? 1 : 0;
+        begin.fences = &drawn;
+        begin.signaledValues = &signaled;
+        const bool open = wgpuSharedTextureMemoryBeginAccess(import.memory, import.texture, &begin) == WGPUStatus_Success;
+        if (drawn) wgpuSharedFenceRelease(drawn);
+        if (!open) return kNotCopied;
+        WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+        WGPUImageCopyTexture_Compat from = {}, to = {};
+        from.texture = import.texture;
+        to.texture = target;
+        from.aspect = to.aspect = WGPUTextureAspect_All;
+        const WGPUExtent3D extent = {width, height, 1};
+        wgpuCommandEncoderCopyTextureToTexture(encoder, &from, &to, &extent);
+        WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, nullptr);
+        wgpuCommandEncoderRelease(encoder);
+        wgpuQueueSubmit(queue, 1, &commands);
+        wgpuCommandBufferRelease(commands);
+        WGPUSharedTextureMemoryVkImageLayoutEndState after = WGPU_SHARED_TEXTURE_MEMORY_VK_IMAGE_LAYOUT_END_STATE_INIT;
+        WGPUSharedTextureMemoryEndAccessState end = WGPU_SHARED_TEXTURE_MEMORY_END_ACCESS_STATE_INIT;
+        end.nextInChain = &after.chain;
+        int copied = -1;
+        if (wgpuSharedTextureMemoryEndAccess(import.memory, import.texture, &end) == WGPUStatus_Success && end.fenceCount == 1) {
+            WGPUSharedFenceSyncFDExportInfo file = WGPU_SHARED_FENCE_SYNC_FD_EXPORT_INFO_INIT;
+            WGPUSharedFenceExportInfo info = WGPU_SHARED_FENCE_EXPORT_INFO_INIT;
+            info.nextInChain = &file.chain;
+            wgpuSharedFenceExportInfo(end.fences[0], &info);
+            if (info.type == WGPUSharedFenceType_SyncFD && file.handle >= 0) copied = dup(file.handle);
+        }
+        wgpuSharedTextureMemoryEndAccessStateFreeMembers(end);
+        return copied;
+    }
+};
+
+GpuStatus GpuResources::copySharedPicture(Handle texture, const SharedPicture& picture, SharedDone done) {
+    GpuStatus status;
+    Record* target = record(texture, kTexture, status);
+    if (target && (target->width != picture.width || target->height != picture.height)) status = GpuStatus::OutOfRange;
+    if (status != GpuStatus::Ok) {
+        done(picture.buffer, picture.fence);
+        return status;
+    }
+    if (!wgpuDeviceHasFeature(device_, WGPUFeatureName_SharedTextureMemoryDmaBuf) ||
+        !wgpuDeviceHasFeature(device_, WGPUFeatureName_SharedFenceSyncFD)) {
+        if (picture.fence >= 0) close(picture.fence);
+        done(picture.buffer, SharedImports::kNotCopied);
+        return GpuStatus::DeviceError;
+    }
+    if (!sharedImports_) sharedImports_ = std::make_shared<SharedImports>();
+    flushSubmits();
+    wgpuTextureAddRef(target->texture);
+    const auto copy = [imports = sharedImports_, device = device_, queue = queue_, held = target->texture, picture, done = std::move(done)] {
+        done(picture.buffer, imports->copy(device, queue, picture, held));
+        wgpuTextureRelease(held);
+    };
+    if (shared_->thread) shared_->thread->post(copy);
+    else copy();
+    return GpuStatus::Ok;
+}
+#else
+struct GpuResources::SharedImports {};
+GpuStatus GpuResources::copySharedPicture(Handle, const SharedPicture& picture, SharedDone done) {
+    done(picture.buffer, picture.fence);
+    return GpuStatus::DeviceError;
+}
+#endif
 
 GpuResources::Shared::~Shared() {
     for (const IdleStaging& entry : idleStaging) wgpuBufferRelease(entry.buffer);
