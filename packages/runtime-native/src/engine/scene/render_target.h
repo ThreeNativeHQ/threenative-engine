@@ -54,16 +54,13 @@ public:
         }
     }
     /**
-     * three's dispose: the GPU state goes, the target can render again and rebuilds it, and `dispose`
-     * is dispatched on the target (then its texture's own `dispose`, as three does), as is every
-     * further attachment's.
+     * three's dispose (r188): the GPU state of the target and of every further attachment goes, the target can render
+     * again and rebuilds it, and `dispose` is dispatched on the target alone. Its textures send none.
      */
     void dispose() {
-        gpu.reset();
+        releaseGpu();
         Event event{"dispose"};
         dispatchEvent(event);
-        if (texture) texture->dispose();
-        for (const auto& attachment : more) attachment->dispose();
     }
 
     uint32_t width = 1, height = 1;
@@ -82,6 +79,11 @@ public:
     bool halfPrecision = false;
 
 private:
+    void releaseGpu() {
+        gpu.reset();
+        if (texture) texture->needsUpdate();  // a material that samples it looks again
+        for (const auto& attachment : more) attachment->releaseGpu();
+    }
     RenderTarget() = default;
 };
 
