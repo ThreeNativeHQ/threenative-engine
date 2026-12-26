@@ -10,6 +10,7 @@
 #include "fixture/driver.h"
 
 #include "engine/abi/bindings.h"
+#include "engine/animation/skinning/skeleton.h"
 #include "engine/foundation/math/Vector.h"
 #include "engine/foundation/waste_counters.h"
 #include "engine/scene/camera.h"
@@ -75,7 +76,115 @@ std::unique_ptr<Object3D> node(const std::string& name) {
     return object;
 }
 
+// Direct Array.splice mutates traversal order without running add/remove or clearing parent.
+void childListLifetime() {
+    for (bool attach : {false, true}) {
+        Object3D old, next, third, child;
+        old.add(child);
+        child.addEventListener("removed", [](const Event& event, void* destination) {
+            static_cast<Object3D*>(destination)->add(*static_cast<Object3D*>(event.target));
+        }, &third);
+        if (attach) next.attach(child);
+        else next.add(child);
+        CHECK(next.children.empty() && child.parent == &third);
+        CHECK(third.children == std::vector<Object3D*>({&child}));
+        CHECK(third.setChildList({}));
+    }
+    {
+        Recorded events;
+        Object3D root, a, b, foreign;
+        root.add(a).add(b);
+        root.addEventListener("childadded", &record, &events);
+        root.addEventListener("childremoved", &record, &events);
+        a.addEventListener("added", &record, &events);
+        a.addEventListener("removed", &record, &events);
+        const auto before = root.subtreeVersion();
+        CHECK(root.setChildList({&b, &a}));
+        CHECK(root.subtreeVersion() > before);
+        CHECK(!root.setChildList({&a, &a}));
+        CHECK(!root.setChildList({&a, &foreign}));
+        CHECK(root.children == std::vector<Object3D*>({&b, &a}));
+        CHECK(root.setChildList({&b}));
+        CHECK(a.parent == &root && b.parent == &root && foreign.parent == nullptr);
+        a.add(root);
+        a.attach(root);
+        CHECK(root.parent == nullptr && a.children.empty());
+        CHECK(root.setChildList({&a, &b}));
+        CHECK(root.children == std::vector<Object3D*>({&a, &b}));
+        CHECK(events.order.empty());
+    }
+    {
+        Object3D root;
+        auto child = std::make_shared<Object3D>();
+        std::weak_ptr<Object3D> held = child;
+        root.add(*child);
+        child.reset();
+        CHECK(!held.expired());
+        CHECK(root.setChildList({}));
+        CHECK(held.expired() && root.children.empty());
+        // The omitted child can die before its former owner, even without shared ownership.
+        auto temporary = node("temporary");
+        root.add(*temporary);
+        CHECK(root.setChildList({}));
+        CHECK(temporary->parent == &root);
+        temporary.reset();
+        CHECK(root.children.empty());
+    }
+    {
+        Object3D child;
+        {
+            Object3D root;
+            root.add(child);
+            CHECK(root.setChildList({}));
+            CHECK(child.parent == &root);
+        }
+        CHECK(child.parent == nullptr);
+    }
+    for (bool attach : {false, true}) {
+        Object3D next;
+        auto child = std::make_shared<Object3D>();
+        std::weak_ptr<Object3D> held = child;
+        {
+            Object3D old;
+            old.position.x = 5;
+            old.add(*child);
+            CHECK(old.setChildList({}));
+            if (attach) next.attach(*child);
+            else next.add(*child);
+            CHECK(!old.setChildList({child.get()}));
+            CHECK(child->parent == &next && child->position.x == (attach ? 5 : 0));
+        }
+        CHECK(child->parent == &next);
+        child.reset();
+        CHECK(!held.expired());
+        next.clear();
+        CHECK(held.expired());
+    }
+    // A hidden branch with a bone still poses external meshes. Count only listed
+    // descendants when a bone is added or removed during the splice.
+    {
+        Object3D root, branch;
+        Bone bone, sibling;
+        root.setVisible(false);
+        root.add(branch);
+        CHECK(root.setChildList({}));
+        branch.add(bone);
+        CHECK(root.setChildList({&branch}));
+        CHECK(root.updateMatrixWorldVisible(true, true) == 3);
+        CHECK(root.setChildList({}));
+        root.add(sibling);
+        branch.remove(bone);
+        CHECK(root.updateMatrixWorldVisible(true, true) == 2);
+        root.remove(sibling);
+        CHECK(root.setChildList({&branch}));
+        CHECK(root.updateMatrixWorldVisible(true, true) == 1);
+        branch.add(bone);
+        CHECK(root.updateMatrixWorldVisible(true, true) == 3);
+    }
+}
+
 void hierarchy() {
+    childListLifetime();
     // ---- add, traversal order, lookup
     Object3D root;
     root.name = "root";

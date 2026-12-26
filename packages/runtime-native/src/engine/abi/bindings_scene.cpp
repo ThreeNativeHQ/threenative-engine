@@ -1114,8 +1114,14 @@ void registerObject3D(ClassBinding& b) {
     b.members["parent"] = [](void* self, const Args&, Store& store) {
         return foundObject(store, as<Object3D>(self)->parent);
     };
-    // three's `children`, as a fresh array of the attached objects in order (PRD-540). It is read
-    // only: add, remove and attach change the graph, as three's own code does.
+    // Direct edits reorder or splice existing children without dispatching add/remove events.
+    b.methods["__tnSetChildren"] = [](void* self, const Args& a, Store& store) {
+        std::vector<Object3D*> next;
+        for (const auto& ref : refsOf(a.at(0))) next.push_back(&objectArg(store, ref));
+        if (!as<Object3D>(self)->setChildList(next))
+            throw Unsupported{"children requires distinct children of this parent; attach new objects with add()"};
+        return Value{};
+    };
     b.members["children"] = [](void* self, const Args&, Store& store) {
         Args children;
         for (Object3D* child : as<Object3D>(self)->children) children.push_back(foundObject(store, child));

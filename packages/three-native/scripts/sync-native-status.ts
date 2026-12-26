@@ -82,7 +82,7 @@ const FIELD_TYPE_OVERRIDE: Record<string, string> = {
   "Texture.format": "number",
   "Texture.internalFormat": "string | null",
   "Texture.type": "number",
-  "BufferGeometry.groups": "string",
+  "BufferGeometry.groups": "{ start: number; count: number; materialIndex?: number }[]",
   // three's `indirect` is an IndirectStorageBufferAttribute, which three/webgpu publishes and this catalog
   // does not; the binding keeps and shares any BufferAttribute, which is what crosses (PRD-857).
   "BufferGeometry.indirect": "BufferAttribute | null",

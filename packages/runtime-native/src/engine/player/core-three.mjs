@@ -599,6 +599,7 @@ for (const name of [
     graphMetadata.syncGraphMeta(this, result, Boolean(args[0] ?? true));
     return result;
   };
+  graphMetadata.wrapChildren(prototype);
   graphMetadata.wrapCopy(prototype);
   // The engine's walk (`__walk`, shared with the Wasm back end): one call for the whole subtree.
   prototype.traverse = function (callback) {

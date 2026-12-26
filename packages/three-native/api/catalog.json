@@ -3054,7 +3054,7 @@
         },
         {
           "name": "groups",
-          "type": "string",
+          "type": "{ start: number; count: number; materialIndex?: number }[]",
           "mutable": true,
           "lifetime": "owned",
           "default": "[]",

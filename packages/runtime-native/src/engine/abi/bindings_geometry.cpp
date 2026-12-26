@@ -627,6 +627,13 @@ void registerBufferGeometry(ClassBinding& b) {
     b.getters["revision"] = [](void* self) { return Value::of(double(as<BufferGeometry>(self)->revision())); };
     b.getters["drawRange.start"] = [](void* self) { return Value::of(as<BufferGeometry>(self)->drawRange.start); };
     b.getters["drawRange.count"] = [](void* self) { return Value::of(as<BufferGeometry>(self)->drawRange.count); };
+    // Flat triples preserve non-finite counts that the JSON fixture view cannot encode.
+    b.getters["__tnGroups"] = [](void* self) { return Value::list(as<BufferGeometry>(self)->groupValues()); };
+    b.setters["__tnGroups"] = [](void* self, const Value& value) {
+        if (value.kind != Value::Kind::Numbers || !value.bytes.empty() ||
+            !as<BufferGeometry>(self)->setGroupValues(value.numbers))
+            throw Unsupported{"__tnGroups requires numeric start, count, materialIndex triples"};
+    };
     b.getters["groups"] = [](void* self) { return string(as<BufferGeometry>(self)->groupsJson()); };
     // Every attribute name, one per line: the web surface lists `attributes` with one call.
     b.getters["__attributeNames"] = [](void* self) {

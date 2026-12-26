@@ -481,6 +481,12 @@ At identical inputs both previous engines passed 15,813 of 21,653. Both rebuilt 
 
 Dawn passed 11 targeted cases with the original fixtures under the capture lock (Null and llvmpipe). The earlier wgpu-native attempt lacked the Null adapter and rejected a PMREM shader parameter named sampler. That backend remains unverified. The Wasm web host compiled. Syntax checks caught a missed glTF data access. After correction, all six checked translation units passed including the loader, both player paths and texture fixtures.
 
+### Live children, geometry arrays and value constructors
+
+The sweep now observes Quaternion, Vector4 and Euler components, defaults, order, class and identity, plus child order during callbacks, splices, traversal and reparenting. Independent review caught the need for direct splices in mesh replacement. C++ now validates the new order, maintains ownership across splices and rejects parent cycles. The cycle test timed out at three seconds before the fix and now passes, including reentrant reparenting, omitted-child lifetime and bone counts. Direct child edits support existing children only. Use add for a new parent. The geometry tests distinguish an absent morph list from an explicit empty list and check retained arrays across assignments. The public groups type now describes the array. The internal JSON view remains available for fixtures.
+
+With identical inputs both targets went from 15,945 to 16,021 passes out of 21,658 (73.97%). That closes 75 mismatches and one exception, with 154 additional passes over 4e47a524f3. Every earlier ID, pass and ordered match remains. The strict check stays red with 376 gaps including probes, 1,084 unsupported, 3,325 class blocked and 911 refused upstream. Ordered matches remain at 7,347 and sampled IDs at 159. Native fixtures passed 96 with 111 blocked. ABI, hierarchy, V8, Wasm smoke and the package type check passed. Debian passed 909 unit tests with three skips, followed by 169 focused local passes after correcting the type imports. Mesh construction and raycasts after retained edits still need separate proof. Both acceptance conditions remain open.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

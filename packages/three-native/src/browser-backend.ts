@@ -43,7 +43,7 @@ import {
 } from "./browser-value-views.js";
 import { defineBulkWrites } from "./buffer-attributes.js";
 import { debugTelemetry, debugWritesRequested } from "./debug-telemetry.js";
-import { createGraphMetadata, disposeObject } from "./object-surface.js";
+import { createGraphMetadata, disposeObject, syncGeometryViews } from "./object-surface.js";
 import { isCustomMrtOutput } from "./pass-node.js";
 import { detachVirtualShadow, shadowFilterOptions, virtualShadowOptions } from "./shadow-node.js";
 import { forgetUploadRanges, noteUpload, uploadRanges, withUpdateRanges } from "./update-ranges.js";
@@ -648,7 +648,7 @@ export function defineBrowserClasses(
   let glueCounting = false;
   // The hierarchy cache: `children`, `parent` and a whole-subtree walk are kept until the engine's
   // process-wide hierarchy counter (Object3D::hierarchyVersion, read in place) moves. Every add,
-  // remove, attach, clear and destructor moves it, and nothing else in the engine writes a children
+  // remove, attach, list edit, clear and destructor moves it, and nothing else in the engine writes a children
   // list, so a kept answer is never stale. The table is replaced when the counter moves, so a kept
   // array never holds a removed subtree alive past the next read or safe point.
   let hierarchyAt: number | undefined;
@@ -827,8 +827,15 @@ export function defineBrowserClasses(
   let epochAtPass: number | undefined;
   let passDue = true;
   let sinceFullPass = 0;
-  const { userData, animations, copyUserData, syncGraphMeta, wrapCopy, wrapShadowCopies } =
-    createGraphMetadata();
+  const {
+    userData,
+    animations,
+    copyUserData,
+    syncGraphMeta,
+    wrapCopy,
+    wrapChildren,
+    wrapShadowCopies,
+  } = createGraphMetadata();
   const shaderNodes = new Map<string, Map<string, unknown>>(); // material key -> slot -> TSL node
 
   const released = new FinalizationRegistry<IEngineRef>((ref) => {
@@ -1142,6 +1149,7 @@ export function defineBrowserClasses(
             ? (args.at(-1) as object)
             : undefined;
         const engineArgs = parameters === undefined ? args : args.slice(0, -1);
+        if (takes && args[0] && typeof args[0] === "object") syncGeometryViews(args[0]);
         adopt(this, runtime.construct(name, engineArgs.map(constructorArgument)));
         if (takes) for (const arg of engineArgs) take(arg, this);
         if (
@@ -2278,6 +2286,12 @@ export function defineBrowserClasses(
     if (hasUserData) Object.defineProperty(prototype, "userData", userData(graphNode));
     if (graphNode) {
       Object.defineProperty(prototype, "animations", animations);
+      wrapChildren(
+        prototype,
+        binding.getters.includes("__hierarchy")
+          ? (owner) => hierarchyKept(owner)?.children
+          : () => undefined,
+      );
       wrapCopy(prototype);
     }
     if (graphNode) {

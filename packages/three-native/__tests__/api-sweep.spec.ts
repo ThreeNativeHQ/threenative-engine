@@ -2,6 +2,7 @@
 // `native_engine_wasm_api_sweep` ctest over the Wasm ABI module; this spec pins how it expands types.
 import { readFileSync } from "node:fs";
 import {
+  AmbientLight,
   AnimationClip,
   BatchedMesh,
   Bone,
@@ -9,15 +10,19 @@ import {
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
+  Camera,
   Color,
   CurvePath,
   Data3DTexture,
   DataArrayTexture,
   DataTexture,
   DepthTexture,
+  DirectionalLight,
   Euler,
   Float32BufferAttribute,
   Frustum,
+  Group,
+  HemisphereLight,
   InstancedBufferAttribute,
   InstancedMesh,
   LOD,
@@ -28,6 +33,8 @@ import {
   Line3,
   LineBasicMaterial,
   LineCurve,
+  LineLoop,
+  LineSegments,
   Matrix3,
   Matrix4,
   Mesh,
@@ -40,12 +47,16 @@ import {
   Plane,
   PlaneGeometry,
   PointLight,
+  Points,
+  PointsMaterial,
   Quaternion,
   Raycaster,
   RectAreaLight,
   RenderTarget,
+  Scene,
   Shape,
   Skeleton,
+  SkinnedMesh,
   SphereGeometry,
   SphericalHarmonics3,
   SpotLight,
@@ -54,12 +65,12 @@ import {
   Texture,
   Vector2,
   Vector3,
+  Vector4,
 } from "three";
 import {
   BundleGroup,
   ClippingGroup,
   CubeRenderTarget,
-  Group,
   IESSpotLight,
   IndirectStorageBufferAttribute,
   ProjectorLight,
@@ -1506,6 +1517,95 @@ it("observes layered resize dimensions, attached images, rectangles and disposal
   }
 });
 
+it("observes live children, wrapper identity, sibling order and parent links across reparenting", () => {
+  const upstream = {
+    AmbientLight,
+    BatchedMesh,
+    Bone,
+    BoxGeometry,
+    BundleGroup,
+    Camera,
+    ClippingGroup,
+    DirectionalLight,
+    Group,
+    HemisphereLight,
+    IESSpotLight,
+    InstancedMesh,
+    LOD,
+    LightProbe,
+    Line,
+    LineBasicMaterial,
+    LineLoop,
+    LineSegments,
+    Mesh,
+    MeshStandardMaterial,
+    Object3D,
+    OrthographicCamera,
+    PerspectiveCamera,
+    PointLight,
+    Points,
+    PointsMaterial,
+    ProjectorLight,
+    QuadMesh,
+    RectAreaLight,
+    Scene,
+    SkinnedMesh,
+    SpotLight,
+    Sprite,
+    SpriteMaterial,
+  };
+  const cases = buildCases(upstream, new Map()).cases.filter(({ id }) =>
+    id.endsWith(".children (read)"),
+  );
+  expect(cases).toHaveLength(29);
+  const { outcomes } = runCases(cases, upstream, () => upstream);
+  for (const { id } of cases) expect(outcomes[id], id).toBe("pass");
+
+  class Detached extends Group {
+    override add(...objects: Object3D[]) {
+      this.children = this.children.slice();
+      return super.add(...objects);
+    }
+  }
+  class Reordered extends Group {
+    override remove(...objects: Object3D[]) {
+      super.remove(...objects);
+      this.children.reverse();
+      return this;
+    }
+  }
+  class Orphaned extends Group {
+    override add(...objects: Object3D[]) {
+      super.add(...objects);
+      for (const object of objects) object.parent = null;
+      return this;
+    }
+  }
+  class Substituted extends Group {
+    override add(...objects: Object3D[]) {
+      super.add(...objects);
+      this.children[this.children.length - 1] = new Object3D();
+      return this;
+    }
+  }
+  class IgnoredSplice extends Group {
+    constructor() {
+      super();
+      this.children.splice = () => [];
+    }
+  }
+  const shared: Object3D[] = [];
+  class Shared extends Group {
+    override children = shared;
+  }
+  const id = "Group.children (read)";
+  const probe = cases.filter((c) => c.id === id);
+  for (const wrong of [Detached, Reordered, Orphaned, Substituted, Shared, IgnoredSplice]) {
+    const result = runCases(probe, upstream, () => ({ ...upstream, Group: wrong }));
+    expect(result.outcomes[id], wrong.name).toBe("mismatch");
+  }
+});
+
 it("checks missing and assigned shadow materials, independent slots and preserved destination references", () => {
   const upstream = { Object3D, Mesh, BoxGeometry, MeshBasicMaterial, MeshStandardMaterial };
   const cases = buildCases(upstream, new Map()).cases.filter(({ id }) =>
@@ -2851,6 +2951,7 @@ it("rejects missing, reordered, rewrapped or geometrically wrong ray hits and ig
     ["Raycaster.intersectObject(Object3D, true, [])", Replaced],
     ["Raycaster.intersectObject(Object3D, true, seeded target)", Rewrapped],
     ["Raycaster.intersectObjects([Object3D], true, seeded target)", Unsorted],
+    ["Raycaster.intersectObjects(root.children, true)", FirstOnly],
     ["Raycaster.intersectObjects([Object3D, Mesh], true, seeded target)", FirstOnly],
     ["Raycaster.intersectObjects([Object3D, Mesh], false, seeded target)", FirstOnly],
   ] as const) {
@@ -3626,6 +3727,69 @@ it("distinguishes retained layer masks from snapshots and shared slots", () => {
   }
 });
 
+it("checks four-lane and Euler constructors for defaults, order and fresh typed instances", () => {
+  const upstream = { Quaternion, Vector4, Euler };
+  const catalog = new Map(
+    Object.keys(upstream).map(
+      (name) =>
+        [
+          name,
+          {
+            name,
+            kind: "class",
+            constructor: ["x", "y", "z", name === "Euler" ? "order" : "w"].map((key) => ({
+              name: key,
+              type: key === "order" ? "EulerOrder" : "number",
+              optional: true,
+            })),
+          },
+        ] as const,
+    ),
+  );
+  const cases = buildCases(upstream, catalog).cases.filter(({ id }) =>
+    /^new (Quaternion|Vector4|Euler)\(/u.test(id),
+  );
+  expect(cases).toHaveLength(78);
+  const baseline = runCases(cases, upstream, () => upstream);
+  for (const { id } of cases) expect(baseline.outcomes[id], id).toBe("pass");
+  const shared = new Quaternion();
+  const Shared = new Proxy(Quaternion, { construct: () => shared });
+  class Swapped extends Vector4 {
+    constructor(x?: number, y?: number, z?: number, w?: number) {
+      super(y, x, z, w);
+    }
+  }
+  class ZeroW extends Quaternion {
+    constructor(x?: number, y?: number, z?: number, w = 0) {
+      super(x, y, z, w);
+    }
+  }
+  class WrongOrder extends Euler {
+    constructor(x?: number, y?: number, z?: number) {
+      super(x, y, z, "XYZ");
+    }
+  }
+  class Untyped extends Euler {
+    constructor(...args: ConstructorParameters<typeof Euler>) {
+      super(...args);
+      Object.setPrototypeOf(this, Euler.prototype);
+    }
+  }
+  for (const [id, replacement] of [
+    ["new Quaternion()", { Quaternion: Shared }],
+    ["new Quaternion(1, 1, 1)", { Quaternion: ZeroW }],
+    ["new Vector4(2.5, 1, 1, 1)", { Vector4: Swapped }],
+    ["new Euler(1, 1, 1, 'ZYX')", { Euler: WrongOrder }],
+    ["new Euler()", { Euler: Untyped }],
+  ] as const) {
+    const selected = cases.filter((test) => test.id === id);
+    expect(
+      runCases(selected, upstream, () => ({ ...upstream, ...replacement })).outcomes[id],
+      id,
+    ).toBe("mismatch");
+  }
+});
+
 it("checks retained orientation members, bidirectional updates and independent clone callbacks", () => {
   const upstream = { Object3D, Euler, Quaternion };
   const selected = buildCases(upstream, new Map()).cases.filter(({ id }) =>
@@ -3850,6 +4014,97 @@ it("checks retained geometry attributes, populated lookups, replacement and remo
     expect(
       runCases(selected, upstream, () => ({ ...upstream, BufferGeometry: wrong })).outcomes[id],
     ).toBe("mismatch");
+  }
+});
+
+it("checks geometry group identity, generated draws and detached lists after clearing", () => {
+  const upstream = { BufferGeometry, BoxGeometry };
+  const cases = buildCases(upstream, new Map()).cases.filter((one) =>
+    one.id.endsWith(".groups (read)"),
+  );
+  expect(cases).toHaveLength(2);
+  expect(Object.values(runCases(cases, upstream, () => upstream).outcomes)).toEqual(
+    cases.map(() => "pass"),
+  );
+  class Snapshots extends BufferGeometry {
+    constructor() {
+      super();
+      let draws = this.groups;
+      Object.defineProperty(this, "groups", {
+        get: () => draws.slice(),
+        set: (next) => {
+          draws = next;
+        },
+      });
+    }
+  }
+  class ErasesHeld extends BufferGeometry {
+    override clearGroups() {
+      this.groups.length = 0;
+      super.clearGroups();
+    }
+  }
+  class WrongDefault extends BufferGeometry {
+    override addGroup(start: number, count: number, materialIndex = 5) {
+      super.addGroup(start, count, materialIndex);
+    }
+  }
+  class ChangedBox extends BoxGeometry {
+    constructor() {
+      super();
+      const first = this.groups[0];
+      if (first) first.materialIndex = 9;
+    }
+  }
+  for (const impl of [Snapshots, ErasesHeld, WrongDefault]) {
+    const result = runCases(cases, upstream, () => ({ ...upstream, BufferGeometry: impl }));
+    expect(result.outcomes["BufferGeometry.groups (read)"]).toBe("mismatch");
+  }
+  const result = runCases(cases, upstream, () => ({ ...upstream, BoxGeometry: ChangedBox }));
+  expect(result.outcomes["BoxGeometry.groups (read)"]).toBe("mismatch");
+});
+
+it("checks live morph dictionaries, retained target lists and whole replacements", () => {
+  const upstream = { BufferGeometry, BoxGeometry, BufferAttribute };
+  const cases = buildCases(upstream, new Map()).cases.filter((one) =>
+    one.id.endsWith(".morphAttributes (read)"),
+  );
+  expect(cases).toHaveLength(2);
+  expect(Object.values(runCases(cases, upstream, () => upstream).outcomes)).toEqual(
+    cases.map(() => "pass"),
+  );
+  class Eager extends BufferGeometry {
+    constructor() {
+      super();
+      this.morphAttributes = { position: [], normal: [] };
+    }
+  }
+  class Detached extends BufferGeometry {
+    constructor() {
+      super();
+      this.morphAttributes = new Proxy(this.morphAttributes, {
+        set: (target, key, value) =>
+          Reflect.set(target, key, key === "position" ? value.slice() : value),
+      });
+    }
+  }
+  class Reuses extends BufferGeometry {
+    constructor() {
+      super();
+      const held = this.morphAttributes;
+      Object.defineProperty(this, "morphAttributes", {
+        get: () => held,
+        set: (next) => {
+          Reflect.deleteProperty(held, "normal");
+          Reflect.deleteProperty(held, "position");
+          Object.assign(held, next);
+        },
+      });
+    }
+  }
+  for (const impl of [Eager, Detached, Reuses]) {
+    const result = runCases(cases, upstream, () => ({ ...upstream, BufferGeometry: impl }));
+    expect(result.outcomes["BufferGeometry.morphAttributes (read)"]).toBe("mismatch");
   }
 });
 

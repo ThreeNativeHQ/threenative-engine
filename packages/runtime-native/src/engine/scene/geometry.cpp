@@ -621,6 +621,27 @@ void BufferGeometry::addGroup(double start, double count, double materialIndex) 
     bumpRevision();
 }
 
+std::vector<double> BufferGeometry::groupValues() const {
+    TN_TRACE_OPERATION();
+    std::vector<double> values;
+    values.reserve(groups.size() * 3);
+    for (const auto& group : groups) {
+        values.insert(values.end(), {group.start, group.count, group.materialIndex});
+    }
+    return values;
+}
+
+bool BufferGeometry::setGroupValues(std::span<const double> values) {
+    TN_TRACE_OPERATION();
+    if (values.size() % 3 != 0) return false;
+    groups.resize(values.size() / 3);
+    for (size_t i = 0; i < groups.size(); ++i) {
+        groups[i] = {values[i * 3], values[i * 3 + 1], values[i * 3 + 2]};
+    }
+    bumpRevision();
+    return true;
+}
+
 void BufferGeometry::clearGroups() {
     TN_TRACE_OPERATION();
     groups.clear();

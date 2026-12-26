@@ -278,6 +278,8 @@ public:
     [[nodiscard]] bool hasAttribute(const std::string& name) const;
 
     void addGroup(double start, double count, double materialIndex = 0);
+    [[nodiscard]] std::vector<double> groupValues() const;
+    bool setGroupValues(std::span<const double> values);
     void clearGroups();
     void setDrawRange(double start, double count);
 

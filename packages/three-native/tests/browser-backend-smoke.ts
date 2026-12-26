@@ -1460,6 +1460,16 @@ engine.collect();
   const copy = box.clone();
   (copy.getAttribute("position") as InstanceType<typeof THREE.BufferAttribute>).setX(0, 9);
   box.dispose();
+  check(
+    box.morphAttributes.normal === undefined && !Object.hasOwn(box.morphAttributes, "normal"),
+    "unassigned morph normal must be absent",
+  );
+  const empty: THREE.BufferAttribute[] = [];
+  box.morphAttributes.normal = empty;
+  check(
+    box.morphAttributes.normal === empty,
+    "explicit empty morph normal must retain its identity",
+  );
   const morphs = box.morphAttributes as { position: unknown[]; normal: unknown[] };
   const got = [
     copy instanceof web.BoxGeometry,

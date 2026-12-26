@@ -7,6 +7,7 @@ import {
   defineObjectSurface,
   defineStorageImages,
   defineTypeFlags,
+  syncGeometryViews,
   syncIndirectOffsets,
 } from "../src/object-surface.js";
 
@@ -30,6 +31,79 @@ class BufferGeometry {
     return [...this.stored.keys()].join("\n");
   }
 }
+
+it("keeps held child lists live inside child callbacks before the parent gets its event", () => {
+  class Node {
+    __hierarchyRevision = 0;
+    reads = 0;
+    items: object[] = [];
+    get children() {
+      this.reads++;
+      return this.items.slice();
+    }
+    publish(items: object[], onChild: () => void) {
+      this.items = items;
+      this.__hierarchyRevision++;
+      onChild();
+    }
+  }
+  createGraphMetadata().wrapChildren(Node.prototype);
+  const root = new Node();
+  const child = new Node();
+  root.publish([], () => {});
+  expect(root.reads).toBe(0);
+  const held = root.children;
+  root.publish([child], () => {
+    expect(held[0]).toBe(child);
+    expect(Object.keys(held)).toEqual(["0"]);
+    expect([...held][0]).toBe(child);
+    expect(root.reads).toBe(2);
+  });
+  root.publish([], () => {
+    expect(0 in held).toBe(false);
+    expect(held.length).toBe(0);
+  });
+  expect(root.children).toBe(held);
+  expect(root.reads).toBe(3);
+});
+
+it("publishes complete child edits and keeps the old order after a rejected insertion", () => {
+  const a = {};
+  const b = {};
+  const c = {};
+  class Node {
+    __hierarchyRevision = 0;
+    items = [a, b, c];
+    get children() {
+      return this.items.slice();
+    }
+    __tnSetChildren(next: object[]) {
+      if (next.some((item) => ![a, b, c].includes(item))) throw new TypeError("foreign child");
+      this.items = next;
+      this.__hierarchyRevision++;
+    }
+  }
+  createGraphMetadata().wrapChildren(Node.prototype);
+  const root = new Node();
+  const held = root.children;
+  expect(held.splice(2, 1)[0]).toBe(c);
+  expect(root.items).toHaveLength(2);
+  root.children.splice(1, 0, c);
+  expect(root.items[1]).toBe(c);
+  expect(held.reverse()).toBe(held);
+  expect(root.items[0]).toBe(b);
+  expect(root.__hierarchyRevision).toBe(3);
+  expect(() => held.push({})).toThrow("foreign child");
+  expect(held[0]).toBe(b);
+  expect(root.items).toHaveLength(3);
+  held.length = 2;
+  held[2] = a;
+  expect(root.items[2]).toBe(a);
+  expect(() => {
+    held[5] = b;
+  }).toThrow(RangeError);
+  expect(root.__hierarchyRevision).toBe(5);
+});
 
 it("pairs newly appended LOD children in insertion order, even on a shallow LOD copy", () => {
   const meta = createGraphMetadata();
@@ -459,6 +533,122 @@ describe("defineObjectSurface", () => {
       }),
     ).not.toThrow();
     expect(new MeshBasicMaterial()).toBeInstanceOf(Material);
+  });
+
+  it("keeps groups live across native additions, edits and replacements", () => {
+    class Grouped extends BufferGeometry {
+      draws = [0, 3, 2];
+      writes = 0;
+      get groups() {
+        return "[]";
+      }
+      get __tnGroups() {
+        return this.draws.slice();
+      }
+      set __tnGroups(values: number[]) {
+        this.draws = values.slice();
+        this.writes++;
+      }
+      addGroup(start: number, count: number) {
+        this.draws.push(start, count, 9);
+      }
+      clearGroups() {
+        this.draws = [];
+      }
+      copy(other: Grouped) {
+        this.draws = other.draws.slice();
+        return this;
+      }
+    }
+    defineObjectSurface({ bufferGeometry: Grouped, geometries: [], materials: [] });
+    const raw = new Grouped();
+    const geo = raw as unknown as import("three").BufferGeometry;
+    const held = geo.groups;
+    const first = held[0];
+    if (!first) throw Error("missing native group");
+    first.count = 6;
+    geo.addGroup(6, 3);
+    expect(geo.groups).toBe(held);
+    expect(held[0]).toBe(first);
+    expect(held[1]).toEqual({ start: 6, count: 3, materialIndex: 9 });
+    expect(raw.draws).toEqual([0, 6, 2, 6, 3, 9]);
+    syncGeometryViews(raw);
+    expect(raw.writes).toBe(1);
+    geo.clearGroups();
+    expect(geo.groups).not.toBe(held);
+    expect(held).toHaveLength(2);
+    const replacement = [{ start: 2, count: Number.POSITIVE_INFINITY, materialIndex: 7 }];
+    geo.groups = replacement;
+    expect(geo.groups).toBe(replacement);
+    expect(raw.draws).toEqual([2, Number.POSITIVE_INFINITY, 7]);
+    replacement.push({ start: 5, count: 1, materialIndex: 8 });
+    syncGeometryViews(raw);
+    expect(raw.draws.slice(-3)).toEqual([5, 1, 8]);
+    raw.copy(new Grouped());
+    replacement.length = 0;
+    syncGeometryViews(raw);
+    expect(geo.groups).toEqual([{ start: 0, count: 3, materialIndex: 2 }]);
+  });
+
+  it("publishes retained morph lists before consumers and detaches obsolete dictionaries", () => {
+    class Morph extends BufferGeometry {
+      holder = { position: [] as object[], normal: [] as object[] };
+      get morphAttributes() {
+        const data = this.holder;
+        return {
+          get position() {
+            return data.position.slice();
+          },
+          set position(list: object[]) {
+            data.position = list.slice();
+          },
+          get normal() {
+            return data.normal.slice();
+          },
+          set normal(list: object[]) {
+            data.normal = list.slice();
+          },
+        };
+      }
+      computeBoundingBox() {
+        return this.holder.position.length;
+      }
+      copy(other: Morph) {
+        this.holder.position = other.holder.position.slice();
+        this.holder.normal = other.holder.normal.slice();
+        return this;
+      }
+    }
+    defineObjectSurface({ bufferGeometry: Morph, geometries: [], materials: [] });
+    const geo = new Morph();
+    const first = geo.morphAttributes;
+    expect(Object.keys(first)).toEqual([]);
+    const a = { index: 1 };
+    const b = { index: 2 };
+    const positions = [a];
+    first.position = positions;
+    expect(geo.holder.position[0]).toBe(a);
+    expect(geo.morphAttributes.position).toBe(positions);
+    positions.push(b);
+    expect(geo.computeBoundingBox()).toBe(2);
+    expect(geo.holder.position[1]).toBe(b);
+    expect(() => Reflect.set(first, "color", [])).toThrow("morphAttributes.color");
+    const next = { position: [b], normal: [a] };
+    Reflect.set(geo, "morphAttributes", next);
+    expect(geo.morphAttributes).toBe(next);
+    first.position = [];
+    expect(geo.holder.position[0]).toBe(b);
+    next.normal[0] = b;
+    syncGeometryViews(geo);
+    expect(geo.holder.normal[0]).toBe(b);
+    const peer = new Morph();
+    peer.morphAttributes.position = [a];
+    geo.copy(peer);
+    next.position.length = 0;
+    syncGeometryViews(geo);
+    expect(geo.morphAttributes.position[0]).toBe(a);
+    Reflect.deleteProperty(geo.morphAttributes, "position");
+    expect(geo.holder.position).toEqual([]);
   });
 
   it("replaces morphAttributes whole through the engine's holder, refusing other keys", () => {

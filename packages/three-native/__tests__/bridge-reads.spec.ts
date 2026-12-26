@@ -255,6 +255,9 @@ describe("bridge reads the back end keeps", () => {
     expect(count("call Group.__walk")).toBe(1);
     const other = new Group();
     other.add(key);
+    expect(first.length).toBe(0);
+    expect(root.children).toBe(first);
+    expect(count("get Group.children")).toBe(2);
     expect(root.children).toEqual([]);
     expect(other.children[0]).toBe(key);
     expect(key.parent).toBe(other);

@@ -1452,6 +1452,25 @@ void walk_parents() {
     CHECK(tn_invoke(scene, "add", children, 2, &result, &d.value) == TN_OK);
     const tn_value_t child = ref(mesh);
     CHECK(tn_invoke(group, "add", &child, 1, &result, &d.value) == TN_OK);
+    {
+        tn_value_t list{};
+        list.kind = TN_VALUE_ARRAY;
+        const auto publish = [&](const tn_value_t* values, size_t count) {
+            list.values = values;
+            list.count = count;
+            return tn_invoke(scene, "__tnSetChildren", &list, 1, &result, &d.value);
+        };
+        const tn_value_t swapped[]{ref(other), ref(group)}, duplicate[]{ref(group), ref(group)};
+        CHECK(publish(swapped, 2) == TN_OK);
+        CHECK(publish(duplicate, 2) != TN_OK);
+        CHECK(publish(&child, 1) != TN_OK);
+        CHECK(tn_get(scene, "children", &result, &d.value) == TN_OK && result.count == 2 &&
+              same(result.values[0].handle, other) && same(result.values[1].handle, group));
+        CHECK(publish(nullptr, 0) == TN_OK);
+        CHECK(tn_get(scene, "children", &result, &d.value) == TN_OK && result.count == 0);
+        CHECK(tn_get(group, "parent", &result, &d.value) == TN_OK && same(result.handle, scene));
+        CHECK(publish(children, 2) == TN_OK);
+    }
     const tn_value_t args[2] = {boolean(false), boolean(true)};
     CHECK(tn_invoke(scene, "__walk", args, 2, &result, &d.value) == TN_OK);
     CHECK(result.kind == TN_VALUE_ARRAY && result.count == 8);
@@ -3396,6 +3415,13 @@ void attribute_fields_copy() {
         tn_handle_t geometry{}, source{};
         CHECK(tn_construct(ctx, "BufferGeometry", nullptr, 0, &geometry, &d.value) == TN_OK);
         CHECK(tn_construct(ctx, "BufferGeometry", nullptr, 0, &source, &d.value) == TN_OK);
+        const double groups[]{1, 3, 2, 4, std::numeric_limits<double>::infinity(), 0};
+        const auto complete = numberList(groups, 6), truncated = numberList(groups, 5);
+        CHECK(tn_set(geometry, "__tnGroups", &complete, &d.value) == TN_OK);
+        const double revision = read(geometry, "revision");
+        CHECK(tn_set(geometry, "__tnGroups", &truncated, &d.value) != TN_OK);
+        CHECK(read(geometry, "revision") == revision);
+        CHECK(numbersOf(geometry, "__tnGroups", d) == std::vector<double>(groups, groups + 6));
         const double offsets[]{20, 0, 20};
         const tn_value_t indirect[]{ref(attribute), numberList(offsets, 3)};
         CHECK(tn_invoke(geometry, "setIndirect", indirect, 2, &result, &d.value) == TN_OK && same(geometry, result.handle));

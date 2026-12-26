@@ -766,6 +766,10 @@ function constructorCases(
   const parameters = entry?.constructor;
   if (!Array.isArray(parameters) || parameters.length === 0) return [];
   const lists = typedLists(`new ${className}`, parameters, ungenerated);
+  if (className === "Euler") {
+    for (const order of ["YXZ", "ZXY", "YZX", "XZY"])
+      lists.push({ label: `-1, 2, 3, '${order}'`, make: () => [-1, 2, 3, order] });
+  }
   if (className === "RectAreaLight") {
     lists.push(
       { label: "undefined, 2, 3, undefined", make: () => [undefined, 2, 3, undefined] },
@@ -803,6 +807,27 @@ function constructorCases(
     run: (ns: Ns, measure: Measure) => {
       const args = list.make(ns);
       const result = measure(() => neu(ns, className, ...args));
+      if (className === "Quaternion" || className === "Vector4" || className === "Euler") {
+        const Type = ns[className] as Ctor;
+        const value = result as Obj;
+        const peer = new Type();
+        const lanes = [value.x, value.y, value.z] as number[];
+        if (className === "Euler") {
+          const orders = ["XYZ", "YXZ", "ZXY", "ZYX", "YZX", "XZY"];
+          lanes.push(orders.indexOf(value.order as string));
+        } else {
+          lanes.push(value.w as number);
+          if (className === "Vector4") lanes.push(value.width as number, value.height as number);
+        }
+        return new ObservedEffect([
+          Number(value !== peer),
+          Number(value instanceof Type),
+          Number(value.constructor === Type),
+          Number(Object.getPrototypeOf(value) === Type.prototype),
+          Number(value[`is${className}`] === true),
+          ...lanes,
+        ]);
+      }
       if (className === "LightShadow") {
         const shadow = result as import("three").LightShadow;
         const peer = neu(ns, className) as unknown as typeof shadow;
@@ -3028,6 +3053,92 @@ function levelEffect(
   ]);
 }
 
+function childrenEffect(ns: Ns, className: string, target: Obj, measure: Measure) {
+  type Node = import("three").Object3D;
+  const { Object3D } = ns as typeof import("three");
+  const node = target as unknown as Node;
+  const peer = receiver(ns, className) as unknown as Node;
+  const first = new Object3D();
+  const middle = new Object3D();
+  const last = new Object3D();
+  const children = [first, middle, last];
+  const held = measure(() => node.children, target) as Node[];
+  const other = peer.children;
+  const values = [Number(held !== other)];
+  const record = (list: Node[]) => {
+    values.push(Number(Array.isArray(list)), list.length, ...list.map((c) => children.indexOf(c)));
+  };
+  const owners = [
+    [node, held],
+    [peer, other],
+  ] as const;
+  const snapshot = () => {
+    // Observe retained references before a fresh getter could repair a stale array.
+    record(held);
+    record(other);
+    for (const [owner, list] of owners) {
+      const current = owner.children;
+      values.push(Number(current === list), Number(current === owner.children));
+      record(current);
+    }
+    for (const { parent } of children) {
+      values.push(parent === null ? -1 : parent === node ? 0 : parent === peer ? 1 : -2);
+    }
+  };
+  const onChild = () => record(held);
+  first.addEventListener("added", onChild);
+  middle.addEventListener("removed", onChild);
+  snapshot();
+  node.add(first);
+  node.add(middle);
+  node.add(last);
+  snapshot();
+  first.removeEventListener("added", onChild);
+
+  // WorldCellRenderGpuDress.seat moves an already attached replacement with two
+  // splices. Direct edits change traversal order without firing graph events.
+  let graphEvents = 0;
+  const count = () => {
+    graphEvents++;
+  };
+  node.addEventListener("childadded", count);
+  node.addEventListener("childremoved", count);
+  const traversal = () => {
+    const order: Node[] = [];
+    node.traverse((object) => order.push(object));
+    record(order);
+  };
+  traversal();
+  record(held.splice(2, 1));
+  snapshot();
+  traversal();
+  record(node.children.splice(1, 0, last));
+  snapshot();
+  traversal();
+  values.push(Number(held.reverse() === held));
+  snapshot();
+  traversal();
+  values.push(Number(held.pop() === first), held.unshift(first));
+  snapshot();
+  traversal();
+  values.push(graphEvents);
+  node.removeEventListener("childadded", count);
+  node.removeEventListener("childremoved", count);
+
+  node.remove(middle);
+  middle.removeEventListener("removed", onChild);
+  snapshot();
+  peer.add(middle);
+  peer.add(first);
+  snapshot();
+  node.add(first);
+  snapshot();
+  node.remove(last);
+  node.remove(first);
+  snapshot();
+  return new ObservedEffect(values);
+}
+
 function hierarchyEffect(
   ns: Ns,
   method: string,
@@ -5103,6 +5214,23 @@ function methodCases(
       continue;
     }
     if (className === "Raycaster" && method === "intersectObjects") {
+      const live = methodCase(
+        className,
+        method,
+        {
+          label: "root.children, true",
+          make(ns) {
+            const { Object3D, Mesh, BoxGeometry, MeshBasicMaterial } = ns as typeof import("three");
+            const root = new Object3D();
+            const held = root.children;
+            root.add(new Object3D());
+            root.add(new Mesh(new BoxGeometry(), new MeshBasicMaterial()));
+            return [held, true];
+          },
+        },
+        sample,
+      );
+      cases.set(live.id, live);
       for (const recursive of [true, false]) {
         const test = methodCase(
           className,
@@ -5960,6 +6088,105 @@ function customMaterialCases(owner: string): ICase[] {
   return cases;
 }
 
+function groupFieldEffect(ns: Ns, className: string, target: Obj, measure: Measure) {
+  type Geometry = import("three").BufferGeometry;
+  const geometry = target as unknown as Geometry;
+  const groups = measure(() => geometry.groups, target) as Geometry["groups"];
+  const peer = receiver(ns, className) as unknown as Geometry;
+  const snapshot = (list: Geometry["groups"]) => [
+    Number(Array.isArray(list)),
+    list.length,
+    ...list.flatMap((g) => [g.start, g.count, g.materialIndex ?? Number.NaN]),
+  ];
+  const values = [
+    Number(groups === geometry.groups),
+    Number(groups !== peer.groups),
+    ...snapshot(groups),
+  ];
+  const start = groups.reduce((n, g) => Math.max(n, g.start + g.count), 0);
+  const index = groups.length;
+  const added = geometry.addGroup(start, 3, 7);
+  const first = geometry.groups[index];
+  const second = geometry.addGroup(start + 3, 6);
+  values.push(
+    Number(added === undefined && second === undefined),
+    Number(groups === geometry.groups),
+    Number(first !== undefined && first === geometry.groups[index]),
+    ...snapshot(groups),
+    ...snapshot(geometry.groups),
+  );
+  // r188 clearGroups replaces the array. Existing references still see the old draws.
+  const result = geometry.clearGroups();
+  const fresh = geometry.groups;
+  values.push(Number(result === undefined), Number(fresh !== groups), ...snapshot(fresh));
+  geometry.addGroup(0, 3, 2);
+  return new ObservedEffect([
+    ...values,
+    Number(fresh === geometry.groups),
+    ...snapshot(fresh),
+    ...snapshot(groups),
+    ...snapshot(peer.groups),
+  ]);
+}
+
+function morphFieldEffect(ns: Ns, className: string, target: Obj, measure: Measure) {
+  const { BufferAttribute } = ns as typeof import("three");
+  type Geometry = import("three").BufferGeometry;
+  const geometry = target as unknown as Geometry;
+  const held = measure(() => geometry.morphAttributes, target) as Geometry["morphAttributes"];
+  const peer = receiver(ns, className) as unknown as Geometry;
+  const values = [
+    Number(held === geometry.morphAttributes),
+    Number(held !== peer.morphAttributes),
+    Object.keys(held).length,
+    Number(held.position === undefined),
+    Number(held.normal === undefined),
+  ];
+  const first = new BufferAttribute(new Float32Array([1, 2, 3]), 3);
+  const second = new BufferAttribute(new Float32Array([4, 5, 6]), 3);
+  const normals = [new BufferAttribute(new Float32Array([0, 1, 0]), 3)];
+  const positions = [first];
+  held.normal = normals;
+  held.position = positions;
+  const assigned = geometry.morphAttributes;
+  values.push(
+    Number(assigned === held),
+    Number(assigned.position === positions),
+    Number(assigned.normal === normals),
+    Number(assigned.position?.[0] === first),
+    Number(assigned.normal?.[0] === normals[0]),
+    Number(Object.keys(assigned).join(",") === "normal,position"),
+  );
+  positions.push(second);
+  values.push(
+    Number(geometry.morphAttributes.position?.length === 2),
+    Number(geometry.morphAttributes.position?.[1] === second),
+  );
+  const next = { position: [second] };
+  geometry.morphAttributes = next;
+  values.push(
+    Number(geometry.morphAttributes === next),
+    Number(geometry.morphAttributes.position === next.position),
+    Number(geometry.morphAttributes.normal === undefined),
+    Number(held.normal === normals),
+    Number(held.position === positions),
+  );
+  positions.length = 0;
+  next.position.push(first);
+  values.push(
+    Number(geometry.morphAttributes.position?.[0] === second),
+    Number(geometry.morphAttributes.position?.[1] === first),
+  );
+  geometry.morphAttributes = {};
+  return new ObservedEffect([
+    ...values,
+    Object.keys(geometry.morphAttributes).length,
+    next.position.length,
+    Number(next.position[0] === second && next.position[1] === first),
+    Object.keys(peer.morphAttributes).length,
+  ]);
+}
+
 /** Every own field upstream exposes must read back; one typed plain number or boolean must take a write. */
 function fieldCases(
   classes: Map<string, ICatalogClass>,
@@ -6021,6 +6248,9 @@ function fieldCases(
       owner: className,
       run: (ns, measure) => {
         const target = receiver(ns, className);
+        if (sample.isObject3D && field === "children") {
+          return childrenEffect(ns, className, target, measure);
+        }
         if (className === "LightProbe" && (field === "sh" || field === "color")) {
           const light = target as unknown as import("three").LightProbe;
           const held = measure(() => target[field], target);
@@ -6400,6 +6630,10 @@ function fieldCases(
           return attributeSlotEffect(ns, target, field, [], () =>
             measure(() => target.attributes, target),
           );
+        if (sample.isBufferGeometry && field === "groups")
+          return groupFieldEffect(ns, className, target, measure);
+        if (sample.isBufferGeometry && field === "morphAttributes")
+          return morphFieldEffect(ns, className, target, measure);
         if (sample.isBufferGeometry && field === "drawRange") {
           const geometry = target as unknown as import("three").BufferGeometry;
           const { range, values } = measure(() => {

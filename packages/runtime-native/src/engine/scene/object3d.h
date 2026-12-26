@@ -34,6 +34,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #include "engine/scene/event.h"
@@ -439,6 +440,8 @@ public:
     void billboardFace(Object3D& camera, int lockAxis = 0);
 
     // ---- hierarchy
+    /** Direct children-array edits keep each child's parent pointer and dispatch no events. */
+    [[nodiscard]] bool setChildList(const std::vector<Object3D*>& next);
     Object3D& add(Object3D& object);
     Object3D& add(const std::vector<Object3D*>& objects);
     Object3D& remove(Object3D& object);
@@ -551,6 +554,10 @@ private:
     // The walk's step at this node: -1 when its subtree waits, else the force its children take.
     int visitMatrixWorldVisible(bool force, bool prune);
     void own(Object3D& child);
+    // A splice may restore these children. The links are borrowed until then.
+    std::unique_ptr<std::unordered_set<Object3D*>> detached_;
+    bool splicedOut() { return parent && parent->detached_ && parent->detached_->contains(this); }
+    void forgetSplice();
     void disown(Object3D& child);
 };
 

@@ -26,6 +26,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -395,6 +396,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -764,6 +766,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -1030,6 +1033,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -1086,6 +1090,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -1212,6 +1217,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -1268,6 +1274,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -1321,6 +1328,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -1531,6 +1539,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -1860,6 +1869,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -1916,6 +1926,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -2019,6 +2030,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -2075,6 +2087,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -2128,6 +2141,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -2510,6 +2524,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -2566,6 +2581,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -2877,6 +2893,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -2933,6 +2950,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -3373,6 +3391,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -3680,6 +3699,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -3736,6 +3756,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -3888,6 +3909,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -3943,6 +3965,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -4129,6 +4152,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -4336,6 +4360,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -4563,6 +4588,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -4838,6 +4864,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -4894,6 +4921,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -5030,6 +5058,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -5087,6 +5116,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -5143,6 +5173,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -5505,6 +5536,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSetLevel",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
@@ -5740,6 +5772,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -5795,6 +5828,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -5869,6 +5903,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -6146,6 +6181,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -6729,6 +6765,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -7075,6 +7112,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -7517,6 +7555,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -9551,6 +9590,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -9774,6 +9814,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -9830,6 +9871,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -9883,6 +9925,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -10191,6 +10234,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -10501,6 +10545,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -10557,6 +10602,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -10610,6 +10656,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -10899,6 +10946,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -11388,6 +11436,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -11444,6 +11493,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -11497,6 +11547,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -11978,6 +12029,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -12236,6 +12288,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -12292,6 +12345,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -12361,6 +12415,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -12417,6 +12472,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -12470,6 +12526,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -12783,6 +12840,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -12838,6 +12896,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -12914,6 +12973,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -13338,6 +13398,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -13394,6 +13455,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -13515,6 +13577,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -13813,6 +13876,7 @@
         "__tnPoseTick",
         "__tnPoseWatch",
         "__tnProjectionReport",
+        "__tnSetChildren",
         "__tnSphereBounds",
         "__tnSphereBoundsAttach",
         "__tnSphereBoundsBuild",
@@ -14668,6 +14732,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -14724,6 +14789,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -14887,6 +14953,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -14943,6 +15010,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -15012,6 +15080,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -15068,6 +15137,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -15165,6 +15235,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -15220,6 +15291,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",
@@ -15516,6 +15588,7 @@
       ],
       "getters": [
         "__attributeNames",
+        "__tnGroups",
         "attributes.color.array",
         "attributes.normal.array",
         "attributes.position.array",
@@ -15571,6 +15644,7 @@
         "uuid"
       ],
       "setters": [
+        "__tnGroups",
         "attributes",
         "boundingBox",
         "boundingSphere",

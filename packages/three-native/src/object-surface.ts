@@ -95,7 +95,10 @@ function syncAfterRenderHook(proto: object) {
       const wrapped = function (this: object, ...args: unknown[]) {
         const result = Reflect.apply(fn, this, args);
         const geometry = args[3];
-        if (geometry && typeof geometry === "object") syncOffsetsOf(geometry);
+        if (geometry && typeof geometry === "object") {
+          syncOffsetsOf(geometry);
+          syncGeometryViews(geometry);
+        }
         return result;
       };
       originals.set(wrapped, fn);
@@ -140,6 +143,242 @@ function retainIndirectOffsets(prototype: Prototype) {
       },
     },
   });
+}
+
+type DrawGroup = { start: number; count: number; materialIndex?: number };
+type MorphLists = { position?: object[]; normal?: object[] };
+type GeometryViews = {
+  ref: WeakRef<object>;
+  groups?: { view: DrawGroup[]; sent: number[]; write: (this: object, values: number[]) => void };
+  morph?: { view: MorphLists; sent: Required<MorphLists>; native: MorphLists };
+};
+const geometryViews = new WeakMap<object, GeometryViews>();
+const geometryOwners = new Set<WeakRef<object>>();
+const morphKeys = ["position", "normal"] as const;
+
+function viewsOf(geometry: object) {
+  let entry = geometryViews.get(geometry);
+  if (!entry) {
+    entry = { ref: new WeakRef(geometry) };
+    geometryViews.set(geometry, entry);
+    geometryOwners.add(entry.ref);
+  }
+  return entry;
+}
+
+function packedGroups(groups: DrawGroup[]) {
+  if (!Array.isArray(groups)) throw new TypeError("groups requires an array");
+  const values: number[] = [];
+  for (const group of groups) {
+    const { start, count, materialIndex = 0 } = group;
+    if (typeof start !== "number" || typeof count !== "number" || typeof materialIndex !== "number")
+      throw new TypeError("groups require numeric start, count and materialIndex");
+    values.push(start, count, materialIndex);
+  }
+  return values;
+}
+
+function checkMorphKey(key: PropertyKey): keyof MorphLists {
+  if (key !== "position" && key !== "normal")
+    throw new TypeError(`TN_NATIVE_UNSUPPORTED morphAttributes.${String(key)} is not ported`);
+  return key;
+}
+
+function syncMorph(entry: NonNullable<GeometryViews["morph"]>) {
+  const { view, sent, native } = entry;
+  for (const key of Object.keys(view)) checkMorphKey(key);
+  for (const key of morphKeys) {
+    const list = view[key] ?? [];
+    const previous = sent[key];
+    if (!Array.isArray(list)) throw new TypeError(`morphAttributes.${key} requires an array`);
+    let changed = list.length !== previous.length;
+    for (let i = 0; i < list.length; i++) {
+      if (!(i in list)) throw new TypeError(`morphAttributes.${key} requires dense arrays`);
+      if (list[i] !== previous[i]) changed = true;
+    }
+    if (!changed) continue;
+    native[key] = list;
+    sent[key] = list.slice();
+  }
+}
+
+// The caller can edit a group or an assigned array without another property write.
+export function syncGeometryViews(geometry?: object): void {
+  if (!geometry) {
+    for (const ref of geometryOwners) {
+      const owner = ref.deref();
+      if (owner) syncGeometryViews(owner);
+      else geometryOwners.delete(ref);
+    }
+    return;
+  }
+  const entry = geometryViews.get(geometry);
+  if (entry?.morph) syncMorph(entry.morph);
+  if (!entry?.groups) return;
+  const { view, sent, write } = entry.groups;
+  let changed = sent.length !== view.length * 3;
+  for (let i = 0; i < view.length && !changed; i++) {
+    const group = view[i];
+    changed =
+      !group ||
+      !Object.is(group.start, sent[3 * i]) ||
+      !Object.is(group.count, sent[3 * i + 1]) ||
+      !Object.is(group.materialIndex === undefined ? 0 : group.materialIndex, sent[3 * i + 2]);
+  }
+  if (!changed) return;
+  const values = packedGroups(view);
+  write.call(geometry, values);
+  entry.groups.sent = values;
+}
+
+function retainGeometryViews(prototype: object) {
+  const field = Object.getOwnPropertyDescriptor(prototype, "groups");
+  const flat = Object.getOwnPropertyDescriptor(prototype, "__tnGroups");
+  const morph = Object.getOwnPropertyDescriptor(prototype, "morphAttributes");
+  if (!field?.get && !morph?.get) return;
+  if (field?.get && flat?.get && flat.set) {
+    const { get, set } = flat;
+    const unpack = (sent: number[]) => {
+      const view: DrawGroup[] = [];
+      for (let i = 0; i < sent.length; i += 3)
+        view.push({
+          start: sent[i] as number,
+          count: sent[i + 1] as number,
+          materialIndex: sent[i + 2] as number,
+        });
+      return view;
+    };
+    Object.defineProperty(prototype, "groups", {
+      configurable: true,
+      get(this: object) {
+        const entry = viewsOf(this);
+        if (!entry.groups) {
+          const sent = get.call(this) as number[];
+          entry.groups = { sent, view: unpack(sent), write: set };
+        } else syncGeometryViews(this);
+        return entry.groups.view;
+      },
+      set(this: object, view: DrawGroup[]) {
+        const sent = packedGroups(view);
+        set.call(this, sent);
+        viewsOf(this).groups = { sent, view, write: set };
+      },
+    });
+    for (const method of ["addGroup", "clearGroups"]) {
+      const original = Object.getOwnPropertyDescriptor(prototype, method);
+      if (!original?.value) continue;
+      Object.defineProperty(prototype, method, {
+        ...original,
+        value(this: object, ...args: unknown[]) {
+          const held = geometryViews.get(this)?.groups;
+          if (held && method === "addGroup") syncGeometryViews(this);
+          const result = original.value.apply(this, args);
+          if (held) {
+            const sent = get.call(this) as number[];
+            if (method === "clearGroups") held.view = unpack(sent);
+            else held.view.push(...unpack(sent.slice(held.sent.length)));
+            held.sent = sent;
+          }
+          return result;
+        },
+      });
+    }
+  } else if (field?.get) {
+    // Older fixture registries expose only the canonical JSON protocol.
+    const read = field.get;
+    Object.defineProperty(prototype, "groups", {
+      configurable: true,
+      get(this: object) {
+        return (JSON.parse(read.call(this)) as DrawGroup[]).map(
+          ({ start, count, materialIndex }) => ({ start, count, materialIndex }),
+        );
+      },
+    });
+  }
+  if (morph?.get && !morph.set) {
+    const read = morph.get;
+    Object.defineProperty(prototype, "morphAttributes", {
+      configurable: true,
+      get(this: object) {
+        const entry = viewsOf(this);
+        if (entry.morph) {
+          syncMorph(entry.morph);
+          return entry.morph.view;
+        }
+        const native = read.call(this) as MorphLists;
+        const sent = { position: native.position ?? [], normal: native.normal ?? [] };
+        const initial: MorphLists = {};
+        for (const key of morphKeys) if (sent[key].length) initial[key] = sent[key].slice();
+        const view: MorphLists = new Proxy(initial, {
+          set(target, property, value) {
+            const key = checkMorphKey(property);
+            const live = entry.morph;
+            if (live?.view === view) {
+              const list = value ?? [];
+              if (!Array.isArray(list))
+                throw new TypeError(`morphAttributes.${key} requires an array`);
+              native[key] = list;
+              sent[key] = list.slice();
+            }
+            return Reflect.set(target, key, value);
+          },
+          deleteProperty(target, property) {
+            const key = checkMorphKey(property);
+            if (entry.morph?.view === view) {
+              native[key] = [];
+              sent[key] = [];
+            }
+            return Reflect.deleteProperty(target, key);
+          },
+        });
+        entry.morph = { view, sent, native };
+        return view;
+      },
+      set(this: object, view: MorphLists) {
+        for (const key of Object.keys(view)) checkMorphKey(key);
+        const native = read.call(this) as MorphLists;
+        const position = view.position ?? [];
+        const normal = view.normal ?? [];
+        if (!Array.isArray(position) || !Array.isArray(normal))
+          throw new TypeError("morphAttributes requires arrays");
+        native.position = position;
+        native.normal = normal;
+        viewsOf(this).morph = {
+          view,
+          native,
+          sent: { position: position.slice(), normal: normal.slice() },
+        };
+      },
+    });
+  }
+  for (const method of [
+    "copy",
+    "clone",
+    "toNonIndexed",
+    "computeBoundingBox",
+    "computeBoundingSphere",
+    "computeTangents",
+  ]) {
+    const original = Object.getOwnPropertyDescriptor(prototype, method);
+    if (!original?.value) continue;
+    Object.defineProperty(prototype, method, {
+      ...original,
+      value(this: object, ...args: object[]) {
+        const source = method === "copy" ? args[0] : this;
+        if (source) syncGeometryViews(source);
+        const result = original.value.apply(this, args);
+        if (method === "copy") {
+          const entry = geometryViews.get(this);
+          if (entry) {
+            geometryOwners.delete(entry.ref);
+            geometryViews.delete(this);
+            Reflect.deleteProperty(entry, "morph");
+          }
+        }
+        return result;
+      },
+    });
+  }
 }
 
 function defineGeometrySurface(
@@ -251,40 +490,7 @@ function defineGeometrySurface(
         },
       });
     }
-    // three's morphAttributes is a plain object a game replaces whole (core's merge clears it with
-    // {}): the engine's holder takes its position and normal arrays, an absent one as none, and
-    // any other key is refused by name.
-    const morph = Object.getOwnPropertyDescriptor(prototype, "morphAttributes");
-    if (morph?.get !== undefined && morph.set === undefined)
-      Object.defineProperty(prototype, "morphAttributes", {
-        configurable: true,
-        get: morph.get,
-        set(this: object, value: Record<string, unknown>) {
-          for (const key of Object.keys(value))
-            if (key !== "position" && key !== "normal")
-              throw new TypeError(`TN_NATIVE_UNSUPPORTED morphAttributes.${key} is not ported`);
-          const holder = morph.get?.call(this) as Record<string, unknown>;
-          holder.position = value.position ?? [];
-          holder.normal = value.normal ?? [];
-        },
-      });
-    // The registry answers `groups` as canonical JSON text (the fixtures' protocol); three's is an
-    // array of { start, count, materialIndex } in that key order.
-    // ponytail: a fresh array per read, so edit groups with addGroup/clearGroups, as three advises.
-    const groups = Object.getOwnPropertyDescriptor(prototype, "groups");
-    if (groups?.get !== undefined)
-      Object.defineProperty(prototype, "groups", {
-        configurable: true,
-        get(this: object) {
-          return (
-            JSON.parse(groups.get?.call(this) as string) as {
-              start: number;
-              count: number;
-              materialIndex: number;
-            }[]
-          ).map(({ start, count, materialIndex }) => ({ start, count, materialIndex }));
-        },
-      });
+    retainGeometryViews(prototype);
     // three answers a missing attribute with undefined and the engine with null, so a game's
     // `getAttribute(name) === undefined` (a sway material picking its geometry) misread every
     // geometry as carrying it and the draw failed TN_NATIVE_ATTRIBUTE_MISSING. The engine may define
@@ -797,7 +1003,93 @@ export function createGraphMetadata() {
       });
     }
   };
+  // Apply built-in mutations to a private copy. A splice can transiently duplicate
+  // an element or leave holes: only its final order may reach the engine.
+  type ChildEdit = (apply: (next: object[]) => unknown) => unknown;
+  const edits = new WeakMap<object[], ChildEdit>();
+  const mutators = new Map<PropertyKey, (...args: unknown[]) => unknown>();
+  for (const name of [
+    "copyWithin",
+    "fill",
+    "pop",
+    "push",
+    "reverse",
+    "shift",
+    "sort",
+    "splice",
+    "unshift",
+  ]) {
+    const method = Reflect.get(Array.prototype, name);
+    mutators.set(name, function (this: object[], ...args: unknown[]) {
+      const edit = edits.get(this);
+      if (!edit) return Reflect.apply(method, this, args);
+      return edit((next) => Reflect.apply(method, next, args));
+    });
+  }
+  // The child receives added/removed before parent listeners run. Even inside those
+  // callbacks an old array reference must see the order C++ has already published.
+  const wrapChildren = (prototype: object, cached?: (owner: object) => unknown) => {
+    const slot = Object.getOwnPropertyDescriptor(prototype, "children");
+    const read = slot?.get;
+    if (!read) return;
+    const views = new WeakMap<object, object[]>();
+    Object.defineProperty(prototype, "children", {
+      ...slot,
+      get(this: { __hierarchyRevision?: number; __tnSetChildren(items: object[]): void }) {
+        const prior = views.get(this);
+        if (prior && !cached) return prior;
+        // Keep the original getter and its browser cache, counters and diagnostic bypass.
+        const initial = read.call(this) as object[];
+        if (!Array.isArray(initial)) return initial;
+        if (prior) return prior;
+        // Wasm checks the hierarchy word in place. Native can reuse a snapshot within
+        // a revision, but the view must not pin a removed subtree between reads.
+        let revision = cached ? undefined : this.__hierarchyRevision;
+        let snapshot = revision === undefined ? undefined : new WeakRef(initial);
+        const current = (): object[] => {
+          if (cached) return (cached(this) ?? read.call(this)) as object[];
+          const now = this.__hierarchyRevision;
+          const known = now === revision ? snapshot?.deref() : undefined;
+          if (known) return known;
+          const items = read.call(this) as object[];
+          revision = now;
+          if (now !== undefined) snapshot = new WeakRef(items);
+          return items;
+        };
+        const edit: ChildEdit = (apply) => {
+          const next = current().slice();
+          const result = apply(next);
+          this.__tnSetChildren(next);
+          snapshot = undefined;
+          return result === next ? view : result;
+        };
+        const view: object[] = new Proxy<object[]>([], {
+          get: (_, key, receiver) => mutators.get(key) ?? Reflect.get(current(), key, receiver),
+          has: (_, key) => Reflect.has(current(), key),
+          ownKeys: () => Reflect.ownKeys(current()),
+          getOwnPropertyDescriptor: (_, key) => Reflect.getOwnPropertyDescriptor(current(), key),
+          set: (_, key, value) => {
+            if (typeof key !== "string" || (key !== "length" && !/^(0|[1-9]\d*)$/u.test(key)))
+              return false;
+            edit((next) => {
+              if (Number(key === "length" ? value : key) > next.length)
+                throw new RangeError("Object3D.children requires a dense list");
+              return Reflect.set(next, key, value);
+            });
+            return true;
+          },
+          defineProperty: () => false,
+          deleteProperty: () => false,
+          preventExtensions: () => false,
+        });
+        edits.set(view, edit);
+        views.set(this, view);
+        return view;
+      },
+    });
+  };
   return {
+    wrapChildren,
     wrapShadowCopies,
     wrapCopy,
     copyUserData,
@@ -966,7 +1258,8 @@ function defineRenderableViews(meshes: readonly Constructor[], sprite?: Construc
     if (update?.value && ctor !== sprite) {
       Object.defineProperty(proto, "updateMorphTargets", {
         ...update,
-        value(this: { __dictionaryRevision: number }) {
+        value(this: { __dictionaryRevision: number; geometry?: object }) {
+          if (this.geometry) syncGeometryViews(this.geometry);
           const prior = this.__dictionaryRevision;
           const result = update.value.call(this);
           if (prior !== this.__dictionaryRevision) generations.set(this, {});

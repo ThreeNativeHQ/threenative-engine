@@ -410,7 +410,7 @@ indirectOffset: number | number[];
 attributes: Record<string, BufferAttribute>;
 morphAttributes: { position?: Array<BufferAttribute | InterleavedBufferAttribute> | undefined; normal?: Array<BufferAttribute | InterleavedBufferAttribute> | undefined; color?: Array<BufferAttribute | InterleavedBufferAttribute> | undefined; };
 morphTargetsRelative: boolean;
-groups: string;
+groups: { start: number; count: number; materialIndex?: number }[];
 boundingBox: Box3 | null;
 boundingSphere: Sphere | null;
 drawRange: { start: number; count: number; };

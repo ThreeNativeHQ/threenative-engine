@@ -313,6 +313,7 @@ bool Object3D::posesMeshElsewhere() {
 void Object3D::adjustSkinnedSubtree(int32_t delta) {
     for (Object3D* node = this; node != nullptr; node = node->parent) {
         node->skinnedSubtreeCount_ = uint32_t(int64_t(node->skinnedSubtreeCount_) + delta);
+        if (node->splicedOut()) break;
     }
 }
 void Object3D::markSkinnedNode() {
@@ -320,7 +321,7 @@ void Object3D::markSkinnedNode() {
     isSkinnedNode_ = true;
     adjustSkinnedSubtree(1);
     if (parent != nullptr) {
-        ++parent->directSkinnedChildren_;
+        if (!splicedOut()) ++parent->directSkinnedChildren_;
         markSkinnedHierarchy();
     }
 }
@@ -684,7 +685,8 @@ Object3D::~Object3D() {
     if (batchHidden_) batchHiddenRevision.fetch_add(1, std::memory_order_relaxed);  // its address may come back drawable
     // Only a linked object's death changes a children list. A scratch object (InstancedMesh::raycast
     // builds a Mesh per ray) left the counter alone, or every cache keyed on it dropped once per ray.
-    if (parent != nullptr || !children.empty()) markHierarchy(parent);
+    forgetSplice();  // a borrowed link was already excluded from the parent's skin counts
+    if (parent != nullptr || !children.empty() || detached_) markHierarchy(parent);
     const uint32_t selfContrib = (isSkinnedNode_ ? 1u : 0u) + (isBoneNode_ ? 1u : 0u);
     bool affectsSkin = !children.empty() && (skinnedSubtreeCount_ > selfContrib || isBoneNode_ || directSkinnedChildren_ > 0);
     if (parent != nullptr) {
@@ -692,6 +694,12 @@ Object3D::~Object3D() {
             affectsSkin = true;
         if (isSkinnedNode_ && parent->directSkinnedChildren_ > 0) --parent->directSkinnedChildren_;
         if (skinnedSubtreeCount_ > 0) parent->adjustSkinnedSubtree(-int32_t(skinnedSubtreeCount_));
+    }
+    if (detached_) {
+        for (Object3D* child : *detached_) {
+            if (isBoneNode_ || child->skinnedSubtreeCount_ > 0) affectsSkin = true;
+            child->parent = nullptr;
+        }
     }
     if (affectsSkin) markSkinnedHierarchy();
     for (Object3D* child : children) child->parent = nullptr;  // owned children die after this body
@@ -711,12 +719,78 @@ void Object3D::disown(Object3D& child) {
     if (found != owned_.end()) owned_.erase(found);
 }
 
+void Object3D::forgetSplice() {
+    if (!parent || !parent->detached_ || !parent->detached_->erase(this)) return;
+    if (parent->detached_->empty()) parent->detached_.reset();
+    parent = nullptr;
+}
+
+bool Object3D::setChildList(const std::vector<Object3D*>& next) {
+    TN_TRACE_OPERATION();
+    std::unordered_set<Object3D*> requested;
+    requested.reserve(next.size());
+    for (Object3D* child : next) {
+        if (!child || child == this || child->parent != this || !requested.insert(child).second) return false;
+    }
+    if (next == children) return true;
+
+    // Validate against both lists before changing either. A parent pointer alone
+    // cannot grant ownership of a node that was never attached.
+    std::unique_ptr<std::unordered_set<Object3D*>> omitted;
+    const auto account = [&](Object3D* child) {
+        if (requested.erase(child)) return;
+        if (!omitted) omitted = std::make_unique<std::unordered_set<Object3D*>>();
+        omitted->insert(child);
+    };
+    for (Object3D* child : children) account(child);
+    if (detached_) {
+        for (Object3D* child : *detached_) account(child);
+    }
+    if (!requested.empty()) return false;
+
+    std::vector<Object3D*> ordered(next);
+    std::vector<std::shared_ptr<Object3D>> owners;
+    owners.reserve(next.size());
+    uint32_t skinned = (isSkinnedNode_ ? 1u : 0u) + (isBoneNode_ ? 1u : 0u);
+    uint32_t direct = 0;
+    for (Object3D* child : ordered) {
+        if (auto keep = child->weak_from_this().lock()) owners.push_back(std::move(keep));
+        skinned += child->skinnedSubtreeCount_;
+        if (child->isSkinnedNode_) ++direct;
+    }
+    // Releasing an omitted child's last owner can synchronously call forgetSplice.
+    // Hold all old owners until the new lists and hierarchy counters are consistent.
+    children.swap(ordered);
+    detached_.swap(omitted);
+    owned_.swap(owners);
+    const bool affectsSkin = skinned > 0 || skinnedSubtreeCount_ > 0;
+    directSkinnedChildren_ = direct;
+    if (skinned != skinnedSubtreeCount_)
+        adjustSkinnedSubtree(int32_t(int64_t(skinned) - skinnedSubtreeCount_));
+    if (affectsSkin) markSkinnedHierarchy();
+    markHierarchy(this);
+    bump();
+    return true;
+}
+
+// A direct splice leaves the parent link intact, even outside the traversal list.
+static bool wouldCycle(Object3D* destination, Object3D& child) {
+    for (; destination; destination = destination->parent) {
+        if (destination == &child) return true;
+    }
+    return false;
+}
+
 Object3D& Object3D::add(Object3D& object) {
     TN_TRACE_OPERATION();
-    if (&object == this) return *this;  // three logs an error and returns; no exception crosses here
+    if (wouldCycle(this, object)) return *this;  // three logs an error and returns; no exception crosses here
     // Re-parenting drops the old parent's hold: keep the object alive across it.
     const std::shared_ptr<Object3D> keep = object.weak_from_this().lock();
+    const bool linked = object.parent != nullptr;
     object.removeFromParent();
+    object.forgetSplice();
+    // A removal listener can have completed a different reparenting already.
+    if (linked && (object.parent || wouldCycle(this, object))) return *this;
     waste::debugAdd(waste::counters().sceneAdds);
     object.parent = this;
     children.push_back(&object);
@@ -786,6 +860,7 @@ Object3D& Object3D::clear() {
 
 Object3D& Object3D::attach(Object3D& object) {
     TN_TRACE_OPERATION();
+    if (wouldCycle(this, object)) return *this;
     // Adds object as a child of this, while maintaining the object's world transform.
     updateWorldMatrix(true, false);
     scratchM1.copy(matrixWorld).invert();
@@ -797,7 +872,11 @@ Object3D& Object3D::attach(Object3D& object) {
 
     object.applyMatrix4(scratchM1);
     const std::shared_ptr<Object3D> keep = object.weak_from_this().lock();
+    const bool linked = object.parent != nullptr;
     object.removeFromParent();
+    object.forgetSplice();
+    // A removal listener can have completed a different reparenting already.
+    if (linked && (object.parent || wouldCycle(this, object))) return *this;
     waste::debugAdd(waste::counters().sceneAdds);
     object.parent = this;
     children.push_back(&object);

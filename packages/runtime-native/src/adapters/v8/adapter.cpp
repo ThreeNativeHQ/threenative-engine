@@ -221,14 +221,26 @@ bool toValues(Adapter& a, const v8::FunctionCallbackInfo<v8::Value>& info, std::
             a.holdIfCallback(h);
         } else if (stand != nullptr && a.math() != nullptr && a.math()->standIn(arg, *stand, v)) {
             // three's own math value: a native stand-in for the call (copied back if the call changes it)
-        } else if (arg->IsArray()) {
-            v8::Local<v8::Array> array = arg.As<v8::Array>();
+        } else if (arg->IsArray() || (arg->IsProxy() && !arg.As<v8::Proxy>()->IsRevoked() &&
+                                      arg.As<v8::Proxy>()->GetTarget()->IsArray())) {
+            // A live children list proxies an array. Its target alone does not hold the current order.
+            auto array = arg.As<v8::Object>();
+            uint32_t length;
+            if (arg->IsProxy()) {
+                v8::Local<v8::Value> size;
+                if (!array->Get(ctx, str(isolate, "length")).ToLocal(&size) || !size->IsUint32()) return false;
+                length = size.As<v8::Uint32>()->Value();
+            } else {
+                length = arg.As<v8::Array>()->Length();
+            }
             // Object arrays (intersectObjects, Skeleton) use the same handle values as scalar args.
-            values.emplace_back(array->Length());
+            values.emplace_back();
             auto& elements = values.back();
-            for (uint32_t k = 0; k < array->Length(); ++k) {
+            if (!arg->IsProxy()) elements.reserve(length);
+            for (uint32_t k = 0; k < length; ++k) {
                 v8::Local<v8::Value> e;
                 if (!array->Get(ctx, k).ToLocal(&e)) return false;
+                elements.emplace_back();
                 if (e->IsNumber()) { elements[k].kind = TN_VALUE_NUMBER; elements[k].number = e.As<v8::Number>()->Value(); }
                 else if (a.unwrap(e, h)) { elements[k].kind = TN_VALUE_HANDLE; elements[k].handle = h; a.holdIfCallback(h); }
                 else if (stand != nullptr && a.math() != nullptr && a.math()->standIn(e, *stand, elements[k])) {}
