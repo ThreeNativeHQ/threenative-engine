@@ -805,6 +805,140 @@ function batchQueries(): ICase[] {
   }));
 }
 
+// These receivers inherit Object3D.copy. Mesh, lights, cameras and other overrides also
+// copy class-specific state and need their own observers.
+function objectCopyEffect(ns: Ns, target: Obj, args: unknown[], invoke: () => unknown) {
+  const { Object3D, Vector3 } = ns as typeof import("three");
+  const node = target as unknown as import("three").Object3D;
+  const source = args[0] as import("three").Object3D;
+  const parent = new Object3D();
+  const existing = new Object3D();
+  const branch = new Object3D();
+  const leaf = new Object3D();
+  parent.add(node);
+  node.add(existing);
+  source.add(branch);
+  branch.add(leaf);
+  existing.position.x = 13;
+  branch.position.x = -7;
+  leaf.position.y = 9;
+  source.name = "copy source";
+  source.up.set(1, 0, 0);
+  source.position.set(3, -5, 7);
+  source.rotation.order = "ZYX";
+  source.quaternion.set(0.2, 0.4, 0.4, 0.8);
+  source.scale.set(2, 3, 4);
+  source.pivot = new Vector3(8, 6, 4);
+  source.matrixAutoUpdate = false;
+  source.matrixWorldAutoUpdate = false;
+  source.matrix.makeTranslation(12, 14, 16);
+  source.matrixWorld.makeTranslation(-2, -4, -6);
+  source.matrixWorldNeedsUpdate = true;
+  source.layers.mask = 5;
+  source.visible = false;
+  source.castShadow = true;
+  source.receiveShadow = true;
+  source.frustumCulled = false;
+  source.renderOrder = 41;
+  source.static = true;
+  const members = [
+    "up",
+    "position",
+    "rotation",
+    "quaternion",
+    "scale",
+    "matrix",
+    "matrixWorld",
+    "layers",
+  ] as const;
+  const held = members.map((key) => node[key]);
+  const id = node.id;
+  const added: import("three").Object3D[] = [];
+  const onAdded = (event: unknown) =>
+    added.push((event as { child: import("three").Object3D }).child);
+  node.addEventListener("childadded", onAdded);
+  let result: unknown;
+  try {
+    result = invoke();
+  } finally {
+    node.removeEventListener("childadded", onAdded);
+  }
+  const copy = node.children[1];
+  const grandchild = copy?.children[0];
+  const values = [
+    Number(result === node),
+    Number(node.id === id && node.id !== source.id),
+    Number(node.parent === parent),
+    Number(parent.children[0] === node),
+    ...members.map((key, i) => Number(node[key] === held[i] && node[key] !== source[key])),
+    Number(node.pivot !== source.pivot),
+    node.children.length,
+    Number(node.children[0] === existing),
+    Number(existing.parent === node),
+    existing.position.x,
+    added.length,
+    Number(added[0] === copy),
+    Number(copy !== branch),
+    Number(copy?.parent === node),
+    copy?.position.x ?? 0,
+    copy?.children.length ?? 0,
+    Number(grandchild !== leaf),
+    Number(grandchild !== undefined && grandchild.parent === copy),
+    grandchild?.position.y ?? 0,
+    source.children.length,
+    Number(source.children[0] === branch && branch.parent === source),
+    Number(branch.children[0] === leaf && leaf.parent === branch),
+  ];
+  for (const item of [node, source]) {
+    values.push(
+      Number(item.name === "copy source"),
+      item.up.x,
+      item.up.y,
+      item.up.z,
+      item.position.x,
+      item.position.y,
+      item.position.z,
+      Number(item.rotation.order === "ZYX"),
+      item.rotation.x,
+      item.rotation.y,
+      item.rotation.z,
+      item.quaternion.x,
+      item.quaternion.y,
+      item.quaternion.z,
+      item.quaternion.w,
+      item.scale.x,
+      item.scale.y,
+      item.scale.z,
+      item.pivot?.x ?? 0,
+      item.pivot?.y ?? 0,
+      item.pivot?.z ?? 0,
+      ...Array.from(item.matrix.elements),
+      ...Array.from(item.matrixWorld.elements),
+      Number(item.matrixAutoUpdate),
+      Number(item.matrixWorldAutoUpdate),
+      Number(item.matrixWorldNeedsUpdate),
+      item.layers.mask,
+      Number(item.visible),
+      Number(item.castShadow),
+      Number(item.receiveShadow),
+      Number(item.frustumCulled),
+      item.renderOrder,
+      Number(item.static),
+    );
+  }
+  node.position.x = -19;
+  if (node.pivot) node.pivot.y = -21;
+  if (copy) copy.position.x = 23;
+  if (grandchild) grandchild.position.y = -29;
+  return new ObservedEffect([
+    ...values,
+    source.position.x,
+    source.pivot?.y ?? 0,
+    branch.position.x,
+    leaf.position.y,
+  ]);
+}
+
 function hierarchyEffect(
   ns: Ns,
   method: string,
@@ -932,6 +1066,35 @@ function methodCase(
             ? target
             : undefined,
         );
+      if (sample.isBufferGeometry && method === "setIndirect") {
+        // Seed both fields so a missed clear or an omitted offset kept from an earlier call fails.
+        const buffer = target as unknown as import("three").BufferGeometry;
+        const prior = receiver(ns, "BufferAttribute") as unknown as import("three").BufferAttribute;
+        buffer.indirect = prior;
+        buffer.indirectOffset = 60;
+        const input = args[0] as import("three").BufferAttribute | null;
+        const record = input ?? prior;
+        const held = record.array;
+        for (let i = 0; i < held.length; i++) held[i] = i + 11;
+        const version = record.version;
+        const result = invoke();
+        const contents = Array.from(held);
+        const field = buffer.indirect;
+        const offsets = buffer.indirectOffset;
+        return new ObservedEffect([
+          Number(result === target),
+          Number(field === input),
+          Number(buffer.getIndirect() === input),
+          Number(buffer.indirect === input),
+          Number(Array.isArray(offsets)),
+          Number(offsets === args[1]),
+          ...(Array.isArray(offsets) ? [offsets.length, ...offsets] : [offsets]),
+          Number(record.array === held),
+          record.version - version,
+          contents.length,
+          ...contents,
+        ]);
+      }
       if (vectorMutation(className, method)) {
         const axes = "xyzw".slice(0, Number(className.at(-1))).split("");
         if (populated) {
@@ -991,6 +1154,8 @@ function methodCase(
           ...(cache ?? []),
         ]);
       }
+      if (method === "copy" && /^(Object3D|Group|Bone)$/u.test(className))
+        return objectCopyEffect(ns, target, args, invoke);
       if (object3D && /^(add|remove|clear|removeFromParent|attach)$/u.test(method))
         return hierarchyEffect(ns, method, target, args, invoke);
       if (
@@ -1576,6 +1741,96 @@ function methodCases(
         }
         const one = methodCase(className, method, list, sample);
         if (!cases.has(one.id)) cases.set(one.id, one);
+        if (one.id === "Object3D.copy(Object3D, true)") {
+          const id = `${one.id} [metadata]`;
+          cases.set(id, {
+            id,
+            owner: className,
+            run(ns, measure) {
+              const { Object3D, AnimationClip } = ns as typeof import("three");
+              type Animated = import("three").Object3D & {
+                animations: import("three").AnimationClip[];
+              };
+              const source = new Object3D() as Animated;
+              const target = new Object3D() as Animated;
+              const child = new Object3D();
+              const existing = new Object3D();
+              const clip = new AnimationClip("idle", 1, []);
+              source.add(child);
+              target.add(existing);
+              existing.userData = { keep: true };
+              child.userData = { amount: 9 };
+              source.userData = { nested: { amount: 7 } };
+              source.animations = [clip];
+              const extra = new Object3D();
+              extra.userData.amount = 31;
+              const second = new Object3D();
+              second.userData.amount = 24;
+              source.add(second);
+              const pre = source.userData.nested as { amount: number };
+              let inserted = false;
+              const during: number[] = [];
+              target.addEventListener("childadded", (event: unknown) => {
+                const added = (event as { child: Animated }).child;
+                if (added === extra) return;
+                pre.amount = 99;
+                during.push(
+                  Number(added.userData.amount === (inserted ? 24 : 9)),
+                  Number(target.animations?.[0] === clip),
+                );
+                added.userData.retained = true;
+                target.userData.retained = true;
+                if (!inserted) {
+                  inserted = true;
+                  target.add(extra);
+                }
+              });
+              // The wrappers carry these game values. Keep the trace but do not claim a C++ receiver proof.
+              const result = measure(() => target.copy(source, true));
+              const nested = target.userData.nested as { amount?: number } | undefined;
+              const original = source.userData.nested as { amount: number };
+              const bad = new Object3D();
+              const circular = new Object3D();
+              circular.userData.self = circular.userData;
+              bad.add(circular);
+              bad.add(new Object3D());
+              const dest = new Object3D();
+              let events = 0;
+              dest.addEventListener("childadded", () => {
+                events++;
+              });
+              let rejected = false;
+              try {
+                dest.copy(bad);
+              } catch {
+                rejected = true;
+              }
+              original.amount = 22;
+              child.userData.amount = 44;
+              return new ObservedEffect([
+                Number(result === target),
+                Number(target.userData !== source.userData),
+                Number(nested !== original),
+                nested?.amount ?? -1,
+                Number(target.animations !== source.animations),
+                target.animations?.length ?? -1,
+                Number(target.animations?.[0] === clip),
+                Number(target.children[0] === existing),
+                Number(existing.userData.keep === true),
+                target.children.length,
+                Number(target.children[1]?.userData.amount === 9),
+                Number(target.children[2] === extra && extra.userData.amount === 31),
+                Number(target.children[3]?.userData.amount === 24),
+                ...during,
+                Number(target.userData.retained === true),
+                Number(target.children[1]?.userData.retained === true),
+                Number(rejected),
+                dest.children.length,
+                events,
+              ]);
+            },
+          });
+        }
         if (
           sample.isObject3D &&
           /^(applyMatrix4|applyQuaternion|rotateOn(World)?Axis|translateOnAxis|setRotationFrom(AxisAngle|Matrix|Quaternion))$/u.test(
@@ -1606,6 +1861,41 @@ function fieldCases(
       run: (ns, measure) => {
         const target = receiver(ns, className);
         const result = measure(() => target[field]);
+        if (field === "userData" && result && typeof result === "object") {
+          const other = receiver(ns, className);
+          const initial = Object.keys(result).length;
+          const value = { amount: 7 };
+          (result as Obj).entry = value;
+          const held = target[field] as Obj;
+          const isolated = other[field] as Obj;
+          const replacement = { value };
+          target[field] = replacement;
+          return new ObservedEffect([
+            initial,
+            Number(Object.getPrototypeOf(result) === Object.prototype),
+            Number(result === held),
+            Number(held.entry === value),
+            Number(result !== isolated),
+            Number(isolated.entry === undefined),
+            Number(target[field] === replacement),
+          ]);
+        }
+        if (sample.isObject3D && field === "animations" && Array.isArray(result)) {
+          const other = receiver(ns, className);
+          const clip = neu(ns, "AnimationClip", "idle", 1, []);
+          const initial = result.length;
+          result.push(clip);
+          const held = target[field] as unknown[];
+          const isolated = other[field] as unknown[];
+          return new ObservedEffect([
+            initial,
+            Number(result === held),
+            held.length,
+            Number(held[0] === clip),
+            Number(isolated !== held),
+            isolated.length,
+          ]);
+        }
         if (sample.isTexture && field === "matrix" && result) {
           const matrix = result as import("three").Matrix3;
           return new ObservedEffect([

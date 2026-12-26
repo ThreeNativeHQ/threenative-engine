@@ -1140,6 +1140,7 @@ bool Object3D::updateWorldMatrix(bool updateParents, bool updateChildren, bool f
 }
 
 Object3D& Object3D::copy(const Object3D& source) {
+    TN_TRACE_OPERATION();
     const_cast<Object3D&>(source).materializeLocalTransform();
     prepareLocalTransformWrite();
     markLocalTransformDirty();

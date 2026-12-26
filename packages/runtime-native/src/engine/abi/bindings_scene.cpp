@@ -854,6 +854,8 @@ struct ObjectListeners {
         } catch (const Unsupported& refused) {
             failure = refused.reason;
         }
+        // Abort before attaching a clone with invalid game data. A later callback can re-enter the ABI.
+        if (event.type == "__tnCopyChild" && !failure.empty()) throw Unsupported{std::move(failure)};
         if (auto& pending = pendingListenerError(); !failure.empty() && pending.empty()) pending = std::move(failure);
     }
 };
@@ -2213,7 +2215,7 @@ void registerObject3D(ClassBinding& b) {
         return chain();
     };
     registerEvents(b, [](void* self) -> EventDispatcher* { return as<Object3D>(self); },
-                   {"added", "removed", "childadded", "childremoved"});
+                   {"added", "removed", "childadded", "childremoved", "__tnCopyChild"});
 }
 
 // ----------------------------------------------------------------------------- Camera

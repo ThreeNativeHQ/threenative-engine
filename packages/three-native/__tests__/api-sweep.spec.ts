@@ -1,6 +1,8 @@
 // PRD-960: the parity sweep's case generator. The sweep itself runs as the
 // `native_engine_wasm_api_sweep` ctest over the Wasm ABI module; this spec pins how it expands types.
 import {
+  AnimationClip,
+  BufferAttribute,
   BufferGeometry,
   CurvePath,
   DataArrayTexture,
@@ -482,6 +484,118 @@ it("distinguishes a live texture transform from a no-op or a replaced matrix", (
       "mismatch",
     );
   expect(runCases(transforms, upstream, () => upstream).outcomes[id]).toBe("pass");
+});
+
+it("detects shared or transient scene metadata and animation lists", () => {
+  class Shared extends Object3D {
+    constructor() {
+      super();
+      Object.defineProperty(this, "userData", { value: shared, writable: true });
+      Object.defineProperty(this, "animations", { value: clips });
+    }
+  }
+  class Transient extends Object3D {
+    constructor() {
+      super();
+      Object.defineProperty(this, "userData", { get: () => ({}), set() {} });
+      Object.defineProperty(this, "animations", { get: () => [] });
+    }
+  }
+  const shared = {};
+  const clips: AnimationClip[] = [];
+  const upstream = { Object3D, AnimationClip };
+  const { cases } = buildCases(upstream, new Map());
+  for (const key of ["animations", "userData"]) {
+    const id = `Object3D.${key} (read)`;
+    const selected = cases.filter((c) => c.id === id);
+    expect(runCases(selected, upstream, () => upstream).outcomes[id]).toBe("pass");
+    for (const candidate of [Shared, Transient])
+      expect(
+        runCases(selected, upstream, () => ({ ...upstream, Object3D: candidate })).outcomes[id],
+      ).toBe("mismatch");
+  }
+});
+
+it("observes Object3D copy state, recursion, independent descendants and metadata", () => {
+  class Shallow extends Object3D {
+    override copy(source: Object3D) {
+      return super.copy(source, false);
+    }
+  }
+  class Deep extends Object3D {
+    override copy(source: Object3D) {
+      return super.copy(source, true);
+    }
+  }
+  class Reset extends Object3D {
+    override copy(source: Object3D, recursive?: boolean) {
+      super.copy(source, recursive);
+      this.matrixWorld.identity();
+      return this;
+    }
+  }
+  class Alias extends Object3D {
+    override copy(source: Object3D, recursive?: boolean) {
+      super.copy(source, recursive);
+      this.pivot = source.pivot;
+      return this;
+    }
+  }
+  class WrongReturn extends Object3D {
+    override copy(source: Object3D, recursive?: boolean) {
+      super.copy(source, recursive);
+      return source as this;
+    }
+  }
+  class Metadata extends Object3D {
+    override copy(source: Object3D, recursive?: boolean) {
+      super.copy(source, recursive);
+      this.userData = { ...source.userData };
+      return this;
+    }
+  }
+  const upstream = { Object3D, Vector3, AnimationClip };
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "Object3D",
+        {
+          name: "Object3D",
+          kind: "class",
+          constructor: [],
+          methods: [
+            {
+              name: "copy",
+              overloads: [
+                {
+                  parameters: [
+                    { name: "source", type: "Object3D", optional: false },
+                    { name: "recursive", type: "boolean", optional: true },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    ]),
+  );
+  for (const [suffix, Candidate] of [
+    [")", Shallow],
+    [", false)", Deep],
+    [", true)", Reset],
+    [", true)", Alias],
+    [", true)", WrongReturn],
+    [", true) [metadata]", Metadata],
+  ] as const) {
+    const id = `Object3D.copy(Object3D${suffix}`;
+    const group = cases.filter((one) => one.id === id);
+    expect(runCases(group, upstream, () => upstream).outcomes[id]).toBe("pass");
+    expect(
+      runCases(group, upstream, () => ({ ...upstream, Object3D: Candidate })).outcomes[id],
+    ).toBe("mismatch");
+  }
 });
 
 it("requires reparenting, return identity and preserved world transforms", () => {
@@ -1029,6 +1143,92 @@ it("rejects stale arc lengths and empty paths that return a numeric length", () 
       runCases(selected, upstream, () => ({ LineCurve: Stale, CurvePath: Empty })).outcomes,
     ),
   ).toEqual(Array(3).fill("mismatch"));
+});
+
+it("checks indirect record and offset identity, replacement, reset and return value", () => {
+  class NoOp extends BufferGeometry {
+    override setIndirect() {
+      return this;
+    }
+  }
+  class Copy extends BufferGeometry {
+    override setIndirect(input: BufferAttribute | null, offset?: number | number[]) {
+      return super.setIndirect(input?.clone() ?? null, offset);
+    }
+  }
+  class Stale extends BufferGeometry {
+    override setIndirect(input: BufferAttribute | null, offset = this.indirectOffset) {
+      return super.setIndirect(input, offset);
+    }
+  }
+  class Offsets extends BufferGeometry {
+    override setIndirect(input: BufferAttribute | null, offset?: number | number[]) {
+      return super.setIndirect(input, Array.isArray(offset) ? offset.slice() : offset);
+    }
+  }
+  class WrongGetter extends BufferGeometry {
+    override getIndirect() {
+      return null;
+    }
+  }
+  class WrongReturn extends BufferGeometry {
+    override setIndirect(input: BufferAttribute | null, offset?: number | number[]) {
+      super.setIndirect(input, offset);
+      return this.clone();
+    }
+  }
+  class Corrupt extends BufferGeometry {
+    override setIndirect(input: BufferAttribute | null, offset?: number | number[]) {
+      if (input) input.array[0] = 0;
+      return super.setIndirect(input, offset);
+    }
+  }
+  const upstream = { BufferGeometry, BufferAttribute };
+  const { cases } = buildCases(
+    upstream,
+    new Map([
+      [
+        "BufferGeometry",
+        {
+          name: "BufferGeometry",
+          kind: "class",
+          constructor: [],
+          methods: [
+            {
+              name: "setIndirect",
+              overloads: [
+                {
+                  parameters: [
+                    { name: "indirect", type: "BufferAttribute | null", optional: false },
+                    { name: "indirectOffset", type: "number | number[]", optional: true },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    ]),
+  );
+  const selected = cases.filter((one) => one.id.startsWith("BufferGeometry.setIndirect("));
+  expect(selected).toHaveLength(7);
+  expect(Object.values(runCases(selected, upstream, () => upstream).outcomes)).toEqual(
+    selected.map(() => "pass"),
+  );
+  for (const [args, impl] of [
+    ["null", NoOp],
+    ["BufferAttribute, 1", Copy],
+    ["BufferAttribute", Stale],
+    ["BufferAttribute, number[16]", Offsets],
+    ["BufferAttribute, 1", WrongGetter],
+    ["BufferAttribute, 0", WrongReturn],
+    ["BufferAttribute, 2.5", Corrupt],
+  ] as const) {
+    const id = `BufferGeometry.setIndirect(${args})`;
+    expect(
+      runCases(selected, upstream, () => ({ BufferGeometry: impl, BufferAttribute })).outcomes[id],
+    ).toBe("mismatch");
+  }
 });
 
 it("observes typed subviews, bulk offsets, caller storage and partial copies", () => {

@@ -512,6 +512,12 @@ uint64_t BufferGeometry::nextId() {
     return id++;
 }
 
+void BufferGeometry::setIndirect(const std::shared_ptr<BufferAttribute>& attribute, double offset) {
+    TN_TRACE_OPERATION();
+    indirect = attribute;
+    indirectOffset = offset;
+}
+
 void BufferGeometry::setIndex(const std::shared_ptr<BufferAttribute>& attribute) {
     index = attribute;
     bumpRevision();

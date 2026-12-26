@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   Material,
+  createGraphMetadata,
   defineObjectDispose,
   defineObjectSurface,
   defineTypeFlags,
@@ -26,6 +27,48 @@ class BufferGeometry {
     return [...this.stored.keys()].join("\n");
   }
 }
+
+it("pairs newly appended LOD children in insertion order, even on a shallow LOD copy", () => {
+  const meta = createGraphMetadata();
+  const node = (value: number) =>
+    Object.assign(Object.defineProperty({}, "userData", meta.userData(true)), {
+      userData: { value },
+    });
+  const a = node(1);
+  const b = node(2);
+  const old = node(3);
+  const near = node(0);
+  const far = node(0);
+  const source = { isLOD: true, children: [b, a], levels: [{ object: a }, { object: b }] };
+  const target = {
+    isLOD: true,
+    children: [old, near, far],
+    levels: [{ object: near }, { object: old }, { object: far }],
+  };
+  meta.syncGraphMeta(source, target, false);
+  expect(target.children.map((c) => c.userData.value)).toEqual([3, 1, 2]);
+  const plain = { children: [node(0), node(0)] };
+  meta.syncGraphMeta(source, plain, true);
+  expect(plain.children.map((c) => c.userData.value)).toEqual([2, 1]);
+});
+
+it("skips child enumeration before graph metadata is used or when copying shallowly", () => {
+  const meta = createGraphMetadata();
+  const source = {
+    get children(): never {
+      throw Error("unexpected graph walk");
+    },
+  };
+  const target = {};
+  meta.syncGraphMeta(source, target, true);
+  Object.defineProperty(source, "userData", meta.userData(true));
+  Object.defineProperty(target, "userData", meta.userData(true));
+  const data = { nested: { value: 42 } };
+  Object.assign(source, { userData: data });
+  meta.syncGraphMeta(source, target, false);
+  data.nested.value = 99;
+  expect(target).toHaveProperty("userData.nested.value", 42);
+});
 
 describe("defineObjectSurface", () => {
   it("enumerates geometry.attributes, so Object.entries works on an engine geometry", () => {

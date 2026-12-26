@@ -193,6 +193,12 @@ Review reproduced two regressions in the first fix. A shader could bind the same
 
 Typecheck and 807 package tests passed on Debian with three optional skips. Both renderer translation units compiled, native scene and geometry_shapes passed, the registry matched and native fixtures retained 96 passes and 111 blocked. Of 19,320 paired cases, 8,593 passed, including 960 of the original 1,728 Wasm gaps. No prior passing case regressed. The full check still fails with 781 Wasm and 913 native gaps. Ordered C++ traces now match 4,244 cases across 54 sampled method IDs. Neither acceptance condition is complete.
 
+### Scene copies and indirect offsets
+
+Both targets passed 117 hierarchy copies and 138 scalar indirect cases. All 23 array offsets still fail. The engine copies children and publishes each clone before childadded. Game data and clip arrays stay on the JS wrappers and earn no C++ credit. Review exposed incorrect metadata when listeners inserted children or mutated the source. A circular child also attached despite an error. The stronger case failed on both targets before each fix and passed afterward. V8 event delivery still needs an iterator check after the coordinated base update.
+
+Typecheck, 212 focused tests, 14 native tests, scene and geometry_shapes passed. The registry matched and fixtures retained 96 passes and 111 blocked. Paired passes rose by 345 to 8,938 of 19,321. No prior pass regressed. The check remains red with 781 Wasm and 889 native gaps. Ordered C++ traces match 4,382 cases across 55 sampled method IDs. Another 7,029 inventory IDs have no sample. Neither acceptance condition is complete.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

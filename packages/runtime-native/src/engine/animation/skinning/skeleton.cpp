@@ -685,6 +685,8 @@ bool copyObject(Object3D& target, const Object3D& source, bool recursive, std::s
             for (const auto& level : srcLod->levels) {
                 auto child = cloneObject(*level.object, true, error);
                 if (!child) return false;
+                Event copied{"__tnCopyChild", nullptr, child.get()};
+                target.dispatchEvent(copied);
                 dstLod->addLevel(*child, level.distance, level.hysteresis);
             }
             return true;
@@ -696,6 +698,9 @@ bool copyObject(Object3D& target, const Object3D& source, bool recursive, std::s
         for (const auto* child : children) {
             auto next = cloneObject(*child, true, error);
             if (!next) return false;
+            // Publish wrapper metadata before add() invokes game listeners.
+            Event copied{"__tnCopyChild", nullptr, next.get()};
+            target.dispatchEvent(copied);
             target.add(*next);
         }
     }

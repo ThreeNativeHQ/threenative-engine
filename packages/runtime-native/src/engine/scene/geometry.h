@@ -244,10 +244,7 @@ public:
     void setIndex(const std::shared_ptr<BufferAttribute>& attribute);
     void setIndexFromArray(const std::vector<uint32_t>& values);
     [[nodiscard]] std::shared_ptr<BufferAttribute> getIndirect() const { return indirect; }
-    void setIndirect(const std::shared_ptr<BufferAttribute>& attribute, double offset = 0) {
-        indirect = attribute;
-        indirectOffset = offset;
-    }
+    void setIndirect(const std::shared_ptr<BufferAttribute>& attribute, double offset = 0);
 
     void setAttribute(const std::string& name, std::shared_ptr<BufferAttribute> attribute);
     [[nodiscard]] std::shared_ptr<BufferAttribute> getAttribute(const std::string& name) const;

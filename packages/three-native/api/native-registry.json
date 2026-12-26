@@ -194,7 +194,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "color",
         "layers",
@@ -705,7 +705,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -907,7 +907,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -1468,7 +1468,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -2932,7 +2932,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "color",
         "layers",
@@ -3623,7 +3623,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -3843,7 +3843,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "color",
         "groundColor",
@@ -4509,7 +4509,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -4719,7 +4719,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -5201,7 +5201,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -5738,7 +5738,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -6076,7 +6076,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -6512,7 +6512,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -8074,7 +8074,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -8445,7 +8445,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -8754,7 +8754,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -9153,7 +9153,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "color",
         "layers",
@@ -9529,7 +9529,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -10473,7 +10473,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "layers",
         "matrix",
@@ -11028,7 +11028,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "bindMatrix",
         "bindMatrixInverse",
@@ -11476,7 +11476,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "color",
         "layers",
@@ -11861,7 +11861,7 @@
         "up"
       ],
       "callbacks": ["onBeforeRender"],
-      "events": ["added", "childadded", "childremoved", "removed"],
+      "events": ["__tnCopyChild", "added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
         "center",
         "layers",

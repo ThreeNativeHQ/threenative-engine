@@ -433,6 +433,125 @@ function defineSkeletonPalette(skeleton: Constructor): void {
   }
 }
 
+/** The engine copies the graph. Each facade keeps its game-owned JS values on the wrappers. */
+export function createGraphMetadata() {
+  const userData = new WeakMap<object, unknown>();
+  // `animations` is the game's too: three gives every Object3D an empty clip list it may fill.
+  const animations = new WeakMap<object, unknown>();
+  // Fast-path flag: skip subtree walks on clone/copy when no graph node has touched userData/animations.
+  let graphMetaTouched = false;
+  const copyUserData = (from: object, to: object, deep: boolean): void => {
+    if (from === to) return;
+    if (!userData.has(from)) {
+      userData.delete(to);
+      return;
+    }
+    const raw = userData.get(from);
+    userData.set(to, deep ? JSON.parse(JSON.stringify(raw)) : raw);
+  };
+  const copyAnimations = (from: object, to: object): void => {
+    if (from === to) return;
+    if (!animations.has(from)) {
+      animations.delete(to);
+      return;
+    }
+    const raw = animations.get(from);
+    animations.set(to, Array.isArray(raw) ? raw.slice() : raw);
+  };
+  type Graph = { isLOD?: boolean; children?: object[]; levels?: { object: object }[] };
+  const copiedChildren = (from: Graph, to: Graph, recursive: boolean) => {
+    // LOD.addLevel sorts levels, but adds children in the order they were cloned.
+    if (to.isLOD && from.isLOD) return (from.levels ?? []).map((level) => level.object);
+    return recursive ? (from.children ?? []) : [];
+  };
+  const syncGraphMeta = (from: Graph, to: Graph, recursive: boolean): void => {
+    if (from === to || !graphMetaTouched) return;
+    copyUserData(from, to, true);
+    copyAnimations(from, to);
+    const src = copiedChildren(from, to, recursive);
+    if (!src.length) return;
+    const dst = to.children ?? [];
+    const offset = dst.length - src.length;
+    if (offset < 0) return;
+    for (const [index, child] of src.entries()) {
+      const copy = dst[offset + index];
+      if (copy) syncGraphMeta(child, copy, true);
+    }
+  };
+
+  // Only engine-created copies get metadata. A childadded listener may insert other children.
+  type Receiver = Graph & {
+    addEventListener(type: string, fn: (event: { child: Graph }) => void): void;
+    removeEventListener(type: string, fn: (event: { child: Graph }) => void): void;
+  };
+  let active: ((event: { child: Graph }) => void) | undefined;
+  const wrapCopy = (prototype: object) => {
+    const original = Object.getOwnPropertyDescriptor(prototype, "copy")?.value;
+    if (typeof original !== "function") return;
+    Object.defineProperty(prototype, "copy", {
+      value(this: Receiver, ...args: unknown[]) {
+        const source = args[0] as Graph;
+        if (!graphMetaTouched || !source || source === this) return original.apply(this, args);
+        const snapshot = {};
+        copyUserData(source, snapshot, true);
+        copyAnimations(source, snapshot);
+        const children = copiedChildren(source, this, Boolean(args[1] ?? true));
+        let index = 0;
+        const publish = () => {
+          copyUserData(snapshot, this, false);
+          copyAnimations(snapshot, this);
+        };
+        const onChild = ({ child }: { child: Graph }) => {
+          if (active !== onChild) return;
+          if (!index) publish();
+          const from = children[index++];
+          if (from) syncGraphMeta(from, child, true);
+        };
+        const previous = active;
+        if (children.length) this.addEventListener("__tnCopyChild", onChild);
+        active = onChild;
+        try {
+          const result = original.apply(this, args);
+          if (!index) publish();
+          return result;
+        } finally {
+          active = previous;
+          if (children.length) this.removeEventListener("__tnCopyChild", onChild);
+        }
+      },
+    });
+  };
+  return {
+    wrapCopy,
+    copyUserData,
+    syncGraphMeta,
+    userData: (graphNode: boolean): PropertyDescriptor => ({
+      configurable: true,
+      get(this: object) {
+        if (graphNode) graphMetaTouched = true;
+        if (!userData.has(this)) userData.set(this, {});
+        return userData.get(this);
+      },
+      set(this: object, value: unknown) {
+        if (graphNode) graphMetaTouched = true;
+        userData.set(this, value);
+      },
+    }),
+    animations: {
+      configurable: true,
+      get(this: object) {
+        graphMetaTouched = true;
+        if (!animations.has(this)) animations.set(this, []);
+        return animations.get(this);
+      },
+      set(this: object, value: unknown) {
+        graphMetaTouched = true;
+        animations.set(this, value);
+      },
+    },
+  };
+}
+
 /** Attaches the shared views to a back end's engine classes. */
 export function defineObjectSurface(classes: ISurfaceClasses): void {
   defineGeometrySurface(classes.bufferGeometry, classes.geometries, classes.bufferAttribute);

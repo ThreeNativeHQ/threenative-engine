@@ -7,6 +7,7 @@ export const __tnHasDecodedImage = undefined;
 import { unsupportedExport } from "../../../../three-native/src/refused.ts";
 import {
   Material,
+  createGraphMetadata,
   defineObjectSurface,
   defineClassStatics,
   defineObjectDispose,
@@ -494,24 +495,16 @@ export const { CubeRenderTarget, RenderTarget3D, CubeCamera } = defineLayeredTar
 export const { AudioContext, AudioListener, Audio, PositionalAudio, AudioLoader } = audio;
 
 // Native traversal and child enumeration are host callbacks, not a second JS scene graph.
-const bags = new WeakMap();
-// three's userData is the game's object, kept with the wrapper; a game may also replace it (`x.userData = {...}`).
-const userData = {
-  configurable: true,
-  get() {
-    if (!bags.has(this)) bags.set(this, {});
-    return bags.get(this);
-  },
-  set(value) {
-    bags.set(this, value);
-  },
-};
+const graphMetadata = createGraphMetadata();
+const userData = graphMetadata.userData(false);
+const graphUserData = graphMetadata.userData(true);
 for (const name of [
   "Object3D",
   "Scene",
   "Mesh",
   "Group",
   "SkinnedMesh",
+  "BatchedMesh",
   "InstancedMesh",
   "Camera",
   "PerspectiveCamera",
@@ -537,8 +530,10 @@ for (const name of [
         return parent.call(this) ?? null;
       },
     },
-    userData,
+    userData: graphUserData,
   });
+  if (!("animations" in prototype)) Object.defineProperty(prototype, "animations", graphMetadata.animations);
+  graphMetadata.wrapCopy(prototype);
   // The engine's walk (`__walk`, shared with the Wasm back end): one call for the whole subtree.
   prototype.traverse = function (callback) {
     for (const object of this.__walk(false)) callback(object);

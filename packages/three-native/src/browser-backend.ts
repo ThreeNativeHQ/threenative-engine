@@ -42,7 +42,7 @@ import {
 } from "./browser-value-views.js";
 import { defineBulkWrites } from "./buffer-attributes.js";
 import { debugTelemetry, debugWritesRequested } from "./debug-telemetry.js";
-import { disposeObject } from "./object-surface.js";
+import { createGraphMetadata, disposeObject } from "./object-surface.js";
 import { isCustomMrtOutput } from "./pass-node.js";
 import { detachVirtualShadow, shadowFilterOptions, virtualShadowOptions } from "./shadow-node.js";
 import { forgetUploadRanges, noteUpload, uploadRanges, withUpdateRanges } from "./update-ranges.js";
@@ -727,57 +727,7 @@ export function defineBrowserClasses(
   let epochAtPass: number | undefined;
   let passDue = true;
   let sinceFullPass = 0;
-  // userData is the game's: it lives with the wrapper, which `held` keeps while the engine references it.
-  const userData = new WeakMap<object, unknown>();
-  // `animations` is the game's too: three gives every Object3D an empty clip list it may fill.
-  const animations = new WeakMap<object, unknown>();
-  // Fast-path flag: skip subtree walks on clone/copy when no graph node has touched userData/animations.
-  let graphMetaTouched = false;
-  const copyUserData = (from: object, to: object, deep: boolean): void => {
-    if (from === to) return;
-    if (!userData.has(from)) {
-      userData.delete(to);
-      return;
-    }
-    const raw = userData.get(from);
-    userData.set(to, deep ? JSON.parse(JSON.stringify(raw)) : raw);
-  };
-  const copyAnimations = (from: object, to: object): void => {
-    if (from === to) return;
-    if (!animations.has(from)) {
-      animations.delete(to);
-      return;
-    }
-    const raw = animations.get(from);
-    animations.set(to, Array.isArray(raw) ? raw.slice() : raw);
-  };
-  const childPairs = (from: object, to: object): readonly [object, object][] => {
-    const lod = from as { isLOD?: boolean; levels?: { object?: object }[] };
-    const fromList =
-      lod.isLOD === true
-        ? (lod.levels ?? []).map((level) => level.object)
-        : ((from as { children?: object[] }).children ?? []);
-    const toList =
-      lod.isLOD === true
-        ? ((to as { levels?: { object?: object }[] }).levels ?? []).map((level) => level.object)
-        : ((to as { children?: object[] }).children ?? []);
-    const offset = toList.length - fromList.length;
-    if (offset < 0) return [];
-    const pairs: [object, object][] = [];
-    for (let i = 0; i < fromList.length; i += 1) {
-      const src = fromList[i];
-      const dst = toList[offset + i];
-      if (src !== undefined && dst !== undefined) pairs.push([src, dst]);
-    }
-    return pairs;
-  };
-  const syncGraphMeta = (from: object, to: object, recursive: boolean): void => {
-    if (from === to) return;
-    copyUserData(from, to, true);
-    copyAnimations(from, to);
-    if (!recursive || !graphMetaTouched) return;
-    for (const [src, dst] of childPairs(from, to)) syncGraphMeta(src, dst, true);
-  };
+  const { userData, animations, copyUserData, syncGraphMeta, wrapCopy } = createGraphMetadata();
   const shaderNodes = new Map<string, Map<string, unknown>>(); // material key -> slot -> TSL node
 
   const released = new FinalizationRegistry<IEngineRef>((ref) => {
@@ -1311,7 +1261,7 @@ export function defineBrowserClasses(
           }
           // JS-owned `userData` and `animations` live on wrappers, so clone/copy and SkeletonUtils.clone
           // carry them over per three@0.187 (deep JSON clone except BufferGeometry, which shares userData).
-          if (method === "clone" || method === "copy") {
+          if (method === "clone" || (method === "copy" && !graphNode)) {
             if (
               name === "SkeletonUtils" &&
               method === "clone" &&
@@ -2095,33 +2045,11 @@ export function defineBrowserClasses(
     }
     // three gives Object3D, Material, Texture and BufferGeometry a `userData`; the engine classes
     // with a parent or a `dispose` are those.
-    if (hasUserData) {
-      Object.defineProperty(prototype, "userData", {
-        configurable: true,
-        get(this: object) {
-          if (graphNode) graphMetaTouched = true;
-          if (!userData.has(this)) userData.set(this, {});
-          return userData.get(this);
-        },
-        set(this: object, value: unknown) {
-          if (graphNode) graphMetaTouched = true;
-          userData.set(this, value);
-        },
-      });
+    if (hasUserData) Object.defineProperty(prototype, "userData", userData(graphNode));
+    if (graphNode) {
+      Object.defineProperty(prototype, "animations", animations);
+      wrapCopy(prototype);
     }
-    if (graphNode)
-      Object.defineProperty(prototype, "animations", {
-        configurable: true,
-        get(this: object) {
-          graphMetaTouched = true;
-          if (!animations.has(this)) animations.set(this, []);
-          return animations.get(this);
-        },
-        set(this: object, value: unknown) {
-          graphMetaTouched = true;
-          animations.set(this, value);
-        },
-      });
     if (graphNode) {
       defineTraversal(
         prototype,
