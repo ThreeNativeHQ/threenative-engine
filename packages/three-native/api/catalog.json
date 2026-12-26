@@ -8975,6 +8975,24 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "linecap",
+          "type": "\"butt\" | \"round\" | \"square\"",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "linejoin",
+          "type": "\"round\" | \"bevel\" | \"miter\"",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -12343,8 +12361,7 @@
           "mutable": true,
           "lifetime": "owned",
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -12353,8 +12370,7 @@
           "mutable": true,
           "lifetime": "owned",
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -12363,8 +12379,7 @@
           "mutable": true,
           "lifetime": "owned",
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -12944,6 +12959,33 @@
         {
           "name": "depthPrepass",
           "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "wireframeLinecap",
+          "type": "\"round\" | \"bevel\" | \"miter\"",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "wireframeLinejoin",
+          "type": "\"round\" | \"bevel\" | \"miter\"",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "wireframeLinewidth",
+          "type": "number",
           "mutable": true,
           "lifetime": "owned",
           "status": {
@@ -13805,8 +13847,7 @@
           "mutable": true,
           "lifetime": "owned",
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -13815,8 +13856,7 @@
           "mutable": true,
           "lifetime": "owned",
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -13825,8 +13865,7 @@
           "mutable": true,
           "lifetime": "owned",
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -14568,6 +14607,33 @@
         {
           "name": "depthPrepass",
           "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "wireframeLinecap",
+          "type": "\"round\" | \"bevel\" | \"miter\"",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "wireframeLinejoin",
+          "type": "\"round\" | \"bevel\" | \"miter\"",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "wireframeLinewidth",
+          "type": "number",
           "mutable": true,
           "lifetime": "owned",
           "status": {
@@ -21566,6 +21632,24 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "boneTexture",
+          "type": "DataTexture | null",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "previousBoneTexture",
+          "type": "DataTexture | null",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -21629,6 +21713,19 @@
         },
         {
           "name": "init",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "dispose",
           "async": false,
           "overloads": [
             {
@@ -30215,6 +30312,33 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "wireframeLinecap",
+          "type": "\"round\" | \"bevel\" | \"miter\"",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "wireframeLinejoin",
+          "type": "\"round\" | \"bevel\" | \"miter\"",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "wireframeLinewidth",
+          "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -30666,6 +30790,33 @@
         {
           "name": "depthPrepass",
           "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "wireframeLinecap",
+          "type": "\"round\" | \"bevel\" | \"miter\"",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "wireframeLinejoin",
+          "type": "\"round\" | \"bevel\" | \"miter\"",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "wireframeLinewidth",
+          "type": "number",
           "mutable": true,
           "lifetime": "owned",
           "status": {

@@ -3,12 +3,14 @@
 import {
   AnimationClip,
   BatchedMesh,
+  Bone,
   Box3,
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
   CurvePath,
   DataArrayTexture,
+  DataTexture,
   DepthTexture,
   Float32BufferAttribute,
   InstancedMesh,
@@ -27,6 +29,7 @@ import {
   PointLight,
   Quaternion,
   Shape,
+  Skeleton,
   SphereGeometry,
   SpotLight,
   Sprite,
@@ -36,8 +39,13 @@ import {
   Vector3,
 } from "three";
 import {
+  CubeRenderTarget,
+  IndirectStorageBufferAttribute,
   QuadMesh,
+  RenderTarget3D,
   Storage3DTexture,
+  StorageBufferAttribute,
+  StorageInstancedBufferAttribute,
   StorageTexture,
   Uint16BufferAttribute,
   Uint32BufferAttribute,
@@ -364,6 +372,42 @@ it("detects the first ignored texture update even when later writes work", () =>
   expect(runCases(cases, { Texture }, () => ({ Texture: Late })).outcomes[id]).toBe("mismatch");
 });
 
+it("checks Skeleton disposal order, live event targets, cleanup and palette reuse", () => {
+  const upstream = { Skeleton, Bone, DataTexture };
+  const cases = buildCases(upstream, new Map()).cases.filter((one) =>
+    one.id.startsWith("Skeleton.dispose()"),
+  );
+  expect(cases).toHaveLength(2);
+  expect(Object.values(runCases(cases, upstream, () => upstream).outcomes)).toEqual([
+    "pass",
+    "pass",
+  ]);
+  class Silent extends Skeleton {
+    override dispose() {
+      this.boneTexture = null;
+      this.previousBoneTexture = null;
+    }
+  }
+  class Early extends Skeleton {
+    override dispose() {
+      const current = this.boneTexture;
+      this.boneTexture = null;
+      current?.dispose();
+      super.dispose();
+    }
+  }
+  class Rebuilt extends Skeleton {
+    override dispose() {
+      super.dispose();
+      this.init();
+    }
+  }
+  for (const wrong of [Silent, Early, Rebuilt]) {
+    const report = runCases(cases, upstream, () => ({ ...upstream, Skeleton: wrong }));
+    expect(report.outcomes["Skeleton.dispose() [current and previous textures]"]).toBe("mismatch");
+  }
+});
+
 it("distinguishes PMREM regeneration from uploading a texture or ignoring the setter", () => {
   const upstream = { Texture };
   class Upload extends Texture {
@@ -598,6 +642,72 @@ it("checks camera constructor defaults, matrix identity and singular projections
     ).toBe("mismatch");
 });
 
+it("observes valid storage receivers independently of the unchanged empty receiver probe", () => {
+  const upstream = {
+    StorageBufferAttribute,
+    StorageInstancedBufferAttribute,
+    IndirectStorageBufferAttribute,
+  };
+  const { cases } = buildCases(upstream, new Map());
+  const valid = cases.filter(({ id }) => id.startsWith("new ") || id.includes(" [new "));
+  expect(valid).toHaveLength(20);
+  expect(Object.values(runCases(valid, upstream, () => upstream).outcomes)).toEqual(
+    valid.map(() => "pass"),
+  );
+  class RefuseEmpty extends StorageBufferAttribute {
+    constructor(...args: ConstructorParameters<typeof StorageBufferAttribute>) {
+      if (args[1] === undefined) throw Error("missing itemSize");
+      super(...args);
+    }
+  }
+  for (const Ctor of Object.values(upstream)) {
+    const empty = Reflect.construct(Ctor, []) as BufferAttribute;
+    expect(empty.itemSize).toBeUndefined();
+    expect(empty.count).toBeNaN();
+    expect(empty.array.length).toBe(0);
+  }
+  const old = cases.filter(({ id }) => id === "StorageBufferAttribute.count (read)");
+  const report = runCases([...old, ...valid], upstream, () => ({
+    ...upstream,
+    StorageBufferAttribute: RefuseEmpty,
+  }));
+  expect(report.probes.StorageBufferAttribute).toBe("class");
+  expect(report.outcomes["StorageBufferAttribute.count (read)"]).toBe("class-blocked");
+  expect(report.outcomes["new StorageBufferAttribute(2, 4)"]).toBe("pass");
+  class Premature extends StorageBufferAttribute {
+    constructor(...args: ConstructorParameters<typeof StorageBufferAttribute>) {
+      super(...args);
+      this.needsUpdate = true;
+    }
+  }
+  class Copied extends StorageBufferAttribute {
+    constructor(...args: ConstructorParameters<typeof StorageBufferAttribute>) {
+      super(...args);
+      this.array = this.array.slice();
+    }
+  }
+  class WrongLane extends StorageBufferAttribute {
+    override setXYZW(index: number, x: number, y: number, z: number, w: number) {
+      return super.setXYZW(index, x, y, z, w + 1);
+    }
+  }
+  for (const [id, ctor] of [
+    ["new StorageBufferAttribute(2, 4)", Premature],
+    ["new StorageBufferAttribute(Float32Array[8], 4)", Copied],
+    [
+      "StorageBufferAttribute.setXYZW(1, 23, 29, 31, 37) [new StorageBufferAttribute(2, 4)]",
+      WrongLane,
+    ],
+  ] as const)
+    expect(
+      runCases(
+        valid.filter((c) => c.id === id),
+        upstream,
+        () => ({ ...upstream, StorageBufferAttribute: ctor }),
+      ).outcomes[id],
+    ).toBe("mismatch");
+});
+
 it("checks depth construction before GPU use, including omitted extents and exact types", () => {
   const upstream = { DepthTexture };
   const parameters = ["width", "height", "type"].map((name) => ({
@@ -663,6 +773,94 @@ it("checks depth construction before GPU use, including omitted extents and exac
       "mismatch",
     );
   }
+});
+
+it("observes layered resize dimensions, attached images, rectangles and disposal order", () => {
+  const upstream = { CubeRenderTarget, RenderTarget3D };
+  const parameters = ["width", "height", "depth"].map((name) => ({
+    name,
+    type: "number",
+    optional: name === "depth",
+  }));
+  const { cases } = buildCases(
+    upstream,
+    new Map(
+      Object.keys(upstream).map((name) => [
+        name,
+        {
+          name,
+          kind: "class",
+          constructor: [],
+          methods: [{ name: "setSize", overloads: [{ parameters }] }],
+        },
+      ]),
+    ),
+  );
+  const selected = cases.filter((c) => c.id.includes(".setSize("));
+  expect(selected).toHaveLength(24);
+  expect(Object.values(runCases(selected, upstream, () => upstream).outcomes)).toEqual(
+    selected.map(() => "pass"),
+  );
+  class KeepDepth extends RenderTarget3D {
+    override setSize(width: number, height: number, depth = this.depth) {
+      super.setSize(width, height, depth);
+    }
+  }
+  class DisposeTexture extends CubeRenderTarget {
+    override dispose() {
+      this.texture.dispose();
+      super.dispose();
+    }
+  }
+  class Early extends RenderTarget3D {
+    override dispose() {
+      this.viewport.set(0, 0, this.width, this.height);
+      super.dispose();
+    }
+  }
+  class NoReset extends CubeRenderTarget {
+    override setSize(width: number, height: number, depth = 1) {
+      if (width !== this.width || height !== this.height || depth !== this.depth)
+        super.setSize(width, height, depth);
+    }
+  }
+  for (const [id, candidate] of [
+    ["RenderTarget3D.setSize(1, 1)", { RenderTarget3D: KeepDepth }],
+    ["CubeRenderTarget.setSize(0, 1)", { CubeRenderTarget: DisposeTexture }],
+    ["RenderTarget3D.setSize(1, 1, 2)", { RenderTarget3D: Early }],
+    ["CubeRenderTarget.setSize(1, 1, 1)", { CubeRenderTarget: NoReset }],
+  ] as const) {
+    const probe = selected.filter((c) => c.id === id);
+    expect(runCases(probe, upstream, () => candidate).outcomes[id]).toBe("mismatch");
+  }
+});
+
+it("checks line style overrides, edits and independent copies", () => {
+  const upstream = { MeshBasicMaterial, LineBasicMaterial };
+  const cases = buildCases(upstream, new Map()).cases.filter((one) =>
+    /\.(wireframeLine(width|cap|join)|linecap|linejoin) \(read\)$/u.test(one.id),
+  );
+  expect(cases).toHaveLength(5);
+  expect(Object.values(runCases(cases, upstream, () => upstream).outcomes)).toEqual(
+    cases.map(() => "pass"),
+  );
+  class IgnoreOverrides extends MeshBasicMaterial {
+    constructor(_ignored?: unknown) {
+      super();
+    }
+  }
+  class LoseStyle extends LineBasicMaterial {
+    override copy(source: LineBasicMaterial) {
+      super.copy(source);
+      this.linecap = "round";
+      this.linejoin = "round";
+      return this;
+    }
+  }
+  const broken = { MeshBasicMaterial: IgnoreOverrides, LineBasicMaterial: LoseStyle };
+  expect(Object.values(runCases(cases, upstream, () => broken).outcomes)).toEqual(
+    cases.map(() => "mismatch"),
+  );
 });
 
 it("compares storage dimensions, live image identity and resize disposal on both texture kinds", () => {

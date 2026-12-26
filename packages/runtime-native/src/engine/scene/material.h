@@ -83,6 +83,12 @@ public:
     // Material
     bool spriteMaterial = false;
     bool lineMaterial = false;  // three's LineBasicMaterial: unlit, drawn by a Line or LineSegments
+    // LineBasicMaterial and mesh wireframes retain these style settings even though
+    // WebGPU, including three's WebGPUBackend, does not draw with them.
+    struct Stroke {
+        std::string cap = "round", join = "round";
+        double width = 1;
+    } stroke;
     /** three's PointsMaterial/PointsNodeMaterial: unlit, drawn by a Points object as point-list. */
     bool pointsMaterial = false;
     double rotation = 0;

@@ -1053,7 +1053,7 @@ uint32_t nextStorageRead = 0;
 
 std::shared_ptr<BufferAttribute> attributeOf(const tn_handle_t* handle) {
     auto* object = handle == nullptr ? nullptr : tn::abi::objectOf(*handle);
-    if (object == nullptr || object->cls != "BufferAttribute") return nullptr;
+    if (!object || (object->cls != "BufferAttribute" && object->cls != "InstancedBufferAttribute")) return nullptr;
     return std::static_pointer_cast<BufferAttribute>(object->ptr);
 }
 }  // namespace

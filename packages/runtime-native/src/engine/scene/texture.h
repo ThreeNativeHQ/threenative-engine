@@ -399,7 +399,8 @@ private:
         mutable std::vector<UpdateRange> ranges;
         mutable uint32_t generation = 0;
     } pending_;
-    void retireView(bool resized);
+    friend class RenderTarget;
+    void retireView(bool resized, bool notify = true);
     uint32_t version_ = 0, revision_ = 0, pmremVersion_ = 0, pmremRevision_ = 0;
 };
 

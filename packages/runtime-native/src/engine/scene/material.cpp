@@ -1,4 +1,6 @@
 #include "engine/scene/material.h"
+#include "engine/scene/render_target.h"
+#include <stdexcept>
 
 #include "engine/foundation/operation_trace.h"
 
@@ -54,8 +56,13 @@ Material& Material::copy(const Material& source) {
     }
     const uint32_t nextPublic = publicVersion_ +
         (keepPhysical ? uint32_t((alphaTest > 0) != (source.alphaTest > 0)) : changedSwitches(&source));
+    // NodeMaterial.copy leaves a field alone when the source does not define it.
+    std::optional<Stroke> keptStroke;
+    if (nodeMaterial && typeName().starts_with("Mesh") && !source.typeName().starts_with("Mesh"))
+        keptStroke = stroke;
     const std::string keptUuid = uuid;
     *this = source;
+    if (keptStroke) stroke = std::move(*keptStroke);
     if (keepPhysical) {
         for (size_t i = 0; i < std::size(switches_); ++i)
             if (switches_[i] != &Material::alphaTest) this->*switches_[i] = retained[i];
@@ -192,7 +199,24 @@ void Texture::dispose() {
     retireView(false);
 }
 
-void Texture::retireView(bool resized) {
+bool RenderTarget::setSize(uint32_t w, uint32_t h, uint32_t d) {
+    TN_TRACE_OPERATION();
+    if (!layerTexture) throw std::logic_error("expected a layered render target");
+    auto& output = *layerTexture;
+    if (output.width == w && output.height == h && imageDepth == d) return false;
+    // The private 2D pass keeps its minimum allocation. Only the public image may be empty.
+    setSize(w, h);
+    gpu.reset();
+    output.width = w;
+    output.height = h;
+    imageDepth = d;
+    if (!output.cube) output.depth = d;
+    // RenderTarget.dispose notifies the target, not the attached texture (r188 RenderTarget.js:405).
+    output.retireView(true, false);
+    return true;
+}
+
+void Texture::retireView(bool resized, bool notify) {
     // All clones observe a resize. Explicit disposal retires only the receiver.
     if (resized) ++imageSource->storageRevision;
     // RenderTarget owns its attachments. Standalone textures can be uploaded again on next use.
@@ -200,6 +224,7 @@ void Texture::retireView(bool resized) {
         ident.renew();
         if (!resized) ++revision_;
     }
+    if (!notify) return;
     Event event{"dispose"};
     dispatchEvent(event);
 }

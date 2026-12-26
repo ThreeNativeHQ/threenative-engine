@@ -209,17 +209,22 @@ function syncAttributeSource(attribute) {
   const { source, synced } = entry;
   let view = attribute.__view;
   // setArray or a resize replaced the storage: the handed array no longer describes it.
-  if (!view || view.length !== source.length) return void attributeSources.delete(attribute);
+  if (!view || view.length !== source.length) {
+    attributeSources.delete(attribute);
+    attributeShapes.delete(attribute);
+    return;
+  }
   // The engine compares two arrays of one type in blocks, and marks only the blocks that the game changed.
   if (view.constructor === source.constructor) return void attribute.__syncSource(source, synced);
-  view = attribute.array; // written below with no mark, as a game writes it
+  // F64 inputs may use F32 storage. Expose the engine view, bypassing a storage array's own getter.
+  view = memberOf(globalThis.BufferAttribute.prototype, "array").get.call(attribute);
   for (let i = 0; i < source.length; i++) {
     const wrote = source[i];
     const was = synced[i];
-    if (wrote !== was) {
+    if (!Object.is(wrote, was)) {
       view[i] = wrote;
       synced[i] = wrote;
-    } else if (view[i] !== was) {
+    } else if (!Object.is(view[i], view instanceof Float32Array ? Math.fround(was) : was)) {
       source[i] = view[i];
       synced[i] = source[i];
     }
@@ -242,8 +247,15 @@ function attributeKeepingSource(Native) {
   });
   function Attribute(array, ...rest) {
     const attribute = Reflect.construct(Native, [array, ...rest], new.target ?? Attribute);
-    if (ArrayBuffer.isView(array) && !(array instanceof DataView))
-      attributeSources.set(attribute, { source: array, synced: array.slice() });
+    if (ArrayBuffer.isView(array) && !(array instanceof DataView)) {
+      const storage = attribute.isStorageBufferAttribute || attribute.isStorageInstancedBufferAttribute;
+      attributeSources.set(attribute, { source: array, synced: array.slice(), storage });
+      // Storage attributes retain their public input array. The GPU copy changes only on publication.
+      if (storage) Object.defineProperty(attribute, "array", {
+        configurable: true,
+        get() { return attributeSources.get(this)?.source ?? this.__view; },
+      });
+    }
     return attribute;
   }
   Attribute.prototype = Native.prototype;
@@ -261,6 +273,10 @@ const attributeShapes = new WeakMap();
 const ITEM_WRITES_ALL = 0xffffffff;
 const ITEM_WRITE_RANGES = 512;
 function wroteItems(attribute, shape, first, end) {
+  if (shape.source) {
+    // Keep the comparison baseline current even if the next edit restores the old value.
+    for (let i = first; i < end; i++) shape.synced[i] = shape.source[i] = shape.array[i];
+  }
   shape.writes ??= attribute.__itemWrites;
   const { writes } = shape;
   writes[0] += 1;
@@ -292,7 +308,12 @@ const shapeFields = ["count", "itemSize", "normalized"].map((name) => [
 function shapeOf(attribute) {
   let shape = attributeShapes.get(attribute);
   if (shape === undefined) {
+    const entry = attributeSources.get(attribute);
     shape = { array: attribute.__view, writes: undefined };
+    if (entry?.storage) {
+      shape.source = entry.source;
+      shape.synced = entry.synced;
+    }
     for (const [name, field] of shapeFields) shape[name] = field.get.call(attribute);
     attributeShapes.set(attribute, shape);
   }
@@ -312,9 +333,20 @@ function readAttributesInJs(prototype) {
     });
   defineBulkWrites(prototype, (target) => target.__view.length);
   const copy = find("copy").value;
+  const mirrored = (name) => {
+    const run = find(name).value;
+    return function (...args) {
+      const mirror = attributeSources.get(this)?.storage;
+      if (name === "copyAt" && attributeSources.get(args[1])?.storage) syncAttributeSource(args[1]);
+      if (mirror) syncAttributeSource(this);
+      const result = run.apply(this, args);
+      if (mirror && name !== "clone") syncAttributeSource(this);
+      return result;
+    };
+  };
   const read = (attribute, index, lane) => {
-    const { array, itemSize, normalized } = shapeOf(attribute);
-    const value = array[index * itemSize + lane];
+    const { array, source, itemSize, normalized } = shapeOf(attribute);
+    const value = (source ?? array)[index * itemSize + lane];
     return normalized ? denormalize(value, array) : value;
   };
   const methods = {
@@ -325,8 +357,13 @@ function readAttributesInJs(prototype) {
     getComponent(index, lane) { return read(this, index, lane); },
     // The engine gives a copied attribute new storage.
     copy(source) {
+      if (attributeSources.get(source)?.storage) syncAttributeSource(source);
       attributeShapes.delete(this);
       copy.call(this, source);
+      if (attributeSources.get(this)?.storage) {
+        attributeSources.delete(this);
+        Reflect.deleteProperty(this, "array");
+      }
       return this;
     },
   };
@@ -336,7 +373,7 @@ function readAttributesInJs(prototype) {
     return !shape.normalized && Number.isInteger(index) && at >= 0 && at + lanes <= shape.array.length ? at : -1;
   };
   for (const [lane, name] of ["setX", "setY", "setZ", "setW"].entries()) {
-    const set = find(name).value;
+    const set = mirrored(name);
     methods[name] = function (index, value) {
       const shape = shapeOf(this);
       const at = writable(shape, index, lane + 1);
@@ -347,7 +384,7 @@ function readAttributesInJs(prototype) {
     };
   }
   const { setXY, setXYZ, setXYZW } = Object.fromEntries(
-    ["setXY", "setXYZ", "setXYZW"].map((name) => [name, find(name).value]),
+    ["setXY", "setXYZ", "setXYZW"].map((name) => [name, mirrored(name)]),
   );
   Object.assign(methods, {
     setXY(index, x, y) {
@@ -385,6 +422,13 @@ function readAttributesInJs(prototype) {
       return this;
     },
   });
+  // The caller may still hold a storage array. Flush its edits before an engine operation
+  // that reads the bytes and reflect C++ writes immediately, including edits via a second attribute.
+  if (prototype === globalThis.BufferAttribute.prototype || prototype === globalThis.InstancedBufferAttribute.prototype)
+    for (const name of ["set", "copyArray", "copyAt", "setComponent", "applyMatrix3", "applyMatrix4",
+      "applyNormalMatrix", "transformDirection", "clone"]) {
+      methods[name] = mirrored(name);
+    }
   for (const [name, value] of Object.entries(methods))
     Object.defineProperty(prototype, name, { configurable: true, writable: true, value });
 }

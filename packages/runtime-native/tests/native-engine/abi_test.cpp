@@ -589,6 +589,26 @@ void material() {
     CHECK(tn_get(basic, "transparent", &result, &d.value) == TN_OK && result.boolean == 0);
     CHECK(tn_get(basic, "opacity", &result, &d.value) == TN_OK && result.number == 1);
 
+    // The shared material registration also builds sprites, points and raw node materials.
+    for (const char* name : {"MeshBasicMaterial", "MeshBasicNodeMaterial", "MeshLambertMaterial",
+                             "MeshPhongMaterial", "MeshStandardMaterial", "MeshStandardNodeMaterial",
+                             "MeshPhysicalMaterial", "MeshPhysicalNodeMaterial", "LineBasicMaterial",
+                             "NodeMaterial", "PointsMaterial", "SpriteMaterial", "SpriteNodeMaterial"}) {
+        tn_handle_t surface{};
+        CHECK(tn_construct(ctx, name, nullptr, 0, &surface, &d.value) == TN_OK);
+        const bool mesh = std::string_view(name).starts_with("Mesh");
+        const bool line = std::string_view(name) == "LineBasicMaterial";
+        for (const char* key : {"wireframeLinewidth", "wireframeLinecap", "wireframeLinejoin", "linecap", "linejoin"}) {
+            const bool present = key[0] == 'w' ? mesh : line;
+            const auto status = tn_get(surface, key, &result, &d.value);
+            CHECK(status == (present ? TN_OK : TN_ERROR_UNSUPPORTED));
+            if (present) CHECK((std::string_view(key) == "wireframeLinewidth")
+                                   ? result.kind == TN_VALUE_NUMBER && result.number == 1
+                                   : result.kind == TN_VALUE_STRING && text(result) == "round");
+        }
+        CHECK(tn_object_release(surface, &d.value) == TN_OK);
+    }
+
     // A parameters object is out of scope; the no-argument constructor is the only one.
     const tn_value_t one = num(1);
     tn_handle_t refused{};
@@ -2905,6 +2925,34 @@ void data_texture_bytes() {
     const auto* cubeData = engineObject<tn::engine::DataTexture>(cube);
     CHECK(cubeData && cubeData->type == 1016 && same(cubeData->data, halves, sizeof(halves)));
 
+    // A 2D pass writes the volume by slice. A resize retires its GPU image, preserving public versions.
+    {
+        tn_handle_t destination{}, pass{};
+        const tn_value_t volumeArgs[] = {{}, num(2), num(3), num(4)};
+        CHECK(tn_construct(ctx, "Data3DTexture", volumeArgs, 4, &destination, &d.value) == TN_OK);
+        const tn_value_t key{TN_VALUE_STRING, 0, 0, {}, 0, "__tnLayerTexture", 16, {}};
+        const tn_value_t passArgs[] = {num(2), num(3), key, ref(destination)};
+        CHECK(tn_construct(ctx, "RenderTarget", passArgs, 4, &pass, &d.value) == TN_OK);
+        auto* layer = pass.type ? engineObject<tn::engine::RenderTarget>(pass) : nullptr;
+        const auto* output = destination.type ? engineObject<tn::engine::DataTexture>(destination) : nullptr;
+        CHECK(layer && output && layer->layerTexture.get() == output);
+        if (layer && output) {
+            const auto initial = output->ident.value();
+            const auto version = output->uploadVersion(), shared = output->imageSource->version;
+            layer->gpu = std::make_shared<int>(42);
+            tn_value_t result{};
+            const tn_value_t invalid[] = {num(5), num(3), num(-1)};
+            CHECK(tn_invoke(pass, "setSize", invalid, 3, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+            CHECK(layer->gpu && output->width == 2 && output->ident.value() == initial);
+            const tn_value_t resize[] = {num(5), num(3), num(2)};
+            CHECK(tn_invoke(pass, "setSize", resize, 3, &result, &d.value) == TN_OK && result.boolean);
+            const auto next = output->ident.value();
+            CHECK(!layer->gpu && next != initial && layer->width == 5 && output->width == 5 && output->depth == 2);
+            CHECK(tn_invoke(pass, "setSize", resize, 3, &result, &d.value) == TN_OK && !result.boolean);
+            CHECK(output->ident.value() == next && output->uploadVersion() == version && output->imageSource->version == shared);
+        }
+    }
+
     // DataArrayTexture(data, width, height, depth): the typed array's bytes, `depth` layers, an array flag.
     const uint8_t layerBytes[2 * 2 * 3 * 4] = {1, 2, 3, 4};
     const tn_value_t layerArgs[4] = {bytes("Uint8Array", layerBytes, sizeof(layerBytes)), num(2), num(2), num(3)};
@@ -3960,6 +4008,49 @@ void gpu_bind_escape() {
     auto* nativeSkeleton = static_cast<tn::engine::Skeleton*>(tn::abi::objectOf(skeleton)->ptr.get());
     nativeSkeleton->gpuSkinValidity = valid; *valid = true;
     CHECK(tn_get(skeleton, "boneMatrices", &result, &d.value) == TN_OK && !*valid);
+    tn_handle_t current{}, previous{};
+    CHECK(tn_construct(ctx, "DataTexture", nullptr, 0, &current, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "DataTexture", nullptr, 0, &previous, &d.value) == TN_OK);
+    const auto first = ref(current), second = ref(previous);
+    CHECK(tn_set(skeleton, "boneTexture", &first, &d.value) == TN_OK);
+    CHECK(tn_set(skeleton, "previousBoneTexture", &second, &d.value) == TN_OK);
+    const auto* a = static_cast<const tn::engine::DataTexture*>(tn::abi::objectOf(current)->ptr.get());
+    const auto* b = static_cast<const tn::engine::DataTexture*>(tn::abi::objectOf(previous)->ptr.get());
+    const auto av = a->uploadVersion(), bv = b->uploadVersion();
+    CHECK(tn_invoke(skeleton, "update", nullptr, 0, &result, &d.value) == TN_OK);
+    CHECK(a->uploadVersion() == av + 1 && b->uploadVersion() == bv);
+    const auto aid = a->ident.value(), bid = b->ident.value();
+    CHECK(tn_invoke(skeleton, "dispose", nullptr, 0, &result, &d.value) == TN_OK);
+    CHECK(result.kind == TN_VALUE_UNDEFINED && a->ident.value() != aid && b->ident.value() != bid);
+    CHECK(tn_get(skeleton, "boneTexture", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+    CHECK(tn_get(skeleton, "previousBoneTexture", &result, &d.value) == TN_OK && result.kind == TN_VALUE_NULL);
+    const auto retired = a->ident.value();
+    CHECK(tn_invoke(skeleton, "dispose", nullptr, 0, &result, &d.value) == TN_OK);
+    CHECK(a->ident.value() == retired && a->uploadVersion() == av + 1 && b->uploadVersion() == bv);
+
+    // A throwing listener interrupts the sequence before its own slot is cleared. Retry
+    // from each failure and verify the next ABI call does not inherit the old error.
+    CHECK(tn_set(skeleton, "boneTexture", &first, &d.value) == TN_OK);
+    CHECK(tn_set(skeleton, "previousBoneTexture", &second, &d.value) == TN_OK);
+    Calls currentEvents{}, previousEvents{};
+    CHECK(tn_set_callback(current, "dispose", recordCall, &currentEvents, nullptr, &d.value) == TN_OK);
+    CHECK(tn_set_callback(previous, "dispose", recordCall, &previousEvents, nullptr, &d.value) == TN_OK);
+    currentEvents.fail = true;
+    const auto untouched = b->ident.value();
+    CHECK(tn_invoke(skeleton, "dispose", nullptr, 0, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(d.message().find("boom") != std::string::npos);
+    CHECK(currentEvents.invoked == 1 && previousEvents.invoked == 0 && b->ident.value() == untouched);
+    CHECK(nativeSkeleton->boneTexture.get() == a && nativeSkeleton->previousBoneTexture.get() == b);
+    currentEvents.fail = false;
+    previousEvents.fail = true;
+    CHECK(tn_invoke(skeleton, "dispose", nullptr, 0, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(d.message().find("boom") != std::string::npos);
+    CHECK(currentEvents.invoked == 2 && previousEvents.invoked == 1);
+    CHECK(!nativeSkeleton->boneTexture && nativeSkeleton->previousBoneTexture.get() == b);
+    previousEvents.fail = false;
+    CHECK(tn_invoke(skeleton, "dispose", nullptr, 0, &result, &d.value) == TN_OK);
+    CHECK(currentEvents.invoked == 2 && previousEvents.invoked == 2);
+    CHECK(!nativeSkeleton->boneTexture && !nativeSkeleton->previousBoneTexture);
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 

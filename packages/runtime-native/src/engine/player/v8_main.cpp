@@ -1361,7 +1361,9 @@ tn::binding::Object* V8Game::engineObject(v8::Local<v8::Value> value, std::strin
     if (!adapter_->unwrap(value, handle)) return nullptr;
     auto* object = tn::abi::objectOf(handle);
     if (object == nullptr) return nullptr;
-    const bool matches = cls == "Object3D" ? tn::binding::isObject3DClass(object->cls)
+    // StorageBufferAttribute and StorageInstancedBufferAttribute wrap these two engine classes.
+    const bool matches = cls == "BufferAttribute" ? object->cls == "BufferAttribute" || object->cls == "InstancedBufferAttribute"
+                         : cls == "Object3D" ? tn::binding::isObject3DClass(object->cls)
                          : cls == "Camera" ? object->cls == "PerspectiveCamera" || object->cls == "OrthographicCamera"
                                            : object->cls == cls;
     return matches ? object : nullptr;

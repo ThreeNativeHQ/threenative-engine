@@ -117,6 +117,7 @@ describe("storage buffers on the Wasm facade", () => {
   it("sends the contents to the engine at construction so no later write-back covers a kernel's result", () => {
     const writes: string[] = [];
     const { runtime } = engine();
+    const updates = vi.spyOn(runtime, "set");
     const write = runtime.attributeWrite;
     runtime.attributeWrite = (self, array) => {
       writes.push(self.key);
@@ -142,6 +143,8 @@ describe("storage buffers on the Wasm facade", () => {
       "float",
     );
     expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatch(/^InstancedBufferAttribute:/u);
+    expect(updates).not.toHaveBeenCalledWith(expect.anything(), "needsUpdate", true);
     // Any later engine call finds nothing pending: the array is not written over the GPU copy again.
     (buffer.value as unknown as { clone(): unknown }).clone();
     expect(writes).toHaveLength(1);
@@ -154,6 +157,7 @@ describe("storage buffers on the Wasm facade", () => {
     // An edit followed by needsUpdate still reaches the engine.
     attribute.array[0] = 9;
     buffer.value.needsUpdate = true;
+    expect(updates).toHaveBeenCalledWith(expect.anything(), "needsUpdate", true);
     expect(writes).toHaveLength(2);
   });
 

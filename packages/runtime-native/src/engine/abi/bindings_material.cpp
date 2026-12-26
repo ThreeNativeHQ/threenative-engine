@@ -118,6 +118,14 @@ void materialNumber(ClassBinding& b, const char* name, double Material::*field) 
     };
 }
 
+void strokeString(ClassBinding& b, const char* name, std::string Material::Stroke::*field) {
+    b.getters[name] = [field](void* self) { return string(as<Material>(self)->stroke.*field); };
+    b.setters[name] = [field, name](void* self, const Value& v) {
+        if (v.kind != Value::Kind::String) throw Unsupported{std::string(name) + " must be a string"};
+        as<Material>(self)->stroke.*field = v.text;
+    };
+}
+
 void registerMaterialBase(ClassBinding& b) {
     b.methods["clone"] = [](void* self, const Args&, Store& store) {
         const std::shared_ptr<Material> copy = as<Material>(self)->clone();
@@ -1148,6 +1156,8 @@ void registerMaterialBindings(Registry& classes) {
     {
         auto& line = classes["LineBasicMaterial"];
         registerMeshMaterial(line, MaterialType::Basic);
+        strokeString(line, "linecap", &Material::Stroke::cap);
+        strokeString(line, "linejoin", &Material::Stroke::join);
         const auto ctor = line.ctor;
         line.ctor = [ctor](const Args& a, Store& store) {
             auto value = ctor(a, store);
@@ -1184,6 +1194,15 @@ void registerMaterialBindings(Registry& classes) {
     registerMeshMaterial(classes["MeshPhongMaterial"], MaterialType::Phong);
     registerMeshMaterial(classes["MeshStandardMaterial"], MaterialType::Standard);
     registerMeshMaterial(classes["MeshPhysicalMaterial"], MaterialType::Physical);
+    for (const char* cls : {"MeshBasicMaterial", "MeshBasicNodeMaterial", "MeshLambertMaterial",
+                            "MeshPhongMaterial", "MeshStandardMaterial", "MeshStandardNodeMaterial",
+                            "MeshPhysicalMaterial", "MeshPhysicalNodeMaterial"}) {
+        auto& b = classes[cls];
+        strokeString(b, "wireframeLinecap", &Material::Stroke::cap);
+        strokeString(b, "wireframeLinejoin", &Material::Stroke::join);
+        b.getters["wireframeLinewidth"] = [](void* self) { return Value::of(as<Material>(self)->stroke.width); };
+        b.setters["wireframeLinewidth"] = [](void* self, const Value& v) { as<Material>(self)->stroke.width = number(v); };
+    }
     registerAmbientLight(classes["AmbientLight"]);
     registerLightShadow(classes["DirectionalLightShadow"], false);
     classes["DirectionalLightShadow"].ctor = [](const Args&, Store&) -> std::shared_ptr<void> {
@@ -1422,7 +1441,7 @@ void registerTextureBindings(Registry& classes) {
     // ponytail: the colour is RGBA16Float whatever the type, so a FloatType target reads back at half
     // precision; depth testing is always on (depthBuffer: false is accepted and not modelled).
     ClassBinding& target = classes["RenderTarget"];
-    target.ctor = [](const Args& a, Store&) -> std::shared_ptr<void> {
+    target.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
         const double width = a.size() > 0 ? number(a[0]) : 1, height = a.size() > 1 ? number(a[1]) : 1;
         if (!(width >= 1) || !(height >= 1) || width > 16384 || height > 16384)
             throw Unsupported{"RenderTarget size must be 1 to 16384"};
@@ -1430,6 +1449,7 @@ void registerTextureBindings(Registry& classes) {
         std::optional<uint16_t> minFilter, magFilter, wrapS, wrapT;
         uint16_t format = kTextureRGBAFormat;
         uint32_t count = 1, layers = 1;
+        std::shared_ptr<Texture> layerTexture;
         bool generateMipmaps = false;
         const Value options = constructorOptions(a, 2);
         if (options.kind == Value::Kind::Record)
@@ -1468,6 +1488,14 @@ void registerTextureBindings(Registry& classes) {
                     const double n = number(value);
                     if (!(n >= 1 && n <= 8) || n != std::floor(n)) throw Unsupported{"RenderTarget count must be 1 to 8"};
                     count = static_cast<uint32_t>(n);
+                } else if (key == "__tnLayerTexture") {
+                    const auto* object = store.find(value);
+                    if (!object || (object->cls != "CubeTexture" && object->cls != "Data3DTexture"))
+                        throw Unsupported{"expected a cube or volume render destination"};
+                    layerTexture = std::static_pointer_cast<Texture>(object->ptr);
+                    if ((!layerTexture->cube && !layerTexture->volume) || !layerTexture->data.empty() ||
+                        layerTexture->width != width || layerTexture->height != height)
+                        throw Unsupported{"layer destination must be empty and match the target size"};
                 } else if (key != "depthBuffer" && key != "stencilBuffer") {
                     throw Unsupported{"RenderTarget option " + key + " is not supported natively"};
                 }
@@ -1477,6 +1505,10 @@ void registerTextureBindings(Registry& classes) {
         if (layers == 1 && mipFilter && !generateMipmaps)
             throw Unsupported{"RenderTarget mip filters need generateMipmaps or an array target (depth > 1) natively"};
         auto target = RenderTarget::make(static_cast<uint32_t>(width), static_cast<uint32_t>(height), type, count);
+        if (layerTexture) {
+            target->imageDepth = layerTexture->cube ? 1 : layerTexture->depth;
+            target->layerTexture = std::move(layerTexture);
+        }
         target->layers = layers;
         for (const auto& attachment : target->more) attachment->layers = layers;
         for (const auto& texture : RenderTarget::texturesOf(*target)) {
@@ -1515,10 +1547,26 @@ void registerTextureBindings(Registry& classes) {
         target.depthTexture = std::move(texture);
         target.setSize(target.width, target.height);
     };
-    target.getters["width"] = [](void* self) { return Value::of(double(as<RenderTarget>(self)->width)); };
-    target.getters["height"] = [](void* self) { return Value::of(double(as<RenderTarget>(self)->height)); };
+    target.getters["width"] = [](void* self) {
+        const auto& t = *as<RenderTarget>(self);
+        return Value::of(double(t.layerTexture ? t.layerTexture->width : t.width));
+    };
+    target.getters["height"] = [](void* self) {
+        const auto& t = *as<RenderTarget>(self);
+        return Value::of(double(t.layerTexture ? t.layerTexture->height : t.height));
+    };
     target.methods["setSize"] = [](void* self, const Args& a, Store&) {
-        as<RenderTarget>(self)->setSize(static_cast<uint32_t>(number(a.at(0))), static_cast<uint32_t>(number(a.at(1))));
+        auto& target = *as<RenderTarget>(self);
+        if (target.layerTexture) {
+            const auto extent = [](double value) {
+                if (!(value >= 0 && value <= 16384) || value != std::floor(value))
+                    throw Unsupported{"layered target needs integer extents in [0, 16384]"};
+                return uint32_t(value);
+            };
+            if (!target.layerTexture->data.empty()) throw Unsupported{"expected an empty layer destination"};
+            return Value::of(target.setSize(extent(number(a.at(0))), extent(number(a.at(1))), extent(optional(a, 2, 1))));
+        }
+        target.setSize(static_cast<uint32_t>(number(a.at(0))), static_cast<uint32_t>(number(a.at(1))));
         return chain();
     };
     target.methods["dispose"] = [](void* self, const Args&, Store&) {
@@ -1621,6 +1669,8 @@ void registerTextureBindings(Registry& classes) {
     // three's `texture.image.data = array` for a volume: width * height * depth texels.
     volume.setters["image.data"] = [](void* self, const Value& v) {
         auto* texture = as<DataTexture>(self);
+        // V8 re-sends the volume image on needsUpdate. An empty render destination has no pixels to send.
+        if (v.kind == Value::Kind::Null && texture->data.empty() && !texture->dataReady) return;
         const std::size_t texels = std::size_t(texture->width) * texture->height * texture->depth;
         if (v.kind != Value::Kind::Numbers || texels == 0 || v.numbers.size() != texels * 4)
             throw Unsupported{"image.data must be a typed array of width * height * depth * 4 values"};

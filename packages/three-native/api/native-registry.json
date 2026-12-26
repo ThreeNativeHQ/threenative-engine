@@ -5376,6 +5376,8 @@
         "fog",
         "forceSinglePass",
         "id",
+        "linecap",
+        "linejoin",
         "maxPositionOffset",
         "name",
         "opacity",
@@ -5414,6 +5416,8 @@
         "depthWrite",
         "fog",
         "forceSinglePass",
+        "linecap",
+        "linejoin",
         "map",
         "maxPositionOffset",
         "name",
@@ -6691,7 +6695,10 @@
         "uuid",
         "version",
         "vertexColors",
-        "visible"
+        "visible",
+        "wireframeLinecap",
+        "wireframeLinejoin",
+        "wireframeLinewidth"
       ],
       "setters": [
         "alphaHash",
@@ -6730,7 +6737,10 @@
         "transparent",
         "version",
         "vertexColors",
-        "visible"
+        "visible",
+        "wireframeLinecap",
+        "wireframeLinejoin",
+        "wireframeLinewidth"
       ],
       "members": ["color", "map"],
       "callbacks": [],
@@ -6806,7 +6816,10 @@
         "version",
         "vertexColors",
         "vertexNode",
-        "visible"
+        "visible",
+        "wireframeLinecap",
+        "wireframeLinejoin",
+        "wireframeLinewidth"
       ],
       "setters": [
         "alphaHash",
@@ -6864,7 +6877,10 @@
         "version",
         "vertexColors",
         "vertexNode",
-        "visible"
+        "visible",
+        "wireframeLinecap",
+        "wireframeLinejoin",
+        "wireframeLinewidth"
       ],
       "members": ["color", "map"],
       "callbacks": [],
@@ -6928,7 +6944,10 @@
         "uuid",
         "version",
         "vertexColors",
-        "visible"
+        "visible",
+        "wireframeLinecap",
+        "wireframeLinejoin",
+        "wireframeLinewidth"
       ],
       "setters": [
         "alphaHash",
@@ -6978,7 +6997,10 @@
         "twoSidedFoliage",
         "version",
         "vertexColors",
-        "visible"
+        "visible",
+        "wireframeLinecap",
+        "wireframeLinejoin",
+        "wireframeLinewidth"
       ],
       "members": ["color", "emissive", "map", "normalMap", "normalScale", "subsurfaceColor"],
       "callbacks": [],
@@ -7046,7 +7068,10 @@
         "uuid",
         "version",
         "vertexColors",
-        "visible"
+        "visible",
+        "wireframeLinecap",
+        "wireframeLinejoin",
+        "wireframeLinewidth"
       ],
       "setters": [
         "alphaHash",
@@ -7101,7 +7126,10 @@
         "twoSidedFoliage",
         "version",
         "vertexColors",
-        "visible"
+        "visible",
+        "wireframeLinecap",
+        "wireframeLinejoin",
+        "wireframeLinewidth"
       ],
       "members": [
         "color",
@@ -7196,7 +7224,10 @@
         "uuid",
         "version",
         "vertexColors",
-        "visible"
+        "visible",
+        "wireframeLinecap",
+        "wireframeLinejoin",
+        "wireframeLinewidth"
       ],
       "setters": [
         "alphaHash",
@@ -7283,7 +7314,10 @@
         "twoSidedFoliage",
         "version",
         "vertexColors",
-        "visible"
+        "visible",
+        "wireframeLinecap",
+        "wireframeLinejoin",
+        "wireframeLinewidth"
       ],
       "members": [
         "anisotropyMap",
@@ -7410,7 +7444,10 @@
         "version",
         "vertexColors",
         "vertexNode",
-        "visible"
+        "visible",
+        "wireframeLinecap",
+        "wireframeLinejoin",
+        "wireframeLinewidth"
       ],
       "setters": [
         "alphaHash",
@@ -7516,7 +7553,10 @@
         "version",
         "vertexColors",
         "vertexNode",
-        "visible"
+        "visible",
+        "wireframeLinecap",
+        "wireframeLinejoin",
+        "wireframeLinewidth"
       ],
       "members": [
         "anisotropyMap",
@@ -7607,7 +7647,10 @@
         "uuid",
         "version",
         "vertexColors",
-        "visible"
+        "visible",
+        "wireframeLinecap",
+        "wireframeLinejoin",
+        "wireframeLinewidth"
       ],
       "setters": [
         "alphaHash",
@@ -7669,7 +7712,10 @@
         "twoSidedFoliage",
         "version",
         "vertexColors",
-        "visible"
+        "visible",
+        "wireframeLinecap",
+        "wireframeLinejoin",
+        "wireframeLinewidth"
       ],
       "members": [
         "aoMap",
@@ -7771,7 +7817,10 @@
         "version",
         "vertexColors",
         "vertexNode",
-        "visible"
+        "visible",
+        "wireframeLinecap",
+        "wireframeLinejoin",
+        "wireframeLinewidth"
       ],
       "setters": [
         "alphaHash",
@@ -7852,7 +7901,10 @@
         "version",
         "vertexColors",
         "vertexNode",
-        "visible"
+        "visible",
+        "wireframeLinecap",
+        "wireframeLinejoin",
+        "wireframeLinewidth"
       ],
       "members": [
         "aoMap",
@@ -10808,10 +10860,10 @@
     },
     "Skeleton": {
       "constructor": true,
-      "methods": ["calculateInverses", "getBoneByName", "init", "pose", "update"],
+      "methods": ["calculateInverses", "dispose", "getBoneByName", "init", "pose", "update"],
       "getters": ["__boneInverses", "__paletteVersion", "boneMatrices", "bones.length"],
-      "setters": ["boneInverses"],
-      "members": ["boneInverses", "bones"],
+      "setters": ["boneInverses", "boneTexture", "previousBoneTexture"],
+      "members": ["boneInverses", "boneTexture", "bones", "previousBoneTexture"],
       "callbacks": [],
       "events": [],
       "fixedMembers": [],

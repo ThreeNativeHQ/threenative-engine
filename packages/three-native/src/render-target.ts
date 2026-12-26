@@ -108,7 +108,34 @@ export class Dispatcher {
 }
 
 /** A cube or 3D target's 2D layer target and its layer count (see defineLayeredTargets). */
-const layered = new WeakMap<object, { readonly layer: object; readonly layers: number }>();
+const layered = new WeakMap<
+  object,
+  { readonly layer: { readonly width: number; readonly height: number }; readonly layers: number }
+>();
+
+// A target can be resized after setRenderTarget. Check again before recording any GPU work.
+function activeLayer(face: number, target: object) {
+  const entry = layered.get(target);
+  if (!entry) return undefined;
+  const { width, height, isCubeRenderTarget } = target as {
+    width: number;
+    height: number;
+    isCubeRenderTarget?: boolean;
+  };
+  if (
+    !width ||
+    !height ||
+    width !== entry.layer.width ||
+    height !== entry.layer.height ||
+    (isCubeRenderTarget && width !== height)
+  )
+    throw new Error(
+      "TN_NATIVE_TEXTURE_INVALID: a layer requires a nonempty extent and square cube faces",
+    );
+  if (face >= entry.layers)
+    throw new RangeError("TN_NATIVE_RENDER_TARGET_LAYER: inactive layer after resize");
+  return entry;
+}
 
 interface IViewportLike {
   readonly x: number;
@@ -159,9 +186,13 @@ function copyLayer(
   const gpu = renderer as ILayeredRenderer;
   const created = initialized.get(renderer) ?? new WeakSet<object>();
   initialized.set(renderer, created);
-  if (!created.has(target.texture)) {
+  // The texture wrapper survives a resize. Its layer record tracks the current allocation.
+  const allocation = layered.get(target);
+  if (!allocation || face >= allocation.layers)
+    throw new RangeError("TN_NATIVE_RENDER_TARGET_LAYER: inactive layer after resize");
+  if (!created.has(allocation)) {
     gpu.initTexture(target.texture);
-    created.add(target.texture);
+    created.add(allocation);
   }
   const texture = (layer as { readonly texture: object }).texture;
   gpu.copyTextureToTexture(texture, target.texture, null, { x: 0, y: 0, z: face });
@@ -228,7 +259,7 @@ export function defineRenderTargets(
     },
     render(this: object, scene: unknown, camera: unknown): void {
       const target = targets.get(this);
-      const layer = target ? layered.get(target)?.layer : undefined;
+      const layer = target ? activeLayer(faces.get(this) ?? 0, target)?.layer : undefined;
       if (target === null || target === undefined) render.call(this, scene, camera);
       // A cube face or 3D slice draws its 2D layer target and copies it in; an array target's layer
       // draws natively.
@@ -258,7 +289,7 @@ export function defineRenderTargets(
     clear(this: object, color = true, depth = true): void {
       const target = targets.get(this);
       if (target === null || target === undefined) return;
-      const layer = layered.get(target as object)?.layer;
+      const layer = activeLayer(faces.get(this) ?? 0, target as object)?.layer;
       engineOf(this).clear(layer ?? target, color, depth);
       if (layer !== undefined && color)
         copyLayer(this, target as { texture: object }, layer, faces.get(this) ?? 0);
@@ -367,6 +398,8 @@ interface IRendererLike {
 }
 
 interface ITargetTexture {
+  readonly source?: object;
+  image?: object;
   type: number;
   minFilter: number;
   magFilter: number;
@@ -423,12 +456,17 @@ export function defineLayeredTargets(
     y: number,
     z: number,
     w: number,
-  ) => IViewportLike;
+  ) => IViewportLike & { set(x: number, y: number, z: number, w: number): void };
   const RenderTarget = classes.RenderTarget as new (
     width: number,
     height: number,
     options: ITargetOptions,
-  ) => { setSize(width: number, height: number): void; dispose(): void };
+  ) => {
+    readonly width: number;
+    readonly height: number;
+    setSize(width: number, height: number, depth: number): boolean;
+    dispose(): void;
+  };
   // three's RenderTarget.viewport, which r188's SkyMesh reads for its pixel size. A draw fills the target, so it is
   // the full extent and frozen: an edit throws instead of being ignored.
   Object.defineProperty(RenderTarget.prototype, "viewport", {
@@ -452,36 +490,113 @@ export function defineLayeredTargets(
     far: number,
   ) => ICubeFaceCamera;
 
-  /** three's CubeRenderTarget(size, options): six square faces, each drawn with `setRenderTarget(target, face)`. */
-  class CubeRenderTarget extends Dispatcher {
+  class LayeredTarget extends Dispatcher {
     readonly isRenderTarget = true;
-    readonly isWebGLCubeRenderTarget = true;
-    readonly isCubeRenderTarget = true;
-    width: number;
-    height: number;
-    readonly depth = 1;
     readonly texture: ITargetTexture;
-    readonly viewport: IViewportLike;
-    readonly scissor: IViewportLike;
+    readonly viewport: InstanceType<typeof Vector4>;
+    readonly scissor: InstanceType<typeof Vector4>;
     scissorTest = false;
-    readonly #layer: ReturnType<typeof layerTarget>;
+    readonly #layer: InstanceType<typeof RenderTarget>;
+    readonly #cube: boolean;
+    #depth: number;
+    // Three allows assigning the public dimensions without reallocating attachments.
+    #width: number | undefined;
+    #height: number | undefined;
+    readonly #image: { width: number; height: number; depth: number };
 
-    constructor(size = 1, options: ITargetOptions = {}) {
+    constructor(
+      width: number,
+      height: number,
+      depth: number,
+      cube: boolean,
+      options: ITargetOptions,
+    ) {
       super();
-      this.width = this.height = size;
-      this.viewport = new Vector4(0, 0, size, size);
-      this.scissor = new Vector4(0, 0, size, size);
-      const image = { width: size, height: size, depth: 1 };
-      this.texture = new CubeTexture([image, image, image, image, image, image]);
+      if (!Number.isInteger(depth) || depth <= 0 || depth > 16384)
+        throw new RangeError("TN_NATIVE_RENDER_TARGET_LAYER: invalid initial depth");
+      this.#cube = cube;
+      this.#depth = depth;
+      this.viewport = new Vector4(0, 0, width, height);
+      this.scissor = new Vector4(0, 0, width, height);
+      const image = cube ? { width, height, depth } : { width, height, depth, data: null };
+      this.#image = image;
+      const faces = [image, image, image, image, image, image];
+      this.texture = cube ? new CubeTexture(faces) : new Data3DTexture(null, width, height, depth);
       setTextureOptions(this.texture, options);
-      this.#layer = layerTarget(this, size, size, 6, options);
+      // r188 uses the same face record six times. Keep references held before setSize live.
+      const data = cube ? faces : image;
+      // Register the volume through its image setter. Both facades re-read this record on needsUpdate.
+      if (!cube) this.texture.image = image;
+      Object.defineProperty(this.texture, "image", { configurable: true, value: data });
+      if (this.texture.source)
+        Object.defineProperty(this.texture.source, "data", {
+          configurable: true,
+          value: data,
+        });
+      if (cube) Object.defineProperty(this.texture, "images", { configurable: true, value: data });
+      Object.defineProperty(this.texture, "isArrayTexture", {
+        configurable: true,
+        get: () => cube && image.depth > 1,
+      });
+      this.#layer = new RenderTarget(width, height, {
+        ...options,
+        generateMipmaps: false,
+        __tnLayerTexture: this.texture,
+      });
+      layered.set(this, { layer: this.#layer, layers: cube ? 6 : depth });
     }
 
-    setSize(width: number, height: number): void {
-      if (width !== this.width || height !== this.height)
-        throw new Error(
-          "TN_NATIVE_RENDER_TARGET_UNSUPPORTED: a CubeRenderTarget keeps its size natively",
-        );
+    get width(): number {
+      return this.#width ?? this.#layer.width;
+    }
+
+    set width(value: number) {
+      this.#width = value;
+    }
+
+    get height(): number {
+      return this.#height ?? this.#layer.height;
+    }
+
+    set height(value: number) {
+      this.#height = value;
+    }
+
+    get depth(): number {
+      return this.#depth;
+    }
+
+    setSize(width: number, height: number, depth = 1): void {
+      const edited = this.#width !== undefined || this.#height !== undefined;
+      const changed =
+        !edited || width !== this.width || height !== this.height || depth !== this.depth;
+      const resized = changed && this.#layer.setSize(width, height, depth);
+      if (resized || (changed && edited)) {
+        // An edit to a public dimension can leave the engine extent unchanged. Retire that allocation too.
+        if (!resized) this.#layer.dispose();
+        this.#width = this.#height = undefined;
+        this.#depth = depth;
+        Object.assign(this.#image, { width, height, depth });
+        layered.set(this, { layer: this.#layer, layers: this.#cube ? 6 : depth });
+        this.dispatchEvent({ type: "dispose" });
+      }
+      this.viewport.set(0, 0, width, height);
+      this.scissor.set(0, 0, width, height);
+    }
+
+    dispose(): void {
+      this.#layer.dispose();
+      layered.set(this, { layer: this.#layer, layers: this.#cube ? 6 : this.#depth });
+      this.dispatchEvent({ type: "dispose" });
+    }
+  }
+
+  class CubeRenderTarget extends LayeredTarget {
+    readonly isWebGLCubeRenderTarget = true;
+    readonly isCubeRenderTarget = true;
+
+    constructor(size = 1, options: ITargetOptions = {}) {
+      super(size, size, 1, true, options);
     }
 
     fromEquirectangularTexture(): never {
@@ -489,63 +604,14 @@ export function defineLayeredTargets(
         "TN_NATIVE_UNSUPPORTED_CUBERENDERTARGET: fromEquirectangularTexture is not available natively; set the equirectangular texture as the scene background",
       );
     }
-
-    dispose(): void {
-      this.#layer.dispose();
-      this.texture.dispose();
-      this.dispatchEvent({ type: "dispose" });
-    }
   }
 
-  /** three's RenderTarget3D(width, height, depth, options): `depth` slices, each drawn with `setRenderTarget(target, slice)`. */
-  class RenderTarget3D extends Dispatcher {
-    readonly isRenderTarget = true;
+  class RenderTarget3D extends LayeredTarget {
     readonly isRenderTarget3D = true;
-    width: number;
-    height: number;
-    readonly depth: number;
-    readonly texture: ITargetTexture;
-    readonly viewport: IViewportLike;
-    readonly scissor: IViewportLike;
-    scissorTest = false;
-    readonly #layer: ReturnType<typeof layerTarget>;
 
     constructor(width = 1, height = 1, depth = 1, options: ITargetOptions = {}) {
-      super();
-      this.width = width;
-      this.height = height;
-      this.viewport = new Vector4(0, 0, width, height);
-      this.scissor = new Vector4(0, 0, width, height);
-      this.depth = depth;
-      this.texture = new Data3DTexture(null, width, height, depth);
-      setTextureOptions(this.texture, options);
-      this.#layer = layerTarget(this, width, height, depth, options);
+      super(width, height, depth, false, options);
     }
-
-    setSize(width: number, height: number, depth = this.depth): void {
-      if (width !== this.width || height !== this.height || depth !== this.depth)
-        throw new Error(
-          "TN_NATIVE_RENDER_TARGET_UNSUPPORTED: a RenderTarget3D keeps its size natively",
-        );
-    }
-
-    dispose(): void {
-      this.#layer.dispose();
-      this.texture.dispose();
-      this.dispatchEvent({ type: "dispose" });
-    }
-  }
-
-  function layerTarget(
-    target: object,
-    width: number,
-    height: number,
-    layers: number,
-    options: ITargetOptions,
-  ) {
-    const layer = new RenderTarget(width, height, { ...options, generateMipmaps: false });
-    layered.set(target, { layer, layers });
-    return layer;
   }
 
   const fov = -90; // negative fov to not invert the faces (three's CubeCamera)

@@ -85,7 +85,7 @@ import { DecalGeometry } from "three/addons/geometries/DecalGeometry.js";
 import { Material } from "three";
 // PRD-854: names core's world modules import (prd493 bundles them) and never call on the engine: each refuses by name.
 import { CompressedArrayTexture, InstancedInterleavedBuffer, TextureUtils } from "three";
-import { BundleGroup, EventNode, IndirectStorageBufferAttribute } from "three/webgpu";
+import { BundleGroup, EventNode, IndirectStorageBufferAttribute, StorageInstancedBufferAttribute } from "three/webgpu";
 import { element, instancedBufferAttribute, instancedDynamicBufferAttribute, positionView, transformNormal, varyingProperty } from "three/tsl";
 import { vec3, float, clamp, texture, uv, Fn, color, nodeObject, ivec2, reflect, textureLoad, cameraViewMatrix, mx_noise_float, mx_worley_noise_float, mx_worley_noise_vec2, pmremTexture, reflector, screenUV, storage, instanceIndex, normalLocal, Loop, int } from "three/tsl";
 function check(condition, name) { if (!condition) throw Error("IMPORT_CHECK: " + name); }
@@ -467,6 +467,31 @@ check(lanes.xz && lanes.zxy && lanes.st && lanes.bgr && lanes.xxxx && lanes.xyzw
 // core's projection-skinned: a bone palette read with storage(); a write to normalLocal is refused by name.
 const bones = new StorageBufferAttribute(8, 16);
 check(bones instanceof THREE.BufferAttribute && bones.isStorageBufferAttribute && bones.count === 8, "StorageBufferAttribute");
+for (const [Storage, Type] of [[StorageBufferAttribute, Float32Array], [StorageInstancedBufferAttribute, Float64Array],
+    [IndirectStorageBufferAttribute, Uint32Array]]) {
+  const held = new Type([0, 1, 2, 3]);
+  const attr = new Storage(held, 2);
+  check(attr.array === held, "storage retains input " + Type.name);
+  attr.setX(0, 9);
+  held[0] = 0;
+  attr.needsUpdate = true;
+  check(attr.__view[0] === 0 && held[0] === 0, "storage publishes a reverted item " + Type.name);
+  held[0] = 7;
+  attr.set([4, 5], 1);
+  check(held.join() === "7,4,5,3", "storage bulk set " + Type.name);
+  attr.copyArray([3, 2, 1, 0]);
+  attr.setComponent(0, 1, 6);
+  check(held.join() === "3,6,1,0", "storage copyArray and component " + Type.name);
+  const other = new Storage(new Type([7, 8, 9, 10]), 2);
+  other.array[0] = 11;
+  attr.copyAt(1, other, 0);
+  check(held.join() === "3,6,11,8", "storage copyAt reads retained source " + Type.name);
+  other.array[0] = 12;
+  check(other.clone().getX(0) === 12, "storage clone reads retained source " + Type.name);
+  other.array[0] = 13;
+  attr.copy(other);
+  check(attr.getX(0) === 13 && attr.array !== held && held[0] === 3, "storage replaces detached source " + Type.name);
+}
 const bone = storage(bones, "mat4", 8).toReadOnly().element(instanceIndex);
 check(bone && typeof bone.mul === "function", "storage element");
 check(typeof element(storage(bones, "mat4", 8).toReadOnly(), instanceIndex).mul === "function", "element in function form");

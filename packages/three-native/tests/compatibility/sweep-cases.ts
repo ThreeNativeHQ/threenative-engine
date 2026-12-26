@@ -439,6 +439,107 @@ function generatedGeometry(
   );
 }
 
+// The no-argument class probes still gate the original member cases. Exercise the documented
+// count and typed-array constructors independently, without substituting a different receiver.
+function storageAttributeCases(name: string): ICase[] {
+  const indirect = name === "IndirectStorageBufferAttribute";
+  const ArrayType = indirect ? Uint32Array : Float32Array;
+  const lists: IArgumentList[] = [
+    { label: "2, 4", make: () => [2, 4] },
+    {
+      label: `${ArrayType.name}[8], 4`,
+      make: () => [new ArrayType([2, 3, 5, 7, 11, 13, 17, 19]), 4],
+    },
+  ];
+  if (!indirect) lists.push({ label: "2, 4, Int32Array", make: () => [2, 4, Int32Array] });
+  const cases: ICase[] = lists.map(({ label, make }) => ({
+    id: `new ${name}(${label})`,
+    run(ns, measure) {
+      const args = make(ns);
+      const raw = measure(() => neu(ns, name, ...args)) as Obj;
+      const attr = raw as unknown as import("three").BufferAttribute;
+      const peer = neu(ns, name, ...make(ns)) as unknown as import("three").BufferAttribute;
+      const array = attr.array;
+      const values = [
+        Number(attr.constructor === ns[name]),
+        Number(raw instanceof (ns.StorageBufferAttribute as Ctor)),
+        Number(attr.isBufferAttribute === true),
+        Number(raw.isStorageBufferAttribute === true),
+        Number(raw.isIndirectStorageBufferAttribute === true),
+        Number(raw.isStorageInstancedBufferAttribute === true),
+        Number(raw.isInstancedBufferAttribute === true),
+        ...(name === "StorageInstancedBufferAttribute" ? [raw.meshPerAttribute as number] : []),
+        attr.count,
+        attr.itemSize,
+        attr.version,
+        attr.usage,
+        attr.gpuType,
+        Number(attr.normalized === false),
+        Number(attr !== peer && attr.id !== peer.id),
+        Number(array === attr.array),
+        Number(array === args[0]),
+        Number(array === peer.array),
+        Number(array instanceof Float32Array),
+        Number(array instanceof Uint32Array),
+        Number(array instanceof Int32Array),
+        array.length,
+        ...array,
+      ];
+      if (ArrayBuffer.isView(args[0])) {
+        const original = args[0] as Float32Array | Uint32Array;
+        original[0] = 41;
+        values.push(attr.getX(0));
+        attr.setY(0, 43);
+        values.push(Number(original[1]), Number(array[1]));
+        attr.needsUpdate = true;
+        values.push(attr.version, attr.getX(0), attr.getY(0), Number(array === attr.array));
+      }
+      return new ObservedEffect(values);
+    },
+  }));
+  cases.push({
+    id: `${name}.setXYZW(1, 23, 29, 31, 37) [new ${name}(2, 4)]`,
+    run(ns, measure) {
+      const raw = neu(ns, name, 2, 4);
+      const attr = raw as unknown as import("three").BufferAttribute;
+      const held = attr.array;
+      const answer = measure(() => attr.setXYZW(1, 23, 29, 31, 37), raw);
+      return new ObservedEffect([
+        Number(answer === attr),
+        Number(held === attr.array),
+        ...held,
+        attr.getX(1),
+        attr.getY(1),
+        attr.getZ(1),
+        attr.getW(1),
+      ]);
+    },
+  });
+  for (const method of ["set", "copyArray", "copyAt"] as const) {
+    cases.push({
+      id: `${name}.${method}(typed source) [new ${name}(${ArrayType.name}[8], 4)]`,
+      run(ns, measure) {
+        const held = new ArrayType([2, 3, 5, 7, 11, 13, 17, 19]);
+        const raw = neu(ns, name, held, 4);
+        const attr = raw as unknown as import("three").BufferAttribute;
+        const values = new ArrayType([23, 29, 31, 37]);
+        const peer = neu(ns, name, values, 4) as unknown as import("three").BufferAttribute;
+        peer.setX(0, 41);
+        values[0] = 23;
+        const answer = measure(() => {
+          if (method === "set") return attr.set(values, 4);
+          if (method === "copyArray") return attr.copyArray(values);
+          return attr.copyAt(1, peer, 0);
+        }, raw);
+        const result = [Number(answer === attr), ...held, Number(attr.array === held)];
+        attr.needsUpdate = true;
+        return new ObservedEffect([...result, ...held, attr.getX(1), attr.version]);
+      },
+    });
+  }
+  return cases;
+}
+
 function constructorCases(
   className: string,
   entry: ICatalogClass | undefined,
@@ -715,6 +816,65 @@ function tangentCase(owner: string, shape: "default" | "grouped" | "resize" | "u
           ...Array.from(tangent.array),
         );
       return new ObservedEffect(state);
+    },
+  };
+}
+
+function skeletonDisposal(textured: boolean): ICase {
+  return {
+    id: `Skeleton.dispose()${textured ? " [current and previous textures]" : ""}`,
+    owner: "Skeleton",
+    run(ns, measure) {
+      const bone = neu(ns, "Bone") as unknown as import("three").Bone;
+      const bones = textured ? [bone] : [];
+      const rig = neu(ns, "Skeleton", bones) as unknown as import("three").Skeleton;
+      rig.update();
+      const palette = rig.boneMatrices;
+      if (!palette) throw Error("missing skeleton palette");
+      const values = [
+        Number(rig.boneTexture === null),
+        Number(rig.previousBoneTexture === null),
+        ...palette,
+      ];
+      const events: number[] = [];
+      if (textured) {
+        const current = receiver(ns, "DataTexture") as unknown as import("three").DataTexture;
+        const previous = receiver(ns, "DataTexture") as unknown as import("three").DataTexture;
+        rig.boneTexture = current;
+        rig.previousBoneTexture = previous;
+        for (const texture of [current, previous]) {
+          texture.addEventListener("dispose", (event) => {
+            events.push(
+              Number(texture === current),
+              Number(event.target === texture),
+              Number(rig.boneTexture === current),
+              Number(rig.boneTexture === null),
+              Number(rig.previousBoneTexture === previous),
+            );
+          });
+        }
+      }
+      const result = measure(() => rig.dispose(), rig as unknown as Obj, "bones");
+      values.push(
+        Number(result === undefined),
+        Number(rig.boneTexture === null),
+        Number(rig.previousBoneTexture === null),
+        events.length,
+        Number(rig.dispose() === undefined),
+        events.length,
+        ...events,
+        Number(rig.boneMatrices === palette),
+        rig.bones.length,
+        rig.boneInverses.length,
+        ...palette,
+      );
+      if (textured) {
+        bone.position.x = 5;
+        bone.updateMatrixWorld();
+        rig.update();
+        values.push(Number(rig.bones[0] === bone), ...palette);
+      }
+      return new ObservedEffect(values);
     },
   };
 }
@@ -2750,6 +2910,82 @@ function methodCase(
       }
       if (
         method === "setSize" &&
+        (className === "CubeRenderTarget" || className === "RenderTarget3D")
+      ) {
+        const rt = target as unknown as import("three").RenderTarget & {
+          depth: number;
+          viewport: import("three").Vector4;
+          scissor: import("three").Vector4;
+          texture: import("three").Texture & { image: unknown; isArrayTexture: boolean };
+        };
+        const { texture, viewport, scissor } = rt;
+        const { source, version } = texture;
+        const sourceVersion = source.version;
+        const cube = className === "CubeRenderTarget";
+        type Image = { width: number; height: number; depth: number };
+        const images = cube ? (texture as unknown as { images: Image[] }).images : null;
+        const image = (images ? images[0] : texture.image) as Image;
+        const values: number[] = [];
+        const events: { target: unknown }[] = [];
+        let disposedTextures = 0;
+        const observe = () => {
+          values.push(
+            rt.width,
+            rt.height,
+            rt.depth,
+            Number(texture === rt.texture),
+            Number(texture.source === source),
+            Number(texture.image === (images ?? image)),
+            Number(!images || (images.length === 6 && images.every((face) => face === image))),
+            image.width,
+            image.height,
+            image.depth,
+            Number(texture.isArrayTexture),
+            texture.version - version,
+            source.version - sourceVersion,
+            Number(viewport === rt.viewport),
+            Number(scissor === rt.scissor),
+            viewport.x,
+            viewport.y,
+            viewport.z,
+            viewport.w,
+            scissor.x,
+            scissor.y,
+            scissor.z,
+            scissor.w,
+            events.length,
+            disposedTextures,
+          );
+        };
+        texture.addEventListener("dispose", () => {
+          disposedTextures++;
+        });
+        rt.addEventListener("dispose", function (this: unknown, event) {
+          events.push(event);
+          values.push(Number(this === rt), Number(event.target === rt));
+          observe();
+        });
+        const resize = () => (fn as Fn).apply(target, args);
+        viewport.set(3, 4, 5, 6);
+        scissor.set(7, 8, 9, 10);
+        const result = measure(resize, target, "width");
+        values.push(Number(result === undefined));
+        observe();
+        // Even an unchanged extent restores both rectangles without another disposal.
+        viewport.set(3, 4, 5, 6);
+        scissor.set(7, 8, 9, 10);
+        values.push(Number(resize() === undefined));
+        observe();
+        if (args.length === 2) {
+          rt.setSize(3, 3, 2);
+          observe();
+          resize();
+          observe();
+        }
+        return new ObservedEffect([...values, ...events.map((e) => Number(e.target === null))]);
+      }
+      if (
+        method === "setSize" &&
         (className === "StorageTexture" || className === "Storage3DTexture")
       ) {
         const texture = target as unknown as StorageProbe;
@@ -2940,6 +3176,13 @@ function methodCases(
     }
     if (SKIP_METHOD.test(method) && !(className === "Skeleton" && method === "init")) {
       ungenerated.push(`method ${className}.${method}`);
+      continue;
+    }
+    if (className === "Skeleton" && method === "dispose") {
+      for (const textured of [false, true]) {
+        const test = skeletonDisposal(textured);
+        cases.set(test.id, test);
+      }
       continue;
     }
     if (method === "dispatchEvent") {
@@ -3555,6 +3798,45 @@ function fieldCases(
       owner: className,
       run: (ns, measure) => {
         const target = receiver(ns, className);
+        if (
+          sample.isMaterial &&
+          /^(wireframeLine(width|cap|join)|linecap|linejoin)$/u.test(field)
+        ) {
+          const initial = measure(() => target[field], target);
+          const [override, edited] =
+            field === "wireframeLinewidth"
+              ? [2.5, 4.25]
+              : field.endsWith("cap")
+                ? ["butt", "square"]
+                : ["bevel", "miter"];
+          const source = neu(ns, className, { [field]: override });
+          const values = [
+            Number(initial === value),
+            Number(source[field] === override),
+            Number(target[field] === value),
+          ];
+          source[field] = edited;
+          const clone = (source.clone as Fn).call(source) as Obj;
+          const copied = (target.copy as Fn).call(target, source);
+          values.push(
+            Number(copied === target),
+            Number(clone !== source && clone !== target),
+            Number(source[field] === edited),
+            Number(clone[field] === edited),
+            Number(target[field] === edited),
+          );
+          clone[field] = override;
+          source[field] = value;
+          values.push(
+            Number(source[field] === value),
+            Number(clone[field] === override),
+            Number(target[field] === edited),
+            Number(source.version),
+            Number(clone.version),
+            Number(target.version),
+          );
+          return new ObservedEffect(values);
+        }
         if (sample.isBufferGeometry && field === "drawRange") {
           const geometry = target as unknown as import("three").BufferGeometry;
           const { range, values } = measure(() => {
@@ -3777,6 +4059,8 @@ export function buildCases(upstream: Ns, classes: Map<string, ICatalogClass>) {
             return new ObservedEffect([...values, Number(light.power)]);
           },
         });
+    if (/^(?:IndirectStorage|Storage|StorageInstanced)BufferAttribute$/u.test(className))
+      cases.push(...storageAttributeCases(className));
     if (className === "BatchedMesh") cases.push(...batchQueries());
     if (className === "Skeleton") cases.push(skeletonCase("boneMatrices", true));
     if (className === "PerspectiveCamera" || className === "OrthographicCamera")

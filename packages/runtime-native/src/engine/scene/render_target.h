@@ -42,6 +42,11 @@ public:
         return out;
     }
 
+    // CubeRenderTarget and RenderTarget3D render a 2D pass into each face or slice of this destination.
+    std::shared_ptr<Texture> layerTexture;
+    uint32_t imageDepth = 1;  // a cube has six GPU layers independent of its public image depth
+    bool setSize(uint32_t w, uint32_t h, uint32_t d);
+
     /** three's setSize: the next render draws at the new extent (zero clamps to 1). */
     void setSize(uint32_t w, uint32_t h) {
         width = std::max<uint32_t>(w, 1);
@@ -61,6 +66,7 @@ public:
      */
     void dispose() {
         gpu.reset();
+        if (layerTexture) layerTexture->retireView(false, false);
         Event event{"dispose"};
         dispatchEvent(event);
         if (texture) texture->dispose();

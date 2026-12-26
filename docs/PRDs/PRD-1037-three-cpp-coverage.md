@@ -327,6 +327,12 @@ Both targets matched 74 camera constructors, including singular projections, mat
 
 Paired passes rose to 12,061/20,583 with no losses. Both targets retain 707 gaps, 2,054 unsupported and 5,116 class-blocked. Ordered samples remain 5,900 across 100 methods and two accessors. Direct core is 1,309/2,727. Type checking, 248 focused tests, three ABI groups, eight V8 groups and Wasm smoke passed. Native fixtures retained 96 passes and 111 blocked. The full sweep baseline check remains red. Neither acceptance condition is complete.
 
+### Layered targets, stroke fields, skeleton disposal and storage
+
+With the same 20,610 cases before and after, 79 additional comparisons passed on both targets. They cover 24 layered resizes, 31 line and wireframe observations, four skeleton texture and disposal cases and 20 storage cases. Independent review caught a lost volume upload, listener exceptions clearing skeleton slots, and nine native bulk writes leaving retained arrays stale. Each reproduced before its fix. Six ABI groups, eight V8 groups, a V8 storage probe, Wasm smoke, type checking and 279 focused tests passed. Native fixtures retained 96 passes and 111 blocked. Both player host translation units compiled with their respective WebGPU headers. Debian ran 848 tests with three skipped before the final storage additions.
+
+Paired passes are 12,140/20,610. Each target retains 660 gaps, 2,048 unsupported, 5,117 class-blocked and 715 upstream refusals. Direct core is 1,312/2,727. There are 5,935 ordered matches across 104 sampled IDs, with 6,980 IDs unsampled. The baseline check remains red. Empty storage constructors, vec3 padding, float64 precision, clone type, native JS item paths, overridden disposal, populated volume resizing and GPU behavior remain open. Neither acceptance condition is complete.
+
 ## Iteration contract
 
 1. Pin the upstream package, types, TN revision and build. Run coverage with a fresh registry and save the JSON outside the tree. Compare against the last verified report. Keep core, incremental WebGPU, TSL and addon routes visible. Track inherited receivers, static members and argument shapes separately. Type-only declarations inform test generation.

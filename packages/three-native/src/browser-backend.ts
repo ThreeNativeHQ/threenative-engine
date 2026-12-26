@@ -1070,7 +1070,11 @@ export function defineBrowserClasses(
         if (adopts && ArrayBuffer.isView(handed) && !(handed instanceof DataView)) {
           arrays.set(this, { array: handed as TypedArray });
           itemSizes.set(this, Number(args[1]));
-          pending.add(this);
+          // Initialize storage before a kernel can run. A pending write could overwrite its output,
+          // and a public needsUpdate would count the initial contents as a user edit.
+          if (storageAttribute(this))
+            attributeWrite?.call(runtime, refOf(this), handed as TypedArray);
+          else pending.add(this);
         }
       }
     };

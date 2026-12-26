@@ -2927,6 +2927,22 @@ void registerSkeleton(ClassBinding& b) {
         as<Skeleton>(self)->calculateInverses();
         return Value::undefined();
     };
+    b.methods["dispose"] = [](void* self, const Args&, Store&) {
+        // guarded() reports the language exception after return. Stop at the failing slot.
+        as<Skeleton>(self)->dispose([] { return !pendingListenerError().empty(); });
+        return Value::undefined();
+    };
+    const auto bindTexture = [&](const char* name, std::shared_ptr<DataTexture> Skeleton::*slot) {
+        b.members[name] = [slot](void* self, const Args&, Store& store) {
+            const auto& texture = as<Skeleton>(self)->*slot;
+            return texture ? store.share("DataTexture", texture) : Value{};
+        };
+        b.setters[name] = [slot](void* self, const Value& v, Store& store) {
+            as<Skeleton>(self)->*slot = v.kind == Value::Kind::Null ? nullptr : store.shared<DataTexture>(v, "DataTexture");
+        };
+    };
+    bindTexture("boneTexture", &Skeleton::boneTexture);
+    bindTexture("previousBoneTexture", &Skeleton::previousBoneTexture);
     b.getters["__paletteVersion"] = [](void* self) {
         auto& skeleton = *as<Skeleton>(self);
         skeleton.revokeGpuSkinning();

@@ -7,6 +7,7 @@
 #include "engine/scene/camera.h"
 #include "engine/scene/lights.h"
 #include "engine/scene/raycaster.h"
+#include "engine/scene/texture.h"
 
 #include <algorithm>
 #include <atomic>
@@ -182,6 +183,23 @@ void Skeleton::pose() {
 void Skeleton::update() {
     TN_TRACE_OPERATION();
     updateAfterWorldWalk(0);
+    if (boneTexture) boneTexture->needsUpdate();
+}
+
+void Skeleton::dispose(bool (*listenerFailed)()) {
+    TN_TRACE_OPERATION();
+    // r188 disposes each texture before clearing its slot. Pin the object across callbacks,
+    // which may replace either slot. The palette and bones remain usable.
+    if (auto current = boneTexture) {
+        current->dispose();
+        if (listenerFailed && listenerFailed()) return;
+        boneTexture.reset();
+    }
+    if (auto previous = previousBoneTexture) {
+        previous->dispose();
+        if (listenerFailed && listenerFailed()) return;
+        previousBoneTexture.reset();
+    }
 }
 
 void Skeleton::deferWorldPalette(uint64_t firstEvaluation) {

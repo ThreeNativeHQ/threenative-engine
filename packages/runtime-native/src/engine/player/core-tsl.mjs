@@ -3,7 +3,7 @@ import { unsupportedExport } from "../../../../three-native/src/refused.ts";
 import { booleanUniforms, liveUniforms, withConstValues } from "../../../../three-native/src/tsl-uniforms.ts";
 import { defineReflector } from "../../../../three-native/src/reflector.ts";
 import { definePass, markNormalTarget } from "../../../../three-native/src/pass-node.ts";
-import { BufferAttribute, Color, Object3D, PerspectiveCamera, Vector2, Vector3, Vector4 } from "./core-three.mjs";
+import { BufferAttribute, Color, InstancedBufferAttribute, Object3D, PerspectiveCamera, Vector2, Vector3, Vector4 } from "./core-three.mjs";
 import { defineStorage, defineStorageTextures } from "../../../../three-native/src/storage.ts";
 import { defineStruct } from "../../../../three-native/src/tsl-struct.ts";
 import { defineTslExtras } from "../../../../three-native/src/tsl-extras.ts";
@@ -62,7 +62,7 @@ export const { storageTexture, textureStore } = defineStorageTextures(globalThis
 // three's storage buffers over engine BufferAttributes (shared with the Wasm back end): `storage`,
 // `instancedArray` and `attributeArray` build the engine's storage node, whose kernels `renderer.compute` runs.
 export const { storage, instancedArray, attributeArray, StorageBufferAttribute, StorageInstancedBufferAttribute, IndirectStorageBufferAttribute } =
-  defineStorage(globalThis.tsl, BufferAttribute);
+  defineStorage(globalThis.tsl, BufferAttribute, InstancedBufferAttribute);
 
 // three's pass(), mrt() and MRT slots over the player's one scene pass (shared with the Wasm back
 // end); the player draws the scene and camera a pass is pointed at.

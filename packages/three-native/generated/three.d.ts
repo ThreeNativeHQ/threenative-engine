@@ -1184,6 +1184,8 @@ visible: boolean;
 alphaToCoverage: boolean;
 version: number;
 depthPrepass: boolean;
+linecap: "butt" | "round" | "square";
+linejoin: "round" | "bevel" | "miter";
 
   clone(): this;
 
@@ -1629,6 +1631,9 @@ alphaToCoverage: boolean;
 version: number;
 aoMapIntensity: number;
 depthPrepass: boolean;
+wireframeLinecap: "round" | "bevel" | "miter";
+wireframeLinejoin: "round" | "bevel" | "miter";
+wireframeLinewidth: number;
 
   clone(): this;
 
@@ -1810,6 +1815,9 @@ maskShadowNode: Node | null;
 alphaToCoverage: boolean;
 version: number;
 depthPrepass: boolean;
+wireframeLinecap: "round" | "bevel" | "miter";
+wireframeLinejoin: "round" | "bevel" | "miter";
+wireframeLinewidth: number;
 
   clone(): this;
 
@@ -2730,6 +2738,8 @@ constructor();
 readonly boneMatrices: Float32Array | null;
 readonly bones: Bone[];
 boneInverses: Matrix4[];
+boneTexture: DataTexture | null;
+previousBoneTexture: DataTexture | null;
 
   calculateInverses(): void;
 
@@ -2740,6 +2750,8 @@ boneInverses: Matrix4[];
   getBoneByName(name: string): undefined | Bone;
 
   init(): void;
+
+  dispose(): void;
 }
 
 /** Catalog supported: three/webgpu/SkinnedMesh. */
@@ -3677,6 +3689,9 @@ visible: boolean;
 alphaToCoverage: boolean;
 version: number;
 depthPrepass: boolean;
+wireframeLinecap: "round" | "bevel" | "miter";
+wireframeLinejoin: "round" | "bevel" | "miter";
+wireframeLinewidth: number;
 
   clone(): this;
 
@@ -3732,6 +3747,9 @@ visible: boolean;
 alphaToCoverage: boolean;
 version: number;
 depthPrepass: boolean;
+wireframeLinecap: "round" | "bevel" | "miter";
+wireframeLinejoin: "round" | "bevel" | "miter";
+wireframeLinewidth: number;
 
   clone(): this;
 
