@@ -511,7 +511,7 @@ private:
 
     // SDL audio
     class Output;
-    std::unique_ptr<Output> output_;
+    std::shared_ptr<Output> output_;
     std::atomic<bool> shuttingDown_{false};
 };
 

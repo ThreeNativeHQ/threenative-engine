@@ -8,6 +8,7 @@
 #include <cstring>
 #include <cmath>
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
 #include <cstdlib>
 #include <limits>
@@ -802,18 +803,32 @@ constexpr bool kOutputThread = false;
  * another one, and a headset that drops or a sound server that hangs can hold that up for as long as it
  * likes. So on Linux a thread of its own makes the calls, and a caller only leaves the state it wants.
  */
-class AudioContext::Output {
+class AudioContext::Output : public std::enable_shared_from_this<AudioContext::Output> {
 public:
-    explicit Output(AudioContext* context) : context_(context) {
+    explicit Output(AudioContext* context) : context_(context), sampleRate_(static_cast<int>(context->sampleRate_)) {}
+
+    void start() {
         // SDL takes the first thread that starts it for the main one.
-        SDL_InitSubSystem(SDL_INIT_EVENTS);
-        if (kOutputThread) thread_ = std::thread([this] { serve(); });
-        else open();
+        if (!SDL_WasInit(SDL_INIT_EVENTS)) SDL_InitSubSystem(SDL_INIT_EVENTS);
+        if (!kOutputThread) return open();
+        // The thread owns the output too: a call that never returns may outlive the context.
+        thread_ = std::thread([self = shared_from_this()] { self->serve(); });
     }
 
-    ~Output() {
+    /** The context goes away. After this no callback reads it, whatever the device does. */
+    void release() {
         close();
-        if (thread_.joinable()) thread_.join();
+        {
+            std::lock_guard<std::mutex> lock(contextMutex_);
+            context_ = nullptr;
+        }
+        if (!thread_.joinable()) return;
+        std::unique_lock<std::mutex> lock(mutex_);
+        // A sound server that hangs does not hold up the end of the game.
+        const bool finished = changed_.wait_for(lock, std::chrono::milliseconds(500), [this] { return finished_; });
+        lock.unlock();
+        if (finished) thread_.join();
+        else thread_.detach();
     }
 
     bool isOpen() const { return stream_.load(std::memory_order_acquire) != nullptr; }
@@ -824,7 +839,7 @@ public:
             std::lock_guard<std::mutex> lock(mutex_);
             wanted_ = wanted;
         }
-        changed_.notify_one();
+        changed_.notify_all();
     }
 
     void close() {
@@ -833,7 +848,7 @@ public:
             std::lock_guard<std::mutex> lock(mutex_);
             closing_ = true;
         }
-        changed_.notify_one();
+        changed_.notify_all();
     }
 
 private:
@@ -851,20 +866,36 @@ private:
         }
         lock.unlock();
         destroy();
+        lock.lock();
+        finished_ = true;
+        changed_.notify_all();
+    }
+
+    static void feed(void* userdata, SDL_AudioStream* stream, int additionalAmount, int totalAmount) {
+        auto* output = static_cast<Output*>(userdata);
+        std::lock_guard<std::mutex> lock(output->contextMutex_);
+        if (output->context_) sdlAudioCallback(output->context_, stream, additionalAmount, totalAmount);
+    }
+
+    static bool startSdlAudio() {
+        // SDL counts a subsystem as started before its start has ended, so a second context waits here.
+        static std::mutex starting;
+        std::lock_guard<std::mutex> lock(starting);
+        return SDL_WasInit(SDL_INIT_AUDIO) || SDL_InitSubSystem(SDL_INIT_AUDIO);
     }
 
     void open() {
-        if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        if (!startSdlAudio()) {
             std::cerr << "[Audio] Failed to init SDL audio: " << SDL_GetError() << std::endl;
             return;
         }
 
         SDL_AudioSpec spec;
-        spec.freq = static_cast<int>(context_->sampleRate_);
+        spec.freq = sampleRate_;
         spec.format = SDL_AUDIO_F32;
         spec.channels = 2;
         SDL_AudioStream* stream =
-            SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, sdlAudioCallback, context_);
+            SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, feed, this);
         if (!stream) {
             // A machine with no sound card is an environment fact, not a runtime failure: the context
             // degrades to silence and the game keeps running either way. Report the two cases in
@@ -884,7 +915,7 @@ private:
             return;
         }
         stream_.store(stream, std::memory_order_release);
-        std::cout << "[Audio] AudioContext created (sample rate: " << context_->sampleRate_ << " Hz)" << std::endl;
+        std::cout << "[Audio] AudioContext created (sample rate: " << sampleRate_ << " Hz)" << std::endl;
     }
 
     void apply(bool playing) {
@@ -899,18 +930,22 @@ private:
         if (SDL_AudioStream* stream = stream_.exchange(nullptr)) SDL_DestroyAudioStream(stream);
     }
 
+    std::mutex contextMutex_;
     AudioContext* context_;
+    const int sampleRate_;
     std::atomic<SDL_AudioStream*> stream_{nullptr};
     std::mutex mutex_;
     std::condition_variable changed_;
     bool wanted_ = false;
     bool closing_ = false;
+    bool finished_ = false;
     std::thread thread_;
 };
 
 AudioContext::AudioContext() {
     destination_ = std::make_unique<AudioDestinationNode>(this);
-    output_ = std::make_unique<Output>(this);
+    output_ = std::make_shared<Output>(this);
+    output_->start();
 
     // Publish only after every field the lifecycle watch can touch is initialized. The watch is
     // synchronous on SDL's event-sending thread, so publishing `this` at constructor entry would
@@ -926,8 +961,7 @@ AudioContext::~AudioContext() {
         contexts.erase(std::remove(contexts.begin(), contexts.end(), this), contexts.end());
     }
     close();
-    // The callback reads this context, so the stream goes first.
-    output_.reset();
+    output_->release();
 }
 
 bool AudioContext::hasOutput() const { return output_->isOpen(); }
