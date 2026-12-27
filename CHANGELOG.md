@@ -11,6 +11,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `PhysicalBoneSimulator3D` is a ragdoll for humanoid characters (PRD-1046). A character that is shot or
+  blown up goes limp in the pose of its clip, crumples, falls and rests on the ground. It finds the bones
+  of Godot, Mixamo, Unreal and Blender rigs, or takes their names in `bones`. The game gives it the
+  ground height and, when it wants, walls, water, the bullet and other bodies. The defaults are the falls
+  of a private game, and every number is a named option.
+
 - Backend `@threenative/backend/full` adds `client.session()` (threenative-mmorpg PRD-132): one state
   machine without a UI framework, from login to lobby, room, queue and match and back. It refreshes the
   login, one tab at a time, reconnects a lost lobby, rejoins a running match after a page reload, limits
