@@ -1552,14 +1552,15 @@ export {
 } from "./render/exposure-units.js";
 export type { IVirtualShadowOptions, IVirtualShadowStats } from "./render/virtual-shadow.js";
 /**
- * Attach hundreds of built objects to the scene in slices with an 8 ms default budget, presenting a frame between each.
+ * Attach built objects in slices that share the available frame budget with other loading work.
  * @situation add hundreds of built objects to the scene without one multi-second frame
+ * @situation keep the page responsive when loading a large level whose objects would freeze the scene if added at once
  * @situation split work over several frames while adding objects
  * @situation stream a detail tier in behind a loading curtain without the page looking hung
  * @constraint the objects, and where each one goes, stay the game's; this decides only when each joins the graph
  * @constraint input order is the attach order and cannot be changed
  * @constraint a false `while` stops the run and is reported as `stopped`, never thrown
- * @override a slice ends on an 8 ms budget unless the game gives `sliceSize`, and the reported sliceSize is then the measured average; `marker: false` silences the TN_ADD_SLICES line, not the report
+ * @override the default slice budget adapts to visible frame time up to 8 ms. Give `sliceSize` for a fixed item count or `yieldFrame` for caller-owned yields; `marker: false` silences the TN_ADD_SLICES line, not the report
  * @example const report = await addInSlices(objects, (object) => ctx.add(object), {
  *   onProgress: ({ added, total }) => setProgress(added / total),
  *   while: () => generation.live,
@@ -1603,7 +1604,7 @@ export { uploadTextures } from "./streamed-textures.js";
 /**
  * Start external model loads early and hand each decoded scene to one owner. Textures warm
  * through the renderer's existing upload queue. Scope the queue to one scene.
- * @situation start GLTFLoader downloads before building a level that edits each loaded model
+ * @situation preload GLTFLoader models before assigning each scene to one mutable owner
  * @situation overlap model decoding and texture uploads with independent loading work
  * @constraint the first loadAsync takes a staged result or its error. Subsequent calls load fresh models
  * @constraint pass ctx.sceneResources or call dispose() to cancel pending handoffs and uploads. The external loader owns transport and resources

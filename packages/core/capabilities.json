@@ -2022,7 +2022,7 @@
 "importPath": "@threenative/core",
 "kind": "function",
 "overrides": [
-"a slice ends on an 8 ms budget unless the game gives `sliceSize`, and the reported sliceSize is then the measured average; `marker: false` silences the TN_ADD_SLICES line, not the report"
+"the default slice budget adapts to visible frame time up to 8 ms. Give `sliceSize` for a fixed item count or `yieldFrame` for caller-owned yields; `marker: false` silences the TN_ADD_SLICES line, not the report"
 ],
 "package": "@threenative/core",
 "members": [
@@ -2037,11 +2037,12 @@
 "signature": "export async function addInSlices<T>( objects: Iterable<T>, add: (object: T, index: number) => void, options: IAddInSlicesOptions = { … }",
 "situations": [
 "add hundreds of built objects to the scene without one multi-second frame",
+"keep the page responsive when loading a large level whose objects would freeze the scene if added at once",
 "split work over several frames while adding objects",
 "stream a detail tier in behind a loading curtain without the page looking hung"
 ],
 "source": "node_modules/@threenative/core/src/streaming.ts",
-"summary": "Attach hundreds of built objects to the scene in slices with an 8 ms default budget, presenting a frame between each.",
+"summary": "Attach built objects in slices that share the available frame budget with other loading work.",
 "supersedes": [],
 "symbol": "addInSlices"
 },
@@ -3452,7 +3453,7 @@
 ],
 "signature": "export function createModelQueue<T extends { … }",
 "situations": [
-"start GLTFLoader downloads before building a level that edits each loaded model",
+"preload GLTFLoader models before assigning each scene to one mutable owner",
 "overlap model decoding and texture uploads with independent loading work"
 ],
 "source": "node_modules/@threenative/core/src/streamed-textures.ts",
