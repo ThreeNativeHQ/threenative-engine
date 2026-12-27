@@ -4,6 +4,7 @@
  * the recorder are `dev-menu-panel.ts`, a chunk of their own that loads on first use.
  */
 import { readLaunchFlag } from "./debug.js";
+import { watchSpeakers } from "./dev-menu-sound.js";
 import type { IFrameBudgetWindow } from "./frame-budget.js";
 import type { IGpuClassification } from "./gpu-class.js";
 import { hostDocument } from "./platform.js";
@@ -43,8 +44,11 @@ export const DEV_MENU_DEFAULTS: IDevMenuSettings = {
   video: true,
 };
 const LOG_LINES = 100;
+watchSpeakers();
 /** True while the panel waits for new keys, so a press that is a shortcut now is stored, not obeyed. */
 export const keyCapture = { active: false };
+/** True once the game held the mouse: from then on, a free mouse means that a menu is open. */
+export const mouseLock = { seen: false };
 
 const listeners = new Set<(report: IDevMenuReport) => void>();
 export const devMenuLog: IDevMenuLogLine[] = [];
@@ -204,15 +208,16 @@ export function installDevMenu(
     enabled === false ||
     uninstall !== undefined ||
     page?.body == null ||
+    // An older native host has a `file:` location and a stub document that cannot draw the panel.
+    (globalThis as Record<string, unknown>).__THREENATIVE_NATIVE__ !== undefined ||
     !/^(?:https?|file):$/u.test(protocol ?? "")
   )
     return;
 
   const run = (action: "openPanel" | "togglePanel" | "toggleRecording"): void => {
-    import("./dev-menu-panel.js").then(
-      (panel) => panel[action](),
-      (error: unknown) => console.warn("TN_DEV_MENU_LOAD_FAILED:", error),
-    );
+    import("./dev-menu-panel.js")
+      .then((panel) => panel[action]())
+      .catch((error: unknown) => console.warn("TN_DEV_MENU_FAILED:", error));
   };
   const onKey = (event: KeyboardEvent): void => {
     if (event.repeat || keyCapture.active) return;
@@ -241,11 +246,16 @@ export function installDevMenu(
     console[level] = wrapped[level];
   }
   globalThis.addEventListener("keydown", onKey, { capture: true });
+  const onLock = (): void => {
+    mouseLock.seen ||= page.pointerLockElement != null;
+  };
+  page.addEventListener("pointerlockchange", onLock);
   showFallbackNotice(page, fallbackReason);
   if (readLaunchFlag({ environment: "TN_MENU", query: "tnMenu" })) run("openPanel");
 
   uninstall = () => {
     globalThis.removeEventListener("keydown", onKey, { capture: true });
+    page.removeEventListener("pointerlockchange", onLock);
     // Someone who wrapped the console after us keeps their wrapper.
     for (const level of ["error", "warn"] as const)
       if (console[level] === wrapped[level]) console[level] = original[level];

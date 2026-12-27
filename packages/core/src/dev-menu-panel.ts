@@ -1,3 +1,4 @@
+import { recordSpeakers } from "./dev-menu-sound.js";
 /** The developer menu's panel and recorder (PRD-1044). Loaded by `dev-menu.ts` on first use. */
 import {
   DEV_MENU_DEFAULTS,
@@ -9,6 +10,7 @@ import {
   isShortcut,
   keyCapture,
   latestDevMenuReport,
+  mouseLock,
   onDevMenuReport,
   readDevMenuSettings,
   runningEngine,
@@ -21,6 +23,15 @@ import { CORE_VERSION } from "./version.js";
 
 const HISTORY_MS = 10_000;
 const MAX_RECORDING_MS = 10 * 60_000;
+/** MP4 first: video sites and editors take it as it is. */
+const VIDEO_TYPES = [
+  "video/mp4;codecs=avc1.64002A,mp4a.40.2",
+  "video/mp4;codecs=avc1.64002A,opus",
+  "video/webm;codecs=h264,opus",
+  "video/webm;codecs=vp8,opus",
+  "video/webm",
+  "video/mp4",
+];
 const SPEED_KEY = "threenative.devMenu.bestJobMs";
 
 /** The page this panel draws on. `dev-menu.ts` loads the panel only where there is one. */
@@ -139,6 +150,7 @@ interface IRecording {
   readonly longTasks: ILongTask[];
   readonly offReports: () => void;
   readonly recorder?: MediaRecorder;
+  readonly showHud: () => void;
   readonly reports: IDevMenuReport[];
   readonly startedAt: number;
   readonly startedDate: string;
@@ -226,7 +238,7 @@ function shadow(): ShadowRoot {
     *{box-sizing:border-box}
     #panel,#rec,#toast{font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;color:#e8ecf1;background:rgba(12,15,20,.9);border-radius:6px}
     #panel{position:absolute;top:8px;left:8px;width:min(440px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;padding:10px 12px;pointer-events:auto}
-    #rec{position:absolute;top:8px;right:8px;padding:4px 10px;color:#ff8a80}
+    #rec{position:absolute;top:8px;right:8px;padding:4px 10px;color:#ff8a80;pointer-events:auto}
     #toast{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);padding:6px 12px}
     header{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-weight:700}
     dl{display:grid;grid-template-columns:92px 1fr;gap:2px 8px;margin:0}
@@ -482,23 +494,30 @@ function startVideo(chunks: Blob[]): MediaRecorder | undefined {
     console.warn("TN_DEV_MENU_VIDEO_FAILED: no engine canvas or no MediaRecorder on this page");
     return undefined;
   }
+  let sound: ReturnType<typeof recordSpeakers>;
   try {
-    const mimeType = [
-      "video/webm;codecs=h264",
-      "video/webm;codecs=vp8",
-      "video/webm",
-      "video/mp4",
-    ].find((type) => page().MediaRecorder.isTypeSupported(type));
-    const recorder = new (page().MediaRecorder)(canvas.captureStream(30), {
+    sound = recordSpeakers();
+  } catch (error) {
+    // A video without sound is better than no video.
+    console.warn("TN_DEV_MENU_SOUND_FAILED:", error);
+  }
+  try {
+    const mimeType = VIDEO_TYPES.find((type) => page().MediaRecorder.isTypeSupported(type));
+    const stream = canvas.captureStream(60);
+    if (sound !== undefined) stream.addTrack(sound.track);
+    const recorder = new (page().MediaRecorder)(stream, {
       ...(mimeType === undefined ? {} : { mimeType }),
-      videoBitsPerSecond: 8_000_000,
+      audioBitsPerSecond: 192_000,
+      videoBitsPerSecond: 20_000_000,
     });
+    recorder.addEventListener("stop", () => sound?.stop());
     recorder.addEventListener("dataavailable", (event) => {
       if (event.data.size > 0) chunks.push(event.data);
     });
     recorder.start(1000);
     return recorder;
   } catch (error) {
+    sound?.stop();
     console.warn("TN_DEV_MENU_VIDEO_FAILED:", error);
     return undefined;
   }
@@ -517,6 +536,39 @@ export function toggleRecording(): void {
   else void stopRecording(recording);
 }
 
+/**
+ * Clears the screen for a recording: everything beside the engine's canvas becomes transparent. A
+ * game that locks the mouse shows its menus again while the mouse is free, so nobody gets stuck in
+ * a pause menu that cannot be seen. Returns the undo.
+ */
+function hideHud(): () => void {
+  const { document } = page();
+  const stage: Element[] = [];
+  for (
+    let element: Element | null = document.querySelector("canvas[data-engine]");
+    element !== null && element !== document.documentElement;
+    element = element.parentElement
+  )
+    stage.push(element);
+  if (stage.length === 0) return () => undefined;
+  for (const element of stage) element.setAttribute("data-tn-stage", "");
+  const sheet = new (page().CSSStyleSheet)();
+  sheet.replaceSync(
+    "[data-tn-stage]>:not([data-tn-stage],#tn-dev-menu){opacity:0!important;transition:none!important}",
+  );
+  const apply = (): void => {
+    sheet.disabled = mouseLock.seen && document.pointerLockElement === null;
+  };
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  document.addEventListener("pointerlockchange", apply);
+  apply();
+  return () => {
+    document.removeEventListener("pointerlockchange", apply);
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((other) => other !== sheet);
+    for (const element of stage) element.removeAttribute("data-tn-stage");
+  };
+}
+
 function startRecording(): void {
   const chunks: Blob[] = [];
   const reports: IDevMenuReport[] = [];
@@ -531,13 +583,17 @@ function startRecording(): void {
     longTasks: [],
     offReports: onDevMenuReport((report) => reports.push(report)),
     ...(recorder === undefined ? {} : { recorder }),
+    showHud: hideHud(),
     reports,
     startedAt,
     startedDate: new Date().toISOString(),
   };
   use("recording");
-  const badge = page().document.createElement("div");
+  closePanel?.();
+  const badge = page().document.createElement("button");
   badge.id = "rec";
+  // A phone has no key to stop with.
+  badge.addEventListener("click", toggleRecording);
   const stop = shortcutLabel(readDevMenuSettings().record);
   const count = (): void => {
     if (!badge.isConnected) {
@@ -555,6 +611,7 @@ function startRecording(): void {
 async function stopRecording(done: IRecording): Promise<void> {
   recording = undefined;
   done.offReports();
+  done.showHud();
   release("recording");
   shadow().getElementById("rec")?.remove();
   const durationMs = Math.round(performance.now() - done.startedAt);
@@ -567,6 +624,7 @@ async function stopRecording(done: IRecording): Promise<void> {
     for (const track of recorder.stream.getTracks()) track.stop();
   }
   const report = latestDevMenuReport();
+  const { engine, fallbackReason } = report ?? runningEngine();
   const name = `threenative-${done.startedDate.replace(/[:.]/gu, "-")}`;
   const data = {
     version: 1,
@@ -575,10 +633,9 @@ async function stopRecording(done: IRecording): Promise<void> {
     durationMs,
     page: page().location.origin + page().location.pathname,
     core: CORE_VERSION,
-    ...runningEngine(),
-    ...(report === undefined
-      ? {}
-      : { backend: report.backend, engine: report.engine, gpu: report.gpu }),
+    ...(report === undefined ? {} : { backend: report.backend, gpu: report.gpu }),
+    engine,
+    fallbackReason,
     userAgent: navigator.userAgent,
     video: done.chunks.length > 0,
     summary: frameStats(done.frames),

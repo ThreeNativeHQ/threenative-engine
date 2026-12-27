@@ -38,6 +38,13 @@ const stored = (value: string | null) =>
     getItem: (key: string) => (key === DEV_MENU_STORAGE_KEY ? value : null),
   });
 
+const page = () => ({
+  addEventListener: vi.fn(),
+  body: {},
+  getElementById: () => null,
+  removeEventListener: vi.fn(),
+});
+
 afterEach(() => {
   uninstallDevMenu();
   vi.unstubAllGlobals();
@@ -125,7 +132,7 @@ describe("engine report", () => {
   it("prints a console value that has no text, and never throws into the game", () => {
     const printed = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     vi.stubGlobal("location", { protocol: "https:", search: "" });
-    vi.stubGlobal("document", { body: {}, getElementById: () => null });
+    vi.stubGlobal("document", page());
     vi.stubGlobal("addEventListener", vi.fn());
     vi.stubGlobal("removeEventListener", vi.fn());
     installDevMenu(undefined);
@@ -135,6 +142,25 @@ describe("engine report", () => {
     expect(devMenuLog.at(-1)?.text).toBe("odd [object]");
     uninstallDevMenu();
     printed.mockRestore();
+  });
+
+  it("leaves an older native host alone: a file: location and a stub document are no page", () => {
+    const listen = vi.fn();
+    vi.stubGlobal("location", { protocol: "file:", search: "" });
+    vi.stubGlobal("document", page());
+    vi.stubGlobal("addEventListener", listen);
+    vi.stubGlobal("removeEventListener", vi.fn());
+    vi.stubGlobal("__THREENATIVE_NATIVE__", {
+      platform: { formFactor: "mobile", maxTouchPoints: 5, os: "android", runtime: "native" },
+    });
+    const { warn } = console;
+    installDevMenu(undefined);
+    expect(console.warn).toBe(warn);
+    expect(listen).not.toHaveBeenCalled();
+    // The same page in a browser, for example a one-file export opened from the disk, has the menu.
+    vi.stubGlobal("__THREENATIVE_NATIVE__", undefined);
+    installDevMenu(undefined);
+    expect(listen).toHaveBeenCalledOnce();
   });
 
   it("leaves a realm without a page alone", () => {

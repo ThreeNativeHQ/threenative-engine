@@ -1057,7 +1057,6 @@ export function startWorkerGame(
     for (const key of installed) delete page[key];
     installed.clear();
     worker.terminate();
-    uninstallDevMenu();
   };
 
   listen(worker, "message", onWorkerMessage);
@@ -1081,5 +1080,12 @@ export function startWorkerGame(
   listen(windowHost, "pagehide", (event) => {
     if (!(event as PageTransitionEvent).persisted) stop();
   });
-  return { ready, stop };
+  return {
+    ready,
+    // A game that failed keeps the developer menu: that is when its log is needed.
+    stop: () => {
+      stop();
+      uninstallDevMenu();
+    },
+  };
 }
