@@ -446,11 +446,13 @@ export function openPanel(): void {
     video.disabled = recording !== undefined;
     menuKey.textContent = `Menu: ${binding === "menu" ? "press keys" : shortcutLabel(settings.menu)}`;
     recordKey.textContent = `Record: ${binding === "record" ? "press keys" : shortcutLabel(settings.record)}`;
-    log.textContent =
+    const lines =
       devMenuLog
         .slice(-8)
-        .map((line) => `${round(line.at / 1000)} s ${line.level}: ${line.text}`)
+        .map((line) => `${round(line.at / 1000)} s ${line.level}: ${line.text.slice(0, 160)}`)
         .join("\n") || "No warnings or errors.";
+    // An unchanged log keeps its scroll position.
+    if (log.textContent !== lines) log.textContent = lines;
   };
   const timer = setInterval(draw, 500);
   shadow().append(panel);
@@ -465,12 +467,13 @@ export function openPanel(): void {
   };
 }
 
-/** The game's picture: the largest canvas on the page. DOM menus and the HUD are not in it. */
+/** The game's picture: the canvas the engine marks as its own. DOM menus and HUD layers are not in it. */
 function startVideo(chunks: Blob[]): MediaRecorder | undefined {
-  const canvas = [...document.querySelectorAll("canvas")].sort(
-    (a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight,
-  )[0];
-  if (canvas === undefined || typeof MediaRecorder === "undefined") return undefined;
+  const canvas = document.querySelector<HTMLCanvasElement>("canvas[data-engine]");
+  if (canvas === null || typeof MediaRecorder === "undefined") {
+    console.warn("TN_DEV_MENU_VIDEO_FAILED: no engine canvas or no MediaRecorder on this page");
+    return undefined;
+  }
   try {
     const mimeType = [
       "video/webm;codecs=h264",

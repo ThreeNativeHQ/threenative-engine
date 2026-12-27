@@ -142,14 +142,15 @@ function showFallbackNotice(reason: string | undefined): void {
   const bar = document.createElement("div");
   bar.id = "tn-engine-fallback";
   bar.setAttribute("role", "alert");
+  // `all:initial` keeps the game's own style sheet off the notice.
   bar.style.cssText =
-    "position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:2147483646;max-width:min(92vw,640px);display:flex;gap:12px;align-items:center;padding:8px 12px;border-radius:6px;background:#3a2a00;color:#ffe9b0;font:14px/1.4 system-ui,sans-serif";
+    "all:initial;position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:2147483646;max-width:min(92vw,640px);display:flex;gap:12px;align-items:center;padding:8px 12px;border-radius:6px;background:#3a2a00;color:#ffe9b0;font:14px/1.4 system-ui,sans-serif";
   bar.append(notice.text);
   const button = (label: string, act: () => void): void => {
     const element = document.createElement("button");
     element.textContent = label;
     element.style.cssText =
-      "flex:none;padding:4px 10px;border:1px solid currentColor;border-radius:4px;background:none;color:inherit;font:inherit;cursor:pointer";
+      "all:initial;flex:none;padding:4px 10px;border:1px solid currentColor;border-radius:4px;background:none;color:inherit;font:inherit;cursor:pointer";
     element.addEventListener("click", act);
     bar.append(element);
   };

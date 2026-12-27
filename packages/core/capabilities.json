@@ -22312,7 +22312,7 @@
 "constraints": [
 "On by default in every web build, published builds included; `defineGame({ devMenu: false })` removes it.",
 "Both shortcuts can be changed in the menu; `localStorage` keeps them. `?tnMenu=1` opens it on a phone.",
-"A recording is one JSON file plus an optional video of the largest canvas; DOM HUDs are not in the video.",
+"A recording is one JSON file plus an optional video of the engine's canvas; DOM HUDs are not in the video.",
 "Browser only. The video costs frame time: switch it off for a measurement."
 ],
 "example": "Press Ctrl+Shift+Backquote in the running game, then Ctrl+Shift+9 to record.",
