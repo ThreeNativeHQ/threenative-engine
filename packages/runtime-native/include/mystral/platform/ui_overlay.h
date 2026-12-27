@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct SDL_Window;
@@ -74,8 +75,10 @@ void setUiOverlayAttached(bool attached);
  * game that asked for the web renderer with an opaque rectangle over its scene.
  *
  * `pictureLayouts` is `Context::sharedPictureLayouts()`, for a page that shares its pictures on the graphics card.
+ * `card` is that card's PCI vendor and device.
  */
-bool attachDesktopUiOverlay(const std::string& uiRoot, const std::vector<uint64_t>& pictureLayouts = {});
+bool attachDesktopUiOverlay(const std::string& uiRoot, const std::vector<uint64_t>& pictureLayouts = {},
+                            std::pair<uint32_t, uint32_t> card = {});
 
 /**
  * The game window a desktop overlay attaches to and measures: the legacy host's window module and

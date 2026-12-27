@@ -16,7 +16,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::{c_char, c_double, c_int, c_uint, c_void, CStr, CString};
 use std::os::fd::{FromRawFd, OwnedFd};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
@@ -27,24 +27,38 @@ type Ptr = *mut c_void;
 
 const AR24: u32 = 0x3432_5241;
 /// What the game's device and screen are, told before the page starts: the picture layouts that the device imports,
-/// best first and none when it imports no picture, and the refresh rate in mHz.
-static SCREEN_FACTS: Mutex<(Vec<u64>, u32)> = Mutex::new((Vec::new(), 60_000));
+/// best first and none when it imports no picture, the refresh rate in mHz, and the card's PCI vendor and device.
+static SCREEN_FACTS: Mutex<(Vec<u64>, u32, (u32, u32))> = Mutex::new((Vec::new(), 60_000, (0, 0)));
 
-pub fn set_screen(layouts: Vec<u64>, refresh_mhz: u32) {
+pub fn set_screen(layouts: Vec<u64>, refresh_mhz: u32, card: (u32, u32)) {
     *SCREEN_FACTS
         .lock()
-        .unwrap_or_else(|error| error.into_inner()) = (layouts, refresh_mhz);
+        .unwrap_or_else(|error| error.into_inner()) = (layouts, refresh_mhz, card);
 }
 
-fn screen_facts() -> (Vec<u64>, u32) {
+fn screen_facts() -> (Vec<u64>, u32, (u32, u32)) {
     SCREEN_FACTS
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .clone()
 }
 
-/// The driver of each graphics card that a page can draw on.
-fn card_drivers() -> Vec<String> {
+/// A graphics card that a page can draw on.
+#[derive(Default)]
+struct Card {
+    node: String,
+    driver: String,
+    id: (u32, u32),
+}
+
+/// The node of the card that the game draws on. Two equal cards do not say which.
+fn node_of(card: (u32, u32), cards: &[Card]) -> Option<&str> {
+    let mut found = cards.iter().filter(|known| known.id == card);
+    let node = found.next()?.node.as_str();
+    found.next().is_none().then_some(node)
+}
+
+fn cards() -> Vec<Card> {
     let nodes = std::fs::read_dir("/dev/dri")
         .into_iter()
         .flatten()
@@ -57,23 +71,37 @@ fn card_drivers() -> Vec<String> {
             let driver = driver
                 .ok()
                 .and_then(|path| Some(path.file_name()?.to_str()?.to_owned()));
-            driver.unwrap_or_default()
+            let id = |field| {
+                let text = std::fs::read_to_string(format!("/sys/class/drm/{name}/device/{field}"));
+                let text = text.unwrap_or_default();
+                u32::from_str_radix(text.trim().trim_start_matches("0x"), 16).unwrap_or(0)
+            };
+            Card {
+                id: (id("vendor"), id("device")),
+                driver: driver.unwrap_or_default(),
+                node: format!("/dev/dri/{name}"),
+            }
         })
         .collect()
 }
 
 /// Why the page is not WPE's, or `None` when it is to be. It is where the graphics device imports its pictures: through
-/// memory it has no advantage over the WebKitGTK page, and with the NVIDIA driver nothing can read them there. WebKit
-/// draws on the first card it finds, so beside a second card the game may refuse them. `TN_UI_WPE=1` tries that, and
-/// on a PC without a card it takes the pictures through memory.
-fn refusal(flag: Option<&str>, layouts: &[u64], drivers: &[String]) -> Option<&'static str> {
+/// memory it has no advantage over the WebKitGTK page, and with the NVIDIA driver nothing can read them there. The page
+/// draws on the game's card. Where that one is not known WebKit takes the first it finds, and the game may refuse the
+/// pictures. `TN_UI_WPE=1` tries that, and on a PC without a card it takes the pictures through memory.
+fn refusal(
+    flag: Option<&str>,
+    layouts: &[u64],
+    card: (u32, u32),
+    cards: &[Card],
+) -> Option<&'static str> {
     match flag {
         Some("0") => Some("TN_UI_WPE=0"),
-        Some("1") if drivers.is_empty() => None,
+        Some("1") if cards.is_empty() => None,
         _ if layouts.is_empty() => Some("the graphics device imports no pictures"),
         Some("1") => None,
-        _ if drivers.len() > 1 && drivers.iter().any(|driver| driver == "nvidia") => {
-            Some("this PC has two graphics cards, one of them with the NVIDIA driver")
+        _ if cards.len() > 1 && node_of(card, cards).is_none() && cards.iter().any(|card| card.driver == "nvidia") => {
+            Some("this PC has two graphics cards, one of them with the NVIDIA driver, and the game's is not known")
         }
         _ => None,
     }
@@ -112,10 +140,21 @@ macro_rules! api {
         #[allow(non_snake_case)]
         struct Api { $($name: unsafe extern "C" fn($($arg),*) $(-> $ret)?,)* }
         impl Api {
-            fn load() -> Result<Self, String> {
+            /// The copy that `carried` names, in the game's own folder, or else the system's.
+            fn load(carried: &Path) -> Result<Self, String> {
                 // SAFETY: the signatures are those of the headers of WPE WebKit 2.54, API version 2.0.
                 unsafe {
-                    let library = dlopen(c"libWPEWebKit-2.0.so.1".as_ptr(), RTLD_NOW | RTLD_DEEPBIND);
+                    let mut library = null_mut();
+                    if carried.is_file() {
+                        let name = CString::new(carried.as_os_str().as_encoded_bytes()).map_err(|error| error.to_string())?;
+                        library = dlopen(name.as_ptr(), RTLD_NOW | RTLD_DEEPBIND);
+                        if library.is_null() {
+                            eprintln!("Warning: TN_UI_WPE_CARRIED: the package's WPE WebKit does not load: {}", std::ffi::CStr::from_ptr(dlerror()).to_string_lossy());
+                        }
+                    }
+                    if library.is_null() {
+                        library = dlopen(c"libWPEWebKit-2.0.so.1".as_ptr(), RTLD_NOW | RTLD_DEEPBIND);
+                    }
                     if library.is_null() {
                         let why = dlerror();
                         let why = if why.is_null() { "it does not load".into() } else { std::ffi::CStr::from_ptr(why).to_string_lossy() };
@@ -139,6 +178,7 @@ api! {
     webkit_get_major_version: fn() -> c_uint;
     webkit_get_minor_version: fn() -> c_uint;
     wpe_display_headless_new: fn() -> Ptr;
+    wpe_display_headless_new_for_device: fn(*const c_char, *mut *mut g::GError) -> Ptr;
     wpe_display_set_primary: fn(Ptr);
     wpe_display_connect: fn(Ptr, *mut *mut g::GError) -> c_int;
     wpe_display_get_drm_device: fn(Ptr) -> Ptr;
@@ -1106,7 +1146,7 @@ fn page_language(locale: &str) -> String {
     }
 }
 
-/// Whether WebKit's sandbox starts here. WPE has no page without it, and ends the whole game when it fails.
+/// Whether WebKit's sandbox starts here. WebKit ends the whole game when it is on and does not.
 fn sandbox_starts(bwrap: &str) -> bool {
     // The namespaces of WebKit's page process and of its bus proxy.
     let probe = std::process::Command::new(bwrap)
@@ -1152,7 +1192,8 @@ pub fn refused() -> Option<&'static str> {
     refusal(
         std::env::var("TN_UI_WPE").ok().as_deref(),
         &screen_facts().0,
-        &card_drivers(),
+        screen_facts().2,
+        &cards(),
     )
 }
 
@@ -1164,7 +1205,8 @@ pub fn web_thread(
     shared: Arc<Shared>,
     ready: &Sender<bool>,
 ) -> Result<(), String> {
-    let api = Api::load()?;
+    // A package carries WPE WebKit in `wpe/` beside its `ui/`, with its helper programs (v8_main.cpp names them).
+    let api = Api::load(&root.with_file_name("wpe").join("lib/libWPEWebKit-2.0.so.1"))?;
     // SAFETY: two getters without state.
     let version = unsafe {
         (
@@ -1179,11 +1221,14 @@ pub fn web_thread(
             version.0, version.1
         ));
     }
-    if !sandbox_starts("/usr/bin/bwrap") {
-        return Err("WebKit's sandbox (bubblewrap, xdg-dbus-proxy) does not start here".into());
+    // Ubuntu 24.04 lets no program of a game start it. The page is the game's own, and the WebKitGTK page has none either.
+    let sandbox = sandbox_starts("/usr/bin/bwrap");
+    if !sandbox {
+        // The player made the entry before it had threads (v8_main.cpp), so this only replaces its value.
+        std::env::set_var("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1");
     }
     // At most 120 pictures a second: on a 240 Hz screen 240 of them took 0.7 ms of each frame of a large game, 120 none.
-    let (mut layouts, refresh) = screen_facts();
+    let (mut layouts, refresh, card) = screen_facts();
     let refresh = refresh.clamp(60_000, 120_000);
     // Every device reads a linear picture, and so does the memory path.
     if !layouts.contains(&0) {
@@ -1194,8 +1239,14 @@ pub fn web_thread(
     let main_loop = glib::MainLoop::new(None, false);
     // SAFETY: every object here is created, used and released on this thread.
     unsafe {
-        let display = (api.wpe_display_headless_new)();
         let mut error: *mut g::GError = null_mut();
+        let mut display = null_mut();
+        if let Some(node) = node_of(card, &cards()).and_then(|node| CString::new(node).ok()) {
+            display = (api.wpe_display_headless_new_for_device)(node.as_ptr(), null_mut());
+        }
+        if display.is_null() {
+            display = (api.wpe_display_headless_new)();
+        }
         if display.is_null() || (api.wpe_display_connect)(display, &mut error) == 0 {
             return Err("WPE WebKit has no headless display here".into());
         }
@@ -1453,7 +1504,7 @@ pub fn web_thread(
             );
         }
     });
-    println!("TN_UI_PAGE:{{\"engine\":\"wpe\"}}");
+    println!("TN_UI_PAGE:{{\"engine\":\"wpe\",\"sandbox\":{sandbox}}}");
     glib::source::timeout_add_local(Duration::from_secs(1), || {
         Page::with(|page| page.report());
         glib::ControlFlow::Continue
@@ -1571,11 +1622,27 @@ mod tests {
         let cards = |drivers: &[&str]| {
             drivers
                 .iter()
-                .map(|driver| driver.to_string())
+                .enumerate()
+                .map(|(at, driver)| super::Card {
+                    node: format!("/dev/dri/renderD{}", 128 + at),
+                    driver: driver.to_string(),
+                    id: (driver.len() as u32, 7),
+                })
                 .collect::<Vec<_>>()
         };
         let refusal =
-            |flag, layouts: &[u64], drivers| super::refusal(flag, layouts, &cards(drivers));
+            |flag, layouts: &[u64], drivers| super::refusal(flag, layouts, (0, 0), &cards(drivers));
+        // A laptop with two cards: the page goes to the game's card, whichever that is.
+        for (game, node) in [
+            ((4, 7), "/dev/dri/renderD128"),
+            ((6, 7), "/dev/dri/renderD129"),
+        ] {
+            let two = cards(&["i915", "nvidia"]);
+            assert_eq!(super::node_of(game, &two), Some(node));
+            assert_eq!(super::refusal(None, &[9, 0], game, &two), None);
+        }
+        assert_eq!(super::node_of((6, 7), &cards(&["nvidia", "nvidia"])), None);
+        assert!(super::refusal(None, &[9, 0], (6, 7), &cards(&["nvidia", "nvidia"])).is_some());
         assert_eq!(refusal(None, &[9, 0], &["nvidia"]), None);
         assert_eq!(refusal(None, &[9, 0], &["i915"]), None);
         assert_eq!(refusal(None, &[9, 0], &["i915", "amdgpu"]), None);

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { readFileSync, readdirSync, chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { carriedWebkit } from "./carry-wpe.mjs";
 import { bundleNativeEngine, cookNativeEngineAssets } from "./bundle-native-engine.mjs";
 
 // A Windows build has to contain a runnable image: the same bytes under the `.exe` name the
@@ -114,7 +115,7 @@ async function releasedPlugins() {
 
 export async function packageEngineDesktop(
   { project, entry, player, ui, output, buildReceipt, width = 1280, height = 720, title, priority = "game", fullscreen = true, maximized = false, resizable = true, gpu = "discrete", gameName, engine },
-  { bundle = bundleNativeEngine, cook = cookNativeEngineAssets, plugins = releasedPlugins, platform = process.platform } = {},
+  { bundle = bundleNativeEngine, cook = cookNativeEngineAssets, plugins = releasedPlugins, webkit = carriedWebkit, platform = process.platform } = {},
 ) {
   // An older CLI passes the canonical cache path without ever downloading it: this packager can
   // fill that cache itself, through the same locked entry point a build uses, instead of sending
@@ -168,7 +169,14 @@ export async function packageEngineDesktop(
     if (!existsSync(join(ui, "index.html")))
       throw new Error(`TN_UI_BUNDLE_MISSING: ${ui} has no index.html, which is the page the overlay loads.`);
     cpSync(ui, join(output, "ui"), { recursive: true });
-    // WebKitGTK plays a page's media with GStreamer, and not every Linux system has the plugins.
+    if (platform === "linux") {
+      try {
+        cpSync(await webkit(), join(output, "wpe"), { recursive: true, dereference: true });
+      } catch (error) {
+        console.warn(`TN_WPE_MISSING: the package carries no WPE WebKit, so its HUD is the slower one where the player's system has none. Set THREENATIVE_WPE_WEBKIT to a directory that holds it. ${error.message}`);
+      }
+    }
+    // WebKit plays a page's media with GStreamer, and not every Linux system has the plugins.
     if (platform === "linux" && readdirSync(ui, { recursive: true }).some((file) => MEDIA_FILE.test(String(file)))) {
       try {
         cpSync(await plugins(), join(output, "gstreamer-1.0"), { recursive: true, dereference: true });

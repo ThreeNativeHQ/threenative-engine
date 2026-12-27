@@ -50,7 +50,7 @@ int tn_ui_overlay_inject_pointer(const char* type, float nx, float ny, int butto
 int tn_ui_overlay_inject_key(uint32_t keycode, uint32_t modifiers, uint32_t group,
                              uint32_t time, int down);
 int tn_ui_overlay_keyboard_captured();
-void tn_ui_overlay_set_screen(const uint64_t* layouts, size_t count, uint32_t refreshMhz);
+void tn_ui_overlay_set_screen(const uint64_t* layouts, size_t count, uint32_t refreshMhz, uint32_t vendor, uint32_t device);
 #endif
 void tn_ui_overlay_detach();
 #if defined(_WIN32) || defined(__APPLE__)
@@ -805,7 +805,8 @@ const char* attachFailure(int code) {
 
 }  // namespace
 
-bool attachDesktopUiOverlay(const std::string& uiRoot, [[maybe_unused]] const std::vector<uint64_t>& pictureLayouts) {
+bool attachDesktopUiOverlay(const std::string& uiRoot, [[maybe_unused]] const std::vector<uint64_t>& pictureLayouts,
+                            [[maybe_unused]] std::pair<uint32_t, uint32_t> card) {
     auto* window = g_uiWindow;
     if (window == nullptr) return false;
     const auto properties = SDL_GetWindowProperties(window);
@@ -838,7 +839,8 @@ bool attachDesktopUiOverlay(const std::string& uiRoot, [[maybe_unused]] const st
 #if defined(__linux__) && !defined(__ANDROID__)
     const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
     tn_ui_overlay_set_screen(pictureLayouts.data(), pictureLayouts.size(),
-                             mode && mode->refresh_rate > 0 ? static_cast<uint32_t>(mode->refresh_rate * 1000) : 60000);
+                             mode && mode->refresh_rate > 0 ? static_cast<uint32_t>(mode->refresh_rate * 1000) : 60000,
+                             card.first, card.second);
 #endif
     const int code = tn_ui_overlay_attach(parent, uiRoot.c_str(), static_cast<uint32_t>(width),
                                           static_cast<uint32_t>(height));

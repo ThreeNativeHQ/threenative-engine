@@ -153,7 +153,7 @@ assert.match(logged, /UI_RECEIVED [^\n]*"name":"media 11110"/u, `the page does n
 const facts = /"name":"desktop ([^"]+)"/u.exec(logged)?.[1] ?? "";
 assert.match(facts, /^dark 20px /u, `the page does not follow the desktop's dark mode and font: ${facts} ${why}`);
 // WebKitGTK reads the language from the C library, which needs that locale installed.
-if (logged.includes('TN_UI_PAGE:{"engine":"wpe"}')) assert.match(facts, / pt-BR$/u, `the page has another language than the desktop: ${facts}`);
+if (logged.includes('TN_UI_PAGE:{"engine":"wpe"')) assert.match(facts, / pt-BR$/u, `the page has another language than the desktop: ${facts}`);
 assert(share(before, HOVER, [0, 255, 255]) > 0.95, "the element to hover is not in the presented frame");
 assert(share(hovered, HOVER, [255, 0, 0]) > 0.95, `a hover: class does nothing under the mouse (red share ${share(hovered, HOVER, [255, 0, 0])})`);
 assert(share(after, HOVER, [0, 255, 255]) > 0.95, "a hover: class stays after the mouse left");

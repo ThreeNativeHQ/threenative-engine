@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { linkConfigLoader } from "../../../test-support/config-loader.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { bundleNativeEngine } from "../../runtime-native/scripts/bundle-native-engine.mjs";
+import { carriedWebkit } from "../../runtime-native/scripts/carry-wpe.mjs";
 import {
   GSTREAMER_PLUGINS,
   collectGstreamer,
@@ -437,6 +438,60 @@ describe("packageEngineDesktop", () => {
         stubs,
       ),
     ).rejects.toThrow(/TN_UI_BUNDLE_MISSING/u);
+  });
+});
+
+describe("the WPE WebKit of a Linux desktop package", () => {
+  const pack = async (root: string, platform: string, webkit: () => Promise<string>, ui = true) => {
+    await mkdir(path.join(root, "ui"), { recursive: true });
+    await writeFile(path.join(root, "ui/index.html"), "<!doctype html>");
+    await writeFile(path.join(root, "player"), "player");
+    const output = path.join(root, "out");
+    await packageEngineDesktop(
+      {
+        project: root,
+        entry: "game.ts",
+        player: path.join(root, "player"),
+        ...(ui ? { ui: path.join(root, "ui") } : {}),
+        output,
+      },
+      {
+        bundle: async ({ outfile }: { outfile: string }) => writeFile(outfile, ""),
+        cook: async () => {},
+        platform,
+        webkit,
+      },
+    );
+    return output;
+  };
+  it("comes from the pinned archive once, and is refused with another checksum", async () => {
+    const root = await temp("threenative-wpe-");
+    await mkdir(path.join(root, "tree/wpe/lib"), { recursive: true });
+    await writeFile(path.join(root, "tree/wpe/lib/libWPEWebKit-2.0.so.1"), "webkit");
+    const archive = execFileSync("tar", ["-czf", "-", "-C", path.join(root, "tree"), "wpe"]);
+    const sha256 = createHash("sha256").update(archive).digest("hex");
+    let asked = 0;
+    const request = async () => {
+      asked++;
+      return new Response(new Uint8Array(archive));
+    };
+    const cache = path.join(root, "cache");
+    const webkit = { version: "1", url: "https://example.test/wpe", sha256 };
+    const wrong = { ...webkit, sha256: "0".repeat(64) };
+    await expect(carriedWebkit({ request, cache, webkit: wrong })).rejects.toThrow(/TN_WPE_CHECKSUM/u);
+    for (const _ of [1, 2]) {
+      const output = await pack(root, "linux", () => carriedWebkit({ request, cache, webkit }));
+      expect(await readFile(path.join(output, "wpe/lib/libWPEWebKit-2.0.so.1"), "utf8")).toBe("webkit");
+    }
+    expect(asked).toBe(2);
+  });
+  it("is not in a package without a web HUD or for another system, and a build without it still ends", async () => {
+    const root = await temp("threenative-wpe-");
+    const none = async () => {
+      throw new Error("offline");
+    };
+    for (const [platform, ui] of [["win32", true], ["linux", false], ["linux", true]] as const)
+      expect(existsSync(path.join(await pack(root, platform, none, ui), "wpe"))).toBe(false);
   });
 });
 

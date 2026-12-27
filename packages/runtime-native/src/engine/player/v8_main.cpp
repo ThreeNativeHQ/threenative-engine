@@ -2839,12 +2839,18 @@ int main(int argc, char** argv) {
             // WebKit's GL video sink shows a solid green film with the NVIDIA driver. The page's process inherits this,
             // and a value of the user stays. Here, because a later setenv would race with other threads.
             if (std::filesystem::exists("/sys/module/nvidia")) setenv("WEBKIT_GST_DISABLE_GL_SINK", "1", 0);
+            // 0 keeps WebKit's sandbox on. The page's thread changes the value where the sandbox cannot start.
+            setenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "0", 0);
+            // The helper programs of the WPE WebKit that a package carries.
+            if (const auto helpers = std::filesystem::absolute(uiRoot).parent_path() / "wpe/libexec"; std::filesystem::is_directory(helpers))
+                setenv("WEBKIT_EXEC_PATH", helpers.c_str(), 1);
         }
 #endif
-        configured.uiAttach = [root = uiRoot.string(), cssUi](SDL_Window* window, const std::vector<uint64_t>& layouts) {
+        configured.uiAttach = [root = uiRoot.string(), cssUi](SDL_Window* window, const std::vector<uint64_t>& layouts,
+                                                                 std::pair<uint32_t, uint32_t> card) {
             mystral::platform::setUiOverlayWindow(window);
             const bool attached = cssUi ? mystral::platform::attachDesktopCssUi(root)
-                                        : mystral::platform::attachDesktopUiOverlay(root, layouts);
+                                        : mystral::platform::attachDesktopUiOverlay(root, layouts, card);
             if (!attached)
                 std::printf("TN_UI_LOAD_FAILED: the %s UI in %s could not attach\n", cssUi ? "native-css" : "web",
                             root.c_str());

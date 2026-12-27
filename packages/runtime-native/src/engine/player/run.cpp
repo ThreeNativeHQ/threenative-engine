@@ -1367,11 +1367,11 @@ int Session::initialize() {
     // A game's UI over this window (PRD-554); one that asked for a UI and cannot show it stops by name
     // rather than playing behind an empty rectangle. On Linux the page shares its pictures with the graphics
     // device, so it starts after the device there, and before it everywhere else.
-    const auto attachUi = [&](const std::vector<uint64_t>& pictureLayouts) {
-        return !game.uiAttach || game.uiAttach(windowed ? window.handle : nullptr, pictureLayouts);
+    const auto attachUi = [&](const std::vector<uint64_t>& pictureLayouts, std::pair<uint32_t, uint32_t> card) {
+        return !game.uiAttach || game.uiAttach(windowed ? window.handle : nullptr, pictureLayouts, card);
     };
 #if !defined(__linux__) || defined(__ANDROID__)
-    if (!attachUi({})) return 1;
+    if (!attachUi({}, {})) return 1;
 #endif
     auto candidate = std::make_unique<mystral::webgpu::Context>();
     startupStage("webgpu-surface-begin");
@@ -1393,7 +1393,11 @@ int Session::initialize() {
     }
     startupStage("webgpu-surface-ready");
 #if defined(__linux__) && !defined(__ANDROID__)
-    if (!attachUi(context->sharedPictureLayouts())) return 1;
+    WGPUAdapterInfo card = {};
+    wgpuAdapterGetInfo(context->getAdapter(), &card);
+    const bool attachedUi = attachUi(context->sharedPictureLayouts(), {card.vendorID, card.deviceID});
+    wgpuAdapterInfoFreeMembers(card);
+    if (!attachedUi) return 1;
 #endif
 
 #if defined(__ANDROID__)
