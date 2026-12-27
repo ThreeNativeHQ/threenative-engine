@@ -869,6 +869,16 @@ describe("threenative-engine-mcp", () => {
     },
   );
 
+  // PRD-1039: a brief says ragdoll or limp body, never the Godot class name.
+  it.each(["ragdoll", "shot enemy goes limp and falls", "explosion throws a soldier's body"])(
+    "leads '%s' with PhysicalBoneSimulator3D (PRD-1039)",
+    (query) => {
+      expect(searchResults(query, workspaceManifest)[0]?.symbol, query).toBe(
+        "PhysicalBoneSimulator3D",
+      );
+    },
+  );
+
   // PRD-912: a ponytail is the chain case; the row must come first for the words a brief uses.
   it.each(["ponytail", "hair that moves"])(
     "leads '%s' with SpringBoneChain3D (PRD-912)",

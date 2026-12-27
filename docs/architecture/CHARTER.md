@@ -325,6 +325,13 @@ second eases a heading, damps the lens, leads the look point and surges the FOV 
 the instance. Every offset, distance, rate, FOV, pitch limit and probe comes from the game's
 `src/render/camera.ts`; the rig picks no framing of its own.
 
+**`PhysicalBoneSimulator3D` is mechanism** (PRD-1039). It takes a humanoid skeleton out of its clip and
+moves it as a limp body: joints with flesh and weight, the limits of a human body, contact with the
+ground height and the walls that the game gives it. It draws nothing and picks no clip, blood, sound
+or weapon. Its defaults are the falls that the owner approved in a game (2026-12-26: "leave it
+flexible so people can adjust. but defaults should be what we just did"), and every one is a named
+option on the constructor. This replaces the refusal of a humanoid default in the withdrawn PRD-144.
+
 **Optional portable message transport is also mechanism.** The proposed `core/net`
 (`@threenative/core/net`) subpath may own the browser/native transport seam: connection lifecycle,
 bounded queues, framing and delivery semantics. It carries application bytes only; gameplay
