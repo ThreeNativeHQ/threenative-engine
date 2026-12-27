@@ -350,6 +350,8 @@ public:
     // RenderDatabase::sortCenterOf: the box centre a geometry with no bounding sphere is keyed by, and the
     // revision and position version it was taken at, so a draw whose material moves every frame re-keys
     // without a pass over every vertex.
+    std::array<uint64_t, 7> densityKey_{};
+    std::array<double, 5> uvDensity_{};  // by the sampler's anisotropy: 1, 2, 4, 8, 16
     mutable std::array<double, 3> sortCenter_{};
     mutable uint64_t sortCenterRevision_ = std::numeric_limits<uint64_t>::max();
     mutable uint32_t sortCenterVersion_ = 0;

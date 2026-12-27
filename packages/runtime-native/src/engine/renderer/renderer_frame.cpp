@@ -5414,7 +5414,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         std::string key;
         if (item.nodeTextures)
             for (const auto& [label, texture] : *item.nodeTextures) {
-                const MaterialTexture* gpu = materialTexture(*texture);
+                const MaterialTexture* gpu = materialTexture(*texture, false, false, false, true);
                 key += "|" + label + "," + std::to_string(reinterpret_cast<uintptr_t>(gpu->view)) + "," +
                        std::to_string(reinterpret_cast<uintptr_t>(gpu->sampler));
             }
@@ -5480,7 +5480,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         if (item.envMap) environment(*item.envMap);
         if (item.pmremMap) environment(*item.pmremMap);
         if (item.nodeTextures)
-            for (const auto& [label, texture] : *item.nodeTextures) if (texture) materialTexture(*texture);
+            for (const auto& [label, texture] : *item.nodeTextures) if (texture) materialTexture(*texture, false, false, false, true);
     };
     for (const Planned& p : plan) loadTextures(*p.item);
     for (const DrawItem* item : deferredDraws) if (item->instanceCount != 0) loadTextures(*item);
@@ -5498,7 +5498,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             if (draw.item->material->alphaHash || probesOf(*draw.program).fragmentPerDraw) {
                 if (draw.item->map) materialTexture(*draw.item->map, !compilation);
                 if (draw.item->nodeTextures)
-                    for (const auto& [label, texture] : *draw.item->nodeTextures) if (texture) materialTexture(*texture);
+                    for (const auto& [label, texture] : *draw.item->nodeTextures) if (texture) materialTexture(*texture, false, false, false, true);
             }
     // Read before the first choice: a drop from here on leaves a chosen group released, and encodeFrame refuses it.
     const uint64_t groupsChosenAt = groupEpoch_;
@@ -6186,6 +6186,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     if (!compilation && !job.holdOutput) switchingPost_ = false;
     job.presentTarget = presentTarget;
     job.presentFormat = presentFormat;
+    ++textures_->planned;
     pendingEncode_ = true;
     addCpuStage(CpuPrepare, prepareStarted);
     if (defer) return id;

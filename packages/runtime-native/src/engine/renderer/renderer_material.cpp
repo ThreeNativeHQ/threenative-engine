@@ -267,6 +267,96 @@ void Renderer::copySceneColorToLayer(WGPUTexture array, uint32_t layer, uint32_t
     flushMipmaps();
 }
 
+residency::Info Renderer::textureResidencyInfo() const {
+    residency::Info info{0, 0, textures_->shrinks, textures_->grows};
+    for (const auto& [id, record] : textures_->records) {
+        if (!record.texture || (record.key.format != WGPUTextureFormat_RGBA8Unorm &&
+                                record.key.format != WGPUTextureFormat_RGBA8UnormSrgb)) continue;
+        auto key = record.key;
+        for (uint32_t i = 0; i < key.levels; ++i) {
+            info.resident += key.bytes();
+            key.width = std::max(1u, key.width / 2);
+            key.height = std::max(1u, key.height / 2);
+        }
+        info.saved += record.savedBytes;
+    }
+    return info;
+}
+
+void Renderer::retireMap(WGPUTexture texture) {
+    auto& retired = textures_->retiredMaps;
+    if (texture) retired.push_back(texture);
+    if (retired.empty() || textures_->planned) return;
+    flushTargetEncoder();
+    GpuResources::flushSubmits();
+    for (auto old : retired) gpu_.post([old] { destroyTexture(old); });
+    retired.clear();
+}
+
+void Renderer::resizeMap(MaterialTexture& record, const Texture& source, uint32_t base) {
+    flushTargetEncoder();
+    flushMipmaps();
+    const bool grow = base < record.base;
+    auto key = materialTextureKey(source);
+    uint64_t saved = 0;
+    WGPUTexture full = nullptr, next = nullptr;
+    WGPUTextureView view = nullptr;
+    try {
+        if (grow) {
+            full = createMaterialTexture(key);
+            uploadMaterialTexture(full, source, key);
+            flushMipmaps();
+        }
+        for (uint32_t i = 0; i < base; ++i) {
+            saved += key.bytes();
+            key.width = std::max(1u, key.width / 2);
+            key.height = std::max(1u, key.height / 2);
+            --key.levels;
+        }
+        next = base ? createMaterialTexture(key) : std::exchange(full, nullptr);
+        view = wgpuTextureCreateView(next, nullptr);
+        if (!view) throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: residency view allocation failed");
+        if (base) {
+            const auto encoder = wgpuDeviceCreateCommandEncoder(device_, nullptr);
+            WGPUImageCopyTexture_Compat from{}, to{};
+            from.texture = grow ? full : record.texture;
+            to.texture = next;
+            from.aspect = to.aspect = WGPUTextureAspect_All;
+            for (uint32_t i = 0; i < key.levels; ++i) {
+                from.mipLevel = i + base - (grow ? 0 : record.base);
+                to.mipLevel = i;
+                const WGPUExtent3D extent{std::max(1u, key.width >> i), std::max(1u, key.height >> i), 1};
+                wgpuCommandEncoderCopyTextureToTexture(encoder, &from, &to, &extent);
+            }
+            submit(wgpuCommandEncoderFinish(encoder, nullptr));
+            wgpuCommandEncoderRelease(encoder);
+        }
+    } catch (...) {
+        if (view) wgpuTextureViewRelease(view);
+        if (next) wgpuTextureRelease(next);
+        if (full) wgpuTextureRelease(full);
+        throw;
+    }
+    if (full) textures_->retiredMaps.push_back(full);
+    retireMap(record.texture);
+    textures_->supersededViews.push_back(record.view);
+    record.texture = next;
+    record.view = view;
+    record.key = key;
+    if (!record.base) ++textures_->reduced;
+    if (!base) --textures_->reduced;
+    record.base = base;
+    record.savedBytes = saved;
+    record.delay = {};
+    if (grow) ++textures_->grows;
+    else ++textures_->shrinks;
+    if (texturesSeen_ != textures_->generation) dropMapGroups();
+    dropBundles();  // a recorded list keeps the row it replaced, and with it the map that goes away here
+    ++viewEpoch_;
+    texturesSeen_ = ++textures_->generation;
+    if (textures_->supersededViews.size() >= 256) texturesChanged();
+}
+
 void Renderer::initTexture(const Texture& texture) {
     // Mip passes run between frames (a Midway load showed 1199 render passes in one gap). Timed, they wait
     // in the stream, are summed into the next frame's GPU ms, and a few bursts fill it before a frame clears it.
@@ -304,6 +394,8 @@ void Renderer::copyTextureToTexture(const Texture& source, const Texture& destin
     wgpuCommandEncoderCopyTextureToTexture(encoder, &src, &dst, &extent);
     submit(wgpuCommandEncoderFinish(encoder, nullptr));
     wgpuCommandEncoderRelease(encoder);
+    // A later upload from the CPU would silently undo this GPU edit.
+    if (to) textures_->records.at(destination.ident.value()).gpuWritten = true;
     if (copy.dstLevel != 0 || to == nullptr) return;  // a render target holds one level
     if (!copyRebuildsMipmaps(destination.volume, to->key.levels)) return;
     // ponytail: a CPU-built chain is not a render target, so a copy refreshes level 0 only; read the level back
@@ -654,7 +746,7 @@ const Renderer::MaterialTexture* Renderer::pendingTexturePlaceholder(bool normal
 }
 
 const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& texture, bool allowDeferred, bool normal,
-                                                           bool clear) {
+                                                           bool clear, bool partial) {
     if (texture.depthTexture && (!texture.width() || !texture.height() || (texture.type != 1014 && texture.type != 1015)))
         throw std::runtime_error("TN_NATIVE_DEPTH_UNSUPPORTED: expected nonempty UnsignedIntType or FloatType");
     // A render target's texture is that target's last render, borrowed from its own renderer; every other
@@ -697,7 +789,20 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
     const uint64_t id = texture.ident.value();
     MaterialTexture& record = textures_->records[id];
     const uint32_t version = texture.compressed() ? texture.imageSource->version : texture.version();
-    if (record.view != nullptr && !record.uploadPending && record.version == version) return &record;
+    if (record.base && (!(allowDeferred || partial) || !textures_->residencyEnabled || record.version != version ||
+                        !texture.updateRanges().empty())) {
+        if (record.version == version) resizeMap(record, texture, 0);
+        else {
+            // The normal upload below builds the new version, even if its dimensions changed.
+            flushTargetEncoder();
+            flushMipmaps();
+            retireMap(std::exchange(record.texture, nullptr));
+            --textures_->reduced;
+            record.base = 0;
+            ++textures_->grows;
+        }
+    }
+    if (record.view && record.texture && !record.uploadPending && record.version == version) return &record;
     const MaterialTexture::Key key = materialTextureKey(texture);
     if (texture.imageSource->mipmapFormat != 0) {
         const uint32_t resident = texture.residentLevel();
@@ -892,6 +997,7 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
                 account([&] { uploadMaterialTexture(record.texture, texture, key); });
             if (!reuse) createView(0);
             record.version = texture.version();
+            if (texture.dataReady() && texture.hasImage()) record.gpuWritten = false;
             record.uploadPending = false;
         }
     } catch (...) {
@@ -1097,6 +1203,7 @@ WGPUSampler Renderer::samplerFor(const WGPUSamplerDescriptor& descriptor) {
 }
 
 Renderer::MaterialTextureStore::~MaterialTextureStore() {
+    for (auto texture : retiredMaps) destroyTexture(texture);
     for (auto& placeholder : placeholders) placeholder.release();
     for (auto& [id, record] : records) record.release();
     for (WGPUTextureView view : supersededViews) wgpuTextureViewRelease(view);
@@ -1105,6 +1212,7 @@ Renderer::MaterialTextureStore::~MaterialTextureStore() {
 }
 
 void Renderer::sweepTextures() {
+    retireMap();
     const auto retired = retired_->take();
     if (retired.empty()) return;
     GpuResources::flushSubmits();  // a waiting submit may still read what is destroyed below
@@ -1142,8 +1250,8 @@ void Renderer::sweepTextures() {
             environments_.erase(env);
         }
         if (const auto record = textures_->records.find(id); record != textures_->records.end()) {
-            // The sweep runs between frames, so nothing that is still being recorded reads it.
-            if (record->second.texture) destroyTexture(std::exchange(record->second.texture, nullptr));
+            if (record->second.base) --textures_->reduced;
+            if (record->second.texture) retireMap(std::exchange(record->second.texture, nullptr));
             record->second.release();
             textures_->records.erase(record);
             texturesChanged();  // drops the groups that bound the released view

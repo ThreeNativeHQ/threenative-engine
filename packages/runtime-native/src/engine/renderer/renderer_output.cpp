@@ -399,7 +399,7 @@ WGPUBindGroup Renderer::bindGroup(WGPUBindGroupLayout layout, const shader::Stag
         for (const auto& [positional, own] : stage.graphTextureLabels)  // positionalGraphTextures: the draw's own map
             if (label == positional) { label = own; break; }
         for (const auto& [own, texture] : *graphTextures)
-            if (label == own) return materialTexture(*texture);
+            if (label == own) return materialTexture(*texture, false, false, false, true);
         return nullptr;
     };
     // A PbrMap's texture or sampler, by its `t_<name>` / `smp_<name>` binding; null for any other.
