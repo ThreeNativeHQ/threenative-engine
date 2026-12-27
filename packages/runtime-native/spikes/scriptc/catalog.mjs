@@ -689,6 +689,7 @@ ${materialBranches}
     }`));
 
   const objClasses = [
+    "BundleGroup", "ClippingGroup", "IESSpotLight", "LightProbe", "ProjectorLight", "RectAreaLight",
     "Bone", "Group", "Mesh", "SkinnedMesh", "InstancedMesh", "BatchedMesh", "LOD",
     "Line", "LineLoop", "LineSegments", "Points", "Sprite", "Scene",
     "PerspectiveCamera", "OrthographicCamera", "Camera",

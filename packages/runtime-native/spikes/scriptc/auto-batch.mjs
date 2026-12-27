@@ -12,7 +12,7 @@ export function stageAutoBatch(out,source){
  const projection=source("projection-plan").filter(s=>["hasMorphAttributes"].includes(s.name?.text)).map(s=>s.getText()).join("\n");
  writeFileSync(join(out,"auto-batch.ts"),`
  import {BufferAttribute,BufferGeometry,Material,MeshBasicNodeMaterial,MeshStandardNodeMaterial,NodeMaterial,BatchedMesh,Mesh as MeshBase,Object3D,LOD,Points,Sprite,Line} from "three";
- import {mergeByMaterial} from "./instances.js";
+ import {mergeMeshesByMaterial} from "./instances.js";
  type Registry = Map<string,object>;
  declare function playerClock():number;
  function isNeverBatchableLeaf(object:Object3D):boolean {
@@ -35,7 +35,6 @@ export function stageAutoBatch(out,source){
  // Scriptw allocates each Mesh generic separately, so a checked cast to Mesh cannot accept every subclass.
  .replace(/\bMesh\b/g,"MeshBase")
  .replaceAll("const { geometry } = mesh;","const geometry=mesh.geometry;")
- .replace("skip: (mesh) => !members.has(mesh),","batchMembers: members,")
  .replace("new WeakSet<Object3D>()","new Set<Object3D>()")
  .replace("readonly #scene: Object3D;", "readonly #scene:Object3D; readonly #sources = new Set<Object3D>();")
  .replaceAll("sourceGroups.has(","this.#sources.has(")

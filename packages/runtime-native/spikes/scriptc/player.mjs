@@ -233,7 +233,7 @@ export class AnimationComposer {
   "const yieldSlice=():Promise<void>=>hostTurnYield();",
   "const yieldToHost=yieldSlice;",
   "const sliceBudget=():number=>DEFAULT_SLICE_BUDGET_MS;",
-  ...streaming.filter(s=>["IAddInSlicesProgress","IAddInSlicesOptions","IAddInSlicesReport","ILoadAllProgress","ILoadAllOptions","assertWholeAtLeastOne","addInSlices","loadAll","DEFAULT_SLICE_BUDGET_MS","DEFAULT_CONCURRENCY"].includes(s.name?.text??s.declarationList?.declarations[0].name.text))
+  ...streaming.filter(s=>["loopFrames","initialSliceBudget","loadingBudgetSpent","waitForWindow","IAddInSlicesProgress","IAddInSlicesOptions","IAddInSlicesReport","ILoadAllProgress","ILoadAllOptions","assertWholeAtLeastOne","addInSlices","loadAll","DEFAULT_SLICE_BUDGET_MS","DEFAULT_CONCURRENCY"].includes(s.name?.text??s.declarationList?.declarations[0].name.text))
    .map(s=>s.getText().replace("objects: Iterable<T>","objects: readonly T[]")),
  ].join("\n"));
  const provenance=source("asset-provenance");
@@ -261,7 +261,7 @@ export class AnimationComposer {
     result.setIndex`);
  writeFileSync(join(out,"instances.ts"),[
   mergeVertices,
-  'import {BufferAttribute,BufferGeometry,Color,type ColorRepresentation,InstancedMesh,Material,Matrix4,Mesh,Mesh as MeshBase,Object3D,Quaternion,SkinnedMesh,Vector3} from "three";',
+  'import {BufferAttribute,BufferGeometry,Color,type ColorRepresentation,Euler,InstancedBufferAttribute,InstancedMesh,Material,Matrix4,Mesh,Mesh as MeshBase,Object3D,Quaternion,SkinnedMesh,Vector3} from "three";',
   `export function mergeAttributes(attributes:readonly BufferAttribute[]):BufferAttribute|null {
     if (attributes.length === 0) return null;
     let itemSize = 0;
@@ -353,30 +353,25 @@ export class AnimationComposer {
     if(options.autoLod!==undefined && options.autoLod!==false)
       throw new Error("TN_NATIVE_INSTANCED_LOD_UNSUPPORTED");
   }`,
-  ...batch.filter(s=>!ts.isImportDeclaration(s)).map(s=>s.getText()),
-  ...merge.filter(s=>ts.isVariableStatement(s) || ["IMergePart","IMergePartsOptions","writeColour","IMergeByMaterialOptions","IMergeGroup","verticesOf","trianglesOf","mergeByMaterial"].includes(s.name?.text)).map(s=>s.getText()
-   // A batch can include all native generic mesh specializations. Keep the common base.
-   .replace("interface IMergeByMaterialOptions {",`interface IMergeByMaterialOptions { readonly batchMembers?: Set<MeshBase>;`)
-   .replace("root.traverse((object) => {",`root.traverse((object) => {
-    if (options.batchMembers !== undefined) {
-      if (!(object instanceof Mesh) || !options.batchMembers.has(object)) return;
-      const material=object.material;
-      if(Array.isArray(material))throw new Error("TN_AUTO_BATCH_MATERIAL");
-      const geometry=object.geometry;
-      add(material,{geometry,matrix:toRoot.clone().multiply(object.matrixWorld)},trianglesOf(geometry),object);
-      return;
-    }
-    `)
-   // Scriptw checks a downcast at runtime. Narrow the object before reading mesh members.
-   .replace(/const renderable = object as Mesh & .*?;\s*if \(!renderable.isMesh \|\| renderable.isSkinnedMesh\) return;/,
-    "if (!(object instanceof Mesh) || object instanceof SkinnedMesh) return; const renderable = object;")
+  ...batch.filter(s=>!ts.isImportDeclaration(s)).map(s=>s.getText()
+   .replace("addRange(a, index * width, width)", "a.addUpdateRange(index * width, width)")),
+  ...merge.filter(s=>ts.isVariableStatement(s) || ["IMergePart","IMergePartsOptions","writeColour","IMergeByMaterialOptions","IMergeGroup","GeometryReads","mergeByMaterial","mergeMeshesByMaterial"].includes(s.name?.text)).map(s=>s.getText()
+   // ScriptW checks downcasts at runtime. Narrow native mesh and material types first.
+   .replace(/const mesh = object as Mesh & .*?;\s*if \(!mesh.isMesh .*? return;/,
+    "if (!(object instanceof Mesh) || object instanceof SkinnedMesh || Array.isArray(object.material)) return; const mesh = object;")
+   .replace("meshes: Iterable<Mesh>", "meshes: readonly Mesh[]")
+   .replace('Omit<IMergeByMaterialOptions, "skip">', "IMergeByMaterialOptions")
+   .replace("if (!copyMatrixWorld(root, toRoot)) ", "")
+   .replace("const renderableWorld = new Matrix4();", "")
+   .replace(/const renderable = mesh as Mesh<[\s\S]*?: renderable.matrixWorld;/,
+    'const renderable = mesh; const material = mesh.material; if (Array.isArray(material)) throw new Error("TN_AUTO_BATCH_MATERIAL"); const world = mesh.matrixWorld;')
+   .replaceAll("renderable.material","material")
+   .replace("renderable.isInstancedMesh !== true","!(mesh instanceof InstancedMesh)")
+   .replace("renderable as InstancedMesh","mesh")
    .replace("kept.push(instanced)","kept.push(renderable)")
    .replace(/^(\s*)instanced,$/m, "$1renderable,")
-   .replace("renderable as InstancedMesh","object as InstancedMesh")
-   .replace("renderable.isInstancedMesh !== true","!(object instanceof InstancedMesh)")
-   .replace("if (Array.isArray(renderable.material) || options.skip?.(renderable) === true) return;",
-     "const renderableMaterial = renderable.material;\n    if (Array.isArray(renderableMaterial) || options.skip?.(renderable) === true) return;")
-   .replace("piece.geometry.getAttribute(channel) !== undefined","piece.geometry.hasAttribute(channel)")),
+   .replace("reads.attribute(piece.geometry, channel) !== undefined","piece.geometry.hasAttribute(channel)")
+   .replace("mergeList(", "mergeParts(").replace(/\n +reads,\n/, "\n")),
   merge.find(s=>s.name?.text==="floatCopy").getText().replace("BufferAttribute | InterleavedBufferAttribute","BufferAttribute"),
   `declare function playerMerge(target:number,parts:Uint8Array,indexed:number,normal:number,uv:number,color:number):number;
   // A game may catch this and fall back to a proxy. Keep the failure visible to the replay.
