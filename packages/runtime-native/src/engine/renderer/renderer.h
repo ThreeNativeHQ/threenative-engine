@@ -22,6 +22,7 @@
 #include "engine/foundation/buffers.h"
 #include "engine/scene/geometry.h"
 #include "engine/renderer/geometry_cache.h"
+#include "engine/renderer/texture_residency.h"
 #include "engine/renderer/gpu_resources.h"
 #include "engine/renderer/compute.h"
 #include "engine/renderer/frame_gpu_timer.h"
@@ -524,6 +525,9 @@ public:
      */
     GpuStatus readMrtPixels(std::string_view slot, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
                             ReadbackCallback done);
+    /** Shared with sibling passes. Disabled maps return to full size before use. */
+    void setTextureResidency(bool enabled) { textures_->residencyEnabled = enabled; }
+    residency::Info textureResidencyInfo() const;
     /** Textures the renderer holds GPU copies of (a destroyed Texture's are released at the next frame). */
     std::size_t materialTextureCount() const { return textures_->records.size(); }
     /** What the last frame refused or skipped by name; cleared at the start of each frame. */
@@ -1407,9 +1411,15 @@ private:
         std::optional<uint32_t> replacementUploadBase;
         uint32_t uploadRow = 0, uploadVersion = 0;
         bool uploadPending = false;
+        uint32_t base = 0;
+        bool gpuWritten = false;
+        residency::Delay delay;
+        uint64_t savedBytes = 0;
         Key key;
         void release();
     };
+    friend struct ResidencyTest;
+    friend class RenderDatabase;
     friend class GraphCompute;
     /** `clear`: a pending map of an alpha-tested or blended material samples transparent, so it draws nothing. */
     const MaterialTexture* materialTexture(const Texture& texture, bool allowDeferred = false, bool normal = false,
@@ -1653,6 +1663,11 @@ private:
     static constexpr uint32_t kTextureUploadSliceBytes = 1024 * 1024;
     std::vector<std::shared_ptr<TextureUploadSlot>> textureUploadsToRemap_;
     struct MaterialTextureStore {
+        // A sibling can still be holding a draw planned against the previous view.
+        std::atomic<uint32_t> planned{0};
+        std::vector<WGPUTexture> retiredMaps;
+        bool residencyEnabled = true;
+        uint64_t shrinks = 0, grows = 0, reduced = 0;
         std::unordered_map<uint64_t, MaterialTexture> records;  // by Texture::ident, never an address
         std::map<std::string, WGPUSampler> samplers;  // deduplicated by full descriptor, shared with siblings
         std::array<MaterialTexture, 3> placeholders;  // white, flat normal, transparent
@@ -1682,6 +1697,8 @@ private:
     WGPUSampler samplerFor(const WGPUSamplerDescriptor& descriptor);
     /** A shared map texture's view went away: drop the groups bound to views, here and (by generation) in siblings. */
     void texturesChanged();
+    void retireMap(WGPUTexture texture = nullptr);
+    void resizeMap(MaterialTexture& record, const Texture& source, uint32_t base);
     bool overlayBgra_ = false;
     Handle presented_;  // readPresented's RGBA8 copy of the presented frame
     WGPUTextureView presentedView_ = nullptr;

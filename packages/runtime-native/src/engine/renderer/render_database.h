@@ -169,6 +169,28 @@ class RenderDatabase {
     }
 
   private:
+    double uvDensity(BufferGeometry& geometry, uint32_t& budget);
+    void updateResidency(Renderer& renderer, Object3D& scene, Camera& camera);
+    struct MapDemand : residency::Demand {
+        std::weak_ptr<const Texture> source;
+        double distance = 0;
+        bool visible = false;
+    };
+    struct InstanceBounds {
+        std::array<uint64_t, 7> key{};
+        Sphere sphere;
+        double scale = 0;
+    };
+    std::unordered_map<uint64_t, InstanceBounds> instanceBounds_;
+    std::unordered_map<uint64_t, MapDemand> demands_;
+    Object3D::SubtreeKey residencyKey_ = Object3D::kNoSubtree;
+    std::vector<Mesh*> residencyMeshes_;
+    std::unordered_map<uint64_t, Mesh*> residencyById_;
+    uint64_t residencyVariants_ = 0;
+    size_t residencyCursor_ = 0;
+    Vector3 residencyEye_;
+    double residencyProjection_ = 0, residencyStart_ = 0;
+    uint64_t residencyCamera_ = 0;
     static inline thread_local int rendering_ = 0;
     // A material's pmremTexture source and reflectors, walked once per material version: the graph
     // roots are kept so a new material at a freed one's address never reads the old answer.

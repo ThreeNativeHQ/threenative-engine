@@ -513,6 +513,12 @@ extern "C" int tnw_web_render(const tn_handle_t* sceneHandle, const tn_handle_t*
                 return globalThis.__tnPrepass === "split" ? 2 : globalThis.__tnPrepass ? 1 : 0;
             });
             setenv("TN_PREPASS", prepassMode == 2 ? "split" : prepassMode == 1 ? "1" : "0", 1);
+            // Far and hidden maps give memory back by default; `?tnTextureResidency=0` keeps every map at its full size, and
+            // `globalThis.__tnTextureResidency` flips it live, to compare pictures and memory.
+            renderer->setTextureResidency(EM_ASM_INT({
+                return (globalThis.__tnTextureResidency ??=
+                    new URLSearchParams(globalThis.location ? globalThis.location.search : "").get("tnTextureResidency") !== "0") ? 1 : 0;
+            }) != 0);
             renderer->setSampleCount(sampleCount);
             renderer->setRenderScale(renderScale);
             renderer->setGpuTimerSourceFrame(sourceFrame);  // the sample resolves under the caller's frame id, not the readback's

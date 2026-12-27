@@ -3010,6 +3010,234 @@ void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera&
     } while (!hiddenQueue_.empty() && std::chrono::duration<double, std::milli>(Clock::now() - start).count() <= 2.0);
 }
 
+double RenderDatabase::uvDensity(BufferGeometry& g, uint32_t& budget) {
+    const auto p = g.getAttribute("position"), uv = g.getAttribute("uv"), index = g.index;
+    if (!p || !uv || p->itemSize < 3 || uv->itemSize < 2) return 0;
+    const std::array<uint64_t, 7> key{g.revision(), p->id, p->version(), uv->id, uv->version(),
+                                      index ? index->id : 0, index ? index->version() : 0};
+    if (g.densityKey_ == key) return g.uvDensity_;
+    const uint64_t count = (index ? index->count() : p->count()) / 3;
+    const auto samples = uint32_t(std::min<uint64_t>(count, 2000));
+    if (!samples || samples > budget) return 0;
+    budget -= samples;
+    g.densityKey_ = key;
+    g.uvDensity_ = 0;
+    std::vector<std::pair<double, double>> areas;
+    areas.reserve(samples);
+    double total = 0;
+    for (uint32_t i = 0; i < samples; ++i) {
+        Vector3 v[3];
+        Vector2 t[3];
+        for (int j = 0; j < 3; ++j) {
+            const auto k = (i * count / samples) * 3 + j;
+            const double n = index ? index->getX(k) : double(k);
+            if (!(n >= 0 && n < p->count() && n < uv->count())) return 0;
+            p->getXYZ(uint64_t(n), v[j]);
+            t[j].set(uv->getX(uint64_t(n)), uv->getY(uint64_t(n)));
+        }
+        // The least stretched direction of the map on the triangle: an anisotropic sampler picks its level from that one.
+        const Vector3 a = v[1].sub(v[0]), b = v[2].sub(v[0]);
+        const double length = a.length(), along = length > 0 ? a.dot(b) / length : 0;
+        const double area = Vector3(a).cross(b).length();
+        if (!std::isfinite(area)) return 0;
+        if (!area) continue;
+        const double s1 = t[1].x - t[0].x, t1 = t[1].y - t[0].y, s2 = t[2].x - t[0].x, t2 = t[2].y - t[0].y;
+        const double sx = s1 / length, tx = t1 / length, across = area / length;
+        const double sy = (s2 - sx * along) / across, ty = (t2 - tx * along) / across;
+        const double sum = sx * sx + tx * tx + sy * sy + ty * ty, det = sx * ty - sy * tx;
+        const double least = std::sqrt(std::max(0., (sum - std::sqrt(std::max(0., sum * sum - 4 * det * det))) / 2));
+        if (!std::isfinite(least)) return 0;
+        areas.emplace_back(least, area);
+        total += area;
+    }
+    std::sort(areas.begin(), areas.end());
+    double remaining = total * 0.02;
+    for (auto [density, area] : areas)
+        if ((remaining -= area) <= 0) return g.uvDensity_ = density;
+    return 0;
+}
+
+void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera& camera) {
+    auto& store = *renderer.textures_;
+    renderer.retireMap();
+    if (store.records.empty() || (!store.residencyEnabled && !store.reduced)) return;
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    const double now = std::chrono::duration<double>(start.time_since_epoch()).count();
+    Vector3 eye;
+    eye.setFromMatrixPosition(camera.matrixWorld);
+    const auto height = renderer.inputHeight();
+    const double projection = camera.type() == "PerspectiveCamera"
+        ? camera.projectionMatrix.elements[5] * height / std::exp2(renderer.viewMipBias()) : 0;
+    const bool changed = scene.subtreeKey() != residencyKey_;
+    if (changed) {
+        // As in precacheHidden, detaching or destroying a child invalidates the entire list.
+        residencyKey_ = scene.subtreeKey();
+        residencyMeshes_.clear();
+        residencyById_.clear();
+        const auto collect = [&](auto& self, Object3D& object) -> void {
+            if (auto* mesh = dynamic_cast<Mesh*>(&object)) {
+                residencyMeshes_.push_back(mesh);
+                residencyById_[mesh->id()] = mesh;
+            }
+            for (auto* child : object.children) self(self, *child);
+        };
+        collect(collect, scene);
+        // Bounds of a large set cost a pass over its instances: keep those of the sets that are still here.
+        std::erase_if(instanceBounds_, [&](const auto& entry) { return !residencyById_.contains(entry.first); });
+    }
+    const bool immediate = changed || variantStamps_ != residencyVariants_ || camera.id() != residencyCamera_ ||
+                           projection != residencyProjection_ ||
+                           eye.distanceTo(residencyEye_) > residency::reach / 2 || !store.residencyEnabled;
+    if (immediate || !residencyCursor_) {
+        demands_.clear();
+        residencyCursor_ = 0;
+        residencyVariants_ = variantStamps_;
+        residencyCamera_ = camera.id();
+        residencyProjection_ = projection;
+        residencyEye_ = eye;
+        residencyStart_ = now;
+    }
+    const size_t end = immediate || now - residencyStart_ >= 0.25 ? residencyMeshes_.size() :
+        std::min(residencyMeshes_.size(), residencyCursor_ + std::max<size_t>(32, (residencyMeshes_.size() + 14) / 15));
+    uint32_t budget = 2000;
+    const auto pin = [&](const Texture* texture) {
+        if (!texture) return;
+        const auto id = texture->ident.value();
+        demands_[id].add(0);
+        const auto it = store.records.find(id);
+        if (it == store.records.end()) return;
+        it->second.delay = {};
+        if (it->second.base) renderer.materialTexture(*texture);
+    };
+    if (auto* world = dynamic_cast<Scene*>(&scene)) {
+        pin(world->environment.get());
+        pin(world->backgroundTexture.get());
+    }
+    for (const auto& node : renderer.postTextureNodes_) pin(static_cast<const Texture*>(node->textureObject().get()));
+    std::vector<MapDemand*> grows;
+    const auto measure = [&](Mesh& mesh) {
+        if (!mesh.material && mesh.materials.empty()) return;
+        bool visible = true;
+        for (auto* node = static_cast<Object3D*>(&mesh); node; node = node->parent)
+            if (!node->visible()) { visible = false; break; }
+        // The normal matrix walk prunes a hidden subtree until the frame it shows.
+        if (!visible) mesh.updateWorldMatrix(true, false);
+        const auto visit = [&](const std::shared_ptr<Material>& material) {
+            if (!material) return;
+            const auto& sources = graphSources(*material);
+            for (const auto& [name, texture] : sources.textures) pin(texture);
+            pin(sources.texture);
+            if (material->maps.empty()) return;
+            Sphere sphere;
+            double density = 0, scale = 0, distance = 0;
+            if (store.residencyEnabled && projection > 0 && mesh.geometry && mesh.geometry->morphPositions.empty() &&
+                (mesh.type() == "Mesh" || mesh.type() == "InstancedMesh") && !material->wireframe &&
+                !material->positionNode && !material->nodes.positionNode && !material->nodes.vertexNode &&
+                !mesh.geometry->instanced) {
+                scale = mesh.matrixWorld.getMaxScaleOnAxis();
+                if (auto* instances = dynamic_cast<InstancedMesh*>(&mesh)) {
+                    // setMatrixAt can move a hidden instance without refreshing the culling sphere.
+                    const auto& matrices = instances->instanceMatrix;
+                    auto& g = *mesh.geometry;
+                    if (!matrices || !matrices->store || instances->count > matrices->count()) scale = 0;
+                    else {
+                        auto& bounds = instanceBounds_[mesh.id()];
+                        const std::array<uint64_t, 7> key{matrices->id, matrices->store->writes(), matrices->store->epoch(),
+                                                          instances->count, g.id, g.revision(), matrices->version()};
+                        if (bounds.key != key) {
+                            bounds = {key, {}, 0};
+                            if (!g.boundingSphere) g.computeBoundingSphere();
+                            Matrix4 matrix;
+                            for (uint32_t i = 0; g.boundingSphere && i < instances->count; ++i) {
+                                instances->getMatrixAt(i, matrix);
+                                bounds.scale = std::max(bounds.scale, matrix.getMaxScaleOnAxis());
+                                bounds.sphere.unionWith(Sphere(*g.boundingSphere).applyMatrix4(matrix));
+                            }
+                        }
+                        sphere.copy(bounds.sphere).applyMatrix4(mesh.matrixWorld);
+                        scale *= bounds.scale;
+                    }
+                } else if (!boundingSphereOf(mesh, mesh.type(), sphere)) scale = 0;
+                distance = eye.distanceTo(sphere.center);
+                density = uvDensity(*mesh.geometry, budget);
+            }
+            for (const auto& [name, map] : material->maps) {
+                if (!map) continue;
+                const auto id = map->ident.value();
+                const auto it = store.records.find(id);
+                if (it == store.records.end()) continue;
+                auto& record = it->second;
+                auto& demand = demands_[id];
+                demand.source = map;
+                const bool revealed = visible && !demand.visible;
+                demand.visible |= visible;
+                double repeat = std::min(std::abs(map->repeat.x), std::abs(map->repeat.y));
+                if (name == "envMap" || name == "alphaMap" || !map->matrixAutoUpdate || map->channel ||
+                    (mesh.castShadow() && name == "map" && (material->alphaTest || material->alphaHash))) repeat = 0;
+                // A rectangular image can put its short axis along the steepest UV gradient.
+                const auto size = std::max(map->width(), map->height());
+                if (size) repeat *= double(std::min(map->width(), map->height())) / size;
+                auto level = residency::level(distance, sphere.radius, density, repeat, scale, size,
+                                              projection > 0 ? height / projection : 0, height);
+                // Rounding an odd dimension down changes the sampler's implicit LOD.
+                while (level && ((map->width() | map->height()) & ((1u << level) - 1))) --level;
+                if (level < demand.wanted || (level == demand.wanted && distance - sphere.radius < demand.distance))
+                    demand.distance = distance - sphere.radius;
+                if (level < record.base && (demand.wanted >= record.base || revealed) && record.version == map->version())
+                    grows.push_back(&demand);
+                demand.add(level);
+            }
+        };
+        visit(mesh.material);
+        for (const auto& material : mesh.materials) visit(material);
+    };
+    if (!immediate) {
+        for (const auto& dirty : dirtyPrimitives_) {
+            auto found = residencyById_.find(dirty.objectId);
+            if (found != residencyById_.end()) measure(*found->second);
+        }
+    }
+    for (; residencyCursor_ < end; ++residencyCursor_) measure(*residencyMeshes_[residencyCursor_]);
+
+    // A new fine demand is actionable immediately. Shrinking needs every user in the pass.
+    std::sort(grows.begin(), grows.end(), [](auto a, auto b) {
+        return a->visible != b->visible ? a->visible : a->distance < b->distance;
+    });
+    const auto uploadStart = Clock::now();
+    for (auto* demand : grows) {
+        if (!demand->visible && store.residencyEnabled && Clock::now() - uploadStart > std::chrono::milliseconds(2))
+            break;
+        if (auto map = demand->source.lock()) {
+            auto& record = store.records.at(map->ident.value());
+            if (record.base > demand->wanted) renderer.resizeMap(record, *map, demand->wanted);
+        }
+    }
+    if (end < residencyMeshes_.size()) return;
+    residencyCursor_ = 0;
+    using Record = Renderer::MaterialTexture;
+    unsigned shrinks = 0;
+    for (auto& [id, demand] : demands_) {
+        const auto it = store.records.find(id);
+        if (it == store.records.end()) continue;
+        auto& record = it->second;
+        const auto map = demand.source.lock();
+        if (!map || !record.view || record.uploadPending || record.gpuWritten || record.version != map->version()) continue;
+        const auto& key = record.key;
+        if ((key.kind != Record::kImage && key.kind != Record::kExternal) || key.array || key.cube || key.volume ||
+            key.depth != 1 || key.levels < 2 || map->compressed() || !map->renderTarget.expired() ||
+            (key.format != WGPUTextureFormat_RGBA8Unorm && key.format != WGPUTextureFormat_RGBA8UnormSrgb) ||
+            !map->dataReady() || !map->hasImage() || !map->updateRanges().empty()) continue;
+        if (key.minFilter == uint16_t(TextureFilter::Nearest) || key.minFilter == uint16_t(TextureFilter::Linear))
+            demand.wanted = 0;
+
+        if (record.delay.ready(demand.wanted > record.base ? demand.wanted : 0, now) && shrinks < 3) {
+            renderer.resizeMap(record, *map, record.delay.candidate);
+            ++shrinks;
+        }
+    }
+}
+
 uint64_t RenderDatabase::render(Renderer& renderer, Object3D& scene, Camera& camera, std::array<double, 4> clear, std::array<double, 2>* cpuMs) {
     struct Rendering {
         Rendering() { ++rendering_; }
@@ -3053,6 +3281,7 @@ uint64_t RenderDatabase::render(Renderer& renderer, Object3D& scene, Camera& cam
         try { prepare(scene, camera, lights_, nullptr, true); } catch (...) { gpuPreparing_ = false; throw; }
         gpuPreparing_ = false;
     }
+    updateResidency(renderer, scene, camera);
     const auto preparedScene = profiling ? Clock::now() : Clock::time_point{};
     // Frame-pumped PMREM (PRD-573): until every environment this frame samples is fully baked,
     // advance one retained packet and skip the frame. No partial target is published and the covered

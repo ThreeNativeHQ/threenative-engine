@@ -6186,6 +6186,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     if (!compilation && !job.holdOutput) switchingPost_ = false;
     job.presentTarget = presentTarget;
     job.presentFormat = presentFormat;
+    ++textures_->planned;
     pendingEncode_ = true;
     addCpuStage(CpuPrepare, prepareStarted);
     if (defer) return id;
