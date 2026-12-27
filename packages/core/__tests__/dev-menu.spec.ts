@@ -139,6 +139,18 @@ describe("engine report", () => {
     routeDevMenuToPage(undefined);
   });
 
+  it("names the fallback of a worker game before its first report", () => {
+    vi.stubGlobal("document", page());
+    vi.stubGlobal("location", { protocol: "https:" });
+    vi.stubGlobal("navigator", { webdriver: true });
+    vi.stubGlobal("addEventListener", vi.fn());
+    vi.stubGlobal("removeEventListener", vi.fn());
+    installDevMenu(true, "TN_WASM_DEVICE_LOST");
+    expect(runningEngine()).toEqual({ engine: "threejs", fallbackReason: "TN_WASM_DEVICE_LOST" });
+    uninstallDevMenu();
+    expect(runningEngine()).toEqual({ engine: "wasm" });
+  });
+
   it("puts the browser's audio functions back when the game switched the menu off", () => {
     class AudioNode {
       connect(): void {}

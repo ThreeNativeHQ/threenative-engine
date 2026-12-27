@@ -69,11 +69,13 @@ export function onDevMenuReport(listener: (report: IDevMenuReport) => void): () 
   return () => listeners.delete(listener);
 }
 
+/** What a worker game told its page: the worker has the fallback mark, the page has none. */
+let workerFallback: string | undefined;
 /** The engine this realm runs, and why it is not the Wasm engine when that one failed. */
 export function runningEngine(): { readonly engine: string; readonly fallbackReason?: string } {
   const host = globalThis as Record<string, unknown>;
-  if (typeof host.__tnWebEngineFallback === "string")
-    return { engine: "threejs", fallbackReason: host.__tnWebEngineFallback };
+  const reason = host.__tnWebEngineFallback ?? workerFallback;
+  if (typeof reason === "string") return { engine: "threejs", fallbackReason: reason };
   return { engine: host.__TN_ENGINE__ === "threejs" ? "threejs" : "wasm" };
 }
 
@@ -216,6 +218,7 @@ export function installDevMenu(
     !/^(?:https?|file):$/u.test(protocol ?? "")
   )
     return;
+  workerFallback = fallbackReason;
 
   const run = (action: "openPanel" | "togglePanel" | "toggleRecording"): void => {
     import("./dev-menu-panel.js")
@@ -264,4 +267,5 @@ export function installDevMenu(
 export function uninstallDevMenu(): void {
   uninstall?.();
   uninstall = undefined;
+  workerFallback = undefined;
 }
