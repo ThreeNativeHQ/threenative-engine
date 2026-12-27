@@ -3,6 +3,7 @@
 // motion (XTEST, by xdotool, under a virtual display) must reach the game's listeners before and after,
 // and the game must be told of the loss as a browser tells a page: the capture is released. With `--ui`
 // the web HUD covers the window: captured motion is the game's, as under a page's pointer lock.
+// Escape under the capture releases it and reaches the game only as that loss; the next Escape is a key.
 //   node packages/runtime-native/tests/native-engine/player-focus-input.mjs <tn-native-engine-player-v8> [--ui]
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -65,6 +66,10 @@ xdotool key l; sleep 0.3
 echo "PHASE moved" >> "$LOG"
 for i in 1 2 3 4 5; do xdotool mousemove_relative 17 0; sleep 0.1; done
 sleep 0.5
+echo "PHASE escape" >> "$LOG"
+xdotool key Escape; sleep 0.5
+echo "PHASE free" >> "$LOG"
+xdotool key Escape; sleep 0.5
 kill $PLAYER_PID
 wait $PLAYER_PID
 [ -z "$TN_TEST_WM" ] || kill %1 2>/dev/null
@@ -83,4 +88,9 @@ const moved = seen.indexOf("PHASE moved");
 assert(seen.slice(0, away).includes("move 11"), `no relative motion before the switch:\n${context}`);
 assert(seen.slice(away, back).includes("lockchange"), `the game was not told that the capture ended:\n${context}`);
 assert(seen.slice(moved).filter((line) => line === "move 17").length >= 3, `mouse look is dead after the switch:\n${context}`);
-console.log("PASS mouse look works after the player switches away and back");
+const escaped = seen.indexOf("PHASE escape");
+const free = seen.indexOf("PHASE free");
+assert(seen.slice(escaped, free).includes("lockchange"), `Escape did not release the capture:\n${context}`);
+assert(!seen.slice(escaped, free).includes("key Escape"), `Escape under the capture also came as a key:\n${context}`);
+assert(seen.slice(free).includes("key Escape"), `Escape without a capture did not reach the game:\n${context}`);
+console.log("PASS mouse look works after the player switches away and back, and Escape gives the mouse back");
