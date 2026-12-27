@@ -1421,9 +1421,10 @@ private:
     friend struct ResidencyTest;
     friend class RenderDatabase;
     friend class GraphCompute;
-    /** `clear`: a pending map of an alpha-tested or blended material samples transparent, so it draws nothing. */
+    /** `clear`: a pending map of an alpha-tested or blended material samples transparent, so it draws nothing.
+     *  `partial`: a draw that filters the map takes the levels it has; any other reader gets the whole map back. */
     const MaterialTexture* materialTexture(const Texture& texture, bool allowDeferred = false, bool normal = false,
-                                           bool clear = false);
+                                           bool clear = false, bool partial = false);
     const MaterialTexture* pendingTexturePlaceholder(bool normal, bool clear);
     /** The key `texture` would be created with, from the descriptor its kind needs. */
     static MaterialTexture::Key materialTextureKey(const Texture& texture);
@@ -1666,6 +1667,7 @@ private:
         // A sibling can still be holding a draw planned against the previous view.
         std::atomic<uint32_t> planned{0};
         std::vector<WGPUTexture> retiredMaps;
+        double shrunk = -1;  // seconds: the last time far maps gave memory back
         bool residencyEnabled = true;
         uint64_t shrinks = 0, grows = 0, reduced = 0;
         std::unordered_map<uint64_t, MaterialTexture> records;  // by Texture::ident, never an address

@@ -53,8 +53,51 @@ uint64_t matrixWorldHash(const std::array<double, 16>& m) {
 // prefilters and the reflectors a reflector() node samples. One pmrem source per material: a second,
 // different one is refused rather than silently sharing the first one's. Reflectors are a list, as
 // three gives each ReflectorNode its own render target, so a material may sample two mirrors.
+/** The least and greatest size of the numbers in a constant, or zero least for anything else. */
+std::pair<double, double> constantSpan(const shader::graph::Node& node) {
+    using shader::graph::Kind;
+    if (!node) return {};
+    if (node->kind == Kind::Constant) {
+        const double value = node->type.scalar == shader::Type::Scalar::I32 ? double(int32_t(node->bits))
+                                                                             : double(std::bit_cast<float>(uint32_t(node->bits)));
+        return {std::abs(value), std::abs(value)};
+    }
+    if ((node->kind != Kind::Join && node->kind != Kind::Convert) || node->args.empty()) return {};
+    std::pair<double, double> span{INFINITY, 0};
+    for (const auto& part : node->args) {
+        const auto [least, most] = constantSpan(part);
+        span = {std::min(span.first, least), std::max(span.second, most)};
+    }
+    return span;
+}
+bool isConstant(const shader::graph::Node& node) {
+    using shader::graph::Kind;
+    return node && (node->kind == Kind::Constant || ((node->kind == Kind::Join || node->kind == Kind::Convert) && !node->args.empty() &&
+                                                     std::all_of(node->args.begin(), node->args.end(), isConstant)));
+}
+/** How fast a coordinate moves against the mesh's own uv: the least factor of its two lanes, and zero when unknown. */
+double uvRate(const shader::graph::Node& node) {
+    using shader::graph::BinOp;
+    using shader::graph::Kind;
+    if (!node) return 0;
+    if (node->kind == Kind::Attribute) return node->name == "uv" ? 1 : 0;
+    if (node->kind != Kind::Binary || node->args.size() != 2) return 0;
+    const auto& [a, b] = std::tie(node->args[0], node->args[1]);
+    const bool right = isConstant(b);
+    if (!right && !isConstant(a)) return 0;
+    const auto& moving = right ? a : b;
+    switch (node->binary) {
+        case BinOp::Add: case BinOp::Sub: return uvRate(moving);
+        case BinOp::Mul: return uvRate(moving) * constantSpan(right ? b : a).first;
+        case BinOp::Div: { const double most = constantSpan(b).second; return right && most > 0 ? uvRate(a) / most : 0; }
+        default: return 0;
+    }
+}
+
 struct GraphFind {
     const Texture* texture = nullptr;
+    std::vector<double> rates;  // uvRate of each texture's slowest sample; 0 keeps it whole
+    std::unordered_map<std::string, double> rateOf;
     std::vector<std::pair<std::string, std::shared_ptr<const void>>> reflectors;  // by binding name
     std::vector<shader::graph::Node> textureNodes;
     std::vector<std::pair<std::string, const Texture*>> textures;  // texture(object) samples, by binding
@@ -66,6 +109,18 @@ GraphFind findGraphSources(const Material& material) {
     std::unordered_set<const shader::graph::NodeData*> seen;
     const std::function<void(const shader::graph::Node&)> visit = [&](const shader::graph::Node& node) {
         if (!node || !seen.insert(node.get()).second) return;
+        // A filtered read at the uv may lose the levels it cannot show; a texel read, a size read, a shader of the
+        // author's own or an explicit level names the levels themselves.
+        const auto rate = [&](const std::string& name, double value) {
+            const auto [entry, fresh] = found.rateOf.try_emplace(name, value);
+            if (!fresh) entry->second = std::min(entry->second, value);
+        };
+        using shader::graph::Kind;
+        if (node->kind == Kind::Texture) rate(node->name, node->args.size() == 1 ? uvRate(node->args[0]) : 0);
+        else if (node->kind == Kind::TextureSize || node->kind == Kind::TextureLoad || node->kind == Kind::StorageTexture) rate(node->name, 0);
+        else if (node->kind == Kind::WgslCall)
+            for (const auto& arg : node->args)
+                if (arg && !arg->name.empty()) rate(arg->name, 0);
         if (node->kind == shader::graph::Kind::Pmrem) {
             const auto* texture = static_cast<const Texture*>(node->object.get());
             if (found.texture && found.texture != texture)
@@ -96,6 +151,7 @@ GraphFind findGraphSources(const Material& material) {
             for (const auto& child : *list) visit(child);
     };
     material.nodes.forEachGraph(visit);
+    for (const auto& [name, texture] : found.textures) found.rates.push_back(found.rateOf[name]);
     return found;
 }
 
@@ -883,6 +939,7 @@ DrawItem& RenderDatabase::refresh(const Mesh& mesh, Record& r) {
     if (!r.materialResolved || r.materialSignature != signature || r.refreshRevision != revision) {
         r.materialResolved = true;
         d.variantStamp = ++variantStamps_;
+        if (!compiling_) residencyTouched_.push_back(mesh.id());
         r.materialSignature = signature;
         r.refreshRevision = revision;
         ++projection::detail::materialRefreshCount();
@@ -987,7 +1044,7 @@ const RenderDatabase::GraphSources& RenderDatabase::graphSources(const Material&
         if (diagnostic.enabled) ++diagnostic.graphRebuilds;
         GraphFind found = findGraphSources(material);
         cached = GraphSources{material.version(), roots, found.texture, std::move(found.reflectors), {},
-                              std::move(found.textures), std::move(found.textureNodes), std::move(found.storages)};
+                              std::move(found.textures), std::move(found.textureNodes), std::move(found.storages), std::move(found.rates)};
         cached.reflectorViews.reserve(cached.reflectors.size());
         for (const auto& [name, mirror] : cached.reflectors)
             cached.reflectorViews.push_back(GraphReflector{name, mirror.get()});
@@ -2671,6 +2728,7 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
         // refreshes in full. The draw list's copies of the record were made before the callbacks ran, so they move
         // with it.
         const uint64_t stamp = p.record->draw->item.variantStamp = ++variantStamps_;
+        residencyTouched_.push_back(p.mesh->id());
         auto& draw = *p.record->draw;
         indirectOf(*p.mesh, draw.item, draw.indirectStore);
         for (DrawItem& item : items) {
@@ -3010,19 +3068,20 @@ void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera&
     } while (!hiddenQueue_.empty() && std::chrono::duration<double, std::milli>(Clock::now() - start).count() <= 2.0);
 }
 
-double RenderDatabase::uvDensity(BufferGeometry& g, uint32_t& budget) {
+const std::array<double, 5>& RenderDatabase::uvDensity(BufferGeometry& g, uint32_t& budget) {
+    static const std::array<double, 5> none{};
     const auto p = g.getAttribute("position"), uv = g.getAttribute("uv"), index = g.index;
-    if (!p || !uv || p->itemSize < 3 || uv->itemSize < 2) return 0;
+    if (!p || !uv || p->itemSize < 3 || uv->itemSize < 2) return none;
     const std::array<uint64_t, 7> key{g.revision(), p->id, p->version(), uv->id, uv->version(),
                                       index ? index->id : 0, index ? index->version() : 0};
     if (g.densityKey_ == key) return g.uvDensity_;
     const uint64_t count = (index ? index->count() : p->count()) / 3;
-    const auto samples = uint32_t(std::min<uint64_t>(count, 2000));
-    if (!samples || samples > budget) return 0;
+    const auto samples = uint32_t(std::min<uint64_t>(count, 512));
+    if (!samples || samples > budget) return none;
     budget -= samples;
     g.densityKey_ = key;
-    g.uvDensity_ = 0;
-    std::vector<std::pair<double, double>> areas;
+    g.uvDensity_ = {};
+    std::vector<std::array<double, 3>> areas;  // least and most stretched direction, area
     areas.reserve(samples);
     double total = 0;
     for (uint32_t i = 0; i < samples; ++i) {
@@ -3031,36 +3090,43 @@ double RenderDatabase::uvDensity(BufferGeometry& g, uint32_t& budget) {
         for (int j = 0; j < 3; ++j) {
             const auto k = (i * count / samples) * 3 + j;
             const double n = index ? index->getX(k) : double(k);
-            if (!(n >= 0 && n < p->count() && n < uv->count())) return 0;
+            if (!(n >= 0 && n < p->count() && n < uv->count())) return none;
             p->getXYZ(uint64_t(n), v[j]);
             t[j].set(uv->getX(uint64_t(n)), uv->getY(uint64_t(n)));
         }
-        // The least stretched direction of the map on the triangle: an anisotropic sampler picks its level from that one.
+        // The slowest and fastest direction of the map on the triangle.
         const Vector3 a = v[1].sub(v[0]), b = v[2].sub(v[0]);
         const double length = a.length(), along = length > 0 ? a.dot(b) / length : 0;
         const double area = Vector3(a).cross(b).length();
-        if (!std::isfinite(area)) return 0;
+        if (!std::isfinite(area)) return none;
         if (!area) continue;
         const double s1 = t[1].x - t[0].x, t1 = t[1].y - t[0].y, s2 = t[2].x - t[0].x, t2 = t[2].y - t[0].y;
+        // A face on one texel of a 4096 picture has one flat color: a smaller level has no detail to lose there.
+        if (std::max({std::abs(s1), std::abs(t1), std::abs(s2), std::abs(t2)}) < 1. / 4096) continue;
         const double sx = s1 / length, tx = t1 / length, across = area / length;
         const double sy = (s2 - sx * along) / across, ty = (t2 - tx * along) / across;
         const double sum = sx * sx + tx * tx + sy * sy + ty * ty, det = sx * ty - sy * tx;
-        const double least = std::sqrt(std::max(0., (sum - std::sqrt(std::max(0., sum * sum - 4 * det * det))) / 2));
-        if (!std::isfinite(least)) return 0;
-        areas.emplace_back(least, area);
+        const double root = std::sqrt(std::max(0., sum * sum - 4 * det * det));
+        const double least = std::sqrt(std::max(0., (sum - root) / 2)), most = std::sqrt((sum + root) / 2);
+        if (!std::isfinite(most)) return none;
+        areas.push_back({least, most, area});
         total += area;
     }
-    std::sort(areas.begin(), areas.end());
-    double remaining = total * 0.02;
-    for (auto [density, area] : areas)
-        if ((remaining -= area) <= 0) return g.uvDensity_ = density;
-    return 0;
+    // The sampler takes its level from the fast direction, or from the slow one where its anisotropy reaches that far.
+    for (size_t k = 0; k < g.uvDensity_.size(); ++k) {
+        const auto rate = [&](const auto& a) { return std::max(a[0], a[1] / double(1u << k)); };
+        std::sort(areas.begin(), areas.end(), [&](const auto& a, const auto& b) { return rate(a) < rate(b); });
+        double remaining = total * 0.02;
+        for (const auto& a : areas)
+            if ((remaining -= a[2]) <= 0) { g.uvDensity_[k] = rate(a); break; }
+    }
+    return g.uvDensity_;
 }
 
 void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera& camera) {
     auto& store = *renderer.textures_;
     renderer.retireMap();
-    if (store.records.empty() || (!store.residencyEnabled && !store.reduced)) return;
+    if (store.records.empty() || (!store.residencyEnabled && !store.reduced)) { residencyTouched_.clear(); return; }
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();
     const double now = std::chrono::duration<double>(start.time_since_epoch()).count();
@@ -3070,37 +3136,85 @@ void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera
     const double projection = camera.type() == "PerspectiveCamera"
         ? camera.projectionMatrix.elements[5] * height / std::exp2(renderer.viewMipBias()) : 0;
     const bool changed = scene.subtreeKey() != residencyKey_;
+    std::vector<uint64_t> fresh;
     if (changed) {
-        // As in precacheHidden, detaching or destroying a child invalidates the entire list.
+        // As in precacheHidden, detaching or destroying a child invalidates every pointer. The order of the walk stays,
+        // so that a scene that changes on every frame still ends its pass; what is new joins the end.
         residencyKey_ = scene.subtreeKey();
-        residencyMeshes_.clear();
-        residencyById_.clear();
-        const auto collect = [&](auto& self, Object3D& object) -> void {
-            if (auto* mesh = dynamic_cast<Mesh*>(&object)) {
-                residencyMeshes_.push_back(mesh);
-                residencyById_[mesh->id()] = mesh;
-            }
-            for (auto* child : object.children) self(self, *child);
+        // Only the branches that changed are read again: a node's version moves with every change below it.
+        const auto forget = [&](auto& self, uint64_t id, uint64_t parent) -> void {
+            const auto node = residencyTree_.find(id);
+            if (node == residencyTree_.end() || node->second.parent != parent) return;  // it has a new parent
+            const auto children = std::move(node->second.children);
+            residencyTree_.erase(node);
+            residencyById_.erase(id);
+            // Bounds of a large set cost a pass over its instances: keep those of the sets that are still here.
+            instanceBounds_.erase(id);
+            for (const auto child : children) self(self, child, id);
         };
-        collect(collect, scene);
-        // Bounds of a large set cost a pass over its instances: keep those of the sets that are still here.
-        std::erase_if(instanceBounds_, [&](const auto& entry) { return !residencyById_.contains(entry.first); });
+        const auto read = [&](auto& self, Object3D& object, uint64_t parent) -> void {
+            const auto id = object.id();
+            const auto [entry, added] = residencyTree_.try_emplace(id);
+            entry->second.parent = parent;
+            if (added)
+                if (auto* mesh = dynamic_cast<Mesh*>(&object)) {
+                    residencyById_[id].mesh = mesh;
+                    fresh.push_back(id);
+                }
+            if (!added && entry->second.version == object.subtreeVersion()) return;
+            entry->second.version = object.subtreeVersion();
+            auto before = std::move(entry->second.children);
+            std::vector<uint64_t> children;
+            children.reserve(object.children.size());
+            for (auto* child : object.children) {
+                children.push_back(child->id());
+                self(self, *child, id);
+            }
+            residencyTree_.at(id).children = children;
+            std::sort(children.begin(), children.end());
+            for (const auto child : before)
+                if (!std::binary_search(children.begin(), children.end(), child)) forget(forget, child, id);
+        };
+        if (residencyScene_ != scene.id()) {
+            residencyTree_.clear();
+            residencyById_.clear();
+            instanceBounds_.clear();
+            residencyScene_ = scene.id();
+        }
+        read(read, scene, 0);
+        size_t kept = 0, cursor = residencyCursor_;
+        for (size_t i = 0; i < residencyMeshes_.size(); ++i) {
+            const auto mesh = residencyById_.find(residencyMeshes_[i]);
+            if (mesh != residencyById_.end() && !mesh->second.fresh) residencyMeshes_[kept++] = residencyMeshes_[i];
+            else if (i < residencyCursor_) --cursor;
+        }
+        residencyMeshes_.resize(kept);
+        // A branch that got a new parent can be read twice in one scan.
+        std::erase_if(fresh, [&](uint64_t id) {
+            const auto mesh = residencyById_.find(id);
+            return mesh == residencyById_.end() || !std::exchange(mesh->second.fresh, false);
+        });
+        residencyMeshes_.insert(residencyMeshes_.end(), fresh.begin(), fresh.end());
+        residencyCursor_ = cursor;
     }
-    const bool immediate = changed || variantStamps_ != residencyVariants_ || camera.id() != residencyCamera_ ||
-                           projection != residencyProjection_ ||
+    // The spare level and the reach cover a walk and a slow zoom between two passes. A cut or a fast zoom does not wait.
+    const bool immediate = camera.id() != residencyCamera_ || (projection > 0) != (residencyProjection_ > 0) ||
+                           projection > residencyProjection_ * 1.3 ||
                            eye.distanceTo(residencyEye_) > residency::reach / 2 || !store.residencyEnabled;
     if (immediate || !residencyCursor_) {
         demands_.clear();
+        for (const auto id : residencyLate_)
+            if (const auto found = residencyById_.find(id); found != residencyById_.end()) found->second.late = false;
+        residencyLate_.clear();
         residencyCursor_ = 0;
-        residencyVariants_ = variantStamps_;
         residencyCamera_ = camera.id();
         residencyProjection_ = projection;
         residencyEye_ = eye;
         residencyStart_ = now;
     }
-    const size_t end = immediate || now - residencyStart_ >= 0.25 ? residencyMeshes_.size() :
-        std::min(residencyMeshes_.size(), residencyCursor_ + std::max<size_t>(32, (residencyMeshes_.size() + 14) / 15));
-    uint32_t budget = 2000;
+    const size_t end = immediate || now - residencyStart_ >= 0.4 ? residencyMeshes_.size() :
+        std::min(residencyMeshes_.size(), residencyCursor_ + std::max<size_t>(32, (residencyMeshes_.size() + 29) / 30));
+    uint32_t budget = 3072;
     const auto pin = [&](const Texture* texture) {
         if (!texture) return;
         const auto id = texture->ident.value();
@@ -3126,11 +3240,11 @@ void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera
         const auto visit = [&](const std::shared_ptr<Material>& material) {
             if (!material) return;
             const auto& sources = graphSources(*material);
-            for (const auto& [name, texture] : sources.textures) pin(texture);
             pin(sources.texture);
-            if (material->maps.empty()) return;
+            if (material->maps.empty() && sources.textures.empty()) return;
             Sphere sphere;
-            double density = 0, scale = 0, distance = 0;
+            const std::array<double, 5>* densities = nullptr;
+            double scale = 0, distance = 0;
             if (store.residencyEnabled && projection > 0 && mesh.geometry && mesh.geometry->morphPositions.empty() &&
                 (mesh.type() == "Mesh" || mesh.type() == "InstancedMesh") && !material->wireframe &&
                 !material->positionNode && !material->nodes.positionNode && !material->nodes.vertexNode &&
@@ -3160,21 +3274,19 @@ void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera
                     }
                 } else if (!boundingSphereOf(mesh, mesh.type(), sphere)) scale = 0;
                 distance = eye.distanceTo(sphere.center);
-                density = uvDensity(*mesh.geometry, budget);
+                densities = &uvDensity(*mesh.geometry, budget);
             }
-            for (const auto& [name, map] : material->maps) {
-                if (!map) continue;
+            const auto use = [&](const std::shared_ptr<const Texture>& map, double repeat) {
+                if (!map) return;
                 const auto id = map->ident.value();
                 const auto it = store.records.find(id);
-                if (it == store.records.end()) continue;
+                if (it == store.records.end()) return;
                 auto& record = it->second;
                 auto& demand = demands_[id];
                 demand.source = map;
                 const bool revealed = visible && !demand.visible;
                 demand.visible |= visible;
-                double repeat = std::min(std::abs(map->repeat.x), std::abs(map->repeat.y));
-                if (name == "envMap" || name == "alphaMap" || !map->matrixAutoUpdate || map->channel ||
-                    (mesh.castShadow() && name == "map" && (material->alphaTest || material->alphaHash))) repeat = 0;
+                const double density = !densities ? 0 : (*densities)[map->anisotropy <= 1 ? 0 : std::min(4, int(std::ceil(std::log2(map->anisotropy))))];
                 // A rectangular image can put its short axis along the steepest UV gradient.
                 const auto size = std::max(map->width(), map->height());
                 if (size) repeat *= double(std::min(map->width(), map->height())) / size;
@@ -3187,18 +3299,51 @@ void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera
                 if (level < record.base && (demand.wanted >= record.base || revealed) && record.version == map->version())
                     grows.push_back(&demand);
                 demand.add(level);
-            }
+            };
+            // A shadow pass sees an alpha-tested caster from the light, not from the camera.
+            const bool cut = mesh.castShadow() && (material->alphaTest || material->alphaHash);
+            for (const auto& [name, map] : material->maps)
+                if (map) use(map, name == "envMap" || name == "alphaMap" || !map->matrixAutoUpdate || map->channel || (cut && name == "map")
+                                      ? 0 : std::min(std::abs(map->repeat.x), std::abs(map->repeat.y)));
+            for (size_t i = 0; i < sources.textureNodes.size(); ++i)
+                use(std::static_pointer_cast<const Texture>(sources.textureNodes[i]->textureObject()), cut ? 0 : sources.rates[i]);
         };
         visit(mesh.material);
         for (const auto& material : mesh.materials) visit(material);
     };
+    const auto measureId = [&](uint64_t id) {
+        const auto found = residencyById_.find(id);
+        if (found == residencyById_.end()) return;
+        found->second.late = false;
+        measure(*found->second.mesh);
+    };
     if (!immediate) {
-        for (const auto& dirty : dirtyPrimitives_) {
-            auto found = residencyById_.find(dirty.objectId);
-            if (found != residencyById_.end()) measure(*found->second);
-        }
+        // What is new, moved or changed its material does not wait for its turn when one of its maps gave levels back.
+        // Whole maps can wait: the end of the pass asks again before it takes a level.
+        const auto reduced = [&](const Material& material) {
+            const auto partial = [&](const Texture* map) {
+                const auto record = map ? store.records.find(map->ident.value()) : store.records.end();
+                return record != store.records.end() && record->second.base;
+            };
+            for (const auto& [name, map] : material.maps) if (partial(map.get())) return true;
+            for (const auto& [name, map] : graphSources(material).textures) if (partial(map)) return true;
+            return false;
+        };
+        const auto changedMesh = [&](uint64_t id) {
+            const auto found = residencyById_.find(id);
+            if (found == residencyById_.end()) return;
+            const Mesh& mesh = *found->second.mesh;
+            if ((mesh.material && reduced(*mesh.material)) ||
+                std::any_of(mesh.materials.begin(), mesh.materials.end(), [&](const auto& m) { return m && reduced(*m); }))
+                measureId(id);
+            else if (!std::exchange(found->second.late, true)) residencyLate_.push_back(id);
+        };
+        for (const auto id : fresh) changedMesh(id);
+        for (const auto& dirty : dirtyPrimitives_) changedMesh(dirty.objectId);
+        for (const auto id : residencyTouched_) changedMesh(id);
     }
-    for (; residencyCursor_ < end; ++residencyCursor_) measure(*residencyMeshes_[residencyCursor_]);
+    residencyTouched_.clear();
+    for (; residencyCursor_ < end; ++residencyCursor_) measureId(residencyMeshes_[residencyCursor_]);
 
     // A new fine demand is actionable immediately. Shrinking needs every user in the pass.
     std::sort(grows.begin(), grows.end(), [](auto a, auto b) {
@@ -3216,7 +3361,9 @@ void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera
     if (end < residencyMeshes_.size()) return;
     residencyCursor_ = 0;
     using Record = Renderer::MaterialTexture;
-    unsigned shrinks = 0;
+    // Each swap costs one record of the draw lists, so many go together.
+    const unsigned room = now - store.shrunk >= 0.5 ? 32 : 0;
+    std::vector<uint64_t> due;
     for (auto& [id, demand] : demands_) {
         const auto it = store.records.find(id);
         if (it == store.records.end()) continue;
@@ -3231,10 +3378,18 @@ void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera
         if (key.minFilter == uint16_t(TextureFilter::Nearest) || key.minFilter == uint16_t(TextureFilter::Linear))
             demand.wanted = 0;
 
-        if (record.delay.ready(demand.wanted > record.base ? demand.wanted : 0, now) && shrinks < 3) {
-            renderer.resizeMap(record, *map, record.delay.candidate);
-            ++shrinks;
-        }
+        if (record.delay.ready(demand.wanted > record.base ? demand.wanted : 0, now) && due.size() < room) due.push_back(id);
+    }
+    if (!due.empty())
+        for (const auto id : residencyLate_)
+            if (const auto found = residencyById_.find(id); found != residencyById_.end() && found->second.late) measureId(id);
+    for (const auto id : due) {
+        auto& record = store.records.at(id);
+        const auto& demand = demands_.at(id);
+        const auto map = demand.source.lock();
+        if (!map || !record.delay.ready(demand.wanted > record.base ? demand.wanted : 0, now)) continue;
+        renderer.resizeMap(record, *map, record.delay.candidate);
+        store.shrunk = now;
     }
 }
 

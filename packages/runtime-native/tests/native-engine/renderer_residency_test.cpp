@@ -13,11 +13,11 @@ using namespace std::chrono_literals;
 void policy() {
     using namespace residency;
     // One pixel spans 16 texels at the far plane after reach and sphere.
-    CHECK(level(42, 1, 1, 1, 1, 1024, 1, 2048) == 3);
+    CHECK(level(25, 1, 1, 1, 1, 1024, 1, 2048) == 3);
     CHECK(level(0, 0, 100, 100, 1, 1024, 1, 64) == 0);
-    CHECK(level(26, 1, 1, 1, 1, 1024, 1, 2048) == 0);
-    CHECK(level(42, 1, 1, 2, 1, 1024, 1, 2048) == 4);
-    CHECK(level(42, 1, 1, 1, 2, 1024, 1, 2048) == 2);
+    CHECK(level(9, 1, 1, 1, 1, 1024, 1, 2048) == 0);
+    CHECK(level(25, 1, 1, 2, 1, 1024, 1, 2048) == 4);
+    CHECK(level(25, 1, 1, 1, 2, 1024, 1, 2048) == 2);
     CHECK(level(4200, 1, 1, 1, 1, 1024, 1, 2048) == 4);
     CHECK(level(4200, 1, 0, 1, 1, 1024, 1, 2048) == 0);
     Demand demand;
@@ -96,7 +96,7 @@ struct ResidencyTest {
         const auto nearPixels = read();
         const auto fullBytes = r.textureResidencyInfo().resident;
         CHECK(fullBytes == 87381 * 4);
-        draw(42);
+        draw(25);
         const auto partial = read();
         draw(64);
         const auto middle = read();
@@ -111,9 +111,11 @@ struct ResidencyTest {
         auto shrink = [&](unsigned maps = 1) {
             mesh.setVisible(false);
             draw(96);
+            draw(96);  // the pass that was under way still holds the nearer demand
             if (first) std::this_thread::sleep_for(2050ms);
             else record.delay.since -= 3;  // run the stress loop without sleeping two seconds per swap
             first = false;
+            r.textures_->shrunk = -1;
             draw(96);
             CHECK(r.textureResidencyInfo().saved == (256 * 256 + 128 * 128) * 4);
             CHECK(r.textureResidencyInfo().resident + r.textureResidencyInfo().saved == fullBytes * maps);
@@ -129,7 +131,7 @@ struct ResidencyTest {
         CHECK(r.textureResidencyInfo().saved == 0 && read() == nearPixels);
         for (int i = 0; i < 96; ++i) {
             shrink();
-            draw(42);
+            draw(25);
             CHECK(record.base == 1 && read() == partial);
             draw(8);
             CHECK(record.base == 0 && read() == nearPixels);
@@ -157,6 +159,7 @@ struct ResidencyTest {
                 r.setTextureResidency(true);
                 draw(z);
                 r.textures_->records.at(paint->ident.value()).delay.since -= 3;
+                r.textures_->shrunk = -1;
                 draw(z);
                 CHECK(read() == expected);
             }
@@ -276,7 +279,7 @@ struct ResidencyTest {
             auto material = std::make_shared<Material>(MaterialType::Basic);
             material->maps["map"] = map;
             meshes.push_back(std::make_unique<Mesh>(makePlaneGeometry(8, 8), material));
-            meshes.back()->position.x = 4 * i;
+            meshes.back()->position.x = 2 * i;
             scene.add(*meshes.back());
         }
         const auto draw = [&](double z) {
@@ -286,14 +289,108 @@ struct ResidencyTest {
         for (int turn = 0; turn < 12; ++turn) {
             for (int i = 0; i < 3; ++i) draw(96);
             for (const auto& map : maps) r.textures_->records.at(map->ident.value()).delay.since -= 3;
+            r.textures_->shrunk = -1;
             for (int i = 0; i < 6; ++i) draw(96);
             for (const auto& map : maps) CHECK(r.textures_->records.at(map->ident.value()).base > 0);
-            for (int i = 0; i < 3; ++i) draw(20);
+            for (int i = 0; i < 3; ++i) draw(8);
             for (const auto& map : maps) CHECK(r.textures_->records.at(map->ident.value()).base == 0);
         }
         noErrors(context);
     }
+
+    // The walk's list follows adds, removes and moves between parents without a full scan of the scene.
+    static void tree() {
+        mystral::webgpu::Context context;
+        CHECK(context.initializeHeadless());
+        EventQueue events;
+        Renderer r(context.getInstance(), context.getDevice(), context.getQueue(), events);
+        r.setSize(16, 16);
+        RenderDatabase db;
+        Scene scene;
+        PerspectiveCamera camera{90, 1, 0.1, 1000};
+        camera.position.set(0, 0, 9);
+        auto map = std::make_shared<Texture>();
+        map->width() = map->height() = 4;
+        map->data().assign(64, 90);
+        map->needsUpdate();
+        auto material = std::make_shared<Material>(MaterialType::Basic);
+        material->maps["map"] = map;
+        const auto plane = makePlaneGeometry(1, 1);
+        std::vector<std::unique_ptr<Object3D>> nodes;
+        for (int i = 0; i < 40; ++i) {
+            if (i % 2) nodes.push_back(std::make_unique<Mesh>(plane, material));
+            else nodes.push_back(std::make_unique<Group>());
+        }
+        uint32_t random = 7;
+        const auto dice = [&](uint32_t n) { return (random = random * 1664525u + 1013904223u) / 65536 % n; };
+        for (int turn = 0; turn < 600; ++turn) {
+            for (uint32_t k = dice(4); k-- > 0;) {
+                Object3D& node = *nodes[dice(40)];
+                Object3D* parent = dice(3) ? nodes[dice(40)].get() : &scene;
+                bool loop = false;
+                for (auto* up = parent; up; up = up->parent) loop |= up == &node;
+                if (dice(4) == 0) { if (node.parent) node.parent->remove(node); }
+                else if (!loop) parent->add(node);
+            }
+            db.render(r, scene, camera);
+            std::vector<uint64_t> expected, list = db.residencyMeshes_;
+            const auto walk = [&](auto& self, Object3D& object) -> void {
+                if (dynamic_cast<Mesh*>(&object)) expected.push_back(object.id());
+                for (auto* child : object.children) self(self, *child);
+            };
+            walk(walk, scene);
+            if (db.residencyKey_ != scene.subtreeKey()) continue;  // nothing on the card yet, so nothing to follow
+            std::sort(expected.begin(), expected.end());
+            std::sort(list.begin(), list.end());
+            CHECK(list == expected);
+            CHECK(db.residencyById_.size() == expected.size());
+        }
+        CHECK(db.residencyKey_ == scene.subtreeKey());
+    }
+
+    // A graph that reads a picture at the mesh's uv, scaled by a constant, is as easy to measure as a plain map. A
+    // coordinate it cannot follow, a texel read or a size read keeps the picture whole.
+    static void graphs() {
+        namespace g = shader::graph;
+        mystral::webgpu::Context context;
+        CHECK(context.initializeHeadless());
+        EventQueue events;
+        Renderer r(context.getInstance(), context.getDevice(), context.getQueue(), events);
+        r.setSize(64, 64);
+        RenderDatabase db;
+        Scene scene;
+        PerspectiveCamera camera{90, 1, 0.1, 1000};
+        const auto read = [](const std::shared_ptr<Texture>& map, g::Node at) {
+            return g::objectTexture(map, "nodeMapT" + std::to_string(map->ident.binding()), std::move(at));
+        };
+        std::vector<std::shared_ptr<Texture>> maps;
+        std::vector<std::unique_ptr<Mesh>> meshes;
+        const auto wall = [&](const std::function<g::Node(const std::shared_ptr<Texture>&)>& colour) {
+            auto map = maps.emplace_back(std::make_shared<Texture>());
+            map->width() = map->height() = 256;
+            map->data().assign(256 * 256 * 4, 90);
+            map->needsUpdate();
+            auto material = std::make_shared<Material>(MaterialType::Basic);
+            material->nodes.colorNode = colour(map);
+            meshes.push_back(std::make_unique<Mesh>(makePlaneGeometry(8, 8), material));
+            scene.add(*meshes.back());
+        };
+        wall([&](const auto& map) { return read(map, g::uv()); });
+        wall([&](const auto& map) { return read(map, g::add(g::mul(g::uv(), g::float_(0.1)), g::float_(0.5))); });
+        wall([&](const auto& map) { return g::add(read(map, g::uv()), read(map, g::mul(g::uv(), g::float_(0.01)))); });
+        wall([&](const auto& map) { return read(map, g::mul(g::uv(), g::uniform("k", shader::Type::f32(), {1}))); });
+        for (int i = 0; i < 9; ++i) {
+            if (i == 3) for (const auto& map : maps) r.textures_->records.at(map->ident.value()).delay.since -= 3;
+            camera.position.set(0, 0, 80);
+            db.render(r, scene, camera);
+        }
+        const auto base = [&](int i) { return r.textures_->records.at(maps[i]->ident.value()).base; };
+        CHECK(base(0) == 2);
+        CHECK(base(1) == 1);  // ten times as large on the wall
+        CHECK(base(2) == 0);
+        CHECK(base(3) == 0);
+    }
 };
 }
 
-TN_TEST_MAIN({"policy", policy}, {"swaps", ResidencyTest::run}, {"rows", ResidencyTest::rows})
+TN_TEST_MAIN({"policy", policy}, {"swaps", ResidencyTest::run}, {"rows", ResidencyTest::rows}, {"graphs", ResidencyTest::graphs}, {"tree", ResidencyTest::tree})

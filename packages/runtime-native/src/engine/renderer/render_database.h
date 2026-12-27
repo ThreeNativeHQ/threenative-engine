@@ -169,7 +169,8 @@ class RenderDatabase {
     }
 
   private:
-    double uvDensity(BufferGeometry& geometry, uint32_t& budget);
+    friend struct ResidencyTest;
+    const std::array<double, 5>& uvDensity(BufferGeometry& geometry, uint32_t& budget);
     void updateResidency(Renderer& renderer, Object3D& scene, Camera& camera);
     struct MapDemand : residency::Demand {
         std::weak_ptr<const Texture> source;
@@ -184,9 +185,19 @@ class RenderDatabase {
     std::unordered_map<uint64_t, InstanceBounds> instanceBounds_;
     std::unordered_map<uint64_t, MapDemand> demands_;
     Object3D::SubtreeKey residencyKey_ = Object3D::kNoSubtree;
-    std::vector<Mesh*> residencyMeshes_;
-    std::unordered_map<uint64_t, Mesh*> residencyById_;
-    uint64_t residencyVariants_ = 0;
+    std::vector<uint64_t> residencyMeshes_, residencyTouched_, residencyLate_;  // object ids: the walk's order, and draws whose material moved
+    struct ResidencyMesh {
+        Mesh* mesh = nullptr;
+        bool fresh = true;  // read in this scan: it joins the end of the order
+        bool late = false;  // moved after this pass measured it, and its maps were whole then
+    };
+    std::unordered_map<uint64_t, ResidencyMesh> residencyById_;
+    struct ResidencyNode {
+        uint64_t version = 0, parent = 0;
+        std::vector<uint64_t> children;
+    };
+    std::unordered_map<uint64_t, ResidencyNode> residencyTree_;
+    uint64_t residencyScene_ = 0;
     size_t residencyCursor_ = 0;
     Vector3 residencyEye_;
     double residencyProjection_ = 0, residencyStart_ = 0;
@@ -206,6 +217,7 @@ class RenderDatabase {
         std::vector<std::pair<std::string, const Texture*>> textures;  // texture(object) samples
         std::vector<shader::graph::Node> textureNodes;
         std::vector<std::pair<std::string, const BufferAttribute*>> storages;  // storage(attribute) reads
+        std::vector<double> rates;  // per texture: how fast its slowest sample moves against the mesh's uv, 0 unknown
         uint64_t seen = 0;  // the prepare that last asked
     };
     std::unordered_map<const Material*, GraphSources> graphSources_;

@@ -746,7 +746,7 @@ const Renderer::MaterialTexture* Renderer::pendingTexturePlaceholder(bool normal
 }
 
 const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& texture, bool allowDeferred, bool normal,
-                                                           bool clear) {
+                                                           bool clear, bool partial) {
     if (texture.depthTexture && (!texture.width() || !texture.height() || (texture.type != 1014 && texture.type != 1015)))
         throw std::runtime_error("TN_NATIVE_DEPTH_UNSUPPORTED: expected nonempty UnsignedIntType or FloatType");
     // A render target's texture is that target's last render, borrowed from its own renderer; every other
@@ -789,7 +789,7 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
     const uint64_t id = texture.ident.value();
     MaterialTexture& record = textures_->records[id];
     const uint32_t version = texture.compressed() ? texture.imageSource->version : texture.version();
-    if (record.base && (!allowDeferred || !textures_->residencyEnabled || record.version != version ||
+    if (record.base && (!(allowDeferred || partial) || !textures_->residencyEnabled || record.version != version ||
                         !texture.updateRanges().empty())) {
         if (record.version == version) resizeMap(record, texture, 0);
         else {
