@@ -27,7 +27,7 @@ import {
 type Glb = { animations: AnimationClip[]; scene: Object3D };
 
 const STEP = 1 / 60;
-const SHOT_TICK = 30;
+const SHOT_TICK = 150;
 
 interface IState extends Record<string, unknown> {
   tick: number;
@@ -36,6 +36,7 @@ interface IState extends Record<string, unknown> {
   /** Highest pelvis and head, and lowest bone, of the men who fell, in metres. */
   highestPelvis: number;
   highestHead: number;
+  highestFoot: number;
   lowestBone: number;
   /** Milliseconds of one step of 1, 8 and 20 falling bodies, before the scene starts. */
   step1: number;
@@ -87,6 +88,7 @@ class Ragdolls extends Scene<IState> {
     settled: 0,
     highestPelvis: 9,
     highestHead: 9,
+    highestFoot: 9,
     lowestBone: -9,
     step1: 999,
     step8: 999,
@@ -147,11 +149,14 @@ class Ragdolls extends Scene<IState> {
     return (frameCtx: ICtx<IState>) => {
       tick++;
       let settled = 0;
-      let highestPelvis = -9;
-      let highestHead = -9;
-      let lowestBone = 9;
+      // Until they fall, the values say that they stand.
+      const falling = tick >= SHOT_TICK;
+      let highestPelvis = falling ? -9 : 9;
+      let highestHead = falling ? -9 : 9;
+      let highestFoot = falling ? -9 : 9;
+      let lowestBone = falling ? 9 : -9;
       for (const man of men) {
-        if (tick < SHOT_TICK) {
+        if (!falling) {
           man.pose = PhysicalBoneSimulator3D.capture(man.player.root);
           man.player.update(STEP);
           continue;
@@ -166,6 +171,7 @@ class Ragdolls extends Scene<IState> {
         for (const [role, place] of PhysicalBoneSimulator3D.capture(man.player.root)) {
           if (role === "Hips") highestPelvis = Math.max(highestPelvis, place.y);
           if (role === "Head") highestHead = Math.max(highestHead, place.y);
+          if (role.endsWith("Foot")) highestFoot = Math.max(highestFoot, place.y);
           lowestBone = Math.min(lowestBone, place.y);
         }
       }
@@ -175,6 +181,7 @@ class Ragdolls extends Scene<IState> {
         settled,
         highestPelvis,
         highestHead,
+        highestFoot,
         lowestBone,
         step1,
         step8,

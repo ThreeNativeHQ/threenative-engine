@@ -91,9 +91,19 @@ const shot = (zone: "head" | "chest" | "leg", z = -1) => ({
 
 function fall(
   options: Partial<IPhysicalBoneSimulator3DOptions> = {},
-  { name = godot, scale = 1 } = {},
+  { name = godot, scale = 1, phase }: { name?: typeof godot; scale?: number; phase?: number } = {},
 ) {
   const man = rig(name, scale);
+  if (phase !== undefined)
+    for (const [side, turn] of [
+      ["Left", phase],
+      ["Right", phase + Math.PI],
+    ] as const) {
+      const bend = (part: "UpperLeg" | "LowerLeg", angle: number) =>
+        man.root.getObjectByName(name(`${side}${part}`))?.rotateX(angle);
+      bend("UpperLeg", -0.35 - 0.7 * Math.sin(turn));
+      bend("LowerLeg", 0.5 + 0.9 * Math.max(0, Math.cos(turn)));
+    }
   const simulator = new PhysicalBoneSimulator3D(man.root, { ground: flat, ...options });
   let steps = 0;
   while (steps < 600 && !simulator.step(STEP)) steps++;
@@ -145,6 +155,31 @@ describe("PhysicalBoneSimulator3D", () => {
                 expect((y - ground(x, deep)) / scale, `${role} ${label}`).toBeLessThan(most);
               }
               expect(steps, label).toBeLessThan(330);
+            }
+  });
+
+  it("lets no leg stand in the air when he was hit in mid stride", () => {
+    const hill = (x: number, z: number) => 0.13 * x - 0.09 * z;
+    for (const ground of [flat, hill])
+      for (const phase of [0.9, 1.2, 1.6, 2.7, 4.5])
+        for (const z of [1, -1])
+          for (const seed of [0, 0.25, 1])
+            for (const death of [
+              { hit: shot("chest", z) },
+              { hit: shot("leg", z) },
+              { velocity: { x: 0, y: 4, z: 3 * z } },
+            ]) {
+              const { at } = fall(
+                { ground, seed, velocity: { x: 0, y: 0, z: 3.4 }, ...death },
+                { phase },
+              );
+              for (const role of ["LeftFoot", "RightFoot"] as const) {
+                const foot = at(role);
+                expect(
+                  foot.y - ground(foot.x, foot.z),
+                  `${role} ${JSON.stringify(death)} ${phase} ${seed} ${ground.name}`,
+                ).toBeLessThan(0.36);
+              }
             }
   });
 

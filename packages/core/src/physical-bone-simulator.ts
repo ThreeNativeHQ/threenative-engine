@@ -407,6 +407,9 @@ export class PhysicalBoneSimulator3D {
   #quiet = 0;
   /** Steps that he has balanced on his knees, and the way that he is pushed over then. */
   #propped = 0;
+  /** A leg that balances in the air, and for how many steps. */
+  #hanging: ILeg | undefined;
+  #hung = 0;
   readonly #over = new Vector3();
   #debt = 0;
   readonly #aim = new Vector3();
@@ -1153,7 +1156,7 @@ export class PhysicalBoneSimulator3D {
     // A leg that still hangs comes down first.
     const flat = left.foot.lies && right.foot.lies;
     const from = flat && seat < 0.3 ? 1.8 : 3.5;
-    if (down && elapsed > from && !this.#propped) {
+    if (down && elapsed > from && !this.#propped && !this.#hung) {
       const stop = Math.min(1, elapsed - from);
       for (const p of points) {
         p.x += (p.lx - p.x) * stop;
@@ -1176,7 +1179,8 @@ export class PhysicalBoneSimulator3D {
     before = Math.max(0, before - 2 * fall * lifted);
     const tame = after > before ? 1 - Math.sqrt(before / after) : 0;
     for (const p of points) {
-      if (tame) {
+      // A leg that balances would be held up for ever.
+      if (tame && p !== this.#hanging?.knee && p !== this.#hanging?.foot) {
         p.lx += (p.x - p.lx) * tame;
         p.ly += (p.y - p.ly) * tame;
         p.lz += (p.z - p.lz) * tame;
@@ -1204,6 +1208,29 @@ export class PhysicalBoneSimulator3D {
       this.#propped++;
       this.#quiet = 0;
     }
+    this.#dropLegs(lies && !afloat && !kneels);
+  }
+
+  /** Nobody rests with a leg in the air: a leg that balances there is let go, toward his feet, until it falls. */
+  #dropLegs(down: boolean): void {
+    const { ground } = this.#options;
+    const high = ({ foot }: ILeg) =>
+      !foot.lies && foot.y - ground(foot.x, foot.z) > 0.36 * this.#size;
+    const leg = down ? this.#legs.find(high) : undefined;
+    if (!leg || !(this.#quiet >= 10 || this.#hung)) {
+      this.#hanging = undefined;
+      this.#hung = 0;
+      return;
+    }
+    this.#hanging = leg;
+    this.#hung++;
+    this.#quiet = 0;
+    const [armL, armR] = this.#arms;
+    const [left, right] = this.#legs;
+    const x = left.hip.x + right.hip.x - armL.shoulder.x - armR.shoulder.x;
+    const z = left.hip.z + right.hip.z - armL.shoulder.z - armR.shoulder.z;
+    const push = (STEP * (1 + this.#hung / 5)) / (Math.hypot(x, z) || 1);
+    for (const p of [leg.knee, leg.foot]) if (!p.lies) kick(p, x * push, 0, z * push);
   }
 
   /** Joints are not oiled: the two ends of a limb lose a part of their speed against each other. A knee that stands up stays up. */

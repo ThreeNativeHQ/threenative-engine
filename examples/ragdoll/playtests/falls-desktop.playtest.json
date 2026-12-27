@@ -16,14 +16,14 @@
     {
       "kind": "wait",
       "label": "jogging",
-      "waitTicks": 15,
+      "waitTicks": 20,
       "release": true,
       "screenshot": "jogging"
     },
     {
       "kind": "wait",
       "label": "falling",
-      "waitTicks": 40,
+      "waitTicks": 160,
       "release": true,
       "screenshot": "falling"
     },
@@ -71,13 +71,19 @@
       },
       {
         "id": "GameState",
+        "path": "highestFoot",
+        "lte": 0.36
+      },
+      {
+        "id": "GameState",
         "path": "lowestBone",
         "gte": -0.05
       },
       {
         "id": "GameState",
         "path": "step20",
-        "lte": 4
+        "lte": 4,
+        "allowTrivial": "The cost is measured once, before the scene starts. The bound catches a step that became many times slower."
       }
     ]
   }
