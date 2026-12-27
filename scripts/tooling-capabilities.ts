@@ -471,7 +471,7 @@ export const TOOLING_MANIFEST_ENTRIES: readonly ICapabilityManifestEntry[] = [
     constraints: [
       "On by default in every web build, published builds included; `defineGame({ devMenu: false })` removes it.",
       "Both shortcuts can be changed in the menu; `localStorage` keeps them. `?tnMenu=1` opens it on a phone.",
-      "A recording is one JSON file plus an optional video of the engine's canvas with the game's sound, MP4 where the browser can write it; the game's HUD hides while it records and is not in the video.",
+      "A recording is one JSON file plus an optional video with the game's sound, MP4 where the browser can write it. The DOM HUD is in the video where the browser has HTML-in-Canvas (Brave 158, Chrome behind `chrome://flags/#canvas-draw-element`); elsewhere the video shows the engine's canvas alone.",
       "Browser only. The video costs frame time: switch it off for a measurement.",
     ],
     example: "Press Ctrl+Shift+Backquote in the running game, then Ctrl+Shift+9 to record.",
@@ -483,9 +483,10 @@ export const TOOLING_MANIFEST_ENTRIES: readonly ICapabilityManifestEntry[] = [
       "see which engine is running, Wasm or the Three.js fallback",
       "find out why a published game is slow on a player's computer",
       "record a play session with its frame times to a file",
+      "record gameplay video with the HUD and the sound, for a trailer or a bug report",
     ],
     summary:
-      "The developer menu in every web game: running engine and fallback reason, frame rate, what limits it, and a recorder.",
+      "The developer menu in every web game: running engine and fallback reason, frame rate, what limits it, and a recorder for the frame times and a video with HUD and sound.",
     symbol: "devMenu",
   }),
   tool({

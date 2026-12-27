@@ -5,8 +5,10 @@
  */
 import { hostWindow } from "./platform.js";
 
-const speakers = new Map<AudioNode, Set<WeakRef<AudioNode>>>();
-let watching = false;
+// Weak on purpose: a game that closes an audio context or drops a sound must be able to free it.
+const speakers = new Set<WeakRef<AudioNode>>();
+let references = new WeakMap<AudioNode, WeakRef<AudioNode>>();
+let unwatch: (() => void) | undefined;
 let onChange: ((node: AudioNode, connected: boolean) => void) | undefined;
 
 function isSpeaker(value: unknown): value is AudioDestinationNode {
@@ -14,35 +16,53 @@ function isSpeaker(value: unknown): value is AudioDestinationNode {
   return page?.AudioDestinationNode !== undefined && value instanceof page.AudioDestinationNode;
 }
 
-function note(node: AudioNode, connected: boolean): void {
-  const known = speakers.get(node.context.destination) ?? new Set();
-  speakers.set(node.context.destination, known);
-  // One-shot sounds that go straight to the speakers come and go: drop the collected ones here.
-  for (const reference of known) {
-    const live = reference.deref();
-    if (live === undefined || live === node) known.delete(reference);
+function noteConnected(node: AudioNode): void {
+  if (!references.has(node)) {
+    for (const reference of speakers) if (reference.deref() === undefined) speakers.delete(reference);
+    const reference = new WeakRef(node);
+    references.set(node, reference);
+    speakers.add(reference);
   }
-  if (connected) known.add(new WeakRef(node));
-  onChange?.(node, connected);
+  onChange?.(node, true);
+}
+
+function noteDisconnected(node: AudioNode): void {
+  const reference = references.get(node);
+  if (reference === undefined) return;
+  references.delete(node);
+  speakers.delete(reference);
+  onChange?.(node, false);
 }
 
 /** `dev-menu.ts` calls it when core loads, so a menu that builds its sound before `game.start()` counts too. */
 export function watchSpeakers(): void {
-  if (watching) return;
   const prototype = hostWindow()?.AudioNode?.prototype;
-  if (prototype === undefined) return;
-  watching = true;
+  if (prototype === undefined || unwatch !== undefined) return;
   const { connect, disconnect } = prototype;
-  prototype.connect = function (this: AudioNode, ...args: unknown[]) {
+  const watchedConnect = function (this: AudioNode, ...args: unknown[]) {
     const result: unknown = Reflect.apply(connect, this, args);
-    if (isSpeaker(args[0])) note(this, true);
+    if (isSpeaker(args[0])) noteConnected(this);
     return result;
   } as AudioNode["connect"];
-  prototype.disconnect = function (this: AudioNode, ...args: unknown[]) {
+  const watchedDisconnect = function (this: AudioNode, ...args: unknown[]) {
     Reflect.apply(disconnect, this, args);
-    if ((args.length === 0 && speakers.has(this.context.destination)) || isSpeaker(args[0]))
-      note(this, false);
+    if (args.length === 0 || isSpeaker(args[0])) noteDisconnected(this);
   } as AudioNode["disconnect"];
+  prototype.connect = watchedConnect;
+  prototype.disconnect = watchedDisconnect;
+  unwatch = () => {
+    // Someone who wrapped these after us keeps their wrapper.
+    if (prototype.connect === watchedConnect) prototype.connect = connect;
+    if (prototype.disconnect === watchedDisconnect) prototype.disconnect = disconnect;
+    speakers.clear();
+    references = new WeakMap();
+  };
+}
+
+/** Puts the browser's own functions back, for a game that switched the menu off. */
+export function unwatchSpeakers(): void {
+  unwatch?.();
+  unwatch = undefined;
 }
 
 /** One track with everything the page plays, or `undefined` for a page without Web Audio. */
@@ -73,11 +93,10 @@ export function recordSpeakers(): { readonly track: MediaStreamTrack; stop(): vo
     }
   };
   const each = (connected: boolean): void => {
-    for (const known of speakers.values())
-      for (const reference of known) {
-        const node = reference.deref();
-        if (node !== undefined) attach(node, connected);
-      }
+    for (const reference of speakers) {
+      const node = reference.deref();
+      if (node !== undefined) attach(node, connected);
+    }
   };
   each(true);
   onChange = attach;

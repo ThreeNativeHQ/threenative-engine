@@ -142,9 +142,10 @@ by default; harnesses still receive them. Open the page with `?tnLog=1` to print
 Every web build has it, published builds included. `Ctrl+Shift+Backquote` opens it and `?tnMenu=1`
 opens it on a phone. The first line names the running engine and the reason of a Three.js fallback.
 The "Limit" line names what holds the frame rate. `Ctrl+Shift+9` starts and stops a recording: one
-JSON file (`frames`, `windows`, `longTasks`, `files`, `log`) and an optional video. The game's HUD
-hides while it records and comes back in a pause menu. The menu changes
-both shortcuts. `defineGame({ devMenu: false })` removes the menu and the fallback notice.
+JSON file (`frames`, `windows`, `longTasks`, `files`, `log`) and an optional video. The video
+has the game's sound. It has the DOM HUD where the browser has HTML-in-Canvas (`drawElementImage`), and
+shows the engine's canvas alone elsewhere. While it records, the elements beside the canvas live in a
+second canvas, so CSS with `body > main` does not match them. The menu changes both shortcuts. `defineGame({ devMenu: false })` removes the menu and the fallback notice.
 
 ## Runner-side markers
 

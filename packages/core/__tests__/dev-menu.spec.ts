@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { frameStats, limitVerdict, shortcutLabel } from "../src/dev-menu-panel.js";
+import { filmHud, frameStats, limitVerdict, shortcutLabel } from "../src/dev-menu-panel.js";
 import {
   DEV_MENU_DEFAULTS,
   DEV_MENU_STORAGE_KEY,
   devMenuLog,
+  enginePictures,
   fallbackNotice,
   installDevMenu,
   isShortcut,
@@ -15,6 +16,8 @@ import {
   runningEngine,
   uninstallDevMenu,
 } from "../src/dev-menu.js";
+
+import { unwatchSpeakers, watchSpeakers } from "../src/dev-menu-sound.js";
 
 type Verdict = Parameters<typeof limitVerdict>[0];
 const summary = (mean: number) => ({ max: mean, mean, p50: mean, p95: mean, p99: mean });
@@ -129,6 +132,22 @@ describe("engine report", () => {
     routeDevMenuToPage(undefined);
   });
 
+  it("puts the browser's audio functions back when the game switched the menu off", () => {
+    class AudioNode {
+      connect(): void {}
+      disconnect(): void {}
+    }
+    class AudioDestinationNode extends AudioNode {}
+    const { connect, disconnect } = AudioNode.prototype;
+    vi.stubGlobal("window", { AudioDestinationNode, AudioNode });
+    unwatchSpeakers();
+    watchSpeakers();
+    expect(AudioNode.prototype.connect).not.toBe(connect);
+    installDevMenu(false);
+    expect(AudioNode.prototype.connect).toBe(connect);
+    expect(AudioNode.prototype.disconnect).toBe(disconnect);
+  });
+
   it("prints a console value that has no text, and never throws into the game", () => {
     const printed = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     vi.stubGlobal("location", { protocol: "https:", search: "" });
@@ -197,5 +216,129 @@ describe("frame numbers", () => {
       "game logic",
     );
     expect(limitVerdict(window(), 1)).toContain("another program");
+  });
+});
+
+describe("the film with the HUD", () => {
+  class Element {
+    readonly children: Element[] = [];
+    readonly attributes = new Map<string, string>();
+    readonly listeners = new Map<string, () => void>();
+    readonly style = { cssText: "" };
+    readonly draws: unknown[] = [];
+    id = "";
+    width = 0;
+    height = 0;
+    parentElement: Element | null = null;
+    requestPaint = vi.fn();
+    constructor(
+      readonly tagName: string,
+      private readonly drawable = true,
+    ) {}
+    get nextElementSibling(): Element | null {
+      const row = this.parentElement?.children ?? [];
+      return row[row.indexOf(this) + 1] ?? null;
+    }
+    insertBefore(child: Element, before: Element | null) {
+      child.remove();
+      const at = before === null ? this.children.length : this.children.indexOf(before);
+      this.children.splice(at, 0, child);
+      child.parentElement = this;
+    }
+    append(child: Element) {
+      this.insertBefore(child, null);
+    }
+    after(child: Element) {
+      this.parentElement?.insertBefore(child, this.nextElementSibling);
+    }
+    remove() {
+      const row = this.parentElement?.children;
+      row?.splice(row.indexOf(this), 1);
+      this.parentElement = null;
+    }
+    setAttribute(name: string, value: string) {
+      this.attributes.set(name, value);
+    }
+    addEventListener(name: string, listener: () => void) {
+      this.listeners.set(name, listener);
+    }
+    querySelectorAll() {
+      return [];
+    }
+    getContext() {
+      return {
+        clearRect: () => undefined,
+        drawImage: (source: unknown) => this.draws.push(source),
+        ...(this.drawable ? { drawElementImage: (e: unknown) => this.draws.push(e) } : {}),
+      };
+    }
+  }
+  const stage = (drawable = true) => {
+    const body = new Element("BODY");
+    const [before, engine, main, menu] = ["DIV", "CANVAS", "MAIN", "DIV"].map((tag) => {
+      const element = new Element(tag);
+      body.append(element);
+      return element;
+    }) as [Element, Element, Element, Element];
+    menu.id = "tn-dev-menu";
+    engine.width = 1280;
+    engine.height = 640;
+    let next: (() => void) | undefined;
+    const host = {
+      cancelAnimationFrame: () => {
+        next = undefined;
+      },
+      devicePixelRatio: 1,
+      document: { createElement: (tag: string) => new Element(tag.toUpperCase(), drawable) },
+      innerHeight: 800,
+      innerWidth: 1600,
+      requestAnimationFrame: (callback: () => void) => {
+        next = callback;
+        return 1;
+      },
+    };
+    vi.stubGlobal("window", host);
+    const first = vi.fn();
+    const film = filmHud(engine as unknown as HTMLCanvasElement, first);
+    const frames = (count: number, drawn = true) => {
+      for (let frame = 0; frame < count; frame += 1) {
+        if (drawn) enginePictures.drawn += 1;
+        next?.();
+      }
+    };
+    return { before, body, engine, film, first, frames, main, menu };
+  };
+
+  it("keeps the last picture when the engine skips one", () => {
+    const { engine, film, first, frames } = stage();
+    const { draws } = film.canvas as unknown as Element;
+    frames(4);
+    expect(first).not.toHaveBeenCalled();
+    frames(1);
+    expect(first).toHaveBeenCalledOnce();
+    expect(draws).toHaveLength(2);
+    expect(draws[0]).toBe(engine);
+    frames(3, false);
+    expect(draws).toHaveLength(2);
+    frames(1);
+    expect(draws).toHaveLength(4);
+  });
+
+  it("borrows the layers after the canvas has painted and puts them back in their order", () => {
+    const { before, body, engine, film, frames, main, menu } = stage();
+    const order = [before, engine, main, menu];
+    frames(3);
+    expect(main.parentElement).toBe(body);
+    frames(1);
+    expect(main.parentElement?.attributes.has("drawable")).toBe(true);
+    expect(menu.parentElement).toBe(body);
+    film.stop();
+    expect(body.children).toEqual(order);
+  });
+
+  it("films the engine's canvas alone in a browser without HTML-in-Canvas", () => {
+    const { body, engine, film } = stage(false);
+    expect(film.canvas).toBe(engine);
+    expect(body.children).toHaveLength(4);
   });
 });

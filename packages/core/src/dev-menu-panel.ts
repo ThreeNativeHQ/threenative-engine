@@ -7,10 +7,10 @@ import {
   type IDevMenuSettings,
   type IShortcut,
   devMenuLog,
+  enginePictures,
   isShortcut,
   keyCapture,
   latestDevMenuReport,
-  mouseLock,
   onDevMenuReport,
   readDevMenuSettings,
   runningEngine,
@@ -150,12 +150,12 @@ interface IRecording {
   readonly longTasks: ILongTask[];
   readonly offReports: () => void;
   readonly recorder?: MediaRecorder;
-  readonly showHud: () => void;
   readonly reports: IDevMenuReport[];
   readonly startedAt: number;
   readonly startedDate: string;
 }
 let recording: IRecording | undefined;
+let saving = false;
 
 function startMeter(): () => void {
   try {
@@ -487,7 +487,108 @@ export function openPanel(): void {
   };
 }
 
-/** The game's picture: the canvas the engine marks as its own. DOM menus and HUD layers are not in it. */
+type HudCanvas = HTMLCanvasElement & { requestPaint?: () => void };
+interface IFilm {
+  readonly canvas: HTMLCanvasElement;
+  readonly stop: () => void;
+}
+type HudContext = CanvasRenderingContext2D & {
+  drawElementImage?: (element: Element, x: number, y: number, width: number, height: number) => void;
+};
+
+/**
+ * A hidden canvas with the game's picture and the DOM layers over it. The layers move into a see-through
+ * canvas while it records, and the browser draws them there (HTML-in-Canvas). The player sees that canvas
+ * over the engine's own, so a picture the recorder misses never shows on the screen.
+ * getDisplayMedia is no way out: Brave on NVIDIA then drew strips of the HUD in wrong places after about 40 s.
+ * Without HTML-in-Canvas the video shows the engine's canvas alone.
+ */
+/** Exported for its test. */
+export function filmHud(engine: HTMLCanvasElement, onFirstPicture: () => void): IFilm {
+  const { document } = page();
+  const film = document.createElement("canvas");
+  const picture = film.getContext("2d", { alpha: false });
+  const sheet = document.createElement("canvas");
+  const context = sheet.getContext("2d") as HudContext | null;
+  const parent = engine.parentElement;
+  if (parent === null || picture === null || typeof context?.drawElementImage !== "function")
+    return { canvas: engine, stop: () => undefined };
+  const layers = [...parent.children].filter(
+    (layer) => layer !== engine && layer.id !== "tn-dev-menu" && !/^(?:LINK|SCRIPT|STYLE)$/u.test(layer.tagName),
+  );
+  // The encoder keeps the size it starts with.
+  film.width = engine.width;
+  film.height = engine.height;
+  const hud = document.createElement("div");
+  hud.setAttribute("drawable", "");
+  hud.style.cssText = "width:100%;height:100%;pointer-events:none";
+  sheet.setAttribute("content", "drawable");
+  sheet.style.cssText = "position:fixed;inset:0;width:100%;height:100%;pointer-events:none";
+  const fit = (): void => {
+    const scale = page().devicePixelRatio;
+    const width = Math.round(page().innerWidth * scale);
+    const height = Math.round(page().innerHeight * scale);
+    if (sheet.width !== width) sheet.width = width;
+    if (sheet.height !== height) sheet.height = height;
+  };
+  fit();
+  sheet.append(hud);
+  engine.after(sheet);
+  const move = (to: Element, layer: Element, before: Element | null): void => {
+    // moveBefore keeps the state of the layer, such as its focus and its running animations.
+    if (typeof to.moveBefore === "function") to.moveBefore(layer, before);
+    else to.insertBefore(layer, before);
+  };
+  // The paint event runs in the frame that shows the change, so the layers miss no frame on the screen.
+  const drawHud = (): void => {
+    fit();
+    context.clearRect(0, 0, sheet.width, sheet.height);
+    const scale = page().devicePixelRatio;
+    // The browser leaves canvases inside a layer out.
+    for (const inner of hud.querySelectorAll("canvas")) {
+      if (inner.width === 0 || inner.height === 0 || !inner.checkVisibility()) continue;
+      const box = inner.getBoundingClientRect();
+      context.globalAlpha = Number(page().getComputedStyle(inner).opacity);
+      context.drawImage(inner, box.x * scale, box.y * scale, box.width * scale, box.height * scale);
+    }
+    context.globalAlpha = 1;
+    context.drawElementImage?.(hud, 0, 0, sheet.width, sheet.height);
+  };
+  sheet.addEventListener("paint", drawHud);
+  const places = layers.map((layer) => [layer, layer.nextElementSibling] as const);
+  let frame = 0;
+  let drawn = -1;
+  let waited = 0;
+  let started = false;
+  // Started from a key, so this runs after the engine's own callback: later in the frame its picture is gone.
+  const draw = (): void => {
+    frame = page().requestAnimationFrame(draw);
+    // A new canvas shows its first drawing a frame late, and that frame has no HUD. So the empty canvas paints
+    // first, and the layers follow. That also gives it a layout, without which their animations start again.
+    waited += 1;
+    if (waited <= 3) (sheet as HudCanvas).requestPaint?.();
+    if (waited === 4) for (const layer of layers) move(hud, layer, null);
+    if (waited <= 4) return;
+    // A worker's engine does not count here: then every frame is copied.
+    if (enginePictures.drawn > 0 && enginePictures.drawn === drawn) return;
+    drawn = enginePictures.drawn;
+    picture.drawImage(engine, 0, 0, film.width, film.height);
+    picture.drawImage(sheet, 0, 0, film.width, film.height);
+    if (!started) onFirstPicture();
+    started = true;
+  };
+  frame = page().requestAnimationFrame(draw);
+  return {
+    canvas: film,
+    stop: () => {
+      page().cancelAnimationFrame(frame);
+      // Last first, so the neighbor a layer goes in front of is already back.
+      for (const [layer, next] of places.reverse())
+        if (layer.parentElement === hud) move(parent, layer, next?.parentElement === parent ? next : null);
+      sheet.remove();
+    },
+  };
+}
 function startVideo(chunks: Blob[]): MediaRecorder | undefined {
   const canvas = page().document.querySelector<HTMLCanvasElement>("canvas[data-engine]");
   if (canvas === null || page().MediaRecorder === undefined) {
@@ -495,6 +596,7 @@ function startVideo(chunks: Blob[]): MediaRecorder | undefined {
     return undefined;
   }
   let sound: ReturnType<typeof recordSpeakers>;
+  let film: IFilm | undefined;
   try {
     sound = recordSpeakers();
   } catch (error) {
@@ -503,21 +605,31 @@ function startVideo(chunks: Blob[]): MediaRecorder | undefined {
   }
   try {
     const mimeType = VIDEO_TYPES.find((type) => page().MediaRecorder.isTypeSupported(type));
-    const stream = canvas.captureStream(60);
+    film = filmHud(canvas, () => {
+      if (recorder.state === "paused") recorder.resume();
+    });
+    // No rate here: with captureStream(60) a busy page kept 301 of 456 pictures, without it 432 of 439.
+    const stream = film.canvas.captureStream();
     if (sound !== undefined) stream.addTrack(sound.track);
     const recorder = new (page().MediaRecorder)(stream, {
       ...(mimeType === undefined ? {} : { mimeType }),
       audioBitsPerSecond: 192_000,
       videoBitsPerSecond: 20_000_000,
     });
-    recorder.addEventListener("stop", () => sound?.stop());
+    recorder.addEventListener("stop", () => {
+      sound?.stop();
+      film?.stop();
+    });
     recorder.addEventListener("dataavailable", (event) => {
       if (event.data.size > 0) chunks.push(event.data);
     });
     recorder.start(1000);
+    // The film is black until its first picture.
+    if (film.canvas !== canvas) recorder.pause();
     return recorder;
   } catch (error) {
     sound?.stop();
+    film?.stop();
     console.warn("TN_DEV_MENU_VIDEO_FAILED:", error);
     return undefined;
   }
@@ -532,41 +644,16 @@ function download(blob: Blob, name: string): void {
 }
 
 export function toggleRecording(): void {
-  if (recording === undefined) startRecording();
-  else void stopRecording(recording);
-}
-
-/**
- * Clears the screen for a recording: everything beside the engine's canvas becomes transparent. A
- * game that locks the mouse shows its menus again while the mouse is free, so nobody gets stuck in
- * a pause menu that cannot be seen. Returns the undo.
- */
-function hideHud(): () => void {
-  const { document } = page();
-  const stage: Element[] = [];
-  for (
-    let element: Element | null = document.querySelector("canvas[data-engine]");
-    element !== null && element !== document.documentElement;
-    element = element.parentElement
-  )
-    stage.push(element);
-  if (stage.length === 0) return () => undefined;
-  for (const element of stage) element.setAttribute("data-tn-stage", "");
-  const sheet = new (page().CSSStyleSheet)();
-  sheet.replaceSync(
-    "[data-tn-stage]>:not([data-tn-stage],#tn-dev-menu){opacity:0!important;transition:none!important}",
-  );
-  const apply = (): void => {
-    sheet.disabled = mouseLock.seen && document.pointerLockElement === null;
-  };
-  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-  document.addEventListener("pointerlockchange", apply);
-  apply();
-  return () => {
-    document.removeEventListener("pointerlockchange", apply);
-    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((other) => other !== sheet);
-    for (const element of stage) element.removeAttribute("data-tn-stage");
-  };
+  // The layers are still in the old recording's canvas until its file is complete.
+  if (saving) return;
+  if (recording === undefined) {
+    startRecording();
+    return;
+  }
+  saving = true;
+  void stopRecording(recording).finally(() => {
+    saving = false;
+  });
 }
 
 function startRecording(): void {
@@ -583,7 +670,6 @@ function startRecording(): void {
     longTasks: [],
     offReports: onDevMenuReport((report) => reports.push(report)),
     ...(recorder === undefined ? {} : { recorder }),
-    showHud: hideHud(),
     reports,
     startedAt,
     startedDate: new Date().toISOString(),
@@ -611,7 +697,6 @@ function startRecording(): void {
 async function stopRecording(done: IRecording): Promise<void> {
   recording = undefined;
   done.offReports();
-  done.showHud();
   release("recording");
   shadow().getElementById("rec")?.remove();
   const durationMs = Math.round(performance.now() - done.startedAt);

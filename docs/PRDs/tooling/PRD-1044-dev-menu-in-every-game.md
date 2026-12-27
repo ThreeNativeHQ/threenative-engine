@@ -32,7 +32,10 @@ Every web game, published builds included, opens the same menu with one shortcut
 - [x] The shortcut starts and stops a recording. It saves the measurements as JSON and the picture as video. proof: a private game: store build with this core, Brave, RTX 2080, 60 Hz, 2026-12-26: 16 s gave a 27 kB JSON (978 frames, 4 windows) and an 8 MB H.264 video, 1632x870
 - [x] Both shortcuts can be changed, survive a reload and can be reset. proof: a private game: store build with this core, Brave, RTX 2080, 60 Hz, 2026-12-26: new keys worked, old key did nothing, the key survived a reload, Reset restored the defaults
 
-- [ ] The video has the game's sound, 60 pictures per second and MP4 where the browser can write it. The HUD hides while recording and a pause menu stays visible (João, 2026-12-26: "it should auto hide hud on recording"). proof: browser run that reads the file
+- [x] The video is MP4 with the game's sound, where the browser can write it. proof: a private game, Brave 158, RTX 2080, 2026-12-26: 278 s, H.264 1382x672, Opus stereo, mean volume -16.5 dB
+- [x] The DOM HUD is in the video and stays on the screen (João, 2026-12-26: "just maek sure it records the HUD too"). HTML-in-Canvas draws it. Filming the tab with getDisplayMedia broke the HUD on the screen after about 40 s. proof: `dev-menu.spec.ts`; a private game on Intel Iris Xe: 70 s without a black picture, 8 pictures skipped by the engine; no jump on the screen at the start and the stop
+- [x] The video keeps the pictures that the game draws. proof: a private game on Intel Iris Xe, 20 s each: 432 of 439 with `captureStream()`, 301 of 456 with `captureStream(60)`
+- [ ] The video has 60 pictures per second in a game that runs at 60. proof: a recording on the RTX 2080 after the `captureStream()` change
 
 ### Phase 3 — Worker and native games
 
