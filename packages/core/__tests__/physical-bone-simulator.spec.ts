@@ -137,7 +137,10 @@ describe("PhysicalBoneSimulator3D", () => {
             ]) {
               const { at, steps } = fall({ ground, seed, ...death }, { scale });
               const label = `${JSON.stringify(death)} ${scale} ${seed} ${ground.name}`;
-              for (const [role, most] of [["Hips", 0.35], ["Head", 0.45]] as const) {
+              for (const [role, most] of [
+                ["Hips", 0.35],
+                ["Head", 0.45],
+              ] as const) {
                 const { x, y, z: deep } = at(role);
                 expect((y - ground(x, deep)) / scale, `${role} ${label}`).toBeLessThan(most);
               }
