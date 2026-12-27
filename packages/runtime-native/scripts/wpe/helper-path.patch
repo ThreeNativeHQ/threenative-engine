@@ -1,0 +1,53 @@
+--- a/Source/WebKit/Shared/glib/ProcessExecutablePathGLib.cpp
++++ b/Source/WebKit/Shared/glib/ProcessExecutablePathGLib.cpp
+@@ -44,7 +44,6 @@
+ 
+ static String findWebKitProcess(const ASCIILiteral processName)
+ {
+-#if ENABLE(DEVELOPER_MODE)
+     static const char* execDirectory = g_getenv("WEBKIT_EXEC_PATH");
+     if (execDirectory) {
+         String processPath = FileSystem::pathByAppendingComponent(FileSystem::stringFromFileSystemRepresentation(execDirectory), processName);
+@@ -52,6 +51,7 @@
+             return processPath;
+     }
+ 
++#if ENABLE(DEVELOPER_MODE)
+     static String executablePath = getExecutablePath();
+     if (!executablePath.isNull()) {
+         String processPath = FileSystem::pathByAppendingComponent(executablePath, processName);
+--- a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
++++ b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
+@@ -976,13 +976,13 @@
+         sandboxArgs.append("--unshare-ipc");
+     }
+ 
+-#if ENABLE(DEVELOPER_MODE)
+     const char* execDirectory = g_getenv("WEBKIT_EXEC_PATH");
+     if (execDirectory) {
+         auto parentDir = FileSystem::parentPath(FileSystem::stringFromFileSystemRepresentation(execDirectory));
+         bindIfExists(sandboxArgs, parentDir.utf8().data());
+     }
+ 
++#if ENABLE(DEVELOPER_MODE)
+     CString executablePath = FileSystem::currentExecutablePath();
+     if (!executablePath.isNull()) {
+         // Our executable is `/foo/bar/bin/Process`, we want `/foo/bar` as a usable prefix
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp
+@@ -347,6 +347,15 @@
+     if (bundleDirectory && g_file_test(bundleDirectory, G_FILE_TEST_IS_DIR))
+         return bundleDirectory;
+ 
++#if PLATFORM(WPE)
++    // A copy that ships with its program keeps the bundle beside the helper programs.
++    if (const char* execDirectory = g_getenv("WEBKIT_EXEC_PATH")) {
++        GUniquePtr<char> bundle(g_build_filename(execDirectory, INJECTED_BUNDLE_FILENAME, nullptr));
++        if (g_file_test(bundle.get(), G_FILE_TEST_IS_REGULAR))
++            return execDirectory;
++    }
++#endif
++
+     static const char* injectedBundlePath = PKGLIBDIR G_DIR_SEPARATOR_S "injected-bundle" G_DIR_SEPARATOR_S;
+     return injectedBundlePath;
+ }
