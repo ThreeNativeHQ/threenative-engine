@@ -482,6 +482,8 @@ export type {
  * @alias landmarks points of interest
  * @alias obstacles collectibles increasing pace
  * @constraint geometry and material are required and come from the game; the batch chooses neither
+ * @situation rewrite a dynamic InstancedMesh with InstancedBatch.pose() and uploadPrefix(mesh, ...attributes), or queue individual edits with uploadAt(mesh, slot, ...attributes)
+ * @constraint upload helpers own the specified streams, including instanceMatrix. Use one record per instance. Keep bounds and visibility current separately
  * @constraint span stretches along +Y, so its geometry must be unit-height and centred on the origin
  * @constraint placing after build() throws, and build() returns undefined when nothing was placed
  * @constraint baked AutoLOD chains survive geometry clone/transform preparation and partition instances automatically into spatially bounded draws in the engine frame loop at 4 px projected error; public instance slots remain stable

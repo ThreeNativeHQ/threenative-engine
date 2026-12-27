@@ -28,6 +28,12 @@ A shared cached scene cannot be handed out to independent callers that reparent 
 - [x] Select intersecting rows from cached coordinates. Support opt-in conservative row clipping, source index changes and restoration. Keep camera, overview, shadow and coastline policy in Omaha.
 - [x] Check the paired consumer on stretched strips with generated heights and camera motion. Compare row ranges, visible sea indices and 200,000 height queries.
 
+### Phase 5 — Share placement and incremental instance uploads
+
+- [x] Use InstancedBatch.pose() for local transform composition in both engine builders and the four Omaha consumers. Verify matrix parity against Object3D.
+- [x] Give complete rewrites and individual edits distinct upload methods. Reuse addRange for adjacent edits in either order. Retain unrelated records until renderer consumption. See instance-updates.spec.ts.
+- [x] Exercise footprint wraparound and crater compaction with live sand particles. Check pending ranges and submitted byte counts on synthetic input, with game visibility and lifetime choices left to Omaha.
+
 ## Acceptance criteria
 
 - [x] The Omaha consumer removes the global loader and bespoke buffer writer. The 20 original pebble geometries across 19 beds produce identical index, position, normal, UV and colour bytes on two controlled layouts. The paired PR records measurements.
