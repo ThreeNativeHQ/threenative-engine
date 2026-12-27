@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 export const WPE_WEBKIT = Object.freeze({
   version: "2.54.5-1",
   url: "https://github.com/ThreeNativeHQ/threenative-engine/releases/download/wpe-webkit-2.54.5-1/threenative-wpe-webkit-2.54.5-1-linux-x64.tar.gz",
-  sha256: "",
+  sha256: "f6e873a773ea325e1340f2e36877728609ae0b683c8d00217d75a7ff9703cc3c",
 });
 
 /**
