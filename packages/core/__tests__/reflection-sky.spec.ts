@@ -63,9 +63,12 @@ describe("reflectionSkyTexture", () => {
     const prototype = DataTexture.prototype as unknown as Record<string, unknown>;
     prototype.__tnFillReflectionSky = (values: number[]) => calls.push(values);
     try {
-      const map = reflectionSkyTexture(options);
+      const map = reflectionSkyTexture({ ...options, cloudLight: 2.25, groundLight: 0.7 });
       expect(calls).toHaveLength(1);
       expect(calls[0]).toHaveLength(53);
+      // The native kernel reads the two gains at these offsets in reflection_sky.h.
+      expect(calls[0]?.[24]).toBe(2.25);
+      expect(calls[0]?.[36]).toBe(0.7);
       expect(map.image.data).toBeNull();
     } finally {
       Reflect.deleteProperty(prototype, "__tnFillReflectionSky");

@@ -354,13 +354,18 @@ describe("core constraints", () => {
           file !== "particle-kinds.ts" &&
           file !== "index.ts",
       )
-      .map((file) =>
+      .map((file) => {
         // Type-only re-exports transport vocabulary without choosing runtime appearance.
-        withoutComments(readFileSync(path.join(sourceDirectory, file), "utf8")).replace(
-          /export\s+type\s*\{[^}]*\}\s*from\s*["'][^"']+["'];?/gu,
-          " ",
-        ),
-      )
+        const code = withoutComments(
+          readFileSync(path.join(sourceDirectory, file), "utf8"),
+        ).replace(/export\s+type\s*\{[^}]*\}\s*from\s*["'][^"']+["'];?/gu, " ");
+        if (file !== "reflection-sky.ts") return code;
+        // PRD-1047: cloudLight and groundLight are numeric texture gains. Match only their
+        // declarations, numeric defaults and kernel arguments. Keep checking the entire painter.
+        return code
+          .replace(/\b(?:cloud|ground)Light(?=\?: number;|: \d)/gu, "gain")
+          .replace(/\bo\.(?:cloud|ground)Light,/gu, "o.gain,");
+      })
       .join("\n")
       // "In flight" is a readback queue's depth (`maxInFlight`, `readbackInFlight`), not a light.
       .replace(/[Ii]n[ -]?[Ff]light/gu, "inQueue")

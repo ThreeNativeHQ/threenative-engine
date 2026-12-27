@@ -197,13 +197,13 @@ function paint(v: readonly number[], width: number, height: number, out: Uint16A
       if (up > 0) {
         const cloud = (1 - at(21)) * patches(17, 3) + at(21) * patches(19, 9);
         const gradient = step(up, 0, at(25));
-        const light =
+        const brightness =
           mix(at(23), at(24), cloud ** at(22)) * mix(1, at(26), step(up, at(27), at(28)));
         const hazed = Math.exp(-up * at(30)) * at(29);
         const lift = 1 + at(31) * Math.exp(-up * at(32)); // the clear line under the cloud
         for (let k = 0; k < 3; k++) {
           const low = at(7 + k);
-          const lit = (low + (at(10 + k) - low) * gradient) * light;
+          const lit = (low + (at(10 + k) - low) * gradient) * brightness;
           c[k] = (lit + (low - lit) * hazed) * lift;
         }
       } else {
@@ -223,8 +223,8 @@ function paint(v: readonly number[], width: number, height: number, out: Uint16A
       glow *= at(6);
       const texel = (j * width + i) * 4;
       for (let k = 0; k < 3; k++) {
-        const light = (c[k] as number) + at(3 + k) * glow;
-        out[texel + k] = DataUtils.toHalfFloat(Math.min(Math.max(light, 0), 65504));
+        const radiance = (c[k] as number) + at(3 + k) * glow;
+        out[texel + k] = DataUtils.toHalfFloat(Math.min(Math.max(radiance, 0), 65504));
       }
       out[texel + 3] = 0x3c00; // 1
     }
