@@ -71,7 +71,7 @@ animation.update(dt);
 | `AnimationComposer` | One base phase, one masked override (reload the upper body while locomotion continues), at most two additive layers and eight actions. Source clips stay immutable. |
 | `BlendSpace1D`, `BlendSpace2D` | Select finite, normalized weights from sorted thresholds or a fixed triangulation — speed for 1D, forward and strafe intent for 2D. Duplicate samples and collinear triangles throw at initialization. |
 | `SpringBoneChain3D` | Unreal's `AnimNode_SpringBone`: a ponytail, tail or ears that swing. CPU, fixed step, at most 32 bones per chain; call `step(dt)` once per fixed step. |
-| `PhysicalBoneSimulator3D` | A ragdoll: a shot or blown-up character goes limp, crumples and rests on the ground. Humanoid rigs only; the tuned defaults are named options. |
+| `PhysicalBoneSimulator3D` | A ragdoll: a shot or blown-up character goes limp, crumples and rests on the ground. Humanoid rigs only; the tuned defaults are named options. `liveliness` 0 (default) is limp at once, 1 staggers and sinks first. |
 | `attachToBone` | Put a game-owned object in a named bone: `attachToBone(character, "RightHand", rifle)`. |
 
 Root motion needs its own rig below the body: advance the rig, call `CharacterBody3D.move`, finish

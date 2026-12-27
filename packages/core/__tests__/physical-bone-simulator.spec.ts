@@ -252,6 +252,69 @@ describe("PhysicalBoneSimulator3D", () => {
     expect(reach(8)).toBeLessThan(reach(1) - 0.05);
   });
 
+  it("keeps a lively man on his feet for a while: more life, more time, and he still comes to rest flat", () => {
+    const upFor = (liveliness: number, seed: number, zone: "chest" | "leg", z: number) => {
+      const man = rig();
+      const simulator = new PhysicalBoneSimulator3D(man.root, {
+        ground: flat,
+        hit: shot(zone, z),
+        seed,
+        liveliness,
+      });
+      let up = 0;
+      let turned = 0;
+      let fastest = 0;
+      let foot = man.at("LeftFoot");
+      const start = man.at("LeftUpperLeg").sub(man.at("RightUpperLeg"));
+      for (let step = 0; step < 600 && !simulator.step(STEP); step++) {
+        const now = man.at("LeftFoot");
+        fastest = Math.max(fastest, now.distanceTo(foot) / STEP);
+        foot = now;
+        if (man.at("Hips").y < 0.55) continue;
+        up = step * STEP;
+        const across = man.at("LeftUpperLeg").sub(man.at("RightUpperLeg"));
+        turned = Math.max(turned, start.setY(0).angleTo(across.setY(0)));
+      }
+      const label = `${liveliness} ${zone} ${seed} ${z}`;
+      expect(simulator.settled, label).toBe(true);
+      expect(simulator.life, label).toBe(0);
+      expect(man.at("Hips").y, `${label} hips`).toBeLessThan(0.36);
+      if (liveliness) {
+        expect(man.at("Head").y, `${label} head`).toBeLessThan(0.34);
+        expect(fastest, `${label} foot`).toBeLessThan(8);
+        expect(turned, `${label} spins`).toBeLessThan(1.9);
+      }
+      return up;
+    };
+    const mean = (liveliness: number) => {
+      let sum = 0;
+      for (const seed of [0.1, 0.35, 0.6, 0.9])
+        for (const zone of ["chest", "leg"] as const)
+          for (const z of [1, -1]) sum += upFor(liveliness, seed, zone, z);
+      return sum / 16;
+    };
+    const [limp, half, full] = [mean(0), mean(0.5), mean(1)] as const;
+    expect(limp).toBeLessThan(0.45);
+    expect(half).toBeGreaterThan(limp + 0.2);
+    expect(full).toBeGreaterThan(half + 0.2);
+  });
+
+  it("takes the time of that life from livelyTime and reports what is left", () => {
+    const simulator = new PhysicalBoneSimulator3D(rig().root, {
+      ground: flat,
+      hit: shot("chest"),
+      liveliness: 1,
+      livelyTime: 0.5,
+    });
+    expect(simulator.life).toBe(1);
+    for (let i = 0; i < 20; i++) simulator.step(STEP);
+    expect(simulator.life).toBeGreaterThan(0);
+    expect(simulator.life).toBeLessThan(0.7);
+    for (let i = 0; i < 20; i++) simulator.step(STEP);
+    expect(simulator.life).toBe(0);
+    expect(new PhysicalBoneSimulator3D(rig().root, { ground: flat }).life).toBe(0);
+  });
+
   it("carries the speed of the clip into the fall", () => {
     const { root, at } = rig();
     const previousPose = PhysicalBoneSimulator3D.capture(root);

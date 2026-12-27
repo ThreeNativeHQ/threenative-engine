@@ -5953,6 +5953,7 @@
 "importPath": "@threenative/core",
 "kind": "class",
 "overrides": [
+"liveliness, livelyTime: a man who is not dead at once staggers and sinks before he falls",
 "velocity, hit, seed, muscleStrength, muscleTime, kneeFold, kneeGive, hitSpeed, blastSpin, friction, gravity",
 "spineBend, spineLean, spineTwist, neckBend, ankleAngle, maxArmSpeed, toppleAcceleration, chestDepth, joints"
 ],
@@ -5975,6 +5976,8 @@
 "options.airDrag?: number",
 "options.waterDrag?: number",
 "options.waterWeight?: number",
+"options.liveliness?: number",
+"options.livelyTime?: number",
 "options.muscleStrength?: number",
 "options.muscleTime?: number",
 "options.kneeFold?: number",
@@ -5994,10 +5997,8 @@
 "options.maxTime?: number",
 "center: Vector3",
 "trunk: IPhysicalBoneTrunk",
-"settled: boolean",
-"step(dt: number): boolean",
-"applyImpulse(velocity: IPhysicalBoneVector, position: IPhysicalBoneVector): void",
-"reset(): void"
+"life: number",
+"+4 more in node_modules/@threenative/core/dist/physical-bone-simulator.d.ts"
 ],
 "signature": "export class PhysicalBoneSimulator3D { … }",
 "situations": [
