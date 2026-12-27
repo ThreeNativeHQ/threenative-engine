@@ -250,9 +250,10 @@ struct DeviceRequestData {
 /// and the process exits 0 — a hung black window that reports success. A game that dies must say
 /// it died. One fatal line for the log, the platform's own dialog for the player (SDL needs no
 /// GPU, which is the entire point here), and a non-zero status for whatever launched it.
-static void reportFatalDeviceLoss(const std::string& detail) {
-    std::cerr << "[FATAL] The GPU device was lost: " << detail << std::endl;
-    TN_CONTEXT_LOGE("The GPU device was lost: %s", detail.c_str());
+static void reportFatalDeviceLoss(const std::string& detail, bool outOfMemory = false) {
+    const char* what = outOfMemory ? "The graphics card is out of memory" : "The GPU device was lost";
+    std::cerr << "[FATAL] " << what << ": " << detail << std::endl;
+    TN_CONTEXT_LOGE("%s: %s", what, detail.c_str());
 #if !defined(__ANDROID__)
     // Modal, and that is the point for a player — but a playtest, a headless run or a CI lane has
     // nobody to click it, and a dialog nobody dismisses turns a crash into a hang that reads as a
@@ -261,8 +262,9 @@ static void reportFatalDeviceLoss(const std::string& detail) {
                             std::getenv("TN_PLAYTEST_MAILBOX_ROOT") != nullptr ||
                             std::getenv("CI") != nullptr;
     if (!unattended) {
-        const std::string body =
-            "The GPU device was lost and the game cannot keep rendering.\n\n" + detail;
+        const std::string body = std::string(what) + (outOfMemory
+            ? ". Close other games and programs, then start the game again.\n\n"
+            : " and the game cannot keep rendering.\n\n") + detail;
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ThreeNative", body.c_str(), nullptr);
     }
 #endif
@@ -316,6 +318,9 @@ static void onDeviceError(WGPUDevice const* device, WGPUErrorType type, WGPUStri
     // std::cerr goes nowhere on Android. Without this the next wgpuQueueSubmit aborts the
     // process on a validation error and logcat shows nothing at all.
     TN_CONTEXT_LOGE("Device error (%s): %s", typeStr, WGPU_PRINT_STRING_VIEW(message).c_str());
+    // The texture or buffer does not exist, so each later use of it fails too: broken pictures and a frozen game,
+    // with some 100,000 lines of follow-up errors. An allocation that may fail runs in an error scope, not here.
+    if (type == WGPUErrorType_OutOfMemory) reportFatalDeviceLoss(WGPU_PRINT_STRING_VIEW(message), true);
 }
 
 /// `Destroyed` is this runtime shutting its own device down, not a fault.
