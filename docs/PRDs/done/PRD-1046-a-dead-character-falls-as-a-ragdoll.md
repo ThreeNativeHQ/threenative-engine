@@ -1,10 +1,10 @@
 # PRD-1046 — A dead character falls as a ragdoll
 
-**Status:** IN PROGRESS
+**Status:** DONE
 **Priority:** P2 — planned capability; no engine ragdoll exists and every shooter plays a canned death clip
 **Complexity:** 5 (MEDIUM)
 **Owner:** João
-**Depends on:** None. Replaces the withdrawn [PRD-144](done/PRD-144-ragdoll.md).
+**Depends on:** None. Replaces the withdrawn [PRD-144](PRD-144-ragdoll.md).
 
 ## Context
 
@@ -56,5 +56,5 @@ The defaults are the numbers that João approved in Omaha. Every one is a named 
 
 #### Phase 2: It is proved in a game
 
-- [ ] Omaha runs on it with the same falls. proof: AC-2 and Omaha's own ragdoll tests.
+- [x] Omaha runs on it with the same falls. proof: AC-2 and Omaha's own ragdoll tests — 2026-12-26, 641 of 641 tests in 55 files passed on the packaged core (ThreeNativeHQ/omaha-beach#48).
 - [x] The playtest passes in a browser and on the desktop player. proof: AC-4 — 2026-12-26.
