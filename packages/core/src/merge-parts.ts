@@ -35,6 +35,12 @@ export interface IMergePart {
 }
 
 export interface IMergePartsOptions {
+  /**
+   * Reserve this many vertices for each indexed piece, in input order. Useful when a later
+   * edit moves one whole piece by vertex number. Extra vertices sit at the placed local
+   * origin, carry the part colour and zero UVs and have no triangles. Omit for compact packing.
+   */
+  readonly verticesPerPart?: number;
   /** Named in the error when the merge is refused. Say what was being built. */
   readonly label: string;
   /**
@@ -505,6 +511,38 @@ export function mergeParts(
   return mergeList([...parts], options, new GeometryReads());
 }
 
+/** Validate each source once, even when thousands of placements share it. */
+function checkRanges(
+  reads: GeometryReads,
+  list: readonly IMergePart[],
+  width: number,
+  label: string,
+  uv: boolean,
+): void {
+  const seen = new Set<BufferGeometry>();
+  for (const { geometry } of list) {
+    if (seen.has(geometry)) continue;
+    seen.add(geometry);
+    const count = reads.vertices(geometry);
+    const index = reads.index(geometry);
+    if (
+      !index ||
+      index.itemSize !== 1 ||
+      !count ||
+      count > width ||
+      (uv && reads.attribute(geometry, "uv")?.itemSize !== 2)
+    ) {
+      throw new Error(`mergeParts(${label}): invalid fixed range, index or UV layout.`);
+    }
+    const values = index.array;
+    for (let i = 0; i < index.count; i++) {
+      const value = values[i] as number;
+      if (!Number.isInteger(value) || value < 0 || value >= count)
+        throw new Error(`mergeParts(${label}): index outside the source vertices.`);
+    }
+  }
+}
+
 function mergeList(
   list: readonly IMergePart[],
   options: IMergePartsOptions,
@@ -532,8 +570,23 @@ function mergeList(
   // One indexed part among non-indexed ones is what `mergeGeometries` refuses, so a mixed group
   // de-indexes and an all-indexed group keeps its index and a third of its vertices.
   const deindex = !list.every((part) => reads.index(part.geometry) !== null);
-  const merged = fusable(reads, list, preserve, deindex)
-    ? concatenate(reads, list, coloured !== 0, preserve, deindex, label)
+  const direct = fusable(reads, list, preserve, deindex);
+  const width = options.verticesPerPart;
+  if (width !== undefined) {
+    if (!Number.isSafeInteger(width) || width < 1) {
+      throw new Error(
+        `mergeParts(${label}): verticesPerPart must be a positive integer large enough for every part.`,
+      );
+    }
+    checkRanges(reads, list, width, label, preserve.includes("uv"));
+    if (deindex || !direct) {
+      throw new Error(
+        `mergeParts(${label}): fixed ranges require indexed parts with directly readable attributes.`,
+      );
+    }
+  }
+  const merged = direct
+    ? concatenate(reads, list, coloured !== 0, preserve, deindex, label, width)
     : mergeThroughThree(list, coloured !== 0, preserve, deindex, label);
   if (!preserve.includes("normal")) merged.computeVertexNormals();
   const provenance: string[] = [];
@@ -611,11 +664,13 @@ function concatenate(
   preserve: readonly ("uv" | "normal")[],
   deindex: boolean,
   label: string,
+  width?: number,
 ): BufferGeometry {
   const names = keptChannels(list[0] as IMergePart, preserve);
   if (paint) names.push("color");
   const counts = list.map((part) => contributes(reads, part, deindex));
-  const vertices = counts.reduce((total, count) => total + count, 0);
+  const vertices =
+    width !== undefined ? width * list.length : counts.reduce((total, count) => total + count, 0);
   const geometry = new BufferGeometry();
   for (const name of names) {
     const itemSize =
@@ -626,15 +681,30 @@ function concatenate(
     let at = 0;
     for (let part = 0; part < list.length; part += 1) {
       const count = counts[part] as number;
-      if (name === "color") writeColour(values, at, count, new Color(list[part]?.color));
-      else writeChannel(reads, name, list[part] as IMergePart, count, deindex, label, values, at);
-      at += count * itemSize;
+      if (name === "color") writeColour(values, at, width ?? count, new Color(list[part]?.color));
+      else
+        writeChannel(
+          reads,
+          name,
+          list[part] as IMergePart,
+          count,
+          deindex,
+          label,
+          values,
+          at,
+          width,
+        );
+      at += (width ?? count) * itemSize;
     }
     geometry.setAttribute(name, new BufferAttribute(values, itemSize));
   }
-  geometry.setIndex(deindex ? null : new BufferAttribute(mergeIndex(reads, list, vertices), 1));
+  geometry.setIndex(
+    deindex ? null : new BufferAttribute(mergeIndex(reads, list, vertices, width), 1),
+  );
   return geometry;
 }
+
+const ZERO_VERTEX = new Float32Array(3);
 
 /** One part's one kept channel, placed and de-quantized into `values` at `at`. */
 function writeChannel(
@@ -646,35 +716,35 @@ function writeChannel(
   label: string,
   values: Float32Array,
   at: number,
+  width?: number,
 ): void {
   const channel = channelOf(reads.attribute(part.geometry, name) as BufferAttribute, count);
   if (channel === undefined)
     throw new Error(`mergeParts(${label}): a part has no ${name} this path can read.`);
   const indices = indexOf(reads, part, deindex);
   const matrix = placementMatrix(part);
+  // Zero-stride source repeats the local origin. Run it through the same transforms as
+  // an explicitly padded mesh so the bytes (including signed zero normals) match.
+  const pad =
+    width !== undefined && width > count && matrix !== undefined
+      ? { array: ZERO_VERTEX, count: width - count, itemSize: 3, offset: 0, scale: 0, stride: 0 }
+      : undefined;
   if (name === "position") {
-    writePosition(
-      channel,
-      indices,
-      // quality-allow: Matrix4.elements is number[] in three's types and always 16 long.
-      matrix === undefined ? null : (matrix.elements as unknown as PlacementElements),
-      values,
-      at,
-    );
+    // quality-allow: Matrix4 has sixteen entries.
+    const elements =
+      matrix === undefined ? null : (matrix.elements as unknown as PlacementElements);
+    writePosition(channel, indices, elements, values, at);
+    if (pad) writePosition(pad, null, elements, values, at + count * 3);
     return;
   }
   if (name === "normal") {
-    writeNormal(
-      channel,
-      indices,
+    // quality-allow: Matrix3 has nine entries.
+    const elements =
       matrix === undefined
         ? null
-        : // quality-allow: Matrix3.elements is number[] in three's types and always 9 long.
-          (new Matrix3().getNormalMatrix(matrix).elements as unknown as NormalElements),
-      scratchOf(channel.array),
-      values,
-      at,
-    );
+        : (new Matrix3().getNormalMatrix(matrix).elements as unknown as NormalElements);
+    writeNormal(channel, indices, elements, scratchOf(channel.array), values, at);
+    if (pad) writeNormal(pad, null, elements, null, values, at + count * 3);
     return;
   }
   writeThrough(channel, indices, values, at);
@@ -689,6 +759,7 @@ function mergeIndex(
   reads: GeometryReads,
   list: readonly IMergePart[],
   vertices: number,
+  width?: number,
 ): Uint16Array | Uint32Array {
   let total = 0;
   for (const part of list) total += reads.index(part.geometry)?.count ?? 0;
@@ -703,7 +774,7 @@ function mergeIndex(
     for (let entry = 0; entry < count; entry += 1)
       merged[at + entry] = (values[entry] as number) + offset;
     at += count;
-    offset += reads.vertices(part.geometry);
+    offset += width ?? reads.vertices(part.geometry);
   }
   return merged;
 }
