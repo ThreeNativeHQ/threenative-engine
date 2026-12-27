@@ -1,4 +1,4 @@
-import { Bone, Matrix4, type Object3D, Quaternion, Vector3 } from "three";
+import { type Bone, Matrix4, type Object3D, Quaternion, Vector3 } from "three";
 
 /** Fixed simulation step in seconds. */
 const STEP = 1 / 60;
@@ -173,7 +173,12 @@ interface IPart {
   to?: IPoint;
   axis?: Vector3;
   frame?: IFrame;
-  boot?: { readonly tip: Vector3; readonly ankle: IPoint; readonly hip: IPoint; readonly other: IPoint };
+  boot?: {
+    readonly tip: Vector3;
+    readonly ankle: IPoint;
+    readonly hip: IPoint;
+    readonly other: IPoint;
+  };
 }
 
 interface ILeg {
@@ -202,22 +207,20 @@ const JOINTS: Readonly<Record<PhysicalBoneJoint, readonly [radius: number, mass:
   hands: [0.055, 1.2],
 };
 
-const SIDED: Readonly<Record<string, readonly string[]>> = {
-  UpperArm: ["upperarm", "arm"],
-  LowerArm: ["lowerarm", "forearm"],
-  Hand: ["hand", "wrist"],
-  UpperLeg: ["upperleg", "thigh", "upleg"],
-  LowerLeg: ["lowerleg", "calf", "shin", "leg"],
-  Foot: ["foot", "ankle"],
-  Toes: ["toes", "toebase", "toe", "ball"],
-};
-const MIDDLE: Readonly<Record<string, readonly string[]>> = {
-  Hips: ["hips", "pelvis"],
-  Spine: ["spine", "spine01"],
-  Chest: ["chest", "spine1", "spine02", "spine2", "spine03"],
-  Neck: ["neck", "neck01"],
-  Head: ["head"],
-};
+const SPELLINGS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["Hips", ["hips", "pelvis"]],
+  ["Spine", ["spine", "spine01"]],
+  ["Chest", ["chest", "spine1", "spine02", "spine2", "spine03"]],
+  ["Neck", ["neck", "neck01"]],
+  ["Head", ["head"]],
+  ["UpperArm", ["upperarm", "arm"]],
+  ["LowerArm", ["lowerarm", "forearm"]],
+  ["Hand", ["hand", "wrist"]],
+  ["UpperLeg", ["upperleg", "thigh", "upleg"]],
+  ["LowerLeg", ["lowerleg", "calf", "shin", "leg"]],
+  ["Foot", ["foot", "ankle"]],
+  ["Toes", ["toes", "toebase", "toe", "ball"]],
+]);
 
 function plain(name: string): string {
   return name
@@ -229,11 +232,11 @@ function plain(name: string): string {
 
 /** Names that a side gives a bone: Godot and Mixamo (`LeftFoot`), Unreal (`foot_l`), Blender (`foot.L`). */
 function candidates(bone: HumanoidBone): readonly string[] {
-  const middle = MIDDLE[bone];
-  if (middle) return middle;
-  const [, side = "", part = ""] = /^(Left|Right)(.*)$/.exec(bone) ?? [];
+  const [, side = "", part = ""] = /^(Left|Right)?(.*)$/.exec(bone) ?? [];
+  const names = SPELLINGS.get(part) ?? [];
   const word = side.toLowerCase();
-  return (SIDED[part] ?? []).flatMap((name) => [word + name, name + word[0], word[0] + name, name + word]);
+  if (!word) return names;
+  return names.flatMap((name) => [word + name, name + word[0], word[0] + name, name + word]);
 }
 
 const HUMANOID: readonly HumanoidBone[] = [
@@ -399,7 +402,12 @@ export class PhysicalBoneSimulator3D {
   readonly #neck: number;
   #cap: number;
   #elapsed = 0;
+  /** When the last push came. */
+  #pushed = 0;
   #quiet = 0;
+  /** Steps that he has balanced on his knees, and the way that he is pushed over then. */
+  #propped = 0;
+  readonly #over = new Vector3();
   #debt = 0;
   readonly #aim = new Vector3();
   readonly #thigh = new Vector3();
@@ -431,7 +439,8 @@ export class PhysicalBoneSimulator3D {
     this.#options = options;
     const { ground, hit, previousPose, velocity = { x: 0, y: 0.15, z: 0 } } = options;
     const previousAge = finite("previousAge", options.previousAge ?? STEP);
-    if (!(previousAge > 0)) throw new Error("PhysicalBoneSimulator3D.previousAge must be positive.");
+    if (!(previousAge > 0))
+      throw new Error("PhysicalBoneSimulator3D.previousAge must be positive.");
     const seed = finite("seed", options.seed ?? 0.5);
     for (const axis of ["x", "y", "z"] as const) finite(`velocity.${axis}`, velocity[axis]);
     if (hit)
@@ -444,7 +453,10 @@ export class PhysicalBoneSimulator3D {
     this.#airDrag = finite("airDrag", options.airDrag ?? 0.988, 0);
     this.#waterDrag = finite("waterDrag", options.waterDrag ?? 0.9, 0);
     this.#waterWeight = finite("waterWeight", options.waterWeight ?? 0.35, 0);
-    this.#water = options.waterLevel === undefined ? Number.NEGATIVE_INFINITY : finite("waterLevel", options.waterLevel);
+    this.#water =
+      options.waterLevel === undefined
+        ? Number.NEGATIVE_INFINITY
+        : finite("waterLevel", options.waterLevel);
     this.#muscle = finite("muscleStrength", options.muscleStrength ?? 1, 0);
     this.#fold = finite("kneeFold", options.kneeFold ?? 0.02, 0);
     this.#foldTime = finite("kneeFoldTime", options.kneeFoldTime ?? 0.45, 0);
@@ -513,7 +525,9 @@ export class PhysicalBoneSimulator3D {
     const waist = particle("Chest", "waist");
     // The joint of the head is at the top of the neck. What lies on the sand is the skull.
     const skull = bones.has("Neck")
-      ? spot("Head").sub(spot("Neck")).setLength(0.11 * size)
+      ? spot("Head")
+          .sub(spot("Neck"))
+          .setLength(0.11 * size)
       : undefined;
     const armL = particle("LeftUpperArm", "shoulders");
     const armR = particle("RightUpperArm", "shoulders");
@@ -549,7 +563,9 @@ export class PhysicalBoneSimulator3D {
       lean.normalize();
       const middle = points.reduce((sum, p) => sum + p.y, 0) / points.length;
       const wet = ground(hipL.x, hipL.z) < this.#water;
-      const spin = wet ? 0 : finite("blastSpin", options.blastSpin ?? 7.5) * Math.min(1, launch.y / 4);
+      const spin = wet
+        ? 0
+        : finite("blastSpin", options.blastSpin ?? 7.5) * Math.min(1, launch.y / 4);
       for (const p of points)
         kick(p, lean.x * spin * (p.y - middle), 0, lean.z * spin * (p.y - middle));
     }
@@ -584,7 +600,12 @@ export class PhysicalBoneSimulator3D {
     this.#seen = new Float64Array(3 * points.length);
 
     // The bones, from the pelvis out. Everything they need is read once, here.
-    const part = (role: HumanoidBone, on: IPart | undefined, to?: IPoint, turned?: IFrame): IPart => {
+    const part = (
+      role: HumanoidBone,
+      on: IPart | undefined,
+      to?: IPoint,
+      turned?: IFrame,
+    ): IPart => {
       const bone = joint(role);
       const start = spot(role);
       const made: IPart = {
@@ -612,7 +633,10 @@ export class PhysicalBoneSimulator3D {
     for (const [i, name] of (["Left", "Right"] as const).entries()) {
       const { knee, foot, hip, other } = this.#legs[i] as ILeg;
       const { elbow, hand } = this.#arms[i] as IArm;
-      const boot = part(`${name}Foot`, part(`${name}LowerLeg`, part(`${name}UpperLeg`, base, knee), foot));
+      const boot = part(
+        `${name}Foot`,
+        part(`${name}LowerLeg`, part(`${name}UpperLeg`, base, knee), foot),
+      );
       // From the ankle to the end of the sole.
       if (bones.has(`${name}Toes`))
         boot.boot = {
@@ -659,6 +683,7 @@ export class PhysicalBoneSimulator3D {
       kick(p, velocity.x * near, velocity.y * near, velocity.z * near);
     }
     this.#quiet = 0;
+    this.#pushed = this.#elapsed;
     this.#cap = this.#elapsed + 4;
   }
 
@@ -668,7 +693,14 @@ export class PhysicalBoneSimulator3D {
     for (const { bone, rest } of this.#parts) bone.quaternion.copy(rest);
   }
 
-  #link(a: IPoint, b: IPoint, least?: number, most = Number.POSITIVE_INFINITY, hold = 0, rub = 0): void {
+  #link(
+    a: IPoint,
+    b: IPoint,
+    least?: number,
+    most = Number.POSITIVE_INFINITY,
+    hold = 0,
+    rub = 0,
+  ): void {
     const from = length(a, b);
     this.#links.push({
       a,
@@ -998,9 +1030,12 @@ export class PhysicalBoneSimulator3D {
     const { side, ahead } = this.#pelvis;
     const way = this.#first ? 1 : -1;
     const back = lay ? 0 : 0.5;
-    const tip = this.#topple * STEP * (lay ? 0.5 : 1);
-    for (const p of lay ? [hipL, hipR] : [armL, armR, head])
-      kick(p, (side.x * way - ahead.x * back) * tip, 0, (side.z * way - ahead.z * back) * tip);
+    const tip = this.#topple * STEP * ((lay ? 0.5 : 1) + this.#propped / 10);
+    // The way stays the same once he is stuck: a push that turns with him spins him on his knees.
+    if (!this.#propped)
+      this.#over.set(side.x * way - ahead.x * back, 0, side.z * way - ahead.z * back);
+    const { x, z } = this.#over;
+    for (const p of lay ? [hipL, hipR] : [armL, armR, head]) kick(p, x * tip, 0, z * tip);
   }
 
   #solveLinks(tone: number, free: number): void {
@@ -1082,7 +1117,11 @@ export class PhysicalBoneSimulator3D {
     for (const p of points) {
       // Water drags the limbs and carries most of the weight.
       const deep = p.y < this.#water && ground(p.x, p.z) < this.#water;
-      const keep = deep ? this.#waterDrag : elapsed < 1 ? this.#airDrag : Math.min(0.95, this.#airDrag);
+      const keep = deep
+        ? this.#waterDrag
+        : elapsed < 1
+          ? this.#airDrag
+          : Math.min(0.95, this.#airDrag);
       const { x, y, z } = p;
       before += ((x - p.lx) ** 2 + (y - p.ly) ** 2 + (z - p.lz) ** 2) / p.w;
       lifted -= y / p.w;
@@ -1114,7 +1153,7 @@ export class PhysicalBoneSimulator3D {
     // A leg that still hangs comes down first.
     const flat = left.foot.lies && right.foot.lies;
     const from = flat && seat < 0.3 ? 1.8 : 3.5;
-    if (down && elapsed > from) {
+    if (down && elapsed > from && !this.#propped) {
       const stop = Math.min(1, elapsed - from);
       for (const p of points) {
         p.x += (p.lx - p.x) * stop;
@@ -1154,7 +1193,17 @@ export class PhysicalBoneSimulator3D {
     }
     this.#elapsed += STEP;
     const landed = onStep?.(STEP) ?? true;
-    this.#quiet = landed && still && onTrunk() ? this.#quiet + 1 : 0;
+    const lies = onTrunk();
+    this.#quiet = landed && still && lies ? this.#quiet + 1 : 0;
+    // Nobody rests on his knees, upright or with his rear in the air: he is pushed over harder until he falls.
+    const afloat = left.hip.y < this.#water;
+    const kneels = seat > 0.3 && !left.hip.lies && !right.hip.lies && !afloat;
+    const stuck = this.#quiet >= 10 || (!lies && this.#elapsed - this.#pushed > 2.5);
+    if (!kneels) this.#propped = 0;
+    else if (stuck || this.#propped) {
+      this.#propped++;
+      this.#quiet = 0;
+    }
   }
 
   /** Joints are not oiled: the two ends of a limb lose a part of their speed against each other. A knee that stands up stays up. */
@@ -1162,7 +1211,8 @@ export class PhysicalBoneSimulator3D {
     const [armL, armR] = this.#arms;
     for (const { a, b, rub } of this.#links) {
       if (!rub) continue;
-      const arm = a === armL.shoulder || a === armR.shoulder || a === armL.elbow || a === armR.elbow;
+      const arm =
+        a === armL.shoulder || a === armR.shoulder || a === armL.elbow || a === armR.elbow;
       const stiff = this.#elapsed < 0.5 && !arm ? 0.015 : rub;
       const x = (b.x - b.lx - a.x + a.lx) * stiff;
       const y = (b.y - b.ly - a.y + a.ly) * stiff;
@@ -1237,9 +1287,7 @@ export class PhysicalBoneSimulator3D {
         p.now
           .copy(this.#seat)
           .applyQuaternion(pelvis.turn)
-          .add(
-            this.#aim.set((hipL.x + hipR.x) / 2, (hipL.y + hipR.y) / 2, (hipL.z + hipR.z) / 2),
-          );
+          .add(this.#aim.set((hipL.x + hipR.x) / 2, (hipL.y + hipR.y) / 2, (hipL.z + hipR.z) / 2));
       if (p.frame) p.turn.copy(p.frame.turn);
       else if (on && p.boot) this.#hangFoot(p, on, p.boot);
       else if (on && p.to && p.axis) {

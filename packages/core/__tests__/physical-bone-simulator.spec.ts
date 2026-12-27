@@ -10,25 +10,26 @@ const STEP = 1 / 60;
 const flat = () => 0;
 
 /** [bone, parent, world position] of a standing man who faces +z, his left side at +x. */
-const MAN: readonly (readonly [HumanoidBone, HumanoidBone | undefined, number, number, number])[] = [
-  ["Hips", undefined, 0, 0.95, 0],
-  ["Spine", "Hips", 0, 1.05, -0.01],
-  ["Chest", "Spine", 0, 1.18, -0.02],
-  ["Neck", "Chest", 0, 1.48, -0.02],
-  ["Head", "Neck", 0, 1.57, 0],
-  ...([1, -1] as const).flatMap((n) => {
-    const side = n > 0 ? "Left" : "Right";
-    return [
-      [`${side}UpperArm`, "Chest", 0.18 * n, 1.42, -0.02],
-      [`${side}LowerArm`, `${side}UpperArm`, 0.24 * n, 1.15, -0.03],
-      [`${side}Hand`, `${side}LowerArm`, 0.26 * n, 0.92, 0.06],
-      [`${side}UpperLeg`, "Hips", 0.1 * n, 0.91, 0],
-      [`${side}LowerLeg`, `${side}UpperLeg`, 0.11 * n, 0.49, 0.03],
-      [`${side}Foot`, `${side}LowerLeg`, 0.11 * n, 0.09, -0.02],
-      [`${side}Toes`, `${side}Foot`, 0.12 * n, 0.02, 0.12],
-    ] as const;
-  }),
-];
+const MAN: readonly (readonly [HumanoidBone, HumanoidBone | undefined, number, number, number])[] =
+  [
+    ["Hips", undefined, 0, 0.95, 0],
+    ["Spine", "Hips", 0, 1.05, -0.01],
+    ["Chest", "Spine", 0, 1.18, -0.02],
+    ["Neck", "Chest", 0, 1.48, -0.02],
+    ["Head", "Neck", 0, 1.57, 0],
+    ...([1, -1] as const).flatMap((n) => {
+      const side = n > 0 ? "Left" : "Right";
+      return [
+        [`${side}UpperArm`, "Chest", 0.18 * n, 1.42, -0.02],
+        [`${side}LowerArm`, `${side}UpperArm`, 0.24 * n, 1.15, -0.03],
+        [`${side}Hand`, `${side}LowerArm`, 0.26 * n, 0.92, 0.06],
+        [`${side}UpperLeg`, "Hips", 0.1 * n, 0.91, 0],
+        [`${side}LowerLeg`, `${side}UpperLeg`, 0.11 * n, 0.49, 0.03],
+        [`${side}Foot`, `${side}LowerLeg`, 0.11 * n, 0.09, -0.02],
+        [`${side}Toes`, `${side}Foot`, 0.12 * n, 0.02, 0.12],
+      ] as const;
+    }),
+  ];
 
 const godot = (role: HumanoidBone): string => role;
 const MIXAMO: Partial<Record<string, string>> = {
@@ -121,6 +122,29 @@ describe("PhysicalBoneSimulator3D", () => {
         }
   });
 
+  it("comes down in every fall: nobody stays on his knees with his rear in the air", () => {
+    const hill = (x: number, z: number) => 0.13 * x - 0.09 * z;
+    for (const ground of [flat, hill])
+      for (const scale of [0.7, 1, 1.2])
+        for (const z of [1, -1])
+          for (let seed = 0; seed <= 1; seed += 0.1)
+            for (const death of [
+              { hit: shot("head", z) },
+              { hit: shot("chest", z) },
+              { hit: shot("leg", z) },
+              { velocity: { x: 0, y: 4, z: 3 * z } },
+              {},
+            ]) {
+              const { at, steps } = fall({ ground, seed, ...death }, { scale });
+              const label = `${JSON.stringify(death)} ${scale} ${seed} ${ground.name}`;
+              for (const [role, most] of [["Hips", 0.35], ["Head", 0.45]] as const) {
+                const { x, y, z: deep } = at(role);
+                expect((y - ground(x, deep)) / scale, `${role} ${label}`).toBeLessThan(most);
+              }
+              expect(steps, label).toBeLessThan(330);
+            }
+  });
+
   it("keeps the length of every limb and scales with the man", () => {
     for (const scale of [0.6, 1, 1.4]) {
       const standing = rig(godot, scale);
@@ -148,7 +172,9 @@ describe("PhysicalBoneSimulator3D", () => {
   });
 
   it("goes over differently for another seed and the same way for the same seed", () => {
-    const [a, again, b] = [0.1, 0.1, 0.9].map((seed) => fall({ hit: shot("chest"), seed }).at("Head"));
+    const [a, again, b] = [0.1, 0.1, 0.9].map((seed) =>
+      fall({ hit: shot("chest"), seed }).at("Head"),
+    );
     expect(a).toEqual(again);
     expect((a as Vector3).distanceTo(b as Vector3)).toBeGreaterThan(0.1);
   });
@@ -169,7 +195,9 @@ describe("PhysicalBoneSimulator3D", () => {
       const { root, at } = rig();
       const man = new PhysicalBoneSimulator3D(root, { ground: () => -50, ankleAngle });
       for (let i = 0; i < 40; i++) man.step(STEP);
-      return at("LeftFoot").sub(at("LeftLowerLeg")).angleTo(at("LeftToes").sub(at("LeftFoot")));
+      return at("LeftFoot")
+        .sub(at("LeftLowerLeg"))
+        .angleTo(at("LeftToes").sub(at("LeftFoot")));
     };
     expect(ankle(0.4)).toBeCloseTo(0.4, 2);
     expect(ankle(1.2)).toBeCloseTo(1.2, 2);
@@ -190,7 +218,11 @@ describe("PhysicalBoneSimulator3D", () => {
     const { root, at } = rig();
     const previousPose = PhysicalBoneSimulator3D.capture(root);
     root.position.x = 3 * STEP;
-    const man = new PhysicalBoneSimulator3D(root, { ground: flat, hit: shot("chest"), previousPose });
+    const man = new PhysicalBoneSimulator3D(root, {
+      ground: flat,
+      hit: shot("chest"),
+      previousPose,
+    });
     const start = at("Hips").x;
     for (let i = 0; i < 10; i++) man.step(STEP);
     expect(at("Hips").x - start).toBeGreaterThan(0.3);
@@ -205,12 +237,12 @@ describe("PhysicalBoneSimulator3D", () => {
     });
     for (const role of JOINTS) expect(at(role).z, role).toBeGreaterThan(-0.3);
 
-    const alone = fall({ hit: shot("chest", 1) });
-    const middle = alone.simulator.trunk.from.z;
-    const body = { from: new Vector3(-0.3, 0.13, middle), to: new Vector3(0.3, 0.13, middle) };
-    const upon = fall({ hit: shot("chest", 1), bodies: [body] });
-    const top = ({ simulator: { trunk } }: typeof upon) => Math.max(trunk.from.y, trunk.to.y);
-    expect(top(upon)).toBeGreaterThan(top(alone) + 0.05);
+    const pile = [-1, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1].map((z) => ({
+      from: new Vector3(-0.8, 0.13, z),
+      to: new Vector3(0.8, 0.13, z),
+    }));
+    const { trunk } = fall({ hit: shot("chest", 1), bodies: pile }).simulator;
+    expect(Math.min(trunk.from.y, trunk.to.y)).toBeGreaterThan(0.3);
 
     const sink = (waterLevel?: number) => {
       const man = rig();
