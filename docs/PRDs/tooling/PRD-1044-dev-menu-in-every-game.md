@@ -24,13 +24,13 @@ Every web game, published builds included, opens the same menu with one shortcut
 
 ### Phase 1 — Menu and notice
 
-- [x] Engine, fallback reason, card, frame rate, time split, limit verdict, files, long tasks and log in one panel. proof: `dev-menu.spec.ts` 12 passed; Omaha Beach store build with this core, Brave, RTX 2080, 60 Hz, 2026-12-26: all lines filled while playing, pointer lock kept, panel file absent before first use
-- [x] A visible notice after a fallback to Three.js, silent for a forced fallback and for automated browsers. proof: `dev-menu.spec.ts`; Omaha Beach store build with this core, Brave, RTX 2080, 60 Hz, 2026-12-26: notice with reason after a device-lost mark, none for `?tnWebglFallback=1`, Restart returned to Wasm
+- [x] Engine, fallback reason, card, frame rate, time split, limit verdict, files, long tasks and log in one panel. proof: `dev-menu.spec.ts` 12 passed; a private game: store build with this core, Brave, RTX 2080, 60 Hz, 2026-12-26: all lines filled while playing, pointer lock kept, panel file absent before first use
+- [x] A visible notice after a fallback to Three.js, silent for a forced fallback and for automated browsers. proof: `dev-menu.spec.ts`; a private game: store build with this core, Brave, RTX 2080, 60 Hz, 2026-12-26: notice with reason after a device-lost mark, none for `?tnWebglFallback=1`, Restart returned to Wasm
 
 ### Phase 2 — Recorder
 
-- [x] The shortcut starts and stops a recording. It saves the measurements as JSON and the picture as video. proof: Omaha Beach store build with this core, Brave, RTX 2080, 60 Hz, 2026-12-26: 16 s gave a 27 kB JSON (978 frames, 4 windows) and an 8 MB H.264 video, 1632x870
-- [x] Both shortcuts can be changed, survive a reload and can be reset. proof: Omaha Beach store build with this core, Brave, RTX 2080, 60 Hz, 2026-12-26: new keys worked, old key did nothing, the key survived a reload, Reset restored the defaults
+- [x] The shortcut starts and stops a recording. It saves the measurements as JSON and the picture as video. proof: a private game: store build with this core, Brave, RTX 2080, 60 Hz, 2026-12-26: 16 s gave a 27 kB JSON (978 frames, 4 windows) and an 8 MB H.264 video, 1632x870
+- [x] Both shortcuts can be changed, survive a reload and can be reset. proof: a private game: store build with this core, Brave, RTX 2080, 60 Hz, 2026-12-26: new keys worked, old key did nothing, the key survived a reload, Reset restored the defaults
 
 - [ ] The video has the game's sound, 60 pictures per second and MP4 where the browser can write it. The HUD hides while recording and a pause menu stays visible (João, 2026-12-26: "it should auto hide hud on recording"). proof: browser run that reads the file
 
