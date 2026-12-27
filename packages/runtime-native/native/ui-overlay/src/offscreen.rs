@@ -2725,7 +2725,10 @@ requestAnimationFrame(next);
     fn the_mailbox_learns_how_long_the_games_frames_take() {
         let mailbox = Mailbox::default();
         assert_eq!(mailbox.game_pacing().1, Duration::ZERO, "nothing learned before two frames");
+        // The clock starts here, and microsecond 0 stands for "none yet", as a time and as a length.
+        std::thread::sleep(Duration::from_millis(1));
         mailbox.acquire();
+        std::thread::sleep(Duration::from_millis(1));
         mailbox.acquire();
         let first = mailbox.game_pacing().1;
         std::thread::sleep(Duration::from_millis(30));
