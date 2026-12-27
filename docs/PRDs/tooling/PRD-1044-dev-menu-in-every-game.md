@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1044 — A developer menu with a recorder in every game
 
-**Status:** PARTIAL — web pages done, worker proof and native open
+**Status:** PARTIAL — web pages and worker games done, native open
 **Priority:** P1 — a slow published game cannot say which engine runs or what limits it.
 **Owner:** João (2026-12-26: "it cant fallback to threejs and not tell me", "we need some sort of development console in all TN games", "Should be shipped to all games for debugging")
 **Depends on:** none
@@ -39,7 +39,7 @@ Every web game, published builds included, opens the same menu with one shortcut
 
 ### Phase 3 — Worker and native games
 
-- [ ] A worker game shows the same numbers through its page. The relay and its `devMenu: false` switch exist and the switch has a unit test. A run of a real worker game is open.
+- [x] A worker game shows the same numbers through its page, and records. proof: the starter template with this core, Brave 158, Intel Iris Xe, 2026-12-26: all lines filled, 12 s video with 713 pictures (59 per second) and sound. With an outdated Wasm file the menu says that the page runs on Three.js
 - [ ] A native game opens the same menu. **Native games have no menu yet**: the panel is DOM and the native host has none.
 
 ## Cost
