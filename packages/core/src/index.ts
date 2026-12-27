@@ -1598,6 +1598,18 @@ export { loadAll } from "./streaming.js";
  * @example const gun = await new GLTFLoader().loadAsync("/gun.glb"); void uploadTextures(ctx.renderer.raw, gun.scene);
  */
 export { uploadTextures } from "./streamed-textures.js";
+/**
+ * Start external model loads early and hand each decoded scene to one owner. Textures warm
+ * through the renderer's existing upload queue. Scope the queue to one scene.
+ * @situation start GLTFLoader downloads before building a level that edits each loaded model
+ * @situation overlap model decoding and texture uploads with independent loading work
+ * @constraint the first loadAsync takes a staged result or its error. Subsequent calls load fresh models
+ * @constraint only preload paths you will claim. Unclaimed results live as long as the queue
+ * @override use ctx.assets.model for shared cached assets or share one returned promise for read-only consumers
+ * @example const models = createModelQueue(new GLTFLoader(), ctx.renderer.raw);
+ * models.preload(["/tree.glb"]); const tree = await models.loadAsync("/tree.glb");
+ */
+export { createModelQueue } from "./streamed-textures.js";
 export type { ILoadAllOptions, ILoadAllProgress } from "./streaming.js";
 export { warmUpScene } from "./warmup.js";
 export type {

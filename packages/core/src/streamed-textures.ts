@@ -182,3 +182,41 @@ export async function uploadTextures(renderer: unknown, root: Object3D | Texture
   );
   return turn;
 }
+
+/** Stage externally decoded models for a single mutable consumer each. */
+export function createModelQueue<T extends { scene: Object3D }>(
+  loader: { loadAsync(path: string, progress?: (event: ProgressEvent) => void): Promise<T> },
+  renderer: unknown,
+): {
+  preload(paths: readonly string[], progress?: (event: ProgressEvent) => void): void;
+  loadAsync(path: string): Promise<T>;
+} {
+  const pending = new Map<string, Promise<T>>();
+  async function load(path: string, progress?: (event: ProgressEvent) => void): Promise<T> {
+    const model = await loader.loadAsync(path, progress);
+    void uploadTextures(renderer, model.scene).catch(() => undefined);
+    return model;
+  }
+  return {
+    preload(paths, progress) {
+      for (const path of paths) {
+        if (pending.has(path)) continue;
+        // Reserve before starting. A synchronous loader callback can itself request the model.
+        let start!: () => void;
+        const file = new Promise<T>((resolve) => {
+          start = () => resolve(load(path, progress));
+        });
+        pending.set(path, file);
+        // The owner still sees the original rejection when it takes this file.
+        void file.catch(() => undefined);
+        start();
+      }
+    },
+    loadAsync(path) {
+      const file = pending.get(path);
+      if (!file) return load(path);
+      pending.delete(path);
+      return file;
+    },
+  };
+}

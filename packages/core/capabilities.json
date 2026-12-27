@@ -3404,6 +3404,33 @@
 {
 "aliases": [],
 "constraints": [
+"the first loadAsync takes a staged result or its error. Subsequent calls load fresh models",
+"only preload paths you will claim. Unclaimed results live as long as the queue"
+],
+"example": "const models = createModelQueue(new GLTFLoader(), ctx.renderer.raw);\nmodels.preload([\"/tree.glb\"]); const tree = await models.loadAsync(\"/tree.glb\");",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": [
+"use ctx.assets.model for shared cached assets or share one returned promise for read-only consumers"
+],
+"package": "@threenative/core",
+"members": [
+"loader: { loadAsync(path: string, progress?: (event: ProgressEvent) => void): Promise<T> }",
+"renderer: unknown"
+],
+"signature": "export function createModelQueue<T extends { … }",
+"situations": [
+"start GLTFLoader downloads before building a level that edits each loaded model",
+"overlap model decoding and texture uploads with independent loading work"
+],
+"source": "node_modules/@threenative/core/src/streamed-textures.ts",
+"summary": "Start external model loads early and hand each decoded scene to one owner. Textures warm through the renderer's existing upload queue. Scope the queue to one scene.",
+"supersedes": [],
+"symbol": "createModelQueue"
+},
+{
+"aliases": [],
+"constraints": [
 "the capture is bounded and incomplete when the backend cannot expose an observation"
 ],
 "example": "const capture = game.runtime.pipelineCensus?.();\n// The game normally reaches this through `runtime.pipelineCensus`; direct construction exists\n// for renderer adapters and contract tests, not for gameplay.",
@@ -5780,6 +5807,7 @@
 "package": "@threenative/core",
 "members": [
 "parts: Iterable<IMergePart>",
+"options.verticesPerPart?: number",
 "options.label: string",
 "options.preserve?: readonly (\"uv\" | \"normal\")[]"
 ],
