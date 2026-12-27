@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { linkConfigLoader } from "../../../test-support/config-loader.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { bundleNativeEngine } from "../../runtime-native/scripts/bundle-native-engine.mjs";
+// @ts-expect-error The library fetcher is a plain .mjs script with no declaration file.
 import { WPE_WEBKIT, carriedWebkit } from "../../runtime-native/scripts/carry-wpe.mjs";
 import {
   GSTREAMER_PLUGINS,

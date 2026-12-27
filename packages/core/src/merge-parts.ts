@@ -730,19 +730,19 @@ function writeChannel(
       ? { array: ZERO_VERTEX, count: width - count, itemSize: 3, offset: 0, scale: 0, stride: 0 }
       : undefined;
   if (name === "position") {
-    // quality-allow: Matrix4 has sixteen entries.
     const elements =
+      // quality-allow: Matrix4 has sixteen entries.
       matrix === undefined ? null : (matrix.elements as unknown as PlacementElements);
     writePosition(channel, indices, elements, values, at);
     if (pad) writePosition(pad, null, elements, values, at + count * 3);
     return;
   }
   if (name === "normal") {
-    // quality-allow: Matrix3 has nine entries.
     const elements =
       matrix === undefined
         ? null
-        : (new Matrix3().getNormalMatrix(matrix).elements as unknown as NormalElements);
+        : // quality-allow: Matrix3 has nine entries.
+          (new Matrix3().getNormalMatrix(matrix).elements as unknown as NormalElements);
     writeNormal(channel, indices, elements, scratchOf(channel.array), values, at);
     if (pad) writeNormal(pad, null, elements, null, values, at + count * 3);
     return;
