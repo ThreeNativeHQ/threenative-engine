@@ -47,6 +47,7 @@ The defaults are the numbers that João approved in the game. Every one is a nam
 - 2026-12-26 (agent): the solver is TypeScript in core, like `SpringBoneChain3D`, not C++. Ground and walls are callbacks into the game, called once per joint and step, and a body costs little (next line). Moving it to C++ needs a ground query that C++ can answer by itself.
 - 2026-12-26 (agent): the cost of one step, with the write of the bones, as the mean of 90 steps from a cold start on the Intel laptop while other jobs used all of its 16 threads. Web: 0.10 ms for 1 body, 0.51 ms for 8, 1.33 ms for 20 (0.06, 0.27 and 0.68 ms in a run with less load). Desktop player: 0.47, 1.62 and 2.58 ms. The solver alone takes about 0.01 ms for each body and step in Node, so most of this is the bones and the cold start. A body that settled costs nothing.
 - 2026-12-26 (agent): a leg that balances in the air is let go. The guard that stops a dead man from kicking also held that leg up for ever: 47 of 2,700 falls from mid stride ended so, now none.
+- 2026-12-26 (João): a shot man must not fall "like a completely liveless body, instantly", except perhaps after a head shot. The option `liveliness` (0 to 1) keeps him on his feet for a while: he staggers after his weight, bows, holds the wound, sinks to his knees and puts his hands out. The default stays 0, the approved fall, and the game picks a value for each hit. Measured on the game's rig over 49 falls for each value: his hips stay above 0.5 m for 0.33 s at 0, 0.68 s at 0.5 and 1.22 s at 1.
 
 ## Execution Phases
 
