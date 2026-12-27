@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { linkConfigLoader } from "../../../test-support/config-loader.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { bundleNativeEngine } from "../../runtime-native/scripts/bundle-native-engine.mjs";
-import { carriedWebkit } from "../../runtime-native/scripts/carry-wpe.mjs";
+import { WPE_WEBKIT, carriedWebkit } from "../../runtime-native/scripts/carry-wpe.mjs";
 import {
   GSTREAMER_PLUGINS,
   collectGstreamer,
@@ -25,7 +25,7 @@ import { build, engineDesktopPlayer, enginePlayerSupportsWebUi } from "../src/bu
 
 const roots: string[] = [];
 // A package with a page carries WPE WebKit: no test downloads it.
-beforeEach(() => vi.stubEnv("THREENATIVE_WPE_WEBKIT", "/dev/null/wpe"));
+beforeEach(() => vi.stubEnv("THREENATIVE_WPE_WEBKIT", "none"));
 afterEach(async () => {
   vi.unstubAllEnvs();
   await Promise.all(roots.splice(0).map((root) => rm(root, { force: true, recursive: true })));
@@ -446,6 +446,7 @@ describe("packageEngineDesktop", () => {
 });
 
 describe("the WPE WebKit of a Linux desktop package", () => {
+  beforeEach(() => vi.stubEnv("THREENATIVE_WPE_WEBKIT", ""));
   const pack = async (root: string, platform: string, webkit: () => Promise<string>, ui = true) => {
     await mkdir(path.join(root, "ui"), { recursive: true });
     await writeFile(path.join(root, "ui/index.html"), "<!doctype html>");
@@ -469,7 +470,6 @@ describe("the WPE WebKit of a Linux desktop package", () => {
     return output;
   };
   it("comes from the pinned archive once, and is refused with another checksum", async () => {
-    vi.stubEnv("THREENATIVE_WPE_WEBKIT", "");
     const root = await temp("threenative-wpe-");
     await mkdir(path.join(root, "tree/wpe/lib"), { recursive: true });
     await writeFile(path.join(root, "tree/wpe/lib/libWPEWebKit-2.0.so.1"), "webkit");
@@ -494,24 +494,36 @@ describe("the WPE WebKit of a Linux desktop package", () => {
     }
     expect(asked).toBe(2);
   });
-  it("is not in a package without a web HUD or for another system, and a build without it still ends", async () => {
+  it("is not in a package without a web HUD, for another system, or that asked for none", async () => {
     const root = await temp("threenative-wpe-");
-    const none = async () => {
+    const offline = async () => {
       throw new Error("offline");
     };
     for (const [platform, ui] of [
       ["win32", true],
       ["linux", false],
-      ["linux", true],
     ] as const)
-      expect(existsSync(path.join(await pack(root, platform, none, ui), "wpe"))).toBe(false);
+      expect(existsSync(path.join(await pack(root, platform, offline, ui), "wpe"))).toBe(false);
     vi.stubEnv("THREENATIVE_WPE_WEBKIT", "none");
-    let asked = false;
-    await pack(root, "linux", async () => {
-      asked = true;
-      return root;
-    });
-    expect(asked).toBe(false);
+    expect(existsSync(path.join(await pack(root, "linux", offline), "wpe"))).toBe(false);
+  });
+  it("stops the build when it cannot be had, and names the way out", async () => {
+    const root = await temp("threenative-wpe-");
+    const offline = async () => {
+      throw new Error("offline");
+    };
+    await expect(pack(root, "linux", offline)).rejects.toThrow(/offline.*"none"/u);
+  });
+  it("only warns where no archive exists", async () => {
+    const root = await temp("threenative-wpe-");
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const output = await pack(root, "linux", () => carriedWebkit({ arch: "arm64" }));
+    expect(existsSync(path.join(output, "wpe"))).toBe(false);
+    expect(warned.mock.calls.flat().join()).toContain("TN_WPE_MISSING");
+    warned.mockRestore();
+  });
+  it("is pinned by a checksum", () => {
+    expect(WPE_WEBKIT.sha256).toMatch(/^[0-9a-f]{64}$/u);
   });
 });
 

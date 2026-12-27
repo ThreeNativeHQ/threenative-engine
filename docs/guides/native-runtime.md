@@ -127,7 +127,7 @@ The container does not ship the web view or windowing stack. The player's machin
 
 | OS | Player prerequisite |
 | --- | --- |
-| Linux | GTK 3 and GStreamer, which each desktop has. The package carries WPE WebKit for the web HUD in `wpe/` (`THREENATIVE_WPE_WEBKIT=none` at the build leaves it out). Where that cannot run, or with `TN_UI_WPE=0`, the HUD uses the system's WebKitGTK 4.1 and costs the game about 5 ms more a frame. Games on `engine: "threejs"` need WebKitGTK 4.1 |
+| Linux | GTK 3 and GStreamer, which each desktop has. The package carries WPE WebKit for the web HUD in `wpe/` (`THREENATIVE_WPE_WEBKIT=none` at the build leaves it out). No such copy exists for Linux arm64 yet, so a package there needs WebKitGTK 4.1. Where that cannot run, or with `TN_UI_WPE=0`, the HUD uses the system's WebKitGTK 4.1 and costs the game about 5 ms more a frame. Games on `engine: "threejs"` need WebKitGTK 4.1 |
 | Windows | WebView2 Evergreen Runtime, when WebUI is selected. The installer adds it if missing. |
 | macOS | System WebKit, included with macOS |
 

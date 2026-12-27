@@ -30,12 +30,13 @@ mkdir -p pack/wpe/lib pack/wpe/libexec pack/wpe/licenses
 cp -L out/wpe/lib/libWPEWebKit-2.0.so.1 pack/wpe/lib/
 cp out/wpe/libexec/WPE*Process out/wpe/lib/wpe-webkit-2.0/injected-bundle/libWPEInjectedBundle.so pack/wpe/libexec/
 # What each desktop has, and what the player's GTK or the graphics driver already holds in the process, stays the
-# system's: a second copy of GLib or of the GL loader breaks both. The rest has other names on other systems.
-SYSTEM='^(ld-linux|lib(c|m|dl|rt|pthread|resolv|stdc\+\+|gcc_s|atomic|glib-2|gio-2|gobject-2|gmodule-2|gthread-2|gst.*|atk.*|atspi|epoxy|EGL|GL.*|gbm|drm|wayland-.*|X.*|xcb.*|xkbcommon|fontconfig|freetype|harfbuzz|cairo.*|dbus-1|systemd|udev|expat|z|mount|blkid|selinux|orc.*)[.-])'
+# system's: a second copy of GLib or of the GL loader breaks both. The default GNOME and KDE of Ubuntu 24.04, Debian 13
+# and Fedora have all of these. The rest has other names on other systems.
+SYSTEM='^(ld-linux|lib(c|m|dl|rt|pthread|resolv|stdc\+\+|gcc_s|atomic|glib-2|gio-2|gobject-2|gmodule-2|gthread-2|gst(reamer|allocators|app|audio|base|fft|gl|pbutils|tag|video)-1|atk.*|atspi|epoxy|EGL|GL.*|gbm|drm|wayland-.*|X.*|xcb.*|xkbcommon|fontconfig|freetype|harfbuzz|cairo.*|dbus-1|systemd|udev|expat|z|mount|blkid|selinux|orc.*)[.-])'
 for file in pack/wpe/lib/libWPEWebKit-2.0.so.1 pack/wpe/libexec/*; do
   ldd "$file" | awk '$2 == "=>" && $3 ~ /^\// { print $1, $3 }'
 done | sort -u | while read -r name path; do
-  [[ $name =~ $SYSTEM ]] && continue
+  [[ $name =~ $SYSTEM && $name != libharfbuzz-icu.* ]] && continue # no desktop has that one
   [ -f "pack/wpe/lib/$name" ] || cp -L "$path" "pack/wpe/lib/$name"
   # Debian's notice of the package that owns the file.
   owner=$(dpkg -S "$(readlink -f "$path")" 2>/dev/null || dpkg -S "${path#/usr}" 2>/dev/null || dpkg -S "$path")

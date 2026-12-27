@@ -158,6 +158,16 @@ export async function packageEngineDesktop(
       `TN_ENGINE_PLAYER_MISSING: engine "threenative" on desktop needs the engine player (${PLAYER}) at ${player ?? "(not set)"}. The first \`threenative build --target desktop\` downloads it (about 118 MiB, checksum-verified) unless THREENATIVE_ENGINE_PLAYER names a local file; build one from an engine checkout: run \`node scripts/download-deps.mjs\` and \`node scripts/build-native-physics.mjs --desktop\` first (every desktop preset enables native physics), and for a Linux or Windows web HUD \`node scripts/build-native-ui-overlay.mjs\` (CMake needs that library before it accepts the flag), then \`cmake --preset <platform> -B build/tn-engine-ui -DTN_ENGINE_ONLY=ON -DTN_ENGINE_PLAYER=ON -DTN_ENGINE_PLAYER_UI_OVERLAY=ON\`; on macOS or with a \"native\" HUD use the same command without the overlay flag (a web HUD on macOS needs engine: \"threejs\"), then \`cmake --build build/tn-engine-ui --target tn-native-engine-player-v8\` (the legacy host's \`native:build\` does not produce it), or set engine: "threejs" in threenative.config.ts to package with the legacy host.`,
     );
   }
+  // Before the build, so that a failed download costs nothing.
+  let carried;
+  if (ui && platform === "linux" && process.env.THREENATIVE_WPE_WEBKIT !== "none") {
+    try {
+      carried = await webkit();
+    } catch (error) {
+      throw new Error(`TN_WPE_MISSING: the package needs WPE WebKit for its web HUD: ${error.message}. Build again online, set THREENATIVE_WPE_WEBKIT to a directory that holds it, or to "none" for a package without it: its HUD then costs each frame more, and does not show on a system without WebKitGTK 4.1.`, { cause: error });
+    }
+    if (!carried) console.warn(`TN_WPE_MISSING: no WPE WebKit is built for Linux ${process.arch}, so the web HUD of this package needs the player's system to have WebKitGTK 4.1.`);
+  }
   rmSync(output, { force: true, recursive: true });
   mkdirSync(output, { recursive: true });
   const outfile = join(output, "game.js");
@@ -169,13 +179,7 @@ export async function packageEngineDesktop(
     if (!existsSync(join(ui, "index.html")))
       throw new Error(`TN_UI_BUNDLE_MISSING: ${ui} has no index.html, which is the page the overlay loads.`);
     cpSync(ui, join(output, "ui"), { recursive: true });
-    if (platform === "linux" && process.env.THREENATIVE_WPE_WEBKIT !== "none") {
-      try {
-        cpSync(await webkit(), join(output, "wpe"), { recursive: true, dereference: true });
-      } catch (error) {
-        console.warn(`TN_WPE_MISSING: the package carries no WPE WebKit, so its HUD is the slower one where the player's system has none. Set THREENATIVE_WPE_WEBKIT to a directory that holds it. ${error.message}`);
-      }
-    }
+    if (carried) cpSync(carried, join(output, "wpe"), { recursive: true, dereference: true });
     // WebKit plays a page's media with GStreamer, and not every Linux system has the plugins.
     if (platform === "linux" && readdirSync(ui, { recursive: true }).some((file) => MEDIA_FILE.test(String(file)))) {
       try {

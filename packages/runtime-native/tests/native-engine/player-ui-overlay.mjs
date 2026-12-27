@@ -9,7 +9,7 @@
 // Runs on the runner's own Xvfb (COMPOSITE and SHAPE), like the render goldens:
 //   node packages/runtime-native/tests/native-engine/player-ui-overlay.mjs <tn-native-engine-player-v8>
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -102,9 +102,13 @@ const artifacts = resolve(work, "artifacts");
 mkdirSync(resolve(work, "config/gtk-3.0"), { recursive: true });
 writeFileSync(resolve(work, "config/gtk-3.0/settings.ini"), "[Settings]\ngtk-application-prefer-dark-theme=1\ngtk-font-name=Sans 15\n");
 const desktop = { XDG_CONFIG_HOME: resolve(work, "config"), LC_ALL: "pt_BR.UTF-8", LANGUAGE: "", GTK_THEME: "" };
+// WebKit's own word on its sandbox: while the page lives, its process has bwrap among its parents.
+const processes = resolve(work, "processes.txt");
+const watch = spawn("sh", ["-c", `while sleep 0.3; do echo; ps -eo pid=,ppid=,comm=; done > "${processes}"`], { detached: true, stdio: "ignore" });
 const run = spawnSync(process.execPath, [resolve(repo, "packages/playtest/dist/runner/cli.js"), scenario,
   "--target", "desktop", "--executable", resolve(executable), "--host-arg", outfile, "--artifacts", artifacts],
 { encoding: "utf8", maxBuffer: 1 << 28, env: { ...process.env, ...desktop, SDL_AUDIO_DRIVER: "dummy", TN_PLAYER_METRICS: "1" } });
+process.kill(-watch.pid);
 writeFileSync(resolve(work, "runner.stdout.json"), run.stdout);
 writeFileSync(resolve(work, "runner.stderr.log"), run.stderr);
 let report = {};
@@ -120,6 +124,19 @@ assert.doesNotMatch(logged, /-CRITICAL \*\*/u, `GTK or GLib logged a fault: ${wh
 const slow = logged.includes('TN_UI_PAGE:{"engine":"webkitgtk"') && process.env.TN_UI_WPE !== "0" ? 1 : 0;
 assert.equal([...logged.matchAll(/^Warning: TN_UI_PAGE_SLOW: the HUD runs on the slower WebKitGTK page: \S/gmu)].length, slow, `the warning of the slower page: ${why}`);
 if (process.env.TN_UI_PAGE_ENGINE) assert.ok(logged.includes(`TN_UI_PAGE:{"engine":"${process.env.TN_UI_PAGE_ENGINE}"`), `another page than ${process.env.TN_UI_PAGE_ENGINE} ran: ${why}`);
+const said = /TN_UI_PAGE:\{"engine":"wpe","sandbox":(true|false)\}/u.exec(logged)?.[1];
+if (said) {
+  const pages = readFileSync(processes, "utf8").split("\n\n").flatMap((sample) => {
+    const known = new Map(sample.trim().split("\n").map((line) => line.trim().split(/\s+/u)).map(([pid, parent, name]) => [pid, { parent, name }]));
+    return [...known].filter(([, { name }]) => name?.startsWith("WPEWebProcess")).map(([pid]) => {
+      const parents = [];
+      for (let at = known.get(pid)?.parent; known.has(at); at = known.get(at).parent) parents.push(at === String(process.pid) ? "this test" : known.get(at).name);
+      return parents;
+    });
+  }).filter((parents) => parents.includes("this test"));
+  assert(pages.length > 0, `the page's process was not seen: ${why}`);
+  assert(pages.every((parents) => parents.includes("bwrap") === (said === "true")), `the player says "sandbox":${said}, and the page's process runs under ${pages[0]}`);
+}
 if (process.env.TN_UI_PICTURES === "shared") {
   const pictures = [...logged.matchAll(/TN_UI_WPE:\{"pictures":"(\w+)"[^\n]*/gu)].map((line) => line[0]);
   assert(pictures.length === 1 && pictures[0].includes('"shared"'), `the page's pictures did not stay on the card: ${JSON.stringify(pictures)} ${why}`);
