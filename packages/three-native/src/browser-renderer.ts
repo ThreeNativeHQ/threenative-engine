@@ -454,6 +454,8 @@ export function defineWebRenderer(
     #frameOpen = false;
     /** The draw in flight is renderOverlay's. */
     #overlay = false;
+    #drawn = false;
+    #resizeDue = false;
     #state:
       | {
           toneMapping: number;
@@ -620,7 +622,18 @@ export function defineWebRenderer(
       return Math.max(1, Math.floor(this.#height * this.#pixelRatio));
     }
 
+    /**
+     * A browser empties a canvas when its size changes. After the first draw a new size waits for the next frame that
+     * the gate accepts, so the picture on the screen stays until its replacement: a scale change at the end of a
+     * frame, or before a declined one, showed one black picture.
+     */
     #resize(): void {
+      if (this.#drawn) this.#resizeDue = true;
+      else this.#applySize();
+    }
+
+    #applySize(): void {
+      this.#resizeDue = false;
       this.domElement.width = this.#drawWidth();
       this.domElement.height = this.#drawHeight();
       if (handles !== 0) check(module._tnw_web_resize(this.#drawWidth(), this.#drawHeight()));
@@ -749,6 +762,9 @@ export function defineWebRenderer(
         this.info.engine.frameGateSkips += 1;
         return;
       }
+      // An overlay goes over the world that this frame already drew, so the size waits for the next frame.
+      if (this.#resizeDue && !(this.#overlay && this.#frameOpen)) this.#applySize();
+      this.#drawn = true;
       if (!this.#frameOpen) {
         this.#frameOpen = true;
         // Every draw of a frame is synchronous in one task (the frame loop's callback, a warm-up timer

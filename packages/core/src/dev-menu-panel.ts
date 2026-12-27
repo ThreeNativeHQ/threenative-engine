@@ -13,6 +13,7 @@ import {
   latestDevMenuReport,
   onDevMenuReport,
   readDevMenuSettings,
+  recorderRuns,
   runningEngine,
   sameShortcut,
   shortcutOf,
@@ -685,6 +686,7 @@ function startRecording(): void {
     startedDate: new Date().toISOString(),
   };
   use("recording");
+  recorderRuns.active = true;
   closePanel?.();
   const badge = page().document.createElement("button");
   badge.id = "rec";
@@ -708,6 +710,7 @@ async function stopRecording(done: IRecording): Promise<void> {
   recording = undefined;
   done.offReports();
   release("recording");
+  recorderRuns.active = false;
   shadow().getElementById("rec")?.remove();
   const durationMs = Math.round(performance.now() - done.startedAt);
   if (done.recorder !== undefined && done.recorder.state !== "inactive") {

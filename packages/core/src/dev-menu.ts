@@ -49,6 +49,8 @@ watchSpeakers();
 export const keyCapture = { active: false };
 /** Pictures the engine drew. It skips one when the GPU falls behind, and then its canvas may read back black. */
 export const enginePictures = { drawn: 0 };
+/** True while the recorder runs. It takes time that the game does not take, so no window counts as a slow game then. */
+export const recorderRuns = { active: false };
 
 const listeners = new Set<(report: IDevMenuReport) => void>();
 export const devMenuLog: IDevMenuLogLine[] = [];

@@ -2,7 +2,7 @@ import { flushAnimationTicks } from "./animation-batch.js";
 import { installApplicationLifecycle } from "./app-lifecycle.js";
 import { drawWorld } from "./auto-batch.js";
 import { updateClusteredMeshes } from "./clustered-mesh.js";
-import { enginePictures, noteDevMenuReport, runningEngine } from "./dev-menu.js";
+import { enginePictures, noteDevMenuReport, recorderRuns, runningEngine } from "./dev-menu.js";
 import { FrameBudget } from "./frame-budget.js";
 import { isDevLaunch } from "./game-dev-tools.js";
 import {
@@ -268,7 +268,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
               // the framework already defines as "the world is safe to show", it now includes
               // anything the game held startup for, and a host that never reaches it still gets
               // there on the bounded fallbacks inside `StartupReadiness`.
-              if (!steadyState) return;
+              if (!steadyState || reported.surface?.recording === true) return;
               const stepped = scaler.observe(reported);
               if (stepped !== undefined) renderer.setResolutionScale(stepped, scaler.scaleSource);
             },
@@ -289,6 +289,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
                 ...renderer.surface(),
                 ...(scaler === undefined ? {} : { atFloor: scaler.atFloor }),
                 compiling: compilingInWindow,
+                ...(recorderRuns.active ? { recording: true } : {}),
               };
             },
           },
