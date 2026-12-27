@@ -222,7 +222,7 @@ target_include_directories(tn_engine_probes PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/s
 set(TN_ENGINE_RENDERER_SOURCES src/engine/renderer/gpu_resources.cpp src/engine/renderer/device_state.cpp
     src/engine/renderer/presentation.cpp src/engine/renderer/package_loader.cpp
     src/engine/renderer/geometry_cache.cpp src/engine/renderer/pipeline_cache.cpp src/engine/renderer/renderer.cpp
-    src/engine/renderer/renderer_frame.cpp src/engine/renderer/renderer_material.cpp src/engine/renderer/renderer_output.cpp
+    src/engine/renderer/texture_residency.cpp src/engine/renderer/renderer_frame.cpp src/engine/renderer/renderer_material.cpp src/engine/renderer/renderer_output.cpp
     src/engine/renderer/renderer_program.cpp src/engine/renderer/renderer_shadow.cpp
     src/engine/renderer/shadows/shadow_lod_auto.cpp src/engine/renderer/shadows/virtual/gpu_pages.cpp
     src/engine/renderer/render_database.cpp src/engine/renderer/compute.cpp
@@ -665,6 +665,7 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_abi_ground_snap_apply=ground_snap_apply
     native_engine_abi_ground_snap_apply_all=ground_snap_apply_all
     native_engine_abi_billboard_face=billboard_face
+    native_engine_abi_reflection_sky=reflection_sky
     native_engine_abi_ground_snap_skips_unchanged_deferred_skeleton=ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes
     native_engine_abi_raycaster_flat_intersections=raycaster_flat_intersections_match_standard_without_handles)
 target_link_libraries(tn-native-engine-abi-test PRIVATE tn_engine_abi)

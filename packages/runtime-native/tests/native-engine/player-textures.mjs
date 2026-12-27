@@ -91,6 +91,12 @@ check(map.version === packed + 1, "one upload per needsUpdate");
 map.image = { data: new Uint16Array(4), width: 1, height: 1 };
 refuses(() => { map.needsUpdate = true; }, /image.data must be a typed array of width \\* height \\* 4 values/, "resized source");
 refuses(() => new DataTexture(new Float32Array([0.5, 0, 0, 1]), 1, 1, RGBAFormat, HalfFloatType), /binary16 bits/, "float data as half");
+// PRD-1047: the reflection sky kernel is reachable from a game on the V8 player, and refuses a short list.
+const sky = new DataTexture(null, 4, 2, RGBAFormat, HalfFloatType), painted = sky.version;
+const skyValues = Array(53).fill(1);
+sky.__tnFillReflectionSky(skyValues);
+check(sky.version === painted + 1 && sky.image.data === null, "reflection sky painted in the engine");
+refuses(() => sky.__tnFillReflectionSky(skyValues.slice(1)), /needs one array of 53 numbers/, "short reflection sky list");
 // Subclasses construct as in three, and keep the facade's source behaviour.
 class TintedData extends DataTexture { constructor(data) { super(data, 1, 1); this.tinted = true; } }
 const tinted = new TintedData(new Uint8Array([1, 2, 3, 4]));

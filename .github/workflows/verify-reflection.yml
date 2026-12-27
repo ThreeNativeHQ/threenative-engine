@@ -1,0 +1,37 @@
+name: Isolated reflection sky unit shard
+on:
+  push:
+    branches: [ci/native-coverage-b553e82]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test-unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      TN_CI_TEMPLATE_TYPECHECK_OWNER: hosted-matrix
+      TN_SUITE_PHASES: unit
+      TN_SUITE_UNIT_SHARD: "2/4"
+      TN_ORPHAN_SETTLE_SECONDS: 120
+      TN_GLTF_VALID_WORKERS: "2"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/pnpm
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          run-id: 52179521382
+          github-token: ${{ github.token }}
+          name: workspace-packages
+          path: .
+      - run: pnpm --filter @threenative/core build
+      - run: pnpm --filter strata-terrain-preview bake
+      - uses: ./.github/actions/playwright-chromium
+      - run: pnpm test

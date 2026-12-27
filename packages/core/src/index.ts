@@ -1947,6 +1947,20 @@ export type { IWaterReflectionOptions, IWaterSurfaceOptions } from "./water-surf
  */
 export { softCircleDataTexture } from "./textures.js";
 /**
+ * Paint a procedural reflection environment (dark ground, bright horizon, broken cloud, sun glow and its
+ * path on wet ground) into a 256x128 half-float equirectangular texture, in one C++ call at load.
+ * @situation polished metal looks like painted plastic because the sky picture has little contrast
+ * @situation a material needs a sun and horizon to reflect and the sky is an 8-bit image with no sun energy
+ * @situation make a procedural environment map for metal reflections from the sun and the sky colours
+ * @constraint sun direction and the four colours come from the game; every shape value is a named override
+ * @constraint assign it as `material.envMap`; the engine filters it (PMREM) like any equirectangular map
+ * @constraint call it once at load; it has no per-frame update, so make a new one when the light changes
+ * @override every number of the picture is an option: cloud, horizon, ground, shine, glow lobes, seed, size
+ * @example steel.envMap = reflectionSkyTexture({ sunDirection: sun.position, sunColor: 0xffc6a0, lowColor: 0xbdaea9, highColor: 0xadaeb8, groundColor: 0x4a4038 });
+ */
+export { reflectionSkyTexture } from "./reflection-sky.js";
+export type { IReflectionSkyOptions } from "./reflection-sky.js";
+/**
  * Set a scene's sky, fog, sun, sky/ground fill, image-based lighting, exposure and post chain from one config,
  * and get back a handle whose `dispose` restores the scene. A second call on the same scene disposes the first
  * and prints `TN_ENVIRONMENT_REPLACED`, so separate sky, fog, lighting and post files stop overriding each other.

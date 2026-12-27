@@ -1120,6 +1120,67 @@ describe("the Wasm engine's frame gate", () => {
   });
 });
 
+/**
+ * A browser empties a canvas when its size changes. A change after a drawn frame, or before a frame that the gate
+ * declines, then showed one black picture (a game that lowered its resolution scale in play).
+ */
+describe("the Wasm engine's canvas size", () => {
+  it("keeps the picture on the canvas until the next frame that draws", async () => {
+    let behind = 0;
+    const drawnWidths: number[] = [];
+    const { Renderer, canvas, scene, camera } = host(
+      (field) => (field === 11 ? behind : 0),
+      () => {
+        drawnWidths.push((canvas as { width: number }).width);
+        return 0;
+      },
+    );
+    const renderer = new Renderer({ canvas }) as {
+      autoClear: boolean;
+      init(): Promise<unknown>;
+      render(scene: unknown, camera: unknown): void;
+      setSize(width: number, height: number, updateStyle?: boolean): void;
+    };
+    const size = canvas as { width: number; height: number };
+    await renderer.init();
+    renderer.setSize(1000, 500, false);
+    expect(size.width).toBe(1000);
+    renderer.render(scene, camera);
+    renderer.setSize(500, 250, false);
+    expect([size.width, size.height]).toEqual([1000, 500]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    behind = 1;
+    renderer.render(scene, camera);
+    expect(size.width).toBe(1000);
+    behind = 0;
+    renderer.render(scene, camera);
+    expect([size.width, size.height]).toEqual([500, 250]);
+    expect(drawnWidths).toEqual([1000, 500]);
+  });
+
+  it("draws at the new size at once when a caller resizes and draws again in one task", async () => {
+    const drawnWidths: number[] = [];
+    const { Renderer, canvas, scene, camera } = host(
+      () => 0,
+      () => {
+        drawnWidths.push((canvas as { width: number }).width);
+        return 0;
+      },
+    );
+    const renderer = new Renderer({ canvas }) as {
+      init(): Promise<unknown>;
+      render(scene: unknown, camera: unknown): void;
+      setSize(width: number, height: number, updateStyle?: boolean): void;
+    };
+    await renderer.init();
+    renderer.setSize(1000, 500, false);
+    renderer.render(scene, camera);
+    renderer.setSize(500, 250, false);
+    renderer.render(scene, camera);
+    expect(drawnWidths).toEqual([1000, 500]);
+  });
+});
+
 describe("the Wasm engine's startup presentation hold", () => {
   it("keeps an incomplete world out of the meter across an overlay draw", async () => {
     let ready = 0;

@@ -6633,6 +6633,63 @@
 {
 "aliases": [],
 "constraints": [
+"sun direction and the four colours come from the game; every shape value is a named override",
+"assign it as `material.envMap`; the engine filters it (PMREM) like any equirectangular map",
+"call it once at load; it has no per-frame update, so make a new one when the light changes"
+],
+"example": "steel.envMap = reflectionSkyTexture({ sunDirection: sun.position, sunColor: 0xffc6a0, lowColor: 0xbdaea9, highColor: 0xadaeb8, groundColor: 0x4a4038 });",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": [
+"every number of the picture is an option: cloud, horizon, ground, shine, glow lobes, seed, size"
+],
+"package": "@threenative/core",
+"members": [
+"options.sunDirection: Vector3Like",
+"options.sunColor: ColorRepresentation",
+"options.lowColor: ColorRepresentation",
+"options.highColor: ColorRepresentation",
+"options.groundColor: ColorRepresentation",
+"options.width?: number",
+"options.height?: number",
+"options.seed?: number",
+"options.cloudPatches?: readonly [number, number]",
+"options.cloudDetail?: readonly [number, number]",
+"options.cloudDetailShare?: number",
+"options.cloudCurve?: number",
+"options.cloudDark?: number",
+"options.cloudLight?: number",
+"options.gradientTop?: number",
+"options.zenithShade?: number",
+"options.zenithRange?: readonly [number, number]",
+"options.horizonHaze?: readonly [number, number]",
+"options.horizonLine?: readonly [number, number]",
+"options.groundPatches?: readonly [number, number]",
+"options.groundDark?: number",
+"options.groundLight?: number",
+"options.groundSky?: readonly [number, number]",
+"options.groundNear?: readonly [number, number]",
+"options.groundShine?: number",
+"options.shineShape?: readonly [number, number]",
+"options.shinePatches?: readonly [number, number]",
+"options.sunGlow?: number",
+"options.glowDip?: number",
+"options.sunLobes?: readonly [number, number, number, number, number, number]"
+],
+"signature": "export function reflectionSkyTexture(options: IReflectionSkyOptions): DataTexture { … }",
+"situations": [
+"polished metal looks like painted plastic because the sky picture has little contrast",
+"a material needs a sun and horizon to reflect and the sky is an 8-bit image with no sun energy",
+"make a procedural environment map for metal reflections from the sun and the sky colours"
+],
+"source": "node_modules/@threenative/core/src/reflection-sky.ts",
+"summary": "Paint a procedural reflection environment (dark ground, bright horizon, broken cloud, sun glow and its path on wet ground) into a 256x128 half-float equirectangular texture, in one C++ call at load.",
+"supersedes": [],
+"symbol": "reflectionSkyTexture"
+},
+{
+"aliases": [],
+"constraints": [
 "staticness is authored, never guessed; no heuristic watches gameplay and decides for you",
 "it deletes the local and world matrix composes, not the walk itself — three 0.185 recurses into every child regardless",
 "a write deeper inside a frozen subtree must call `invalidateStatic`; `TN_RENDERLIST_VALIDATE=1` is what proves it happened"

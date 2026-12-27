@@ -21,7 +21,7 @@ const OUTPUT_HEADER_SLACK = 64 * 1024;
 /** One Basis pass; above it only UASTC is encoded, in strips. */
 export const MAX_SOURCE_TEXELS = 16 * 1024 * 1024;
 /** WebGPU's default maxTextureDimension2D squared; a tiled UASTC source may be this large. */
-const MAX_TILED_TEXELS = 8192 * 8192;
+export const MAX_TILED_TEXELS = 8192 * 8192;
 
 interface IEncodeOptions {
   readonly generateMipmap?: boolean;
