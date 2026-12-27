@@ -1604,9 +1604,9 @@ export { uploadTextures } from "./streamed-textures.js";
  * @situation start GLTFLoader downloads before building a level that edits each loaded model
  * @situation overlap model decoding and texture uploads with independent loading work
  * @constraint the first loadAsync takes a staged result or its error. Subsequent calls load fresh models
- * @constraint only preload paths you will claim. Unclaimed results live as long as the queue
+ * @constraint pass ctx.sceneResources or call dispose() to cancel pending handoffs and uploads. The external loader owns transport and resources
  * @override use ctx.assets.model for shared cached assets or share one returned promise for read-only consumers
- * @example const models = createModelQueue(new GLTFLoader(), ctx.renderer.raw);
+ * @example const models = createModelQueue(new GLTFLoader(), ctx.renderer.raw, ctx.sceneResources);
  * models.preload(["/tree.glb"]); const tree = await models.loadAsync("/tree.glb");
  */
 export { createModelQueue } from "./streamed-textures.js";
@@ -2519,3 +2519,15 @@ export { createPoseBatch } from "./animation-batch.js";
  * @example const speed = createSlowdownMonitor(); if (speed.observe(report, 60)) showPerformanceHint();
  */
 export { createSlowdownMonitor } from "./frame-budget.js";
+/**
+ * Keep world-space instances or merged pieces at their original offsets from changing ground.
+ * @situation move loose objects after local terrain edits without scanning every vertex
+ * @situation shift fixed ranges of a merged mesh together after a height change
+ * @constraint use packed Float32 buffers in world space with stable horizontal positions and counts
+ * @constraint provide conservative bounds for vertical movement. Tilt follows height changes on instances only
+ * @override give edit centres to refresh nearby pieces or omit them to refresh the entire binding
+ * @example const refresh = await bindGroundOffsets(meshes, heightAt, { radius: 5 });
+ * refresh([{ x: 2, z: 3 }]);
+ */
+export { bindGroundOffsets } from "./ground-offsets.js";
+export type { IGroundOffsetOptions } from "./ground-offsets.js";

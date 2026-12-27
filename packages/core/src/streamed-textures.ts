@@ -163,15 +163,25 @@ function picturesOf(root: Object3D | Texture): Set<Texture> {
 }
 
 export async function uploadTextures(renderer: unknown, root: Object3D | Texture): Promise<void> {
+  return warmTextures(renderer, root);
+}
+
+async function warmTextures(
+  renderer: unknown,
+  root: Object3D | Texture,
+  stopped?: () => boolean,
+): Promise<void> {
   const target = renderer as { initTexture?: (texture: Texture) => void } | null | undefined;
   if (typeof target?.initTexture !== "function") return;
   const send = async (): Promise<void> => {
+    if (stopped?.()) return;
     let since = performance.now();
     for (const texture of picturesOf(root)) {
       if (performance.now() - since >= UPLOAD_TASK_MS) {
         await yieldToHost();
         since = performance.now();
       }
+      if (stopped?.()) return;
       target.initTexture?.(texture);
     }
   };
@@ -187,34 +197,77 @@ export async function uploadTextures(renderer: unknown, root: Object3D | Texture
 export function createModelQueue<T extends { scene: Object3D }>(
   loader: { loadAsync(path: string, progress?: (event: ProgressEvent) => void): Promise<T> },
   renderer: unknown,
+  resources?: Pick<import("./scene.js").ISceneResources, "own">,
 ): {
   preload(paths: readonly string[], progress?: (event: ProgressEvent) => void): void;
   loadAsync(path: string): Promise<T>;
+  dispose(): void;
 } {
   const pending = new Map<string, Promise<T>>();
-  async function load(path: string, progress?: (event: ProgressEvent) => void): Promise<T> {
-    const model = await loader.loadAsync(path, progress);
-    void uploadTextures(renderer, model.scene).catch(() => undefined);
-    return model;
+  const waiting = new Set<(reason: Error) => void>();
+  let closed: Error | undefined;
+  const stopped = () => closed !== undefined;
+  function close(): void {
+    if (closed) return;
+    closed = Object.assign(new Error("Model queue disposed"), { name: "AbortError" });
+    pending.clear();
+    for (const reject of waiting) reject(closed);
+    waiting.clear();
+  }
+  const dispose = resources?.own("model queue", close) ?? close;
+
+  function load(
+    path: string,
+    stage: boolean,
+    progress?: (event: ProgressEvent) => void,
+  ): Promise<T> {
+    if (closed) return Promise.reject(closed);
+    let resolve!: (value: T) => void;
+    let reject!: (reason: unknown) => void;
+    const result = new Promise<T>((yes, no) => {
+      resolve = yes;
+      reject = no;
+    });
+    if (stage) {
+      // A loader may synchronously report progress and reenter this queue.
+      pending.set(path, result);
+      void result.catch(() => undefined);
+    }
+    waiting.add(reject);
+    // The external loader owns transport and decoded resources. Cancel the handoff,
+    // progress and uploads without aborting other users of its LoadingManager.
+    async function run(): Promise<void> {
+      try {
+        const model = await loader.loadAsync(
+          path,
+          progress &&
+            ((event) => {
+              if (!closed) progress(event);
+            }),
+        );
+        if (closed) return;
+        resolve(model);
+        void warmTextures(renderer, model.scene, stopped).catch(() => undefined);
+      } catch (error) {
+        reject(error);
+      } finally {
+        waiting.delete(reject);
+      }
+    }
+    void run();
+    return result;
   }
   return {
+    dispose,
     preload(paths, progress) {
       for (const path of paths) {
-        if (pending.has(path)) continue;
-        // Reserve before starting. A synchronous loader callback can itself request the model.
-        let start!: () => void;
-        const file = new Promise<T>((resolve) => {
-          start = () => resolve(load(path, progress));
-        });
-        pending.set(path, file);
-        // The owner still sees the original rejection when it takes this file.
-        void file.catch(() => undefined);
-        start();
+        if (closed) break;
+        if (!pending.has(path)) void load(path, true, progress);
       }
     },
     loadAsync(path) {
       const file = pending.get(path);
-      if (!file) return load(path);
+      if (!file) return load(path, false);
       pending.delete(path);
       return file;
     },

@@ -511,6 +511,38 @@ export function mergeParts(
   return mergeList([...parts], options, new GeometryReads());
 }
 
+/** Validate each source once, even when thousands of placements share it. */
+function checkRanges(
+  reads: GeometryReads,
+  list: readonly IMergePart[],
+  width: number,
+  label: string,
+  uv: boolean,
+): void {
+  const seen = new Set<BufferGeometry>();
+  for (const { geometry } of list) {
+    if (seen.has(geometry)) continue;
+    seen.add(geometry);
+    const count = reads.vertices(geometry);
+    const index = reads.index(geometry);
+    if (
+      !index ||
+      index.itemSize !== 1 ||
+      !count ||
+      count > width ||
+      (uv && reads.attribute(geometry, "uv")?.itemSize !== 2)
+    ) {
+      throw new Error(`mergeParts(${label}): invalid fixed range, index or UV layout.`);
+    }
+    const values = index.array;
+    for (let i = 0; i < index.count; i++) {
+      const value = values[i] as number;
+      if (!Number.isInteger(value) || value < 0 || value >= count)
+        throw new Error(`mergeParts(${label}): index outside the source vertices.`);
+    }
+  }
+}
+
 function mergeList(
   list: readonly IMergePart[],
   options: IMergePartsOptions,
@@ -541,15 +573,12 @@ function mergeList(
   const direct = fusable(reads, list, preserve, deindex);
   const width = options.verticesPerPart;
   if (width !== undefined) {
-    if (
-      !Number.isSafeInteger(width) ||
-      width < 1 ||
-      list.some((part) => reads.vertices(part.geometry) > width)
-    ) {
+    if (!Number.isSafeInteger(width) || width < 1) {
       throw new Error(
         `mergeParts(${label}): verticesPerPart must be a positive integer large enough for every part.`,
       );
     }
+    checkRanges(reads, list, width, label, preserve.includes("uv"));
     if (deindex || !direct) {
       throw new Error(
         `mergeParts(${label}): fixed ranges require indexed parts with directly readable attributes.`,

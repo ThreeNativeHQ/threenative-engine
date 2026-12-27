@@ -16,6 +16,12 @@ A shared cached scene cannot be handed out to independent callers that reparent 
 - [x] An optional verticesPerPart on mergeParts reserves fixed ranges for indexed geometry. Padding transforms with the local origin. Index offsets, colours, UVs and normals follow the same layout. Omission preserves compact packing.
 - [x] Refuse mixed indexing and short or invalid ranges. Widen the index across 65,535 vertices. See merge-parts.spec.ts.
 
+### Phase 3 — Keep each piece on locally changing terrain
+
+- [x] Bind world-space position and instance buffers to a ground callback. Refresh nearby pieces once per anchor and merge adjacent writes. See ground-offsets.spec.ts.
+- [x] Move beach bounds, radius and timber decisions into the consuming adapter. Two overlapping edits on 19 real-mesh beds used 74 ground queries instead of 18,722, with identical output bytes and upload ranges.
+- [x] Reject cross-range indices and invalid UV layouts. End outstanding handoffs and stop queued texture submissions on scene disposal. The external loader retains ownership of its transport and resources.
+
 ## Acceptance criteria
 
 - [x] The Omaha consumer removes the global loader and bespoke buffer writer. The 20 original pebble geometries across 19 beds produce identical index, position, normal, UV and colour bytes on two controlled layouts. The paired PR records measurements.

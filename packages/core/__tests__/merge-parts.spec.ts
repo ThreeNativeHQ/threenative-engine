@@ -976,3 +976,24 @@ describe("fixed vertex ranges", () => {
     expect(result.index?.getX(36)).toBe(65536);
   });
 });
+
+it("rejects indices that would draw a neighbouring fixed range or its padding", () => {
+  const geometry = new BoxGeometry();
+  geometry.setIndex([0, 1, 24]);
+  for (const verticesPerPart of [24, 30])
+    expect(() =>
+      mergeParts([{ geometry }, { geometry }], { verticesPerPart, label: "crossing" }),
+    ).toThrow(/crossing/);
+});
+
+it("refuses fixed parts whose UV widths overlap the next range", () => {
+  const geometry = new BoxGeometry();
+  geometry.setAttribute("uv", new BufferAttribute(new Float32Array(24 * 3), 3));
+  expect(() =>
+    mergeParts([{ geometry: new BoxGeometry() }, { geometry }], {
+      label: "uv width",
+      verticesPerPart: 24,
+      preserve: ["uv"],
+    }),
+  ).toThrow(/uv width/);
+});

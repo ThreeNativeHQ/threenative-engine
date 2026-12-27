@@ -2780,6 +2780,37 @@
 {
 "aliases": [],
 "constraints": [
+"use packed Float32 buffers in world space with stable horizontal positions and counts",
+"provide conservative bounds for vertical movement. Tilt follows height changes on instances only"
+],
+"example": "const refresh = await bindGroundOffsets(meshes, heightAt, { radius: 5 });\nrefresh([{ x: 2, z: 3 }]);",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": [
+"give edit centres to refresh nearby pieces or omit them to refresh the entire binding"
+],
+"package": "@threenative/core",
+"members": [
+"meshes: Iterable<Mesh>",
+"height: Height",
+"options.radius: number",
+"options.include?: (x: number, z: number) => boolean",
+"options.verticesPerPart?: (mesh: Mesh) => number",
+"options.tiltSpan?: (mesh: Mesh) => number"
+],
+"signature": "export async function bindGroundOffsets( meshes: Iterable<Mesh>, height: Height, options: IGroundOffsetOptions, ): Promise<(edits?: readonly Point[]) => void> { … }",
+"situations": [
+"move loose objects after local terrain edits without scanning every vertex",
+"shift fixed ranges of a merged mesh together after a height change"
+],
+"source": "node_modules/@threenative/core/src/ground-offsets.ts",
+"summary": "Keep world-space instances or merged pieces at their original offsets from changing ground.",
+"supersedes": [],
+"symbol": "bindGroundOffsets"
+},
+{
+"aliases": [],
+"constraints": [
 "duplicate samples, collinear triangles and invalid/incomplete triangulations throw at initialization",
 "outside 2D queries project to the nearest boundary subedge; output is borrowed scratch"
 ],
@@ -3405,9 +3436,9 @@
 "aliases": [],
 "constraints": [
 "the first loadAsync takes a staged result or its error. Subsequent calls load fresh models",
-"only preload paths you will claim. Unclaimed results live as long as the queue"
+"pass ctx.sceneResources or call dispose() to cancel pending handoffs and uploads. The external loader owns transport and resources"
 ],
-"example": "const models = createModelQueue(new GLTFLoader(), ctx.renderer.raw);\nmodels.preload([\"/tree.glb\"]); const tree = await models.loadAsync(\"/tree.glb\");",
+"example": "const models = createModelQueue(new GLTFLoader(), ctx.renderer.raw, ctx.sceneResources);\nmodels.preload([\"/tree.glb\"]); const tree = await models.loadAsync(\"/tree.glb\");",
 "importPath": "@threenative/core",
 "kind": "function",
 "overrides": [
@@ -3416,7 +3447,8 @@
 "package": "@threenative/core",
 "members": [
 "loader: { loadAsync(path: string, progress?: (event: ProgressEvent) => void): Promise<T> }",
-"renderer: unknown"
+"renderer: unknown",
+"resources?: Pick<import(\"./scene.js\").ISceneResources, \"own\">"
 ],
 "signature": "export function createModelQueue<T extends { … }",
 "situations": [
