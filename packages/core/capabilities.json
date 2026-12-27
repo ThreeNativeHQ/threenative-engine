@@ -2022,7 +2022,7 @@
 "importPath": "@threenative/core",
 "kind": "function",
 "overrides": [
-"a slice ends on an 8 ms budget unless the game gives `sliceSize`, and the reported sliceSize is then the measured average; `marker: false` silences the TN_ADD_SLICES line, not the report"
+"a slice ends on an 8 ms budget unless the game gives `sliceSize`, a fixed item count. On a visible page that budget gets smaller where the frame time asks for it. `yieldFrame` gives the yields to the caller; `marker: false` silences the TN_ADD_SLICES line, not the report"
 ],
 "package": "@threenative/core",
 "members": [
@@ -2037,11 +2037,12 @@
 "signature": "export async function addInSlices<T>( objects: Iterable<T>, add: (object: T, index: number) => void, options: IAddInSlicesOptions = { … }",
 "situations": [
 "add hundreds of built objects to the scene without one multi-second frame",
+"keep the page responsive when loading a large level whose objects would freeze the scene if added at once",
 "split work over several frames while adding objects",
 "stream a detail tier in behind a loading curtain without the page looking hung"
 ],
 "source": "node_modules/@threenative/core/src/streaming.ts",
-"summary": "Attach hundreds of built objects to the scene in slices with an 8 ms default budget, presenting a frame between each.",
+"summary": "Attach built objects in slices with an 8 ms default budget, which they share with other loading work.",
 "supersedes": [],
 "symbol": "addInSlices"
 },
@@ -2780,6 +2781,37 @@
 {
 "aliases": [],
 "constraints": [
+"use packed Float32 buffers in world space with stable horizontal positions and counts",
+"provide conservative bounds for vertical movement. Tilt follows height changes on instances only"
+],
+"example": "const refresh = await bindGroundOffsets(meshes, heightAt, { radius: 5 });\nrefresh([{ x: 2, z: 3 }]);",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": [
+"give edit centres to refresh nearby pieces or omit them to refresh the entire binding"
+],
+"package": "@threenative/core",
+"members": [
+"meshes: Iterable<Mesh>",
+"height: Height",
+"options.radius: number",
+"options.include?: (x: number, z: number) => boolean",
+"options.verticesPerPart?: (mesh: Mesh) => number",
+"options.tiltSpan?: (mesh: Mesh) => number"
+],
+"signature": "export async function bindGroundOffsets( meshes: Iterable<Mesh>, height: Height, options: IGroundOffsetOptions, ): Promise<(edits?: readonly Point[]) => void> { … }",
+"situations": [
+"move loose objects after local terrain edits without scanning every vertex",
+"shift fixed ranges of a merged mesh together after a height change"
+],
+"source": "node_modules/@threenative/core/src/ground-offsets.ts",
+"summary": "Keep world-space instances or merged pieces at their original offsets from changing ground.",
+"supersedes": [],
+"symbol": "bindGroundOffsets"
+},
+{
+"aliases": [],
+"constraints": [
 "duplicate samples, collinear triangles and invalid/incomplete triangulations throw at initialization",
 "outside 2D queries project to the nearest boundary subedge; output is borrowed scratch"
 ],
@@ -3400,6 +3432,34 @@
 "summary": "Create the portable asset loader a scene also receives as `ctx.assets`.",
 "supersedes": [],
 "symbol": "createAssetLoader"
+},
+{
+"aliases": [],
+"constraints": [
+"the first loadAsync takes a staged result or its error. Subsequent calls load fresh models",
+"pass ctx.sceneResources or call dispose() to cancel pending handoffs and uploads. The external loader owns transport and resources"
+],
+"example": "const models = createModelQueue(new GLTFLoader(), ctx.renderer.raw, ctx.sceneResources);\nmodels.preload([\"/tree.glb\"]); const tree = await models.loadAsync(\"/tree.glb\");",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": [
+"use ctx.assets.model for shared cached assets or share one returned promise for read-only consumers"
+],
+"package": "@threenative/core",
+"members": [
+"loader: { loadAsync(path: string, progress?: (event: ProgressEvent) => void): Promise<T> }",
+"renderer: unknown",
+"resources?: Pick<import(\"./scene.js\").ISceneResources, \"own\">"
+],
+"signature": "export function createModelQueue<T extends { … }",
+"situations": [
+"preload GLTFLoader models before assigning each scene to one mutable owner",
+"overlap model decoding and texture uploads with independent loading work"
+],
+"source": "node_modules/@threenative/core/src/streamed-textures.ts",
+"summary": "Start external model loads early and hand each decoded scene to one owner. Textures warm through the renderer's existing upload queue. Scope the queue to one scene.",
+"supersedes": [],
+"symbol": "createModelQueue"
 },
 {
 "aliases": [],
@@ -5145,6 +5205,7 @@
 "aliases": ["landmarks points of interest", "obstacles collectibles increasing pace"],
 "constraints": [
 "geometry and material are required and come from the game; the batch chooses neither",
+"upload helpers own the specified streams, including instanceMatrix. Use one record per instance. Keep bounds and visibility current separately",
 "span stretches along +Y, so its geometry must be unit-height and centred on the origin",
 "placing after build() throws, and build() returns undefined when nothing was placed",
 "baked AutoLOD chains survive geometry clone/transform preparation and partition instances automatically into spatially bounded draws in the engine frame loop at 4 px projected error; public instance slots remain stable",
@@ -5180,7 +5241,8 @@
 "draw thousands of identical instanced blocks or obstacles in one mesh",
 "automatically select instanced prop detail from projected screen error using baked AutoLOD chains",
 "place repeated props when the count is not known until the layout has been walked",
-"build a chain, railing, cable, or tie rod out of point-to-point segments"
+"build a chain, railing, cable, or tie rod out of point-to-point segments",
+"rewrite a dynamic InstancedMesh with InstancedBatch.pose() and uploadPrefix(mesh, ...attributes), or queue individual edits with uploadAt(mesh, slot, ...attributes)"
 ],
 "source": "node_modules/@threenative/core/src/instanced-batch.ts",
 "summary": "Collapse many copies of one game-authored shape into a single draw, without counting them first. `new InstancedMesh(geometry, material, count)` needs the count before anything is placed, so a procedural builder ends up walking its layout twice or over-allocating. Place as you go and `build()` once; the shape, the surface and every transform stay the game's, and the built mesh is returned so instances can still be animated by the index `place` and `span` hand back.",
@@ -5781,6 +5843,7 @@
 "package": "@threenative/core",
 "members": [
 "parts: Iterable<IMergePart>",
+"options.verticesPerPart?: number",
 "options.label: string",
 "options.preserve?: readonly (\"uv\" | \"normal\")[]"
 ],
@@ -6051,6 +6114,30 @@
 "summary": "Read the renderer's bounded, versioned pipeline capture in a diagnostic or playtest tool.",
 "supersedes": [],
 "symbol": "PipelineCensus"
+},
+{
+"aliases": [],
+"constraints": [
+"fixed increasing X columns and Z rows, packed Float32 positions, original PlaneGeometry diagonal",
+"cached by geometry identity. Keep the position buffer and horizontal coordinates stable"
+],
+"example": "const grid = planeGrid(terrain); const y = grid.surfaceAt(x, z);",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": [
+"use Heightfield for a canonical uniform field. Clipping is opt-in and owns the index and draw range"
+],
+"package": "@threenative/core",
+"members": ["g: PlaneGeometry"],
+"signature": "export function planeGrid(g: PlaneGeometry): IPlaneGrid { … }",
+"situations": [
+"ground props on a nonuniform PlaneGeometry whose heights change in place",
+"clip a large wave grid to visible rows and a horizontal viewing wedge"
+],
+"source": "node_modules/@threenative/core/src/plane-grid.ts",
+"summary": "Query a stretched XZ plane at its drawn triangles and limit submitted rows without a per-frame vertex walk.",
+"supersedes": [],
+"symbol": "planeGrid"
 },
 {
 "aliases": [],

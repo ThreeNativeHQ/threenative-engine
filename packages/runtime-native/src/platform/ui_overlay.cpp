@@ -1114,7 +1114,7 @@ bool uiOverlayRoutePointer(const char* type, float nx, float ny, int buttons, in
 // No web view in this build, which is the whole point of the CSS UI: a Linux session with no
 // WebKitGTK, or a host that never wanted a browser, still has a HUD. Every function below is the
 // stub it always was, plus the CSS path when that is the backend that came up.
-bool attachDesktopUiOverlay(const std::string& uiRoot, const std::vector<uint64_t>&) {
+bool attachDesktopUiOverlay(const std::string& uiRoot, const std::vector<uint64_t>&, std::pair<uint32_t, uint32_t>) {
     (void)uiRoot;
     return false;
 }

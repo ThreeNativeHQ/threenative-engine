@@ -243,7 +243,7 @@ export class InstancedModel {
   readonly #cellSize: number | false;
   readonly #autoLod: IInstancedLodOptions["autoLod"];
   readonly #placements: Matrix4[] = [];
-  readonly #scratch = new Object3D();
+  readonly #scratch = InstancedBatch.pose();
   readonly #instanceMatrix = new Matrix4();
   #meshes: InstancedMesh[] = [];
   #built = false;

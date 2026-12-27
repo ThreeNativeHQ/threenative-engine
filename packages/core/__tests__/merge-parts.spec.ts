@@ -928,3 +928,72 @@ describe("mergeParts and mergeByMaterial provenance preservation", () => {
     expect(pos.getX(0)).toBeLessThanOrEqual(4);
   });
 });
+
+describe("fixed vertex ranges", () => {
+  it("moves each part's padding with its local origin and offsets only real triangles", () => {
+    const a = new BoxGeometry();
+    const b = new BoxGeometry(1, 1, 1, 2);
+    const n = b.getAttribute("position").count;
+    if (!a.index || !b.index) throw new Error("Expected indexed boxes");
+    const merged = mergeParts(
+      [
+        { geometry: a, matrix: new Matrix4().makeTranslation(5, 6, 7), color: 0xff0000 },
+        { geometry: b, color: 0x00ff00 },
+      ],
+      { label: "pieces", verticesPerPart: n, preserve: ["normal", "uv"] },
+    );
+    expect(merged.attributes.position?.count).toBe(2 * n);
+    expect(merged.index?.getX(a.index.count)).toBe(n);
+    expect(merged.index?.count).toBe(a.index.count + b.index.count);
+    expect(
+      new Vector3().fromBufferAttribute(merged.getAttribute("position"), n - 1).toArray(),
+    ).toEqual([5, 6, 7]);
+    expect(merged.attributes.color?.getX(n - 1)).toBe(1);
+    expect(merged.attributes.uv?.getX(n - 1)).toBe(0);
+    expect(a.attributes.position?.count).toBe(24);
+    expect(
+      mergeParts([{ geometry: a }, { geometry: b }], { label: "dense" }).attributes.position?.count,
+    ).toBe(n + 24);
+  });
+  it("rejects a short or fractional range and non-indexed triangles", () => {
+    const geometry = new BoxGeometry();
+    for (const verticesPerPart of [23, 24.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => mergeParts([{ geometry }], { label: "stones", verticesPerPart })).toThrow(
+        /stones/,
+      );
+    }
+    expect(() =>
+      mergeParts([{ geometry: geometry.toNonIndexed() }], { label: "soup", verticesPerPart: 40 }),
+    ).toThrow(/soup/);
+  });
+  it("widens the index across padded ranges", () => {
+    const geometry = new BoxGeometry();
+    const result = mergeParts([{ geometry }, { geometry }], {
+      label: "wide",
+      verticesPerPart: 65536,
+    });
+    expect(result.index?.array).toBeInstanceOf(Uint32Array);
+    expect(result.index?.getX(36)).toBe(65536);
+  });
+});
+
+it("rejects indices that would draw a neighbouring fixed range or its padding", () => {
+  const geometry = new BoxGeometry();
+  geometry.setIndex([0, 1, 24]);
+  for (const verticesPerPart of [24, 30])
+    expect(() =>
+      mergeParts([{ geometry }, { geometry }], { verticesPerPart, label: "crossing" }),
+    ).toThrow(/crossing/);
+});
+
+it("refuses fixed parts whose UV widths overlap the next range", () => {
+  const geometry = new BoxGeometry();
+  geometry.setAttribute("uv", new BufferAttribute(new Float32Array(24 * 3), 3));
+  expect(() =>
+    mergeParts([{ geometry: new BoxGeometry() }, { geometry }], {
+      label: "uv width",
+      verticesPerPart: 24,
+      preserve: ["uv"],
+    }),
+  ).toThrow(/uv width/);
+});
