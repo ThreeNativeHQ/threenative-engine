@@ -67,21 +67,18 @@ function looseSize(document: Document): number {
 }
 
 describe("the embedded texture budget", () => {
-  it("caps a model over the budget at 1024 px", async () => {
+  it("reports a model over the budget and keeps its authored size", async () => {
     const document = modelWithTextures(13, 2048);
     const summary = await compressEmbeddedTextures(document, "city/building.glb", {
       decoderFree: true,
       measureQuality: false,
     });
     expect(summary?.budget).toEqual({
-      cappedSize: EMBEDDED_TEXTURE_BUDGET.maxSize,
       maxTextures: EMBEDDED_TEXTURE_BUDGET.maxTextures,
       textures: 13,
     });
-    expect(summary?.resized).toBeGreaterThan(0);
-    const [width, height] = colourSize(document);
-    expect(width).toBe(1024);
-    expect(height).toBe(32);
+    expect(summary?.resized).toBe(0);
+    expect(colourSize(document)).toEqual([2048, 64]);
   });
 
   it("leaves a model within the budget alone, without recording a budget", async () => {
@@ -95,7 +92,7 @@ describe("the embedded texture budget", () => {
     expect(colourSize(document)[0]).toBe(2048);
   });
 
-  it("fills in around a per-slot cap the project declared", async () => {
+  it("makes only the slot smaller that the project named", async () => {
     const document = modelWithTextures(13, 2048);
     // A second 2048 px image on no material slot: the record below names only the base colour.
     const loose = document.getRoot().listTextures()[2];
@@ -103,32 +100,15 @@ describe("the embedded texture budget", () => {
     loose?.setMimeType("image/png");
     const summary = await compressEmbeddedTextures(document, "props/crate-stack.glb", {
       decoderFree: true,
-      maxSize: { baseColorTexture: 4096 },
+      maxSize: { baseColorTexture: 1024 },
       measureQuality: false,
     });
-    // The declared slot keeps the project's size; the slot the project did not name is capped.
-    expect(colourSize(document)[0]).toBe(2048);
-    expect(looseSize(document)).toBe(EMBEDDED_TEXTURE_BUDGET.maxSize);
-    expect(summary?.budget).toEqual({
-      cappedSize: EMBEDDED_TEXTURE_BUDGET.maxSize,
-      maxTextures: EMBEDDED_TEXTURE_BUDGET.maxTextures,
-      textures: 13,
-    });
-  });
-
-  it("steps aside for a project that declared its own maxSize", async () => {
-    const document = modelWithTextures(13, 2048);
-    const summary = await compressEmbeddedTextures(document, "city/hero-tower.glb", {
-      decoderFree: true,
-      maxSize: 4096,
-      measureQuality: false,
-    });
-    // Still reported as over budget — the count is a fact — but the cook capped nothing.
+    expect(colourSize(document)[0]).toBe(1024);
+    expect(looseSize(document)).toBe(2048);
     expect(summary?.budget).toEqual({
       maxTextures: EMBEDDED_TEXTURE_BUDGET.maxTextures,
       textures: 13,
     });
-    expect(colourSize(document)[0]).toBe(2048);
   });
 });
 
@@ -137,14 +117,14 @@ describe("the manifest row", () => {
     const row = embeddedTextureRow({
       bytesAfter: 10,
       bytesBefore: 10,
-      budget: { cappedSize: 1024, maxTextures: 12, textures: 13 },
+      budget: { maxTextures: 12, textures: 13 },
       count: 13,
       formats: { checker: "etc1s" },
       gpuBytesAfter: 10,
       gpuBytesBefore: 10,
       resized: 13,
     });
-    expect(row?.budget).toEqual({ cappedSize: 1024, maxTextures: 12, textures: 13 });
+    expect(row?.budget).toEqual({ maxTextures: 12, textures: 13 });
     // A malformed budget is dropped whole rather than half-recorded into the manifest.
     expect(
       embeddedTextureRow({
@@ -161,13 +141,13 @@ describe("the manifest row", () => {
 });
 
 describe("formatTextureBudget", () => {
-  it("names the model, its count and the cap, and stays quiet under budget", () => {
+  it("names the model and its count, and stays quiet under budget", () => {
     const lines = formatTextureBudget([
       {
         embeddedTextures: {
           bytesAfter: 1,
           bytesBefore: 1,
-          budget: { cappedSize: 1024, maxTextures: 12, textures: 16 },
+          budget: { maxTextures: 12, textures: 16 },
           count: 16,
           gpuBytesAfter: 1,
           gpuBytesBefore: 1,
@@ -191,6 +171,6 @@ describe("formatTextureBudget", () => {
     expect(lines[0]).toContain("TN_ASSET_TEXTURE_BUDGET");
     expect(lines[0]).toContain("city/tower.glb");
     expect(lines[0]).toContain("16 embedded texture(s)");
-    expect(lines[0]).toContain("capped to 1024 px");
+    expect(lines[0]).toContain("They keep their size");
   });
 });

@@ -1173,8 +1173,7 @@ describe("embedded model textures", () => {
   });
 
   it("should keep a texture-projection atlas at its authored size and off ETC1S", async () => {
-    // A projected atlas is a painted texture seen up close: the 2048 cap blurs it and ETC1S
-    // blocks it. A real atlas is square; only the longest edge decides the cap, so a 4096-wide
+    // A projected atlas is a painted texture seen up close: ETC1S blocks it. A real atlas is square; only the longest edge decides the cap, so a 4096-wide
     // sliver proves the rule at a fraction of the encode cost.
     const encode = vi.spyOn(encoder, "encodeToKTX2");
     try {
@@ -1187,11 +1186,11 @@ describe("embedded model textures", () => {
       expect(encode.mock.calls.every(([, settings]) => settings.isUASTC === true)).toBe(true);
       expect(marked.entry.embeddedTextures).toMatchObject({ projected: { checker: 4096 } });
       encode.mockClear();
-      // The unmarked twin is capped at the default 2048 and still walks the ETC1S rung.
+      // The unmarked twin keeps its authored size too, and still walks the ETC1S rung.
       const twin = await compiled(await fixtureWithTextures({ height: 16, width: 4096 }), {
         textures: { jpeg: false },
       });
-      expect(await cookedColourSize(twin.buffer)).toEqual([2048, 8]);
+      expect(await cookedColourSize(twin.buffer)).toEqual([4096, 16]);
       expect(encode.mock.calls.some(([, settings]) => settings.isUASTC === false)).toBe(true);
       expect(
         (twin.entry.embeddedTextures as { readonly projected?: unknown }).projected,
