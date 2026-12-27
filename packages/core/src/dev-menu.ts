@@ -135,9 +135,9 @@ export function fallbackNotice(
   return { restart: true, text: `${slower}: the fast engine did not start.` };
 }
 
-function showFallbackNotice(): void {
+function showFallbackNotice(reason: string | undefined): void {
   if ((globalThis.navigator as { webdriver?: boolean } | undefined)?.webdriver === true) return;
-  const notice = fallbackNotice(runningEngine().fallbackReason);
+  const notice = fallbackNotice(reason);
   if (notice === undefined) return;
   const bar = document.createElement("div");
   bar.id = "tn-engine-fallback";
@@ -158,10 +158,44 @@ function showFallbackNotice(): void {
   document.body.append(bar);
 }
 
+/**
+ * Text for the log. A game may print anything, and `String` throws for an object without a
+ * prototype, so a value that refuses becomes its type.
+ */
+function logText(args: readonly unknown[]): string {
+  return args
+    .map((arg) => {
+      try {
+        return String(arg);
+      } catch {
+        return `[${typeof arg}]`;
+      }
+    })
+    .join(" ")
+    .slice(0, 600);
+}
+
 let uninstall: (() => void) | undefined;
 
-/** Installs the shortcuts on a browser page; a worker, a native host and a second call do nothing. */
-export function installDevMenu(enabled: boolean | undefined): void {
+/** A worker game's route to its page, which owns the keyboard and the DOM the menu needs. */
+let pageRoute: ((fallbackReason: string | undefined) => void) | undefined;
+
+export function routeDevMenuToPage(route: typeof pageRoute): void {
+  pageRoute = route;
+}
+
+/**
+ * Installs the shortcuts on a browser page. A worker game asks its page to do it, so its own
+ * `devMenu: false` also counts there. A native host and a second call do nothing.
+ */
+export function installDevMenu(
+  enabled: boolean | undefined,
+  fallbackReason = runningEngine().fallbackReason,
+): void {
+  if (enabled !== false && pageRoute !== undefined) {
+    pageRoute(fallbackReason);
+    return;
+  }
   const protocol = globalThis.location?.protocol;
   if (
     enabled === false ||
@@ -198,18 +232,14 @@ export function installDevMenu(enabled: boolean | undefined): void {
   const wrapped = { ...original };
   for (const level of ["error", "warn"] as const) {
     wrapped[level] = (...args: unknown[]) => {
-      devMenuLog.push({
-        at: Math.round(performance.now()),
-        level,
-        text: args.map(String).join(" ").slice(0, 600),
-      });
-      if (devMenuLog.length > LOG_LINES) devMenuLog.shift();
       original[level].apply(console, args);
+      devMenuLog.push({ at: Math.round(performance.now()), level, text: logText(args) });
+      if (devMenuLog.length > LOG_LINES) devMenuLog.shift();
     };
     console[level] = wrapped[level];
   }
   globalThis.addEventListener("keydown", onKey, { capture: true });
-  showFallbackNotice();
+  showFallbackNotice(fallbackReason);
   if (readLaunchFlag({ environment: "TN_MENU", query: "tnMenu" })) run("openPanel");
 
   uninstall = () => {

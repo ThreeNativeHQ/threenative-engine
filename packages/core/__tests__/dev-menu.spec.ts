@@ -3,6 +3,7 @@ import { frameStats, limitVerdict, shortcutLabel } from "../src/dev-menu-panel.j
 import {
   DEV_MENU_DEFAULTS,
   DEV_MENU_STORAGE_KEY,
+  devMenuLog,
   fallbackNotice,
   installDevMenu,
   isShortcut,
@@ -10,6 +11,7 @@ import {
   noteDevMenuReport,
   onDevMenuReport,
   readDevMenuSettings,
+  routeDevMenuToPage,
   runningEngine,
   uninstallDevMenu,
 } from "../src/dev-menu.js";
@@ -108,6 +110,31 @@ describe("engine report", () => {
     noteDevMenuReport(report);
     expect(seen).toHaveBeenCalledTimes(1);
     expect(latestDevMenuReport()).toBe(report);
+  });
+
+  it("asks a worker game's page for the menu, and not when the game switched it off", () => {
+    const route = vi.fn();
+    routeDevMenuToPage(route);
+    installDevMenu(false);
+    expect(route).not.toHaveBeenCalled();
+    installDevMenu(undefined, "TN_WASM_DEVICE_LOST");
+    expect(route).toHaveBeenCalledExactlyOnceWith("TN_WASM_DEVICE_LOST");
+    routeDevMenuToPage(undefined);
+  });
+
+  it("prints a console value that has no text, and never throws into the game", () => {
+    const printed = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.stubGlobal("location", { protocol: "https:", search: "" });
+    vi.stubGlobal("document", { body: {}, getElementById: () => null });
+    vi.stubGlobal("addEventListener", vi.fn());
+    vi.stubGlobal("removeEventListener", vi.fn());
+    installDevMenu(undefined);
+    const bare = Object.create(null) as object;
+    expect(() => console.warn("odd", bare)).not.toThrow();
+    expect(printed).toHaveBeenCalledExactlyOnceWith("odd", bare);
+    expect(devMenuLog.at(-1)?.text).toBe("odd [object]");
+    uninstallDevMenu();
+    printed.mockRestore();
   });
 
   it("leaves a realm without a page alone", () => {
