@@ -9,6 +9,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundleNativeEngine } from "../../scripts/bundle-native-engine.mjs";
+import { assertPage } from "./ui-page.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const executable = process.argv[2];
@@ -65,6 +66,7 @@ const verdict = await new Promise((done) => {
   });
 });
 child.kill();
+assertPage(output);
 assert.match(verdict, /"type":"tn:intent"/u, `no intent reached the game (${verdict}):\n${output.slice(-3000)}`);
 assert.match(verdict, /"score":7/u, `the page never received the game's state: ${verdict}`);
 assert.match(verdict, /attached=true/u, `the overlay did not report attached: ${verdict}`);

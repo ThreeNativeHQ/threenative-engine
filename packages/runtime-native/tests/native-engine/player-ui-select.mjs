@@ -10,6 +10,7 @@ import { mkdtemp } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundleNativeEngine } from "../../scripts/bundle-native-engine.mjs";
+import { assertPage } from "./ui-page.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const executable = process.argv[2];
@@ -69,6 +70,7 @@ const env = { ...process.env, PLAYER: resolve(executable), GAME: outfile, LOG: l
 delete env.DISPLAY;
 const run = spawnSync("sh", [resolve(native, "scripts/xvfb.sh"), "bash", "-c", script], { encoding: "utf8", env, timeout: 90_000, killSignal: "SIGKILL" });
 const log = readFileSync(logFile, "utf8");
+assertPage(log);
 const why = `${run.stderr}\n${log.slice(-2500)}`;
 assert.match(log, /OPEN +25\d +0 +25\d\n/u, `the list is not in the presented frame: ${why}`);
 assert.equal(log.match(/CLOSED +0 +0 +0\n/gu)?.length, 2, `the list shows while it is closed: ${why}`);
@@ -78,7 +80,6 @@ assert.equal(log.match(/BLOCK +0 +25\d +0\n/gu)?.length, 2, `the HUD did not com
 assert.deepEqual(log.match(/GAME Key\w/gu), ["GAME KeyK"], `the keys: the open menu's J is the page's, and K after the page died is the game's: ${why}`);
 assert.match(log, /TN_UI_PAGE_GONE/u, `a page that dies again and again is not named: ${why}`);
 assert.match(log, /GONE +0 +0 +0\n/u, `a dead HUD stays on the screen: ${why}`);
-if (process.env.TN_UI_PAGE_ENGINE) assert.ok(log.includes(`TN_UI_PAGE:{"engine":"${process.env.TN_UI_PAGE_ENGINE}"`), `another page than ${process.env.TN_UI_PAGE_ENGINE} ran: ${log.slice(-1500)}`);
 const after = log.slice(log.indexOf("KILLED"), log.indexOf("QUIT"));
 assert((after.match(/TICK/gu)?.length ?? 0) >= 4, `the game stood still after its page died: ${why}`);
 // 143 when a wrapper takes the signal.

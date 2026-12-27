@@ -13,8 +13,9 @@ renderer, at exactly the workspace catalog version.
 
 **The scene never enters a web view; the UI may.** As of PRD-217 a game can render `src/ui/`
 through the platform's own browser-class renderer, so one `src/ui/` runs unchanged on web and native.
-Linux runs WebKitGTK on a dedicated thread, takes snapshots into a latest-frame mailbox and blends
-them into the game surface before presentation. Its SDL/X11 input route uses GDK events, preserving
+Linux runs WPE WebKit, which the package carries (`scripts/carry-wpe.mjs`), or the system's WebKitGTK
+where that cannot run, on a dedicated thread, and blends its pictures into the game surface before
+presentation. Its SDL/X11 input route uses GDK events, preserving
 native text editing and keyboard layouts. Windows, macOS, Android and iOS use a transparent child
 WebView above the game surface. `ui.renderer: "web"` is the default; `ui.renderer: "native"` is the
 opt-out and ships no overlay and no extra process. `TnUiOverlay` owns the input hit test; the

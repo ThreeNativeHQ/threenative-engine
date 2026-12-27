@@ -8,6 +8,7 @@ import { mkdtemp } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundleNativeEngine } from "../../scripts/bundle-native-engine.mjs";
+import { assertPage } from "./ui-page.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const executable = process.argv[2];
@@ -51,6 +52,6 @@ for (let round = 1; round <= rounds; round++) {
   assert.doesNotMatch(log, /PAGE_DIED/u, `a normal stop is named as a page that died: ${why}`);
   // 143 when a wrapper takes the signal.
   assert.match(log, /ENDED (?:0|143)\n/u, `the player did not quit normally: ${why}`);
-  if (process.env.TN_UI_PAGE_ENGINE) assert.ok(log.includes(`TN_UI_PAGE:{"engine":"${process.env.TN_UI_PAGE_ENGINE}"`), `another page than ${process.env.TN_UI_PAGE_ENGINE} ran: ${why}`);
+  assertPage(log);
 }
 console.log(`PASS ${rounds} stops of the whole process group name no page that died`);

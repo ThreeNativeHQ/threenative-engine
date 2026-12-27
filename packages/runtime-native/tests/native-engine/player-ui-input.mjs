@@ -9,6 +9,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundleNativeEngine } from "../../scripts/bundle-native-engine.mjs";
+import { assertPage } from "./ui-page.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const executable = process.argv[2];
@@ -145,4 +146,5 @@ try {
   child.kill();
   await exited;
 }
+assertPage(output);
 console.log("PASS the UI takes the press on its island, the game keeps the rest (press, move, wheel) and every held key code");
