@@ -15,10 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   blown up goes limp in the pose of its clip, crumples, falls and rests on the ground. It finds the bones
   of Godot, Mixamo, Unreal and Blender rigs, or takes their names in `bones`. The game gives it the
   ground height and, when it wants, walls, water, the bullet and other bodies. The defaults are the falls
-  of a private game, and every number is a named option.
-  `liveliness` (0 to 1) says how much life the hit leaves in him: 0, the default, is limp at once, and with
-  1 he staggers, sinks to his knees and catches himself before he falls. `life` tells the game what is left,
-  for example to let go of his weapon.
+  of a private game, and every number is a named option. After a hit in the body or a leg the arms keep a
+  little tension while the knees give way (`handHold`).
 
 - Backend `@threenative/backend/full` adds `client.session()` (threenative-mmorpg PRD-132): one state
   machine without a UI framework, from login to lobby, room, queue and match and back. It refreshes the

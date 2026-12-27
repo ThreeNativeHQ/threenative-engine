@@ -1,6 +1,6 @@
 /**
  * Four mannequins jog, are shot or blown up, and fall as `PhysicalBoneSimulator3D` ragdolls with the
- * engine defaults (PRD-1046). The two who are shot in the chest and the leg have life left. The state says whether they lie still on the floor, and what one step
+ * engine defaults (PRD-1046). The state says whether they lie still on the floor, and what one step
  * of 1, 8 and 20 falling bodies costs on this platform.
  */
 import {
@@ -42,37 +42,20 @@ interface IState extends Record<string, unknown> {
   step1: number;
   step8: number;
   step20: number;
-  /** The same for 1, 8 and 20 bodies with `liveliness` 1. */
-  lively1: number;
-  lively8: number;
-  lively20: number;
-  /** Seconds that the man shot in the head (limp) and the man shot in the leg (`liveliness` 1) stay up. */
-  limpUp: number;
-  livelyUp: number;
 }
 
-type Death = {
-  readonly hit?: IPhysicalBoneHit;
-  readonly velocity?: IPhysicalBoneVector;
-  readonly liveliness?: number;
-};
+type Death = { readonly hit?: IPhysicalBoneHit; readonly velocity?: IPhysicalBoneVector };
 
 const toward = { x: 0, y: 0, z: -1 };
 const deaths = (x: number): readonly Death[] => [
   { hit: { zone: "head", position: { x, y: 1.6, z: 0 }, direction: toward } },
-  {
-    hit: { zone: "chest", position: { x: x + 0.1, y: 1.3, z: 0 }, direction: toward },
-    liveliness: 0.5,
-  },
-  {
-    hit: { zone: "leg", position: { x: x + 0.1, y: 0.5, z: 0 }, direction: toward },
-    liveliness: 1,
-  },
+  { hit: { zone: "chest", position: { x: x + 0.1, y: 1.3, z: 0 }, direction: toward } },
+  { hit: { zone: "leg", position: { x: x + 0.1, y: 0.5, z: 0 }, direction: toward } },
   { velocity: { x: 0, y: 4, z: -3 } },
 ];
 
 /** The mean cost of one step of `count` bodies over the 90 steps of their fall. */
-function cost(ctx: ICtx<IState>, model: Glb, count: number, liveliness: number): number {
+function cost(ctx: ICtx<IState>, model: Glb, count: number): number {
   const men = Array.from({ length: count }, (_, index) => {
     const player = new SkeletalMesh3D({
       source: model.scene,
@@ -88,7 +71,6 @@ function cost(ctx: ICtx<IState>, model: Glb, count: number, liveliness: number):
       ground: () => 0,
       seed: index / count,
       ...death,
-      liveliness,
     });
     return { player, ragdoll };
   });
@@ -111,11 +93,6 @@ class Ragdolls extends Scene<IState> {
     step1: 999,
     step8: 999,
     step20: 999,
-    lively1: 999,
-    lively8: 999,
-    lively20: 999,
-    limpUp: 0,
-    livelyUp: 0,
   };
 
   #model: Glb | undefined;
@@ -142,17 +119,13 @@ class Ragdolls extends Scene<IState> {
     ctx.camera.lookAt(0, 0.5, 0);
 
     // The first bodies only warm the compiler up.
-    cost(ctx, model, 20, 1);
-    cost(ctx, model, 20, 0);
-    const costs = {
-      step1: cost(ctx, model, 1, 0),
-      step8: cost(ctx, model, 8, 0),
-      step20: cost(ctx, model, 20, 0),
-      lively1: cost(ctx, model, 1, 1),
-      lively8: cost(ctx, model, 8, 1),
-      lively20: cost(ctx, model, 20, 1),
-    };
-    console.log(`TN_RAGDOLL_COST:${JSON.stringify(costs)}`);
+    cost(ctx, model, 20);
+    const [step1, step8, step20] = [1, 8, 20].map((count) => cost(ctx, model, count)) as [
+      number,
+      number,
+      number,
+    ];
+    console.log(`TN_RAGDOLL_COST:${JSON.stringify({ step1, step8, step20 })}`);
 
     const men = [-2.7, -0.9, 0.9, 2.7].map((x, index) => {
       const player = new SkeletalMesh3D({
@@ -169,7 +142,6 @@ class Ragdolls extends Scene<IState> {
         seed: 0.2 + 0.2 * index,
         pose: undefined as ReturnType<typeof PhysicalBoneSimulator3D.capture> | undefined,
         ragdoll: undefined as PhysicalBoneSimulator3D | undefined,
-        up: 0,
       };
     });
     let tick = 0;
@@ -197,10 +169,7 @@ class Ragdolls extends Scene<IState> {
         });
         if (man.ragdoll.step(STEP)) settled++;
         for (const [role, place] of PhysicalBoneSimulator3D.capture(man.player.root)) {
-          if (role === "Hips") {
-            highestPelvis = Math.max(highestPelvis, place.y);
-            if (place.y > 0.55) man.up += STEP;
-          }
+          if (role === "Hips") highestPelvis = Math.max(highestPelvis, place.y);
           if (role === "Head") highestHead = Math.max(highestHead, place.y);
           if (role.endsWith("Foot")) highestFoot = Math.max(highestFoot, place.y);
           lowestBone = Math.min(lowestBone, place.y);
@@ -214,9 +183,9 @@ class Ragdolls extends Scene<IState> {
         highestHead,
         highestFoot,
         lowestBone,
-        ...costs,
-        limpUp: men[0]?.up ?? 0,
-        livelyUp: men[2]?.up ?? 0,
+        step1,
+        step8,
+        step20,
       });
     };
   }

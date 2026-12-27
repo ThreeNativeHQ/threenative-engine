@@ -9,7 +9,7 @@ ships, and never the game itself. The scene stays in the native runtime; only th
 | --- | --- | --- |
 | web | the page itself, beside `GameCanvas` | shipped |
 | Android | a transparent `WebView` over the SDL surface | shipped, proven on a Pixel 8 |
-| desktop (Linux) | a transparent WebKitGTK window over the game window | shipped |
+| desktop (Linux) | a WebKit page drawn into the game's own picture; the package carries the web view | shipped |
 | desktop (Windows) | a transparent WebView2 surface over the game | implemented; final distribution verification is platform-specific |
 | desktop (macOS) | a transparent `WKWebView` over the game | implemented; final distribution verification is platform-specific |
 | iOS | a transparent `WKWebView` over the Metal layer | written, **unproven on hardware** |

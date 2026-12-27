@@ -9,6 +9,7 @@ import { mkdtemp } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundleNativeEngine } from "../../scripts/bundle-native-engine.mjs";
+import { assertPage } from "./ui-page.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const executable = process.argv[2];
@@ -79,7 +80,7 @@ try {
   assert(page > scan, `the slow plugin did not hold the page, so this proves nothing: the page came at ${page} s\n${why()}`);
   assert(frame < page - scan / 2, `the game waited for the page: its first frame ran at ${frame} s, the page came at ${page} s\n${why()}`);
   await seen(/SEEN page score 7/u);
-  if (process.env.TN_UI_PAGE_ENGINE) await seen(new RegExp(`TN_UI_PAGE:\\{"engine":"${process.env.TN_UI_PAGE_ENGINE}"`, "u"));
+  assertPage(lines.map(({ text }) => text).join("\n"));
 
   // The page's process dies again and again: the player gives the page up, says so, and the game draws on.
   const died = lines.length;

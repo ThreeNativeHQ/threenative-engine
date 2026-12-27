@@ -13,6 +13,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundleNativeEngine } from "../../scripts/bundle-native-engine.mjs";
+import { assertPage } from "./ui-page.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const executable = process.argv[2];
@@ -143,6 +144,7 @@ for (const edge of ["frame pressed between ticks", "frame released between ticks
   assert(seen.includes(edge), `no "${edge}":\n${context}`);
 assert(seen.some((line) => line.startsWith("mousemove ")), `the game never saw a mousemove:\n${context}`);
 if (withUi) {
+  assertPage(log);
   // Only a click that the HUD took waits for the page's answer: 20 here, and none for the game's own clicks, keys and
   // moves, or for the 5 clicks after the page died. Those are the game's.
   const gone = log.indexOf("TN_UI_PAGE_GONE");

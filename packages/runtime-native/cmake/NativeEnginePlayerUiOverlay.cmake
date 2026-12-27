@@ -40,9 +40,19 @@ endif()
 add_library(tn-player-ui-overlay STATIC IMPORTED)
 set_target_properties(tn-player-ui-overlay PROPERTIES IMPORTED_LOCATION "${TN_PLAYER_UI_OVERLAY_LIB}")
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(TN_WEBKITGTK REQUIRED IMPORTED_TARGET webkit2gtk-4.1)
-target_compile_definitions(tn_engine_player PRIVATE TN_ENABLE_UI_OVERLAY=1 TN_ENABLE_CSS_UI=0)
-target_link_libraries(tn_engine_player PUBLIC tn-player-ui-overlay PkgConfig::TN_WEBKITGTK)
+pkg_check_modules(TN_GTK REQUIRED IMPORTED_TARGET gtk+-3.0)
+# WebKitGTK and libsoup are not on every system, so the player loads them when a page needs them.
+set(TN_UI_LAZY_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/lazy-webkitgtk.c")
+find_program(TN_NODE node REQUIRED)
+add_custom_command(OUTPUT "${TN_UI_LAZY_SOURCE}"
+    COMMAND "${TN_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/lazy-webkitgtk.mjs" "${TN_PLAYER_UI_OVERLAY_LIB}" "${TN_UI_LAZY_SOURCE}"
+    DEPENDS "${TN_PLAYER_UI_OVERLAY_LIB}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/lazy-webkitgtk.mjs"
+    VERBATIM)
+add_library(tn-ui-lazy OBJECT "${TN_UI_LAZY_SOURCE}")
+target_compile_options(tn-ui-lazy PRIVATE -fPIC -fno-lto)
+target_compile_definitions(tn_engine_player PRIVATE TN_ENABLE_UI_OVERLAY=1 TN_ENABLE_CSS_UI=0 TN_UI_LAZY_WEBKITGTK=1)
+target_link_libraries(tn_engine_player PUBLIC tn-player-ui-overlay $<TARGET_OBJECTS:tn-ui-lazy> PkgConfig::TN_GTK)
+add_dependencies(tn_engine_player tn-ui-lazy)
 
 # SDL3's tray defines g_object_ref and g_object_ref_sink as globals that would shadow GObject's, and
 # gtk_init then calls a null pointer. Rename the two in SDL's one object file, as the legacy host does

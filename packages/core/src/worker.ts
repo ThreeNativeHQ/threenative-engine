@@ -9,6 +9,14 @@
 
 import { INIT_GLOBAL, type IThreeNativeInit, assertThreeNativeInit } from "./config-marker.js";
 import { readLaunchValue } from "./debug.js";
+import {
+  type IDevMenuReport,
+  installDevMenu,
+  noteDevMenuReport,
+  onDevMenuReport,
+  routeDevMenuToPage,
+  uninstallDevMenu,
+} from "./dev-menu.js";
 import type { IGamePlatformSource } from "./game.js";
 import {
   reloadPageIntoWebglFallback,
@@ -89,6 +97,8 @@ type WorkerOutbound =
   | { type: "tn-worker-revealed" }
   | { type: "tn-worker-failed"; message: string }
   | { type: "tn-worker-console-error"; line: string }
+  | { type: "tn-worker-dev-menu"; report: IDevMenuReport }
+  | { type: "tn-worker-dev-menu-on"; fallbackReason?: string }
   | { type: "tn-worker-gpu-memory-reload"; id?: number; reason: string }
   | { type: "tn-worker-webgl-fallback-reload"; id?: number; reason: string; line?: string }
   | { type: "tn-worker-pointer-lock"; lock: boolean }
@@ -384,6 +394,13 @@ export function serveWorkerGame(
       post(line === undefined ? { id, reason, type } : { id, line, reason, type });
     });
   routeGpuMemoryReload((reason) => askPage("tn-worker-gpu-memory-reload", reason));
+  routeDevMenuToPage((fallbackReason) =>
+    post({
+      ...(fallbackReason === undefined ? {} : { fallbackReason }),
+      type: "tn-worker-dev-menu-on",
+    }),
+  );
+  onDevMenuReport((report) => post({ report, type: "tn-worker-dev-menu" }));
   relayConsoleErrors(scope.console, (line) => post({ line, type: "tn-worker-console-error" }));
   routeWebglFallbackReload((reason, line) =>
     askPage("tn-worker-webgl-fallback-reload", reason, line),
@@ -975,6 +992,12 @@ export function startWorkerGame(
       case "tn-worker-console-error":
         printWorkerError(message.line);
         break;
+      case "tn-worker-dev-menu-on":
+        installDevMenu(true, message.fallbackReason);
+        break;
+      case "tn-worker-dev-menu":
+        noteDevMenuReport(message.report);
+        break;
       case "tn-worker-gpu-memory-reload":
       case "tn-worker-webgl-fallback-reload": {
         // The page holds the once-per-tab guard, so it answers: the worker must not wait forever.
@@ -1057,5 +1080,12 @@ export function startWorkerGame(
   listen(windowHost, "pagehide", (event) => {
     if (!(event as PageTransitionEvent).persisted) stop();
   });
-  return { ready, stop };
+  return {
+    ready,
+    // A game that failed keeps the developer menu: that is when its log is needed.
+    stop: () => {
+      stop();
+      uninstallDevMenu();
+    },
+  };
 }
