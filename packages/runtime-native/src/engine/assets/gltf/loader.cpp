@@ -1453,6 +1453,39 @@ bool aligned(const cgltf_data& data) {
     }
     return true;
 }
+
+// A part with no vertex and no index, as a simplifier can leave it. There is nothing in it to read out of bounds.
+bool emptyPart(const cgltf_primitive& part) {
+    const auto none = [](const cgltf_attribute* attributes, cgltf_size count) {
+        return std::all_of(attributes, attributes + count, [](const auto& a) { return a.data && !a.data->count; });
+    };
+    return part.attributes_count && !part.mappings_count && none(part.attributes, part.attributes_count) &&
+           (!part.indices || !part.indices->count) &&
+           std::all_of(part.targets, part.targets + part.targets_count,
+                       [&](const auto& target) { return none(target.attributes, target.attributes_count); });
+}
+
+// cgltf refuses a whole file for one empty part, and three loads that part as an empty mesh. So cgltf checks the other
+// parts, and each mesh then gets its list back in the file's order.
+bool valid(cgltf_data& data) {
+    // cgltf reads the last item of an accessor for its size, and item -1 of an empty one is out of any view.
+    for (cgltf_size i = 0; i < data.accessors_count; ++i)
+        if (auto& a = data.accessors[i]; !a.count && !a.is_sparse) a.buffer_view = nullptr;
+    std::vector<std::pair<cgltf_mesh*, std::vector<cgltf_primitive>>> whole;
+    for (cgltf_size i = 0; i < data.meshes_count; ++i) {
+        cgltf_mesh& mesh = data.meshes[i];
+        const auto parts = mesh.primitives, end = parts + mesh.primitives_count;
+        if (std::none_of(parts, end, emptyPart)) continue;
+        whole.emplace_back(&mesh, std::vector<cgltf_primitive>(parts, end));
+        mesh.primitives_count = std::remove_if(parts, end, emptyPart) - parts;
+    }
+    const bool ok = cgltf_validate(&data) == cgltf_result_success;
+    for (auto& [mesh, parts] : whole) {
+        std::copy(parts.begin(), parts.end(), mesh->primitives);
+        mesh->primitives_count = parts.size();
+    }
+    return ok;
+}
 } // namespace
 
 LoadResult load(std::span<const uint8_t> bytes, const LoadOptions& hostOptions) {
@@ -1496,7 +1529,7 @@ LoadResult load(std::span<const uint8_t> bytes, const LoadOptions& hostOptions) 
         result.error = "TN_NATIVE_GLTF_ACCESSOR_INVALID misaligned accessor";
         return result;
     }
-    if (cgltf_validate(data) != cgltf_result_success) {
+    if (!valid(*data)) {
         result.error = "TN_NATIVE_GLTF_INVALID";
         return result;
     }

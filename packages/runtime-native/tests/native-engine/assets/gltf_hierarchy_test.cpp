@@ -264,6 +264,24 @@ int main() {
             std::printf("external buffer: accepted a short payload\n"); ++differ;
         }
     }
+    // A simplifier can leave a part with nothing in it. three loads it as an empty mesh, and the rest of the file stays.
+    for (const std::string view : {"", "\"bufferView\":0,"}) {
+        const std::string model = R"({"asset":{"version":"2.0"},
+          "buffers":[{"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA","byteLength":36}],
+          "bufferViews":[{"buffer":0,"byteLength":36,"byteStride":12}],
+          "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+            {)" + view + R"("componentType":5126,"count":0,"type":"VEC2"},{"componentType":5123,"count":0,"type":"SCALAR"}],
+          "meshes":[{"primitives":[{"attributes":{"POSITION":1},"indices":2},{"attributes":{"POSITION":0}}]}],
+          "nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}]})";
+        const auto loaded = gltf::load(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(model.data()), model.size()));
+        const auto count = [&](size_t part) {
+            const auto* mesh = dynamic_cast<Mesh*>(loaded.scene->children[0]->children[part]);
+            return uint64_t(mesh->geometry->getAttribute("position")->count());
+        };
+        if (!loaded.error.empty() || loaded.scene->children[0]->children.size() != 2 || count(0) != 0 || count(1) != 3) {
+            std::printf("empty part: %s\n", loaded.error.c_str()); ++differ;
+        }
+    }
     // The same loader entry point used by a game, without a GPU or recorded reference.
     const std::string featureJson = R"({"asset":{"version":"2.0"},"extensionsUsed":["KHR_lights_punctual"],
       "extensions":{"KHR_lights_punctual":{"lights":[{"type":"directional","color":[0.2,0.4,0.8],"intensity":3},
