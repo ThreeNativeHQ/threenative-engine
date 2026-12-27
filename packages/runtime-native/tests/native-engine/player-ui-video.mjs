@@ -30,6 +30,7 @@ const entry = resolve(work, "game.ts");
 const outfile = resolve(work, "game.js");
 await writeFile(entry, `
 import { Scene, PerspectiveCamera } from "three";
+import { assertPage } from "./ui-page.mjs";
 globalThis.tn.scene = new Scene();
 globalThis.tn.camera = new PerspectiveCamera();
 globalThis.tn.onUpdate(() => {});
@@ -109,6 +110,7 @@ wait $PLAYER_PID
 };
 
 const { logged, why, picture } = play("film", 'state time=([2-9]|1[0-9]).*tone=[1-9]|"name":"(failed|refused)', {});
+assertPage(logged);
 assert.match(logged, /state time=([2-9]|1[0-9])/u, `the film never played: ${why}`);
 assert.match(logged, /state time=[1-9][^"]* peak=0\.(?!00)/u, `the film's sound never reached the page's audio graph: ${why}`);
 assert.match(logged, /tone=[1-9]/u, `the page's MP3 file never played: ${why}`);

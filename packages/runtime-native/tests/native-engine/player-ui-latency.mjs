@@ -22,6 +22,7 @@ const entry = resolve(work, "game.ts");
 const outfile = resolve(work, "game.js");
 writeFileSync(entry, `
 import { Scene, PerspectiveCamera } from "three";
+import { assertPage } from "./ui-page.mjs";
 globalThis.tn.scene = new Scene();
 globalThis.tn.camera = new PerspectiveCamera();
 let busy = false;
@@ -111,6 +112,7 @@ delete env.DISPLAY;
 delete env.SDL_VIDEODRIVER;
 spawnSync("sh", [resolve(native, "scripts/xvfb.sh"), "sh", "-c", script], { env, encoding: "utf8", timeout: 150_000 });
 const whole = readFileSync(logFile, "utf8");
+assertPage(whole);
 const [log, afterwards = ""] = whole.split("BUSY\n");
 const [busy, changing = ""] = afterwards.split("SCREENS\n");
 const cpu = Number(/STILL_TICKS (\d+)/u.exec(log)?.[1] ?? Number.NaN) / 4;

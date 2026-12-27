@@ -21,6 +21,7 @@ const outfile = resolve(work, "game.js");
 writeFileSync(entry, `
 import ${JSON.stringify(resolve(native, "src/engine/player/core-host.mjs"))};
 import { Scene, PerspectiveCamera } from "three";
+import { assertPage } from "./ui-page.mjs";
 globalThis.tn.scene = new Scene();
 globalThis.tn.camera = new PerspectiveCamera();
 globalThis.tn.onFrame(() => { for (const until = performance.now() + 80; performance.now() < until;); });
@@ -51,6 +52,6 @@ for (let round = 1; round <= rounds; round++) {
   assert.doesNotMatch(log, /PAGE_DIED/u, `a normal stop is named as a page that died: ${why}`);
   // 143 when a wrapper takes the signal.
   assert.match(log, /ENDED (?:0|143)\n/u, `the player did not quit normally: ${why}`);
-  if (process.env.TN_UI_PAGE_ENGINE) assert.ok(log.includes(`TN_UI_PAGE:{"engine":"${process.env.TN_UI_PAGE_ENGINE}"`), `another page than ${process.env.TN_UI_PAGE_ENGINE} ran: ${why}`);
+  assertPage(log);
 }
 console.log(`PASS ${rounds} stops of the whole process group name no page that died`);

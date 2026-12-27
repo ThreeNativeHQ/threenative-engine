@@ -47,6 +47,7 @@ const entry = resolve(work, "game.ts");
 const outfile = resolve(work, "game.js");
 await writeFile(entry, `
 import { Scene, PerspectiveCamera } from "three";
+import { assertPage } from "./ui-page.mjs";
 globalThis.tn.scene = new Scene();
 globalThis.tn.camera = new PerspectiveCamera();
 globalThis.tn.onUpdate(() => {});
@@ -123,7 +124,7 @@ assert.doesNotMatch(logged, /-CRITICAL \*\*/u, `GTK or GLib logged a fault: ${wh
 // The player says once that the slower page runs, unless the user asked for it.
 const slow = logged.includes('TN_UI_PAGE:{"engine":"webkitgtk"') && process.env.TN_UI_WPE !== "0" ? 1 : 0;
 assert.equal([...logged.matchAll(/^Warning: TN_UI_PAGE_SLOW: the HUD runs on the slower WebKitGTK page: \S/gmu)].length, slow, `the warning of the slower page: ${why}`);
-if (process.env.TN_UI_PAGE_ENGINE) assert.ok(logged.includes(`TN_UI_PAGE:{"engine":"${process.env.TN_UI_PAGE_ENGINE}"`), `another page than ${process.env.TN_UI_PAGE_ENGINE} ran: ${why}`);
+assertPage(logged);
 const said = /TN_UI_PAGE:\{"engine":"wpe","sandbox":(true|false)\}/u.exec(logged)?.[1];
 if (said) {
   const pages = readFileSync(processes, "utf8").split("\n\n").flatMap((sample) => {

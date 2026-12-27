@@ -21,6 +21,7 @@ const entry = resolve(work, "game.ts");
 const outfile = resolve(work, "game.js");
 writeFileSync(entry, `
 import { Color, DataTexture, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Scene } from "three";
+import { assertPage } from "./ui-page.mjs";
 const scene = globalThis.tn.scene = new Scene();
 const camera = globalThis.tn.camera = new PerspectiveCamera(60, 16 / 9, 0.1, 100);
 camera.position.z = 20;
@@ -102,6 +103,7 @@ delete env.DISPLAY;
 delete env.SDL_VIDEODRIVER;
 spawnSync("sh", [resolve(native, "scripts/xvfb.sh"), "sh", "-c", script], { env, encoding: "utf8", timeout: 150_000 });
 const log = readFileSync(logFile, "utf8");
+assertPage(log);
 const loaded = log.split("SEEN page load")[1];
 assert(loaded, `the page did not come up: ${log.slice(-1500)}`);
 // The pictures of the page that went out inside each frame, and the frame's render time.

@@ -69,6 +69,7 @@ const entry = resolve(work, "game.ts");
 const outfile = resolve(work, "game.js");
 writeFileSync(entry, `
 import { Scene, PerspectiveCamera } from "three";
+import { assertPage } from "./ui-page.mjs";
 globalThis.tn.scene = new Scene();
 globalThis.tn.camera = new PerspectiveCamera();
 let frames = 0, since = performance.now();
@@ -137,6 +138,7 @@ for (const [name, html] of Object.entries(CASES)) {
   } finally {
     kill();
   }
+  assertPage(log.map(([, line]) => line).join("\n"));
   const lines = log.filter(([during]) => during).map(([, line]) => line);
   const reports = lines.flatMap((line) => /TN_UI_SNAPSHOT:(\{.*\})/u.exec(line)?.[1] ?? []).map((json) => JSON.parse(json));
   assert(reports.length >= 6, `${name}: the overlay reported ${reports.length} times`);

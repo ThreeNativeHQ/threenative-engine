@@ -20,6 +20,7 @@ const outfile = resolve(work, "game.js");
 // The state goes out once at the start and again when the page reports itself, as core's game-ui does.
 writeFileSync(entry, `
 import { Scene, PerspectiveCamera } from "three";
+import { assertPage } from "./ui-page.mjs";
 globalThis.tn.scene = new Scene();
 globalThis.tn.camera = new PerspectiveCamera();
 const publish = () => globalThis.__tnUiPost(JSON.stringify({ type: "tn:state", state: { score: 7 } }));
@@ -79,7 +80,7 @@ try {
   assert(page > scan, `the slow plugin did not hold the page, so this proves nothing: the page came at ${page} s\n${why()}`);
   assert(frame < page - scan / 2, `the game waited for the page: its first frame ran at ${frame} s, the page came at ${page} s\n${why()}`);
   await seen(/SEEN page score 7/u);
-  if (process.env.TN_UI_PAGE_ENGINE) await seen(new RegExp(`TN_UI_PAGE:\\{"engine":"${process.env.TN_UI_PAGE_ENGINE}"`, "u"));
+  assertPage(lines.map(({ text }) => text).join("\n"));
 
   // The page's process dies again and again: the player gives the page up, says so, and the game draws on.
   const died = lines.length;

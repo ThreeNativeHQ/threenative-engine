@@ -19,6 +19,7 @@ const entry = resolve(work, "game.ts");
 const outfile = resolve(work, "game.js");
 await writeFile(entry, `
 import { Scene, PerspectiveCamera } from "three";
+import { assertPage } from "./ui-page.mjs";
 globalThis.tn.scene = new Scene();
 globalThis.tn.camera = new PerspectiveCamera();
 globalThis.tn.onUpdate(() => {});
@@ -65,6 +66,7 @@ const verdict = await new Promise((done) => {
   });
 });
 child.kill();
+assertPage(output);
 assert.match(verdict, /"type":"tn:intent"/u, `no intent reached the game (${verdict}):\n${output.slice(-3000)}`);
 assert.match(verdict, /"score":7/u, `the page never received the game's state: ${verdict}`);
 assert.match(verdict, /attached=true/u, `the overlay did not report attached: ${verdict}`);

@@ -915,8 +915,9 @@ struct ThreadPlacement {
                                                                            : nullptr;
             if (critical) {
                 if (priority) raise(tid);
-                // The worst value in the class: the job pool has several threads and reports the least raised.
-                if (const int value = niceOf(tid); value != INT_MIN && value > *critical) *critical = value;
+                // The worst value in the class: the job pool has several threads and reports the least raised. A page's
+                // process counts by its main thread, because WebKit and Mesa lower background threads of their own.
+                if (const int value = niceOf(tid); (self || tid == pid) && value != INT_MIN && value > *critical) *critical = value;
             } else if (self && knownBackground(name)) {
                 if (priority) lower(tid);
                 else if (const int value = niceOf(tid); value != INT_MIN) readout.background = std::min(readout.background, value);

@@ -19,6 +19,7 @@ const entry = resolve(work, "game.ts");
 const outfile = resolve(work, "game.js");
 writeFileSync(entry, `
 import { Scene, PerspectiveCamera } from "three";
+import { assertPage } from "./ui-page.mjs";
 globalThis.tn.scene = new Scene();
 globalThis.tn.camera = new PerspectiveCamera();
 globalThis.tn.onUpdate(() => {});
@@ -54,6 +55,7 @@ const env = { ...process.env, PLAYER: resolve(executable), GAME: outfile, LOG: l
 delete env.DISPLAY;
 const run = spawnSync("sh", [resolve(native, "scripts/xvfb.sh"), "bash", "-c", script], { encoding: "utf8", env, timeout: 90_000, killSignal: "SIGKILL" });
 const log = readFileSync(logFile, "utf8");
+assertPage(log);
 const why = `${run.stderr}\n${log.slice(-1500)}`;
 for (const [index, [width, height]] of sizes.entries()) {
   const pixels = readFileSync(resolve(work, `${index}.rgb`));
@@ -66,7 +68,6 @@ for (const [index, [width, height]] of sizes.entries()) {
   assert.deepEqual(seen, ["100", "100", "000", "010", "010", "000", "001", "001", "000", "110", "110", "000"],
     `the page does not fill the window at ${width}x${height} (size ${index}): ${why}`);
 }
-if (process.env.TN_UI_PAGE_ENGINE) assert.ok(log.includes(`TN_UI_PAGE:{"engine":"${process.env.TN_UI_PAGE_ENGINE}"`), `another page than ${process.env.TN_UI_PAGE_ENGINE} ran: ${why}`);
 assert.doesNotMatch(log, /-CRITICAL \*\*/u, `GTK or GLib logged a fault: ${why}`);
 if (process.env.TN_UI_PICTURES === "shared")
   assert.deepEqual(log.match(/"pictures":"\w+"/gu), ['"pictures":"shared"'], `the page's pictures did not stay on the card: ${why}`);
