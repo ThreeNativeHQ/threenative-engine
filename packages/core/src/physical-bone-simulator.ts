@@ -89,6 +89,8 @@ export interface IPhysicalBoneSimulator3DOptions {
   readonly waterWeight?: number;
   /** How hard the muscles hold the pose of the handover while they fade. 0 is limp at once. Default 1. */
   readonly muscleStrength?: number;
+  /** How hard his arms keep their place at his waist while the muscles fade. 0 lets them drop at once. Default 0.01, and 0 for a hit in the head or no hit. */
+  readonly handHold?: number;
   /** Seconds until the muscles let go. Default 0.15 to 0.45 by `seed`, 0.08 for a hit in the head. */
   readonly muscleTime?: number;
   /** How hard a leg folds under him in the first moments. Default 0.02. */
@@ -344,7 +346,7 @@ function spun(f: IFrame): Quaternion {
  * @situation an explosion throws a character through the air
  * @constraint humanoid skeletons only; stop the AnimationMixer before the first step
  * @constraint CPU, fixed 1/60 s step; ground and collide run once per joint and step
- * @override velocity, hit, seed, muscleStrength, muscleTime, kneeFold, kneeGive, hitSpeed, blastSpin, friction, gravity
+ * @override velocity, hit, seed, muscleStrength, handHold, muscleTime, kneeFold, kneeGive, hitSpeed, blastSpin, friction, gravity
  * @override spineBend, spineLean, spineTwist, neckBend, ankleAngle, maxArmSpeed, toppleAcceleration, chestDepth, joints
  * @example
  * import { PhysicalBoneSimulator3D } from "@threenative/core";
@@ -555,7 +557,8 @@ export class PhysicalBoneSimulator3D {
       { shoulder: armL, elbow: elbowL, hand: handL },
       { shoulder: armR, elbow: elbowR, hand: handR },
     ];
-    this.#connect();
+    const zone = options.hit?.zone;
+    this.#connect(finite("handHold", options.handHold ?? (zone && zone !== "head" ? 0.01 : 0), 0));
 
     // The burst of a shell turns him head over heels about his middle. In water the water holds his legs.
     const points = this.#points;
@@ -716,7 +719,7 @@ export class PhysicalBoneSimulator3D {
     });
   }
 
-  #connect(): void {
+  #connect(handHold: number): void {
     const [legL, legR] = this.#legs;
     const [armL, armR] = this.#arms;
     const waist = this.#waist;
@@ -753,7 +756,7 @@ export class PhysicalBoneSimulator3D {
       this.#link(shoulder, knee, 0.58);
       this.#link(shoulder, foot, 0.62);
       this.#link(waist, elbow, 0.2);
-      this.#link(waist, hand, 0.18);
+      this.#link(waist, hand, 0.18, far, handHold);
       this.#link(waist, foot, 0.34);
     }
     this.#link(legL.knee, legR.knee, 0.17);

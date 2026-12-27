@@ -6017,7 +6017,7 @@
 "importPath": "@threenative/core",
 "kind": "class",
 "overrides": [
-"velocity, hit, seed, muscleStrength, muscleTime, kneeFold, kneeGive, hitSpeed, blastSpin, friction, gravity",
+"velocity, hit, seed, muscleStrength, handHold, muscleTime, kneeFold, kneeGive, hitSpeed, blastSpin, friction, gravity",
 "spineBend, spineLean, spineTwist, neckBend, ankleAngle, maxArmSpeed, toppleAcceleration, chestDepth, joints"
 ],
 "package": "@threenative/core",
@@ -6040,6 +6040,7 @@
 "options.waterDrag?: number",
 "options.waterWeight?: number",
 "options.muscleStrength?: number",
+"options.handHold?: number",
 "options.muscleTime?: number",
 "options.kneeFold?: number",
 "options.kneeFoldTime?: number",
@@ -6060,8 +6061,7 @@
 "trunk: IPhysicalBoneTrunk",
 "settled: boolean",
 "step(dt: number): boolean",
-"applyImpulse(velocity: IPhysicalBoneVector, position: IPhysicalBoneVector): void",
-"reset(): void"
+"+2 more in node_modules/@threenative/core/dist/physical-bone-simulator.d.ts"
 ],
 "signature": "export class PhysicalBoneSimulator3D { … }",
 "situations": [
