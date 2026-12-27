@@ -1191,6 +1191,12 @@ fn sandbox_starts(bwrap: &str) -> bool {
 pub fn refused() -> Option<&'static str> {
     let flag = std::env::var("TN_UI_WPE").ok();
     let (layouts, _, card) = screen_facts();
+    // The system's loader for graphics functions (libepoxy) ends the page's process where this one is missing. Each
+    // desktop has it, a small system may not.
+    // SAFETY: a system library that stays loaded.
+    if flag.as_deref() != Some("0") && unsafe { dlopen(c"libGLESv2.so.2".as_ptr(), RTLD_NOW) }.is_null() {
+        return Some("this system has no libGLESv2.so.2 (Debian: libgles2, Fedora: libglvnd-gles)");
+    }
     let why = refusal(flag.as_deref(), &layouts, card, &cards())?;
     // Without WebKitGTK the choice is this page or none.
     if flag.is_none() && crate::lazy::load("webkit_", c"libwebkit2gtk-4.1.so.0").is_err() {
