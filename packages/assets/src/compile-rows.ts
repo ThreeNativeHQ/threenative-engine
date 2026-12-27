@@ -42,8 +42,9 @@ export const BASISU_EXTENSION = "KHR_texture_basisu";
  * so every audio output from v8 has the wrong extension and the wrong bytes.
  * v10: a decoder-free target honours a declared `textures.maxSize`/`models.textures.maxSize` by
  * resampling to PNG, and the cache digest is per-asset kind instead of one global pass list.
+ * v11: an image embedded in a model keeps its authored size unless the project names a cap.
  */
-export const PIPELINE_VERSION = 10;
+export const PIPELINE_VERSION = 11;
 
 export const CODECS: readonly string[] = ["etc1s", "none", "uastc"];
 
@@ -376,9 +377,6 @@ export function embeddedTextureRow(value: unknown): IEmbeddedTextureRow | undefi
     typeof value.budget.textures === "number"
       ? {
           budget: {
-            ...(typeof value.budget.cappedSize === "number"
-              ? { cappedSize: value.budget.cappedSize }
-              : {}),
             maxTextures: value.budget.maxTextures,
             textures: value.budget.textures,
           },
