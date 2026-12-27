@@ -38,6 +38,8 @@ export interface IPhysicalBoneVector {
 export interface IPhysicalBoneHit {
   /** Where it struck. Default "chest". */
   readonly zone?: "head" | "chest" | "leg";
+  /** The hand that goes to the wound while he has life. Default: the nearer one. Name the hand that holds no weapon. */
+  readonly hand?: "Left" | "Right";
   readonly position: IPhysicalBoneVector;
   /** Unit direction of the flight. */
   readonly direction: IPhysicalBoneVector;
@@ -197,6 +199,13 @@ interface ILeg {
 }
 
 /** A step to catch his balance. */
+/** Where he was hit: on the chest, across, up and ahead of the middle of his shoulders, or a part of the way down a thigh. */
+interface IWound {
+  readonly arm: number;
+  readonly leg?: number;
+  readonly at: Vector3;
+}
+
 interface IStride {
   readonly leg: ILeg;
   readonly x: number;
@@ -425,6 +434,7 @@ export class PhysicalBoneSimulator3D {
   readonly #heading: number;
   #stride: IStride | undefined;
   #stepped: ILeg | undefined;
+  #wound: IWound | undefined;
   /** He went down: he does not get up again. */
   #down = false;
   #cap: number;
@@ -618,7 +628,8 @@ export class PhysicalBoneSimulator3D {
     }
     if (hit) {
       this.#give = finite("kneeGive", options.kneeGive ?? (hit.zone === "head" ? 0.9 : 0.55));
-      if (!this.#lifeTime) this.#buckle();
+      if (this.#lifeTime) this.#wound = this.#woundOf(hit);
+      else this.#buckle();
     }
     this.#strength = finite(
       "muscleTime",
@@ -836,6 +847,32 @@ export class PhysicalBoneSimulator3D {
       blow(near(left.shoulder, right.shoulder) ? left.shoulder : right.shoulder, struck);
       blow(this.#head, struck / 3);
     }
+  }
+
+  #woundOf({ zone, hand, position: { x, y, z } }: IPhysicalBoneHit): IWound {
+    const { side, up, ahead } = this.#chest;
+    const [{ shoulder: l }, { shoulder: r }] = this.#arms;
+    const size = this.#size;
+    const at = new Vector3(x - (l.x + r.x) / 2, y - (l.y + r.y) / 2, z - (l.z + r.z) / 2);
+    const across = at.dot(side);
+    const arm = hand ? (hand === "Left" ? 0 : 1) : across > 0 ? 0 : 1;
+    if (zone === "leg") {
+      const [left, right] = this.#legs;
+      const near = ({ knee }: ILeg) => Math.hypot(knee.x - x, knee.z - z);
+      const leg = near(left) < near(right) ? 0 : 1;
+      const { hip, knee } = this.#legs[leg] as ILeg;
+      // A hand reaches the thigh, not the shin.
+      return { arm, leg, at: at.setX(clamp((hip.y - y) / (hip.y - knee.y || 1), 0.25, 0.7)) };
+    }
+    // He holds the front of his chest: a hand does not reach his back.
+    return {
+      arm,
+      at: at.set(
+        clamp(across, -0.12 * size, 0.12 * size),
+        clamp(at.dot(up), -0.35 * size, -0.05 * size),
+        clamp(at.dot(ahead), 0.12 * size, 0.16 * size),
+      ),
+    };
   }
 
   /** Across to the left, up, ahead. waistUp: the waist lies above the pair (pelvis) or under it (shoulders). */
@@ -1113,11 +1150,12 @@ export class PhysicalBoneSimulator3D {
    * his feet, he steps after it, each time a little too short. When he goes down, his hands go out.
    */
   #live(life: number, seat: number): void {
-    const { ground, hit } = this.#options;
+    const { ground } = this.#options;
     const size = this.#size;
+    const wound = this.#wound;
     const [left, right] = this.#legs;
-    const { hip: hipL, foot: footL } = left;
-    const { hip: hipR, foot: footR } = right;
+    const { hip: hipL } = left;
+    const { hip: hipR } = right;
     const [{ shoulder: armL }, { shoulder: armR }] = this.#arms;
     const { side, ahead } = this.#pelvis;
     this.#face(this.#pelvis, hipL, hipR, 1);
@@ -1209,6 +1247,7 @@ export class PhysicalBoneSimulator3D {
           this.#stride = undefined;
         }
       }
+      this.#holdHead(life);
     } else this.#stride = undefined;
     const { ahead: front, side: across, up } = this.#chest;
     const speed = Math.hypot(vx, vz);
@@ -1222,12 +1261,23 @@ export class PhysicalBoneSimulator3D {
         aim.x += (dx * 0.3 + across.x * way * 0.12) * size;
         aim.z += (dz * 0.3 + across.z * way * 0.12) * size;
         aim.y = Math.max(ground(aim.x, aim.z) + hand.radius, aim.y - 0.42 * size);
-      } else if (hit?.zone !== "leg" && (i === 0) === this.#first)
+      } else if (wound?.arm === i && wound.leg !== undefined) {
         // One hand on the wound, the other out for balance.
+        const { hip, knee } = this.#legs[wound.leg] as ILeg;
+        const t = wound.at.x;
         aim
-          .addScaledVector(across, -way * 0.13 * size)
-          .addScaledVector(up, -0.2 * size)
-          .addScaledVector(front, 0.16 * size);
+          .set(
+            hip.x + (knee.x - hip.x) * t,
+            hip.y + (knee.y - hip.y) * t,
+            hip.z + (knee.z - hip.z) * t,
+          )
+          .addScaledVector(front, 0.1 * size);
+      } else if (wound?.arm === i)
+        aim
+          .set((armL.x + armR.x) / 2, (armL.y + armR.y) / 2, (armL.z + armR.z) / 2)
+          .addScaledVector(across, wound.at.x)
+          .addScaledVector(up, wound.at.y)
+          .addScaledVector(front, wound.at.z);
       else
         aim
           .addScaledVector(across, way * 0.26 * size)
@@ -1243,6 +1293,35 @@ export class PhysicalBoneSimulator3D {
       const share = shoulder.w / hand.w;
       kick(shoulder, -hx * share, -hy * share, -hz * share);
     }
+  }
+
+  /** He keeps his head up and looks ahead, and lower as he weakens. */
+  #holdHead(life: number): void {
+    const head = this.#head;
+    const { ahead } = this.#chest;
+    const [{ shoulder: l }, { shoulder: r }] = this.#arms;
+    const x = head.x - (l.x + r.x) / 2;
+    const y = head.y - (l.y + r.y) / 2;
+    const z = head.z - (l.z + r.z) / 2;
+    const long = Math.hypot(x, y, z);
+    const down = 0.3 + 0.4 * (1 - life);
+    const flat = Math.hypot(ahead.x, ahead.z) || 1;
+    const aim = this.#aim.set(
+      (ahead.x / flat) * down,
+      Math.sqrt(1 - down * down),
+      (ahead.z / flat) * down,
+    );
+    const pull = life * 90 * STEP;
+    const damp = life * 14;
+    const hx =
+      (aim.x * long - x) * pull - (head.x - head.lx - (l.x - l.lx + r.x - r.lx) / 2) * damp;
+    const hy =
+      (aim.y * long - y) * pull - (head.y - head.ly - (l.y - l.ly + r.y - r.ly) / 2) * damp;
+    const hz =
+      (aim.z * long - z) * pull - (head.z - head.lz - (l.z - l.lz + r.z - r.lz) / 2) * damp;
+    kick(head, hx, hy, hz);
+    const share = l.w / head.w / 2;
+    for (const p of [l, r]) kick(p, -hx * share, -hy * share, -hz * share);
   }
 
   /** His legs carry him, less and less. His arms break the fall. They push two joints apart and never pull. */
@@ -1272,8 +1351,10 @@ export class PhysicalBoneSimulator3D {
       if (leg === this.#stride?.leg || foot.y > foot.floor + 0.04) continue;
       foot.x += (foot.lx - foot.x) * 0.5 * life;
       foot.z += (foot.lz - foot.z) * 0.5 * life;
-      // One leg is weaker: he sinks to that side.
-      const strong = (i === 0) === this.#first ? 0.8 : 1;
+      // One leg is weaker, the one that was hit: he sinks to that side.
+      const wounded = this.#wound?.leg;
+      const strong =
+        wounded === i ? 0.6 : wounded === undefined && (i === 0) === this.#first ? 0.8 : 1;
       prop(leg.hip, leg.foot, (this.#stance[i] as number) * (0.55 + 0.45 * life * strong), 0.5);
     }
   }
