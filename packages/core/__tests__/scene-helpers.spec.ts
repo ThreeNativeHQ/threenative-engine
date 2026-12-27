@@ -84,6 +84,8 @@ test("signal ignores excluded windows, one stall, compilation and a limited disp
   expect(monitor.observe(frame(16, 1500), 60)).toBe(false);
   expect(monitor.observe(frame(30), 30)).toBe(false);
   expect(monitor.observe({ ...frame(30), surface: { compiling: true } }, 60)).toBe(false);
+  for (let window = 0; window < 4; window += 1)
+    expect(monitor.observe({ ...frame(30), surface: { recording: true } }, 60)).toBe(false);
   monitor.ignore();
   expect(monitor.observe(frame(30), 60)).toBe(false);
   expect(monitor.observe(frame(30), 60)).toBe(false);
