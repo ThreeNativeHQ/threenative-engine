@@ -3,6 +3,7 @@ import { type AudioBus, pauseAudioBuses } from "./audio.js";
 import type { IAutoBatchConfig } from "./auto-batch.js";
 import { assertThreeNativeInit } from "./config-marker.js";
 import type { IThreeNativeConfig } from "./config.js";
+import { installDevMenu, uninstallDevMenu } from "./dev-menu.js";
 import type { IFrameBudgetOptions, IFrameBudgetWindow } from "./frame-budget.js";
 import {
   type IBootGame,
@@ -231,6 +232,12 @@ export interface IGameConfig<
    * assertion, because turning a convention off must not turn its measurement off.
    */
   readonly frameBudget?: IFrameBudgetOptions | false;
+  /**
+   * The developer menu, on by default in every web build (PRD-1044): `Ctrl+Shift+Backquote` shows
+   * the running engine, the frame rate and what limits it, and `Ctrl+Shift+9` records a session to
+   * a file. It also tells the player when the page fell back to Three.js. `false` removes all three.
+   */
+  readonly devMenu?: boolean;
   /**
    * Error telemetry, on by default (PRD-905): a `TN_*` code in a warning, an error, or an uncaught
    * exception reports itself to ThreeNative, scrubbed of URLs, paths and user data. `false` is this
@@ -751,6 +758,7 @@ class GameImpl<TState extends object, TPhysics> implements IGame<TState, TPhysic
     if (this.#pendingStart !== undefined) return this.#pendingStart;
     this.#boot.aborted = false;
     installQuietMarkers();
+    installDevMenu(this.#boot.config.devMenu);
     installTelemetry({ enabled: this.#boot.config.telemetry });
     const pendingStart = this.#launch().catch((error: unknown) => {
       this.#boot.aborted = true;
@@ -828,6 +836,7 @@ class GameImpl<TState extends object, TPhysics> implements IGame<TState, TPhysic
     this.#teardown();
     uninstallQuietMarkers();
     uninstallTelemetry();
+    uninstallDevMenu();
   }
 
   /**

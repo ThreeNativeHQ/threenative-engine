@@ -469,6 +469,27 @@ export const TOOLING_MANIFEST_ENTRIES: readonly ICapabilityManifestEntry[] = [
   }),
   tool({
     constraints: [
+      "On by default in every web build, published builds included; `defineGame({ devMenu: false })` removes it.",
+      "Both shortcuts can be changed in the menu; `localStorage` keeps them. `?tnMenu=1` opens it on a phone.",
+      "A recording is one JSON file plus an optional video of the largest canvas; DOM HUDs are not in the video.",
+      "Browser only. The video costs frame time: switch it off for a measurement.",
+    ],
+    example: "Press Ctrl+Shift+Backquote in the running game, then Ctrl+Shift+9 to record.",
+    importPath: "src/dev-menu.ts",
+    packageName: "@threenative/core",
+    signature: "defineGame({ devMenu?: boolean })",
+    situations: [
+      "in-game developer menu or debug console with a keyboard shortcut",
+      "see which engine is running, Wasm or the Three.js fallback",
+      "find out why a published game is slow on a player's computer",
+      "record a play session with its frame times to a file",
+    ],
+    summary:
+      "The developer menu in every web game: running engine and fallback reason, frame rate, what limits it, and a recorder.",
+    symbol: "devMenu",
+  }),
+  tool({
+    constraints: [
       "It discards window 1 (startup) and exits 2 with too few steady windows.",
       "`--soak` needs `--executable` and at least 1800 frames; it fails with `TN_SOAK_RSS_GROWTH` past 10% growth. For a browser leak use `take_heapsnapshot` in the `threenative-devtools` MCP.",
       "A virtual display has no true frame rate, so no fps is printed there.",

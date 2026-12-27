@@ -137,6 +137,14 @@ identity `TN_HOST_GAP` samples carry, so a JS measurement can join native per-fr
 Markers print at the Verbose (`console.debug`) level in the browser console, so DevTools hides them
 by default; harnesses still receive them. Open the page with `?tnLog=1` to print them normally.
 
+## Developer menu
+
+Every web build has it, published builds included. `Ctrl+Shift+Backquote` opens it and `?tnMenu=1`
+opens it on a phone. The first line names the running engine and the reason of a Three.js fallback.
+The "Limit" line names what holds the frame rate. `Ctrl+Shift+9` starts and stops a recording: one
+JSON file (`frames`, `windows`, `longTasks`, `files`, `log`) and an optional video. The menu changes
+both shortcuts. `defineGame({ devMenu: false })` removes the menu and the fallback notice.
+
 ## Runner-side markers
 
 Two further globals are set by tooling, not the game, and are named here so a stray
