@@ -1,0 +1,90 @@
+{
+  "name": "ragdoll-falls-desktop",
+  "schemaVersion": 1,
+  "subject": "four jogging mannequins are hit in the head, the chest and the leg or thrown by a blast, fall as PhysicalBoneSimulator3D ragdolls on engine defaults, and lie still on the floor (PRD-1046)",
+  "target": "desktop",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "artifacts": {
+    "screenshots": true,
+    "console": true
+  },
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "jogging",
+      "waitTicks": 20,
+      "release": true,
+      "screenshot": "jogging"
+    },
+    {
+      "kind": "wait",
+      "label": "falling",
+      "waitTicks": 160,
+      "release": true,
+      "screenshot": "falling"
+    },
+    {
+      "kind": "wait",
+      "label": "down",
+      "waitTicks": 60,
+      "release": true,
+      "screenshot": "down"
+    },
+    {
+      "kind": "wait",
+      "label": "at-rest",
+      "waitTicks": 330,
+      "release": true,
+      "screenshot": "at-rest"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "GameState",
+        "path": "fallen",
+        "equals": 4
+      },
+      {
+        "id": "GameState",
+        "path": "settled",
+        "equals": 4
+      },
+      {
+        "id": "GameState",
+        "path": "highestPelvis",
+        "lte": 0.35
+      },
+      {
+        "id": "GameState",
+        "path": "highestHead",
+        "lte": 0.45
+      },
+      {
+        "id": "GameState",
+        "path": "highestFoot",
+        "lte": 0.36
+      },
+      {
+        "id": "GameState",
+        "path": "lowestBone",
+        "gte": -0.05
+      },
+      {
+        "id": "GameState",
+        "path": "step20",
+        "lte": 4,
+        "allowTrivial": "The cost is measured once, before the scene starts. The bound catches a step that became many times slower."
+      }
+    ]
+  }
+}

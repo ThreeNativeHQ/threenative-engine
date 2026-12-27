@@ -1,0 +1,27 @@
+{
+  "name": "ragdoll",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite",
+    "test": "pnpm run build",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "playtest:web": "node ../../packages/playtest/dist/runner/cli.js playtests/falls.playtest.json --browser-recipe webgpu --headed --url http://127.0.0.1:5191 --server-command \"pnpm dev --host 127.0.0.1 --port 5191 --strictPort\"",
+    "playtest:desktop": "node ../../packages/playtest/dist/runner/cli.js playtests/falls-desktop.playtest.json --target desktop --executable dist-native/ragdoll"
+  },
+  "dependencies": {
+    "@threenative/core": "workspace:*",
+    "@threenative/playtest": "workspace:*",
+    "three": "catalog:"
+  },
+  "devDependencies": {
+    "@threenative/runtime-native": "workspace:*",
+    "create-threenative": "workspace:*",
+    "@types/three": "0.188.0",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "@typescript/native": "catalog:"
+  }
+}
