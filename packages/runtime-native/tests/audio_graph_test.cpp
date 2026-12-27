@@ -186,6 +186,35 @@ int main() {
         }
     }
 
+    // A game quits with a bus compressor wired: the nodes are freed while the output thread still mixes.
+    {
+        AudioContext closing;
+        auto compressor = closing.createDynamicsCompressor();
+        auto master = closing.createGain();
+        auto voice = closing.createBufferSource();
+        voice->setBuffer(constantBuffer(closing));
+        voice->connect(compressor.get());
+        compressor->connect(master.get());
+        master->connect(closing.destination());
+        voice->start();
+        closing.detachSources();
+        if (closing.destination()->postMixCount() != 0) {
+            std::cerr << "detaching the graph left a compressor with the mixer, which outlives it\n";
+            return 1;
+        }
+        voice.reset();
+        master.reset();
+        compressor.reset();
+        float output[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+        closing.renderBlock(output, 4);
+        for (float sample : output) {
+            if (sample != 0.0f) {
+                std::cerr << "a detached graph still sounds: " << sample << '\n';
+                return 1;
+            }
+        }
+    }
+
     mystral::audio::AudioParam ramp(0.0f);
     ramp.setValueAtTime(0.0f, 0.0);
     ramp.linearRampToValueAtTime(1.0f, 1.0);

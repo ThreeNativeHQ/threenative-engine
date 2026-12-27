@@ -244,6 +244,11 @@ void AudioDestinationNode::removeAnalyser(AnalyserNode* node) {
     analysers_.erase(std::remove(analysers_.begin(), analysers_.end(), node), analysers_.end());
 }
 
+void AudioDestinationNode::clearPostMix() {
+    std::lock_guard<std::mutex> lock(context_->mixMutex());
+    postMix_.clear();
+}
+
 size_t AudioDestinationNode::postMixCount() const {
     std::lock_guard<std::mutex> lock(context_->mixMutex());
     return postMix_.size();
@@ -1115,8 +1120,12 @@ void AudioContext::unregisterSource(AudioBufferSourceNode* source) {
 }
 
 void AudioContext::detachSources() {
-    std::lock_guard<std::mutex> lock(sourcesMutex_);
-    activeSources_.clear();
+    {
+        std::lock_guard<std::mutex> lock(sourcesMutex_);
+        activeSources_.clear();
+    }
+    // The mixer also runs the sums (a bus compressor and the gains behind it), playing voices or not.
+    destination_->clearPostMix();
 }
 
 void AudioContext::renderBlock(float* output, int numFrames) {

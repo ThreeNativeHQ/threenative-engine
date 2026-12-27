@@ -540,7 +540,13 @@ bool pumpEvents(Window& window, const Game& game) {
         // legacy host's translation (platform/input.cpp); a game runtime installs the callbacks.
         switch (event.type) {
             case SDL_EVENT_KEY_DOWN:
-                // F11 leaves or re-enters fullscreen; the game still sees the key. Escape stays the game's.
+                // A browser takes Escape under a pointer lock: it ends the lock, the page hears that and no key.
+                // A game that pauses on the lost lock kept the mouse here and had no pause. A free Escape is the game's.
+                if (event.key.key == SDLK_ESCAPE && game.pointerLost && SDL_GetWindowRelativeMouseMode(window.handle)) {
+                    game.pointerLost();
+                    continue;
+                }
+                // F11 leaves or re-enters fullscreen; the game still sees the key.
                 if (event.key.key == SDLK_F11 && !event.key.repeat)
                     SDL_SetWindowFullscreen(window.handle, !(SDL_GetWindowFlags(window.handle) & SDL_WINDOW_FULLSCREEN));
                 mystral::platform::processKeyboardEvent(event.key, true);
