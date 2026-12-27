@@ -7,6 +7,7 @@
 // database rebuilds. A Color member is read three ways: its components (`material.color.r`), the
 // member itself (`material.color`, the one alias Ref), and a whole copy (`material.color = ref`).
 
+#include "engine/assets/reflection_sky.h"
 #include "engine/abi/bindings.h"
 #include "engine/abi/pooled_shared.h"
 #include "engine/animation/skinning/skeleton.h"
@@ -1775,6 +1776,26 @@ void registerTextureBindings(Registry& classes) {
     classes["DataTexture"].setters["__tnImagePixels"] = [](void* self, const Value& v) { as<Texture>(self)->imagePixels = flag(v); };
     classes["DataTexture"].ctorTakesBytes = true;
     classes["DataTexture"].settersTakeBytes = {"image.data"};
+    // PRD-1047: paints a procedural reflection sky into the texture's own texels, in one call.
+    classes["DataTexture"].methods["__tnFillReflectionSky"] = [](void* self, const Args& a, Store&) {
+        auto* texture = as<DataTexture>(self);
+        const uint32_t width = texture->width(), height = texture->height();
+        if (!texture->isHalfFloat() || texture->format != kTextureRGBAFormat || texture->sourceLanes != 4)
+            throw Unsupported{"__tnFillReflectionSky needs an RGBA HalfFloatType DataTexture"};
+        if (width < 2 || height < 2 || width > 4096 || height > 4096)
+            throw Unsupported{"__tnFillReflectionSky needs a width and a height from 2 to 4096"};
+        if (a.size() != 1 || a[0].kind != Value::Kind::Numbers || a[0].numbers.size() != kReflectionSkyValues)
+            throw Unsupported{"__tnFillReflectionSky needs one array of " + std::to_string(kReflectionSkyValues) + " numbers"};
+        const std::vector<double>& v = a[0].numbers;
+        for (const double value : v)
+            if (!std::isfinite(value)) throw Unsupported{"__tnFillReflectionSky values must be finite"};
+        if (v[0] == 0 && v[1] == 0 && v[2] == 0) throw Unsupported{"__tnFillReflectionSky needs a sun direction"};
+        std::vector<uint16_t> texels(std::size_t(width) * height * 4);
+        fillReflectionSky(v.data(), width, height, texels.data());
+        texture->setImageBytes({reinterpret_cast<const char*>(texels.data()), texels.size() * sizeof(uint16_t)}, "Uint16Array",
+                               width, height, kTextureRGBAFormat, texture->type);
+        return Value::undefined();
+    };
     // The web glTF facade matches the source index to the retained external KTX2 reader.
     ClassBinding& streamed = classes["Texture"];
     streamed.getters["__tnGltfImageIndex"] = [](void* self) { return Value::of(double(as<Texture>(self)->source)); };

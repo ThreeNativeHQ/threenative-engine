@@ -9122,6 +9122,92 @@ void dotted_bindings_roundtrip() {
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
+// PRD-1047: the reflection sky kernel. The values are `reflectionSkyValues` of packages/core/src/reflection-sky.ts
+// for sun (0.6, 0.3, -0.74), sun 0xffc6a0, low 0xbdaea9, high 0xadaeb8, ground 0x4a4038; the texels are what the
+// JavaScript copy of the loop paints from them.
+void reflection_sky() {
+    const tn_version_info_t own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    std::vector<double> values{0.6, 0.3, -0.74, 1, 0.5647115056965487, 0.3515325994898463, 1, 0.508881320845802,
+        0.4232676699760063, 0.3967552307153359, 0.4178850708380236, 0.4232676699760063, 0.4793201830913402,
+        0.06847816983662762, 0.051269458367115384, 0.03954623527052923, 0, 9, 11, 23, 27, 0.4, 1.6, 0.28, 1.75, 0.5, 0.62,
+        0.2, 1.4, 0.8, 11, 1.1, 9, 31, 40, 0.35, 0.95, 0.75, 8, 0.4, 1.6, 5, 60, 2.2, 60, 90, 0.02, 0.9, 14, 3, 90, 6, 420};
+    const tn_value_t args[] = {{}, num(256), num(128), num(1023), num(1016)};  // no data, RGBAFormat, HalfFloatType
+    tn_value_t noData[5];
+    std::copy(std::begin(args), std::end(args), noData);
+    noData[0].kind = TN_VALUE_NULL;
+    tn_handle_t texture{};
+    CHECK(tn_construct(ctx, "DataTexture", noData, 5, &texture, &d.value) == TN_OK);
+    const auto list = [](const std::vector<double>& v) {
+        tn_value_t out{};
+        out.kind = TN_VALUE_NUMBERS;
+        out.count = v.size();
+        out.numbers = v.data();
+        return out;
+    };
+    tn_value_t arg = list(values), result{};
+    CHECK(tn_invoke(texture, "__tnFillReflectionSky", &arg, 1, &result, &d.value) == TN_OK);
+    CHECK(tn_get(texture, "image.data", &result, &d.value) == TN_OK && result.count == 256u * 128u * 8u);
+    std::vector<uint8_t> bytesOut(result.count);
+    for (std::size_t i = 0; i < bytesOut.size(); ++i) bytesOut[i] = static_cast<uint8_t>(result.numbers[i]);
+    const auto texel = [&](int i, int j, int k) {
+        uint16_t half = 0;
+        std::memcpy(&half, bytesOut.data() + (std::size_t(j) * 256 + i) * 8 + k * 2, 2);
+        return int(half);
+    };
+    const auto linear = [&](int i, int j) {  // green; every texel here is a normal half
+        const int half = texel(i, j, 1);
+        return std::ldexp(1.0 + (half & 1023) / 1024.0, (half >> 10) - 15);
+    };
+    const int gold[][5] = {{0, 0, 9950, 9508, 9198}, {255, 40, 10530, 10173, 9742}, {37, 63, 13741, 13492, 13410},
+        {37, 64, 15238, 14914, 14814}, {200, 70, 14861, 14652, 14623}, {91, 75, 18619, 17779, 17158},
+        {91, 60, 16377, 15544, 14919}, {128, 127, 12807, 12826, 13033}};
+    for (const auto& g : gold)
+        for (int k = 0; k < 3; ++k) CHECK(std::abs(texel(g[0], g[1], k) - g[2 + k]) <= 1);
+    double ground = 0, horizon = 0, best = 0, seam = 0, inside = 0;
+    int bestI = 0, bestJ = 0;
+    for (int i = 0; i < 256; ++i) {
+        ground += linear(i, 30);
+        horizon += linear(i, 65);
+        for (int j = 0; j < 128; ++j)
+            if (linear(i, j) > best) best = linear(i, j), bestI = i, bestJ = j;
+    }
+    CHECK(ground < horizon * .5);
+    constexpr double pi = 3.141592653589793;
+    const double turn = ((bestI + .5) / 256 - .5) * 2 * pi, up = ((bestJ + .5) / 128 - .5) * pi;
+    const double toSun = (std::cos(turn) * std::cos(up) * .6 + std::sin(up) * .3 - std::sin(turn) * std::cos(up) * .74) /
+                         std::sqrt(.6 * .6 + .3 * .3 + .74 * .74);
+    CHECK(toSun > std::cos(2 * pi / 180));
+    // The picture closes: the step across u = 0/1 is no larger than the steps beside it.
+    for (int j = 0; j < 128; ++j) {
+        seam += std::abs(linear(255, j) - linear(0, j));
+        inside += std::abs(linear(1, j) - linear(0, j)) + std::abs(linear(255, j) - linear(254, j));
+    }
+    CHECK(seam < inside);
+    // Refused: a short list, a value that is not finite, no sun direction, and a texture that is not half float.
+    const std::vector<double> shortList(values.begin(), values.end() - 1);
+    arg = list(shortList);
+    CHECK(tn_invoke(texture, "__tnFillReflectionSky", &arg, 1, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+    std::vector<double> bad = values;
+    bad[6] = std::numeric_limits<double>::quiet_NaN();
+    arg = list(bad);
+    CHECK(tn_invoke(texture, "__tnFillReflectionSky", &arg, 1, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+    bad = values;
+    bad[0] = bad[1] = bad[2] = 0;
+    arg = list(bad);
+    CHECK(tn_invoke(texture, "__tnFillReflectionSky", &arg, 1, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+    noData[4] = num(1009);  // UnsignedByteType
+    tn_handle_t bytesTexture{};
+    CHECK(tn_construct(ctx, "DataTexture", noData, 5, &bytesTexture, &d.value) == TN_OK);
+    arg = list(values);
+    CHECK(tn_invoke(bytesTexture, "__tnFillReflectionSky", &arg, 1, &result, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(tn_object_release(texture, &d.value) == TN_OK);
+    CHECK(tn_object_release(bytesTexture, &d.value) == TN_OK);
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
 TN_TEST_MAIN({"handle_records", handleRecords}, {"named_read_allocates_nothing", named_read_allocates_nothing}, {"scriptw", scriptw}, {"tsl_texture_level_argument", tsl_texture_level_argument}, {"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_field_keeps_one_lane}, {"post_copy_unwrap_and_smaa_direct_input", post_copy_unwrap_and_smaa_direct_input}, {"sphere_bounds_build_keeps_gpu_skin_eligible", sphere_bounds_build_keeps_gpu_skin_eligible}, {"binding_fn", binding_fn}, {"tsl_ssr_parameters", tsl_ssr_parameters}, {"tsl_texture_store", tsl_texture_store}, {"tsl_mat4_element", tsl_mat4_element}, {"body_result_lowers_once", body_result_lowers_once}, {"body_result_in_a_branch", body_result_in_a_branch}, {"join_converts_integer_parts", join_converts_integer_parts}, {"join_truncates_overflow", join_truncates_overflow}, {"struct_function_return", struct_function_return}, {"authored_output", authored_output}, {"fragment_node_vec3_is_opaque", fragment_node_vec3_is_opaque}, {"rtt_quad_depth_has_a_vertex_output", rtt_quad_depth_has_a_vertex_output}, {"post_output_depth_has_a_vertex_output", post_output_depth_has_a_vertex_output}, {"skinned_bounds_before_the_first_frame", skinned_bounds_before_the_first_frame}, {"tsl_mat2_scalar_order", tsl_mat2_scalar_order}, {"tsl_bump_map", tsl_bump_map}, {"tsl_normal_map", tsl_normal_map}, {"tsl_flat_varying", tsl_flat_varying}, {"vertex_position_world", vertex_position_world}, {"starter_post_bindings", starter_post_bindings}, {"gpu_bind_escape", gpu_bind_escape}, {"version", version}, {"handles", handles}, {"generic", generic}, {"argument_position", argument_position}, {"scene", scene}, {"frustum_intersects_object", frustum_intersects_object}, {"frustum_intersects_boxes", frustum_intersects_boxes}, {"material_witness", material_witness}, {"rig_lane_follows_morph_set", rig_lane_follows_morph_set}, {"world_records", world_records}, {"world_stale_entries", world_stale_entries}, {"tsl_storage_texture_read", tsl_storage_texture_read}, {"tsl_storage_texture_3d", tsl_storage_texture_3d}, {"tsl_cube_texture", tsl_cube_texture}, {"tsl_mixed_operands", tsl_mixed_operands}, {"compressed_texture_levels", compressed_texture_levels},
              {"unsupported_member", unsupported_member}, {"material", material}, {"light", light}, {"ies_spot_light", ies_spot_light}, {"projector_light", projector_light}, {"spot_target_in_scene", spot_target_in_scene}, {"hierarchy_revision", hierarchy_revision}, {"matrix_evaluations", matrix_evaluations}, {"source_guard", source_guard}, {"shadow_camera_in_scene", shadow_camera_in_scene}, {"lifetime", lifetime},
              {"callbacks", callbacks}, {"color_set", color_set}, {"children", children}, {"tsl_call", tsl_call}, {"tsl_uniform_value", tsl_uniform_value}, {"tsl_set_uniforms", tsl_set_uniforms}, {"tsl_reads", tsl_reads}, {"tsl_matrix_columns", tsl_matrix_columns}, {"tsl_statements", tsl_statements}, {"tsl_assign_expression_target", tsl_assign_expression_target}, {"tsl_loop_nested", tsl_loop_nested}, {"tsl_effect_parameter", tsl_effect_parameter}, {"mixer_time_field", mixer_time_field}, {"visible_field", visible_field}, {"layers_field", layers_field}, {"walk_parents", walk_parents}, {"property_bind", property_bind}, {"euler_order_field", euler_order_field}, {"object_addresses", object_addresses}, {"geometry_shapes", geometry_shapes}, {"typed_bytes", typed_bytes}, {"attribute_fields_copy", attribute_fields_copy}, {"array_offset", array_offset}, {"spherical_harmonics", spherical_harmonics}, {"texture_update_ranges", texture_update_ranges}, {"data_texture_bytes", data_texture_bytes}, {"material_events", material_events}, {"attribute_view_writes", attribute_view_writes},
@@ -9133,4 +9219,4 @@ TN_TEST_MAIN({"handle_records", handleRecords}, {"named_read_allocates_nothing",
              {"custom_shadow_materials", custom_shadow_materials},
              {"object_dispose", object_dispose}, {"instanced_mesh_clone", instanced_mesh_clone}, {"object3d_clone_cameras_points_sprite_lod", object3d_clone_cameras_points_sprite_lod}, {"instanced_lod_partial_partition", instanced_lod_partial_partition},
              {"ground_snap_apply", ground_snap_apply}, {"ground_snap_apply_all", ground_snap_apply_all},
-             {"billboard_face", billboard_face}, {"ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes", ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes}, {"ground_snap_animated_bones_single_pass", ground_snap_animated_bones_single_pass}, {"instanced_lod_store_version_and_lease", instanced_lod_store_version_and_lease}, {"raycaster_flat_intersections_match_standard_without_handles", raycaster_flat_intersections_match_standard_without_handles}, {"dotted_bindings_roundtrip", dotted_bindings_roundtrip})
+             {"billboard_face", billboard_face}, {"reflection_sky", reflection_sky}, {"ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes", ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes}, {"ground_snap_animated_bones_single_pass", ground_snap_animated_bones_single_pass}, {"instanced_lod_store_version_and_lease", instanced_lod_store_version_and_lease}, {"raycaster_flat_intersections_match_standard_without_handles", raycaster_flat_intersections_match_standard_without_handles}, {"dotted_bindings_roundtrip", dotted_bindings_roundtrip})
