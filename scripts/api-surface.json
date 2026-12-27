@@ -418,6 +418,7 @@
         "@threenative/core#readVelocityPreviousWorldMatrix": "export function readVelocityPreviousWorldMatrix(object: Object3D): Matrix4 | undefined { … }",
         "@threenative/core#readVirtualShadowMarker": "export function readVirtualShadowMarker(line: string): IVirtualShadowStats | undefined { … }",
         "@threenative/core#reconcileMirroredClips": "export function reconcileMirroredClips(root: Object3D, clips: readonly AnimationClip[]): boolean { … }",
+        "@threenative/core#reflectionSkyTexture": "export function reflectionSkyTexture(options: IReflectionSkyOptions): DataTexture { … }",
         "@threenative/core#refreshStaticTransforms": "export function refreshStaticTransforms(): void { … }",
         "@threenative/core#RenderChain": "export class RenderChain { … }",
         "@threenative/core#renderListValidationRequested": "export function renderListValidationRequested(): boolean { … }",

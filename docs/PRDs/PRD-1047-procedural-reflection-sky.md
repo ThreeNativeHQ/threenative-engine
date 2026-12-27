@@ -33,7 +33,7 @@ no engine, so core holds the same loop in JavaScript for it. The existing PMREM 
 
 ### Phase 2: proof in the game
 
-- [ ] AC-4 [local]: The game that asked for it shows the same metal with the engine call, on web and on the desktop player.
+- [ ] AC-4 [local]: The game that asked for it shows the same metal with the engine call, on web and on the desktop player. proof: screenshots of the game on both, before and after.
   Left: the owner proves it in the game with the packed tarballs. Not run on Android or iOS.
 
 ## Integration Ledger
