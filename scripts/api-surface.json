@@ -487,6 +487,7 @@
         "@threenative/core#yieldForLoading": "export function yieldForLoading(): Promise<void> | undefined { … }",
         "@threenative/core#zenithTransmittance": "export function zenithTransmittance( parameters: IAtmosphereParameters | IResolvedAtmosphereParameters, ): AtmosphereRgb { … }",
         "src/assets.ts#ctx.assets.memo": "ctx.assets.memo<T>(key: string, build: () => T | Promise<T>, options?: IMemoOptions): Promise<T>",
+        "src/dev-menu.ts#devMenu": "defineGame({ devMenu?: boolean })",
         "src/game.ts#assets.budget": "assets.budget?: number | 'none' | { uncooked?: number | 'none'; total?: number | 'none' }",
         "src/game.ts#assets.lod": "assets.lod?: boolean | { preset?, generation?, runtime?, overrides? }",
         "src/game.ts#assets.models": "assets.models?: 'none' | { passes?, textures?, simplify?, virtual?, compact?, lightmap? }",
