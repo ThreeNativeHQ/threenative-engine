@@ -25,16 +25,16 @@ A shared cached scene cannot be handed out to independent callers that reparent 
 ### Phase 4 — Reuse the editable plane for sampling and drawing
 
 - [x] Cache increasing X and Z axes on packed planes. Read live Y values and retain the original triangle diagonal, including exact cell boundaries. See plane-grid.spec.ts.
-- [x] Select intersecting rows from cached coordinates. Support opt-in conservative row clipping, source index changes and restoration. Keep camera, overview, shadow and coastline policy in Omaha.
+- [x] Select intersecting rows from cached coordinates. Support opt-in conservative row clipping, source index changes and restoration. Keep camera, overview, shadow and coastline policy in the game.
 - [x] Check the paired consumer on stretched strips with generated heights and camera motion. Compare row ranges, visible sea indices and 200,000 height queries.
 
 ### Phase 5 — Share placement and incremental instance uploads
 
-- [x] Use InstancedBatch.pose() for local transform composition in both engine builders and the four Omaha consumers. Verify matrix parity against Object3D.
+- [x] Use InstancedBatch.pose() for local transform composition in both engine builders and the four consumers in the game. Verify matrix parity against Object3D.
 - [x] Give complete rewrites and individual edits distinct upload methods. Reuse addRange for adjacent edits in either order. Retain unrelated records until renderer consumption. See instance-updates.spec.ts.
-- [x] Exercise footprint wraparound and crater compaction with live sand particles. Check pending ranges and submitted byte counts on synthetic input, with game visibility and lifetime choices left to Omaha.
+- [x] Exercise footprint wraparound and crater compaction with live sand particles. Check pending ranges and submitted byte counts on synthetic input, with game visibility and lifetime choices left to the game.
 
 ## Acceptance criteria
 
-- [x] The Omaha consumer removes the global loader and bespoke buffer writer. The 20 original pebble geometries across 19 beds produce identical index, position, normal, UV and colour bytes on two controlled layouts. The paired PR records measurements.
+- [x] The game that uses it removes the global loader and bespoke buffer writer. The 20 original pebble geometries across 19 beds produce identical index, position, normal, UV and colour bytes on two controlled layouts. The paired PR records measurements.
 - [ ] Verify a complete cold landing, restart and terrain deformation on the packaged game with target hardware. Keep existing quality and frame limits.
