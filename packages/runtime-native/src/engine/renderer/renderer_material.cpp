@@ -1107,6 +1107,7 @@ Renderer::MaterialTextureStore::~MaterialTextureStore() {
 void Renderer::sweepTextures() {
     const auto retired = retired_->take();
     if (retired.empty()) return;
+    GpuResources::flushSubmits();  // a waiting submit may still read what is destroyed below
     // This renderer receives every texture retirement, including textures it never cached, so drop
     // its groups only when it is about to release one it did cache.
     bool groupsDropped = false;
@@ -1120,7 +1121,7 @@ void Renderer::sweepTextures() {
         if (const auto cube = backgroundCubes_.find(id); cube != backgroundCubes_.end()) {
             dropGroups();
             if (cube->second.view) wgpuTextureViewRelease(cube->second.view);
-            if (cube->second.texture) wgpuTextureRelease(cube->second.texture);
+            if (cube->second.texture) destroyTexture(cube->second.texture);
             if (cube->second.sampler) wgpuSamplerRelease(cube->second.sampler);
             backgroundCubes_.erase(cube);
         }
@@ -1134,13 +1135,15 @@ void Renderer::sweepTextures() {
                 if (view) wgpuTextureViewRelease(view);
             if (e.view) wgpuTextureViewRelease(e.view);
             if (e.sourceView) wgpuTextureViewRelease(e.sourceView);
-            if (e.texture) wgpuTextureRelease(e.texture);
-            if (e.sourceCube) wgpuTextureRelease(e.sourceCube);
+            if (e.texture) destroyTexture(e.texture);
+            if (e.sourceCube) destroyTexture(e.sourceCube);
             if (e.sampler) wgpuSamplerRelease(e.sampler);
             if (e.blitSampler) wgpuSamplerRelease(e.blitSampler);
             environments_.erase(env);
         }
         if (const auto record = textures_->records.find(id); record != textures_->records.end()) {
+            // The sweep runs between frames, so nothing that is still being recorded reads it.
+            if (record->second.texture) destroyTexture(std::exchange(record->second.texture, nullptr));
             record->second.release();
             textures_->records.erase(record);
             texturesChanged();  // drops the groups that bound the released view
