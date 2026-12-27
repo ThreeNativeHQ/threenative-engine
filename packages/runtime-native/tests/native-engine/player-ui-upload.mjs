@@ -2,7 +2,8 @@
 // texture on the game thread, inside one native call: a menu over it stood still for 0.7 s. The page may draw and take
 // input there, but its messages wait for the loop: the game's script must not run in the middle of a render. A second
 // load changes the sample count first: the page must not go out over the new, still empty picture of the world.
-// It needs Xvfb and ffmpeg.
+// Then once more in a window that takes 100 ms for each picture, as one that is copied in software: the page may not take
+// all the time, or a load of a second lasts minutes. It needs Xvfb, ffmpeg and a C compiler.
 //   node packages/runtime-native/tests/native-engine/player-ui-upload.mjs <tn-native-engine-player-v8>
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -84,7 +85,7 @@ writeFileSync(resolve(work, "ui/index.html"), `<!doctype html><html><style>
 const logFile = resolve(work, "player.log");
 const raw = resolve(work, "corner.gray");
 const script = `
-stdbuf -oL "$PLAYER" "$GAME" >> "$LOG" 2>&1 &
+LD_PRELOAD="$SLOW" stdbuf -oL "$PLAYER" "$GAME" >> "$LOG" 2>&1 &
 PLAYER_PID=$!
 for i in $(seq 1 150); do grep -q "SEEN page load" "$LOG" 2>/dev/null && break; sleep 0.2; done
 ffmpeg -v error -f x11grab -framerate 120 -video_size 16x16 -i "$DISPLAY+1200,40" -fps_mode passthrough -pix_fmt gray -f rawvideo "$RAW" &
@@ -96,7 +97,7 @@ wait $CAPTURE_PID
 kill $PLAYER_PID
 wait $PLAYER_PID
 `;
-const env = { ...process.env, PLAYER: resolve(executable), GAME: outfile, LOG: logFile, RAW: raw, SDL_AUDIODRIVER: "dummy", TN_PLAYER_METRICS: "1",
+const env = { ...process.env, PLAYER: resolve(executable), GAME: outfile, LOG: logFile, RAW: raw, SLOW: "", SDL_AUDIODRIVER: "dummy", TN_PLAYER_METRICS: "1",
   TN_PLAYER_WIDTH: "1280", TN_PLAYER_HEIGHT: "720", TN_XVFB_SCREEN: "1280x720x24" };
 delete env.DISPLAY;
 delete env.SDL_VIDEODRIVER;
@@ -104,16 +105,19 @@ spawnSync("sh", [resolve(native, "scripts/xvfb.sh"), "sh", "-c", script], { env,
 const log = readFileSync(logFile, "utf8");
 const loaded = log.split("SEEN page load")[1];
 assert(loaded, `the page did not come up: ${log.slice(-1500)}`);
-// The pictures of the page that went out inside each frame, and the frame's render time.
-let pictures = 0;
-const frames = [];
-for (const line of loaded.split("\n")) {
-  if (line.startsWith("TN_UI_PICTURE")) pictures++;
-  const renderMs = /^TN_PLAYER_FRAME:.*?"renderMs":([\d.]+)/u.exec(line)?.[1];
-  if (renderMs) { frames.push({ renderMs: Math.round(renderMs), pictures }); pictures = 0; }
-}
-assert(frames.length > 0, `no frame after the load: ${loaded.slice(-1500)}`);
-const worst = frames.reduce((a, b) => (b.renderMs > a.renderMs ? b : a));
+/** The longest render of a log, with the pictures of the page that went out inside it. */
+const longest = (text) => {
+  let pictures = 0;
+  const frames = [];
+  for (const line of text.split("\n")) {
+    if (line.startsWith("TN_UI_PICTURE")) pictures++;
+    const renderMs = /^TN_PLAYER_FRAME:.*?"renderMs":([\d.]+)/u.exec(line)?.[1];
+    if (renderMs) { frames.push({ renderMs: Math.round(renderMs), pictures }); pictures = 0; }
+  }
+  assert(frames.length > 0, `no frame after the load: ${text.slice(-1500)}`);
+  return frames.reduce((a, b) => (b.renderMs > a.renderMs ? b : a));
+};
+const worst = longest(loaded);
 assert(worst.renderMs > 200, `the load was not long enough to test: ${JSON.stringify(worst)}`);
 assert(worst.pictures >= worst.renderMs / 100, `the page stood still in a render of ${worst.renderMs} ms: ${worst.pictures} pictures`);
 const gap = JSON.parse([...loaded.matchAll(/SEEN gap (\{.*\})/gu)].at(-1)?.[1] ?? "{}");
@@ -127,3 +131,32 @@ for (let at = 0; at + 256 <= corner.length; at += 256, shown++) if (corner[at + 
 assert(shown > 100, `only ${shown} captures of the screen`);
 assert.equal(dark, 0, `${dark} of ${shown} captures show the page over an empty world`);
 console.log(`PASS ${worst.pictures} pictures of the page went out during one render of ${worst.renderMs} ms, and its ${gap.messages} messages waited`);
+
+const slow = resolve(work, "slow.so");
+const put = (lib, name, params, args) => `unsigned ${name}(${params}) {
+  unsigned (*real)(${params}) = dlsym(dlopen("${lib}", RTLD_LAZY), "${name}");
+  if (w > 600 && !strcmp(program_invocation_short_name, strrchr(getenv("PLAYER"), '/') + 1)) usleep(100000);
+  return real(${args});
+}`;
+const image = ["void *c, unsigned char f, unsigned d, unsigned g, unsigned short w, unsigned short h, short x, short y, unsigned char l, unsigned char p, unsigned n, const void *b",
+  "c, f, d, g, w, h, x, y, l, p, n, b"];
+const shared = ["void *c, unsigned d, unsigned g, unsigned short tw, unsigned short th, unsigned short sx, unsigned short sy, unsigned short w, unsigned short h, short x, short y, unsigned char p, unsigned char f, unsigned char e, unsigned s, unsigned o",
+  "c, d, g, tw, th, sx, sy, w, h, x, y, p, f, e, s, o"];
+const built = spawnSync("cc", ["-shared", "-fPIC", "-w", "-x", "c", "-", "-o", slow, "-ldl"], { encoding: "utf8", input: `#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+${["xcb_put_image", "xcb_put_image_checked"].map((name) => put("libxcb.so.1", name, ...image)).join("\n")}
+${["xcb_shm_put_image", "xcb_shm_put_image_checked"].map((name) => put("libxcb-shm.so.0", name, ...shared)).join("\n")}
+` });
+assert.equal(built.status, 0, `no slow window: ${built.error ?? built.stderr}`);
+rmSync(logFile);
+spawnSync("sh", [resolve(native, "scripts/xvfb.sh"), "sh", "-c", script], { env: { ...env, SLOW: slow }, encoding: "utf8", timeout: 100_000 });
+const slowLog = readFileSync(logFile, "utf8").split("SEEN page load")[1];
+assert(slowLog, "the page did not come up in the slow window");
+const held = longest(slowLog);
+assert(held.pictures > 0, `the page stood still in a slow window: ${JSON.stringify(held)}`);
+assert(held.renderMs < 5 * worst.renderMs, `the page's pictures took the load's time: a render of ${worst.renderMs} ms lasted ${held.renderMs} ms`);
+console.log(`PASS in a window that takes 100 ms for a picture, ${held.pictures} went out during a render of ${held.renderMs} ms`);

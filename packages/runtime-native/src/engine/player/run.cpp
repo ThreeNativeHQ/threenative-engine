@@ -38,6 +38,7 @@
 #if defined(__APPLE__)
 #include <pthread/qos.h>
 #endif
+#include <algorithm>
 #include <atomic>
 #include <thread>
 #include <mutex>
@@ -1113,8 +1114,12 @@ public:
     }
     /** The UI was just served, by the loop or from inside a long turn. */
     void served() { servedAt_ = now(); }
-    /** Inside a render: each picture there costs the load a present, so 20 a second. */
-    bool due() const { return now() - servedAt_ > 50; }
+    /**
+     * Inside a render: each picture there costs the load a present, so 20 a second. A window that is copied in software
+     * takes longer than that for one: the next upload waited for it and found the UI due again. So the load gets at least
+     * as much time as the present took.
+     */
+    bool due(int64_t presentMs) const { return now() - servedAt_ > std::max<int64_t>(50, 2 * presentMs); }
 
 private:
     static std::function<void()>& breakIn() {
@@ -1288,6 +1293,7 @@ struct Session {
     bool drawing = false;  // the renderer is mid-frame: script called from there must not present
     bool pictureWhole = false;  // the renderer holds a finished frame: not after new targets, nor before the overlay
     std::shared_ptr<std::atomic<bool>> uiPresenting = std::make_shared<std::atomic<bool>>(false);
+    std::shared_ptr<std::atomic<int64_t>> uiPresentCost = std::make_shared<std::atomic<int64_t>>(0);  // ms, serveUi's last
     bool drawUi();
     void serveUi(bool betweenUploads = false);
     void offerInput();
@@ -1331,7 +1337,9 @@ void Session::serveUi(bool betweenUploads) {
     const auto format = static_cast<WGPUTextureFormat>(context->getPreferredFormat());
     if (auto plan = renderer->prepareBlit(format)) {
         *uiPresenting = true;
-        gpuThread->post([plan = *plan, presenter = presenter.get(), queue = context->getQueue(), presenting = uiPresenting]() mutable {
+        gpuThread->post([plan = *plan, presenter = presenter.get(), queue = context->getQueue(), presenting = uiPresenting,
+                         cost = uiPresentCost]() mutable {
+            const auto began = std::chrono::steady_clock::now();
             Presenter::Frame frame;
             if (WGPUCommandBuffer commands = presenter->begin(frame) ? Renderer::encodeBlit(plan, frame.color) : nullptr) {
                 wgpuQueueSubmit(queue, 1, &commands);
@@ -1342,6 +1350,7 @@ void Session::serveUi(bool betweenUploads) {
                 wgpuBindGroupRelease(plan.group);
                 if (plan.overGroup) wgpuBindGroupRelease(plan.overGroup);
             }
+            *cost = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
             *presenting = false;
         });
     }
@@ -1528,7 +1537,7 @@ int Session::initialize() {
     };
     if (uiGuard) {
         database.betweenBuilds = [this, gameThread = std::this_thread::get_id()] {
-            if (!uiGuard || std::this_thread::get_id() != gameThread || !uiGuard->due()) return;
+            if (!uiGuard || std::this_thread::get_id() != gameThread || !uiGuard->due(*uiPresentCost)) return;
             serveUi(true);
             uiGuard->served();
         };
