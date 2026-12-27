@@ -1550,7 +1550,9 @@ export class PhysicalBoneSimulator3D {
     const high = ({ foot }: ILeg) =>
       !foot.lies && foot.y - ground(foot.x, foot.z) > 0.36 * this.#size;
     const leg = down ? this.#legs.find(high) : undefined;
-    if (!leg || !(this.#quiet >= 10 || this.#hung)) {
+    // A lively man goes down late: his leg does not wait until all of him is still.
+    const late = this.#lifeTime > 0 && this.#elapsed > this.#lifeTime + 0.2;
+    if (!leg || !(this.#quiet >= 10 || this.#hung || late)) {
       this.#hanging = undefined;
       this.#hung = 0;
       return;
