@@ -2425,6 +2425,16 @@ export {
   type ISpringBoneCapsule,
   type ISpringBoneChain3DOptions,
 } from "./spring-bone-chain.js";
+export {
+  PhysicalBoneSimulator3D,
+  type HumanoidBone,
+  type IPhysicalBoneHit,
+  type IPhysicalBoneSimulator3DOptions,
+  type IPhysicalBoneTrunk,
+  type IPhysicalBoneVector,
+  type PhysicalBoneJoint,
+  type PhysicalBonePose,
+} from "./physical-bone-simulator.js";
 export type {
   ContextMenuPolicy,
   IDescribeBindingsOptions,

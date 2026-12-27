@@ -810,7 +810,7 @@ struct ThreadPlacement {
         close(user);
         return status >= 0;
     }
-    void raise(int tid) {
+    void raise(int pid, int tid) {
         if (niceOf(tid) <= kRaised || refused.count(tid)) return;
         if (setpriority(PRIO_PROCESS, static_cast<id_t>(tid), kRaised) == 0) {
             source = "setpriority";
@@ -818,6 +818,8 @@ struct ThreadPlacement {
         }
         const int error = errno;
         refused.insert(tid);
+        // rtkit takes only the caller's own threads, and WebKit asks it for the page's process by itself.
+        if (pid != getpid()) return;
         if (rtkitRaise(tid)) {
             source = "rtkit";
             return;
@@ -914,9 +916,11 @@ struct ThreadPlacement {
                                                          : name == mystral::platform::kFrameJobThreadName ? &readout.jobs
                                                                            : nullptr;
             if (critical) {
-                if (priority) raise(tid);
-                // The worst value in the class: the job pool has several threads and reports the least raised.
-                if (const int value = niceOf(tid); value != INT_MIN && value > *critical) *critical = value;
+                if (priority) raise(pid, tid);
+                // The worst value in the class: the job pool has several threads and reports the least raised. The page is
+                // the main thread of the process that draws it: its helpers, and threads that WebKit and Mesa lower, are not.
+                const bool counts = self || (tid == pid && name.find("WebProces") != std::string::npos);
+                if (const int value = niceOf(tid); counts && value != INT_MIN && value > *critical) *critical = value;
             } else if (self && knownBackground(name)) {
                 if (priority) lower(tid);
                 else if (const int value = niceOf(tid); value != INT_MIN) readout.background = std::min(readout.background, value);
@@ -1373,11 +1377,11 @@ int Session::initialize() {
     // A game's UI over this window (PRD-554); one that asked for a UI and cannot show it stops by name
     // rather than playing behind an empty rectangle. On Linux the page shares its pictures with the graphics
     // device, so it starts after the device there, and before it everywhere else.
-    const auto attachUi = [&](const std::vector<uint64_t>& pictureLayouts) {
-        return !game.uiAttach || game.uiAttach(windowed ? window.handle : nullptr, pictureLayouts);
+    const auto attachUi = [&](const std::vector<uint64_t>& pictureLayouts, std::pair<uint32_t, uint32_t> card) {
+        return !game.uiAttach || game.uiAttach(windowed ? window.handle : nullptr, pictureLayouts, card);
     };
 #if !defined(__linux__) || defined(__ANDROID__)
-    if (!attachUi({})) return 1;
+    if (!attachUi({}, {})) return 1;
 #endif
     auto candidate = std::make_unique<mystral::webgpu::Context>();
     startupStage("webgpu-surface-begin");
@@ -1399,7 +1403,11 @@ int Session::initialize() {
     }
     startupStage("webgpu-surface-ready");
 #if defined(__linux__) && !defined(__ANDROID__)
-    if (!attachUi(context->sharedPictureLayouts())) return 1;
+    WGPUAdapterInfo card = {};
+    wgpuAdapterGetInfo(context->getAdapter(), &card);
+    const bool attachedUi = attachUi(context->sharedPictureLayouts(), {card.vendorID, card.deviceID});
+    wgpuAdapterInfoFreeMembers(card);
+    if (!attachedUi) return 1;
 #endif
 
 #if defined(__ANDROID__)

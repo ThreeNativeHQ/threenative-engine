@@ -2,6 +2,7 @@ import { flushAnimationTicks } from "./animation-batch.js";
 import { installApplicationLifecycle } from "./app-lifecycle.js";
 import { drawWorld } from "./auto-batch.js";
 import { updateClusteredMeshes } from "./clustered-mesh.js";
+import { enginePictures, noteDevMenuReport, runningEngine } from "./dev-menu.js";
 import { FrameBudget } from "./frame-budget.js";
 import { isDevLaunch } from "./game-dev-tools.js";
 import {
@@ -215,6 +216,13 @@ export function startFrameLoop<TState extends object, TPhysics>(
                 );
               }
               if (game.config.frameBudget !== false) game.config.frameBudget?.onWindow?.(reported);
+              if (game.config.devMenu !== false)
+                noteDevMenuReport({
+                  ...runningEngine(),
+                  backend: renderer.kind,
+                  ...(renderer.gpuClass === undefined ? {} : { gpu: renderer.gpuClass }),
+                  window: reported,
+                });
               // The span tree closes on the same window, so the two lines in a log describe the
               // same frames and a reader can subtract one from the other without a second clock.
               const spanWindow = spans?.window();
@@ -632,6 +640,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
             if (declined) frameBudget?.addRenderSkip();
             lastGateSkips = gateSkips;
           }
+          if (!declined) enginePictures.drawn += 1;
           if (!declined && frameBudget !== undefined)
             textureUploads = (
               renderer.raw as {

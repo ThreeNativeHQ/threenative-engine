@@ -9,6 +9,7 @@ import { mkdtemp } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundleNativeEngine } from "../../scripts/bundle-native-engine.mjs";
+import { assertPage } from "./ui-page.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const executable = process.argv[2];
@@ -54,6 +55,7 @@ const env = { ...process.env, PLAYER: resolve(executable), GAME: outfile, LOG: l
 delete env.DISPLAY;
 const run = spawnSync("sh", [resolve(native, "scripts/xvfb.sh"), "bash", "-c", script], { encoding: "utf8", env, timeout: 90_000, killSignal: "SIGKILL" });
 const log = readFileSync(logFile, "utf8");
+assertPage(log);
 const why = `${run.stderr}\n${log.slice(-1500)}`;
 for (const [index, [width, height]] of sizes.entries()) {
   const pixels = readFileSync(resolve(work, `${index}.rgb`));
@@ -66,7 +68,6 @@ for (const [index, [width, height]] of sizes.entries()) {
   assert.deepEqual(seen, ["100", "100", "000", "010", "010", "000", "001", "001", "000", "110", "110", "000"],
     `the page does not fill the window at ${width}x${height} (size ${index}): ${why}`);
 }
-if (process.env.TN_UI_PAGE_ENGINE) assert.ok(log.includes(`TN_UI_PAGE:{"engine":"${process.env.TN_UI_PAGE_ENGINE}"`), `another page than ${process.env.TN_UI_PAGE_ENGINE} ran: ${why}`);
 assert.doesNotMatch(log, /-CRITICAL \*\*/u, `GTK or GLib logged a fault: ${why}`);
 if (process.env.TN_UI_PICTURES === "shared")
   assert.deepEqual(log.match(/"pictures":"\w+"/gu), ['"pictures":"shared"'], `the page's pictures did not stay on the card: ${why}`);

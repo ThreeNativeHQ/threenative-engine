@@ -12,6 +12,7 @@ import { mkdtemp } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundleNativeEngine } from "../../scripts/bundle-native-engine.mjs";
+import { assertPage } from "./ui-page.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const [executable, ...only] = process.argv.slice(2);
@@ -137,6 +138,7 @@ for (const [name, html] of Object.entries(CASES)) {
   } finally {
     kill();
   }
+  assertPage(log.map(([, line]) => line).join("\n"));
   const lines = log.filter(([during]) => during).map(([, line]) => line);
   const reports = lines.flatMap((line) => /TN_UI_SNAPSHOT:(\{.*\})/u.exec(line)?.[1] ?? []).map((json) => JSON.parse(json));
   assert(reports.length >= 6, `${name}: the overlay reported ${reports.length} times`);

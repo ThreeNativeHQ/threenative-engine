@@ -14,6 +14,7 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundleNativeEngine } from "../../scripts/bundle-native-engine.mjs";
+import { assertPage } from "./ui-page.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const repo = resolve(native, "../..");
@@ -109,6 +110,7 @@ wait $PLAYER_PID
 };
 
 const { logged, why, picture } = play("film", 'state time=([2-9]|1[0-9]).*tone=[1-9]|"name":"(failed|refused)', {});
+assertPage(logged);
 assert.match(logged, /state time=([2-9]|1[0-9])/u, `the film never played: ${why}`);
 assert.match(logged, /state time=[1-9][^"]* peak=0\.(?!00)/u, `the film's sound never reached the page's audio graph: ${why}`);
 assert.match(logged, /tone=[1-9]/u, `the page's MP3 file never played: ${why}`);

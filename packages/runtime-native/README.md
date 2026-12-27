@@ -108,7 +108,7 @@ The container does not ship the platform's WebView or windowing stack. The playe
 
 | OS | Prerequisite | Install |
 | --- | --- | --- |
-| Linux | WebKitGTK 4.1 and GTK 3 | Debian/Ubuntu: `sudo apt-get install -y libwebkit2gtk-4.1-0 libgtk-3-0`; Fedora: `sudo dnf install webkit2gtk4.1 gtk3`; Arch: `sudo pacman -S webkit2gtk-4.1 gtk3` |
+| Linux | GTK 3 and GStreamer. The package carries its web view, WPE WebKit, in `wpe/`. A game with `engine: "threejs"`, or a package without that folder, needs WebKitGTK 4.1 | For WebKitGTK: Debian/Ubuntu: `sudo apt-get install -y libwebkit2gtk-4.1-0 libgtk-3-0`; Fedora: `sudo dnf install webkit2gtk4.1 gtk3`; Arch: `sudo pacman -S webkit2gtk-4.1 gtk3` |
 | Windows | Microsoft Edge WebView2 Evergreen Runtime, when WebUI is selected | Setup checks for it and installs it if missing (internet required); portable ZIP users install it from <https://developer.microsoft.com/microsoft-edge/webview2/> |
 | macOS | System WebKit | included with macOS |
 

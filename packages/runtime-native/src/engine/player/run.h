@@ -75,7 +75,8 @@ struct Game {
      * - uiPointer: a window mouse event in 0..1, true when the UI took it.
      * - uiResize, uiDetach: the window's new size, and teardown.
      */
-    std::function<bool(SDL_Window* window, const std::vector<uint64_t>& pictureLayouts)> uiAttach;
+    std::function<bool(SDL_Window* window, const std::vector<uint64_t>& pictureLayouts, std::pair<uint32_t, uint32_t> card)>
+        uiAttach;
     std::function<void()> uiFrame;
     std::function<void(Renderer& renderer)> uiDraw;
     std::function<void(std::chrono::steady_clock::time_point until)> uiAwait;

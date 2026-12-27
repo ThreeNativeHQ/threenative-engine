@@ -3732,6 +3732,7 @@
 "config.contextMenu?: ContextMenuPolicy",
 "config.gamepadDeadZone?: number",
 "config.frameBudget?: IFrameBudgetOptions | false",
+"config.devMenu?: boolean",
 "config.telemetry?: false",
 "config.autoBatch?: boolean | IAutoBatchConfig",
 "config.initialState?: TState",
@@ -6005,6 +6006,74 @@
 "summary": "Convert world-space caster gap to a shadow UV radius, floored at one texel.",
 "supersedes": [],
 "symbol": "penumbraUv"
+},
+{
+"aliases": [],
+"constraints": [
+"humanoid skeletons only; stop the AnimationMixer before the first step",
+"CPU, fixed 1/60 s step; ground and collide run once per joint and step"
+],
+"example": "import { PhysicalBoneSimulator3D } from \"@threenative/core\";\nconst ragdoll = new PhysicalBoneSimulator3D(soldier, {\n  ground: (x, z) => terrain.heightAt(x, z),\n  hit: { zone: \"chest\", position: point, direction: ray.direction },\n  seed: Math.random(),\n});\nconst atRest = ragdoll.step(dt); // each frame in update(ctx, dt), until it returns true",
+"importPath": "@threenative/core",
+"kind": "class",
+"overrides": [
+"velocity, hit, seed, muscleStrength, muscleTime, kneeFold, kneeGive, hitSpeed, blastSpin, friction, gravity",
+"spineBend, spineLean, spineTwist, neckBend, ankleAngle, maxArmSpeed, toppleAcceleration, chestDepth, joints"
+],
+"package": "@threenative/core",
+"members": [
+"root: Object3D",
+"options.ground: (x: number, z: number) => number",
+"options.collide?: (point: Vector3) => void",
+"options.bones?: Partial<Record<HumanoidBone, string>>",
+"options.velocity?: IPhysicalBoneVector",
+"options.hit?: IPhysicalBoneHit",
+"options.previousPose?: PhysicalBonePose",
+"options.previousAge?: number",
+"options.seed?: number",
+"options.bodies?: readonly IPhysicalBoneTrunk[]",
+"options.waterLevel?: number",
+"options.onStep?: (step: number) => boolean",
+"options.gravity?: number",
+"options.friction?: number",
+"options.airDrag?: number",
+"options.waterDrag?: number",
+"options.waterWeight?: number",
+"options.muscleStrength?: number",
+"options.muscleTime?: number",
+"options.kneeFold?: number",
+"options.kneeFoldTime?: number",
+"options.kneeGive?: number",
+"options.hitSpeed?: Partial<Record<\"head\" | \"chest\" | \"leg\", number>>",
+"options.blastSpin?: number",
+"options.maxArmSpeed?: number",
+"options.ankleAngle?: number",
+"options.toppleAcceleration?: number",
+"options.spineBend?: number",
+"options.spineLean?: number",
+"options.spineTwist?: number",
+"options.neckBend?: number",
+"options.chestDepth?: { readonly front?: number; readonly back?: number; readonly side?: number }",
+"options.joints?: Partial< Record<PhysicalBoneJoint, { readonly radius?: number; readonly mass?: number }> >",
+"options.maxTime?: number",
+"center: Vector3",
+"trunk: IPhysicalBoneTrunk",
+"settled: boolean",
+"step(dt: number): boolean",
+"applyImpulse(velocity: IPhysicalBoneVector, position: IPhysicalBoneVector): void",
+"reset(): void"
+],
+"signature": "export class PhysicalBoneSimulator3D { … }",
+"situations": [
+"a dead character goes limp and falls as a ragdoll",
+"ragdoll physics for a shot soldier or enemy",
+"a body crumples when it dies instead of playing a canned death clip",
+"an explosion throws a character through the air"
+],
+"source": "node_modules/@threenative/core/src/physical-bone-simulator.ts",
+"summary": "A ragdoll: a character goes limp in the pose of its clip, crumples, falls and rests on the ground. Fourteen joints with flesh and weight, held together by the limits of a human body: knees and spine bend one way, the neck and the ankles go limp, arms do not whip, and nobody rests on his knees with his rear in the air. It needs no physics backend. The bones are found by their Godot, Mixamo, Unreal or Blender names; `bones` names the others. Stop the animation mixer at the handover, then call {@link step} once per frame until it returns true. The defaults are tuned for a rifle hit on a grown man. Every one is a named option.",
+"supersedes": [],
+"symbol": "PhysicalBoneSimulator3D"
 },
 {
 "aliases": [],
@@ -22392,6 +22461,31 @@
 "overrides": [],
 "supersedes": [],
 "aliases": []
+},
+{
+"aliases": [],
+"constraints": [
+"On by default in every web build, published builds included; `defineGame({ devMenu: false })` removes it.",
+"Both shortcuts can be changed in the menu; `localStorage` keeps them. `?tnMenu=1` opens it on a phone.",
+"A recording is one JSON file plus an optional video with the game's sound, MP4 where the browser can write it. The DOM HUD is in the video where the browser has HTML-in-Canvas (Brave 158, Chrome behind `chrome://flags/#canvas-draw-element`); elsewhere the video shows the engine's canvas alone.",
+"Browser only. The video costs frame time: switch it off for a measurement."
+],
+"example": "Press Ctrl+Shift+Backquote in the running game, then Ctrl+Shift+9 to record.",
+"importPath": "src/dev-menu.ts",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/core",
+"signature": "defineGame({ devMenu?: boolean })",
+"situations": [
+"in-game developer menu or debug console with a keyboard shortcut",
+"see which engine is running, Wasm or the Three.js fallback",
+"find out why a published game is slow on a player's computer",
+"record a play session with its frame times to a file",
+"record gameplay video with the HUD and the sound, for a trailer or a bug report"
+],
+"summary": "The developer menu in every web game: running engine and fallback reason, frame rate, what limits it, and a recorder for the frame times and a video with HUD and sound.",
+"supersedes": [],
+"symbol": "devMenu"
 },
 {
 "aliases": [],

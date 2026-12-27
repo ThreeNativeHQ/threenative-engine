@@ -11,6 +11,7 @@ import { mkdtemp } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundleNativeEngine } from "../../scripts/bundle-native-engine.mjs";
+import { assertPage } from "./ui-page.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const executable = process.argv[2];
@@ -102,6 +103,7 @@ delete env.DISPLAY;
 delete env.SDL_VIDEODRIVER;
 spawnSync("sh", [resolve(native, "scripts/xvfb.sh"), "sh", "-c", script], { env, encoding: "utf8", timeout: 150_000 });
 const log = readFileSync(logFile, "utf8");
+assertPage(log);
 const loaded = log.split("SEEN page load")[1];
 assert(loaded, `the page did not come up: ${log.slice(-1500)}`);
 // The pictures of the page that went out inside each frame, and the frame's render time.

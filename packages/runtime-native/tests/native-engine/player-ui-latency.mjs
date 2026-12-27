@@ -12,6 +12,7 @@ import { mkdtemp } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundleNativeEngine } from "../../scripts/bundle-native-engine.mjs";
+import { assertPage } from "./ui-page.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const executable = process.argv[2];
@@ -111,6 +112,7 @@ delete env.DISPLAY;
 delete env.SDL_VIDEODRIVER;
 spawnSync("sh", [resolve(native, "scripts/xvfb.sh"), "sh", "-c", script], { env, encoding: "utf8", timeout: 150_000 });
 const whole = readFileSync(logFile, "utf8");
+assertPage(whole);
 const [log, afterwards = ""] = whole.split("BUSY\n");
 const [busy, changing = ""] = afterwards.split("SCREENS\n");
 const cpu = Number(/STILL_TICKS (\d+)/u.exec(log)?.[1] ?? Number.NaN) / 4;
