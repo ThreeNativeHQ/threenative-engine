@@ -261,11 +261,18 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_database_environment_warmup=database_environment_warmup)
     target_link_libraries(tn-native-engine-renderer-lifetime-test PRIVATE tn_engine_renderer tn_host_services)
 
+    tn_native_engine_test(tn-native-engine-renderer-residency-test tests/native-engine/renderer_residency_test.cpp
+        native_engine_renderer_residency_policy=policy native_engine_renderer_residency_swaps=swaps
+        native_engine_renderer_residency_rows=rows
+        native_engine_renderer_residency_graphs=graphs
+        native_engine_renderer_residency_tree=tree)
+    target_link_libraries(tn-native-engine-renderer-residency-test PRIVATE tn_engine_renderer tn_host_services)
     # A resize destroys the textures of the old size. The wrapped calls count them.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND MYSTRAL_USE_DAWN)
         tn_native_engine_test(tn-native-engine-renderer-resize-memory-test tests/native-engine/renderer_resize_memory_test.cpp
             native_engine_renderer_resize_memory_multisampled=multisampled
-            native_engine_renderer_resize_memory_temporal=temporal)
+            native_engine_renderer_resize_memory_temporal=temporal
+            native_engine_renderer_resize_memory_disposed=disposed)
         target_link_libraries(tn-native-engine-renderer-resize-memory-test PRIVATE tn_engine_renderer tn_host_services)
         target_link_options(tn-native-engine-renderer-resize-memory-test PRIVATE
             "-Wl,--wrap=wgpuDeviceCreateTexture" "-Wl,--wrap=wgpuTextureDestroy")

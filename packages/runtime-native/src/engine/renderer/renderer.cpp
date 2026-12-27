@@ -653,6 +653,7 @@ std::shared_ptr<GpuJointScene> Renderer::prepareGpuJoints(Object3D& scene, std::
 Renderer::~Renderer() {
     // A failed deferred job may leave a planned frame whose encode never ran. Destruction owns that
     // cancellation path; workers are already joined by the owner before a renderer is destroyed.
+    if (pendingEncode_) --textures_->planned;
     pendingEncode_ = false;
     encoding_ = false;
     deferred_.clear();
@@ -1089,13 +1090,14 @@ void Renderer::encodePending() {
     encoding_ = true;
     struct Done {
         Renderer& r;
-        ~Done() { r.pendingEncode_ = false; r.encoding_ = false; }
+        ~Done() { --r.textures_->planned; r.pendingEncode_ = false; r.encoding_ = false; }
     } done{*this};
     encodeFrame(*job_);
 }
 
 void Renderer::cancelPendingFrame() {
     if (encoding_.load()) throw std::logic_error("TN_RENDER_THREAD_BATON: cannot cancel while encoding");
+    if (pendingEncode_) --textures_->planned;
     pendingEncode_ = false;
     deferred_.clear();
     job_.reset();

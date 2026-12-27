@@ -1888,6 +1888,11 @@ int Session::initialize() {
                     members.emplace_back("batchMembers", json::Value::makeNumber(double(batched)));
                     members.emplace_back("geometryUploadBytes", json::Value::makeNumber(double(geometryBytes - lastGeometryBytes)));
                     members.emplace_back("textureUploadBytes", json::Value::makeNumber(double(textureBytes - lastTextureBytes)));
+                    const auto maps = renderer->textureResidencyInfo();
+                    members.emplace_back("textureResidentBytes", json::Value::makeNumber(double(maps.resident)));
+                    members.emplace_back("textureSavedBytes", json::Value::makeNumber(double(maps.saved)));
+                    members.emplace_back("textureShrinks", json::Value::makeNumber(double(maps.shrinks)));
+                    members.emplace_back("textureGrows", json::Value::makeNumber(double(maps.grows)));
                     lastGeometryBytes = geometryBytes;
                     lastTextureBytes = textureBytes;
                 }
