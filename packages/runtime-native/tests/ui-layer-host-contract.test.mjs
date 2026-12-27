@@ -207,12 +207,18 @@ bool uiOverlayInjectPointer(const char* type, float, float, int, int) { delivere
 void traceUiLatency(const char*, unsigned long long, const char*) {}
 size_t uiOverlayHitRegionCount() { return 0; }
 bool uiOverlayTakesOsPointer() { return false; }  // Linux: the offscreen view sees the pointer only through the host
-${extract(overlay, /struct UiPointerGesture \{[\s\S]*?\n\};\nUiPointerGesture g_uiGesture;/u)}
+${extract(overlay, /static bool g_pageClicked = false;[\s\S]*?struct UiPointerGesture \{[\s\S]*?\n\};\nUiPointerGesture g_uiGesture;/u)}
 ${extract(overlay, /bool uiOverlayRoutePointer\([\s\S]*?\n\}/u)}
 ${extract(overlay, /void detachDesktopUiOverlay\(\) \{[\s\S]*?\n\}/u)}
 ${extract(window, /bool uiViewportPoint\([\s\S]*?\n\}/u)}
 ${extract(window, /bool routePointerToUi\([\s\S]*?\n\}/u)}
 int main() {
+  assert(!g_pageClicked);
+  assert(uiOverlayRoutePointer("pointerdown", 0.2f, 0.2f, 1, 1));
+  assert(!g_pageClicked);
+  assert(uiOverlayRoutePointer("pointerup", 0.2f, 0.2f, 0, 1));
+  assert(g_pageClicked);
+  g_pageClicked = false;
   SDL_Event event{};
   event.type = SDL_EVENT_MOUSE_BUTTON_DOWN; event.button = {20, 20}; g_domButtons = 1;
   assert(routePointerToUi(event));
