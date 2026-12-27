@@ -50,6 +50,11 @@ int tn_ui_overlay_inject_pointer(const char* type, float nx, float ny, int butto
 int tn_ui_overlay_inject_key(uint32_t keycode, uint32_t modifiers, uint32_t group,
                              uint32_t time, int down);
 int tn_ui_overlay_keyboard_captured();
+// Made by scripts/lazy-webkitgtk.mjs for a player that does not link WebKitGTK.
+extern const char* const tn_ui_lazy_names[];
+extern void* tn_ui_lazy_slots[];
+void tn_ui_overlay_set_lazy(const char* const* names, void** slots);
+void tn_ui_overlay_set_screen(const uint64_t* layouts, size_t count, uint32_t refreshMhz, uint32_t vendor, uint32_t device);
 #endif
 void tn_ui_overlay_detach();
 #if defined(_WIN32) || defined(__APPLE__)
@@ -704,6 +709,7 @@ void traceUiLatency(const char* event, unsigned long long ordinal, const char* d
  * `uiOverlayHitTest` and `uiOverlayInjectPointer`, which is how the CSS UI gets the same drag
  * behaviour the web view has without a second copy of these rules.
  */
+static bool g_pageClicked = false;  // since the last pumpUiOverlay, on the game's thread
 struct UiPointerGesture {
     bool uiOwned = false;
     bool gameOwned = false;
@@ -741,6 +747,7 @@ struct UiPointerGesture {
             // page was already holding — measured as a loadout button that never activated.
             uiOverlayInjectPointer(nx < 0 || nx > 1 || ny < 0 || ny > 1 ? "pointercancel" : type,
                                    lastX, lastY, buttons, pointerId);
+            g_pageClicked = true;
             if (buttons == 0) uiOwned = false;
             return true;
         }
@@ -802,7 +809,8 @@ const char* attachFailure(int code) {
 
 }  // namespace
 
-bool attachDesktopUiOverlay(const std::string& uiRoot) {
+bool attachDesktopUiOverlay(const std::string& uiRoot, [[maybe_unused]] const std::vector<uint64_t>& pictureLayouts,
+                            [[maybe_unused]] std::pair<uint32_t, uint32_t> card) {
     auto* window = g_uiWindow;
     if (window == nullptr) return false;
     const auto properties = SDL_GetWindowProperties(window);
@@ -832,6 +840,15 @@ bool attachDesktopUiOverlay(const std::string& uiRoot) {
     int width = 0;
     int height = 0;
     SDL_GetWindowSizeInPixels(window, &width, &height);
+#if defined(__linux__) && !defined(__ANDROID__)
+#ifdef TN_UI_LAZY_WEBKITGTK
+    tn_ui_overlay_set_lazy(tn_ui_lazy_names, tn_ui_lazy_slots);
+#endif
+    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+    tn_ui_overlay_set_screen(pictureLayouts.data(), pictureLayouts.size(),
+                             mode && mode->refresh_rate > 0 ? static_cast<uint32_t>(mode->refresh_rate * 1000) : 60000,
+                             card.first, card.second);
+#endif
     const int code = tn_ui_overlay_attach(parent, uiRoot.c_str(), static_cast<uint32_t>(width),
                                           static_cast<uint32_t>(height));
     const bool attached = code == 0;
@@ -870,7 +887,19 @@ void pumpUiOverlay() {
     // from this thread, so this is the one crossing and the queue is the only thing it needs.
     // The hit regions are the host's own and take effect here: a pump inside a long turn of the game's
     // script (the player's uiPointer) routes the next press by the screen the page shows now.
-    while (char* frame = tn_ui_overlay_take()) {
+    char* frame = tn_ui_overlay_take();
+#if defined(__linux__) && !defined(__ANDROID__)
+    // The page answers a click about 1 ms later. With the answer in this frame, the game shows it one refresh earlier.
+    // Only a click inside the page's own hit regions gets here, so a missing, hidden or dead page costs nothing.
+    if (std::exchange(g_pageClicked, false)) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(3);
+        for (; !frame && std::chrono::steady_clock::now() < until; frame = tn_ui_overlay_take())
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+        static unsigned long long waits = 0;
+        traceUiLatency("click-wait", ++waits, frame ? "answered" : "");
+    }
+#endif
+    for (; frame; frame = tn_ui_overlay_take()) {
         if (std::string text(frame); !applyUiHitRegionsFrame(text)) queueUiMessage(std::move(text));
         tn_ui_overlay_free(frame);
     }
@@ -1085,7 +1114,7 @@ bool uiOverlayRoutePointer(const char* type, float nx, float ny, int buttons, in
 // No web view in this build, which is the whole point of the CSS UI: a Linux session with no
 // WebKitGTK, or a host that never wanted a browser, still has a HUD. Every function below is the
 // stub it always was, plus the CSS path when that is the backend that came up.
-bool attachDesktopUiOverlay(const std::string& uiRoot) {
+bool attachDesktopUiOverlay(const std::string& uiRoot, const std::vector<uint64_t>&, std::pair<uint32_t, uint32_t>) {
     (void)uiRoot;
     return false;
 }

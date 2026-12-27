@@ -370,6 +370,8 @@ pub struct Shared {
     /// Whether the page holds the keyboard: a focused input, textarea, select or the open list.
     /// Reported by the page on every focus change, read by the game loop before it forwards a key.
     keyboard_captured: AtomicBool,
+    /// How often the game asked for messages and had them all: at least once in each of its frames.
+    asked: AtomicU64,
     /// The web thread already has a wake for the commands in the queue.
     woken: AtomicBool,
 }
@@ -443,6 +445,12 @@ impl Shared {
         self.keyboard_captured.store(captured, Ordering::Release);
     }
 
+    /// The page's process is gone. The keys and presses are the game's again until the next page asks for them.
+    pub(crate) fn page_is_gone(&self) {
+        self.set_keyboard_captured(false);
+        self.push_inbound(r#"{"type":"tn:hit-regions","regions":[]}"#.to_string());
+    }
+
     /// Whether the page holds the keyboard. Called on the game thread.
     pub fn keyboard_captured(&self) -> bool {
         self.keyboard_captured.load(Ordering::Acquire)
@@ -452,9 +460,53 @@ impl Shared {
     pub fn take_inbound(&self) -> Option<String> {
         let mut queue = self.inbound.lock().unwrap_or_else(|error| error.into_inner());
         if queue.is_empty() {
+            self.asked.fetch_add(1, Ordering::Release);
             return None;
         }
         Some(queue.remove(0))
+    }
+
+    /// Runs `then` on the web thread when the game still runs a moment after its page's process died. A signal to the
+    /// whole process group ends that process first, and the player is about to quit: it asks for no more messages,
+    /// however long it takes to close.
+    pub(crate) fn when_the_game_goes_on(self: &Arc<Self>, then: impl FnOnce() + 'static) {
+        let (shared, mut then) = (Arc::clone(self), Some(then));
+        let asked = shared.asked.load(Ordering::Acquire);
+        gtk::glib::timeout_add_local(Duration::from_millis(300), move || {
+            if shared.asked.load(Ordering::Acquire) - asked < 3 {
+                return gtk::glib::ControlFlow::Continue;
+            }
+            if let Some(then) = then.take() {
+                then();
+            }
+            gtk::glib::ControlFlow::Break
+        });
+    }
+}
+
+/// The page that a player with a HUD shows, and the empty one that takes a dead HUD off the screen.
+pub(crate) const PAGE: &str = "threenative://localhost/index.html";
+const NO_PAGE: &str = "about:blank";
+
+/// What to load after the page's process died. A page that dies at once each time must not hold a core for ever.
+#[derive(Default)]
+pub(crate) struct Revival {
+    died: Vec<Instant>,
+}
+
+impl Revival {
+    /// The page again, up to 3 times a minute. Then the empty page, once.
+    pub(crate) fn next(&mut self, now: Instant) -> Option<&'static str> {
+        self.died.retain(|at| now.duration_since(*at) < Duration::from_secs(60));
+        self.died.push(now);
+        match self.died.len() {
+            1..=3 => Some(PAGE),
+            4 => {
+                eprintln!("TN_UI_PAGE_GONE: the HUD's page died 4 times in a minute, so the game goes on without it");
+                Some(NO_PAGE)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -472,7 +524,8 @@ impl Overlay {
         if let Some(closed) = self.closed.take() {
             // The web thread sees `Stop` at once. Waited for, because a wrecked web view outliving
             // its window is worse than a short wait at shutdown.
-            let _ = closed.recv();
+            // A page that is still on its way up answers late, and a plugin that hangs never lets it.
+            let _ = closed.recv_timeout(READY_TIMEOUT);
         }
     }
 }
@@ -483,7 +536,8 @@ impl Drop for Overlay {
     }
 }
 
-/// Start the web view on its own thread and wait until it is up.
+/// Start the web view on its own thread, and wait until it is known which page can come up. The page itself comes
+/// later: the first start on a PC lets GStreamer read every plugin, for seconds, and the game does not wait for that.
 pub fn spawn(ui_root: PathBuf, width: u32, height: u32) -> Result<Overlay, ()> {
     let shared = Arc::new(Shared::default());
     let (ready_tx, ready_rx) = channel::<bool>();
@@ -535,10 +589,31 @@ fn web_thread(
     shared: Arc<Shared>,
     ready: Sender<bool>,
 ) -> bool {
-    if crate::wpe::wanted() && crate::wpe::web_thread(ui_root.clone(), width, height, Arc::clone(&shared), &ready).is_some() {
-        return true;
+    let (why, repair) = match crate::wpe::refused() {
+        Some(why) => (why.to_string(), ""),
+        None => match crate::wpe::web_thread(ui_root.clone(), width, height, Arc::clone(&shared), &ready) {
+            Ok(()) => return true,
+            Err(why) => (why, " WPE WebKit 2.54 or later repairs it. Arch: pacman -S wpewebkit. Debian 14 or later: apt install libwpewebkit-2.0-1 bubblewrap xdg-dbus-proxy. Debian 13, Ubuntu 24.04 and Fedora have no such version."),
+        },
+    };
+    // The player set this for a WPE page (v8_main.cpp). Here it only costs a film 20 % of a core more. A value from
+    // outside stays. Other threads run by now, but a removal moves entries in place, unlike a new one.
+    const FILM: &str = "WEBKIT_GST_DISABLE_GL_SINK";
+    let outside = std::fs::read("/proc/self/environ").unwrap_or_default();
+    if !outside.split(|byte| *byte == 0).any(|entry| entry.starts_with(FILM.as_bytes())) {
+        std::env::remove_var(FILM);
     }
-    if gtk::init().is_err() {
+    if why != "TN_UI_WPE=0" {
+        eprintln!("Warning: TN_UI_PAGE_SLOW: the HUD runs on the slower WebKitGTK page: {why}.{repair}");
+    }
+    println!("TN_UI_PAGE:{{\"engine\":\"webkitgtk\",\"why\":{why:?}}}");
+    let installed = crate::lazy::load("soup_", c"libsoup-3.0.so.0")
+        .and_then(|()| crate::lazy::load("webkit_", c"libwebkit2gtk-4.1.so.0"))
+        .and_then(|()| crate::lazy::load("jsc_", c"libjavascriptcoregtk-4.1.so.0"));
+    if let Err(missing) = &installed {
+        eprintln!("TN_UI_NO_PAGE: the game has no menus and no HUD here: {missing}.");
+    }
+    if installed.is_err() || gtk::init().is_err() {
         shared.failed.store(true, Ordering::Release);
         let _ = ready.send(false);
         return false;
@@ -552,6 +627,11 @@ fn web_thread(
         settings.set_gtk_enable_animations(pin != "1");
     }
     if shared.failed.load(Ordering::Acquire) {
+        return true;
+    }
+
+    // From here on nothing falls back, so the game goes on. See `spawn`.
+    if ready.send(true).is_err() {
         return true;
     }
 
@@ -696,14 +776,26 @@ fn web_thread(
         gtk::glib::ControlFlow::Continue
     });
 
-    view.load_uri("threenative://localhost/index.html");
+    let (gone, revival) = (Arc::clone(&shared), Rc::new(RefCell::new(Revival::default())));
+    view.connect_web_process_terminated(move |view, reason| {
+        gone.page_is_gone();
+        let (view, revival) = (view.downgrade(), Rc::clone(&revival));
+        gone.when_the_game_goes_on(move || {
+            eprintln!("TN_UI_PAGE_DIED: {reason:?}");
+            let next = revival.borrow_mut().next(Instant::now());
+            if let (Some(view), Some(uri)) = (view.upgrade(), next) {
+                view.load_uri(uri);
+            }
+        });
+    });
+    view.load_uri(PAGE);
 
     let main_loop = gtk::glib::MainLoop::new(None, false);
     {
         let mut borrowed = driver.borrow_mut();
         borrowed.main_loop = Some(main_loop.clone());
     }
-    if !shared.failed.load(Ordering::Acquire) && ready.send(true).is_ok() {
+    if !shared.failed.load(Ordering::Acquire) {
         main_loop.run();
     }
     service.remove();
@@ -2221,14 +2313,61 @@ requestAnimationFrame(next);
     #[test]
     #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]
     fn a_css_animation_draws_no_more_than_the_page_clock() {
+        a_moving_page_draws_once_a_refresh("");
+    }
+
+    /// The read of a committed picture came before GTK gave the view its new size, and GTK logged a critical fault.
+    /// A playtest counts that as an error of the game.
+    #[test]
+    #[ignore = "requires an X11 display with WebKitGTK; run through test:ui-native"]
+    fn a_page_is_drawn_only_after_gtk_gave_it_its_size() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::time::Duration;
+        static FAULTS: AtomicU32 = AtomicU32::new(0);
+        std::env::set_var("TN_UI_WPE", "0");
+        gtk::glib::log_set_default_handler(|domain, level, message| {
+            eprintln!("{} {level:?}: {message}", domain.unwrap_or(""));
+            if level == gtk::glib::LogLevel::Critical {
+                FAULTS.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        let directory = std::env::temp_dir().join(format!("tn-ui-size-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("index.html"), r#"<!doctype html>
+<style>@keyframes go { to { transform: translateX(200px) } }</style>
+<div style="width:64px;height:64px;background:red;animation:go 1s linear infinite alternate"></div>"#).unwrap();
+        let mut overlay = super::spawn(directory.clone(), 320, 180).expect("the page must start");
+        std::thread::sleep(Duration::from_secs(2));
+        for round in 1..=60 {
+            overlay.shared.send(Command::Resize { width: 320 + round % 2 * 64, height: 180 + round % 3 * 20 });
+            std::thread::sleep(Duration::from_millis(u64::from(30 + round % 17)));
+        }
+        overlay.detach();
+        std::fs::remove_dir_all(directory).unwrap();
+        assert_eq!(FAULTS.load(Ordering::Relaxed), 0, "GTK logged critical faults");
+    }
+
+    /// The page's script and the animation each drew a picture, 85 to 108 a second, and a slow graphics card lost a
+    /// fifth of the game's frames.
+    #[test]
+    #[ignore = "requires an X11 display with WPE WebKit 2.54; run through test:ui-native"]
+    fn a_css_animation_and_a_moving_hud_share_one_picture() {
+        a_moving_page_draws_once_a_refresh(
+            r#"<div id="marker" style="width:32px;height:32px;position:fixed;background:#2a2"></div>
+<script>let frame = 0; const next = () => { marker.style.left = `${frame++ % 100}px`; requestAnimationFrame(next); }; next();</script>"#,
+        );
+    }
+
+    fn a_moving_page_draws_once_a_refresh(more: &str) {
         use std::time::Duration;
         std::env::set_var("TN_UI_WPE", "1");
         std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
         let directory = std::env::temp_dir().join(format!("tn-ui-pace-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(directory.join("index.html"), r#"<!doctype html>
+        let page = r#"<!doctype html>
 <style>@keyframes go { to { transform: translateX(200px) } }</style>
-<div style="width:64px;height:64px;background:red;animation:go 1s linear infinite alternate"></div>"#).unwrap();
+<div style="width:64px;height:64px;background:red;animation:go 1s linear infinite alternate"></div>"#;
+        std::fs::write(directory.join("index.html"), format!("{page}{more}")).unwrap();
         let mut overlay = super::spawn(directory.clone(), 320, 180).expect("WPE WebKit must start");
         std::thread::sleep(Duration::from_secs(2));
         let before = overlay.shared.frames.published();
@@ -2586,7 +2725,10 @@ requestAnimationFrame(next);
     fn the_mailbox_learns_how_long_the_games_frames_take() {
         let mailbox = Mailbox::default();
         assert_eq!(mailbox.game_pacing().1, Duration::ZERO, "nothing learned before two frames");
+        // The clock starts here, and microsecond 0 stands for "none yet", as a time and as a length.
+        std::thread::sleep(Duration::from_millis(1));
         mailbox.acquire();
+        std::thread::sleep(Duration::from_millis(1));
         mailbox.acquire();
         let first = mailbox.game_pacing().1;
         std::thread::sleep(Duration::from_millis(30));

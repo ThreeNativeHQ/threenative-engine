@@ -165,6 +165,7 @@ public:
     /** Register a node the mixer must run once on the summed output. See `AudioNode::postMix`. */
     void addPostMix(AudioNode* node);
     void removePostMix(AudioNode* node);
+    void clearPostMix();
     /** How many post-mix nodes are registered. For a contract proof, not a signal. */
     size_t postMixCount() const;
     /** The registered chain, in connect order. Read under `AudioContext::mixMutex`. */
@@ -436,10 +437,8 @@ public:
     AudioVector3 listenerPosition() const;
     AudioVector3 listenerRight() const;
 
-    bool hasOutput() const {
-        std::lock_guard<std::mutex> lock(lifecycleMutex_);
-        return audioStream_ != nullptr;
-    }
+    /** Whether the output is open. On Linux it opens a moment after the context exists. */
+    bool hasOutput() const;
 
     // Lifecycle
     void resume();
@@ -461,6 +460,7 @@ public:
     // Internal: register/unregister active source nodes
     void registerSource(AudioBufferSourceNode* source);
     void unregisterSource(AudioBufferSourceNode* source);
+    /** Takes every node of the graph from the mixer, so the nodes can be freed while the output still runs. */
     void detachSources();
 
     /**
@@ -512,8 +512,8 @@ private:
     std::atomic<float> listenerUpZ_{0.0f};
 
     // SDL audio
-    uint32_t audioDevice_ = 0;
-    SDL_AudioStream* audioStream_ = nullptr;
+    class Output;
+    std::shared_ptr<Output> output_;
     std::atomic<bool> shuttingDown_{false};
 };
 

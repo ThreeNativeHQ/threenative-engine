@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -1253,6 +1253,24 @@ test("desktop completion opt-in follows deterministic prefix, restores controls 
   }
 });
 
+
+test("a HUD on the slower page is a warning of the desktop player, and a lost HUD an error", () => {
+  const source = ["offscreen.rs", "wpe.rs"]
+    .map((file) => readFileSync(new URL(`../../runtime-native/native/ui-overlay/src/${file}`, import.meta.url), "utf8"))
+    .join("\n");
+  const types = [...source.matchAll(/"((?:Warning: )?(TN_UI_(?:PAGE|WPE)_[A-Z_]+): [^"]*)/gu)].map(
+    ([, line, name]) => `${name} ${desktopConsoleType("stderr", line ?? "")}`,
+  );
+  expect([...new Set(types)].sort()).toEqual([
+    "TN_UI_PAGE_DIED error",
+    "TN_UI_PAGE_GONE error",
+    "TN_UI_PAGE_SLOW warning",
+    "TN_UI_WPE_NO_PICTURE error",
+    "TN_UI_WPE_PAGE_DIED error",
+    "TN_UI_WPE_REFUSED error",
+    "TN_UI_WPE_REFUSED warning",
+  ]);
+});
 
 test.each([
   {},

@@ -1,18 +1,22 @@
 import {
   type BufferGeometry,
+  Euler,
+  type InstancedBufferAttribute,
   type InstancedMesh,
   type Material,
-  type Matrix4,
-  Object3D,
+  Matrix4,
+  type Object3D,
   Quaternion,
   Vector3,
 } from "three";
 import { copyAssetProvenance } from "./asset-provenance.js";
 import { type IInstancedLodOptions, attachInstancedLod } from "./instanced-batch-lod.js";
 import { pooledMesh } from "./render/mesh-pool.js";
+import { addRange } from "./world-gpu-types.js";
 
 /** The axis a unit-height geometry is laid out along, and the axis {@link InstancedBatch.span} rotates from. */
 const UP = new Vector3(0, 1, 0);
+const OUT = new Vector3(0, 0, 1);
 /** Shorter than this and `from` and `to` are the same point, so there is no direction to face. */
 const MIN_SPAN = 1e-5;
 
@@ -70,10 +74,54 @@ export interface IInstancedBatchBuildOptions {
  * the game's, and the built mesh is handed back so the game can keep animating instances by index.
  */
 export class InstancedBatch {
+  /** Reusable local transform for setMatrixAt. Set XYZ radians or write the quaternion directly. */
+  static pose() {
+    const position = new Vector3();
+    const scale = new Vector3(1, 1, 1);
+    const quaternion = new Quaternion();
+    const angles = new Euler();
+    const turn = new Quaternion();
+    const matrix = new Matrix4();
+    return {
+      position,
+      scale,
+      quaternion,
+      matrix,
+      setRotation(x: number, y: number, z: number) {
+        quaternion.setFromEuler(angles.set(x, y, z));
+      },
+      rotateY(angle: number) {
+        quaternion.multiply(turn.setFromAxisAngle(UP, angle));
+      },
+      rotateZ(angle: number) {
+        quaternion.multiply(turn.setFromAxisAngle(OUT, angle));
+      },
+      updateMatrix() {
+        matrix.compose(position, quaternion, scale);
+      },
+    };
+  }
+
+  /** For completely rewritten live instances. Supersedes pending ranges on the supplied streams.
+   * Own these streams exclusively. Pass the same attributes every tick, including empty ticks. */
+  static uploadPrefix(
+    mesh: InstancedMesh,
+    ...attributes: (InstancedBufferAttribute | undefined)[]
+  ) {
+    queueUpdates(mesh, undefined, attributes);
+  }
+
+  /** Queue a changed slot without discarding other pending ranges. Use on streams owned by this
+   * writer, never with an outstanding unrestricted needsUpdate. Bounds and visibility stay with the caller. */
+  static uploadAt(mesh: InstancedMesh, index: number, ...attributes: InstancedBufferAttribute[]) {
+    if (!Number.isSafeInteger(index) || index < 0) throw new RangeError("Invalid instance slot");
+    queueUpdates(mesh, index, attributes);
+  }
+
   readonly geometry: BufferGeometry;
   readonly material: Material;
   readonly #matrices: Matrix4[] = [];
-  readonly #scratch = new Object3D();
+  readonly #scratch = InstancedBatch.pose();
   readonly #direction = new Vector3();
   readonly #midpoint = new Vector3();
   readonly #rotation = new Quaternion();
@@ -180,7 +228,6 @@ export class InstancedBatch {
     this.#rotation.setFromUnitVectors(UP, this.#direction);
     this.#midpoint.set((fx + tx) / 2, (fy + ty) / 2, (fz + tz) / 2);
     this.#scratch.position.copy(this.#midpoint);
-    this.#scratch.rotation.set(0, 0, 0);
     this.#scratch.quaternion.copy(this.#rotation);
     this.#scratch.scale.set(radius, length, radius);
     this.#scratch.updateMatrix();
@@ -244,7 +291,7 @@ export class InstancedBatch {
 export function composePlacement(
   placement: IInstancedPlacement,
   owner: string,
-  scratch = new Object3D(),
+  scratch = InstancedBatch.pose(),
 ): Matrix4 {
   if (placement === undefined || placement === null)
     throw new Error(`${owner}.place requires a placement.`);
@@ -259,8 +306,7 @@ export function composePlacement(
       ? ([0, 0, 0] as const)
       : requireTriple(placement.rotation, `${owner}.place rotation`);
   scratch.position.set(x, y, z);
-  scratch.quaternion.identity();
-  scratch.rotation.set(rx, ry, rz);
+  scratch.setRotation(rx, ry, rz);
   scratch.scale.set(sx, sy, sz);
   scratch.updateMatrix();
   return scratch.matrix.clone();
@@ -281,4 +327,33 @@ function requireTriple(
   if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z))
     throw new Error(`${label} must be three finite numbers.`);
   return [x, y, z];
+}
+
+function queueUpdates(
+  mesh: InstancedMesh,
+  index: number | undefined,
+  attributes: (InstancedBufferAttribute | undefined)[],
+) {
+  const count = index === undefined ? mesh.count : index + 1;
+  const matrices = mesh.instanceMatrix;
+  if (!Number.isSafeInteger(count) || count < 0 || count > matrices.count)
+    throw new RangeError("Invalid instance count");
+  for (const a of attributes) {
+    if (a && (a.meshPerAttribute !== 1 || a.count < count))
+      throw new RangeError("Expected one attribute per instance");
+  }
+  markInstances(matrices, index, count);
+  for (const a of attributes) if (a) markInstances(a, index, count);
+}
+
+function markInstances(a: InstancedBufferAttribute, index: number | undefined, count: number) {
+  const width = a.itemSize;
+  if (index === undefined) {
+    a.clearUpdateRanges();
+    if (!count) return;
+    a.addUpdateRange(0, count * width);
+  } else {
+    addRange(a, index * width, width);
+  }
+  a.needsUpdate = true;
 }

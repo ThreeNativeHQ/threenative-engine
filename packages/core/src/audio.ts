@@ -281,6 +281,7 @@ export class AudioBus {
   #disposed = false;
   #paused = false;
   #volume = 1;
+  #ducks = new Map<symbol, number>();
   /** Names of cue options this runtime dropped. Reported once each, never per cue. */
   #unsupported = new Set<string>();
 
@@ -388,6 +389,28 @@ export class AudioBus {
     if (!Number.isFinite(fade) || fade < 0)
       throw new RangeError("fade must be finite and non-negative.");
     this.#volume = volume;
+    this.#applyVolume(fade);
+  }
+
+  /** Lower the current mix until release. The strongest active reduction wins. */
+  duck(factor: number, attack = 0, release = 0): () => void {
+    if (!Number.isFinite(factor) || factor < 0 || factor > 1)
+      throw new RangeError("duck factor must be between zero and one.");
+    if (![attack, release].every((time) => Number.isFinite(time) && time >= 0))
+      throw new RangeError("duck fades must be finite and non-negative.");
+    if (this.#disposed) return () => {};
+    const token = Symbol();
+    this.#ducks.set(token, factor);
+    this.#applyVolume(attack);
+    return () => {
+      if (this.#ducks.delete(token)) this.#applyVolume(release);
+    };
+  }
+
+  #applyVolume(fade: number): void {
+    let factor = 1;
+    for (const reduction of this.#ducks.values()) factor = Math.min(factor, reduction);
+    const volume = this.#volume * factor;
     const gain = this.listener.gain.gain;
     const now = this.listener.context.currentTime;
     gain.cancelScheduledValues?.(now);
@@ -641,6 +664,7 @@ export class AudioBus {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#ducks.clear();
     // Every voice feeds the compressor, so it has to be lifted out again: leaving it connected
     // keeps a node the game may still hold alive, still holding this bus's voices.
     if (this.#compressor !== undefined) {

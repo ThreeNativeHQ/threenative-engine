@@ -52,10 +52,12 @@ try {
     "ordinary_controls_use_native_focus_and_editing",
     "a_page_frame_is_read_as_soon_as_webkit_commits_it",
     "a_page_that_keeps_talking_does_not_hold_the_exit",
+    "a_page_is_drawn_only_after_gtk_gave_it_its_size",
     ...(wpe
       ? [
           "a_page_whose_pictures_cannot_be_shared_is_shown_and_does_not_grow",
           "a_css_animation_draws_no_more_than_the_page_clock",
+          "a_css_animation_and_a_moving_hud_share_one_picture",
           "a_state_of_the_game_is_in_the_pages_next_picture_at_once",
           "text_is_as_wide_in_both_pages",
           "a_system_without_the_sandbox_keeps_the_webkitgtk_page",

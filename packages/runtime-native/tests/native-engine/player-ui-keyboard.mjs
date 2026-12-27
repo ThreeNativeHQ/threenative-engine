@@ -9,6 +9,7 @@ import { mkdtemp } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundleNativeEngine } from "../../scripts/bundle-native-engine.mjs";
+import { assertPage } from "./ui-page.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const executable = process.argv[2];
@@ -64,6 +65,7 @@ delete env.DISPLAY;
 delete env.SDL_VIDEODRIVER;
 spawnSync("sh", [resolve(native, "scripts/xvfb.sh"), "sh", "-c", script], { env, encoding: "utf8", timeout: 120_000 });
 const log = readFileSync(logFile, "utf8");
+assertPage(log);
 const seen = [...log.matchAll(/SEEN (.+)/gu)].map((match) => match[1].trim());
 const keys = seen.filter((line) => !/ready|sound/u.test(line));
 // Only the refusal: a machine without the system's sound plugins leaves the promise open.
@@ -72,5 +74,9 @@ assert.deepEqual(keys, ["page Enter", "page KeyB", "game KeyC", "page KeyE", "ga
 // The page is on the screen, so its processes get the game thread's priority and never yield to the PC's other programs.
 const priority = [...log.matchAll(/^TN_PROCESS_PRIORITY (.*)$/gmu)].map((match) => match[1]).at(-1) ?? "";
 const value = (name) => new RegExp(`(?:^| )${name}=(\\S+)`, "u").exec(priority)?.[1];
-assert(value("page") !== undefined && value("page") === value("game"), `the page runs at the game's priority: ${priority}`);
+console.log(`priority: ${priority}`);
+// Lower is more: WebKit may take -15 for its own main thread. Where the system refuses the game's own raise, as rtkit
+// does for a remote login, equal values prove nothing.
+if (value("source") === "none") console.log("NOT RUN priority not checked here, the raise was refused");
+else assert(value("game") === "-10" && Number(value("page")) <= Number(value("game")), `the page runs below the game's priority: ${priority}`);
 console.log("PASS a menu page gets the keys while it asks for them, and may play sound without a gesture");

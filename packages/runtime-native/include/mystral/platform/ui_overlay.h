@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct SDL_Window;
@@ -72,8 +73,12 @@ void setUiOverlayAttached(bool attached);
  * desktop attaches from here, because only here does the runtime own the window. Returns false and
  * logs a named reason when it cannot — no compositor, no GTK, no container — rather than leaving a
  * game that asked for the web renderer with an opaque rectangle over its scene.
+ *
+ * `pictureLayouts` is `Context::sharedPictureLayouts()`, for a page that shares its pictures on the graphics card.
+ * `card` is that card's PCI vendor and device.
  */
-bool attachDesktopUiOverlay(const std::string& uiRoot);
+bool attachDesktopUiOverlay(const std::string& uiRoot, const std::vector<uint64_t>& pictureLayouts = {},
+                            std::pair<uint32_t, uint32_t> card = {});
 
 /**
  * The game window a desktop overlay attaches to and measures: the legacy host's window module and

@@ -1814,3 +1814,34 @@ export class FrameBudget {
 }
 
 let debugSessions = 0;
+
+type DrawWindow = {
+  readonly drawn: Pick<IFrameBudgetSummary, "samples" | "mean" | "max">;
+  readonly surface?: { readonly compiling?: boolean };
+  readonly targetFps?: number;
+};
+
+/** Flag sustained misses without changing the game's settings. */
+export function createSlowdownMonitor(): {
+  ignore(): void;
+  observe(report: DrawWindow, targetFps?: number): boolean;
+} {
+  let slow = 0;
+  let excluded = false;
+  return {
+    ignore() {
+      excluded = true;
+    },
+    observe(report, targetFps = report.targetFps ?? 60) {
+      const { samples, mean, max } = report.drawn;
+      const skip = excluded || report.surface?.compiling || samples < 5 || !(targetFps > 0);
+      excluded = false;
+      if (skip) return false;
+      const trimmedMean = (mean * samples - max) / (samples - 1);
+      slow = trimmedMean > 1000 / (0.95 * targetFps) ? slow + 1 : 0;
+      if (slow < 2) return false;
+      slow = 0;
+      return true;
+    },
+  };
+}

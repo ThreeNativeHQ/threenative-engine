@@ -252,6 +252,8 @@ export type {
  * @constraint refDistance and rolloffFactor tune positional falloff and apply to playAt only
  * @constraint compressor takes threshold, knee, ratio, attack and release from the game and takes effect on the bus sum
  * @supersedes new Audio(
+ * @situation duck effects while dialogue is playing and restore the latest volume
+ * @constraint duck returns an idempotent release function. The smallest active gain factor wins
  * @example const effects = new AudioBus({ camera });
  */
 export { AudioBus } from "./audio.js";
@@ -480,6 +482,8 @@ export type {
  * @alias landmarks points of interest
  * @alias obstacles collectibles increasing pace
  * @constraint geometry and material are required and come from the game; the batch chooses neither
+ * @situation rewrite a dynamic InstancedMesh with InstancedBatch.pose() and uploadPrefix(mesh, ...attributes), or queue individual edits with uploadAt(mesh, slot, ...attributes)
+ * @constraint upload helpers own the specified streams, including instanceMatrix. Use one record per instance. Keep bounds and visibility current separately
  * @constraint span stretches along +Y, so its geometry must be unit-height and centred on the origin
  * @constraint placing after build() throws, and build() returns undefined when nothing was placed
  * @constraint baked AutoLOD chains survive geometry clone/transform preparation and partition instances automatically into spatially bounded draws in the engine frame loop at 4 px projected error; public instance slots remain stable
@@ -1548,20 +1552,30 @@ export {
 } from "./render/exposure-units.js";
 export type { IVirtualShadowOptions, IVirtualShadowStats } from "./render/virtual-shadow.js";
 /**
- * Attach hundreds of built objects to the scene in slices with an 8 ms default budget, presenting a frame between each.
+ * Attach built objects in slices with an 8 ms default budget, which they share with other loading work.
  * @situation add hundreds of built objects to the scene without one multi-second frame
+ * @situation keep the page responsive when loading a large level whose objects would freeze the scene if added at once
  * @situation split work over several frames while adding objects
  * @situation stream a detail tier in behind a loading curtain without the page looking hung
  * @constraint the objects, and where each one goes, stay the game's; this decides only when each joins the graph
  * @constraint input order is the attach order and cannot be changed
  * @constraint a false `while` stops the run and is reported as `stopped`, never thrown
- * @override a slice ends on an 8 ms budget unless the game gives `sliceSize`, and the reported sliceSize is then the measured average; `marker: false` silences the TN_ADD_SLICES line, not the report
+ * @override a slice ends on an 8 ms budget unless the game gives `sliceSize`, a fixed item count. On a visible page that budget gets smaller where the frame time asks for it. `yieldFrame` gives the yields to the caller; `marker: false` silences the TN_ADD_SLICES line, not the report
  * @example const report = await addInSlices(objects, (object) => ctx.add(object), {
  *   onProgress: ({ added, total }) => setProgress(added / total),
  *   while: () => generation.live,
  * });
  */
 export { addInSlices } from "./streaming.js";
+/**
+ * Share the streaming frame budget between custom asset builders, yielding only when spent.
+ * @situation yield between pieces of loading work while building a scene
+ * @situation keep input responsive during procedural asset preparation
+ * @constraint await between bounded pieces of work, since one synchronous piece cannot be interrupted
+ * @constraint before reveal the host can advance without a rendered frame
+ * @example for (const tile of tiles) { buildTile(tile); await yieldForLoading(); }
+ */
+export { yieldForLoading } from "./streaming.js";
 export type {
   IAddInSlicesOptions,
   IAddInSlicesProgress,
@@ -1587,6 +1601,18 @@ export { loadAll } from "./streaming.js";
  * @example const gun = await new GLTFLoader().loadAsync("/gun.glb"); void uploadTextures(ctx.renderer.raw, gun.scene);
  */
 export { uploadTextures } from "./streamed-textures.js";
+/**
+ * Start external model loads early and hand each decoded scene to one owner. Textures warm
+ * through the renderer's existing upload queue. Scope the queue to one scene.
+ * @situation preload GLTFLoader models before assigning each scene to one mutable owner
+ * @situation overlap model decoding and texture uploads with independent loading work
+ * @constraint the first loadAsync takes a staged result or its error. Subsequent calls load fresh models
+ * @constraint pass ctx.sceneResources or call dispose() to cancel pending handoffs and uploads. The external loader owns transport and resources
+ * @override use ctx.assets.model for shared cached assets or share one returned promise for read-only consumers
+ * @example const models = createModelQueue(new GLTFLoader(), ctx.renderer.raw, ctx.sceneResources);
+ * models.preload(["/tree.glb"]); const tree = await models.loadAsync("/tree.glb");
+ */
+export { createModelQueue } from "./streamed-textures.js";
 export type { ILoadAllOptions, ILoadAllProgress } from "./streaming.js";
 export { warmUpScene } from "./warmup.js";
 export type {
@@ -2399,6 +2425,16 @@ export {
   type ISpringBoneCapsule,
   type ISpringBoneChain3DOptions,
 } from "./spring-bone-chain.js";
+export {
+  PhysicalBoneSimulator3D,
+  type HumanoidBone,
+  type IPhysicalBoneHit,
+  type IPhysicalBoneSimulator3DOptions,
+  type IPhysicalBoneTrunk,
+  type IPhysicalBoneVector,
+  type PhysicalBoneJoint,
+  type PhysicalBonePose,
+} from "./physical-bone-simulator.js";
 export type {
   ContextMenuPolicy,
   IDescribeBindingsOptions,
@@ -2428,6 +2464,8 @@ export type {
  * @situation the controller does nothing in Firefox on Linux
  * @situation a second controller or a wheel steals the input from the pad the player holds
  * @situation show a controls hint or key legend that follows the live bindings instead of a hardcoded string
+ * @situation suppress a held fire action after a menu click until release
+ * @constraint suppressUntilRelease consumes current button state and edges for one action
  * @alias gamepad
  * @alias controller
  * @alias joypad
@@ -2470,3 +2508,50 @@ export type {
   IVfxPresetOverrides,
   VfxPresetCategory,
 } from "./vfx/catalog.js";
+
+/**
+ * Count external Three loader completions and custom work toward a startup hold.
+ * @situation keep startup responsive while loading files outside ctx.assets
+ * @constraint counts all completions on the manager, including errors. Call finish in finally to release the hold and restore the prior listener
+ * @example const loads = trackStartupLoads(ctx.startup, manager, "models"); try { await loadModels(); } finally { loads.finish(); }
+ */
+export { trackStartupLoads } from "./streaming.js";
+
+/**
+ * Prepare the latest crowd poses once per rendered frame, then settle attachments after all matrices update.
+ * @situation coalesce crowd animation poses across fixed steps before rendering
+ * @constraint call beginStep once per simulation step. Earlier requests are discarded and their elapsed time is carried forward. Keep gameplay events outside the queue
+ * @example const batch = createPoseBatch(ctx); batch.beginStep(dt); batch.push((elapsed, mixers) => { mixers.push(mixer); });
+ */
+export { createPoseBatch } from "./animation-batch.js";
+
+/**
+ * Signal two slow drawn windows after excluding the worst frame in each.
+ * @situation detect sustained low frame rate without changing graphics settings
+ * @constraint ignore marks the current window ineligible. Compiling windows and fewer than five samples do not count. The threshold is 95% of the target
+ * @example const speed = createSlowdownMonitor(); if (speed.observe(report, 60)) showPerformanceHint();
+ */
+export { createSlowdownMonitor } from "./frame-budget.js";
+/**
+ * Keep world-space instances or merged pieces at their original offsets from changing ground.
+ * @situation move loose objects after local terrain edits without scanning every vertex
+ * @situation shift fixed ranges of a merged mesh together after a height change
+ * @constraint use packed Float32 buffers in world space with stable horizontal positions and counts
+ * @constraint provide conservative bounds for vertical movement. Tilt follows height changes on instances only
+ * @override give edit centres to refresh nearby pieces or omit them to refresh the entire binding
+ * @example const refresh = await bindGroundOffsets(meshes, heightAt, { radius: 5 });
+ * refresh([{ x: 2, z: 3 }]);
+ */
+export { bindGroundOffsets } from "./ground-offsets.js";
+export type { IGroundOffsetOptions } from "./ground-offsets.js";
+/**
+ * Query a stretched XZ plane at its drawn triangles and limit submitted rows without a per-frame vertex walk.
+ * @situation ground props on a nonuniform PlaneGeometry whose heights change in place
+ * @situation clip a large wave grid to visible rows and a horizontal viewing wedge
+ * @constraint fixed increasing X columns and Z rows, packed Float32 positions, original PlaneGeometry diagonal
+ * @constraint cached by geometry identity. Keep the position buffer and horizontal coordinates stable
+ * @override use Heightfield for a canonical uniform field. Clipping is opt-in and owns the index and draw range
+ * @example const grid = planeGrid(terrain); const y = grid.surfaceAt(x, z);
+ */
+export { planeGrid } from "./plane-grid.js";
+export type { IPlaneGrid } from "./plane-grid.js";

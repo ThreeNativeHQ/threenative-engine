@@ -144,7 +144,7 @@ void noAdapter() {
 #ifdef __linux__  // macOS does not support Metal in a forked child
 // Without a lost handler a loss ends the run, from inside Dawn's callback while other threads still use the globals.
 // std::exit tore those down: the player crashed (std::system_error) or hung for good after an i915 reset.
-void fatalLossSkipsTeardown() {
+void fatalSkipsTeardown(void (*fail)(WGPUDevice, WGPUStringView)) {
     std::fflush(nullptr);
     const pid_t child = fork();
     CHECK(child >= 0);
@@ -155,18 +155,27 @@ void fatalLossSkipsTeardown() {
         mystral::webgpu::Context context;
         if (!context.initializeHeadless()) _exit(8);
         const char* why = "test loss";
-        wgpuDeviceForceLoss(context.getDevice(), WGPUDeviceLostReason_Unknown, {why, std::strlen(why)});
+        fail(context.getDevice(), {why, std::strlen(why)});
         for (int i = 0; i < 2000; ++i) {
             wgpuInstanceProcessEvents(context.getInstance());
             wgpuDeviceTick(context.getDevice());
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
-        _exit(9);  // the loss was not fatal
+        _exit(9);  // it was not fatal
     }
     int status = 0;
     CHECK(waitpid(child, &status, 0) == child);
     std::fprintf(stderr, "child status %d\n", WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status));
     CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 1);
+}
+
+void fatalLossSkipsTeardown() {
+    fatalSkipsTeardown([](WGPUDevice device, WGPUStringView why) { wgpuDeviceForceLoss(device, WGPUDeviceLostReason_Unknown, why); });
+}
+
+// A card without free memory: the game ends with a message instead of playing on with textures that do not exist.
+void outOfMemoryIsFatal() {
+    fatalSkipsTeardown([](WGPUDevice device, WGPUStringView why) { wgpuDeviceInjectError(device, WGPUErrorType_OutOfMemory, why); });
 }
 #endif
 
@@ -174,7 +183,7 @@ void fatalLossSkipsTeardown() {
 
 #ifdef __linux__
 TN_TEST_MAIN({"recover", recover}, {"stale_handle", staleHandle}, {"no_adapter", noAdapter},
-             {"fatal_exit", fatalLossSkipsTeardown})
+             {"fatal_exit", fatalLossSkipsTeardown}, {"out_of_memory", outOfMemoryIsFatal})
 #else
 TN_TEST_MAIN({"recover", recover}, {"stale_handle", staleHandle}, {"no_adapter", noAdapter})
 #endif

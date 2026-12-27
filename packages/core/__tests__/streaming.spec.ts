@@ -1,6 +1,12 @@
 import { describe, expect, test, vi } from "vitest";
 
-import { addInSlices, endSliceFrames, loadAll, noteSliceFrame } from "../src/streaming.js";
+import {
+  addInSlices,
+  endSliceFrames,
+  loadAll,
+  noteSliceFrame,
+  yieldForLoading,
+} from "../src/streaming.js";
 
 /**
  * Two load-time wins measured in a real game, promoted here so no game writes them again.
@@ -408,13 +414,16 @@ describe("addInSlices once the world is on screen", () => {
       );
       await settleHost();
       expect(firstAdded).toBe(1);
-      expect(secondAdded).toBe(1);
+      expect(secondAdded).toBe(0);
 
       noteSliceFrame(4, 60, true);
       await settleHost();
       expect(firstAdded).toBe(2);
-      expect(secondAdded).toBe(1);
+      expect(secondAdded).toBe(0);
 
+      noteSliceFrame(4, 60, true);
+      await settleHost();
+      expect(secondAdded).toBe(1);
       noteSliceFrame(4, 60, true);
       await Promise.all([first, second]);
       expect(secondAdded).toBe(2);
@@ -639,6 +648,146 @@ describe("addInSlices yield", () => {
     } finally {
       timeout.mockRestore();
       if (previous !== undefined) scope.scheduler = previous;
+    }
+  });
+});
+
+describe("yieldForLoading", () => {
+  test("custom builders share frame headroom and the attachment queue", async () => {
+    const clock = fakeClock();
+    try {
+      noteSliceFrame(13, 60, true);
+      expect(yieldForLoading()).toBeUndefined();
+      clock.advance(2);
+      const order: string[] = [];
+      const first = Promise.resolve(yieldForLoading()).then(() => order.push("builder"));
+      const other = addInSlices([1, 2], (item) => order.push(String(item)), {
+        sliceSize: 1,
+        marker: false,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(order).toEqual(["1"]);
+      noteSliceFrame(13, 60, true);
+      await first;
+      expect(order).toEqual(["1", "builder"]);
+      expect(yieldForLoading()).toBeUndefined();
+      endSliceFrames();
+      await other;
+      expect(order).toEqual(["1", "builder", "2"]);
+    } finally {
+      endSliceFrames();
+      clock.restore();
+    }
+  });
+
+  test("a loading curtain needs no frame pump and a stopped loop forgets its budget", async () => {
+    const clock = fakeClock();
+    try {
+      endSliceFrames();
+      expect(yieldForLoading()).toBeUndefined();
+      clock.advance(9);
+      const pending = yieldForLoading();
+      expect(pending).toBeInstanceOf(Promise);
+      await pending;
+      expect(yieldForLoading()).toBeUndefined();
+      clock.advance(100);
+      endSliceFrames();
+      expect(yieldForLoading()).toBeUndefined();
+    } finally {
+      endSliceFrames();
+      clock.restore();
+    }
+  });
+});
+
+test("a timed out waiter does not take a resumed frame from another builder", async () => {
+  vi.useFakeTimers();
+  try {
+    noteSliceFrame(13, 60, true);
+    yieldForLoading();
+    vi.advanceTimersByTime(3);
+    const stale = yieldForLoading();
+    await vi.advanceTimersByTimeAsync(260);
+    await stale;
+    vi.advanceTimersByTime(3);
+    let completed = false;
+    const live = yieldForLoading();
+    expect(live).toBeInstanceOf(Promise);
+    void Promise.resolve(live).then(() => {
+      completed = true;
+    });
+    noteSliceFrame(13, 60, true);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(completed).toBe(true);
+  } finally {
+    endSliceFrames();
+    vi.useRealTimers();
+  }
+});
+
+describe("shared adaptive admission", () => {
+  test("the first object of a new run pays for work already done this frame", async () => {
+    const clock = fakeClock();
+    try {
+      noteSliceFrame(13, 60, true);
+      expect(yieldForLoading()).toBeUndefined();
+      clock.advance(1.2);
+      const seen: number[] = [];
+      const add = (item: number) => {
+        seen.push(item);
+        clock.advance(0.6);
+      };
+      const first = addInSlices([1], add, { marker: false });
+      const second = addInSlices([2], add, { marker: false });
+      expect(seen).toEqual([1]);
+      noteSliceFrame(13, 60, true);
+      const reports = await Promise.all([first, second]);
+      expect(seen).toEqual([1, 2]);
+      expect(reports.map((report) => report.slices)).toEqual([1, 1]);
+    } finally {
+      endSliceFrames();
+      clock.restore();
+    }
+  });
+
+  test("a delayed continuation cannot renew a frame already spent by an attachment", async () => {
+    const clock = fakeClock();
+    try {
+      noteSliceFrame(13, 60, true);
+      yieldForLoading();
+      clock.advance(2);
+      let ready = false;
+      const pending = Promise.resolve(yieldForLoading()).then(() => {
+        ready = true;
+      });
+      noteSliceFrame(13, 60, true);
+      await addInSlices([1], () => clock.advance(2), { marker: false });
+      await settleHost();
+      expect(ready).toBe(false);
+      noteSliceFrame(13, 60, true);
+      await pending;
+      expect(ready).toBe(true);
+    } finally {
+      endSliceFrames();
+      clock.restore();
+    }
+  });
+
+  test("cancellation while waiting for first admission reports no empty slice", async () => {
+    const clock = fakeClock();
+    try {
+      noteSliceFrame(13, 60, true);
+      await addInSlices([1], () => clock.advance(2), { marker: false });
+      let live = true;
+      const add = vi.fn();
+      const pending = addInSlices([2], add, { marker: false, while: () => live });
+      live = false;
+      endSliceFrames();
+      expect(await pending).toMatchObject({ stopped: true, added: 0, slices: 0 });
+      expect(add).not.toHaveBeenCalled();
+    } finally {
+      endSliceFrames();
+      clock.restore();
     }
   });
 });

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { NodeIO } from "@gltf-transform/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildFixtureDocument } from "../../../test-support/generate-fixture-model.js";
 import { rgbaPng } from "../../../test-support/png.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
@@ -531,6 +531,46 @@ describe("assets.nativePackage", () => {
       ]);
     }
   });
+
+  it.each([true, false])(
+    "leaves out the web-root files that assets.exclude names (source directory: %s)",
+    async (source) => {
+      const root = await makeTempDir("threenative-native-package-exclude-");
+      await mkdir(path.join(root, "public/title"), { recursive: true });
+      if (source) {
+        await mkdir(path.join(root, "assets"));
+        await writeFile(path.join(root, "assets/data.bin"), "cooked");
+      }
+      const authored = new Date(Date.now() - 60_000);
+      for (const name of ["film-0.m4s", "score.mp3"]) {
+        await writeFile(path.join(root, "public/title", name), name);
+        await utimes(path.join(root, "public/title", name), authored, authored);
+      }
+
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      await compileAssets({
+        config: {
+          audio: "none",
+          exclude: ["title/film-*"],
+          models: "none",
+          nativePackage: true,
+          textures: "none",
+        },
+        cwd: root,
+      });
+
+      const manifest = readNativePackageManifest(
+        await readFile(path.join(root, "public/native/assets.tnpk")),
+      );
+      expect(manifest.entries.map((entry) => entry.name)).toEqual([
+        "/title/score.mp3",
+        ...(source ? ["data.bin"] : []),
+      ]);
+      const lines = log.mock.calls.flat();
+      log.mockRestore();
+      expect(lines).toContain("TN_ASSETS_NATIVE_PACKAGE_EXCLUDED: 1 web-root file(s), 10 bytes");
+    },
+  );
 
   it("packages cooked entries by logical path and hand-placed files by URL, never a cook output twice", async () => {
     const root = await makeTempDir("threenative-native-package-mixed-");

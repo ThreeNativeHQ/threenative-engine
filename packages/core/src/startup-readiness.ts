@@ -175,6 +175,7 @@ interface IHold {
   /** Polled for a predicate hold; absent for a promise hold or a failed-open predicate. */
   ready?: () => boolean;
   release?: (expired: boolean) => void;
+  cleanup: (() => void) | undefined;
   settled: boolean;
   timer: ReturnType<typeof setTimeout> | undefined;
   expired: boolean;
@@ -267,6 +268,8 @@ export class StartupReadiness {
     for (const hold of this.#holds.values()) {
       if (hold.timer !== undefined) clearTimeout(hold.timer);
       hold.timer = undefined;
+      hold.progress = undefined;
+      this.#cleanupHold(hold);
     }
   }
 
@@ -383,8 +386,12 @@ export class StartupReadiness {
     work: Promise<unknown> | (() => boolean),
     budgetMs: number = this.#holdBudgetMs,
     progress?: () => number,
+    cleanup?: () => void,
   ): void {
-    if (this.#cancelled) return;
+    if (this.#cancelled) {
+      cleanup?.();
+      return;
+    }
     if (typeof label !== "string" || label.trim() === "")
       throw new Error("TN_STARTUP_HOLD_LABEL_INVALID: a hold needs a non-empty label.");
     if (this.#holds.has(label))
@@ -396,6 +403,7 @@ export class StartupReadiness {
     const bounded = positiveNumber(budgetMs, "holdBudgetMs");
     const hold: IHold = {
       completed: 0,
+      cleanup,
       expired: false,
       label,
       progress,
@@ -416,6 +424,7 @@ export class StartupReadiness {
       hold.expired = expired;
       if (hold.timer !== undefined) clearTimeout(hold.timer);
       hold.timer = undefined;
+      this.#cleanupHold(hold);
       this.#resolveIfComplete();
     };
     hold.timer = setTimeout(() => release(true), bounded);
@@ -425,6 +434,16 @@ export class StartupReadiness {
       () => release(false),
       () => release(false),
     );
+  }
+
+  #cleanupHold(hold: IHold): void {
+    const cleanup = hold.cleanup;
+    hold.cleanup = undefined;
+    try {
+      cleanup?.();
+    } catch (error) {
+      console.warn("Startup hold cleanup failed", hold.label, error);
+    }
   }
 
   #sampleHold(hold: IHold): void {

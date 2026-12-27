@@ -1,14 +1,14 @@
-name: Verify Windows scheduling on the same binary
+name: Isolated candidate checks
 on:
   push:
     branches: [ci/native-coverage-b553e82]
 permissions:
-  actions: read
   contents: read
+  actions: read
 jobs:
-  windows:
-    runs-on: windows-2025
-    timeout-minutes: 18
+  sweep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v7
         with:
@@ -21,20 +21,42 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@v8
         with:
-          run-id: 52007111625
+          run-id: 52061410036
           github-token: ${{ github.token }}
           name: native-workspace-packages
           path: .
-      - uses: actions/download-artifact@v8
-        with:
-          run-id: 52007111625
-          github-token: ${{ github.token }}
-          name: runtime-win32-x64
-          path: packages/runtime-native/build/tn-engine-ui
-      - shell: bash
-        working-directory: packages/runtime-native
+      - run: >-
+          sh scripts/retry-download.sh sudo apt-get update && sh scripts/retry-download.sh sudo apt-get install -y
+          ninja-build clang llvm cmake ccache libasound2-dev libcurl4-openssl-dev libfontconfig1-dev libfreetype6-dev
+          libpulse-dev libudev-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev
+          libxfixes-dev libxss-dev libxkbcommon-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxcomposite-dev
+          xcompmgr libvulkan1 mesa-vulkan-drivers vulkan-tools zlib1g-dev xdotool xvfb x11-utils
+      - run: sh scripts/retry-download.sh node packages/runtime-native/scripts/download-deps.mjs
+      - working-directory: packages/runtime-native
         run: |
-          set -euo pipefail
-          for mode in 0 1 0 1 0 1; do
-            TN_PRIORITY_WINDOWED=$mode node tests/native-engine/player-thread-priority-desktop.mjs build/tn-engine-ui/threenative-engine-player-win32-x64.exe
-          done
+          git clone --depth 1 --branch 6.0.11 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          sh ../../scripts/retry-download.sh "$RUNNER_TEMP/emsdk/emsdk" install 6.0.11
+          "$RUNNER_TEMP/emsdk/emsdk" activate 6.0.11
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcmake cmake -S . -B build/native-engine-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release -DTN_ENGINE_CORE_ONLY=ON
+          cmake --build build/native-engine-wasm --target tn-native-engine-abi-module --parallel 3
+          cmake --preset tn-linux -B build/tn-engine -DTN_ENGINE_ONLY=ON -DTN_ENGINE_PLAYER=ON
+          cmake --build build/tn-engine --target tn-native-engine-tsl-js --parallel 3
+      - uses: actions/upload-artifact@v7
+        with:
+          name: parity-tools
+          path: |
+            packages/runtime-native/build/native-engine-wasm/tn-native-engine-abi-module.*
+            packages/runtime-native/build/tn-engine/tn-native-engine-tsl-js
+      - working-directory: packages/three-native
+        run: |
+          pnpm exec tsx tests/compatibility/sweep.ts ../runtime-native/build/native-engine-wasm/tn-native-engine-abi-module.js --native ../runtime-native/build/tn-engine/tn-native-engine-tsl-js --write-baseline tests/compatibility/sweep-baseline.json --out pair.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: paired
+          path: |
+            packages/three-native/tests/compatibility/sweep-baseline.json
+            packages/three-native/src/unsupported-field-table.ts
+            packages/three-native/pair.json
+      - run: ctest --test-dir packages/runtime-native/build/native-engine-wasm -R 'native_engine_wasm_(browser_backend|api_sweep)$' --no-tests=error --output-on-failure

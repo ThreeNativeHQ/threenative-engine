@@ -540,7 +540,13 @@ bool pumpEvents(Window& window, const Game& game) {
         // legacy host's translation (platform/input.cpp); a game runtime installs the callbacks.
         switch (event.type) {
             case SDL_EVENT_KEY_DOWN:
-                // F11 leaves or re-enters fullscreen; the game still sees the key. Escape stays the game's.
+                // A browser takes Escape under a pointer lock: it ends the lock, the page hears that and no key.
+                // A game that pauses on the lost lock kept the mouse here and had no pause. A free Escape is the game's.
+                if (event.key.key == SDLK_ESCAPE && game.pointerLost && SDL_GetWindowRelativeMouseMode(window.handle)) {
+                    game.pointerLost();
+                    continue;
+                }
+                // F11 leaves or re-enters fullscreen; the game still sees the key.
                 if (event.key.key == SDLK_F11 && !event.key.repeat)
                     SDL_SetWindowFullscreen(window.handle, !(SDL_GetWindowFlags(window.handle) & SDL_WINDOW_FULLSCREEN));
                 mystral::platform::processKeyboardEvent(event.key, true);
@@ -804,7 +810,7 @@ struct ThreadPlacement {
         close(user);
         return status >= 0;
     }
-    void raise(int tid) {
+    void raise(int pid, int tid) {
         if (niceOf(tid) <= kRaised || refused.count(tid)) return;
         if (setpriority(PRIO_PROCESS, static_cast<id_t>(tid), kRaised) == 0) {
             source = "setpriority";
@@ -812,6 +818,8 @@ struct ThreadPlacement {
         }
         const int error = errno;
         refused.insert(tid);
+        // rtkit takes only the caller's own threads, and WebKit asks it for the page's process by itself.
+        if (pid != getpid()) return;
         if (rtkitRaise(tid)) {
             source = "rtkit";
             return;
@@ -868,13 +876,21 @@ struct ThreadPlacement {
         const cpu_set_t domain = readList(base + "/cache/index3/shared_cpu_list");
         cpu_set_t main;
         CPU_AND(&main, &domain, &allowed);
-        if (CPU_COUNT(&main) == 0 || CPU_EQUAL(&main, &allowed)) {
+        const bool oneCore = CPU_COUNT(&main) == 0 || CPU_EQUAL(&main, &allowed);
+        if (oneCore) {
             const cpu_set_t core = readList(base + "/topology/thread_siblings_list");
             CPU_AND(&main, &core, &allowed);
         }
         if (CPU_COUNT(&main) == 0) CPU_SET(chosen, &main);
         CPU_XOR(&helpers, &allowed, &main);
         if (CPU_COUNT(&helpers) == 0 || sched_setaffinity(0, sizeof main, &main) != 0) return false;
+        // In a domain of its own the game thread has cores to spare, and a new worker loses more by the move to the
+        // other L3 than it takes: the sweep moves it later.
+        if (oneCore) {
+            static cpu_set_t published;  // a worker may outlive the placement
+            published = helpers;
+            mystral::platform::helperCpus.store(&published, std::memory_order_release);
+        }
         std::string cpus;
         for (int c = 0; c < CPU_SETSIZE; ++c)
             if (CPU_ISSET(c, &main)) cpus += (cpus.empty() ? "" : ",") + std::to_string(c);
@@ -900,9 +916,11 @@ struct ThreadPlacement {
                                                          : name == mystral::platform::kFrameJobThreadName ? &readout.jobs
                                                                            : nullptr;
             if (critical) {
-                if (priority) raise(tid);
-                // The worst value in the class: the job pool has several threads and reports the least raised.
-                if (const int value = niceOf(tid); value != INT_MIN && value > *critical) *critical = value;
+                if (priority) raise(pid, tid);
+                // The worst value in the class: the job pool has several threads and reports the least raised. The page is
+                // the main thread of the process that draws it: its helpers, and threads that WebKit and Mesa lower, are not.
+                const bool counts = self || (tid == pid && name.find("WebProces") != std::string::npos);
+                if (const int value = niceOf(tid); counts && value != INT_MIN && value > *critical) *critical = value;
             } else if (self && knownBackground(name)) {
                 if (priority) lower(tid);
                 else if (const int value = niceOf(tid); value != INT_MIN) readout.background = std::min(readout.background, value);
@@ -923,7 +941,8 @@ struct ThreadPlacement {
         moveTasks(static_cast<int>(getpid()), true);
         report();
     }
-    /** Threads started after `start` inherit the game thread's core and nice value; a sweep a second moves them. */
+    /** Threads started after `start` inherit the game thread's core and nice value. A worker that names itself leaves
+     *  a single core at once (thread_name.h); a sweep a second moves every other one and sets the nice values. */
     void sweepIfDue() {
         if (game != 0 && std::chrono::steady_clock::now() - lastSweep >= std::chrono::seconds(1)) sweep();
     }
@@ -1356,9 +1375,14 @@ int Session::initialize() {
     const bool windowed = openWindow(window);
     startupStage(windowed ? "sdl-window-ready" : "sdl-window-failed");
     // A game's UI over this window (PRD-554); one that asked for a UI and cannot show it stops by name
-    // rather than playing behind an empty rectangle.
-    if (game.uiAttach && !game.uiAttach(windowed ? window.handle : nullptr))
-        return 1;
+    // rather than playing behind an empty rectangle. On Linux the page shares its pictures with the graphics
+    // device, so it starts after the device there, and before it everywhere else.
+    const auto attachUi = [&](const std::vector<uint64_t>& pictureLayouts, std::pair<uint32_t, uint32_t> card) {
+        return !game.uiAttach || game.uiAttach(windowed ? window.handle : nullptr, pictureLayouts, card);
+    };
+#if !defined(__linux__) || defined(__ANDROID__)
+    if (!attachUi({}, {})) return 1;
+#endif
     auto candidate = std::make_unique<mystral::webgpu::Context>();
     startupStage("webgpu-surface-begin");
     if (windowed && candidate->initialize() && surfaceForWindow(*candidate, window) &&
@@ -1378,6 +1402,13 @@ int Session::initialize() {
             return 2;
     }
     startupStage("webgpu-surface-ready");
+#if defined(__linux__) && !defined(__ANDROID__)
+    WGPUAdapterInfo card = {};
+    wgpuAdapterGetInfo(context->getAdapter(), &card);
+    const bool attachedUi = attachUi(context->sharedPictureLayouts(), {card.vendorID, card.deviceID});
+    wgpuAdapterInfoFreeMembers(card);
+    if (!attachedUi) return 1;
+#endif
 
 #if defined(__ANDROID__)
     mystral::webgpu::notePresentationFramesStopped();

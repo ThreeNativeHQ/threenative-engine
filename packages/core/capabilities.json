@@ -2022,7 +2022,7 @@
 "importPath": "@threenative/core",
 "kind": "function",
 "overrides": [
-"a slice ends on an 8 ms budget unless the game gives `sliceSize`, and the reported sliceSize is then the measured average; `marker: false` silences the TN_ADD_SLICES line, not the report"
+"a slice ends on an 8 ms budget unless the game gives `sliceSize`, a fixed item count. On a visible page that budget gets smaller where the frame time asks for it. `yieldFrame` gives the yields to the caller; `marker: false` silences the TN_ADD_SLICES line, not the report"
 ],
 "package": "@threenative/core",
 "members": [
@@ -2037,11 +2037,12 @@
 "signature": "export async function addInSlices<T>( objects: Iterable<T>, add: (object: T, index: number) => void, options: IAddInSlicesOptions = { … }",
 "situations": [
 "add hundreds of built objects to the scene without one multi-second frame",
+"keep the page responsive when loading a large level whose objects would freeze the scene if added at once",
 "split work over several frames while adding objects",
 "stream a detail tier in behind a loading curtain without the page looking hung"
 ],
 "source": "node_modules/@threenative/core/src/streaming.ts",
-"summary": "Attach hundreds of built objects to the scene in slices with an 8 ms default budget, presenting a frame between each.",
+"summary": "Attach built objects in slices with an 8 ms default budget, which they share with other loading work.",
 "supersedes": [],
 "symbol": "addInSlices"
 },
@@ -2594,7 +2595,8 @@
 "stream takes Ogg Vorbis from https:, http: or an asset path, buffers at most 4 s of decoded audio and needs WebCodecs AudioDecoder",
 "create buses before playing clips and dispose them with the game",
 "refDistance and rolloffFactor tune positional falloff and apply to playAt only",
-"compressor takes threshold, knee, ratio, attack and release from the game and takes effect on the bus sum"
+"compressor takes threshold, knee, ratio, attack and release from the game and takes effect on the bus sum",
+"duck returns an idempotent release function. The smallest active gain factor wins"
 ],
 "example": "const effects = new AudioBus({ camera });",
 "importPath": "@threenative/core",
@@ -2618,6 +2620,7 @@
 "unsupported: readonly string[]",
 "compressor: DynamicsCompressorNode | undefined",
 "setVolume(volume: number, fade = 0): void",
+"duck(factor: number, attack = 0, release = 0): () => void",
 "pause(): void",
 "resume(): void",
 "setCamera(camera: Object3D): void",
@@ -2641,7 +2644,8 @@
 "hold a loud mix below clipping with a compressor on the bus",
 "play cannon, wave, and ship sound effects",
 "lower one category of sound, such as a roaring engine or a narrator voice, without touching the others",
-"stream a long music track from a URL without downloading the whole file first"
+"stream a long music track from a URL without downloading the whole file first",
+"duck effects while dialogue is playing and restore the latest volume"
 ],
 "source": "node_modules/@threenative/core/src/audio.ts",
 "summary": "Route effects through a named audio bus.",
@@ -2773,6 +2777,37 @@
 "summary": "Face a game-owned object toward a perspective or orthographic camera.",
 "supersedes": [],
 "symbol": "Billboard3D"
+},
+{
+"aliases": [],
+"constraints": [
+"use packed Float32 buffers in world space with stable horizontal positions and counts",
+"provide conservative bounds for vertical movement. Tilt follows height changes on instances only"
+],
+"example": "const refresh = await bindGroundOffsets(meshes, heightAt, { radius: 5 });\nrefresh([{ x: 2, z: 3 }]);",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": [
+"give edit centres to refresh nearby pieces or omit them to refresh the entire binding"
+],
+"package": "@threenative/core",
+"members": [
+"meshes: Iterable<Mesh>",
+"height: Height",
+"options.radius: number",
+"options.include?: (x: number, z: number) => boolean",
+"options.verticesPerPart?: (mesh: Mesh) => number",
+"options.tiltSpan?: (mesh: Mesh) => number"
+],
+"signature": "export async function bindGroundOffsets( meshes: Iterable<Mesh>, height: Height, options: IGroundOffsetOptions, ): Promise<(edits?: readonly Point[]) => void> { … }",
+"situations": [
+"move loose objects after local terrain edits without scanning every vertex",
+"shift fixed ranges of a merged mesh together after a height change"
+],
+"source": "node_modules/@threenative/core/src/ground-offsets.ts",
+"summary": "Keep world-space instances or merged pieces at their original offsets from changing ground.",
+"supersedes": [],
+"symbol": "bindGroundOffsets"
 },
 {
 "aliases": [],
@@ -3401,6 +3436,34 @@
 {
 "aliases": [],
 "constraints": [
+"the first loadAsync takes a staged result or its error. Subsequent calls load fresh models",
+"pass ctx.sceneResources or call dispose() to cancel pending handoffs and uploads. The external loader owns transport and resources"
+],
+"example": "const models = createModelQueue(new GLTFLoader(), ctx.renderer.raw, ctx.sceneResources);\nmodels.preload([\"/tree.glb\"]); const tree = await models.loadAsync(\"/tree.glb\");",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": [
+"use ctx.assets.model for shared cached assets or share one returned promise for read-only consumers"
+],
+"package": "@threenative/core",
+"members": [
+"loader: { loadAsync(path: string, progress?: (event: ProgressEvent) => void): Promise<T> }",
+"renderer: unknown",
+"resources?: Pick<import(\"./scene.js\").ISceneResources, \"own\">"
+],
+"signature": "export function createModelQueue<T extends { … }",
+"situations": [
+"preload GLTFLoader models before assigning each scene to one mutable owner",
+"overlap model decoding and texture uploads with independent loading work"
+],
+"source": "node_modules/@threenative/core/src/streamed-textures.ts",
+"summary": "Start external model loads early and hand each decoded scene to one owner. Textures warm through the renderer's existing upload queue. Scope the queue to one scene.",
+"supersedes": [],
+"symbol": "createModelQueue"
+},
+{
+"aliases": [],
+"constraints": [
 "the capture is bounded and incomplete when the backend cannot expose an observation"
 ],
 "example": "const capture = game.runtime.pipelineCensus?.();\n// The game normally reaches this through `runtime.pipelineCensus`; direct construction exists\n// for renderer adapters and contract tests, not for gameplay.",
@@ -3426,6 +3489,24 @@
 "summary": "Read the renderer's bounded, versioned pipeline capture in a diagnostic or playtest tool.",
 "supersedes": [],
 "symbol": "createPipelineCensus"
+},
+{
+"aliases": [],
+"constraints": [
+"call beginStep once per simulation step. Earlier requests are discarded and their elapsed time is carried forward. Keep gameplay events outside the queue"
+],
+"example": "const batch = createPoseBatch(ctx); batch.beginStep(dt); batch.push((elapsed, mixers) => { mixers.push(mixer); });",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/core",
+"members": ["ctx: Pick<import(\"./scene.js\").ICtx, \"beforeRender\">"],
+"signature": "export function createPoseBatch<M extends IPosableMixer = IPosableMixer>( ctx: Pick<import(\"./scene.js\").ICtx, \"beforeRender\">, ): { … }",
+"situations": ["coalesce crowd animation poses across fixed steps before rendering"],
+"source": "node_modules/@threenative/core/src/animation-batch.ts",
+"summary": "Prepare the latest crowd poses once per rendered frame, then settle attachments after all matrices update.",
+"supersedes": [],
+"symbol": "createPoseBatch"
 },
 {
 "aliases": [],
@@ -3490,6 +3571,23 @@
 "summary": "Upload local ripple height, slope and foam to a filtered GPU texture when the field changes.",
 "supersedes": [],
 "symbol": "createRippleMap"
+},
+{
+"aliases": [],
+"constraints": [
+"ignore marks the current window ineligible. Compiling windows and fewer than five samples do not count. The threshold is 95% of the target"
+],
+"example": "const speed = createSlowdownMonitor(); if (speed.observe(report, 60)) showPerformanceHint();",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/core",
+"signature": "export function createSlowdownMonitor(): { … }",
+"situations": ["detect sustained low frame rate without changing graphics settings"],
+"source": "node_modules/@threenative/core/src/frame-budget.ts",
+"summary": "Signal two slow drawn windows after excluding the worst frame in each.",
+"supersedes": [],
+"symbol": "createSlowdownMonitor"
 },
 {
 "aliases": [],
@@ -3634,6 +3732,7 @@
 "config.contextMenu?: ContextMenuPolicy",
 "config.gamepadDeadZone?: number",
 "config.frameBudget?: IFrameBudgetOptions | false",
+"config.devMenu?: boolean",
 "config.telemetry?: false",
 "config.autoBatch?: boolean | IAutoBatchConfig",
 "config.initialState?: TState",
@@ -4971,6 +5070,7 @@
 {
 "aliases": ["gamepad", "controller", "joypad", "xbox", "8bitdo", "steam deck"],
 "constraints": [
+"suppressUntilRelease consumes current button state and edges for one action",
 "`buttons` is the gamepad and `mouseButtons` the mouse; `up`/`down`/`left`/`right` are the directions of `vector(name)`, not the keys that press it",
 "scroll, pinch and pointer-relative sources are declared on the binding and read through `axis(name)`; a game adds no window listener of its own",
 "gamepad buttons are W3C standard indices on every pad: 0 south (A/Cross), 1 east, 2 west, 3 north, 4/5 shoulders, 6/7 triggers, 8 select, 9 start, 10/11 stick clicks; axes 0..3 are the sticks",
@@ -5004,6 +5104,7 @@
 "releaseMouse(): void",
 "vibrateHandheld(durationMs: number): boolean",
 "startJoyVibration(weak: number, strong: number, durationMs: number, device = 0): boolean",
+"suppressUntilRelease(name: string): void",
 "pressed(name: string): boolean",
 "justPressed(name: string): boolean",
 "justReleased(name: string): boolean",
@@ -5020,7 +5121,8 @@
 "the character drifts while the controller stick is idle",
 "the controller does nothing in Firefox on Linux",
 "a second controller or a wheel steals the input from the pad the player holds",
-"show a controls hint or key legend that follows the live bindings instead of a hardcoded string"
+"show a controls hint or key legend that follows the live bindings instead of a hardcoded string",
+"suppress a held fire action after a menu click until release"
 ],
 "source": "node_modules/@threenative/core/src/input.ts",
 "summary": "The map a game reads input through: named actions, 2D vectors and scalar axes resolved from keyboard, gamepad, mouse, wheel, pinch and touch. `defineGame({ input })` builds one and hands it to the running game as `ctx.input`, so the usual route is a binding in the config and `ctx.input.axis(\"move\")` in the update. Construct one directly to drive a menu, a replay or a test outside a running game.",
@@ -5103,6 +5205,7 @@
 "aliases": ["landmarks points of interest", "obstacles collectibles increasing pace"],
 "constraints": [
 "geometry and material are required and come from the game; the batch chooses neither",
+"upload helpers own the specified streams, including instanceMatrix. Use one record per instance. Keep bounds and visibility current separately",
 "span stretches along +Y, so its geometry must be unit-height and centred on the origin",
 "placing after build() throws, and build() returns undefined when nothing was placed",
 "baked AutoLOD chains survive geometry clone/transform preparation and partition instances automatically into spatially bounded draws in the engine frame loop at 4 px projected error; public instance slots remain stable",
@@ -5138,7 +5241,8 @@
 "draw thousands of identical instanced blocks or obstacles in one mesh",
 "automatically select instanced prop detail from projected screen error using baked AutoLOD chains",
 "place repeated props when the count is not known until the layout has been walked",
-"build a chain, railing, cable, or tie rod out of point-to-point segments"
+"build a chain, railing, cable, or tie rod out of point-to-point segments",
+"rewrite a dynamic InstancedMesh with InstancedBatch.pose() and uploadPrefix(mesh, ...attributes), or queue individual edits with uploadAt(mesh, slot, ...attributes)"
 ],
 "source": "node_modules/@threenative/core/src/instanced-batch.ts",
 "summary": "Collapse many copies of one game-authored shape into a single draw, without counting them first. `new InstancedMesh(geometry, material, count)` needs the count before anything is placed, so a procedural builder ends up walking its layout twice or over-allocating. Place as you go and `build()` once; the shape, the surface and every transform stay the game's, and the built mesh is returned so instances can still be animated by the index `place` and `span` hand back.",
@@ -5739,6 +5843,7 @@
 "package": "@threenative/core",
 "members": [
 "parts: Iterable<IMergePart>",
+"options.verticesPerPart?: number",
 "options.label: string",
 "options.preserve?: readonly (\"uv\" | \"normal\")[]"
 ],
@@ -5905,6 +6010,74 @@
 {
 "aliases": [],
 "constraints": [
+"humanoid skeletons only; stop the AnimationMixer before the first step",
+"CPU, fixed 1/60 s step; ground and collide run once per joint and step"
+],
+"example": "import { PhysicalBoneSimulator3D } from \"@threenative/core\";\nconst ragdoll = new PhysicalBoneSimulator3D(soldier, {\n  ground: (x, z) => terrain.heightAt(x, z),\n  hit: { zone: \"chest\", position: point, direction: ray.direction },\n  seed: Math.random(),\n});\nconst atRest = ragdoll.step(dt); // each frame in update(ctx, dt), until it returns true",
+"importPath": "@threenative/core",
+"kind": "class",
+"overrides": [
+"velocity, hit, seed, muscleStrength, handHold, muscleTime, kneeFold, kneeGive, hitSpeed, blastSpin, friction, gravity",
+"spineBend, spineLean, spineTwist, neckBend, ankleAngle, maxArmSpeed, toppleAcceleration, chestDepth, joints"
+],
+"package": "@threenative/core",
+"members": [
+"root: Object3D",
+"options.ground: (x: number, z: number) => number",
+"options.collide?: (point: Vector3) => void",
+"options.bones?: Partial<Record<HumanoidBone, string>>",
+"options.velocity?: IPhysicalBoneVector",
+"options.hit?: IPhysicalBoneHit",
+"options.previousPose?: PhysicalBonePose",
+"options.previousAge?: number",
+"options.seed?: number",
+"options.bodies?: readonly IPhysicalBoneTrunk[]",
+"options.waterLevel?: number",
+"options.onStep?: (step: number) => boolean",
+"options.gravity?: number",
+"options.friction?: number",
+"options.airDrag?: number",
+"options.waterDrag?: number",
+"options.waterWeight?: number",
+"options.muscleStrength?: number",
+"options.handHold?: number",
+"options.muscleTime?: number",
+"options.kneeFold?: number",
+"options.kneeFoldTime?: number",
+"options.kneeGive?: number",
+"options.hitSpeed?: Partial<Record<\"head\" | \"chest\" | \"leg\", number>>",
+"options.blastSpin?: number",
+"options.maxArmSpeed?: number",
+"options.ankleAngle?: number",
+"options.toppleAcceleration?: number",
+"options.spineBend?: number",
+"options.spineLean?: number",
+"options.spineTwist?: number",
+"options.neckBend?: number",
+"options.chestDepth?: { readonly front?: number; readonly back?: number; readonly side?: number }",
+"options.joints?: Partial< Record<PhysicalBoneJoint, { readonly radius?: number; readonly mass?: number }> >",
+"options.maxTime?: number",
+"center: Vector3",
+"trunk: IPhysicalBoneTrunk",
+"settled: boolean",
+"step(dt: number): boolean",
+"+2 more in node_modules/@threenative/core/dist/physical-bone-simulator.d.ts"
+],
+"signature": "export class PhysicalBoneSimulator3D { … }",
+"situations": [
+"a dead character goes limp and falls as a ragdoll",
+"ragdoll physics for a shot soldier or enemy",
+"a body crumples when it dies instead of playing a canned death clip",
+"an explosion throws a character through the air"
+],
+"source": "node_modules/@threenative/core/src/physical-bone-simulator.ts",
+"summary": "A ragdoll: a character goes limp in the pose of its clip, crumples, falls and rests on the ground. Fourteen joints with flesh and weight, held together by the limits of a human body: knees and spine bend one way, the neck and the ankles go limp, arms do not whip, and nobody rests on his knees with his rear in the air. It needs no physics backend. The bones are found by their Godot, Mixamo, Unreal or Blender names; `bones` names the others. Stop the animation mixer at the handover, then call {@link step} once per frame until it returns true. The defaults are tuned for a rifle hit on a grown man. Every one is a named option.",
+"supersedes": [],
+"symbol": "PhysicalBoneSimulator3D"
+},
+{
+"aliases": [],
+"constraints": [
 "the capture is bounded and incomplete when the backend cannot expose an observation"
 ],
 "example": "const capture = game.runtime.pipelineCensus?.();\n// The game normally reaches this through `runtime.pipelineCensus`; direct construction exists\n// for renderer adapters and contract tests, not for gameplay.",
@@ -5941,6 +6114,30 @@
 "summary": "Read the renderer's bounded, versioned pipeline capture in a diagnostic or playtest tool.",
 "supersedes": [],
 "symbol": "PipelineCensus"
+},
+{
+"aliases": [],
+"constraints": [
+"fixed increasing X columns and Z rows, packed Float32 positions, original PlaneGeometry diagonal",
+"cached by geometry identity. Keep the position buffer and horizontal coordinates stable"
+],
+"example": "const grid = planeGrid(terrain); const y = grid.surfaceAt(x, z);",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": [
+"use Heightfield for a canonical uniform field. Clipping is opt-in and owns the index and draw range"
+],
+"package": "@threenative/core",
+"members": ["g: PlaneGeometry"],
+"signature": "export function planeGrid(g: PlaneGeometry): IPlaneGrid { … }",
+"situations": [
+"ground props on a nonuniform PlaneGeometry whose heights change in place",
+"clip a large wave grid to visible rows and a horizontal viewing wedge"
+],
+"source": "node_modules/@threenative/core/src/plane-grid.ts",
+"summary": "Query a stretched XZ plane at its drawn triangles and limit submitted rows without a per-frame vertex walk.",
+"supersedes": [],
+"symbol": "planeGrid"
 },
 {
 "aliases": [],
@@ -8063,6 +8260,29 @@
 {
 "aliases": [],
 "constraints": [
+"counts all completions on the manager, including errors. Call finish in finally to release the hold and restore the prior listener"
+],
+"example": "const loads = trackStartupLoads(ctx.startup, manager, \"models\"); try { await loadModels(); } finally { loads.finish(); }",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/core",
+"members": [
+"startup: Pick<import(\"./scene.js\").IStartupStatus, \"hold\">",
+"manager: ProgressManager",
+"label: string",
+"budgetMs?: number"
+],
+"signature": "export function trackStartupLoads( startup: Pick<import(\"./scene.js\").IStartupStatus, \"hold\">, manager: ProgressManager, label: string, budgetMs?: number, ): { … }",
+"situations": ["keep startup responsive while loading files outside ctx.assets"],
+"source": "node_modules/@threenative/core/src/streaming.ts",
+"summary": "Count external Three loader completions and custom work toward a startup hold.",
+"supersedes": [],
+"symbol": "trackStartupLoads"
+},
+{
+"aliases": [],
+"constraints": [
 "derived from the scene graph, not from a constant: cutout PBR with no environment in the scene and none on the material",
 "it changes nothing and never throws — the environment is appearance, so setting it stays the game's decision"
 ],
@@ -8677,6 +8897,27 @@
 "summary": "The node that says which lighting effects a scene runs and how strong they are, with a fresh Unreal 5.8.3 project's defaults: the filmic tone curve, Unreal-metered auto exposure, screen-space GI and ambient occlusion, SMAA, Unreal's bloom and local exposure. It builds the post chain through `renderer.createRenderChain()` and prints `TN_RENDER_CHAIN` naming every stage as applied or refused with a reason. Property names are Godot's `Environment` where it has one.",
 "supersedes": [],
 "symbol": "WorldEnvironment"
+},
+{
+"aliases": [],
+"constraints": [
+"await between bounded pieces of work, since one synchronous piece cannot be interrupted",
+"before reveal the host can advance without a rendered frame"
+],
+"example": "for (const tile of tiles) { buildTile(tile); await yieldForLoading(); }",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/core",
+"signature": "export function yieldForLoading(): Promise<void> | undefined { … }",
+"situations": [
+"yield between pieces of loading work while building a scene",
+"keep input responsive during procedural asset preparation"
+],
+"source": "node_modules/@threenative/core/src/streaming.ts",
+"summary": "Share the streaming frame budget between custom asset builders, yielding only when spent.",
+"supersedes": [],
+"symbol": "yieldForLoading"
 },
 {
 "aliases": [],
@@ -22220,6 +22461,31 @@
 "overrides": [],
 "supersedes": [],
 "aliases": []
+},
+{
+"aliases": [],
+"constraints": [
+"On by default in every web build, published builds included; `defineGame({ devMenu: false })` removes it.",
+"Both shortcuts can be changed in the menu; `localStorage` keeps them. `?tnMenu=1` opens it on a phone.",
+"A recording is one JSON file plus an optional video with the game's sound, MP4 where the browser can write it. The DOM HUD is in the video where the browser has HTML-in-Canvas (Brave 158, Chrome behind `chrome://flags/#canvas-draw-element`); elsewhere the video shows the engine's canvas alone.",
+"Browser only. The video costs frame time: switch it off for a measurement."
+],
+"example": "Press Ctrl+Shift+Backquote in the running game, then Ctrl+Shift+9 to record.",
+"importPath": "src/dev-menu.ts",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/core",
+"signature": "defineGame({ devMenu?: boolean })",
+"situations": [
+"in-game developer menu or debug console with a keyboard shortcut",
+"see which engine is running, Wasm or the Three.js fallback",
+"find out why a published game is slow on a player's computer",
+"record a play session with its frame times to a file",
+"record gameplay video with the HUD and the sound, for a trailer or a bug report"
+],
+"summary": "The developer menu in every web game: running engine and fallback reason, frame rate, what limits it, and a recorder for the frame times and a video with HUD and sound.",
+"supersedes": [],
+"symbol": "devMenu"
 },
 {
 "aliases": [],
