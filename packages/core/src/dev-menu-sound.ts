@@ -18,7 +18,8 @@ function isSpeaker(value: unknown): value is AudioDestinationNode {
 
 function noteConnected(node: AudioNode): void {
   if (!references.has(node)) {
-    for (const reference of speakers) if (reference.deref() === undefined) speakers.delete(reference);
+    for (const reference of speakers)
+      if (reference.deref() === undefined) speakers.delete(reference);
     const reference = new WeakRef(node);
     references.set(node, reference);
     speakers.add(reference);

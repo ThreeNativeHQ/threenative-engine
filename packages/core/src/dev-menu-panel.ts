@@ -493,7 +493,13 @@ interface IFilm {
   readonly stop: () => void;
 }
 type HudContext = CanvasRenderingContext2D & {
-  drawElementImage?: (element: Element, x: number, y: number, width: number, height: number) => void;
+  drawElementImage?: (
+    element: Element,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+  ) => void;
 };
 
 /**
@@ -514,7 +520,10 @@ export function filmHud(engine: HTMLCanvasElement, onFirstPicture: () => void): 
   if (parent === null || picture === null || typeof context?.drawElementImage !== "function")
     return { canvas: engine, stop: () => undefined };
   const layers = [...parent.children].filter(
-    (layer) => layer !== engine && layer.id !== "tn-dev-menu" && !/^(?:LINK|SCRIPT|STYLE)$/u.test(layer.tagName),
+    (layer) =>
+      layer !== engine &&
+      layer.id !== "tn-dev-menu" &&
+      !/^(?:LINK|SCRIPT|STYLE)$/u.test(layer.tagName),
   );
   // The encoder keeps the size it starts with.
   film.width = engine.width;
@@ -584,7 +593,8 @@ export function filmHud(engine: HTMLCanvasElement, onFirstPicture: () => void): 
       page().cancelAnimationFrame(frame);
       // Last first, so the neighbor a layer goes in front of is already back.
       for (const [layer, next] of places.reverse())
-        if (layer.parentElement === hud) move(parent, layer, next?.parentElement === parent ? next : null);
+        if (layer.parentElement === hud)
+          move(parent, layer, next?.parentElement === parent ? next : null);
       sheet.remove();
     },
   };

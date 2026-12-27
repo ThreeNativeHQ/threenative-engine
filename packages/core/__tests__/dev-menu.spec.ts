@@ -20,7 +20,14 @@ import {
 import { unwatchSpeakers, watchSpeakers } from "../src/dev-menu-sound.js";
 
 type Verdict = Parameters<typeof limitVerdict>[0];
-const summary = (mean: number) => ({ max: mean, mean, p50: mean, p95: mean, p99: mean });
+const summary = (mean: number) => ({
+  max: mean,
+  mean,
+  p50: mean,
+  p95: mean,
+  p99: mean,
+  samples: 1,
+});
 const window = (over: Partial<Verdict> & { render?: number; update?: number } = {}): Verdict => ({
   drawnFps: 30,
   frame: summary(4),
