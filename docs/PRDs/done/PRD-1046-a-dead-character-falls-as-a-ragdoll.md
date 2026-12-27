@@ -8,8 +8,8 @@
 
 ## Context
 
-Omaha Beach wrote its own ragdoll and João approved its look on 2026-12-26 ("lgtm"). The engine had
-none: PRD-144 withdrew a five-bone test in August because it saved no code. Omaha has since needed
+A private game wrote its own ragdoll and João approved its look on 2026-12-26 ("lgtm"). The engine had
+none: PRD-144 withdrew a five-bone test in August because it saved no code. That game has since needed
 about 300 lines, so the next shooter would write them again.
 
 ## Solution
@@ -19,7 +19,7 @@ by its Godot, Mixamo, Unreal or Blender names, takes over from the clip, and mov
 flesh, weight and the limits of a human body. The game gives it the ground height and, when it wants,
 walls, water, a bullet, other bodies and a callback for what falls with him.
 
-The defaults are the numbers that João approved in Omaha. Every one is a named constructor option.
+The defaults are the numbers that João approved in the game. Every one is a named constructor option.
 
 ## Non-Goals
 
@@ -31,7 +31,7 @@ The defaults are the numbers that João approved in Omaha. Every one is a named 
 ## Acceptance Criteria
 
 - [x] AC-1 [local]: A Godot, Mixamo, Unreal and Blender rig each fall and rest on the ground after a head, chest and leg hit. proof: `pnpm exec vitest run packages/core/__tests__/physical-bone-simulator.spec.ts` — 14 of 14 passed 2026-12-26. It also checks 660 falls from a stand and 180 from mid stride: nobody rests on his knees or with a leg in the air.
-- [x] AC-2 [local]: With default options, a fall equals the fall that João approved in Omaha, bone for bone, unless that fall rested with his rear or a leg in the air. proof: old and new solver side by side over Omaha's rig, largest difference — 2026-12-26, 216 falls of three soldiers on flat ground, rough ground and in the sea: 205 are equal to 0.000001 m. The other 11 rested with the rear or a leg in the air. They are equal until that rest, then he comes down.
+- [x] AC-2 [local]: With default options, a fall equals the fall that João approved in the game, bone for bone, unless that fall rested with his rear or a leg in the air. proof: old and new solver side by side over the game's rig, largest difference — 2026-12-26, 216 falls of three soldiers on flat ground, rough ground and in the sea: 205 are equal to 0.000001 m. The other 11 rested with the rear or a leg in the air. They are equal until that rest, then he comes down.
 - [x] AC-3 [local]: A cold search for "ragdoll" returns `PhysicalBoneSimulator3D` first. proof: `pnpm exec vitest run packages/engine-mcp/__tests__/search.spec.ts` — 147 of 147 passed 2026-12-26, three of them ragdoll questions.
 - [x] AC-4 [local]: In a running game on web and on the desktop player, shot mannequins fall and settle. proof: `pnpm playtest:web` and `pnpm playtest:desktop` in `examples/ragdoll` — both exit 0 on 2026-12-26, Intel Iris Xe laptop, Chromium with WebGPU and the Linux desktop player: 4 of 4 fell and settled, the highest pelvis at 0.25 m, the highest head at 0.27 m.
 
@@ -39,11 +39,11 @@ The defaults are the numbers that João approved in Omaha. Every one is a named 
 
 | Capability | Reachable consumer | Replaces | Evidence |
 |---|---|---|---|
-| `PhysicalBoneSimulator3D` | `examples/ragdoll/src/game.ts`; Omaha Beach `src/ragdoll.ts` | Omaha's own solver | AC-2, AC-4 |
+| `PhysicalBoneSimulator3D` | `examples/ragdoll/src/game.ts`; a private game | the game's own solver | AC-2, AC-4 |
 
 ## Decisions
 
-- 2026-12-26 (João): the ragdoll goes into the engine and Omaha uses it. "leave it flexible so people can adjust. but defaults should be what we just did". This overrides PRD-144, which refused a humanoid default.
+- 2026-12-26 (João): the ragdoll goes into the engine and the game uses it. "leave it flexible so people can adjust. but defaults should be what we just did". This overrides PRD-144, which refused a humanoid default.
 - 2026-12-26 (agent): the solver is TypeScript in core, like `SpringBoneChain3D`, not C++. Ground and walls are callbacks into the game, called once per joint and step, and a body costs little (next line). Moving it to C++ needs a ground query that C++ can answer by itself.
 - 2026-12-26 (agent): the cost of one step, with the write of the bones, as the mean of 90 steps from a cold start on the Intel laptop while other jobs used all of its 16 threads. Web: 0.10 ms for 1 body, 0.51 ms for 8, 1.33 ms for 20 (0.06, 0.27 and 0.68 ms in a run with less load). Desktop player: 0.47, 1.62 and 2.58 ms. The solver alone takes about 0.01 ms for each body and step in Node, so most of this is the bones and the cold start. A body that settled costs nothing.
 - 2026-12-26 (agent): a leg that balances in the air is let go. The guard that stops a dead man from kicking also held that leg up for ever: 47 of 2,700 falls from mid stride ended so, now none.
@@ -56,5 +56,5 @@ The defaults are the numbers that João approved in Omaha. Every one is a named 
 
 #### Phase 2: It is proved in a game
 
-- [x] Omaha runs on it with the same falls. proof: AC-2 and Omaha's own ragdoll tests — 2026-12-26, 641 of 641 tests in 55 files passed on the packaged core (ThreeNativeHQ/omaha-beach#48).
+- [x] The game runs on it with the same falls. proof: AC-2 and the game's own ragdoll tests — 2026-12-26, 641 of 641 tests in 55 files passed on the packaged core.
 - [x] The playtest passes in a browser and on the desktop player. proof: AC-4 — 2026-12-26.
