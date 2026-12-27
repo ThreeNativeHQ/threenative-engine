@@ -6,60 +6,30 @@ permissions:
   contents: read
   actions: read
 jobs:
-  scriptw-census:
-    name: ScriptW census
-
-
+  budgets:
     runs-on: ubuntu-24.04
-
-    timeout-minutes: 90
-    env:
-      SCRIPTW_SRC: ${{ github.workspace }}/.cache/scriptw
-      MIDWAY_GAME: ${{ github.workspace }}/.cache/sandbox/midway-open-pacific/src/game.ts
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          repository: knervous/scriptc
-          ref: 1372cc95b1bf4e4d555b7d060f61cadad8500360
-          path: .cache/scriptw
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          repository: ThreeNativeHQ/threenative-sandbox
-          path: .cache/sandbox
-          sparse-checkout: midway-open-pacific
       - uses: ./.github/actions/pnpm
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.22.1
+          node-version: 20
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The starter is scaffolded with create-threenative's built CLI; kit HUDs import ui.
       - uses: actions/download-artifact@v8
         with:
-          run-id: 52061410036
+          run-id: 52077764011
           github-token: ${{ github.token }}
           name: native-workspace-packages
           path: .
-      - name: Build pinned compiler for static LLVM census
-        working-directory: .cache/scriptw
-        run: pnpm install --frozen-lockfile && pnpm -r build
-      - name: Census the starter kit and Midway
-        run: |
-          set -euo pipefail
-          node packages/create-threenative/dist/index.js "$RUNNER_TEMP/starter" --template starter --no-install
-          census() {
-            SPIKE_OUT="$RUNNER_TEMP/census-$1" node packages/runtime-native/spikes/scriptc/run.mjs \
-              --player "$2" --canvas --census --census-frames 0
-          }
-          census starter "$RUNNER_TEMP/starter/src/game.ts" & starter=$!
-          census midway "$MIDWAY_GAME" & midway=$!
-          status=0
-          wait "$starter" || status=1
-          wait "$midway" || status=1
-          exit "$status"
-
+      - run: pnpm --filter @threenative/core build
+      - run: pnpm --filter abyss-framework build
+      - run: pnpm exec tsx scripts/check-core-boundary.ts
+      - run: pnpm lint
+      - run: pnpm capabilities:sync
+      - run: pnpm budgets
+      - run: pnpm quality
+      - run: pnpm sync:agents --check

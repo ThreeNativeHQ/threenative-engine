@@ -55,7 +55,7 @@ export function stagePose(out, source) {
     .map((s) => s.getText())
     .join("\n")
     // ScriptW has per-model grounding. Use the core fallback after validating the whole batch.
-    .replace(/const clearances = groundSnapApplyAllNative\([\s\S]*?\n    \}\);/u,
+    .replace(/const clearances = groundSnapApplyAllNative\([\s\S]*?\n {4}\}\);/u,
       "for (const { snap, group, surfaceY, dt } of requests) snap.apply(group, surfaceY, dt);")
     .replace(
       /const nativeClearance =[\s\S]*?const lowest = posedBounds\(this.model, this.meshes\).min\[1\];/u,

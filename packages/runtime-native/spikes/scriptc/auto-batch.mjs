@@ -69,7 +69,7 @@ export function stageAutoBatch(out,source){
  .replace("engine?.__tnGuardCheckAncestors !== undefined","engine !== undefined")
  // ScriptW records require all fields. Compact restored slots and refresh the native
  // guard together instead of substituting core's partial { out: true } sentinel.
- .replace(/if \(this\.#holes \* 4 >= this\.#records\.length\) \{[\s\S]*?\n    \} else \{[\s\S]*?\n    \}/,
+ .replace(/if \(this\.#holes \* 4 >= this\.#records\.length\) \{[\s\S]*?\n {4}\} else \{[\s\S]*?\n {4}\}/,
    "this.#closeHoles(); this.#watchEngine();")
  // BufferAttribute.array is a copy here. Write through the native attribute.
  .replace("const array = position.array as Float32Array;","")
