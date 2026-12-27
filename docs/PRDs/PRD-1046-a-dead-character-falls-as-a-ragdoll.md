@@ -1,0 +1,58 @@
+# PRD-1046 — A dead character falls as a ragdoll
+
+**Status:** IN PROGRESS
+**Priority:** P2 — planned capability; no engine ragdoll exists and every shooter plays a canned death clip
+**Complexity:** 5 (MEDIUM)
+**Owner:** João
+**Depends on:** None. Replaces the withdrawn [PRD-144](done/PRD-144-ragdoll.md).
+
+## Context
+
+Omaha Beach wrote its own ragdoll and João approved its look on 2026-12-26 ("lgtm"). The engine had
+none: PRD-144 withdrew a five-bone test in August because it saved no code. Omaha has since needed
+about 300 lines, so the next shooter would write them again.
+
+## Solution
+
+`PhysicalBoneSimulator3D` in `@threenative/core` (Godot's name). It finds the bones of a humanoid rig
+by its Godot, Mixamo, Unreal or Blender names, takes over from the clip, and moves fourteen joints with
+flesh, weight and the limits of a human body. The game gives it the ground height and, when it wants,
+walls, water, a bullet, other bodies and a callback for what falls with him.
+
+The defaults are the numbers that João approved in Omaha. Every one is a named constructor option.
+
+## Non-Goals
+
+- Animals and other rigs that are not humanoid.
+- A blend back to a clip (getting up again).
+- Contact between a body and Rapier rigid bodies. `collide` covers walls.
+- Blood, sound, dropped weapons and torn parts. They stay in the game.
+
+## Acceptance Criteria
+
+- [ ] AC-1 [local]: A Godot, Mixamo, Unreal and Blender rig each fall and rest on the ground after a head, chest and leg hit. proof: `pnpm exec vitest run packages/core/__tests__/physical-bone-simulator.spec.ts` — Evidence: pending.
+- [ ] AC-2 [local]: With default options, a fall equals the fall that João approved in Omaha, bone for bone. proof: old and new solver side by side over Omaha's rig, largest difference — Evidence: pending.
+- [ ] AC-3 [local]: A cold search for "ragdoll" returns `PhysicalBoneSimulator3D` first. proof: `pnpm exec vitest run packages/engine-mcp/__tests__/search.spec.ts` — Evidence: pending.
+- [ ] AC-4 [local]: In a running game, shot mannequins fall and settle. proof: `examples/character-dynamics/playtests/acceptance-ragdoll.playtest.json` on `?arm=ragdoll` — Evidence: pending.
+
+## Integration Ledger
+
+| Capability | Reachable consumer | Replaces | Evidence |
+|---|---|---|---|
+| `PhysicalBoneSimulator3D` | `examples/character-dynamics/src/ragdoll.ts`; Omaha Beach `src/ragdoll.ts` | Omaha's own solver | AC-2, AC-4 |
+
+## Decisions
+
+- 2026-12-26 (João): the ragdoll goes into the engine and Omaha uses it. "leave it flexible so people can adjust. but defaults should be what we just did". This overrides PRD-144, which refused a humanoid default.
+- 2026-12-26 (agent): the solver is TypeScript in core, like `SpringBoneChain3D`, not C++. Ground and walls are callbacks into the game, called once per joint and step, and a body costs microseconds. Moving it to C++ needs a ground query that C++ can answer by itself.
+
+## Execution Phases
+
+#### Phase 1: The engine has a ragdoll
+
+- [ ] The class, its export, search rows and guide are in core. proof: AC-1 and AC-3, plus typecheck and lint of the changed files.
+
+#### Phase 2: It is proved in a game
+
+- [ ] Omaha runs on it with the same falls. proof: AC-2 and Omaha's own ragdoll tests.
+- [ ] The playtest passes in a browser. proof: AC-4.

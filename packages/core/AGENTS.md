@@ -37,7 +37,7 @@ pullback on by default (`collision: false` reports `TN_SPRING_ARM`), frame-rate-
 instance-owned state. Every offset, rate, FOV and probe comes from the game's `src/render/camera.ts`,
 so camera framing still never enters this package. See `CHARTER.md`'s "`SpringArm3D` and
 `FollowCamera3D` are mechanism".
-The ragdoll (`PhysicalBoneSimulator3D`) is admitted as mechanism by PRD-1039: it moves the bones of a
+The ragdoll (`PhysicalBoneSimulator3D`) is admitted as mechanism by PRD-1046: it moves the bones of a
 humanoid skeleton as a limp body against the ground and walls that the game gives it. Every tuned
 number is a named constructor option. It needs no physics backend and draws nothing. See
 `CHARTER.md`'s "`PhysicalBoneSimulator3D` is mechanism".

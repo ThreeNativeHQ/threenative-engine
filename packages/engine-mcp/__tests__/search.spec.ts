@@ -869,9 +869,9 @@ describe("threenative-engine-mcp", () => {
     },
   );
 
-  // PRD-1039: a brief says ragdoll or limp body, never the Godot class name.
+  // PRD-1046: a brief says ragdoll or limp body, never the Godot class name.
   it.each(["ragdoll", "shot enemy goes limp and falls", "explosion throws a soldier's body"])(
-    "leads '%s' with PhysicalBoneSimulator3D (PRD-1039)",
+    "leads '%s' with PhysicalBoneSimulator3D (PRD-1046)",
     (query) => {
       expect(searchResults(query, workspaceManifest)[0]?.symbol, query).toBe(
         "PhysicalBoneSimulator3D",

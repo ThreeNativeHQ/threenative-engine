@@ -1,3 +1,5 @@
 import game from "./game.js";
+import ragdoll from "./ragdoll.js";
 
-void game.start();
+const arm = new URLSearchParams(globalThis.location?.search ?? "").get("arm");
+void (arm === "ragdoll" ? ragdoll : game).start();
