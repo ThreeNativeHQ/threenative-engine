@@ -270,6 +270,8 @@ dispatch and lifetime, and takes `material`, `start` and `process` from the game
 
 Admitted under this rule, each for the same reason: **`TracerPool3D`** (pooling, travel, fade and
 orientation for hitscan streaks; surface cloned per slot, geometry and colour from the game);
+**`reflectionSkyTexture`** (PRD-1047: a C++ kernel that paints a half-float reflection environment once
+at load; the game supplies the sun and every colour, and every shape number is a named override);
 **`softCircleDataTexture`** (radial-alpha sprite pixels written straight into a `DataTexture`,
 because canvas-painted images sample black under `WebGPURenderer` — the framework owns the trap,
 never what the sprite shows); **`InstancedBatch`** (transforms gathered before a count exists, one

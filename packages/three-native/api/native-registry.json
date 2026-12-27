@@ -3198,6 +3198,7 @@
     "DataTexture": {
       "constructor": true,
       "methods": [
+        "__tnFillReflectionSky",
         "__tnTrimStreamedMipTail",
         "addEventListener",
         "addUpdateRange",
