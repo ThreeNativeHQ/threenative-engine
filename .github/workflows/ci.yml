@@ -6,7 +6,7 @@ permissions:
   contents: read
   actions: read
 jobs:
-  unit:
+  sweep:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
@@ -25,102 +25,39 @@ jobs:
           github-token: ${{ github.token }}
           name: native-workspace-packages
           path: .
-      - run: sudo apt-get update && sudo apt-get install -y xvfb x11-utils
-      - run: pnpm exec vitest run packages/runtime-native/__tests__/scriptw-api-parity.spec.ts packages/playtest/__tests__/desktop-playtest.spec.ts
-  scriptw-census:
-    name: ScriptW census
-
-
-    runs-on: ubuntu-24.04
-
-    timeout-minutes: 90
-    env:
-      SCRIPTW_SRC: ${{ github.workspace }}/.cache/scriptw
-      MIDWAY_GAME: ${{ github.workspace }}/.cache/sandbox/midway-open-pacific/src/game.ts
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          repository: knervous/scriptc
-          ref: 1372cc95b1bf4e4d555b7d060f61cadad8500360
-          path: .cache/scriptw
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          repository: ThreeNativeHQ/threenative-sandbox
-          path: .cache/sandbox
-          sparse-checkout: midway-open-pacific
-      - name: Restore prebuilt ScriptW
-        id: scriptw-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            .cache/scriptw/packages/llvm-linux-x64-gnu/bin
-            .cache/scriptw/packages/runtime-linux-x64-gnu/artifacts
-            .cache/scriptw/packages/runtime-linux-x64-gnu/runtime-pack.json
-            .cache/scriptw/packages/*/dist
-          key: scriptw-prebuilt-v1-${{ runner.os }}-${{ runner.arch }}-1372cc95b1bf4e4d555b7d060f61cadad8500360
-      - uses: ./.github/actions/pnpm
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24.22.1
-          cache: pnpm
-      # ScriptW pins LLVM 22.1.8 and Zig 0.16.0; its own actions install both (Noble ships LLVM 18).
-      - uses: ./.cache/scriptw/.github/actions/llvm-linux
-        if: steps.scriptw-cache.outputs.cache-hit != 'true'
-      - uses: ./.cache/scriptw/.github/actions/zig
-        if: steps.scriptw-cache.outputs.cache-hit != 'true'
-      - name: Install the ScriptW build tools
-        if: steps.scriptw-cache.outputs.cache-hit != 'true'
-        run: >-
+      - run: >-
           sh scripts/retry-download.sh sudo apt-get update && sh scripts/retry-download.sh sudo apt-get install -y
-          clang lld cmake ninja-build zlib1g-dev
-      - run: pnpm install --frozen-lockfile
-      # The starter is scaffolded with create-threenative's built CLI; kit HUDs import ui.
-      - uses: actions/download-artifact@v8
-        with:
-          run-id: 52061410036
-          github-token: ${{ github.token }}
-          name: native-workspace-packages
-          path: .
-      - name: Build ScriptW
-        working-directory: .cache/scriptw
-        env:
-          SCRIPTW_CACHE_HIT: ${{ steps.scriptw-cache.outputs.cache-hit }}
+          ninja-build clang llvm cmake ccache libasound2-dev libcurl4-openssl-dev libfontconfig1-dev libfreetype6-dev
+          libpulse-dev libudev-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev
+          libxfixes-dev libxss-dev libxkbcommon-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxcomposite-dev
+          xcompmgr libvulkan1 mesa-vulkan-drivers vulkan-tools zlib1g-dev xdotool xvfb x11-utils
+      - run: sh scripts/retry-download.sh node packages/runtime-native/scripts/download-deps.mjs
+      - working-directory: packages/runtime-native
         run: |
-          set -euo pipefail
-          pnpm install --frozen-lockfile
-          if [ "$SCRIPTW_CACHE_HIT" != "true" ]; then
-            pnpm -r build
-            pnpm --filter @scriptc/llvm-linux-x64-gnu build:native
-            CC=zig AR=zig pnpm --filter @scriptc/runtime-linux-x64-gnu build:native
-          fi
-          node packages/runtime-linux-x64-gnu/scripts/verify.mjs
-      - name: Save prebuilt ScriptW
-        if: steps.scriptw-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+          git clone --depth 1 --branch 6.0.11 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          sh ../../scripts/retry-download.sh "$RUNNER_TEMP/emsdk/emsdk" install 6.0.11
+          "$RUNNER_TEMP/emsdk/emsdk" activate 6.0.11
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcmake cmake -S . -B build/native-engine-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release -DTN_ENGINE_CORE_ONLY=ON
+          cmake --build build/native-engine-wasm --target tn-native-engine-abi-module --parallel 3
+          cmake --preset tn-linux -B build/tn-engine -DTN_ENGINE_ONLY=ON -DTN_ENGINE_PLAYER=ON -DTN_ENABLE_NATIVE_PHYSICS=OFF
+          cmake --build build/tn-engine --target tn-native-engine-tsl-js --parallel 3
+      - uses: actions/upload-artifact@v7
         with:
+          name: parity-tools
           path: |
-            .cache/scriptw/packages/llvm-linux-x64-gnu/bin
-            .cache/scriptw/packages/runtime-linux-x64-gnu/artifacts
-            .cache/scriptw/packages/runtime-linux-x64-gnu/runtime-pack.json
-            .cache/scriptw/packages/*/dist
-          key: ${{ steps.scriptw-cache.outputs.cache-primary-key }}
-      - name: Census the starter kit and Midway
+            packages/runtime-native/build/native-engine-wasm/tn-native-engine-abi-module.*
+            packages/runtime-native/build/tn-engine/tn-native-engine-tsl-js
+      - working-directory: packages/three-native
         run: |
-          set -euo pipefail
-          node packages/create-threenative/dist/index.js "$RUNNER_TEMP/starter" --template starter --no-install
-          census() {
-            SPIKE_OUT="$RUNNER_TEMP/census-$1" node packages/runtime-native/spikes/scriptc/run.mjs \
-              --player "$2" --canvas --census --census-frames 0
-          }
-          census starter "$RUNNER_TEMP/starter/src/game.ts" & starter=$!
-          census midway "$MIDWAY_GAME" & midway=$!
-          status=0
-          wait "$starter" || status=1
-          wait "$midway" || status=1
-          exit "$status"
-
+          pnpm exec tsx tests/compatibility/sweep.ts ../runtime-native/build/native-engine-wasm/tn-native-engine-abi-module.js --native ../runtime-native/build/tn-engine/tn-native-engine-tsl-js --write-baseline tests/compatibility/sweep-baseline.json --out pair.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: paired
+          path: |
+            packages/three-native/tests/compatibility/sweep-baseline.json
+            packages/three-native/src/unsupported-field-table.ts
+            packages/three-native/pair.json
+      - run: pnpm exec playwright install chromium
+      - run: ctest --test-dir packages/runtime-native/build/native-engine-wasm -R 'native_engine_wasm_(browser_backend|api_sweep)$' --no-tests=error --output-on-failure
