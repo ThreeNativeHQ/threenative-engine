@@ -1,8 +1,8 @@
 {
-  "name": "character-dynamics-acceptance-ragdoll",
+  "name": "ragdoll-falls-desktop",
   "schemaVersion": 1,
-  "subject": "four jogging mannequins are hit in the head, the chest and the leg or thrown by a blast, fall as PhysicalBoneSimulator3D ragdolls on engine defaults, and lie still on the floor (PRD-1046); run on ?arm=ragdoll",
-  "target": "web",
+  "subject": "four jogging mannequins are hit in the head, the chest and the leg or thrown by a blast, fall as PhysicalBoneSimulator3D ragdolls on engine defaults, and lie still on the floor (PRD-1046)",
+  "target": "desktop",
   "viewport": {
     "width": 1280,
     "height": 720
@@ -73,6 +73,11 @@
         "id": "GameState",
         "path": "lowestBone",
         "gte": -0.05
+      },
+      {
+        "id": "GameState",
+        "path": "step20",
+        "lte": 4
       }
     ]
   }

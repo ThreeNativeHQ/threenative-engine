@@ -1,6 +1,7 @@
 /**
- * `?arm=ragdoll`: four mannequins jog, are shot or blown up, and fall as `PhysicalBoneSimulator3D`
- * ragdolls with the engine defaults (PRD-1046). The state says whether they lie still on the floor.
+ * Four mannequins jog, are shot or blown up, and fall as `PhysicalBoneSimulator3D` ragdolls with the
+ * engine defaults (PRD-1046). The state says whether they lie still on the floor, and what one step
+ * of 1, 8 and 20 falling bodies costs on this platform.
  */
 import {
   type ICtx,
@@ -36,6 +37,10 @@ interface IState extends Record<string, unknown> {
   highestPelvis: number;
   highestHead: number;
   lowestBone: number;
+  /** Milliseconds of one step of 1, 8 and 20 falling bodies, before the scene starts. */
+  step1: number;
+  step8: number;
+  step20: number;
 }
 
 type Death = { readonly hit?: IPhysicalBoneHit; readonly velocity?: IPhysicalBoneVector };
@@ -48,6 +53,33 @@ const deaths = (x: number): readonly Death[] => [
   { velocity: { x: 0, y: 4, z: -3 } },
 ];
 
+/** The mean cost of one step of `count` bodies over the 90 steps of their fall. */
+function cost(ctx: ICtx<IState>, model: Glb, count: number): number {
+  const men = Array.from({ length: count }, (_, index) => {
+    const player = new SkeletalMesh3D({
+      source: model.scene,
+      clips: model.animations,
+      strideSync: false,
+    });
+    player.root.position.x = index;
+    ctx.add(player.root);
+    player.play("Jog_Fwd_Loop");
+    player.update(STEP);
+    const death = deaths(index)[index % 4] as Death;
+    const ragdoll = new PhysicalBoneSimulator3D(player.root, {
+      ground: () => 0,
+      seed: index / count,
+      ...death,
+    });
+    return { player, ragdoll };
+  });
+  const start = performance.now();
+  for (let step = 0; step < 90; step++) for (const { ragdoll } of men) ragdoll.step(STEP);
+  const spent = performance.now() - start;
+  for (const { player } of men) player.root.removeFromParent();
+  return spent / 90;
+}
+
 class Ragdolls extends Scene<IState> {
   static override readonly initialState: IState = {
     tick: 0,
@@ -56,6 +88,9 @@ class Ragdolls extends Scene<IState> {
     highestPelvis: 9,
     highestHead: 9,
     lowestBone: -9,
+    step1: 999,
+    step8: 999,
+    step20: 999,
   };
 
   #model: Glb | undefined;
@@ -66,7 +101,7 @@ class Ragdolls extends Scene<IState> {
 
   override enter(ctx: ICtx<IState>) {
     const model = this.#model;
-    if (model === undefined) throw new Error("CHARACTER_DYNAMICS_MODEL_NOT_LOADED");
+    if (model === undefined) throw new Error("RAGDOLL_MODEL_NOT_LOADED");
     ctx.scene.background = new Color(0x263346);
     ctx.add(new AmbientLight(0xd5e3ff, 1.6));
     const key = new DirectionalLight(0xffe4c4, 3);
@@ -80,6 +115,15 @@ class Ragdolls extends Scene<IState> {
     ctx.add(floor);
     ctx.camera.position.set(0, 2.6, 6.5);
     ctx.camera.lookAt(0, 0.5, 0);
+
+    // The first bodies only warm the compiler up.
+    cost(ctx, model, 20);
+    const [step1, step8, step20] = [1, 8, 20].map((count) => cost(ctx, model, count)) as [
+      number,
+      number,
+      number,
+    ];
+    console.log(`TN_RAGDOLL_COST:${JSON.stringify({ step1, step8, step20 })}`);
 
     const men = [-2.7, -0.9, 0.9, 2.7].map((x, index) => {
       const player = new SkeletalMesh3D({
@@ -132,6 +176,9 @@ class Ragdolls extends Scene<IState> {
         highestPelvis,
         highestHead,
         lowestBone,
+        step1,
+        step8,
+        step20,
       });
     };
   }

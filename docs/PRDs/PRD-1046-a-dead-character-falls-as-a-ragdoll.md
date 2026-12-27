@@ -33,13 +33,13 @@ The defaults are the numbers that João approved in Omaha. Every one is a named 
 - [ ] AC-1 [local]: A Godot, Mixamo, Unreal and Blender rig each fall and rest on the ground after a head, chest and leg hit. proof: `pnpm exec vitest run packages/core/__tests__/physical-bone-simulator.spec.ts` — Evidence: pending.
 - [ ] AC-2 [local]: With default options, a fall equals the fall that João approved in Omaha, bone for bone. proof: old and new solver side by side over Omaha's rig, largest difference — Evidence: pending.
 - [ ] AC-3 [local]: A cold search for "ragdoll" returns `PhysicalBoneSimulator3D` first. proof: `pnpm exec vitest run packages/engine-mcp/__tests__/search.spec.ts` — Evidence: pending.
-- [ ] AC-4 [local]: In a running game, shot mannequins fall and settle. proof: `examples/character-dynamics/playtests/acceptance-ragdoll.playtest.json` on `?arm=ragdoll` — Evidence: pending.
+- [ ] AC-4 [local]: In a running game on web and on the desktop player, shot mannequins fall and settle. proof: `pnpm playtest:web` and `pnpm playtest:desktop` in `examples/ragdoll` — Evidence: pending.
 
 ## Integration Ledger
 
 | Capability | Reachable consumer | Replaces | Evidence |
 |---|---|---|---|
-| `PhysicalBoneSimulator3D` | `examples/character-dynamics/src/ragdoll.ts`; Omaha Beach `src/ragdoll.ts` | Omaha's own solver | AC-2, AC-4 |
+| `PhysicalBoneSimulator3D` | `examples/ragdoll/src/game.ts`; Omaha Beach `src/ragdoll.ts` | Omaha's own solver | AC-2, AC-4 |
 
 ## Decisions
 
@@ -55,4 +55,4 @@ The defaults are the numbers that João approved in Omaha. Every one is a named 
 #### Phase 2: It is proved in a game
 
 - [ ] Omaha runs on it with the same falls. proof: AC-2 and Omaha's own ragdoll tests.
-- [ ] The playtest passes in a browser. proof: AC-4.
+- [ ] The playtest passes in a browser and on the desktop player. proof: AC-4.
