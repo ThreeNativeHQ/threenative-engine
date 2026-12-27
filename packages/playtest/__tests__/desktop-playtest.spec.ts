@@ -1265,6 +1265,7 @@ test("a HUD on the slower page is a warning of the desktop player, and a lost HU
     "TN_UI_PAGE_DIED error",
     "TN_UI_PAGE_GONE error",
     "TN_UI_PAGE_SLOW warning",
+    "TN_UI_WPE_CARRIED warning",
     "TN_UI_WPE_NO_PICTURE error",
     "TN_UI_WPE_PAGE_DIED error",
     "TN_UI_WPE_REFUSED error",

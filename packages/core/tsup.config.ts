@@ -27,6 +27,8 @@ export default defineConfig({
   external: ["react", "react-reconciler", "react-reconciler/constants.js"],
   format: ["esm"],
   target: "es2022",
+  minifyIdentifiers: true,
+  keepNames: true,
   dts: true,
   sourcemap: false,
   clean: true,

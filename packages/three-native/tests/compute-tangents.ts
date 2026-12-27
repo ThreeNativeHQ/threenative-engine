@@ -1,6 +1,6 @@
 // PRD-961: compare the engine's actual tangent attribute with pinned three, vertex for vertex.
 import assert from "node:assert/strict";
-import * as upstream from "three";
+import * as upstream from "three/webgpu";
 import { bindWebEngine } from "../src/browser-entry.js";
 
 export async function checkTangents(create: Parameters<typeof bindWebEngine>[0]): Promise<void> {

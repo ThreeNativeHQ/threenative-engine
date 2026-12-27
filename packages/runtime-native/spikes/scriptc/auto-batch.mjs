@@ -6,13 +6,13 @@ import ts from "typescript";
 export function stageAutoBatch(out,source){
  const code=source("auto-batch").flatMap(s=>{
   const name=s.name?.text??s.declarationList?.declarations[0]?.name.text;
-  if(ts.isImportDeclaration(s)||["engineGuardOf","IEngineGuard","isAutoBatchSource","IAutoBatchPick","autoBatchOf","sourceAtVertex","mergedMeshes","isAutoBatchMerged","countEngineCost","ownLayers","drawWorld","drawingWorld","bakeableCache","isMesh","isNeverBatchableLeaf","plainDraw","setBatchHidden","sourceGroups"].includes(name))return [];
+  if(ts.isImportDeclaration(s)||["HOLE","engineGuardOf","IEngineGuard","isAutoBatchSource","IAutoBatchPick","autoBatchOf","sourceAtVertex","mergedMeshes","isAutoBatchMerged","countEngineCost","ownLayers","drawWorld","drawingWorld","bakeableCache","isMesh","isNeverBatchableLeaf","plainDraw","setBatchHidden","sourceGroups"].includes(name))return [];
   return [s.getText()];
  }).join("\n");
  const projection=source("projection-plan").filter(s=>["hasMorphAttributes"].includes(s.name?.text)).map(s=>s.getText()).join("\n");
  writeFileSync(join(out,"auto-batch.ts"),`
  import {BufferAttribute,BufferGeometry,Material,MeshBasicNodeMaterial,MeshStandardNodeMaterial,NodeMaterial,BatchedMesh,Mesh as MeshBase,Object3D,LOD,Points,Sprite,Line} from "three";
- import {mergeByMaterial} from "./instances.js";
+ import {mergeMeshesByMaterial} from "./instances.js";
  type Registry = Map<string,object>;
  declare function playerClock():number;
  function isNeverBatchableLeaf(object:Object3D):boolean {
@@ -35,7 +35,6 @@ export function stageAutoBatch(out,source){
  // Scriptw allocates each Mesh generic separately, so a checked cast to Mesh cannot accept every subclass.
  .replace(/\bMesh\b/g,"MeshBase")
  .replaceAll("const { geometry } = mesh;","const geometry=mesh.geometry;")
- .replace("skip: (mesh) => !members.has(mesh),","batchMembers: members,")
  .replace("new WeakSet<Object3D>()","new Set<Object3D>()")
  .replace("readonly #scene: Object3D;", "readonly #scene:Object3D; readonly #sources = new Set<Object3D>();")
  .replaceAll("sourceGroups.has(","this.#sources.has(")
@@ -68,6 +67,10 @@ export function stageAutoBatch(out,source){
  .replaceAll("IEngineGuard","Object3D")
  .replace("this.#engine = engineGuardOf(scene);","this.#engine = scene;")
  .replace("engine?.__tnGuardCheckAncestors !== undefined","engine !== undefined")
+ // ScriptW records require all fields. Compact restored slots and refresh the native
+ // guard together instead of substituting core's partial { out: true } sentinel.
+ .replace(/if \(this\.#holes \* 4 >= this\.#records\.length\) \{[\s\S]*?\n    \} else \{[\s\S]*?\n    \}/,
+   "this.#closeHoles(); this.#watchEngine();")
  // BufferAttribute.array is a copy here. Write through the native attribute.
  .replace("const array = position.array as Float32Array;","")
  .replace("array.fill(0, start, start + count);","for(let i=0;i<record.vertexCount;i++)position.setXYZ(record.vertexStart+i,0,0,0);")}`
