@@ -6046,6 +6046,30 @@
 {
 "aliases": [],
 "constraints": [
+"fixed increasing X columns and Z rows, packed Float32 positions, original PlaneGeometry diagonal",
+"cached by geometry identity. Keep the position buffer and horizontal coordinates stable"
+],
+"example": "const grid = planeGrid(terrain); const y = grid.surfaceAt(x, z);",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": [
+"use Heightfield for a canonical uniform field. Clipping is opt-in and owns the index and draw range"
+],
+"package": "@threenative/core",
+"members": ["g: PlaneGeometry"],
+"signature": "export function planeGrid(g: PlaneGeometry): IPlaneGrid { … }",
+"situations": [
+"ground props on a nonuniform PlaneGeometry whose heights change in place",
+"clip a large wave grid to visible rows and a horizontal viewing wedge"
+],
+"source": "node_modules/@threenative/core/src/plane-grid.ts",
+"summary": "Query a stretched XZ plane at its drawn triangles and limit submitted rows without a per-frame vertex walk.",
+"supersedes": [],
+"symbol": "planeGrid"
+},
+{
+"aliases": [],
+"constraints": [
 "listeners are side-table registrations; Three.js prototypes are never patched",
 "one raycast serves each active pointer and no raycast runs when nothing is registered"
 ],

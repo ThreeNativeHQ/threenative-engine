@@ -2531,3 +2531,14 @@ export { createSlowdownMonitor } from "./frame-budget.js";
  */
 export { bindGroundOffsets } from "./ground-offsets.js";
 export type { IGroundOffsetOptions } from "./ground-offsets.js";
+/**
+ * Query a stretched XZ plane at its drawn triangles and limit submitted rows without a per-frame vertex walk.
+ * @situation ground props on a nonuniform PlaneGeometry whose heights change in place
+ * @situation clip a large wave grid to visible rows and a horizontal viewing wedge
+ * @constraint fixed increasing X columns and Z rows, packed Float32 positions, original PlaneGeometry diagonal
+ * @constraint cached by geometry identity. Keep the position buffer and horizontal coordinates stable
+ * @override use Heightfield for a canonical uniform field. Clipping is opt-in and owns the index and draw range
+ * @example const grid = planeGrid(terrain); const y = grid.surfaceAt(x, z);
+ */
+export { planeGrid } from "./plane-grid.js";
+export type { IPlaneGrid } from "./plane-grid.js";

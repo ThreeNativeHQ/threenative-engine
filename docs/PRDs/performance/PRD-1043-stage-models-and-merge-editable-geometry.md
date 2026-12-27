@@ -22,6 +22,12 @@ A shared cached scene cannot be handed out to independent callers that reparent 
 - [x] Move beach bounds, radius and timber decisions into the consuming adapter. Two overlapping edits on 19 real-mesh beds used 74 ground queries instead of 18,722, with identical output bytes and upload ranges.
 - [x] Reject cross-range indices and invalid UV layouts. End outstanding handoffs and stop queued texture submissions on scene disposal. The external loader retains ownership of its transport and resources.
 
+### Phase 4 — Reuse the editable plane for sampling and drawing
+
+- [x] Cache increasing X and Z axes on packed planes. Read live Y values and retain the original triangle diagonal, including exact cell boundaries. See plane-grid.spec.ts.
+- [x] Select intersecting rows from cached coordinates. Support opt-in conservative row clipping, source index changes and restoration. Keep camera, overview, shadow and coastline policy in Omaha.
+- [x] Check the paired consumer on stretched strips with generated heights and camera motion. Compare row ranges, visible sea indices and 200,000 height queries.
+
 ## Acceptance criteria
 
 - [x] The Omaha consumer removes the global loader and bespoke buffer writer. The 20 original pebble geometries across 19 beds produce identical index, position, normal, UV and colour bytes on two controlled layouts. The paired PR records measurements.
