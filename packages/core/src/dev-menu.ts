@@ -6,6 +6,7 @@
 import { readLaunchFlag } from "./debug.js";
 import type { IFrameBudgetWindow } from "./frame-budget.js";
 import type { IGpuClassification } from "./gpu-class.js";
+import { hostDocument } from "./platform.js";
 
 export interface IDevMenuReport {
   readonly backend: string;
@@ -135,7 +136,7 @@ export function fallbackNotice(
   return { restart: true, text: `${slower}: the fast engine did not start.` };
 }
 
-function showFallbackNotice(reason: string | undefined): void {
+function showFallbackNotice(document: Document, reason: string | undefined): void {
   if ((globalThis.navigator as { webdriver?: boolean } | undefined)?.webdriver === true) return;
   const notice = fallbackNotice(reason);
   if (notice === undefined) return;
@@ -198,11 +199,11 @@ export function installDevMenu(
     return;
   }
   const protocol = globalThis.location?.protocol;
+  const page = hostDocument();
   if (
     enabled === false ||
     uninstall !== undefined ||
-    typeof document === "undefined" ||
-    document.body == null ||
+    page?.body == null ||
     !/^(?:https?|file):$/u.test(protocol ?? "")
   )
     return;
@@ -240,7 +241,7 @@ export function installDevMenu(
     console[level] = wrapped[level];
   }
   globalThis.addEventListener("keydown", onKey, { capture: true });
-  showFallbackNotice(fallbackReason);
+  showFallbackNotice(page, fallbackReason);
   if (readLaunchFlag({ environment: "TN_MENU", query: "tnMenu" })) run("openPanel");
 
   uninstall = () => {
@@ -248,7 +249,7 @@ export function installDevMenu(
     // Someone who wrapped the console after us keeps their wrapper.
     for (const level of ["error", "warn"] as const)
       if (console[level] === wrapped[level]) console[level] = original[level];
-    document.getElementById("tn-engine-fallback")?.remove();
+    page.getElementById("tn-engine-fallback")?.remove();
   };
 }
 

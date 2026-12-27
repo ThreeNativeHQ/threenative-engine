@@ -16,11 +16,19 @@ import {
   shortcutOf,
 } from "./dev-menu.js";
 import type { IFrameBudgetWindow } from "./frame-budget.js";
+import { hostWindow } from "./platform.js";
 import { CORE_VERSION } from "./version.js";
 
 const HISTORY_MS = 10_000;
 const MAX_RECORDING_MS = 10 * 60_000;
 const SPEED_KEY = "threenative.devMenu.bestJobMs";
+
+/** The page this panel draws on. `dev-menu.ts` loads the panel only where there is one. */
+function page(): Window & typeof globalThis {
+  const host = hostWindow();
+  if (host === undefined) throw new Error("TN_DEV_MENU_NO_PAGE: the developer menu needs a page.");
+  return host;
+}
 
 const round = (value: number, digits = 1): number => Number(value.toFixed(digits));
 
@@ -93,7 +101,7 @@ function sampleComputerSpeed(): void {
   if (mean >= bestJobMs || mean <= 0) return;
   bestJobMs = mean;
   try {
-    localStorage.setItem(SPEED_KEY, String(mean));
+    page().localStorage.setItem(SPEED_KEY, String(mean));
   } catch {}
 }
 function computerSlowdown(): number {
@@ -139,7 +147,7 @@ let recording: IRecording | undefined;
 
 function startMeter(): () => void {
   try {
-    const stored = Number(localStorage.getItem(SPEED_KEY));
+    const stored = Number(page().localStorage.getItem(SPEED_KEY));
     if (stored > 0) bestJobMs = stored;
   } catch {}
   let handle = 0;
@@ -208,11 +216,11 @@ function release(name: string): void {
 let root: ShadowRoot | undefined;
 function shadow(): ShadowRoot {
   if (root !== undefined) return root;
-  const host = document.createElement("div");
+  const host = page().document.createElement("div");
   host.id = "tn-dev-menu";
   root = host.attachShadow({ mode: "open" });
   // A constructed sheet also works under a `style-src` policy that refuses inline styles.
-  const sheet = new CSSStyleSheet();
+  const sheet = new (page().CSSStyleSheet)();
   sheet.replaceSync(`
     :host{all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none}
     *{box-sizing:border-box}
@@ -231,16 +239,16 @@ function shadow(): ShadowRoot {
   `);
   root.adoptedStyleSheets = [sheet];
   const place = (): void => {
-    (document.fullscreenElement ?? document.body).append(host);
+    (page().document.fullscreenElement ?? page().document.body).append(host);
   };
-  document.addEventListener("fullscreenchange", place);
+  page().document.addEventListener("fullscreenchange", place);
   place();
   return root;
 }
 
 function toast(text: string): void {
   shadow().getElementById("toast")?.remove();
-  const element = document.createElement("div");
+  const element = page().document.createElement("div");
   element.id = "toast";
   element.setAttribute("role", "status");
   element.textContent = text;
@@ -324,7 +332,7 @@ function facts(): (readonly [name: string, value: string])[] {
 
 function save(settings: IDevMenuSettings): void {
   try {
-    localStorage.setItem(DEV_MENU_STORAGE_KEY, JSON.stringify(settings));
+    page().localStorage.setItem(DEV_MENU_STORAGE_KEY, JSON.stringify(settings));
   } catch {
     toast("The browser refused to store the setting.");
   }
@@ -340,22 +348,22 @@ export function togglePanel(): void {
 export function openPanel(): void {
   if (closePanel !== undefined) return;
   use("panel");
-  const panel = document.createElement("section");
+  const panel = page().document.createElement("section");
   panel.id = "panel";
   panel.setAttribute("aria-label", "Developer menu");
-  const header = document.createElement("header");
-  const list = document.createElement("dl");
-  const log = document.createElement("pre");
-  const hint = document.createElement("div");
+  const header = page().document.createElement("header");
+  const list = page().document.createElement("dl");
+  const log = page().document.createElement("pre");
+  const hint = page().document.createElement("div");
   hint.className = "bad";
-  const actions = document.createElement("div");
-  const keys = document.createElement("div");
+  const actions = page().document.createElement("div");
+  const keys = page().document.createElement("div");
   actions.className = keys.className = "row";
   header.append("ThreeNative developer menu");
   panel.append(header, list, hint, actions, keys, log);
 
   const button = (parent: Element, label: string, act: () => void): HTMLButtonElement => {
-    const element = document.createElement("button");
+    const element = page().document.createElement("button");
     element.type = "button";
     element.textContent = label;
     element.addEventListener("click", () => {
@@ -372,7 +380,7 @@ export function openPanel(): void {
       {
         ...Object.fromEntries(facts()),
         log: devMenuLog,
-        page: location.origin + location.pathname,
+        page: page().location.origin + page().location.pathname,
         userAgent: navigator.userAgent,
       },
       null,
@@ -383,10 +391,10 @@ export function openPanel(): void {
       () => toast("The browser refused the clipboard."),
     );
   });
-  const video = document.createElement("input");
+  const video = page().document.createElement("input");
   video.type = "checkbox";
   video.addEventListener("change", () => save({ ...readDevMenuSettings(), video: video.checked }));
-  const videoLabel = document.createElement("label");
+  const videoLabel = page().document.createElement("label");
   videoLabel.append(video, " record video too");
   actions.append(videoLabel);
 
@@ -425,8 +433,8 @@ export function openPanel(): void {
     const settings = readDevMenuSettings();
     list.replaceChildren(
       ...facts().flatMap(([name, value]) => {
-        const term = document.createElement("dt");
-        const detail = document.createElement("dd");
+        const term = page().document.createElement("dt");
+        const detail = page().document.createElement("dd");
         term.textContent = name;
         detail.textContent = value;
         if (
@@ -438,7 +446,7 @@ export function openPanel(): void {
       }),
     );
     hint.textContent =
-      document.pointerLockElement === null
+      page().document.pointerLockElement === null
         ? ""
         : "The game holds the mouse. Press Esc to use the buttons.";
     record.textContent = recording === undefined ? "Record" : "Stop and save";
@@ -469,8 +477,8 @@ export function openPanel(): void {
 
 /** The game's picture: the canvas the engine marks as its own. DOM menus and HUD layers are not in it. */
 function startVideo(chunks: Blob[]): MediaRecorder | undefined {
-  const canvas = document.querySelector<HTMLCanvasElement>("canvas[data-engine]");
-  if (canvas === null || typeof MediaRecorder === "undefined") {
+  const canvas = page().document.querySelector<HTMLCanvasElement>("canvas[data-engine]");
+  if (canvas === null || page().MediaRecorder === undefined) {
     console.warn("TN_DEV_MENU_VIDEO_FAILED: no engine canvas or no MediaRecorder on this page");
     return undefined;
   }
@@ -480,8 +488,8 @@ function startVideo(chunks: Blob[]): MediaRecorder | undefined {
       "video/webm;codecs=vp8",
       "video/webm",
       "video/mp4",
-    ].find((type) => MediaRecorder.isTypeSupported(type));
-    const recorder = new MediaRecorder(canvas.captureStream(30), {
+    ].find((type) => page().MediaRecorder.isTypeSupported(type));
+    const recorder = new (page().MediaRecorder)(canvas.captureStream(30), {
       ...(mimeType === undefined ? {} : { mimeType }),
       videoBitsPerSecond: 8_000_000,
     });
@@ -497,7 +505,7 @@ function startVideo(chunks: Blob[]): MediaRecorder | undefined {
 }
 
 function download(blob: Blob, name: string): void {
-  const link = document.createElement("a");
+  const link = page().document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download = name;
   link.click();
@@ -528,7 +536,7 @@ function startRecording(): void {
     startedDate: new Date().toISOString(),
   };
   use("recording");
-  const badge = document.createElement("div");
+  const badge = page().document.createElement("div");
   badge.id = "rec";
   const stop = shortcutLabel(readDevMenuSettings().record);
   const count = (): void => {
@@ -565,7 +573,7 @@ async function stopRecording(done: IRecording): Promise<void> {
     startedAt: done.startedDate,
     startedAtMs: round(done.startedAt),
     durationMs,
-    page: location.origin + location.pathname,
+    page: page().location.origin + page().location.pathname,
     core: CORE_VERSION,
     ...runningEngine(),
     ...(report === undefined
