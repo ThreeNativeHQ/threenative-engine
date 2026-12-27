@@ -371,7 +371,9 @@ export class AnimationComposer {
    .replace("kept.push(instanced)","kept.push(renderable)")
    .replace(/^(\s*)instanced,$/m, "$1renderable,")
    .replace("reads.attribute(piece.geometry, channel) !== undefined","piece.geometry.hasAttribute(channel)")
-   .replace("mergeList(", "mergeParts(").replace(/\n +reads,\n/, "\n")),
+   .replace("mergeList(", "mergeParts(").replace(/\n +reads,\n/, "\n")
+   // Keep a concrete constructor but accept every specialization selected by auto-batch.
+   .replace(/\bMesh\b/g, "MeshBase").replace("new MeshBase(", "new Mesh(")),
   merge.find(s=>s.name?.text==="floatCopy").getText().replace("BufferAttribute | InterleavedBufferAttribute","BufferAttribute"),
   `declare function playerMerge(target:number,parts:Uint8Array,indexed:number,normal:number,uv:number,color:number):number;
   // A game may catch this and fall back to a proxy. Keep the failure visible to the replay.

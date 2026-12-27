@@ -99,7 +99,8 @@ describe("src/unsupported-field-table.ts", () => {
 
   it("leaves out a field three/webgpu never reads, which it ignores too", () => {
     expect(Object.values(table).some((fields) => "unpackAlignment" in fields)).toBe(false);
-    expect(table.MeshBasicMaterial).toMatchObject({ wireframe: false, alphaMap: null });
+    expect(table.MeshBasicMaterial).toMatchObject({ reflectivity: 1, alphaMap: null });
+    expect(table.MeshBasicMaterial).not.toHaveProperty("wireframe");
   });
 
   it("builds from a gap list: keeps the upstream default, drops unread and is* fields", () => {

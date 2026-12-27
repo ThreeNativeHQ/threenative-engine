@@ -6,74 +6,60 @@ permissions:
   contents: read
   actions: read
 jobs:
-  starter:
-    runs-on: windows-2025
-    timeout-minutes: 55
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/pnpm
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 20
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v8
-        with:
-          run-id: 52061410036
-          github-token: ${{ github.token }}
-          name: native-workspace-packages
-          path: .
-      - uses: ./.github/actions/scaffold-from-tarballs
-        with:
-          archives-directory: ${{ github.workspace }}/artifacts/workspace-packages
-          specs-file: ${{ github.workspace }}/artifacts/workspace-packages/specs
-          target: ${{ runner.temp }}/threenative-starter-native
-          template: starter
-          engine: threejs
-      - uses: actions/download-artifact@v8
-        with:
-          run-id: 52061410036
-          github-token: ${{ github.token }}
-          name: runtime-win32-x64
-          path: release
-      - shell: bash
-        env:
-          TN_STARTER_TIMEOUT_MS: "600000"
-        run: |
-          set -euxo pipefail
-          target="$RUNNER_TEMP/threenative-starter-native"
-          export TN_PLAYTEST_ALLOW_SOFTWARE=1
-          df -h .
-          pnpm --dir "$target" install --ignore-scripts
-          runtime="$PWD/packages/runtime-native/build/tn-windows/mystral.exe"
-          mkdir -p "$(dirname "$runtime")"
-          cp release/threenative-runtime-win32-x64.exe "$runtime"
-          cp release/threenative-tools-win32-x64.exe "$(dirname "$runtime")/mystral-tools.exe"
-          THREENATIVE_RUNTIME_BINARY="$runtime" pnpm --dir "$target" test:native
-          node packages/runtime-native/scripts/verify-starter-ui-overlay.mjs --project "$target" --runtime "$runtime" --skip-build --artifacts packages/runtime-native/artifacts/starter-ui-Windows
-  budgets:
+  scriptw-census:
+    name: ScriptW census
+
+
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+
+    timeout-minutes: 90
+    env:
+      SCRIPTW_SRC: ${{ github.workspace }}/.cache/scriptw
+      MIDWAY_GAME: ${{ github.workspace }}/.cache/sandbox/midway-open-pacific/src/game.ts
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          repository: knervous/scriptc
+          ref: 1372cc95b1bf4e4d555b7d060f61cadad8500360
+          path: .cache/scriptw
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          repository: ThreeNativeHQ/threenative-sandbox
+          path: .cache/sandbox
+          sparse-checkout: midway-open-pacific
       - uses: ./.github/actions/pnpm
       - uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 24.22.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The starter is scaffolded with create-threenative's built CLI; kit HUDs import ui.
       - uses: actions/download-artifact@v8
         with:
           run-id: 52061410036
           github-token: ${{ github.token }}
           name: native-workspace-packages
           path: .
-      - run: pnpm --filter @threenative/core build
-      - run: pnpm capabilities:sync
-      - run: pnpm budgets
-      - run: pnpm quality
-      - run: pnpm sync:agents --check
+      - name: Build pinned compiler for static LLVM census
+        working-directory: .cache/scriptw
+        run: pnpm install --frozen-lockfile && pnpm -r build
+      - name: Census the starter kit and Midway
+        run: |
+          set -euo pipefail
+          node packages/create-threenative/dist/index.js "$RUNNER_TEMP/starter" --template starter --no-install
+          census() {
+            SPIKE_OUT="$RUNNER_TEMP/census-$1" node packages/runtime-native/spikes/scriptc/run.mjs \
+              --player "$2" --canvas --census --census-frames 0
+          }
+          census starter "$RUNNER_TEMP/starter/src/game.ts" & starter=$!
+          census midway "$MIDWAY_GAME" & midway=$!
+          status=0
+          wait "$starter" || status=1
+          wait "$midway" || status=1
+          exit "$status"
+

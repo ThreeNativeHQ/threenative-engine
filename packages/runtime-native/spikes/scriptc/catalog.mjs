@@ -264,8 +264,9 @@ export function stageMeshTraversal(gen) {
       .replaceAll("mesh.material","mesh.meshMaterial")
       .replaceAll("mesh.geometry","mesh.meshGeometry")
       .replaceAll("merged.geometry","merged.meshGeometry"):code
-      .replace("const material=object.material;","const material=object.meshMaterial;")
-      .replace("const geometry=object.geometry;","const geometry=object.meshGeometry;"));
+      .replace("Array.isArray(object.material)", "Array.isArray(object.meshMaterial)")
+      .replace("const material = mesh.material;", "const material = mesh.meshMaterial;")
+      .replaceAll("renderable.geometry", "renderable.meshGeometry"));
   }
   for (const [name, guard] of [
     ["course", "if (!(object instanceof Mesh)) return;\n    const geometry = object.geometry as BufferGeometry;"],
