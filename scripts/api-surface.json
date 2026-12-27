@@ -394,6 +394,7 @@
         "@threenative/core#parseReplayRecording": "export function parseReplayRecording(value: unknown): IReplayRecording { … }",
         "@threenative/core#PathFollow3D": "export class PathFollow3D { … }",
         "@threenative/core#penumbraUv": "export function penumbraUv( gapMetres: number, sourceAngleRad: number, frustumWidthMetres: number, mapSize: number, ): number { … }",
+        "@threenative/core#PhysicalBoneSimulator3D": "export class PhysicalBoneSimulator3D { … }",
         "@threenative/core#PipelineCensus": "export class PipelineCensus { … }",
         "@threenative/core#PointerEvents3D": "export class PointerEvents3D implements IPointerEvents3D { … }",
         "@threenative/core#posedBounds": "export function posedBounds(root: Object3D, meshes?: readonly Object3D[]): IThreePoseBounds { … }",
