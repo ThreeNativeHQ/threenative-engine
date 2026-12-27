@@ -15,12 +15,14 @@ export const WPE_WEBKIT = Object.freeze({
 
 /**
  * The directory to copy as `wpe/`: `THREENATIVE_WPE_WEBKIT`, an engine checkout's `build/wpe`, or the pinned archive,
- * downloaded once into the user's cache. An archive with another checksum is refused.
+ * downloaded once into the user's cache. An archive with another checksum is refused. `THREENATIVE_WPE_WEBKIT=none`
+ * leaves it out of the package.
  */
 export async function carriedWebkit({ request = fetch, webkit = WPE_WEBKIT, cache = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "threenative") } = {}) {
   if (process.env.THREENATIVE_WPE_WEBKIT) return process.env.THREENATIVE_WPE_WEBKIT;
   const built = fileURLToPath(new URL("../build/wpe", import.meta.url));
   if (existsSync(built)) return built;
+  if (process.arch !== "x64") throw new Error(`No WPE WebKit is built for Linux ${process.arch}.`);
   const kept = join(cache, `wpe-webkit-${webkit.version}-${webkit.sha256.slice(0, 12)}`);
   if (existsSync(kept)) return join(kept, "wpe");
   const response = await request(webkit.url, { signal: AbortSignal.timeout(600_000) });

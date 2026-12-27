@@ -169,7 +169,7 @@ export async function packageEngineDesktop(
     if (!existsSync(join(ui, "index.html")))
       throw new Error(`TN_UI_BUNDLE_MISSING: ${ui} has no index.html, which is the page the overlay loads.`);
     cpSync(ui, join(output, "ui"), { recursive: true });
-    if (platform === "linux") {
+    if (platform === "linux" && process.env.THREENATIVE_WPE_WEBKIT !== "none") {
       try {
         cpSync(await webkit(), join(output, "wpe"), { recursive: true, dereference: true });
       } catch (error) {

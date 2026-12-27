@@ -505,6 +505,13 @@ describe("the WPE WebKit of a Linux desktop package", () => {
       ["linux", true],
     ] as const)
       expect(existsSync(path.join(await pack(root, platform, none, ui), "wpe"))).toBe(false);
+    vi.stubEnv("THREENATIVE_WPE_WEBKIT", "none");
+    let asked = false;
+    await pack(root, "linux", async () => {
+      asked = true;
+      return root;
+    });
+    expect(asked).toBe(false);
   });
 });
 

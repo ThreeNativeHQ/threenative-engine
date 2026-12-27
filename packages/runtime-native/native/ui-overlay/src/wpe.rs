@@ -88,7 +88,7 @@ fn cards() -> Vec<Card> {
 /// Why the page is not WPE's, or `None` when it is to be. It is where the graphics device imports its pictures: through
 /// memory it has no advantage over the WebKitGTK page, and with the NVIDIA driver nothing can read them there. The page
 /// draws on the game's card. Where that one is not known WebKit takes the first it finds, and the game may refuse the
-/// pictures. `TN_UI_WPE=1` tries that, and on a PC without a card it takes the pictures through memory.
+/// pictures. `TN_UI_WPE=1` tries that, and without the NVIDIA driver it takes the pictures through memory.
 fn refusal(
     flag: Option<&str>,
     layouts: &[u64],
@@ -97,7 +97,7 @@ fn refusal(
 ) -> Option<&'static str> {
     match flag {
         Some("0") => Some("TN_UI_WPE=0"),
-        Some("1") if cards.is_empty() => None,
+        Some("1") if cards.iter().all(|card| card.driver != "nvidia") => None,
         _ if layouts.is_empty() => Some("the graphics device imports no pictures"),
         Some("1") => None,
         _ if cards.len() > 1 && node_of(card, cards).is_none() && cards.iter().any(|card| card.driver == "nvidia") => {
@@ -1189,12 +1189,14 @@ fn sandbox_starts(bwrap: &str) -> bool {
 
 /// `refusal` for this process. Nothing of WPE is started when there is a reason.
 pub fn refused() -> Option<&'static str> {
-    refusal(
-        std::env::var("TN_UI_WPE").ok().as_deref(),
-        &screen_facts().0,
-        screen_facts().2,
-        &cards(),
-    )
+    let flag = std::env::var("TN_UI_WPE").ok();
+    let (layouts, _, card) = screen_facts();
+    let why = refusal(flag.as_deref(), &layouts, card, &cards())?;
+    // Without WebKitGTK the choice is this page or none.
+    if flag.is_none() && crate::lazy::load("webkit_", c"libwebkit2gtk-4.1.so.0").is_err() {
+        return refusal(Some("1"), &layouts, card, &cards());
+    }
+    Some(why)
 }
 
 /// The web thread of a WPE page. The error says why WPE cannot start here, and then none of its types exist yet.
@@ -1655,6 +1657,7 @@ mod tests {
         assert_eq!(refusal(Some("1"), &[9, 0], &["i915", "nvidia"]), None);
         assert!(refusal(None, &[], &["i915"]).is_some());
         assert!(refusal(Some("1"), &[], &["nvidia"]).is_some());
+        assert_eq!(refusal(Some("1"), &[], &["i915"]), None);
         assert_eq!(refusal(Some("1"), &[], &[]), None);
         assert!(refusal(Some("0"), &[9, 0], &[]).is_some());
     }
