@@ -2022,7 +2022,7 @@
 "importPath": "@threenative/core",
 "kind": "function",
 "overrides": [
-"the default slice budget adapts to visible frame time up to 8 ms. Give `sliceSize` for a fixed item count or `yieldFrame` for caller-owned yields; `marker: false` silences the TN_ADD_SLICES line, not the report"
+"a slice ends on an 8 ms budget unless the game gives `sliceSize`, a fixed item count. On a visible page that budget gets smaller where the frame time asks for it. `yieldFrame` gives the yields to the caller; `marker: false` silences the TN_ADD_SLICES line, not the report"
 ],
 "package": "@threenative/core",
 "members": [
@@ -2042,7 +2042,7 @@
 "stream a detail tier in behind a loading curtain without the page looking hung"
 ],
 "source": "node_modules/@threenative/core/src/streaming.ts",
-"summary": "Attach built objects in slices that share the available frame budget with other loading work.",
+"summary": "Attach built objects in slices with an 8 ms default budget, which they share with other loading work.",
 "supersedes": [],
 "symbol": "addInSlices"
 },

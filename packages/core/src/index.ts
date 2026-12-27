@@ -1552,7 +1552,7 @@ export {
 } from "./render/exposure-units.js";
 export type { IVirtualShadowOptions, IVirtualShadowStats } from "./render/virtual-shadow.js";
 /**
- * Attach built objects in slices that share the available frame budget with other loading work.
+ * Attach built objects in slices with an 8 ms default budget, which they share with other loading work.
  * @situation add hundreds of built objects to the scene without one multi-second frame
  * @situation keep the page responsive when loading a large level whose objects would freeze the scene if added at once
  * @situation split work over several frames while adding objects
@@ -1560,7 +1560,7 @@ export type { IVirtualShadowOptions, IVirtualShadowStats } from "./render/virtua
  * @constraint the objects, and where each one goes, stay the game's; this decides only when each joins the graph
  * @constraint input order is the attach order and cannot be changed
  * @constraint a false `while` stops the run and is reported as `stopped`, never thrown
- * @override the default slice budget adapts to visible frame time up to 8 ms. Give `sliceSize` for a fixed item count or `yieldFrame` for caller-owned yields; `marker: false` silences the TN_ADD_SLICES line, not the report
+ * @override a slice ends on an 8 ms budget unless the game gives `sliceSize`, a fixed item count. On a visible page that budget gets smaller where the frame time asks for it. `yieldFrame` gives the yields to the caller; `marker: false` silences the TN_ADD_SLICES line, not the report
  * @example const report = await addInSlices(objects, (object) => ctx.add(object), {
  *   onProgress: ({ added, total }) => setProgress(added / total),
  *   while: () => generation.live,
