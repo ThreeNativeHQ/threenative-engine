@@ -11,6 +11,7 @@ import { mkdtemp } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundleNativeEngine } from "../../scripts/bundle-native-engine.mjs";
+import { assertPage } from "./ui-page.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const executable = process.argv[2];
@@ -21,7 +22,6 @@ const entry = resolve(work, "game.ts");
 const outfile = resolve(work, "game.js");
 writeFileSync(entry, `
 import { Color, DataTexture, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Scene } from "three";
-import { assertPage } from "./ui-page.mjs";
 const scene = globalThis.tn.scene = new Scene();
 const camera = globalThis.tn.camera = new PerspectiveCamera(60, 16 / 9, 0.1, 100);
 camera.position.z = 20;

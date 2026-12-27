@@ -9,6 +9,7 @@ import { mkdtemp } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundleNativeEngine } from "../../scripts/bundle-native-engine.mjs";
+import { assertPage } from "./ui-page.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const executable = process.argv[2];
@@ -20,7 +21,6 @@ const outfile = resolve(work, "game.js");
 // The state goes out once at the start and again when the page reports itself, as core's game-ui does.
 writeFileSync(entry, `
 import { Scene, PerspectiveCamera } from "three";
-import { assertPage } from "./ui-page.mjs";
 globalThis.tn.scene = new Scene();
 globalThis.tn.camera = new PerspectiveCamera();
 const publish = () => globalThis.__tnUiPost(JSON.stringify({ type: "tn:state", state: { score: 7 } }));

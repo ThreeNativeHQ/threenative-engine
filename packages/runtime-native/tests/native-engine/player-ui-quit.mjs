@@ -8,6 +8,7 @@ import { mkdtemp } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundleNativeEngine } from "../../scripts/bundle-native-engine.mjs";
+import { assertPage } from "./ui-page.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const executable = process.argv[2];
@@ -21,7 +22,6 @@ const outfile = resolve(work, "game.js");
 writeFileSync(entry, `
 import ${JSON.stringify(resolve(native, "src/engine/player/core-host.mjs"))};
 import { Scene, PerspectiveCamera } from "three";
-import { assertPage } from "./ui-page.mjs";
 globalThis.tn.scene = new Scene();
 globalThis.tn.camera = new PerspectiveCamera();
 globalThis.tn.onFrame(() => { for (const until = performance.now() + 80; performance.now() < until;); });
