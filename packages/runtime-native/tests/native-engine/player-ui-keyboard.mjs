@@ -74,6 +74,9 @@ assert.deepEqual(keys, ["page Enter", "page KeyB", "game KeyC", "page KeyE", "ga
 // The page is on the screen, so its processes get the game thread's priority and never yield to the PC's other programs.
 const priority = [...log.matchAll(/^TN_PROCESS_PRIORITY (.*)$/gmu)].map((match) => match[1]).at(-1) ?? "";
 const value = (name) => new RegExp(`(?:^| )${name}=(\\S+)`, "u").exec(priority)?.[1];
-// Lower is more: where the player may not raise itself, WebKit still gets -15 for its own main thread from rtkit.
-assert(Number(value("page")) <= Number(value("game")), `the page runs below the game's priority: ${priority}`);
+console.log(`priority: ${priority}`);
+// Lower is more: WebKit may take -15 for its own main thread. Where the system refuses the game's own raise, as rtkit
+// does for a remote login, equal values prove nothing.
+if (value("source") === "none") console.log("NOT RUN priority not checked here, the raise was refused");
+else assert(value("game") === "-10" && Number(value("page")) <= Number(value("game")), `the page runs below the game's priority: ${priority}`);
 console.log("PASS a menu page gets the keys while it asks for them, and may play sound without a gesture");

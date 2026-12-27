@@ -763,9 +763,8 @@ struct ThreadPlacement {
         while (!text.empty() && (text.back() == '\n' || text.back() == ' ')) text.pop_back();
         return text;
     }
-    /** rtkit's MakeThreadHighPriority over the system bus, through libsystemd loaded at run time (no build dependency).
-     *  That call finds only the caller's own threads, so a thread of a child process goes by its process (rtkit 0.12). */
-    bool rtkitRaise(int pid, int tid) {
+    /** rtkit's MakeThreadHighPriority over the system bus, through libsystemd loaded at run time (no build dependency). */
+    bool rtkitRaise(int tid) {
         struct BusError { const char* name; const char* message; int needFree; };
         using Open = int (*)(void**);
         using Call = int (*)(void*, const char*, const char*, const char*, const char*, BusError*, void**, const char*, ...);
@@ -780,11 +779,8 @@ struct ThreadPlacement {
             if (const int status = open(&bus); status < 0) return bus = nullptr, rtkitProblem = "no-system-bus:" + std::to_string(-status), false;
         }
         BusError error{nullptr, nullptr, 0};
-        constexpr const char *name = "org.freedesktop.RealtimeKit1", *path = "/org/freedesktop/RealtimeKit1";
-        const int status = pid == getpid()
-            ? call(bus, name, path, name, "MakeThreadHighPriority", &error, nullptr, "ti", static_cast<uint64_t>(tid), static_cast<int32_t>(kRaised))
-            : call(bus, name, path, name, "MakeThreadHighPriorityWithPID", &error, nullptr, "tti", static_cast<uint64_t>(pid),
-                   static_cast<uint64_t>(tid), static_cast<int32_t>(kRaised));
+        const int status = call(bus, "org.freedesktop.RealtimeKit1", "/org/freedesktop/RealtimeKit1", "org.freedesktop.RealtimeKit1",
+                                "MakeThreadHighPriority", &error, nullptr, "ti", static_cast<uint64_t>(tid), static_cast<int32_t>(kRaised));
         if (status < 0) rtkitProblem = error.name ? error.name : "errno:" + std::to_string(-status);
         release(&error);
         return status >= 0;
@@ -822,9 +818,9 @@ struct ThreadPlacement {
         }
         const int error = errno;
         refused.insert(tid);
-        // rtkit grants about 25 raises in 20 s and a page has more threads, so it raises only the main ones. The game keeps the rest.
-        if (pid != getpid() && tid != pid) return;
-        if (rtkitRaise(pid, tid)) {
+        // rtkit takes only the caller's own threads, and WebKit asks it for the page's process by itself.
+        if (pid != getpid()) return;
+        if (rtkitRaise(tid)) {
             source = "rtkit";
             return;
         }
@@ -921,9 +917,10 @@ struct ThreadPlacement {
                                                                            : nullptr;
             if (critical) {
                 if (priority) raise(pid, tid);
-                // The worst value in the class: the job pool has several threads and reports the least raised. A page's
-                // process counts by its main thread, because WebKit and Mesa lower background threads of their own.
-                if (const int value = niceOf(tid); (self || tid == pid) && value != INT_MIN && value > *critical) *critical = value;
+                // The worst value in the class: the job pool has several threads and reports the least raised. The page is
+                // the main thread of the process that draws it: its helpers, and threads that WebKit and Mesa lower, are not.
+                const bool counts = self || (tid == pid && name.find("WebProces") != std::string::npos);
+                if (const int value = niceOf(tid); counts && value != INT_MIN && value > *critical) *critical = value;
             } else if (self && knownBackground(name)) {
                 if (priority) lower(tid);
                 else if (const int value = niceOf(tid); value != INT_MIN) readout.background = std::min(readout.background, value);
