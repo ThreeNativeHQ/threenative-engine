@@ -19,6 +19,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          ref: b119588761cc404fb3dc1d3bd7be6f75e67e6e16
       - uses: ./.github/actions/pnpm
       - uses: actions/setup-node@v7
         with:
@@ -31,6 +32,14 @@ jobs:
           github-token: ${{ github.token }}
           name: workspace-packages
           path: .
+      - run: |
+          cd packages/runtime-native
+          pnpm exec vitest run --config vitest.config.ts tests/distribution.test.mjs -t 'checksum-verified Gradle wrapper'
+          mkdir "$RUNNER_TEMP/pack"
+          pnpm pack --pack-destination "$RUNNER_TEMP/pack"
+          tar -xf "$RUNNER_TEMP"/pack/*.tgz -C "$RUNNER_TEMP/pack"
+          cd "$RUNNER_TEMP/pack"
+          node --input-type=module -e 'import {ensureGradleWrapper} from "./package/scripts/package-android.mjs"; console.log(await ensureGradleWrapper())'
       - run: pnpm --filter @threenative/core build
       - run: pnpm --filter strata-terrain-preview bake
       - uses: ./.github/actions/playwright-chromium
