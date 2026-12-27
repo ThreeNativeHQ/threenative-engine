@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { copyFile, cp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import * as zlib from "node:zlib";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { linkConfigLoader } from "../../../test-support/config-loader.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { bundleNativeEngine } from "../../runtime-native/scripts/bundle-native-engine.mjs";
@@ -24,7 +24,10 @@ import {
 import { build, engineDesktopPlayer, enginePlayerSupportsWebUi } from "../src/build.js";
 
 const roots: string[] = [];
+// A package with a page carries WPE WebKit: no test downloads it.
+beforeEach(() => vi.stubEnv("THREENATIVE_WPE_WEBKIT", "/dev/null/wpe"));
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(roots.splice(0).map((root) => rm(root, { force: true, recursive: true })));
 });
 
@@ -54,6 +57,7 @@ describe("engine: native on desktop", () => {
       await mkdir(path.join(native, "scripts"), { recursive: true });
       for (const name of [
         "bundle-native-engine.mjs",
+        "carry-wpe.mjs",
         "package-engine-desktop.mjs",
         "project-config.mjs",
       ])
@@ -465,6 +469,7 @@ describe("the WPE WebKit of a Linux desktop package", () => {
     return output;
   };
   it("comes from the pinned archive once, and is refused with another checksum", async () => {
+    vi.stubEnv("THREENATIVE_WPE_WEBKIT", "");
     const root = await temp("threenative-wpe-");
     await mkdir(path.join(root, "tree/wpe/lib"), { recursive: true });
     await writeFile(path.join(root, "tree/wpe/lib/libWPEWebKit-2.0.so.1"), "webkit");
@@ -478,10 +483,14 @@ describe("the WPE WebKit of a Linux desktop package", () => {
     const cache = path.join(root, "cache");
     const webkit = { version: "1", url: "https://example.test/wpe", sha256 };
     const wrong = { ...webkit, sha256: "0".repeat(64) };
-    await expect(carriedWebkit({ request, cache, webkit: wrong })).rejects.toThrow(/TN_WPE_CHECKSUM/u);
+    await expect(carriedWebkit({ request, cache, webkit: wrong })).rejects.toThrow(
+      /TN_WPE_CHECKSUM/u,
+    );
     for (const _ of [1, 2]) {
       const output = await pack(root, "linux", () => carriedWebkit({ request, cache, webkit }));
-      expect(await readFile(path.join(output, "wpe/lib/libWPEWebKit-2.0.so.1"), "utf8")).toBe("webkit");
+      expect(await readFile(path.join(output, "wpe/lib/libWPEWebKit-2.0.so.1"), "utf8")).toBe(
+        "webkit",
+      );
     }
     expect(asked).toBe(2);
   });
@@ -490,7 +499,11 @@ describe("the WPE WebKit of a Linux desktop package", () => {
     const none = async () => {
       throw new Error("offline");
     };
-    for (const [platform, ui] of [["win32", true], ["linux", false], ["linux", true]] as const)
+    for (const [platform, ui] of [
+      ["win32", true],
+      ["linux", false],
+      ["linux", true],
+    ] as const)
       expect(existsSync(path.join(await pack(root, platform, none, ui), "wpe"))).toBe(false);
   });
 });

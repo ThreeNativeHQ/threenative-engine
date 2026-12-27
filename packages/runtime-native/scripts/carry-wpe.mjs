@@ -18,8 +18,9 @@ export const WPE_WEBKIT = Object.freeze({
  * downloaded once into the user's cache. An archive with another checksum is refused.
  */
 export async function carriedWebkit({ request = fetch, webkit = WPE_WEBKIT, cache = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "threenative") } = {}) {
-  const local = process.env.THREENATIVE_WPE_WEBKIT || fileURLToPath(new URL("../build/wpe", import.meta.url));
-  if (existsSync(local)) return local;
+  if (process.env.THREENATIVE_WPE_WEBKIT) return process.env.THREENATIVE_WPE_WEBKIT;
+  const built = fileURLToPath(new URL("../build/wpe", import.meta.url));
+  if (existsSync(built)) return built;
   const kept = join(cache, `wpe-webkit-${webkit.version}-${webkit.sha256.slice(0, 12)}`);
   if (existsSync(kept)) return join(kept, "wpe");
   const response = await request(webkit.url, { signal: AbortSignal.timeout(600_000) });
