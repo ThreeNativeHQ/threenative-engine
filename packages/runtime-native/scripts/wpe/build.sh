@@ -33,16 +33,21 @@ cp out/wpe/libexec/WPE*Process out/wpe/lib/wpe-webkit-2.0/injected-bundle/libWPE
 # system's: a second copy of GLib or of the GL loader breaks both. The default GNOME and KDE of Ubuntu 24.04, Debian 13
 # and Fedora have all of these. The rest has other names on other systems.
 SYSTEM='^(ld-linux|lib(c|m|dl|rt|pthread|resolv|stdc\+\+|gcc_s|glib-2|gio-2|gobject-2|gmodule-2|gthread-2|gst(reamer|allocators|app|audio|base|fft|gl|pbutils|tag|video)-1|atk.*|atspi|epoxy|EGL|GL.*|gbm|drm|wayland-.*|X.*|xcb.*|xkbcommon|fontconfig|freetype|harfbuzz|cairo.*|dbus-1|systemd|udev|expat|z|mount|blkid|selinux|orc.*)[.-])'
-for file in pack/wpe/lib/libWPEWebKit-2.0.so.1 pack/wpe/libexec/*; do
-  ldd "$file" | awk '$2 == "=>" && $3 ~ /^\// { print $1, $3 }'
-done | sort -u | while read -r name path; do
-  [[ $name =~ $SYSTEM && $name != libharfbuzz-icu.* ]] && continue # no desktop has that one
-  [ -f "pack/wpe/lib/$name" ] || cp -L "$path" "pack/wpe/lib/$name"
-  # Debian's notice of the package that owns the file.
-  owner=$(dpkg -S "$(readlink -f "$path")" 2>/dev/null || dpkg -S "${path#/usr}" 2>/dev/null || dpkg -S "$path")
-  owner=${owner%%:*}
-  cp -n "/usr/share/doc/$owner/copyright" "pack/wpe/licenses/$owner.txt"
-  echo "$owner $(dpkg-query -W -f '${source:Package} ${source:Version}' "$owner")" >> pack/wpe/licenses/packages
+# Only what a carried file itself needs: `ldd` would add what the system's GStreamer and GLib need.
+while :; do
+  count=$(ls pack/wpe/lib | wc -l)
+  for name in $(readelf -d pack/wpe/lib/* pack/wpe/libexec/* | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | sort -u); do
+    [[ $name =~ $SYSTEM && $name != libharfbuzz-icu.* ]] && continue # no desktop has that one
+    [ -f "pack/wpe/lib/$name" ] && continue
+    path=$(ldconfig -p | awk -v name="$name" '$1 == name && !path { path = $NF } END { print path }')
+    cp -L "$path" "pack/wpe/lib/$name"
+    # Debian's notice of the package that owns the file.
+    owner=$(dpkg -S "$(readlink -f "$path")" 2>/dev/null || dpkg -S "${path#/usr}" 2>/dev/null || dpkg -S "$path")
+    owner=${owner%%:*}
+    cp -n "/usr/share/doc/$owner/copyright" "pack/wpe/licenses/$owner.txt"
+    echo "$owner $(dpkg-query -W -f '${source:Package} ${source:Version}' "$owner")" >> pack/wpe/licenses/packages
+  done
+  [ "$(ls pack/wpe/lib | wc -l)" = "$count" ] && break
 done
 strip --strip-unneeded pack/wpe/lib/* pack/wpe/libexec/*
 for file in pack/wpe/lib/*; do patchelf --set-rpath '$ORIGIN' "$file"; done
