@@ -1,7 +1,7 @@
 {
   "name": "ragdoll-falls-desktop",
   "schemaVersion": 1,
-  "subject": "four jogging mannequins are hit in the head, the chest and the leg or thrown by a blast, fall as PhysicalBoneSimulator3D ragdolls on engine defaults, and lie still on the floor (PRD-1046)",
+  "subject": "four jogging mannequins are hit in the head, the chest and the leg or thrown by a blast, fall as PhysicalBoneSimulator3D ragdolls, and lie still on the floor. The man with life left (leg, liveliness 1) stays up longer than the limp man (head) (PRD-1046)",
   "target": "desktop",
   "viewport": {
     "width": 1280,
@@ -78,6 +78,22 @@
         "id": "GameState",
         "path": "lowestBone",
         "gte": -0.05
+      },
+      {
+        "id": "GameState",
+        "path": "limpUp",
+        "lte": 0.6
+      },
+      {
+        "id": "GameState",
+        "path": "livelyUp",
+        "gte": 0.9
+      },
+      {
+        "id": "GameState",
+        "path": "lively20",
+        "lte": 5,
+        "allowTrivial": "The cost is measured once, before the scene starts. The bound catches a step that became many times slower."
       },
       {
         "id": "GameState",
