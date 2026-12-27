@@ -50,6 +50,10 @@ int tn_ui_overlay_inject_pointer(const char* type, float nx, float ny, int butto
 int tn_ui_overlay_inject_key(uint32_t keycode, uint32_t modifiers, uint32_t group,
                              uint32_t time, int down);
 int tn_ui_overlay_keyboard_captured();
+// Made by scripts/lazy-webkitgtk.mjs for a player that does not link WebKitGTK.
+extern const char* const tn_ui_lazy_names[];
+extern void* tn_ui_lazy_slots[];
+void tn_ui_overlay_set_lazy(const char* const* names, void** slots);
 void tn_ui_overlay_set_screen(const uint64_t* layouts, size_t count, uint32_t refreshMhz, uint32_t vendor, uint32_t device);
 #endif
 void tn_ui_overlay_detach();
@@ -837,6 +841,9 @@ bool attachDesktopUiOverlay(const std::string& uiRoot, [[maybe_unused]] const st
     int height = 0;
     SDL_GetWindowSizeInPixels(window, &width, &height);
 #if defined(__linux__) && !defined(__ANDROID__)
+#ifdef TN_UI_LAZY_WEBKITGTK
+    tn_ui_overlay_set_lazy(tn_ui_lazy_names, tn_ui_lazy_slots);
+#endif
     const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
     tn_ui_overlay_set_screen(pictureLayouts.data(), pictureLayouts.size(),
                              mode && mode->refresh_rate > 0 ? static_cast<uint32_t>(mode->refresh_rate * 1000) : 60000,

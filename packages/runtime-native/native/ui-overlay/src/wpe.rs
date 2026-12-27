@@ -1207,6 +1207,8 @@ pub fn web_thread(
 ) -> Result<(), String> {
     // A package carries WPE WebKit in `wpe/` beside its `ui/`, with its helper programs (v8_main.cpp names them).
     let api = Api::load(&root.with_file_name("wpe").join("lib/libWPEWebKit-2.0.so.1"))?;
+    // After WebKit, so that both use one copy: the carried one where the package has it.
+    crate::lazy::load("soup_", c"libsoup-3.0.so.0")?;
     // SAFETY: two getters without state.
     let version = unsafe {
         (

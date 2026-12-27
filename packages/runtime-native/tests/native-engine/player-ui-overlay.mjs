@@ -21,6 +21,9 @@ const native = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const repo = resolve(native, "../..");
 const executable = process.argv[2];
 assert(executable, "Usage: player-ui-overlay.mjs <tn-native-engine-player-v8>");
+// A KDE system has no WebKitGTK, and a program that links it does not start there.
+const linked = spawnSync("readelf", ["-d", executable], { encoding: "utf8" }).stdout.match(/NEEDED.*(?:webkit|javascriptcore|soup).*/g);
+assert.equal(linked, null, `the player does not start without ${linked}`);
 const { PNG } = createRequire(resolve(repo, "packages/assets/package.json"))("pngjs");
 const work = await mkdtemp(resolve(native, "build/player-ui-overlay-"));
 process.once("exit", (code) => {

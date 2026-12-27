@@ -18,6 +18,8 @@
 pub mod abi;
 
 #[cfg(target_os = "linux")]
+pub mod lazy;
+#[cfg(target_os = "linux")]
 pub mod offscreen;
 #[cfg(target_os = "linux")]
 pub mod wpe;

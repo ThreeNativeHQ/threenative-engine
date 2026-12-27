@@ -607,7 +607,13 @@ fn web_thread(
         eprintln!("Warning: TN_UI_PAGE_SLOW: the HUD runs on the slower WebKitGTK page: {why}.{repair}");
     }
     println!("TN_UI_PAGE:{{\"engine\":\"webkitgtk\",\"why\":{why:?}}}");
-    if gtk::init().is_err() {
+    let installed = crate::lazy::load("soup_", c"libsoup-3.0.so.0")
+        .and_then(|()| crate::lazy::load("webkit_", c"libwebkit2gtk-4.1.so.0"))
+        .and_then(|()| crate::lazy::load("jsc_", c"libjavascriptcoregtk-4.1.so.0"));
+    if let Err(missing) = &installed {
+        eprintln!("TN_UI_NO_PAGE: the game has no menus and no HUD here: {missing}.");
+    }
+    if installed.is_err() || gtk::init().is_err() {
         shared.failed.store(true, Ordering::Release);
         let _ = ready.send(false);
         return false;
