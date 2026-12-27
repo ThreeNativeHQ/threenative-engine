@@ -1,5 +1,5 @@
 import { type Camera, Color, type ColorRepresentation, type Vector3 } from "three";
-import { dot, float, screenSize, smoothstep, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
+import { dot, float, mix, screenSize, smoothstep, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
 import type { Node, TextureNode } from "three/webgpu";
 
 /** One reflection between the glass elements. Every number is the game's. */
@@ -23,7 +23,13 @@ export interface ILensFlare {
   readonly direction: Vector3;
   readonly color: ColorRepresentation;
   /** Light scattered in the glass around the source: strength, core radius in picture heights, and how fast it falls off. */
-  readonly glow?: { readonly strength: number; readonly size: number; readonly falloff: number };
+  readonly glow?: {
+    readonly strength: number;
+    readonly size: number;
+    readonly falloff: number;
+    /** Share that also lies over things in front of the light, 0 to 1. The rest stays behind them, as the light does. */
+    readonly veil: number;
+  };
   /** The horizontal line of an anamorphic lens: strength, half length and half width in picture heights. */
   readonly streak?: { readonly strength: number; readonly length: number; readonly width: number };
   readonly ghosts?: readonly ILensFlareGhost[];
@@ -78,6 +84,18 @@ export function lensFlareLight(
   const source = light.sub(0.5).mul(wide).toVar();
   const here = uv().sub(0.5).mul(wide).toVar();
 
+  /** How much of the light comes past the scene at this place of the picture. */
+  const clear = (at: Node<"vec2">): Node<"float"> => {
+    const depth = sceneDepth.sample(at).r;
+    const sky = (reversedDepth ? depth.lessThanEqual(0) : depth.greaterThanEqual(1)).select(
+      float(1),
+      float(0),
+    );
+    if (flare.clearLuminance === undefined) return sky;
+    const luminance = dot(sceneColour.sample(at).rgb, vec3(0.2126, 0.7152, 0.0722));
+    return sky.mul(luminance.div(flare.clearLuminance).saturate());
+  };
+
   let open: Node<"float"> = float(0);
   for (const [x, y] of TAPS) {
     const at = light.add(vec2(x, y).mul(flare.sourceSize).div(wide));
@@ -87,13 +105,7 @@ export function lensFlareLight(
       .and(at.x.lessThan(1))
       .and(at.y.greaterThan(0))
       .and(at.y.lessThan(1));
-    const depth = sceneDepth.sample(at).r;
-    const sky = reversedDepth ? depth.lessThanEqual(0) : depth.greaterThanEqual(1);
-    let seen = inside.and(sky).select(float(1), float(0)) as Node<"float">;
-    if (flare.clearLuminance !== undefined) {
-      const luminance = dot(sceneColour.sample(at).rgb, vec3(0.2126, 0.7152, 0.0722));
-      seen = seen.mul(luminance.div(flare.clearLuminance).saturate());
-    }
+    const seen = inside.select(clear(at), float(0));
     open = open.add(seen);
   }
 
@@ -102,7 +114,11 @@ export function lensFlareLight(
   if (flare.glow) {
     const size2 = flare.glow.size ** 2;
     sum = sum.add(
-      float(size2).div(dot(away, away).add(size2)).pow(flare.glow.falloff).mul(flare.glow.strength),
+      float(size2)
+        .div(dot(away, away).add(size2))
+        .pow(flare.glow.falloff)
+        .mul(flare.glow.strength)
+        .mul(mix(flare.glow.veil, 1, clear(uv()))),
     );
   }
   if (flare.streak) {

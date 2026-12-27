@@ -8,7 +8,7 @@ const flare: ILensFlare = {
   direction: new Vector3(0, 0, -1),
   color: 0xffffff,
   sourceSize: 0.03,
-  glow: { strength: 1, size: 0.1, falloff: 1 },
+  glow: { strength: 1, size: 0.1, falloff: 1, veil: 0 },
 };
 
 function requested(lensFlare?: ILensFlare) {
@@ -55,5 +55,7 @@ it("rejects numbers that would paint the whole picture", () => {
   };
   expect(build({})).not.toThrow();
   expect(build({ sourceSize: 0 })).toThrow(/lensFlare/);
-  expect(build({ glow: { strength: Number.NaN, size: 1, falloff: 1 } })).toThrow(/lensFlare/);
+  expect(build({ glow: { strength: Number.NaN, size: 1, falloff: 1, veil: 0 } })).toThrow(
+    /lensFlare/,
+  );
 });
