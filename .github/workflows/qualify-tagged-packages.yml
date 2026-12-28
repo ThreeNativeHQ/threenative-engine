@@ -1,0 +1,57 @@
+name: Qualify tagged native release packages
+on:
+  push:
+    branches: [ci/native-coverage-b553e82]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  gate-receipts:
+    runs-on: ${{ vars.TN_RUNNER_GPU }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: a92095c1f6482a74ffc9058db44eeed384db1a0c
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD^{tree})" = "d51ea743964c4b6ae7cf382b57f604a9c374d540"
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install chromium
+      - uses: actions/download-artifact@v8
+        with:
+          run-id: 52198320494
+          github-token: ${{ github.token }}
+          name: native-workspace-packages
+          path: .
+      - name: Name the receipt artifact for this source tree
+        id: tree
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
+      - name: Qualify the packed Zero Build and engine folder on the hardware adapter
+        shell: bash
+        run: |
+          set -euo pipefail
+          tarball="$(ls artifacts/workspace-packages/threenative-[0-9]*.tgz | head -1)"
+          test -s "$tarball"
+          mkdir -p "$RUNNER_TEMP/zero-build" "$RUNNER_TEMP/engine-page" artifacts/release-gate-receipts
+          tar -xzf "$tarball" -C "$RUNNER_TEMP/zero-build" package/dist
+          tar -xzf "$tarball" -C "$RUNNER_TEMP/engine-page" package/dist/engine
+          sh scripts/xvfb.sh pnpm exec tsx scripts/zero-build-gate.mjs \
+            --artifact-dir "$RUNNER_TEMP/zero-build/package/dist" \
+            --out "$RUNNER_TEMP/zero-build-gate"
+          cp "$RUNNER_TEMP/zero-build-gate/report.json" artifacts/release-gate-receipts/zero-build-report.json
+          pnpm exec tsx scripts/engine-page-gate.ts \
+            --engine "$RUNNER_TEMP/engine-page/package/dist/engine" \
+            --out "$RUNNER_TEMP/engine-page-gate"
+          cp "$RUNNER_TEMP/engine-page-gate/engine-page-gate.json" artifacts/release-gate-receipts/engine-page-report.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-gate-receipts-${{ steps.tree.outputs.sha }}
+          path: artifacts/release-gate-receipts/*.json
+          retention-days: 14
+          if-no-files-found: error
