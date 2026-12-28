@@ -1,4 +1,5 @@
-import { type Mesh, type Object3D, Texture } from "three";
+import { type Mesh, type Object3D, Texture, TextureUtils } from "three";
+import { uploadFrame } from "./streaming.js";
 import { yieldToHost } from "./warmup.js";
 
 /** The material texture slots a model's images reach (glTF's own, plus the physical extensions). */
@@ -145,14 +146,54 @@ export function streamedTextureUpgrade(
 
 /** How long one task may send pictures before the page gets its turn. One 2048x2048 picture takes 2 ms. */
 const UPLOAD_TASK_MS = 8;
-/** One line for each renderer: ten models that arrive together must not send their pictures in one task each. */
-const uploadLines = new WeakMap<object, Promise<void>>();
+const UPLOAD_FRAME_BYTES = 16 * 1024 * 1024;
 
-/** A compressed file streams its levels by itself, and a texture without a picture has nothing to send. */
+function uploadBytes(texture: Texture): number {
+  const { image: source, format, type } = texture;
+  const images = Array.isArray(source) ? source : [source];
+  let bytes = 0;
+  for (const image of images) {
+    const mips = image.mipmaps ?? texture.mipmaps ?? [];
+    if (mips.length && mips.every((mip: { data?: ArrayBufferView }) => mip.data)) {
+      for (const mip of mips) bytes += mip.data.byteLength;
+      continue;
+    }
+    let { width, height, depth = 1 } = image;
+    if (!(width > 0 && height > 0)) return UPLOAD_FRAME_BYTES;
+    const levels =
+      mips.length ||
+      (texture.generateMipmaps ? 1 + Math.floor(Math.log2(Math.max(width, height))) : 1);
+    for (let i = 0; i < levels; i++) {
+      try {
+        bytes += TextureUtils.getByteLength(width, height, format, type) * depth;
+      } catch {
+        // The renderer may support a format that Three cannot size. Give it a whole frame.
+        return UPLOAD_FRAME_BYTES;
+      }
+      width = Math.max(1, width >> 1);
+      height = Math.max(1, height >> 1);
+      if ("isData3DTexture" in texture) depth = Math.max(1, depth >> 1);
+    }
+  }
+  return bytes;
+}
+
+/** One line for each renderer: ten models that arrive together must not send their pictures in one task each. */
+const uploadLines = new WeakMap<object, { tail: Promise<void>; draw: number; bytes: number }>();
+
+/** Leave incomplete compressed chains to the mip streamer. */
 function picturesOf(root: Object3D | Texture): Set<Texture> {
   const found = new Set<Texture>();
   const add = (texture: Texture): void => {
-    if (texture.image && !("isCompressedTexture" in texture)) found.add(texture);
+    if (!texture.image) return;
+    if (
+      "isCompressedTexture" in texture &&
+      (!uploadFrame.visible ||
+        !texture.mipmaps?.length ||
+        !texture.mipmaps.every((level) => "data" in level && level.data))
+    )
+      return;
+    found.add(texture);
   };
   if (root instanceof Texture) add(root);
   else {
@@ -171,8 +212,26 @@ async function warmTextures(
   root: Object3D | Texture,
   stopped?: () => boolean,
 ): Promise<void> {
-  const target = renderer as { initTexture?: (texture: Texture) => void } | null | undefined;
+  const target = renderer as
+    | {
+        initTexture?: (texture: Texture) => void;
+        info?: { engine?: { frameGateSkips?: number } };
+      }
+    | null
+    | undefined;
   if (typeof target?.initTexture !== "function") return;
+  const line = uploadLines.get(target) ?? { tail: Promise.resolve(), draw: -1, bytes: 0 };
+  const fits = (bytes: number): boolean => {
+    const draw = uploadFrame.count - (target.info?.engine?.frameGateSkips ?? 0);
+    if (line.draw !== draw) {
+      line.draw = draw;
+      line.bytes = 0;
+    }
+    // An oversized picture can go first, but it gets the frame to itself.
+    if (line.bytes && line.bytes + bytes > UPLOAD_FRAME_BYTES) return false;
+    line.bytes += bytes;
+    return true;
+  };
   const send = async (): Promise<void> => {
     if (stopped?.()) return;
     let since = performance.now();
@@ -182,14 +241,20 @@ async function warmTextures(
         since = performance.now();
       }
       if (stopped?.()) return;
+      if (uploadFrame.visible) {
+        const bytes = uploadBytes(texture);
+        while (uploadFrame.visible && !fits(bytes)) {
+          await uploadFrame.next();
+          if (stopped?.()) return;
+          since = performance.now();
+        }
+      }
       target.initTexture?.(texture);
     }
   };
-  const turn = (uploadLines.get(target) ?? Promise.resolve()).then(send);
-  uploadLines.set(
-    target,
-    turn.catch(() => undefined),
-  );
+  const turn = line.tail.then(send);
+  line.tail = turn.catch(() => undefined);
+  uploadLines.set(target, line);
   return turn;
 }
 
