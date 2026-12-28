@@ -56,10 +56,19 @@ it("a player's timers follow the wall, in due order: a slow frame's few ticks do
   expect(fired).toEqual(["soon", "repeat", "late"]);
   wall += 100;
   globalThis.__tick(1 / 60);
-  expect(fired).toHaveLength(4);
+  expect(fired).toHaveLength(3);
+  wall += 2_800;
   globalThis.__tick(1 / 60);
   expect(fired).toHaveLength(4);
   globalThis.clearInterval(repeat);
+});
+
+it("a delay that is not a number fires at once, as on a page", async () => {
+  await import("../src/engine/player/core-host.mjs");
+  const fired = vi.fn();
+  globalThis.setTimeout(fired, Number.NaN);
+  globalThis.__tick(0.016);
+  expect(fired).toHaveBeenCalledTimes(1);
 });
 
 it("a timer that sets itself again with no delay runs once a tick, not forever inside one", async () => {

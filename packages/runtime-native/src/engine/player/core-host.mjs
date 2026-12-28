@@ -57,7 +57,7 @@ globalThis.cancelAnimationFrame = (id) => frames.delete(id);
 // 10 s limits that lift the loading cover took 25 s and 76 s. Under a runner the ticks are the only clock.
 const timerNow = () => (runnerAttached() ? time : globalThis.performance.now());
 globalThis.setTimeout = (callback, delay = 0) => {
-  timers.set(++nextId, { callback, due: timerNow() + delay });
+  timers.set(++nextId, { callback, due: timerNow() + (Number(delay) || 0) });
   return nextId;
 };
 globalThis.clearTimeout = (id) => timers.delete(id);
@@ -219,7 +219,7 @@ function pumpTimers(limit = nextId) {
   for (const [id, timer] of due) {
     if (timers.get(id) !== timer) continue; // an earlier callback cleared it
     if (timer.interval === undefined) timers.delete(id);
-    else timer.due = Math.max(timer.due + timer.interval, now); // a long stall owes one call, not all it missed
+    else timer.due = (timer.due + timer.interval > now ? timer.due : now) + timer.interval; // a stall owes one call, not all it missed
     timer.callback();
   }
 }
