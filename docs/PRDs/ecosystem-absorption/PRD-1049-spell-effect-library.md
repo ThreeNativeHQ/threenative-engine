@@ -29,7 +29,7 @@ flowchart LR
 ```
 
 - One internal translator (`src/vfx/glsl/`) turns the GLSL of these effects into TSL nodes. It fails closed on a construct that it does not know. It is not exported.
-- The donor modules stay close to their source, in `src/vfx/library/vendor/`, so a later upstream version is a diff.
+- The donor modules stay close to their source, in `vendor/spell-effects/`, so a later upstream version is a diff.
 - Each effect is one factory with typed overrides. A game ships only the effects that it imports.
 
 **Alternatives.** A hand port of 953 programs costs weeks and drifts from the donor. `wgslFn` takes four arguments and no textures in the owned engine. Generated TSL files would freeze the shader text that the effects build from their options.
@@ -49,19 +49,20 @@ flowchart LR
 - [ ] AC-4 [local]: Named overrides are validated and change the effect; a wrong name or value throws. — proof: the same spec
 - [ ] AC-5 [local]: A bundle that imports one effect carries no other effect. — proof: `pnpm exec vitest run packages/core/__tests__/vfx-tree-shake.spec.ts`
 - [ ] AC-6 [local]: A gameplay-words search finds the effects. — proof: `pnpm caps:recall`
-- [ ] AC-7 [local]: A fresh visual judge compares our frames with the donor frames at the same pose and time, and finds no broken effect. — proof: judge verdict on the PR
+- [ ] AC-7 [local]: **Gate before the merge.** A fresh visual judge, who did not write the change, compares every integrated effect with the donor at the same pose and time, two runs of ours, and gives a verdict per effect. Each REGRESSION is fixed and judged again, or the effect leaves the library. — proof: judge verdict per effect on the PR
 - [ ] AC-8 [local]: The effects run on the native desktop engine. — proof: a native capture with a named build
 
 ## Decisions
 
 - 2026-12-27 (João): integrate the library as engine VFX, as with PRD-917 and PRD-1028.
+- 2026-12-27 (João): "need visual judge to prove this shit was added properly, before absorbing to the engine". AC-7 is a merge gate: the PR stays a draft until the judge passes every effect.
 - 2026-12-27 (agent): one translator in core instead of 953 hand ports.
 
 ## Execution Phases
 
 #### Phase 1: The translator draws the donor effects
 
-**Files:** `packages/core/src/vfx/glsl/*`, `packages/core/src/vfx/library/{effect,three}.ts`, `packages/core/src/vfx/library/vendor/*`.
+**Files:** `packages/core/src/vfx/glsl/*`, `packages/core/src/vfx/library/{effect,three}.ts`, `packages/core/vendor/spell-effects/*`.
 
 - [ ] The parser and the lowering have red-green unit tests. — covers AC-2
 - [ ] All integrated effects draw on the owned Wasm engine. — covers AC-2

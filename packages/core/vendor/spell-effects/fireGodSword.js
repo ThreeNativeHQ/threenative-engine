@@ -2377,7 +2377,7 @@ three = __toESM(three, 1);
 					uIntensity: { value: 1 },
 					uCoreColor: { value: this._colCore.clone() },
 					uFlameColor: { value: this._colFlame.clone() },
-					uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) }
+					uPixelRatio: { value: Math.min(globalThis.devicePixelRatio || 1, 2) }
 				},
 				vertexShader: `
         attribute float aSize;

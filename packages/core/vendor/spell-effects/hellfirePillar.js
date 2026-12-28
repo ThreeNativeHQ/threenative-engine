@@ -255,6 +255,11 @@ three = __toESM(three, 1);
 	const _scl = new three.Vector3();
 	const _euler = new three.Euler();
 	const _col = new three.Color();
+	// Changed: the donor keeps shader data in the instance colour. A node material multiplies by that colour.
+	const laneOf = (mesh) => {
+		mesh.geometry = mesh.geometry.clone();
+		mesh.geometry.setAttribute("instanceData", new three.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count * 3), 3).setUsage(three.DynamicDrawUsage));
+	};
 	const _up = new three.Vector3(0, 1, 0);
 	const _dir = new three.Vector3();
 	const _worldPillarPos = new three.Vector3();
@@ -1129,6 +1134,7 @@ three = __toESM(three, 1);
 				uHighlight: { value: colors.highlight }
 			},
 			vertexShader: `
+          attribute vec3 instanceData;
           varying vec3 vNormalW;
           varying vec3 vWorldPos;
           varying vec3 vViewDir;
@@ -1138,9 +1144,7 @@ three = __toESM(three, 1);
           void main() {
             vLocalPos = position;
             vInstData = vec3(1.0);
-            #ifdef USE_INSTANCING_COLOR
-              vInstData = instanceColor;
-            #endif
+            vInstData = instanceData;
 
             mat4 instM = mat4(1.0);
             #ifdef USE_INSTANCING
@@ -1277,6 +1281,7 @@ three = __toESM(three, 1);
 				uSmokeMid: { value: colors.smokeMid }
 			},
 			vertexShader: `
+          attribute vec3 instanceData;
           varying vec3 vShape;
           varying vec3 vNormal;
           varying vec3 vView;
@@ -1284,7 +1289,7 @@ three = __toESM(three, 1);
           varying float vSeed;
 
           void main() {
-            vSeed = instanceColor.r;
+            vSeed = instanceData.r;
             vShape = position;
             vec3 p = position * (1.0 + 0.13 * sin(position.y * 9.0 + position.x * 5.0 + vSeed * 7.0)
                                     + 0.10 * cos(position.z * 8.0 - position.y * 3.0 - vSeed * 9.0));
@@ -1355,11 +1360,12 @@ three = __toESM(three, 1);
 				uSmokeBounce: { value: colors.smokeBounce }
 			},
 			vertexShader: `
+          attribute vec3 instanceData;
           varying vec2 vPuff;
           varying float vSeed;
           void main() {
             vPuff = position.xy;
-            vSeed = instanceColor.r;
+            vSeed = instanceData.r;
             vec4 mv = modelViewMatrix * instanceMatrix[3];
             mv.xy += position.xy * vec2(length(modelMatrix[0].xyz * instanceMatrix[0].x),
                                         length(modelMatrix[1].xyz * instanceMatrix[1].y));
@@ -1558,14 +1564,13 @@ three = __toESM(three, 1);
 				uCoreHot: { value: colors.coreHot }
 			},
 			vertexShader: `
+          attribute vec3 instanceData;
           varying vec2 vUv;
           varying vec3 vInstData;
           void main() {
             vUv = uv;
             vInstData = vec3(1.0);
-            #ifdef USE_INSTANCING_COLOR
-              vInstData = instanceColor;
-            #endif
+            vInstData = instanceData;
             mat4 instM = mat4(1.0);
             #ifdef USE_INSTANCING
               instM = instanceMatrix;
@@ -1977,12 +1982,14 @@ three = __toESM(three, 1);
 				};
 			});
 			this.lavaBurst = new three.InstancedMesh(s.lavaBurstGeo, this.lavaBurstMat, this.lavaBurstLobes.length);
+			laneOf(this.lavaBurst);
 			this.lavaBurst.name = "hellfire-lava-eruption";
 			this.lavaBurst.instanceMatrix.setUsage(three.DynamicDrawUsage);
 			this.lavaBurst.renderOrder = 5;
 			this.lavaBurst.frustumCulled = false;
 			this.lavaBurst.visible = false;
 			this.lavaBurstSmoke = new three.InstancedMesh(s.lavaBurstFlashGeo, this.lavaBurstSmokeMat, this.lavaBurstLobes.length);
+			laneOf(this.lavaBurstSmoke);
 			this.lavaBurstSmoke.name = "hellfire-lava-embersmoke";
 			this.lavaBurstSmoke.instanceMatrix.setUsage(three.DynamicDrawUsage);
 			this.lavaBurstSmoke.renderOrder = 5;
@@ -1990,8 +1997,8 @@ three = __toESM(three, 1);
 			this.lavaBurstSmoke.visible = false;
 			for (let i = 0; i < this.lavaBurstLobes.length; i++) {
 				_col.setRGB(burstRand(), 0, 0);
-				this.lavaBurst.setColorAt(i, _col);
-				this.lavaBurstSmoke.setColorAt(i, _col);
+				_col.toArray(this.lavaBurst.geometry.attributes.instanceData.array, i * 3);
+				_col.toArray(this.lavaBurstSmoke.geometry.attributes.instanceData.array, i * 3);
 			}
 			this.lavaBurstFlash = new three.Mesh(s.lavaBurstFlashGeo, this.lavaBurstFlashMat);
 			this.lavaBurstFlash.name = "hellfire-lava-flash";
@@ -2054,10 +2061,11 @@ three = __toESM(three, 1);
 			this._lightningLastStep = -1;
 			this.MAX_SMOKE = 96;
 			this.smokeInst = new three.InstancedMesh(s.smokeGeo, this.smokeMat, this.MAX_SMOKE);
+			laneOf(this.smokeInst);
 			this.smokeInst.instanceMatrix.setUsage(three.DynamicDrawUsage);
 			this.smokeInst.frustumCulled = false;
-			this.smokeInst.setColorAt(0, _col.setRGB(1, 0, 0));
-			this.smokeInst.instanceColor.setUsage(three.DynamicDrawUsage);
+			_col.setRGB(1, 0, 0).toArray(this.smokeInst.geometry.attributes.instanceData.array, 0 * 3);
+			this.smokeInst.geometry.attributes.instanceData.setUsage(three.DynamicDrawUsage);
 			this.smokeInst.count = 0;
 			this.smokeInst.visible = false;
 			this.group.add(this.smokeInst);
@@ -2101,11 +2109,12 @@ three = __toESM(three, 1);
 			}));
 			this.MAX_SPARKS = 300;
 			this.sparkInst = new three.InstancedMesh(s.sparkGeo, this.sparkMat, this.MAX_SPARKS);
+			laneOf(this.sparkInst);
 			this.sparkInst.instanceMatrix.setUsage(three.DynamicDrawUsage);
 			this.sparkInst.frustumCulled = false;
 			this.sparkInst.renderOrder = 10;
-			this.sparkInst.setColorAt(0, _col.setRGB(0, 0, 0));
-			this.sparkInst.instanceColor.setUsage(three.DynamicDrawUsage);
+			_col.setRGB(0, 0, 0).toArray(this.sparkInst.geometry.attributes.instanceData.array, 0 * 3);
+			this.sparkInst.geometry.attributes.instanceData.setUsage(three.DynamicDrawUsage);
 			this.sparkInst.count = 0;
 			this.sparkInst.visible = false;
 			this.group.add(this.sparkInst);
@@ -2492,7 +2501,7 @@ three = __toESM(three, 1);
 							_scl.set(sc * 1.2, sc * .75, sc * 1.2);
 							_mat.compose(_pos, _quat, _scl);
 							this.smokeInst.setMatrixAt(smokeCount, _mat);
-							this.smokeInst.setColorAt(smokeCount, _col.setRGB(1 - env * .92, .75, 0));
+							_col.setRGB(1 - env * .92, .75, 0).toArray(this.smokeInst.geometry.attributes.instanceData.array, smokeCount * 3);
 							smokeCount++;
 						}
 					}
@@ -2519,7 +2528,7 @@ three = __toESM(three, 1);
 							_scl.set(sc * 1.12, sc * .88, sc * 1.12);
 							_mat.compose(_pos, _quat, _scl);
 							this.smokeInst.setMatrixAt(smokeCount, _mat);
-							this.smokeInst.setColorAt(smokeCount, _col.setRGB(dissolveVal, (1 - u * .45) * dispEnv, 0));
+							_col.setRGB(dissolveVal, (1 - u * .45) * dispEnv, 0).toArray(this.smokeInst.geometry.attributes.instanceData.array, smokeCount * 3);
 							smokeCount++;
 						}
 					}
@@ -2529,7 +2538,7 @@ three = __toESM(three, 1);
 			this.smokeInst.visible = smokeCount > 0;
 			if (smokeCount > 0) {
 				this.smokeInst.instanceMatrix.needsUpdate = true;
-				this.smokeInst.instanceColor.needsUpdate = true;
+				this.smokeInst.geometry.attributes.instanceData.needsUpdate = true;
 			}
 			const rockLimit = Math.min(this.MAX_ROCKS, Math.floor(this.MAX_ROCKS * clamp01(pMult / 1.5)));
 			let rockCount = 0;
@@ -2577,7 +2586,7 @@ three = __toESM(three, 1);
 					_scl.set(s * .6, s * p.stretch * (.7 + pull * 1.1), s * .6);
 					_mat.compose(_pos, _quat, _scl);
 					this.sparkInst.setMatrixAt(sparkCount, _mat);
-					this.sparkInst.setColorAt(sparkCount, _col.setRGB(.65 + pull * .35, Math.sin(u * Math.PI) * .88, 0));
+					_col.setRGB(.65 + pull * .35, Math.sin(u * Math.PI) * .88, 0).toArray(this.sparkInst.geometry.attributes.instanceData.array, sparkCount * 3);
 					sparkCount++;
 				}
 				else {
@@ -2599,7 +2608,7 @@ three = __toESM(three, 1);
 						_scl.set(size * .55, size * (2.7 + p.phase * 1.8), size * .55);
 						_mat.compose(_pos, _quat, _scl);
 						this.sparkInst.setMatrixAt(sparkCount, _mat);
-						this.sparkInst.setColorAt(sparkCount, _col.setRGB(.4 + alpha * .6, alpha, 0));
+						_col.setRGB(.4 + alpha * .6, alpha, 0).toArray(this.sparkInst.geometry.attributes.instanceData.array, sparkCount * 3);
 						sparkCount++;
 					}
 					for (let vIdx = 0; vIdx < vortexMax; vIdx++) {
@@ -2623,7 +2632,7 @@ three = __toESM(three, 1);
 								_scl.set(s * .65, s * (1 + p.stretch * (1 - cool * .5)), s * .65);
 								_mat.compose(_pos, _quat, _scl);
 								this.sparkInst.setMatrixAt(sparkCount, _mat);
-								this.sparkInst.setColorAt(sparkCount, _col.setRGB(clamp01((1 - u * .65) * (1 - cool * .7)), alpha * .9, 0));
+								_col.setRGB(clamp01((1 - u * .65) * (1 - cool * .7)), alpha * .9, 0).toArray(this.sparkInst.geometry.attributes.instanceData.array, sparkCount * 3);
 								sparkCount++;
 							}
 						}
@@ -2653,7 +2662,7 @@ three = __toESM(three, 1);
 									this.sparkInst.setMatrixAt(sparkCount, _mat);
 									const freshness = 1 - clamp01((pillarZ - tz) / 24) * .5;
 									const heat = clamp01((.92 - u * .55) * freshness * (1 - cool * .65));
-									this.sparkInst.setColorAt(sparkCount, _col.setRGB(heat, alpha * .88, 0));
+									_col.setRGB(heat, alpha * .88, 0).toArray(this.sparkInst.geometry.attributes.instanceData.array, sparkCount * 3);
 									sparkCount++;
 								}
 							}
@@ -2665,7 +2674,7 @@ three = __toESM(three, 1);
 			this.sparkInst.visible = sparkCount > 0;
 			if (sparkCount > 0) {
 				this.sparkInst.instanceMatrix.needsUpdate = true;
-				this.sparkInst.instanceColor.needsUpdate = true;
+				this.sparkInst.geometry.attributes.instanceData.needsUpdate = true;
 			}
 		}
 		/** Cleanly disposes all per-instance GPU resources & releases shared asset cache refcount. */
@@ -2674,10 +2683,14 @@ three = __toESM(three, 1);
 			this.disposed = true;
 			for (let i = 0; i < this._materials.length; i++) this._materials[i].dispose();
 			this.lightningGeo.dispose();
+			this.lavaBurst.geometry.dispose();
 			this.lavaBurst.dispose();
+			this.lavaBurstSmoke.geometry.dispose();
 			this.lavaBurstSmoke.dispose();
+			this.smokeInst.geometry.dispose();
 			this.smokeInst.dispose();
 			this.rockInst.dispose();
+			this.sparkInst.geometry.dispose();
 			this.sparkInst.dispose();
 			if (this.group.parent) this.group.parent.remove(this.group);
 			HellfirePillarVFX.releaseSharedAssets();

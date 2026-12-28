@@ -16,6 +16,11 @@ interface INode {
 type Build = (...args: readonly unknown[]) => INode;
 // quality-allow: three types each TSL function by operand type; this file picks operands at run time.
 const T = tsl as unknown as Record<string, Build>;
+// quality-allow: the same table also holds the nodes that are not functions, and `Fn`.
+const table = tsl as unknown as Record<string, INode> & { Fn(body: () => unknown): Build };
+/** `named` finds a TSL constant such as `screenSize`. */
+const named = (name: string): INode => table[name] as INode;
+const fn = (body: () => unknown): Build => table.Fn(body);
 
 interface IValue {
   readonly t: string;
@@ -284,9 +289,10 @@ class Lowering {
         this.#statement(s, frame);
         const flag = frame.flag;
         if (rest.length > 0)
-          (T.If as Build)((T.lessThan as Build)(flag, 0.5), () => {
-            this.#scoped(() => this.#block(rest, frame));
-          });
+          (T.If as Build)(
+            (T.lessThan as Build)(flag, 0.5),
+            this.#later(() => this.#block(rest, frame)),
+          );
         return;
       }
       this.#statement(s, frame);
@@ -304,9 +310,7 @@ class Lowering {
   }
 
   #branch(c: IValue, a: readonly Stmt[], b: readonly Stmt[], frame: IFrame): void {
-    const body = (list: readonly Stmt[]) => () => {
-      this.#scoped(() => this.#block(list, frame));
-    };
+    const body = (list: readonly Stmt[]) => this.#later(() => this.#block(list, frame));
     const made = (T.If as Build)(nodeOf(c), body(a));
     if (b.length > 0) method(made, "Else", body(b));
   }
@@ -364,7 +368,7 @@ class Lowering {
       test.a.name !== d.name ||
       assigned(s.body, this.#unit).has(d.name)
     )
-      return unsupported("this form of for loop");
+      unsupported("this form of for loop");
     const start = this.expr(d.init);
     const end = this.expr(test.b);
     const step =
@@ -373,7 +377,7 @@ class Lowering {
         : next?.k === "set" && next.op === "+"
           ? this.expr(next.v).c
           : undefined;
-    if (step === undefined || start.c === undefined) return unsupported("this for loop step");
+    if (step === undefined || start.c === undefined) unsupported("this for loop step");
     const from = start.c;
     const inclusive = test.op === "<=";
     // The engine counts in whole numbers, so a float index is computed from the count.
@@ -383,7 +387,7 @@ class Lowering {
       const span = (end.c - from) / step;
       count = Math.max(0, inclusive ? Math.floor(span + 1e-6) + 1 : Math.ceil(span - 1e-6));
     } else {
-      if (step !== 1 || !whole) return unsupported("a for loop with this end");
+      if (step !== 1 || !whole) unsupported("a for loop with this end");
       const limit = d.type === "float" ? method(nodeOf(end), "ceil") : nodeOf(end);
       const n = method(
         (T.int as Build)(limit),
@@ -392,23 +396,39 @@ class Lowering {
       );
       count = method(n, "max", (T.int as Build)(0));
     }
+    const body = this.#later((i: INode) => {
+      let index = d.type === "float" ? (T.float as Build)(i) : i;
+      const as = T[d.type === "float" ? "float" : "int"] as Build;
+      if (step !== 1) index = method(index, "mul", as(step));
+      if (from !== 0) index = method(index, "add", as(from));
+      this.declare(d.name, { t: d.type, n: index, fixed: true }, false);
+      this.#block(s.body, frame);
+      if (frame.flag !== undefined && returns(s.body))
+        (T.If as Build)((T.greaterThan as Build)(frame.flag, 0.5), () => {
+          (T.Break as Build)();
+        });
+    });
     (T.Loop as Build)(
       { start: 0, end: count, type: "int", condition: "<" },
-      ({ i }: { i: INode }) => {
-        this.#scoped(() => {
-          let index = d.type === "float" ? (T.float as Build)(i) : i;
-          const as = T[d.type === "float" ? "float" : "int"] as Build;
-          if (step !== 1) index = method(index, "mul", as(step));
-          if (from !== 0) index = method(index, "add", as(from));
-          this.declare(d.name, { t: d.type, n: index, fixed: true }, false);
-          this.#block(s.body, frame);
-        });
-        if (frame.flag !== undefined && returns(s.body))
-          (T.If as Build)((T.greaterThan as Build)(frame.flag, 0.5), () => {
-            (T.Break as Build)();
-          });
-      },
+      ({ i }: { i: INode }) => body(i),
     );
+  }
+
+  /**
+   * The body of an `If` or a `Loop`, in a scope of its own. The owned engine runs it at once, stock
+   * three when it builds the shader: by then the names have gone, so the body keeps them.
+   */
+  #later<A extends readonly unknown[]>(body: (...args: A) => void): (...args: A) => void {
+    const scopes = this.#scopes.map((scope) => new Map(scope));
+    const assigns = [...this.#assigned];
+    return (...args) => {
+      const all = Number.POSITIVE_INFINITY;
+      const outer = this.#scopes.splice(0, all, ...scopes, new Map());
+      const outerAssigns = this.#assigned.splice(0, all, ...assigns);
+      body(...args);
+      this.#scopes.splice(0, all, ...outer);
+      this.#assigned.splice(0, all, ...outerAssigns);
+    };
   }
 
   expr(e: Expr): IValue {
@@ -484,7 +504,10 @@ class Lowering {
     }
     if (to.k === "field") {
       const of = this.expr(to.of);
-      if (of.parts !== undefined) return store(this.#field(of, to.name), value);
+      if (of.parts !== undefined) {
+        store(this.#field(of, to.name), value);
+        return;
+      }
       const lanes = letters(to.name);
       if (to.of.k === "field" && /^[xyzwrgbastpq]+$/.test(to.of.name)) {
         // `p.xyz.y = v` is `p.y = v`.
@@ -492,7 +515,8 @@ class Lowering {
         if (base.parts === undefined) {
           const outer = letters(to.of.name);
           const name = [...lanes].map((c) => outer[LANES.indexOf(c)]).join("");
-          return this.#assign({ k: "field", of: to.of.of, name }, value);
+          this.#assign({ k: "field", of: to.of.of, name }, value);
+          return;
         }
       }
       if (lanes.length === 1) read(nodeOf(of), lanes).assign(nodeOf(value));
@@ -505,7 +529,7 @@ class Lowering {
       }
       return;
     }
-    if (to.k !== "index") return unsupported("this assignment");
+    if (to.k !== "index") unsupported("this assignment");
     const of = this.expr(to.of);
     const at = this.expr(to.at);
     const cells =
@@ -514,8 +538,10 @@ class Lowering {
         t: scalarOf(of.t),
         n: read(nodeOf(of), LANES[i] as string),
       }));
-    if (at.c !== undefined)
-      return store(cells[at.c] ?? unsupported("an index out of range"), value);
+    if (at.c !== undefined) {
+      store(cells[at.c] ?? unsupported("an index out of range"), value);
+      return;
+    }
     cells.forEach((cell, i) => {
       (T.If as Build)(method(nodeOf(at), "equal", (T.int as Build)(i)), () => store(cell, value));
     });
@@ -857,6 +883,21 @@ const decode = (rgb: INode): INode =>
     (T.step as Build)((T.vec3 as Build)(0.04045), rgb),
   );
 
+/** The display value that `added` takes for the picture behind a layer. */
+const BEHIND = 0.25;
+
+/**
+ * The donor sums light in display values, where equal steps look equal. The same sum in linear light
+ * loses the faint layers, so a stack of them goes dark. This is the linear light that takes a mid-dark
+ * picture, of which the layer keeps the share `kept`, to the sum that the donor shows.
+ */
+const added = (rgb: INode, kept: INode | 1): INode => {
+  const behind = (T.vec3 as Build)(BEHIND);
+  const share = (n: INode): INode => (kept === 1 ? n : method(n, "mul", kept));
+  const sum = decode(method(rgb, "add", share(behind)));
+  return method(method(sum, "sub", share(decode(behind))), "max", 0);
+};
+
 const LAST_ENCODE: Stmt = { k: "encode" };
 
 /** Drops a colour conversion that ends `main()`: the caller then keeps the linear colour as it is. */
@@ -880,13 +921,20 @@ export interface IShaderInput {
   /** Reads a geometry attribute. */
   readonly attribute: (name: string, type: string) => unknown;
   readonly instance: (() => unknown) | undefined;
+  readonly blend: ShaderBlend;
 }
+
+/**
+ * How a layer meets the picture: `add` and `add-alpha` add the colour, the second one scaled by its
+ * alpha. In `over` the shader has multiplied its colour by alpha already, in `mix` the GPU does it.
+ */
+export type ShaderBlend = "add" | "add-alpha" | "over" | "mix";
 
 function bind(lowering: Lowering, unit: IUnit, input: IShaderInput): void {
   for (const d of unit.uniforms)
     lowering.declare(d.name, input.uniform(d.name, d.type, d.length), false);
-  const model = T.modelWorldMatrix as unknown as INode;
-  const view = T.cameraViewMatrix as unknown as INode;
+  const model = named("modelWorldMatrix");
+  const view = named("cameraViewMatrix");
   const builtins: Record<string, IValue> = {
     cameraPosition: nodeValue("vec3", T.cameraPosition),
     projectionMatrix: nodeValue("mat4", T.cameraProjectionMatrix),
@@ -910,11 +958,11 @@ export function lowerPair(input: IShaderInput): {
     varyings.map((v) => [v.name, (T.varyingProperty as Build)(v.type, `v_${v.name}`)]),
   );
   const pointCoord = (T.varyingProperty as Build)("vec2", "v_pointCoord");
-  const vertex = (T.Fn as unknown as (body: () => unknown) => Build)(() => {
+  const vertex = fn(() => {
     const lowering = new Lowering(input.vertex, true);
     bind(lowering, input.vertex, input);
-    const model = T.modelWorldMatrix as unknown as INode;
-    const view = T.cameraViewMatrix as unknown as INode;
+    const model = named("modelWorldMatrix");
+    const view = named("cameraViewMatrix");
     const modelView = method(view, "mul", model);
     lowering.declare("modelViewMatrix", nodeValue("mat4", modelView), false);
     const text = JSON.stringify([...input.vertex.functions.values()]);
@@ -930,7 +978,7 @@ export function lowerPair(input: IShaderInput): {
       ...input.vertex.attributes.map((d): [string, string] => [d.name, d.type]),
     ]);
     for (const [name, type] of attributes) {
-      if (name === "instanceMatrix" || name === "instanceColor") continue;
+      if (name === "instanceMatrix") continue;
       const from = input.points && name === "position" ? "pointPosition" : name;
       if (text.includes(`"${name}"`))
         lowering.declare(name, nodeValue(type, input.attribute(from, type)), false);
@@ -940,12 +988,6 @@ export function lowerPair(input: IShaderInput): {
         return unsupported("instanceMatrix without an InstancedMesh");
       lowering.declare("instanceMatrix", nodeValue("mat4", input.instance()), false);
     }
-    if (text.includes('"instanceColor"'))
-      lowering.declare(
-        "instanceColor",
-        nodeValue("vec3", input.attribute("instanceColor", "vec3")),
-        false,
-      );
     if (text.includes('"gl_InstanceID"'))
       lowering.declare("gl_InstanceID", nodeValue("int", (T.int as Build)(T.instanceIndex)), false);
     const position = lowering.variable(zero("vec4"));
@@ -969,7 +1011,7 @@ export function lowerPair(input: IShaderInput): {
     }
     return nodeOf(position);
   })();
-  const color = (T.Fn as unknown as (body: () => unknown) => Build)(() => {
+  const color = fn(() => {
     const lowering = new Lowering(fragment, false);
     bind(lowering, fragment, input);
     for (const v of fragment.varyings) {
@@ -981,8 +1023,8 @@ export function lowerPair(input: IShaderInput): {
     const text = JSON.stringify([...fragment.functions.values()]);
     if (text.includes('"gl_FragCoord"')) {
       // WebGL counts pixel rows from the bottom.
-      const at = T.screenCoordinate as unknown as INode;
-      const height = read(T.screenSize as unknown as INode, "y");
+      const at = named("screenCoordinate");
+      const height = read(named("screenSize"), "y");
       lowering.declare(
         "gl_FragCoord",
         nodeValue(
@@ -998,7 +1040,18 @@ export function lowerPair(input: IShaderInput): {
     const node = nodeOf(out);
     // The donor canvas holds 0 to 1 per layer, and blends there. Keep that ceiling in linear light.
     const rgb = method(read(node, "xyz"), "clamp", 0, 1);
-    return (T.vec4 as Build)(linear ? rgb : decode(rgb), method(read(node, "w"), "clamp", 0, 1));
+    const alpha = method(read(node, "w"), "clamp", 0, 1);
+    const { blend } = input;
+    if (blend !== "mix") {
+      const shown = linear ? encode(rgb) : rgb;
+      if (blend === "over")
+        return (T.vec4 as Build)(added(shown, (T.oneMinus as Build)(alpha)), alpha);
+      return (T.vec4 as Build)(
+        added(blend === "add" ? shown : method(shown, "mul", alpha), 1),
+        blend === "add" ? alpha : 1,
+      );
+    }
+    return (T.vec4 as Build)(linear ? rgb : decode(rgb), alpha);
   })();
   return { vertex, color };
 }

@@ -4,9 +4,12 @@
  * its meshes, because the effects edit their shader text until then.
  */
 import {
+  AdditiveBlending,
   BufferAttribute,
   type BufferGeometry,
   Color,
+  type ColorRepresentation,
+  CustomBlending,
   DataTexture,
   Float32BufferAttribute,
   InstancedBufferAttribute,
@@ -16,16 +19,27 @@ import {
   Matrix3,
   Matrix4,
   Mesh,
+  NoBlending,
   type Object3D,
+  OneFactor,
+  OneMinusSrcAlphaFactor,
   SRGBColorSpace,
+  SrcAlphaFactor,
   type Texture,
   Vector2,
   Vector3,
   Vector4,
+  ZeroFactor,
 } from "three";
 import * as tsl from "three/tsl";
 import { MeshBasicNodeMaterial, type Node } from "three/webgpu";
-import { type UniformSource, constantValue, lowerPair, nodeValue } from "./lower.js";
+import {
+  type ShaderBlend,
+  type UniformSource,
+  constantValue,
+  lowerPair,
+  nodeValue,
+} from "./lower.js";
 import { type IUnit, parseGlsl } from "./parse.js";
 
 export interface IShaderUniform {
@@ -64,9 +78,13 @@ export class ShaderMaterial extends MeshBasicNodeMaterial {
     const { uniforms, vertexShader, fragmentShader, defines, ...state } = parameters;
     this.#parameters = state;
     this.fog = false;
+    // As in three's ShaderMaterial: a transparent double-sided mesh draws once, in index order.
+    this.forceSinglePass = true;
     for (const [key, value] of Object.entries(state)) {
       if (value === undefined || SKIPPED.test(key)) continue;
-      Reflect.set(this, key, value);
+      const now: unknown = Reflect.get(this, key);
+      if (now instanceof Color) now.set(value as ColorRepresentation);
+      else Reflect.set(this, key, value);
     }
     this.uniforms = uniforms ?? {};
     this.vertexShader = vertexShader ?? "";
@@ -88,7 +106,6 @@ export class ShaderMaterial extends MeshBasicNodeMaterial {
       uniforms[name] = { value: copy ? value.clone() : value };
     }
     const { vertexShader, fragmentShader, defines } = this;
-    // quality-allow: three types clone() as `this`; a subclass of this class does not exist.
     return new ShaderMaterial({
       ...this.#parameters,
       uniforms,
@@ -127,11 +144,16 @@ function live(uniform: IShaderUniform, make: (value: unknown) => IUniformNode): 
   return node;
 }
 
+/** three types a TSL node by its operand types. Here they come from GLSL text, at run time. */
+const typed = <T>(value: unknown): T => value as T;
+
 /** WebGL reads black from a sampler with no texture. */
 const black = new DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
 black.needsUpdate = true;
 function textureUniform(value: unknown): IUniformNode {
-  const node = tsl.texture((value as Texture | null) ?? black) as unknown as IUniformNode;
+  const node = typed<IUniformNode & { sample(uv: unknown): unknown }>(
+    tsl.texture((value as Texture | null) ?? black),
+  );
   return {
     get value() {
       return node.value === black ? null : node.value;
@@ -139,20 +161,22 @@ function textureUniform(value: unknown): IUniformNode {
     set value(next) {
       node.value = next ?? black;
     },
-    sample: (uv: unknown) => (node as unknown as { sample(uv: unknown): unknown }).sample(uv),
+    sample: (uv: unknown) => node.sample(uv),
   } as IUniformNode;
 }
 
 const VECTORS = [() => 0, () => new Vector2(), () => new Vector3(), () => new Vector4()] as const;
 /** GLSL takes an array uniform as numbers, as one flat list or as a list of vectors. */
 function copyList(to: (number | Vector4)[], from: unknown, lanes: number): void {
-  const source = from as ArrayLike<number | Vector4>;
+  const source = from as ArrayLike<number | Vector4 | Color>;
   for (let i = 0; i < to.length; i++) {
     const target = to[i];
-    if (typeof target !== "object") to[i] = (source[i] as number | undefined) ?? 0;
-    else if (typeof source[0] === "object")
-      target.copy((source[i] as Vector4 | undefined) ?? target);
-    else target.fromArray(source as ArrayLike<number>, i * lanes);
+    const item = source[i];
+    if (typeof target !== "object") to[i] = (item as number | undefined) ?? 0;
+    else if (item instanceof Color) target.set(item.r, item.g, item.b, 1);
+    else if (typeof item === "object") target.copy(item);
+    else if (typeof source[0] !== "object")
+      target.fromArray(source as ArrayLike<number>, i * lanes);
   }
 }
 
@@ -169,7 +193,7 @@ function uniformSource(material: ShaderMaterial): UniformSource {
         fixed: true,
         // WebGL counts rows from the bottom.
         texture: (uv) => {
-          const at = uv as unknown as { x: Node<"float">; y: Node<"float"> };
+          const at = typed<{ x: Node<"float">; y: Node<"float"> }>(uv);
           return tsl.viewportSharedTexture(tsl.vec2(at.x, at.y.oneMinus())) as never;
         },
       };
@@ -179,7 +203,7 @@ function uniformSource(material: ShaderMaterial): UniformSource {
         throw new Error(`TN_VFX_GLSL: the uniform ${name} has no value`);
       const lanes = Number(/[234]$/.exec(type)?.[0] ?? 1);
       if (lanes === 1) return constantValue(0, type);
-      return nodeValue(type, (tsl as unknown as Record<string, (v: number) => unknown>)[type]?.(0));
+      return nodeValue(type, typed<Record<string, (v: number) => unknown>>(tsl)[type]?.(0));
     }
     if (type === "sampler2D") {
       const node = live(uniform, textureUniform) as {
@@ -197,7 +221,7 @@ function uniformSource(material: ShaderMaterial): UniformSource {
     if (length !== 0) {
       const lanes = Number(/[234]$/.exec(type)?.[0] ?? 1);
       const list = Array.from({ length }, () => VECTORS[lanes - 1]?.() ?? 0);
-      const array = tsl.uniformArray(list as never) as unknown as { element(i: number): unknown };
+      const array = typed<{ element(i: number): unknown }>(tsl.uniformArray(list as never));
       const copy = (): void => copyList(list as (number | Vector4)[], uniform.value, lanes);
       copy();
       material.copies.push(copy);
@@ -209,7 +233,7 @@ function uniformSource(material: ShaderMaterial): UniformSource {
     }
     const node = live(uniform, (value) => {
       if (type === "bool" || typeof value === "boolean")
-        return tsl.uniform(value as never) as unknown as IUniformNode;
+        return typed<IUniformNode>(tsl.uniform(value as never));
       return (
         type === "int" ? tsl.uniform(value as never, "int") : tsl.uniform(value as never)
       ) as never;
@@ -251,23 +275,28 @@ function parse(source: string, defines: Record<string, unknown>): IUnit {
   return unit;
 }
 
+/** Where a stream of random numbers stands. */
+export interface IRandomState {
+  at: number;
+}
+let stream: IRandomState = { at: 1 };
 /** The numbers that the vendored modules draw instead of `Math.random`, so a seed repeats. */
-let draw = 0;
 export function random(): number {
   // mulberry32
-  draw = (draw + 0x6d2b79f5) | 0;
-  let t = Math.imul(draw ^ (draw >>> 15), 1 | draw);
+  stream.at = (stream.at + 0x6d2b79f5) | 0;
+  const { at } = stream;
+  let t = Math.imul(at ^ (at >>> 15), 1 | at);
   t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
-/** Runs `make` with the random numbers of `seed`. */
-export function seeded<R>(seed: number, make: () => R): R {
-  const outer = draw;
-  draw = seed | 0;
+/** Runs `call` with the random numbers of one effect. */
+export function randomFrom<R>(state: IRandomState, call: () => R): R {
+  const outer = stream;
+  stream = state;
   try {
-    return make();
+    return call();
   } finally {
-    draw = outer;
+    stream = outer;
   }
 }
 
@@ -293,6 +322,8 @@ export class PointQuads extends Mesh {
     }
     quads.instanceCount = points.getAttribute("position").count;
     this.frustumCulled = false;
+    // An effect that keeps its own reference disposes the geometry that it gave.
+    points.addEventListener("dispose", () => quads.dispose());
   }
 
   sync(): void {
@@ -304,8 +335,36 @@ export class PointQuads extends Mesh {
   }
 }
 
+/**
+ * Reads the blend mode, and sets the factors for a colour that is final. A node material multiplies
+ * by alpha for `premultipliedAlpha`; the GLSL of the donor has done that already.
+ */
+function blendOf(material: ShaderMaterial): ShaderBlend {
+  const { blending, premultipliedAlpha } = material;
+  if (!material.transparent || blending === NoBlending) return "mix";
+  const custom = blending === CustomBlending;
+  const whole = custom ? material.blendSrc === OneFactor : premultipliedAlpha;
+  const adds = custom ? material.blendDst === OneFactor : blending === AdditiveBlending;
+  material.premultipliedAlpha = false;
+  if (!adds && !whole) return "mix";
+  if (!custom) {
+    material.blending = CustomBlending;
+    // A shader that takes the material opacity still has it in its alpha.
+    material.blendSrc = whole ? OneFactor : SrcAlphaFactor;
+    material.blendDst = adds ? OneFactor : OneMinusSrcAlphaFactor;
+    // The canvas keeps its own alpha.
+    material.blendSrcAlpha = adds ? ZeroFactor : OneFactor;
+    material.blendDstAlpha = material.blendDst;
+  }
+  if (!adds) return "over";
+  return whole ? "add" : "add-alpha";
+}
+
 function build(mesh: Mesh, material: ShaderMaterial): void {
   const instanced = (mesh as Partial<InstancedMesh>).isInstancedMesh === true;
+  // A node material multiplies its result by the instance colour. A GLSL shader does not.
+  if (instanced && (mesh as InstancedMesh).instanceColor !== null)
+    throw new Error("TN_VFX_GLSL: keep shader data in a geometry attribute, not in instanceColor.");
   const program = {
     uniforms: material.uniforms,
     vertexShader: material.vertexShader,
@@ -313,32 +372,29 @@ function build(mesh: Mesh, material: ShaderMaterial): void {
     outputColorSpace: SRGBColorSpace,
   };
   // Some effects finish their text in the hook that three calls before it compiles.
-  (material.onBeforeCompile as unknown as (program: unknown) => void)(program);
+  typed<(program: unknown) => void>(material.onBeforeCompile)(program);
   // GLSL writes the whole alpha. Only a shader that takes the material colour takes its opacity too.
   if (!program.fragmentShader.includes("materialColor")) material.opacityNode = tsl.float(1);
   const defines = {
     ...material.defines,
     ...(instanced ? { USE_INSTANCING: "" } : {}),
-    ...(instanced && (mesh as InstancedMesh).instanceColor ? { USE_INSTANCING_COLOR: "" } : {}),
   };
   const vertex = parse(program.vertexShader, defines);
-  const colors = instanced ? (mesh as InstancedMesh).instanceColor : null;
   // WebGL reads an attribute that the geometry lacks as zero. WebGPU refuses the draw.
   for (const { name, type } of vertex.attributes) {
-    if (name === "instanceMatrix" || name === "instanceColor") continue;
+    if (name === "instanceMatrix") continue;
     if (mesh.geometry.getAttribute(name) !== undefined || name === "color") continue;
     const lanes = Number(/[234]$/.exec(type)?.[0] ?? 1);
     const { count } = mesh.geometry.getAttribute("position");
     mesh.geometry.setAttribute(name, new BufferAttribute(new Float32Array(count * lanes), lanes));
   }
-  if (colors !== null && vertex.attributes.some(({ name }) => name === "instanceColor"))
-    mesh.geometry.setAttribute("instanceColor", colors);
   const made = lowerPair({
     vertex,
     fragment: parse(program.fragmentShader, defines),
     uniform: uniformSource(material),
     attribute: (name, type) => tsl.attribute(name, type as never),
     points: mesh instanceof PointQuads,
+    blend: blendOf(material),
     instance: instanced ? () => instanceMatrix(mesh as InstancedMesh) : undefined,
   });
   material.vertexNode = made.vertex as never;

@@ -114,7 +114,10 @@ Changing that containment is a `CHARTER.md` question, not an implementation deta
   `@threenative/core/vfx` ship a stock look with named overrides on each call. In `src/vfx/`, the
   recipes are particle data and `src/vfx/volumes/` holds the 14 volumetric effects (PRD-1028). Each
   volume is one `Group` with an absolute clock, no per-frame history on the GPU and no scene-depth
-  read, so it needs no compute support.
+  read, so it needs no compute support. `src/vfx/library/` holds the 104 spell effects of PRD-1049:
+  `packages/core/vendor/spell-effects/` is donor code with its GLSL, `effect.ts` checks the overrides and feeds the clock, and
+  `src/vfx/glsl/` turns the GLSL into TSL when an effect is made. The translator is internal, takes only
+  what those effects use, and throws `TN_VFX_GLSL` on the rest.
 - **React from the main entry or scene graph.** The optional `@threenative/core/react` subpath is
   UI plumbing: its peer dependencies are optional, the main entry cannot reach it, and it renders
   generated game appearance into `CanvasLayer`. Core stays consumable from R3F; React never owns
