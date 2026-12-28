@@ -7073,7 +7073,7 @@
 "stream instanced props of any baked mesh round the player without one draw per prop"
 ],
 "source": "node_modules/@threenative/core/src/scatter-field.ts",
-"summary": "Stream instanced copies of any baked mesh around a follow point, with distance thinning and levels of detail, from the game's own placement rule.",
+"summary": "Stream instanced copies of any baked mesh around a follow point, with distance thinning and levels of detail, from the game's own placement rule. `ScatterField3D.inTurns(groups)` updates one field of each group per frame, since each field builds at least one tile per update whatever its budget.",
 "supersedes": [],
 "symbol": "ScatterField3D"
 },

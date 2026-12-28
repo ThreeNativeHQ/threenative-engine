@@ -1753,7 +1753,8 @@ export type { IScatterGroup, IScatterView, ScatterEmit } from "./gpu-scatter.js"
 
 /**
  * Stream instanced copies of any baked mesh around a follow point, with distance thinning and levels
- * of detail, from the game's own placement rule.
+ * of detail, from the game's own placement rule. `ScatterField3D.inTurns(groups)` updates one field
+ * of each group per frame, since each field builds at least one tile per update whatever its budget.
  * @situation scatter fallen logs, twigs, leaf litter, stones and ferns over a forest floor
  * @situation scatter fallen logs, twigs and leaf litter on the forest floor
  * @situation stream instanced props around the player without one draw per prop
