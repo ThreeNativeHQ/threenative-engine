@@ -108,11 +108,11 @@ performance claim for the private 2 km map, whose own PRD owns that run.
 - [ ] AC-5 [local; actor: agent]: the same run keeps its residency assertions and reports 0 failed loads, with the new `maxFrameMs` performance key failing when the ceiling is exceeded (red control at 1 ms) — proof: `pnpm --filter @threenative/core test` + the playtest above — Evidence: pending.
 - [ ] AC-6 [local; actor: agent; needs a built desktop host]: the same scenario runs `--target desktop` with matching residency counts and 0 failures; the frame ceiling is not claimed for the native lane — proof: `node packages/playtest/dist/runner/cli.js examples/abyss-framework/playtests/world-flythrough.desktop.playtest.json --target desktop --executable <pkg>` — Evidence: pending.
 - [ ] AC-7 [local; actor: agent]: after the start, a presented gap over 50 ms gives one `TN_FRAME_HITCH` report that names the work, its object, its size and the function that started it, at most one report per second; time that nothing measured stays `unsampled` — proof: `pnpm exec vitest run packages/core/__tests__/freeze-log.spec.ts packages/core/__tests__/frame-hitch-cause.spec.ts` — Evidence: pending.
-- [ ] AC-8 [local; actor: agent; needs the NVIDIA card]: the report costs less than 0.05 ms per frame, on against off in turns, 3 runs each — proof: paired run through `tools/capture-lock.sh` — Evidence: pending.
-- [ ] AC-9 [local; actor: agent; needs the NVIDIA card]: in an Omaha Beach test copy, at least 9 of the 10 longest freezes on the walk to Trévières name the same function and object as a CPU profile of the same run — proof: the walk plus a `.cpuprofile` — Evidence: pending.
-- [ ] AC-10 [local; actor: agent]: a playtest can bound the largest gap (`maxFrameMs`) and the number of gaps over 50 ms (`maxFreezes`) — proof: `pnpm exec vitest run packages/playtest/__tests__` for the performance evaluator — Evidence: pending.
+- [ ] AC-8 [local; actor: agent; needs the NVIDIA card]: the report costs less than 0.05 ms per frame, on against off in turns, 3 runs each — proof: paired run through `tools/capture-lock.sh` — Evidence: 2026-12-28: on against off in one game does not decide (+0.14 ms, 95 % range -0.18 to +0.48). The direct count in the running game gives about 0.001 ms per normal picture (0.95 notes of 1.05 microseconds). Open until the changed proof is accepted.
+- [ ] AC-9 [local; actor: agent; needs the NVIDIA card]: in an Omaha Beach test copy, at least 9 of the 10 longest freezes on the walk to Trévières name the same function and object as a CPU profile of the same run — proof: the walk plus a `.cpuprofile` — Evidence: 2026-12-27: FAILED, 6 of 9, 5 of 10 and 6 of 10. A second gate (110 ms or more, at most 1 wrong) failed too, 9 of 13. The report now lists the three largest parts and names no single culprit.
+- [x] AC-10 [local; actor: agent]: a playtest can bound the largest gap (`maxFrameMs`) and the number of gaps over 50 ms (`maxFreezes`) — proof: `pnpm exec vitest run packages/playtest/__tests__` for the performance evaluator — Evidence: 2026-12-27 at `0c995de959`: `freeze-bound.spec.ts` passes.
 - [ ] AC-11 [local; actor: agent]: after the start, geometry that is new to the scene goes to the GPU over several frames under one shared upload limit with textures; what the camera sees goes first, and a camera cut or a covered screen has no limit — proof: `native-engine-render-database-test` and `native-engine-geometry-cache-test` — Evidence: pending.
-- [ ] AC-12 [local; actor: agent; needs the NVIDIA card]: the largest gap on the Omaha walk is smaller than on the old engine, 3 runs each in turns, and a small model does not appear later — proof: paired run plus captures — Evidence: pending.
+- [ ] AC-12 [local; actor: agent; needs the NVIDIA card]: the largest gap on the Omaha walk is smaller than on the old engine, 3 runs each in turns, and a small model does not appear later — proof: paired run plus captures — Evidence: 2026-12-28: NO GAIN for the early uploads. Two clean pairs, freezes over 50 ms: 60 against 57, then 36 against 123.
 
 ## Integration Ledger
 
@@ -181,19 +181,19 @@ the frame left free (`packages/core/src/streaming.ts`, `noteSliceFrame`). Phase 
 **Files:** `packages/core/src/profiling/{frame-events,hitch-cause,freeze-log}.ts`, `frame-budget.ts`, `game-frame-loop.ts`, `telemetry.ts`, the C++ upload sites, `packages/create-threenative/src/{freeze-report,web-brand}.ts`, `packages/playtest/src/evaluators/render-evidence.ts`.
 The report stays on this computer (owner, 2026-12-27: "keep this one local, it will be too much. make it visible for the agent doing work"). The page posts to its own dev or preview server. The server writes `.threenative/performance/freezes.jsonl` and `REPORT.md` in the checkout that serves the game.
 
-- [ ] `TN_FRAME_HITCH` is in `NON_FAULT_MARKERS`, so no freeze goes to ThreeNative. proof: `telemetry.spec.ts`
-- [ ] A gap over 50 ms after the start is reported with its work, object, size and caller. A normal frame pays one comparison. proof: `freeze-log.spec.ts`, `frame-hitch-cause.spec.ts`
+- [x] `TN_FRAME_HITCH` is in `NON_FAULT_MARKERS`, so no freeze goes to ThreeNative. proof: `telemetry.spec.ts` — 2026-12-27 at `0c995de959`: the spec files of this phase pass, 153 of 153 with their neighbors.
+- [x] A gap over 50 ms after the start is reported with its work, object, size and caller. A normal frame pays one comparison. proof: `freeze-log.spec.ts`, `frame-hitch-cause.spec.ts` — 2026-12-27 at `0c995de959`: the spec files of this phase pass, 153 of 153 with their neighbors.
 - [ ] The engine labels its own costly work: geometry upload, texture upload, shader build, merge, instance build, projection build. proof: `freeze-log.spec.ts` and a native test
-- [ ] The `long-animation-frame` entries of the browser are joined to the freeze that they overlap. proof: `freeze-log.spec.ts`
-- [ ] Steady slowness: a window of 5 s or more over the target gives its top 3 costs. proof: `freeze-log.spec.ts`
-- [ ] A built game keeps its last 50 freezes in memory, sends nothing and shows them with `__tnFreezes()`. proof: `freeze-log.spec.ts`
-- [ ] The local server checks address, host, origin, size and schema, maps each position to the source line, and escapes page text. proof: `freeze-report.spec.ts`
-- [ ] `REPORT.md` has at most 10 open causes: what, where, why, fix, check. NEW, old, back and noisy are marked. proof: `freeze-report.spec.ts`
-- [ ] The files clean themselves: 1 MB, 7 days, fixed and vanished causes leave, a foreign file survives, no symbolic link is followed. proof: `freeze-report.spec.ts`
-- [ ] Playtest keys `maxFrameMs` and `maxFreezes`, both fail closed. proof: `pnpm --filter @threenative/playtest test`
-- [ ] AC-8 and AC-9 measured, and the first real Omaha report is with the manager. proof: paired runs on the NVIDIA card
-- [ ] A fresh agent with one report and nothing else opens the right function and names the right fix, for 3 real causes. proof: three transcripts
-- [ ] The hook adds at most 5 lines, and only for a new or worse cause. `dev`, `build` and `playtest` print the same lines. proof: `freeze-report.spec.ts`
+- [x] The `long-animation-frame` entries of the browser are joined to the freeze that they overlap. proof: `freeze-log.spec.ts` — 2026-12-27 at `0c995de959`: the spec files of this phase pass, 153 of 153 with their neighbors.
+- [x] Steady slowness: a window of 5 s or more over the target gives its top 3 costs. proof: `freeze-log.spec.ts` — 2026-12-27 at `0c995de959`: the spec files of this phase pass, 153 of 153 with their neighbors.
+- [x] A built game keeps its last 50 freezes in memory, sends nothing and shows them with `__tnFreezes()`. proof: `freeze-log.spec.ts` — 2026-12-27 at `0c995de959`: the spec files of this phase pass, 153 of 153 with their neighbors.
+- [x] The local server checks address, host, origin, size and schema, maps each position to the source line, and escapes page text. proof: `freeze-report.spec.ts` — 2026-12-27 at `0c995de959`: the spec files of this phase pass, 153 of 153 with their neighbors.
+- [x] `REPORT.md` has at most 10 open causes: what, where, why, fix, check. NEW, old, back and noisy are marked. proof: `freeze-report.spec.ts` — 2026-12-27 at `0c995de959`: the spec files of this phase pass, 153 of 153 with their neighbors.
+- [x] The files clean themselves: 1 MB, 7 days, fixed and vanished causes leave, a foreign file survives, no symbolic link is followed. proof: `freeze-report.spec.ts` — 2026-12-27 at `0c995de959`: the spec files of this phase pass, 153 of 153 with their neighbors.
+- [x] Playtest keys `maxFrameMs` and `maxFreezes`, both fail closed. proof: `pnpm --filter @threenative/playtest test` — 2026-12-27 at `0c995de959`: the spec files of this phase pass, 153 of 153 with their neighbors.
+- [ ] AC-8 and AC-9 measured, and the first real Omaha report is with the manager. proof: paired runs on the NVIDIA card — 2026-12-28: both measured, AC-9 failed. The Omaha reports are with the manager.
+- [ ] A fresh agent with one report and nothing else opens the right function and names the right fix, for 3 real causes. proof: three transcripts — 2026-12-27: 2 of 3, so open.
+- [ ] The hook adds at most 5 lines, and only for a new or worse cause. `dev`, `build` and `playtest` print the same lines. proof: `freeze-report.spec.ts` — On hold: the naming gates failed. It needs the word of the owner.
 - [ ] MCP answer, only if the fresh agent needs it.
 
 #### Phase 5: One upload limit per frame
@@ -204,7 +204,7 @@ The report stays on this computer (owner, 2026-12-27: "keep this one local, it w
 #### Phase 6: New things are on the GPU before the camera needs them
 
 **Status:** NOT STARTED
-- [ ] New geometry outside the view goes up over several frames. In view goes first. A camera cut or a covered screen lifts the limit. proof: native tests
+- [ ] New geometry outside the view goes up over several frames. In view goes first. A camera cut or a covered screen lifts the limit. proof: native tests — 2026-12-28: built and tested, but no gain in Omaha. Moved to the branch `feat/early-uploads` (`b07253107f`).
 - [ ] A small model does not appear later (control). proof: native test and Omaha captures
 
 #### Phase 7: Merge and instance builds in slices
