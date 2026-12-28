@@ -291,27 +291,21 @@ function exportMaterial(material, cache, disposables) {
   return out;
 }
 
-// A copy of an (indexed) geometry with every triangle's winding reversed and the
-// SAME vertex normals. Paired with the original it makes a single-sided card that
-// shows the same outward (dome) normal from both sides — see singleSidedCards.
-function reversedWinding(geo) {
-  const r = geo.clone();
-  const a = r.index.array.slice();
-  for (let i = 0; i < a.length; i += 3) { const t = a[i + 1]; a[i + 1] = a[i + 2]; a[i + 2] = t; }
-  r.setIndex(new BufferAttribute(a, 1));
-  return r;
+// Both windings of an (indexed) geometry's triangles over the SAME vertices, in place: a single-sided card that shows the
+// same outward (dome) normal from both sides — see singleSidedCards.
+function bothWindings(geo) {
+  const a = geo.index.array, both = new a.constructor(a.length * 2);
+  both.set(a);
+  for (let i = 0; i < a.length; i += 3) both.set([a[i], a[i + 2], a[i + 1]], a.length + i);
+  geo.setIndex(new BufferAttribute(both, 1));
 }
 
-// Opt-in single-sided dome-card export (leaf material userData.exportSingleSided,
-// set from foliage.singleSidedExport). The live shader shades both faces of a
-// card with the OUTWARD canopy-dome normal, but a glTF `doubleSided` material
-// makes a conformant renderer flip the normal on the back face — so half of the
-// exported crown's card faces shade as if they faced into the canopy. For
-// opted-in species the dome-bent card piles are written as BOTH windings with
-// the same outward normals, and the leaf material is exported single-sided
-// (doubleSided: false) through a per-export copy: each face carries the normal
-// the app shades it with. Fruit (solid, bend 0) is kept as is. Species without
-// the flag export byte-identically.
+// Single-sided dome-card export (leaf material userData.exportSingleSided, set by makeFoliageMaterial). The live shader
+// shades both faces of a card with the OUTWARD canopy-dome normal, but a glTF `doubleSided` material makes a conformant
+// renderer flip the normal on the back face — so half of the exported crown's card faces shade as if they faced into the
+// canopy. The dome-bent leaves are written as BOTH windings with the same outward normals, and the leaf material is
+// exported single-sided (doubleSided: false) through a per-export copy: each face carries the normal the app shades it
+// with. Fruit (solid, bend 0) is kept as is.
 const singleSidedCards = (material) => !!material?.userData?.exportSingleSided;
 
 // A FrontSide copy of an opted-in material, so the export never touches the
@@ -340,8 +334,8 @@ function seatsOf(meshes, all = true) {
 
 // Rebuild the LOD tree as plain groups with baked geometry: per level one
 // `_branches` mesh and one `_leaves` mesh (material groups keep card variants).
-// `far` and `plainOf`: see exportGLB.
-function buildExportTree(lodRoot, far, plainOf) {
+// `far`, `plainOf` and `shade`: see exportGLB.
+function buildExportTree(lodRoot, far, plainOf, shade) {
   const root = new Group();
   root.name = lodRoot.name;
   root.position.copy(lodRoot.position);
@@ -402,6 +396,11 @@ function buildExportTree(lodRoot, far, plainOf) {
         geo.computeBoundingBox();
         bendNormals(geo, 0.85, geo.boundingBox.getCenter(new Vector3()).setY(geo.boundingBox.min.y - 0.5));
       }
+      // leaves in one merged mesh (the willow's curtains) turn their dome normals round no more than cards
+      if (singleSidedCards(mesh.material)) {
+        if (geo === mesh.geometry) disposables.push(geo = geo.clone());
+        bothWindings(geo);
+      }
       const out = new Mesh(geo, asExported(mesh, src.name));
       out.name = mesh.name || `${src.name}_branches${written.length > 2 ? `_${i}` : ''}`;
       out.snow = snow;
@@ -424,13 +423,9 @@ function buildExportTree(lodRoot, far, plainOf) {
         const domeOrigin = im.boundingSphere.center.clone();
         domeOrigin.y = im.boundingBox.min.y - 0.5;
         const bend = im.name === 'fruit' ? 0 : 0.85;
-        let merged = mergeGeometries(expandInstances(im, bend, domeOrigin), false);
+        const merged = mergeGeometries(expandInstances(im, bend, domeOrigin), false);
         disposables.push(merged);
-        if (bend > 0 && singleSidedCards(im.material)) {
-          const back = reversedWinding(merged);
-          merged = mergeGeometries([merged, back], false);
-          disposables.push(back, merged);
-        }
+        if (bend > 0 && singleSidedCards(im.material)) bothWindings(merged);
         return { geo: merged, material: asExported(im, src.name) };
       });
       let grouped = piles;
@@ -456,6 +451,7 @@ function buildExportTree(lodRoot, far, plainOf) {
       lg.add(leaves);
     }
 
+    shade?.(lg);
     root.add(lg);
   }
   // Opted-in dome-card materials export single-sided via per-export copies.
@@ -476,10 +472,11 @@ function buildExportTree(lodRoot, far, plainOf) {
 // The engine pack (engine-pack.js) hands in two things of its own: `far`, an
 // impostor level (createImpostor) to write in place of the tree's, and `plainOf`,
 // (material, plant, mesh name) -> its plain glTF copy (engine-materials.js).
-export async function exportGLB(object3d, { far = null, plainOf = null } = {}) {
+// ThreeNative adds `shade`, called with each level's finished group before it is written (src/crown-shade.ts).
+export async function exportGLB(object3d, { far = null, plainOf = null, shade = null } = {}) {
   // Bake LOD trees to plain merged-mesh hierarchies; the MSFT_lod extension
   // still reads distances/coverage from the ORIGINAL live LOD object.
-  const baked = object3d.isLOD ? buildExportTree(object3d, far, plainOf) : null;
+  const baked = object3d.isLOD ? buildExportTree(object3d, far, plainOf, shade) : null;
   const exporter = new GLTFExporter();
   exporter.register((writer) => new DiffuseTransmissionExtension(writer));
   exporter.register((writer) => new PicturesExtension(writer));

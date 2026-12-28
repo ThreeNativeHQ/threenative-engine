@@ -51,6 +51,12 @@ requested LOD (0–2), or one donor `MSFT_lod` chain when `lodChain: true`. Dono
 renderer-baked far impostor are live-render features and are **not exported**; no `_wind` attribute
 or impostor is added to these GLBs.
 
+Every species with dome-lit leaf cards takes the donor's opt-in single-sided export (both windings,
+one outward normal; the donor sets it on three species), its two windings share one set of vertices,
+and the willow's merged curtain mesh takes it too. Palm leaflets stay double-sided.
+Leaf materials carry a low `KHR_materials_specular` factor, because a crown normal can face away from the viewer. `src/crown-shade.ts` adds the crown's own shade as
+`COLOR_0`, in place of the donor's live screen-space occlusion, through a `shade` hook on `exportGLB`.
+
 ## Prepared bundle and publication status
 
 Texture and model binaries are **not** committed to the npm package. They are prepared locally by

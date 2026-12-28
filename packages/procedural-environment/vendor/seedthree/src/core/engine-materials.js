@@ -12,13 +12,17 @@
 // (tree.js barkLayerNodes), the wind, the crown's own dome shading (its normals are exported
 // bent instead, export-glb.js).
 
-import { DoubleSide, FrontSide, MeshStandardMaterial } from 'three/webgpu';
+import { DoubleSide, FrontSide, MeshPhysicalMaterial, MeshStandardMaterial } from 'three/webgpu';
 import { buildCoverageMips, heldLevels, linearToSRGB, readTexturePixels, SRGB_TO_LINEAR } from './coverage-mips.js';
 import { toneKnotsOf, TONE_KNOTS } from './impostor.js';
 
 const luminance = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 const round = (v) => +v.toFixed(4);
 const opaque = (data) => { for (let i = 3; i < data.length; i += 4) data[i] = 255; return data; };
+
+// ThreeNative: a leaf wears its crown's normal, which on the far side of the crown points away from the eye. A renderer
+// gives that angle the full mirror-like edge reflection of the sky, and those leaves went white (KHR_materials_specular).
+const LEAF_SPECULAR = 0.2;
 
 /**
  * Pixels of a leaf atlas's pictures with the leaves' own values where no leaf is, so that mipmaps mix nothing else in: the
@@ -134,7 +138,7 @@ export function engineMaterials() {
     const kind = m.userData.drawnAlphaTest != null ? 'twigs' : /spine/.test(mesh) ? 'spines' : light ? 'leaves' : /fruit|bloom|bunch/.test(mesh) ? 'fruit' : 'bark';
     const count = (named[kind] = (named[kind] ?? 0) + 1);
     const map = m.map, rough = m.roughnessMap;
-    const out = new MeshStandardMaterial({
+    const out = new (m.userData.crownLeaf ? MeshPhysicalMaterial : MeshStandardMaterial)({
       name: m.name || `${plant}_${kind}${count > 1 ? `_${count}` : ''}`,
       side: m.userData.exportSingleSided ? FrontSide : m.side ?? DoubleSide,
       alphaTest: cut > 0 ? Math.min(0.98, cut / cover) : 0,
@@ -155,6 +159,10 @@ export function engineMaterials() {
       if (chain) Object.assign(out.userData, farCut(chain, drawn, cover));
       if (tone) out.userData.tone = tone;
       if (drawn.shadowFloor != null) out.userData.shadowFloor = drawn.shadowFloor;
+    }
+    if (m.userData.crownLeaf) { // ThreeNative
+      hide(out.userData, 'leafCover', out.alphaTest && map ? chainOf(map, cut).coverage[0] : 1); // src/crown-shade.ts
+      out.specularIntensity = LEAF_SPECULAR;
     }
     if (light?.light) out.userData.lightThrough = light.light;
     const share = m.userData.byShare; // (by-share.js; the number: what the picture's share is multiplied by)

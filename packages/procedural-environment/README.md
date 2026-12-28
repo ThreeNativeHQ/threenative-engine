@@ -594,7 +594,7 @@ const lods = await bakeSeedThree({
   `skinColor`, `skinRoughness`, `corkColor`, `corkRoughness`, `spineColor` and `spineRoughness`
   map to `materials.<slot>`. Overrides accept the same color, roughness, metalness, emissive,
   normalStrength and PNG/JPEG/WebP map fields as the kits above; `null` clears a map. Defaults
-  preserve donor textures, alpha cutouts, double-sided leaves and fruit normal scales. The Joshua
+  preserve donor textures, alpha cutouts and fruit normal scales. The Joshua
   tree's donor bark/thatch/head shader layers become three distinct exported bark materials; the
   saguaro exports separate `skin`, `cork`, `spines` and `blooms` materials.
 - **Controls:** shape and plant controls come from the donor schema. Donor shader-only knobs
@@ -604,12 +604,18 @@ const lods = await bakeSeedThree({
   (`"Off"`/`"On"`), not the withheld-asset switch. LOD options are nested under `lod` or flat
   (`meshQuality`, `lod1Dist`, `lod2Dist`). `lods` are 0–2; by default each requested LOD writes
   its own GLB (`-lodN.glb`). `lodChain: true` writes one donor LOD-chain GLB with `_LODn` nodes
-  and `MSFT_lod` (`-lod0-1-2.glb`). Options other than seed add an 8-character hash.
+  and `MSFT_lod` (`-lod0-1-2.glb`). `crownShade` (0 to 1, default 0.7) sets how dark a crown's leaves
+  make its inside; the Joshua tree and the saguaro have no leaf-card crown and reject it.
+  Options other than seed add an 8-character hash.
 - **GLB semantics:** plain glTF PBR materials with WebP images (`EXT_texture_webp`, required),
-  leaf `alphaMode: "MASK"`/`doubleSided`, `KHR_materials_diffuse_transmission` and
+  leaf `alphaMode: "MASK"`, `KHR_materials_specular`, `KHR_materials_diffuse_transmission` and
   `extras.alphaCutoffs` on foliage, and `asset.extras.seedthree`/`scene.extras.seedthree`
   metadata (`species`, `seed`, `lod`, `lods`, `materialSlots`, generator, license and boundaries).
-  Units are metres with +Y up; same seed and options write the same bytes.
+  Units are metres with +Y up; same seed and options write the same bytes. Leaf cards carry the
+  crown's outward normals and both windings of each triangle on a single-sided material, so keep
+  both: recomputed normals or `side: DoubleSide` light half of the leaves from inside the crown.
+  Palm leaflets are flat blades on a double-sided material.
+  `COLOR_0` on leaves, bark and fruit is the skylight that the crown's own leaves let through.
 - **Honest boundaries:** donor TSL wind, the renderer-baked far impostor, forest/horizon scatter,
   the engine pack export and the donor audio beds are not exported by this headless bake (the GLB
   carries no `_wind` attribute and metadata says so). The Asset Library viewer renders the baked

@@ -302,9 +302,12 @@ export function makeFoliageMaterial(assets, cfg) {
     color: tr,
     map: texTranslucency ?? null,
   };
-  // GLB export: write the dome-normal cards single-sided with both windings
-  // (export-glb.js singleSidedCards) — opt-in per species (foliage.singleSidedExport).
-  if (c.singleSidedExport) mat.userData.exportSingleSided = true;
+  // GLB export: write the dome-normal cards single-sided with both windings (export-glb.js singleSidedCards).
+  // ThreeNative: every species' cards, not only the donor's foliage.singleSidedExport opt-ins. A double-sided glTF
+  // material turns the dome normal round on back faces, and about half of each crown shaded as if it faced its own
+  // inside. A palm's leaflets are flat blades in a flat frond: their undersides do face the ground, and stay double-sided.
+  if (c.mode !== 'fronds') mat.userData.exportSingleSided = true;
+  mat.userData.crownLeaf = true;
   return { material: mat, centerUniform, tintNode, tintAmount };
 }
 

@@ -4,7 +4,7 @@ import path from "node:path";
 import { gzipSync } from "node:zlib";
 import validator from "gltf-validator";
 import sharp from "sharp";
-import type { Mesh } from "three";
+import { Box3, type BufferAttribute, type BufferGeometry, type Mesh, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { describe, expect, it, vi } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
@@ -56,6 +56,39 @@ function textureSource(json: Json, textureIndex: number): number {
     texture.source ?? (texture.extensions as Json | undefined)?.EXT_texture_webp?.source;
   if (typeof source !== "number") throw new Error(`texture ${textureIndex} has no source`);
   return source;
+}
+
+/** The first mesh of a material slot, as GLTFLoader hands it to a game. */
+async function meshOf(bytes: Buffer, slot: string): Promise<Mesh> {
+  const scope = globalThis as { self?: unknown };
+  scope.self ??= globalThis;
+  const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  const gltf = await new GLTFLoader().parseAsync(body as ArrayBuffer, "");
+  warnings.mockRestore();
+  let found: Mesh | undefined;
+  gltf.scene.traverse((node) => {
+    const mesh = node as Mesh;
+    if (mesh.isMesh && (mesh.material as Json).userData?.materialSlot === slot) found ??= mesh;
+  });
+  if (!found) throw new Error(`no ${slot} mesh`);
+  return found;
+}
+
+/** Triangles without a twin of the opposite winding over the same vertices. */
+function oneSidedTriangles({ index }: BufferGeometry): number {
+  if (!index?.count) throw new Error("no indexed triangles");
+  const key = (i: number, j: number, k: number) =>
+    i < j && i < k ? `${i},${j},${k}` : j < k ? `${j},${k},${i}` : `${k},${i},${j}`;
+  const corners = (i: number) => [index.getX(i), index.getX(i + 1), index.getX(i + 2)] as const;
+  const windings = new Set<string>();
+  for (let i = 0; i < index.count; i += 3) windings.add(key(...corners(i)));
+  let single = 0;
+  for (let i = 0; i < index.count; i += 3) {
+    const [a, b, c] = corners(i);
+    if (!windings.has(key(a, c, b))) single++;
+  }
+  return single;
 }
 
 async function imagePixels(
@@ -436,7 +469,7 @@ describe("SeedThree baking with synthetic donor assets", () => {
     expect(leaves.name).toBe("White_Oak_leaves");
     expect(leaves.alphaMode).toBe("MASK");
     expect(leaves.alphaCutoff).toBe(0.4);
-    expect(leaves.doubleSided).toBe(true);
+    expect(leaves.doubleSided).toBeUndefined();
     expect(leaves.extensions?.KHR_materials_diffuse_transmission).toBeDefined();
     expect(leaves.extras?.alphaCutoffs?.[0]).toBeCloseTo(0.4, 4);
     const nodeNames = (json.nodes ?? []).map((node: Json) => node.name);
@@ -484,12 +517,62 @@ describe("SeedThree baking with synthetic donor assets", () => {
         (material) => material.userData?.materialSlot === "leaves",
       );
       expect(reloadedLeaf?.alphaTest).toBeCloseTo(0.4, 4);
-      expect(reloadedLeaf?.side).toBe(2);
+      expect(reloadedLeaf?.side).toBe(0);
+      expect(reloadedLeaf?.vertexColors).toBe(true);
     } finally {
       warnings.mockRestore();
       if (previousSelf === undefined) Reflect.deleteProperty(scope, "self");
       else scope.self = previousSelf;
     }
+  });
+
+  it("lights both faces of a leaf from outside the crown and shades the crown's inside", async () => {
+    const root = await makeTempDir("tn-seedthree-crown-");
+    const fixture = await makeSeedThreeFixture(root);
+    const bakeCrown = async (species: string, options: Record<string, unknown> = {}) => {
+      const [entry] = await bakeSeedThree({
+        species,
+        seed: 7,
+        out: path.join(root, "out"),
+        assetsDir: fixture,
+        ...options,
+      });
+      if (!entry) throw new Error("missing crown bake");
+      return { entry, ...(await readGlb(entry.path)) };
+    };
+    const oak = await bakeCrown("whiteOak");
+    await validate(oak.bytes);
+    expect(materialFor(oak.json, "leaves").doubleSided).toBeUndefined();
+    // A crown normal can face away from the eye; full edge reflection there turned leaves white.
+    expect(
+      materialFor(oak.json, "leaves").extensions.KHR_materials_specular.specularFactor,
+    ).toBeLessThan(0.5);
+    expect(materialFor(oak.json, "bark").extensions?.KHR_materials_specular).toBeUndefined();
+    const { geometry } = await meshOf(oak.bytes, "leaves");
+    expect(oneSidedTriangles(geometry)).toBe(0);
+    const position = geometry.getAttribute("position");
+    const shade = geometry.getAttribute("color");
+    const centre = new Box3()
+      .setFromBufferAttribute(position as BufferAttribute)
+      .getCenter(new Vector3());
+    const rows = Array.from({ length: position.count }, (_, v) => ({
+      away: new Vector3().fromBufferAttribute(position, v).distanceTo(centre),
+      shade: shade.getX(v),
+    })).sort((a, b) => a.away - b.away);
+    const mean = (part: typeof rows) => part.reduce((sum, row) => sum + row.shade, 0) / part.length;
+    const tenth = Math.ceil(rows.length / 10);
+    expect(mean(rows.slice(0, tenth))).toBeLessThan(mean(rows.slice(-tenth)) - 0.1);
+    expect((await meshOf(oak.bytes, "bark")).geometry.getAttribute("color")).toBeDefined();
+
+    const half = await bakeCrown("whiteOak", { crownShade: 0.35 });
+    const halfShade = (await meshOf(half.bytes, "leaves")).geometry.getAttribute("color");
+    for (const v of [0, position.count >> 1, position.count - 1])
+      expect(1 - halfShade.getX(v)).toBeCloseTo((1 - shade.getX(v)) / 2, 1);
+    const flat = await bakeCrown("whiteOak", { crownShade: 0 });
+    expect(flat.entry.path).not.toBe(oak.entry.path);
+    expect((await meshOf(flat.bytes, "leaves")).geometry.getAttribute("color")).toBeUndefined();
+    await expect(bakeCrown("whiteOak", { crownShade: 2 })).rejects.toThrow(/crownShade must be/u);
+    await expect(bakeCrown("saguaro", { crownShade: 1 })).rejects.toThrow(/no leaf-card crown/u);
   });
 
   it("exports a donor MSFT_lod chain when lodChain is requested", async () => {
@@ -851,7 +934,9 @@ describe("SeedThree Asset Library integration", () => {
       controls
         .filter((entry) => entry.only?.includes("seedthree-white-oak"))
         .map((entry) => entry.key),
-    ).toEqual(expect.arrayContaining(["height", "barkColor", "leafRoughness", "meshQuality"]));
+    ).toEqual(
+      expect.arrayContaining(["height", "barkColor", "leafRoughness", "crownShade", "meshQuality"]),
+    );
 
     const previous = process.env.TN_SEEDTHREE_ASSETS_DIR;
     process.env.TN_SEEDTHREE_ASSETS_DIR = fixture;
@@ -990,6 +1075,7 @@ describe("SeedThree real donor assets", () => {
         ["joshuaTree", {}],
         ["saguaro", {}],
         ["datePalm", {}],
+        ["weepingWillow", {}],
         ["apple", {}],
         ["pomegranate", { fruit: "On" }],
       ] as const) {
@@ -1056,6 +1142,13 @@ describe("SeedThree real donor assets", () => {
       const palmDoc = await readGlb(datePalm.path as string);
       const palmFruit = materialFor(palmDoc.json, "fruit");
       expect(palmFruit.doubleSided).toBe(true);
+      // A palm's leaflets are flat blades: their undersides face the ground, so only the crown's shade is added.
+      expect(materialFor(palmDoc.json, "leaves").doubleSided).toBe(true);
+      expect((await meshOf(palmDoc.bytes, "leaves")).geometry.getAttribute("color")).toBeDefined();
+      // A willow's curtains are one merged mesh of cards, not instances.
+      const willowDoc = await readGlb(need(results, "weepingWillow").path as string);
+      expect(materialFor(willowDoc.json, "leaves").doubleSided).toBeUndefined();
+      expect(oneSidedTriangles((await meshOf(willowDoc.bytes, "leaves")).geometry)).toBe(0);
       expect(palmFruit.pbrMetallicRoughness.baseColorTexture).toBeDefined();
       expect(palmFruit.normalTexture).toBeDefined();
       const palmModel = await loadSeedThreeModel(

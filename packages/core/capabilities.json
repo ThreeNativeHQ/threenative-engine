@@ -18063,6 +18063,7 @@
 "fails closed on unknown species/options/controls/LODs/material slots and on donor shader-only controls (barkFlat, barkDamage, frond tints/dryness), which the headless GLB bake does not export",
 "the same species, seed and options write identical bytes; lods accepts 0 to 2 and writes one GLB per LOD, or one MSFT_lod chain with lodChain: true",
 "material slots are bark, leaves, fruit, blooms, skin, cork and spines; apple and cherry fruit meshes are withheld with a warning and no fruit slot, while pawpaw/pomegranate/fig expose a donor \"fruit\": \"Off\" | \"On\" control",
+"leaf cards are single-sided with both windings and outward crown normals (do not recompute them or set doubleSided; palm fronds are double-sided blades); COLOR_0 holds the crown's own shade, set by crownShade 0 to 1 (default 0.7)",
 "exported GLBs carry plain PBR materials, WebP pictures and metadata; donor TSL wind, far impostors, horizon scatter, engine-pack export and audio are not exported"
 ],
 "example": "await bakeSeedThree({ species: \"whiteOak\", seed: 1, lods: [0, 1], out: \"assets/seedthree\" });\nawait bakeSeedThree({ species: \"saguaro\", seed: 2, materials: { skin: { color: \"#7c9a62\" } }, out: \"assets/desert\" });",

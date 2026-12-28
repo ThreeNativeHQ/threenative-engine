@@ -46,6 +46,7 @@ import type {
   ISeedThreeSchema,
   ISeedThreeSpeciesConfig,
 } from "../vendor/seedthree/bake-api.js";
+import { shadeCrown } from "./crown-shade.js";
 import {
   type ISeedThreeReaderOptions,
   loadSeedThreeModel,
@@ -251,6 +252,8 @@ export type IBakeSeedThreeOptions = ISeedThreeReaderOptions & {
   readonly controls?: Readonly<Record<string, unknown>>;
   readonly lod?: Readonly<Record<string, unknown>>;
   readonly materials?: Readonly<Partial<Record<SeedThreeSlot, IProceduralMaterialOverride>>>;
+  /** How dark a crown's own leaves make its inside, baked as COLOR_0: 0 (none) to 1, default 0.7. */
+  readonly crownShade?: number;
   /** Export all requested lods into one donor LOD-chain GLB instead of one file per lod. */
   readonly lodChain?: boolean;
   readonly out: string;
@@ -325,6 +328,14 @@ export function seedThreeMaterialSlots(speciesInput: string): SeedThreeSlot[] {
         : undefined;
   if (fruitMesh && !fruitWithheld(sp)) slots.push("fruit");
   return slots;
+}
+
+/** Full shade leaves the inner leaves gray and the branches black: glTF renderers keep their highlights. */
+const CROWN_SHADE = 0.7;
+
+/** Leaves on cards that shade by the crown's dome; a Joshua tree's blades carry their own shade, a cactus has none. */
+function hasCrown(sp: ISeedThreeSpeciesConfig): boolean {
+  return !sp.cactus && sp.foliageType !== "rosette";
 }
 
 function donorBiomes(key: string, sp: ISeedThreeSpeciesConfig): string[] {
@@ -1526,6 +1537,7 @@ async function loadFruitModel(
  * @constraint fails closed on unknown species/options/controls/LODs/material slots and on donor shader-only controls (barkFlat, barkDamage, frond tints/dryness), which the headless GLB bake does not export
  * @constraint the same species, seed and options write identical bytes; lods accepts 0 to 2 and writes one GLB per LOD, or one MSFT_lod chain with lodChain: true
  * @constraint material slots are bark, leaves, fruit, blooms, skin, cork and spines; apple and cherry fruit meshes are withheld with a warning and no fruit slot, while pawpaw/pomegranate/fig expose a donor "fruit": "Off" | "On" control
+ * @constraint leaf cards are single-sided with both windings and outward crown normals (do not recompute them or set doubleSided; palm fronds are double-sided blades); COLOR_0 holds the crown's own shade, set by crownShade 0 to 1 (default 0.7)
  * @constraint exported GLBs carry plain PBR materials, WebP pictures and metadata; donor TSL wind, far impostors, horizon scatter, engine-pack export and audio are not exported
  * @requires npm i -D @threenative/procedural-environment
  * @example await bakeSeedThree({ species: "whiteOak", seed: 1, lods: [0, 1], out: "assets/seedthree" });
@@ -1544,6 +1556,9 @@ export async function bakeSeedThree(
     throw new Error("bakeSeedThree: out must be a directory path");
   if (options.assetsDir !== undefined && typeof options.assetsDir !== "string")
     throw new Error("bakeSeedThree: assetsDir must be a directory path");
+  if (options.crownShade !== undefined && !hasCrown(sp))
+    throw new Error(`bakeSeedThree: ${sp.name} has no leaf-card crown for crownShade`);
+  const crownShade = rangeValue(options.crownShade ?? CROWN_SHADE, 0, 1, "crownShade");
   if (options.bundle !== undefined && typeof options.bundle !== "string")
     throw new Error("bakeSeedThree: bundle must be a path, file URL or http(s) URL");
   if (options.lodChain !== undefined && typeof options.lodChain !== "boolean")
@@ -1569,6 +1584,7 @@ export async function bakeSeedThree(
     "lod",
     "materials",
     "lodChain",
+    "crownShade",
     "out",
     "assetsDir",
     "bundle",
@@ -1776,7 +1792,10 @@ export async function bakeSeedThree(
       group,
     );
     installFileReaderPolyfill();
-    const raw = await exportGLB(lod, { plainOf });
+    const raw = await exportGLB(lod, {
+      plainOf,
+      ...(crownShade > 0 ? { shade: (level: Object3D) => shadeCrown(level, crownShade) } : {}),
+    });
     const webp = await webpImages(new Uint8Array(raw));
     return { bytes: Buffer.from(webp), report: inspectGlb(webp), slots: [...currentSlots].sort() };
   };
@@ -1802,10 +1821,12 @@ export async function bakeSeedThree(
     controls: normalized.controls,
     lod: normalizedLod,
     materials: Object.keys(rawMaterials).length > 0 ? overrides.suffix : "",
+    ...(crownShade === CROWN_SHADE ? {} : { crownShade }),
   };
   const tag =
     Object.keys(normalized.controls).length === 0 &&
     Object.keys(normalizedLod).length === 0 &&
+    crownShade === CROWN_SHADE &&
     overrides.suffix === ""
       ? ""
       : `-c${createHash("sha256").update(JSON.stringify(configForHash)).digest("hex").slice(0, 8)}`;
@@ -1945,6 +1966,18 @@ export function seedThreeCatalogControls(): Record<string, ISeedThreeControl[]> 
         },
       );
     }
+    if (hasCrown(speciesConfig(info.key)))
+      controls.push({
+        key: "crownShade",
+        label: "Crown shade",
+        type: "range",
+        group: "Materials",
+        min: 0,
+        max: 1,
+        step: 0.05,
+        default: CROWN_SHADE,
+        only,
+      });
     const lodEntries = new Map(schema.lod.map((entry) => [entry.key, entry]));
     for (const key of ["meshQuality", "lod1Dist", "lod2Dist"] as const) {
       const entry = lodEntries.get(key);
