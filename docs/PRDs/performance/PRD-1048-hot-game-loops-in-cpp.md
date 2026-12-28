@@ -1,0 +1,53 @@
+# PRD-1048 — Hot game loops run in C++
+
+Status: PARTIAL
+
+## Problem
+
+A DevTools profile of a full battle game (169 soldiers, RTX 2080, Wasm engine) shows 53% of the main thread in game code.
+Most of it is generic work that each game writes again in JavaScript, or many small calls into the engine.
+
+| Hotspot in the consumer | Share of game time | Cause |
+| --- | --- | --- |
+| Line of sight between soldiers | 7.5%, plus 3% ground heights | JavaScript walks blockers and terrain, four samples per metre |
+| World positions of limbs and passengers | 5 to 7% | 76 engine calls per tick, one per object |
+| Smoke, fire and flash sprites | 5% | JavaScript builds and sorts matrices, then the engine copies them |
+| `InstancedBatch.uploadAt` | 1.4% for one call per tank | The `updateRanges` proxy runs `JSON.stringify` and `JSON.parse` on each access |
+| Several scatter fields in one frame | 2.6% | Each field builds at least one tile per update, so every game staggers them by hand |
+
+Percentages come from one CPU profile with the profiler on. They rank the work. They are not frame times.
+
+## Rule
+
+The owner's rule for this PRD: work that helps every game goes into the engine and runs in C++. The same kernel serves
+the Wasm and the native engine. Plain three.js keeps a small TypeScript path with the same results. Decisions of one
+game stay in that game.
+
+### Phase 1 — Queue an instance range in one call
+
+- [ ] `InstancedBatch.uploadAt` and `uploadPrefix` queue their range through one C++ call. Adjacent and overlapping ranges merge there.
+- [ ] The public `updateRanges` behavior does not change.
+
+### Phase 2 — Read many world positions in one call
+
+- [ ] `worldPositions(objects, out)` updates each parent chain once and returns packed XYZ.
+
+### Phase 3 — Sprites that face the camera
+
+- [ ] `SpriteBatch3D` takes plain numbers. C++ builds the matrices, picks the atlas cell, sorts far to near and queues the upload.
+
+### Phase 4 — Sight over ground and blockers
+
+- [ ] `SightField` holds static boxes in groups and samples live `PlaneGeometry` ground. One call answers one line.
+- [ ] The answer equals the previous JavaScript of the consumer for 100,000 random lines on its real map.
+
+### Phase 5 — Scatter fields take turns
+
+- [ ] `ScatterField3D.inTurns(groups)` updates one field of each group per frame.
+
+## Acceptance criteria
+
+- [ ] Each capability has a test that fails without it, a C++ test for its kernel, and a manifest entry.
+- [ ] The consumer removes its own copies, and its test suite passes with the packed engine.
+- [ ] A before and after measurement in the browser on the same graphics card shows less time in the consumer's update.
+- [ ] A blind visual comparison finds no regression.
