@@ -3786,6 +3786,7 @@
 "window.durationMs?: number",
 "window.simulatedSeconds?: number",
 "window.hitches: number",
+"window.freezes?: { readonly count: number; readonly worstMs: number }",
 "window.fps: number",
 "window.presents?: number",
 "window.presentedFps?: number",
@@ -3817,8 +3818,7 @@
 "window.gpuCompute?: number",
 "window.gpuShadowP95?: number",
 "window.gpuShadowSamples?: number",
-"window.gpuShadowRendered?: IFrameBudgetSummary",
-"+7 more in node_modules/@threenative/core/dist/profiling/scene-warning.d.ts"
+"+8 more in node_modules/@threenative/core/dist/profiling/scene-warning.d.ts"
 ],
 "signature": "export function describeSceneShape( window: IFrameBudgetWindow, cull: IRenderCameraCullReport | undefined, ): ISceneShape | undefined { … }",
 "situations": [
@@ -4516,6 +4516,7 @@
 "options.minFrames?: number",
 "options.simulation?: IFrameBudgetSimulation",
 "options.hitchMs?: number",
+"options.freezes?: FreezeLog",
 "options.capacity?: number",
 "options.report?: (line: string) => void",
 "options.wallClock?: () => number",
@@ -7188,6 +7189,7 @@
 "window.durationMs?: number",
 "window.simulatedSeconds?: number",
 "window.hitches: number",
+"window.freezes?: { readonly count: number; readonly worstMs: number }",
 "window.fps: number",
 "window.presents?: number",
 "window.presentedFps?: number",
@@ -7219,8 +7221,7 @@
 "window.gpuCompute?: number",
 "window.gpuShadowP95?: number",
 "window.gpuShadowSamples?: number",
-"window.gpuShadowRendered?: IFrameBudgetSummary",
-"+9 more in node_modules/@threenative/core/dist/profiling/scene-warning.d.ts"
+"+10 more in node_modules/@threenative/core/dist/profiling/scene-warning.d.ts"
 ],
 "signature": "export function sceneWarning( window: IFrameBudgetWindow, shape: ISceneShape | undefined, declaredTargetFps: number | undefined, gpuClass?: string, ): ISceneWarning | undefined { … }",
 "situations": [
@@ -21560,6 +21561,7 @@
 "window.durationMs?: number",
 "window.simulatedSeconds?: number",
 "window.hitches: number",
+"window.freezes?: { readonly count: number; readonly worstMs: number }",
 "window.fps: number",
 "window.presents?: number",
 "window.presentedFps?: number",
@@ -21591,8 +21593,7 @@
 "window.gpuCompute?: number",
 "window.gpuShadowP95?: number",
 "window.gpuShadowSamples?: number",
-"window.gpuShadowRendered?: IFrameBudgetSummary",
-"+6 more in node_modules/@threenative/terrain/dist/runtime/diagnostics.d.ts"
+"+7 more in node_modules/@threenative/terrain/dist/runtime/diagnostics.d.ts"
 ],
 "signature": "export function observeWindow(window: IFrameBudgetWindow): void { … }",
 "situations": ["read the engine's own closed frame window into the run's report"],

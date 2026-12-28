@@ -45,6 +45,8 @@ const NON_FAULT_MARKERS = new Set([
   "TN_PROGRAM_LATE",
   "TN_NATIVE_MATERIAL_APPROXIMATED",
   CONSOLE_MARKER.frameBudget,
+  // A freeze is for the agent on this computer (PRD-459): it goes to the dev server's own file, never to ThreeNative.
+  CONSOLE_MARKER.frameHitch,
 ]);
 const MAX_EVENTS = 50;
 const MAX_MESSAGE = 200;

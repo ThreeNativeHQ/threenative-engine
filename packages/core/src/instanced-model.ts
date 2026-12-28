@@ -14,6 +14,7 @@ import {
 import type { IInstancedLodOptions } from "./instanced-batch-lod.js";
 import { type IInstancedPlacement, InstancedBatch, composePlacement } from "./instanced-batch.js";
 import { baseGeometryOf } from "./model-lod.js";
+import { noteFrameEvent } from "./profiling/frame-events.js";
 import { meshSections } from "./world-model-sections.js";
 
 /** Default XZ spatial cell edge length, in metres, used to bucket instanced models for culling. */
@@ -302,6 +303,7 @@ export class InstancedModel {
       throw new Error("InstancedModel.build was already called; the instance count is fixed.");
     this.#built = true;
     if (this.#placements.length === 0) return [];
+    const started = performance.now();
     const buckets = this.#bucketPlacements();
     const built: InstancedMesh[] = [];
     for (const [cellKey, placements] of buckets) {
@@ -329,6 +331,12 @@ export class InstancedModel {
       });
     }
     this.#meshes = built;
+    noteFrameEvent(
+      "instancedModel.build",
+      performance.now() - started,
+      this.#placements.length,
+      options.name,
+    );
     return [...built];
   }
 

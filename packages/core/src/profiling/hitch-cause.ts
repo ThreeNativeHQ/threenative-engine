@@ -1,6 +1,20 @@
 import { spanRecorder } from "./Spans.js";
 import { previousFrameEvents } from "./frame-events.js";
 
+/** One kind of engine work in the slow frame, its calls added up. */
+export interface IHitchEvent {
+  readonly cause: string;
+  readonly ms: number;
+  readonly objects: number;
+  /** Calls added up in `ms`, when there was more than one. */
+  readonly calls?: number;
+  /** What the longest call worked on. */
+  readonly label?: string;
+  /** The functions above the engine's own note, for a call long enough to keep its stack. */
+  readonly at?: string;
+  readonly outside?: true;
+}
+
 /**
  * What `TN_FRAME_HITCH` says about a gap beside its width.
  *
@@ -24,7 +38,7 @@ export interface IHitchCause {
   /** The previous frame's largest phase. */
   readonly phase?: { readonly name: string; readonly ms: number };
   /** That frame's engine events, costliest first, at most three. */
-  readonly events?: ReadonlyArray<{ cause: string; ms: number; objects: number; outside?: true }>;
+  readonly events?: readonly IHitchEvent[];
   /** Events past the per-frame bound, counted rather than kept. */
   readonly eventsDropped?: number;
   /** That frame's top three spans by exclusive time; `"off"` without `TN_FRAME_SPANS=1`. */
@@ -44,6 +58,10 @@ export const HITCH_HINTS: Readonly<Record<string, string>> = {
     "AutoBatch merged a large settled subtree in one frame; add scenery while the scene loads, or merge it yourself with mergeParts",
   "renderProjection.build":
     "the render projection rebuilt its mirror after meshes were added or removed; reuse pooled meshes (toggle visible) instead of adding and removing them",
+  "instancedModel.build":
+    "InstancedModel.build filled every batch in one frame; build one model per cell and add the cells with addInSlices, or build before the start",
+  "merge.byMaterial":
+    "mergeByMaterial baked every mesh in one frame; merge smaller groups with yieldForLoading between them, or bake the merged model into the asset file",
   "phase.render":
     "the render phase stalled; run with TN_FRAME_SPANS=1 to name the pass, or TN_DEBUG=1 for compile and upload counts",
   "phase.update":
@@ -56,22 +74,39 @@ function round(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+/** `new Error().stack` without its message and the note's own frame, on one line. */
+function callersOf(stack: string): string {
+  return stack
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !line.startsWith("Error") && !line.includes("noteFrameEvent"))
+    .slice(0, 8)
+    .map((line) => line.replace(/^at /u, "").replace(/[?#][^:)\s]*/gu, ""))
+    .join(" < ");
+}
+
 export function hitchCause(
   gapMs: number,
   frameMs: number | undefined,
   phases: Readonly<Record<string, number>>,
 ): IHitchCause {
   const events = previousFrameEvents();
-  const ranked: Array<{ cause: string; ms: number; objects: number; outside?: true }> = [];
+  const ranked: IHitchEvent[] = [];
   let outsideMs = 0;
   for (let at = 0; at < events.count; at += 1) {
     const ms = events.ms[at] ?? 0;
     const outside = events.outside[at] === 1;
     if (outside) outsideMs += ms;
+    const calls = events.calls[at] ?? 0;
+    const label = events.labels[at] ?? "";
+    const stack = events.stacks[at] ?? "";
     ranked.push({
       cause: events.causes[at] ?? "",
       ms: round(ms),
       objects: events.objects[at] ?? 0,
+      ...(calls > 1 ? { calls } : {}),
+      ...(label === "" ? {} : { label: label.slice(0, 120) }),
+      ...(stack === "" ? {} : { at: callersOf(stack) }),
       ...(outside ? { outside: true as const } : {}),
     });
   }

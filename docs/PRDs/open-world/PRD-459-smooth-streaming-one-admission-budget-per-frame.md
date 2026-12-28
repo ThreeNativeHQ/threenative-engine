@@ -107,7 +107,7 @@ performance claim for the private 2 km map, whose own PRD owns that run.
 - [ ] AC-4 [local; actor: agent]: the `world-flythrough` playtest holds frame p95 ≤ 16.7 ms and max frame ≤ 33 ms while cells stream, on the dev machine's named WebGPU adapter — proof: `node packages/playtest/dist/runner/cli.js examples/abyss-framework/playtests/world-flythrough.playtest.json --url … --browser-recipe webgpu` — Evidence: pending.
 - [ ] AC-5 [local; actor: agent]: the same run keeps its residency assertions and reports 0 failed loads, with the new `maxFrameMs` performance key failing when the ceiling is exceeded (red control at 1 ms) — proof: `pnpm --filter @threenative/core test` + the playtest above — Evidence: pending.
 - [ ] AC-6 [local; actor: agent; needs a built desktop host]: the same scenario runs `--target desktop` with matching residency counts and 0 failures; the frame ceiling is not claimed for the native lane — proof: `node packages/playtest/dist/runner/cli.js examples/abyss-framework/playtests/world-flythrough.desktop.playtest.json --target desktop --executable <pkg>` — Evidence: pending.
-- [ ] AC-7 [local; actor: agent]: after the start, a presented gap over 50 ms gives one `TN_FRAME_HITCH` report that names the work, its object, its size and the function that started it, at most one report per second; time that nothing measured stays `unsampled` — proof: `pnpm exec vitest run packages/core/__tests__/freeze-report.spec.ts packages/core/__tests__/frame-hitch-cause.spec.ts` — Evidence: pending.
+- [ ] AC-7 [local; actor: agent]: after the start, a presented gap over 50 ms gives one `TN_FRAME_HITCH` report that names the work, its object, its size and the function that started it, at most one report per second; time that nothing measured stays `unsampled` — proof: `pnpm exec vitest run packages/core/__tests__/freeze-log.spec.ts packages/core/__tests__/frame-hitch-cause.spec.ts` — Evidence: pending.
 - [ ] AC-8 [local; actor: agent; needs the NVIDIA card]: the report costs less than 0.05 ms per frame, on against off in turns, 3 runs each — proof: paired run through `tools/capture-lock.sh` — Evidence: pending.
 - [ ] AC-9 [local; actor: agent; needs the NVIDIA card]: in an Omaha Beach test copy, at least 9 of the 10 longest freezes on the walk to Trévières name the same function and object as a CPU profile of the same run — proof: the walk plus a `.cpuprofile` — Evidence: pending.
 - [ ] AC-10 [local; actor: agent]: a playtest can bound the largest gap (`maxFrameMs`) and the number of gaps over 50 ms (`maxFreezes`) — proof: `pnpm exec vitest run packages/playtest/__tests__` for the performance evaluator — Evidence: pending.
@@ -178,13 +178,23 @@ the frame left free (`packages/core/src/streaming.ts`, `noteSliceFrame`). Phase 
 #### Phase 4: The engine reports each freeze and where it came from
 
 **Status:** IN PROGRESS
-**Files:** `packages/core/src/profiling/{frame-events,hitch-cause,freeze-report}.ts`, `frame-budget.ts`, `game-frame-loop.ts`, `telemetry.ts`, the C++ upload sites, `packages/playtest/src/evaluators/render-evidence.ts`.
-- [ ] A gap over 50 ms after the start is reported with its work, object, size and caller. A normal frame pays one comparison. proof: `freeze-report.spec.ts`
-- [ ] The engine labels its own costly work: geometry upload, texture upload, shader build, merge, instance build, projection build. proof: `freeze-report.spec.ts` and a native test
-- [ ] The `long-animation-frame` entries of the browser are joined to the freeze that they overlap, and a development run maps them to the source line. proof: `freeze-report.spec.ts`
-- [ ] The development telemetry gets one summary per cause: at most one send per 10 s and 20 per session. A built game keeps its last 50 freezes in memory and sends nothing. proof: `telemetry.spec.ts`
+**Files:** `packages/core/src/profiling/{frame-events,hitch-cause,freeze-log}.ts`, `frame-budget.ts`, `game-frame-loop.ts`, `telemetry.ts`, the C++ upload sites, `packages/create-threenative/src/{freeze-report,web-brand}.ts`, `packages/playtest/src/evaluators/render-evidence.ts`.
+The report stays on this computer (owner, 2026-12-27: "keep this one local, it will be too much. make it visible for the agent doing work"). The page posts to its own dev or preview server. The server writes `.threenative/performance/freezes.jsonl` and `REPORT.md` in the checkout that serves the game.
+
+- [ ] `TN_FRAME_HITCH` is in `NON_FAULT_MARKERS`, so no freeze goes to ThreeNative. proof: `telemetry.spec.ts`
+- [ ] A gap over 50 ms after the start is reported with its work, object, size and caller. A normal frame pays one comparison. proof: `freeze-log.spec.ts`, `frame-hitch-cause.spec.ts`
+- [ ] The engine labels its own costly work: geometry upload, texture upload, shader build, merge, instance build, projection build. proof: `freeze-log.spec.ts` and a native test
+- [ ] The `long-animation-frame` entries of the browser are joined to the freeze that they overlap. proof: `freeze-log.spec.ts`
+- [ ] Steady slowness: a window of 5 s or more over the target gives its top 3 costs. proof: `freeze-log.spec.ts`
+- [ ] A built game keeps its last 50 freezes in memory, sends nothing and shows them with `__tnFreezes()`. proof: `freeze-log.spec.ts`
+- [ ] The local server checks address, host, origin, size and schema, maps each position to the source line, and escapes page text. proof: `freeze-report.spec.ts`
+- [ ] `REPORT.md` has at most 10 open causes: what, where, why, fix, check. NEW, old, back and noisy are marked. proof: `freeze-report.spec.ts`
+- [ ] The files clean themselves: 1 MB, 7 days, fixed and vanished causes leave, a foreign file survives, no symbolic link is followed. proof: `freeze-report.spec.ts`
 - [ ] Playtest keys `maxFrameMs` and `maxFreezes`, both fail closed. proof: `pnpm --filter @threenative/playtest test`
-- [ ] AC-8 and AC-9 measured. proof: paired runs on the NVIDIA card
+- [ ] AC-8 and AC-9 measured, and the first real Omaha report is with the manager. proof: paired runs on the NVIDIA card
+- [ ] A fresh agent with one report and nothing else opens the right function and names the right fix, for 3 real causes. proof: three transcripts
+- [ ] The hook adds at most 5 lines, and only for a new or worse cause. `dev`, `build` and `playtest` print the same lines. proof: `freeze-report.spec.ts`
+- [ ] MCP answer, only if the fresh agent needs it.
 
 #### Phase 5: One upload limit per frame
 

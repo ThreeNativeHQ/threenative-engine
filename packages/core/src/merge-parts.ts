@@ -18,6 +18,7 @@ import {
   writeAssetProvenance,
 } from "./asset-provenance.js";
 import { copyMatrixWorld } from "./engine-hooks.js";
+import { noteFrameEvent } from "./profiling/frame-events.js";
 
 /**
  * One piece on its way into a merged buffer.
@@ -856,7 +857,10 @@ export function mergeByMaterial(root: Object3D, options: IMergeByMaterialOptions
     if (!mesh.isMesh || mesh.isSkinnedMesh || Array.isArray(mesh.material)) return;
     if (options.skip?.(mesh) !== true) meshes.push(mesh);
   });
-  return mergeMeshesByMaterial(root, meshes, options);
+  const started = performance.now();
+  const merged = mergeMeshesByMaterial(root, meshes, options);
+  noteFrameEvent("merge.byMaterial", performance.now() - started, meshes.length, options.label);
+  return merged;
 }
 
 /**

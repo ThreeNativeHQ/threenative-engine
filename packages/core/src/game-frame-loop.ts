@@ -1,7 +1,9 @@
+import { Vector3 } from "three";
 import { flushAnimationTicks } from "./animation-batch.js";
 import { installApplicationLifecycle } from "./app-lifecycle.js";
 import { drawWorld } from "./auto-batch.js";
 import { updateClusteredMeshes } from "./clustered-mesh.js";
+import { readLaunchFlag } from "./debug.js";
 import { enginePictures, noteDevMenuReport, recorderRuns, runningEngine } from "./dev-menu.js";
 import { FrameBudget } from "./frame-budget.js";
 import { isDevLaunch } from "./game-dev-tools.js";
@@ -40,6 +42,7 @@ import {
   spansRequested,
 } from "./profiling/Spans.js";
 import { countDebug, measureDebug, observeDebugGc } from "./profiling/debug-telemetry.js";
+import { FreezeLog } from "./profiling/freeze-log.js";
 import { POOL_HINT_MARKER, PoolHint } from "./profiling/pool-hint.js";
 import {
   RenderListValidator,
@@ -157,12 +160,39 @@ export function startFrameLoop<TState extends object, TPhysics>(
   };
   // Built here rather than inside the loop so `frameBudget: false` is a single decision with a
   // single owner, and so the render phases below feed the same instrument the loop feeds.
+  // Every freeze over 50 ms, for the agent on this computer (PRD-459). A deployed game keeps its last 50
+  // in memory for `__tnFreezes()` and prints and sends nothing.
+  const freezes =
+    game.config.frameBudget === false
+      ? undefined
+      : new FreezeLog({
+          place: () => {
+            const at = camera.getWorldPosition(new Vector3());
+            return { camera: [at.x, at.y, at.z], scene: game.sceneName };
+          },
+          ...(isDevLaunch() || debug
+            ? {
+                print: (line) =>
+                  ((game.config.frameBudget || undefined)?.report ?? console.warn)(line),
+              }
+            : {}),
+          stacks: readLaunchFlag({ environment: "TN_FREEZE_STACKS", query: "tnFreezeStacks" }),
+        });
+  if (freezes !== undefined) {
+    const host = globalThis as { __tnFreezes?: () => unknown };
+    const read = (): unknown => freezes.recent();
+    host.__tnFreezes = read;
+    game.cleanup.push(() => {
+      if (host.__tnFreezes === read) host.__tnFreezes = undefined;
+    });
+  }
   const frameBudget =
     game.config.frameBudget === false
       ? undefined
       : new FrameBudget(
           {
             ...game.config.frameBudget,
+            ...(freezes === undefined ? {} : { freezes }),
             simulation: {
               tick: () => gameLoop.tick(),
               get step() {
@@ -246,6 +276,20 @@ export function startFrameLoop<TState extends object, TPhysics>(
                     )
                   : undefined;
               if (warning !== undefined) reportWarning(formatSceneWarning(warning));
+              if (steadyState)
+                freezes?.noteWindow({
+                  frameMs: reported.presented.mean,
+                  frames: reported.frames,
+                  parts: {
+                    ...Object.fromEntries(
+                      Object.entries(reported.phases)
+                        .filter(([phase]) => phase !== "hostGap")
+                        .map(([phase, summary]) => [phase, summary.mean]),
+                    ),
+                    ...(reported.gpu === undefined ? {} : { gpu: reported.gpu.mean }),
+                  },
+                  targetMs: target.targetFps > 0 ? 1_000 / target.targetFps : 0,
+                });
               const pooled =
                 devMetricsEnabled && steadyState
                   ? poolHint.check(game.scene, threeScene)

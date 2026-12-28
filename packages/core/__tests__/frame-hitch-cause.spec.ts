@@ -81,7 +81,7 @@ describe("TN_FRAME_HITCH attribution", () => {
       phase: { name: "render", ms: 2_350 },
       spans: "off",
     });
-    expect(hitch?.events).toEqual([
+    expect(hitch?.events).toMatchObject([
       { cause: "autoBatch.giveBack", ms: 2_300, objects: 38 },
       { cause: "renderProjection.build", ms: 40, objects: 484 },
     ]);
@@ -150,7 +150,7 @@ describe("TN_FRAME_HITCH attribution", () => {
       ...NORMAL,
       during: () => {
         for (let at = 0; at < FRAME_EVENT_CAPACITY + 3; at += 1)
-          noteFrameEvent("renderProjection.build", at, at);
+          noteFrameEvent(`cause.${String(at)}`, at, at);
       },
     });
     drive(budget, clock, { ...NORMAL, presented: 2_400, hostGap: 2_390 });
@@ -159,7 +159,30 @@ describe("TN_FRAME_HITCH attribution", () => {
     expect(hitch?.eventsDropped).toBe(3);
     const events = hitch?.events as Array<{ cause: string }>;
     expect(events).toHaveLength(3);
-    expect(events.every((event) => event.cause === "renderProjection.build")).toBe(true);
+    expect(events.every((event) => event.cause.startsWith("cause."))).toBe(true);
     expect(hitch?.cause).toBe("unsampled");
+  });
+
+  it("adds up the calls of one cause, and names the longest with the code that started it", () => {
+    const { budget, clock, lines } = setup();
+    drive(budget, clock, NORMAL);
+    drive(budget, clock, {
+      ...NORMAL,
+      during: function plainHouses() {
+        for (let at = 0; at < 55; at += 1)
+          noteFrameEvent("merge.byMaterial", at === 7 ? 90 : 40, 4, at === 7 ? "House 7" : "Barn");
+      },
+      render: 2_300,
+    });
+    drive(budget, clock, { ...NORMAL, presented: 2_400 });
+    const [event] = hitches(lines)[0]?.events as Array<Record<string, unknown>>;
+    expect(event).toMatchObject({
+      calls: 55,
+      cause: "merge.byMaterial",
+      label: "House 7",
+      ms: 2_250,
+      objects: 220,
+    });
+    expect(event?.at).toMatch(/plainHouses .*frame-hitch-cause\.spec\.ts:\d+:\d+/u);
   });
 });
