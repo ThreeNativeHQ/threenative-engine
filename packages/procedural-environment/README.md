@@ -5,8 +5,13 @@ biome. An agent asks for `oak`, `reeds`, `log` or a coastal `cliff` and gets a G
 generators are [Arbor](LICENSES/Arbor-MIT.txt), [forest-kit](LICENSES/forest-kit-MIT.txt),
 [Outcrop](LICENSES/Outcrop-MIT.txt) and the [Apex City Kit](LICENSES/Apex-MIT.txt), all written by João Paulo Furtado and vendored under the
 MIT licence. The tree conditions and the fungi are adapted from
-[ProcThreeTree](https://github.com/SamG-Coder/ProcThreeTree) under the
-[MIT licence](LICENSES/ProcThreeTree-MIT.txt), Copyright (c) 2026 SamG-Coder and contributors. Each
+[ProcThreeTree](https://github.com/SamG-Coder/ProcThreeTree) and
+[SeedThree](https://github.com/SkyeShark/SeedThree) under their MIT licences
+([ProcThreeTree](LICENSES/ProcThreeTree-MIT.txt), Copyright (c) 2026 SamG-Coder and contributors;
+[SeedThree](LICENSES/SeedThree-MIT.txt), Copyright (c) 2026 SkyeShark). SeedThree's textures and
+fruit models are prepared outside the npm package; see [SeedThree plants](#seedthree-plants) and
+[LICENSES/seedthree.md](LICENSES/seedthree.md) for provenance, withheld assets and pending
+shared-library publication. Each
 of those GLBs carries the full licence text, the source address and the revision in `asset.extras`. `Arbor.three`, forest-kit's `build()`,
 its three shapes and the browser PNG encoder are cut: the game owns the look and the sway, so no
 game ships the generator.
@@ -45,6 +50,12 @@ GLB stories run the package's bake with the selected controls. The Docs tab show
 bake call and mesh attributes, and the Stats tab shows dimensions and triangle counts.
 Story links retain the controls, such as `#/rock/cliff?biome=coastal&module=1`. Changes
 under `src/`, `vendor/`, or `scans/` rebuild the package and reload the viewer.
+
+The sidebar's **SeedThree Plants** kind lists 40 trees, shrubs, palms, cacti and desert plants once
+the SeedThree asset bundle is installed locally (see [SeedThree plants](#seedthree-plants)); each
+story exposes coded Shape/Plant/Materials/LOD controls, and its **Docs** tab shows the exact
+`bakeSeedThree` call, material slots and mesh attributes. Apple and cherry are named
+`(fruit withheld)` there because their donor fruit meshes have no recorded license.
 
 ### Desert Courtyard
 
@@ -522,6 +533,90 @@ update?.(seconds);
 toyboxPush(0, player.x, player.y, player.z, 0.7);
 ```
 
+## SeedThree plants
+
+SeedThree adds 40 editable, textured plants with three donor generator families (Weber–Penn trees
+and conifers, dichotomous L-systems / rosettes / Joshua trees / palms, and the saguaro cactus with
+cork, bloom and spine materials). It is a separate bake-first collection (`kind: "seedthree"`) and
+does not change existing Arbor/forest-kit/Outcrop recipes.
+
+```ts
+import {
+  bakeSeedThree,
+  seedThreeControls,
+  seedThreeMaterialSlots,
+  seedThreeSpecies,
+  seedThreeElements,
+} from "@threenative/procedural-environment";
+
+seedThreeSpecies(); // 40 entries: key, id, name, latin, biome, generator, category, biomes, materialSlots, fruitWithheld
+seedThreeElements().filter((entry) => entry.biomes.includes("desert")); // Asset Library elements
+seedThreeControls("whiteOak"); // shape, advanced, global and lod donor schema
+seedThreeMaterialSlots("saguaro"); // ["skin", "spines", "cork", "blooms"]
+
+const lods = await bakeSeedThree({
+  species: "whiteOak",
+  seed: 7,
+  lods: [0, 1, 2],
+  height: 18,
+  leafAlpha: 0.45,
+  materials: {
+    bark: { color: "#d8c8b8", normalStrength: 0.6 },
+    leaves: { roughness: 0.7 },
+  },
+  out: "assets/seedthree",
+});
+// assets/seedthree/seedthree-white-oak-7-c<8hex>-lod0.glb ... one entry per lod:
+// { lod, lods, path, triangles, bounds, bytes, species, name, generator, materialSlots, warnings }
+```
+
+- **Assets are not tracked or shipped in npm.** Prepare the compressed local bundle from a pinned
+  SeedThree checkout with `pnpm tsx scripts/prepare-seedthree-assets.ts --donor <checkout>`; it
+  writes the git-ignored `.seedthree-assets/bundle.json.gz` and tracked
+  `LICENSES/seedthree-assets.json` (donor 414.5 MB → 14.7 MB packed / 14.5 MB gzipped, 304 files;
+  textures ≤512 px WebP, fruit/bloom images ≤1024 px WebP). Bakes also accept
+  `assetsDir`, `bundle`, `bundleBytes`, or `TN_SEEDTHREE_ASSETS_DIR`,
+  `TN_SEEDTHREE_ASSETS_BUNDLE`, `TN_SEEDTHREE_ASSETS_URL` or `TN_SEEDTHREE_ASSETS`. The donor
+  repository and revision are pinned in [seedthree.md](LICENSES/seedthree.md); publication to the
+  Cloudflare shared library is **pending approval** (`publication.status: "pending_approval"`,
+  `seedThreeSharedBundleUrl: null`), so no shared URL ships yet.
+- **Withheld fruit:** the donor's `fruits/apple.glb` and `fruits/cherry_pair.glb` are AI-generated
+  with no recorded license in the pinned donor revision. They are omitted from the bundle and
+  exports; apple and cherry still bake bark and foliage, list no `fruit` slot, return a
+  `fruit skipped` warning, and appear as `(fruit withheld)` in the catalog.
+- **Material slots:** `bark`, `leaves`, `twigs`, `fruit`, `blooms`, `skin`, `cork`, `spines` (the
+  slots a species actually exports are in `seedThreeSpecies()`, `seedThreeMaterialSlots()`, the
+  bake entry and the Asset Library Docs tab). Flat aliases `barkColor`, `barkRoughness`,
+  `leafColor`, `leafRoughness`, `fruitColor`, `fruitRoughness`, `bloomColor`, `bloomRoughness`,
+  `skinColor`, `skinRoughness`, `corkColor`, `corkRoughness`, `spineColor` and `spineRoughness`
+  map to `materials.<slot>`. Overrides accept the same color, roughness, metalness, emissive,
+  normalStrength and PNG/JPEG/WebP map fields as the kits above; `null` clears a map. Defaults
+  preserve donor textures, alpha cutouts, double-sided leaves and fruit normal scales. The Joshua
+  tree's donor bark/thatch/head shader layers become three distinct exported bark materials; the
+  saguaro exports separate `skin`, `cork`, `spines` and `blooms` materials.
+- **Controls:** shape and plant controls come from the donor schema; camera/lighting-only runtime
+  knobs are excluded from the Asset Library panel but remain available through `controls`.
+  Species controls named `fruit` (`pawpaw`, `pomegranate`, `fig`) are donor dropdowns
+  (`"Off"`/`"On"`), not the withheld-asset switch. LOD options are nested under `lod` or flat
+  (`meshQuality`, `lod1Dist`, `lod2Dist`). `lods` are 0–2; by default each requested LOD writes
+  its own GLB (`-lodN.glb`). `lodChain: true` writes one donor LOD-chain GLB with `_LODn` nodes
+  and `MSFT_lod` (`-lod0-1-2.glb`). Options other than seed add an 8-character hash.
+- **GLB semantics:** plain glTF PBR materials with WebP images (`EXT_texture_webp`, required),
+  leaf `alphaMode: "MASK"`/`doubleSided`, `KHR_materials_diffuse_transmission` and
+  `extras.alphaCutoffs` on foliage, and `asset.extras.seedthree`/`scene.extras.seedthree`
+  metadata (`species`, `seed`, `lod`, `lods`, `materialSlots`, generator, license and boundaries).
+  Units are metres with +Y up; same seed and options write the same bytes.
+- **Honest boundaries:** donor TSL wind, the renderer-baked far impostor, forest/horizon scatter,
+  the engine pack export and the donor audio beds are not exported by this headless bake (the GLB
+  carries no `_wind` attribute and metadata says so). The Asset Library viewer renders the baked
+  GLBs through the common GLTFLoader consumer without donor wind.
+- **Validation:** `__tests__/seedthree.spec.ts` covers synthetic fixtures on every run and real
+  donor assets when a prepared bundle/directory is available, including determinism, controls,
+  material overrides in the exported GLB and reload, withheld fruit, invalid options, Asset
+  Library catalog/bake routing, and Khronos glTF Validator zero errors on representative species.
+  Donor provenance, modifications and bundled file hashes are in
+  [seedthree.md](LICENSES/seedthree.md) and [seedthree-assets.json](LICENSES/seedthree-assets.json).
+
 ## Trees, cover and the forest floor
 
 ```ts
@@ -686,6 +781,7 @@ agent asked for "a realistic forest" should not have to find nine places by itse
 | Piece | Where it lives | Import path |
 | --- | --- | --- |
 | Trees (28 species; 22 also as `winter`, `dead` or `charred`) | `bakeVegetation`, Arbor presets, kind `tree` | `@threenative/procedural-environment` |
+| SeedThree trees, shrubs, palms, cacti and desert plants (40 species, editable shape/material/LOD controls) | `bakeSeedThree`, `seedThreeSpecies()`, `seedThreeElements()`, kind `seedthree` | `@threenative/procedural-environment` |
 | Cover (grasses, ferns, flowers, shrubs) | `bakeVegetation`, Arbor presets plus forest-kit `reeds`, `tussock`, `seedgrass`, `clover`, `dock`, `plume`, kind `cover` | `@threenative/procedural-environment` |
 | Fungi (`flyagaric`, `porcini`, `chanterelle`, `morel`, `inkcap`, `puffball`) | `bakeVegetation`, kind `cover` | `@threenative/procedural-environment` |
 | Debris (`log`, `stump`, `twig`, `branch`, `leaflitter`, `rock`) | `bakeVegetation`, forest-kit presets, kind `debris` | `@threenative/procedural-environment` |

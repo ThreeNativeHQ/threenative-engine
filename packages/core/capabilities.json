@@ -18054,6 +18054,29 @@
 "symbol": "bakeRock"
 },
 {
+"aliases": [
+"SeedThree procedural plants",
+"SeedThree tree, shrub, palm, cactus and desert plant GLBs"
+],
+"constraints": [],
+"example": "await bakeSeedThree({ species: \"whiteOak\", seed: 1, lods: [0, 1], out: \"assets/seedthree\" });\nawait bakeSeedThree({ species: \"saguaro\", seed: 2, materials: { skin: { color: \"#7c9a62\" } }, out: \"assets/desert\" });",
+"importPath": "@threenative/procedural-environment",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/procedural-environment",
+"requires": ["npm i -D @threenative/procedural-environment"],
+"members": ["options: IBakeSeedThreeOptions"],
+"signature": "export async function bakeSeedThree( options: IBakeSeedThreeOptions, ): Promise<IBakeSeedThreeEntry[]> { … }",
+"situations": [
+"generate a SeedThree oak, pine, palm, saguaro or Joshua tree as a textured GLB",
+"procedural tree GLB with SeedThree species controls, material slots and LODs",
+"bake SeedThree plants for the Asset Library or a game forest"
+],
+"summary": "Bake a SeedThree plant to GLBs with seed, meaningful controls, material slot overrides and optional per-slot material control. One file per requested LOD by default; `lodChain: true` writes the selected LODs into one GLB with donor `_LODn` nodes and `MSFT_lod`.",
+"supersedes": [],
+"symbol": "bakeSeedThree"
+},
+{
 "aliases": [],
 "constraints": [
 "span and height are in metres before uniform scale; equipment faces +Z",
@@ -18308,6 +18331,78 @@
 "summary": "Find the nature elements to bake, by biome, kind or words: trees, ground cover, forest-floor debris and rock forms (boulders, cliffs, sea stacks, mesas, arches, mountains), each with the exact bake call.",
 "supersedes": [],
 "symbol": "environmentElements"
+},
+{
+"aliases": [],
+"constraints": [],
+"example": "seedThreeControls(\"whiteOak\").shape.map((entry) => entry.key);",
+"importPath": "@threenative/procedural-environment",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/procedural-environment",
+"requires": ["npm i -D @threenative/procedural-environment"],
+"members": ["speciesInput: string"],
+"signature": "export function seedThreeControls(speciesInput: string): { … }",
+"situations": [
+"inspect SeedThree species controls, ranges, select options and LOD settings before baking"
+],
+"summary": "The donor schema for a species, for programmatic control discovery: shape, advanced, global and LOD controls.",
+"supersedes": [],
+"symbol": "seedThreeControls"
+},
+{
+"aliases": [],
+"constraints": [],
+"example": "seedThreeElements().find((entry) => entry.id === \"seedthree-white-oak\");",
+"importPath": "@threenative/procedural-environment",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/procedural-environment",
+"requires": ["npm i -D @threenative/procedural-environment"],
+"signature": "export function seedThreeElements(): ISeedThreeElement[] { … }",
+"situations": [
+"find SeedThree plant elements for the Asset Library catalog by biome, name or category",
+"bake a SeedThree element from the asset library with its exact bake call"
+],
+"summary": "SeedThree entries for the Asset Library catalog (not in environmentElements, whose recipes bake without assets).",
+"supersedes": [],
+"symbol": "seedThreeElements"
+},
+{
+"aliases": [],
+"constraints": [],
+"example": "seedThreeMaterialSlots(\"saguaro\"); // [\"skin\", \"spines\", \"cork\", \"blooms\"]",
+"importPath": "@threenative/procedural-environment",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/procedural-environment",
+"requires": ["npm i -D @threenative/procedural-environment"],
+"members": ["speciesInput: string"],
+"signature": "export function seedThreeMaterialSlots(speciesInput: string): SeedThreeSlot[] { … }",
+"situations": [
+"check which material slots a SeedThree species exports before overriding materials"
+],
+"summary": "Stable material slots a SeedThree species can export: bark, leaves, fruit, blooms, skin, cork, spines or twigs.",
+"supersedes": [],
+"symbol": "seedThreeMaterialSlots"
+},
+{
+"aliases": [],
+"constraints": [],
+"example": "seedThreeSpecies().map((entry) => entry.id);",
+"importPath": "@threenative/procedural-environment",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/procedural-environment",
+"requires": ["npm i -D @threenative/procedural-environment"],
+"signature": "export function seedThreeSpecies(): readonly ISeedThreeSpeciesInfo[] { … }",
+"situations": [
+"list the SeedThree trees, shrubs, palms, cacti and desert plants this package can bake",
+"find SeedThree species by biome or generator family"
+],
+"summary": "Every pinned SeedThree species with its catalog id, biomes, generator, material slots and withheld scope.",
+"supersedes": [],
+"symbol": "seedThreeSpecies"
 },
 {
 "aliases": [],

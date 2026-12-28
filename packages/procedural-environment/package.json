@@ -13,6 +13,7 @@
   "files": [
     "dist",
     "vendor/apex",
+    "vendor/seedthree",
     "README.md",
     "library/cargo-ship.md",
     "LICENSES",
