@@ -47,7 +47,9 @@
       "packages/three-native/generated/**",
       "packages/assets/vendor/basis-encoder/basis_encoder_threads.js",
       "packages/assets/vendor/xatlas/xatlas.cjs",
+      "packages/core/vendor/spell-effects/**",
       "packages/procedural-environment/vendor/apex/**",
+      "packages/procedural-environment/vendor/seedthree/**",
       "packages/procedural-environment/vendor/arbor.js",
       "packages/procedural-environment/vendor/forest-kit/**",
       "packages/procedural-environment/vendor/outcrop.js",
@@ -163,7 +165,12 @@
       }
     },
     {
-      "include": ["packages/core/src/react-glyphs.ts", "packages/core/src/spells/ultra/**"],
+      "include": [
+        "packages/core/src/react-glyphs.ts",
+        "packages/core/src/spells/ultra/**",
+        "packages/core/src/vfx/glsl/**",
+        "packages/core/src/vfx/library/three.ts"
+      ],
       "linter": { "rules": { "style": { "useNamingConvention": "off" } } }
     },
     {

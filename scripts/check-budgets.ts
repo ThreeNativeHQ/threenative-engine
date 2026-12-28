@@ -591,8 +591,13 @@ export async function threenativeTarballErrors(root: string): Promise<string[]> 
   );
 }
 
+/**
+ * PRD-1049: the 104 spell effects of `@threenative/core/vfx` keep the donor's code and baked meshes,
+ * about 1.7 MB packed. The tarball packed 5 632 800 B on 2026-12-27, so 6 MB is the ceiling. A game
+ * bundles only the effects that it imports.
+ */
 export async function coreTarballErrors(root: string): Promise<string[]> {
-  return await packageTarballErrors(root, "core", "@threenative/core", "dist/index.js", 4_000_000);
+  return await packageTarballErrors(root, "core", "@threenative/core", "dist/index.js", 6_000_000);
 }
 
 async function releasePackSizes(cwd: string) {

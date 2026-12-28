@@ -27,7 +27,7 @@ import {
 } from "./desert-courtyard.js";
 import { isMarketProp } from "./desert-market-props.js";
 import { frontierAccent, frontierModules } from "./frontier.js";
-import type { EnvironmentKind } from "./index.js";
+import type { EnvironmentKind, IEnvironmentBake } from "./index.js";
 import { logisticsAccent, logisticsModules, logisticsShelfCount } from "./logistics.js";
 import { meadowBarkTint, meadowFullness, meadowLeafTint } from "./meadow-plants.js";
 import { litMechanismModules, mechanismAccent } from "./mechanisms.js";
@@ -43,6 +43,7 @@ import {
 } from "./narva.js";
 import { flatPickupModules, pickupAccent } from "./pickups.js";
 import { railAccent, railModules } from "./rail.js";
+import { seedThreeCatalogControls, seedThreeElements, seedThreeKind } from "./seedthree.js";
 import { sportsDimensions, sportsModules } from "./sports.js";
 import { type WoodFinish, defaultWoodFinish, woodFinishes } from "./static-kit-materials.js";
 import { stationAccent, stationRoofModules } from "./station.js";
@@ -152,6 +153,7 @@ function controls(biomes: string[], scannedCover: string[]): Record<string, ICon
   const road = (control: IControl): IControl => ({ group: "Road geometry", ...control });
   const finish = (control: IControl): IControl => ({ group: "Road finish", ...control });
   return {
+    [seedThreeKind]: seedThreeCatalogControls()[seedThreeKind] ?? [],
     tree: [
       TEXTURES,
       {
@@ -837,6 +839,14 @@ function toggle(q: URLSearchParams, key: string): boolean | undefined {
   return value === "true";
 }
 
+/** Query values are strings; SeedThree accepts numbers and booleans natively, so convert the obvious ones. */
+function queryValue(value: string): unknown {
+  if (value === "true") return true;
+  if (value === "false") return false;
+  if (/^-?(?:\d+\.?\d*|\.\d+)$/u.test(value)) return Number(value);
+  return value;
+}
+
 function cityBake(pkg: Package, q: URLSearchParams, base: { seed: number; out: string }) {
   return pkg.bakeCity({
     module: q.get("id") ?? "",
@@ -859,12 +869,26 @@ function cityBake(pkg: Package, q: URLSearchParams, base: { seed: number; out: s
 }
 
 /** Every bake the library can ask for, keyed by element kind; a query key is a control's key. */
-function bake(pkg: Package, q: URLSearchParams, cache: string) {
+function bake(pkg: Package, q: URLSearchParams, cache: string): Promise<IEnvironmentBake[]> {
   const kind = q.get("kind") ?? "";
   const seed = num(q, "seed") ?? (kind === "city" ? 31082 : 1);
   const lods = [num(q, "lod") ?? 0];
   const out = path.join(cache, kind);
   switch (kind) {
+    case seedThreeKind: {
+      const options: Record<string, unknown> = {};
+      for (const [key, value] of q) {
+        if (key === "kind" || key === "id" || key === "seed" || key === "lod") continue;
+        options[key] = queryValue(value);
+      }
+      return pkg.bakeSeedThree({
+        species: q.get("id") ?? "",
+        seed,
+        lods,
+        out,
+        ...options,
+      });
+    }
     case "rock":
       return rockBake(pkg, q, { seed, lods, out });
     case "city":
@@ -1037,6 +1061,7 @@ function send(res: ServerResponse, status: number, body: unknown): true {
 }
 
 const KINDS = {
+  [seedThreeKind]: { name: "SeedThree Plants", lod: true },
   tree: { lod: true },
   cover: { lod: true },
   debris: { lod: true },
@@ -1074,10 +1099,12 @@ const SETTINGS = {
 };
 type SettingTag = keyof typeof SETTINGS;
 type ProceduralKind = EnvironmentKind | IStylizedAsset["kind"];
+type CatalogKind = ProceduralKind | typeof seedThreeKind;
 const CATALOG_TAGS: Record<
-  ProceduralKind,
+  CatalogKind,
   { style: keyof typeof STYLES; settings: readonly SettingTag[]; category?: string }
 > = {
+  [seedThreeKind]: { style: "realistic", settings: ["natural"], category: "SeedThree plants" },
   tree: { style: "realistic", settings: ["natural"], category: "Trees" },
   cover: { style: "realistic", settings: ["natural"], category: "Ground cover" },
   debris: { style: "realistic", settings: ["natural"], category: "Forest debris" },
@@ -1222,6 +1249,7 @@ export function proceduralEnvironmentSource(
       const pkg = await load();
       const biomes = pkg.environmentBiomes();
       const elements = pkg.environmentElements();
+      const seedThree = pkg.seedThreeElements();
       const scannedCover = elements
         .filter(({ id, kind }) => kind === "cover" && !ForestKit.PRESETS[id]?.slot)
         .map(({ id }) => id);
@@ -1229,8 +1257,10 @@ export function proceduralEnvironmentSource(
         biomes,
         styles: STYLES,
         settings: SETTINGS,
-        elements: [...elements, ...stylizedAssets()].map((entry) => {
-          const tags = CATALOG_TAGS[entry.kind];
+        elements: [...elements, ...seedThree, ...stylizedAssets()].map((entry) => {
+          const tags = CATALOG_TAGS[entry.kind as CatalogKind];
+          const biomesOfEntry =
+            "biomes" in entry && Array.isArray(entry.biomes) ? entry.biomes : [];
           return {
             ...entry,
             category: entry.category ?? tags.category,
@@ -1242,7 +1272,12 @@ export function proceduralEnvironmentSource(
                 }
               : {}),
             styleTags: [tags.style],
-            settingTags: SETTING_OVERRIDES[entry.id] ?? tags.settings,
+            settingTags:
+              entry.kind === seedThreeKind
+                ? biomesOfEntry.includes("desert")
+                  ? ["natural", "desert"]
+                  : ["natural"]
+                : (SETTING_OVERRIDES[entry.id] ?? tags.settings),
           };
         }),
         controls: controls(

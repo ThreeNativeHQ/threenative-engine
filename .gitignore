@@ -245,3 +245,5 @@ dist-one-spell/
 /packages/create-threenative/capabilities.json
 /packages/create-threenative/agent-docs/references/capability-reference.md
 packages/procedural-environment/library/.cache/
+# Prepared SeedThree donor asset bundle (publication pending); regenerate with scripts/prepare-seedthree-assets.ts.
+packages/procedural-environment/.seedthree-assets/

@@ -311,6 +311,11 @@ heat, fuel, moisture and char, and the heat state of one prop. They draw nothing
 the fuel, the weather and the heat input. `sampleThermalColor` returns the donor's colour for a state,
 under the stock VFX exception of root rule 3).
 
+**The spell library is look under the same exception** (PRD-1049). `@threenative/core/vfx` ships 104
+effects of 00GameDevs VFX Library with their donor look, and each donor control is a named override.
+Its GLSL translator is internal plumbing for those files. It is not an API, not a second renderer and
+not a scene or shader format, and a game writes TSL as before.
+
 **`SceneryPlacer` / `clearOfCorridor` and `mountVehicleBody` are mechanism** (PRD-173). The first
 measures a scenery footprint's oriented outline against a road corridor's polyline and reports the
 gap, or slides the footprint out; the corridor points, the half width, the margin and every

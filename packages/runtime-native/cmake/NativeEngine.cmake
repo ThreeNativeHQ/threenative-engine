@@ -225,6 +225,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_renderer_coalesce_dirty_ranges=coalesce_dirty_ranges
         native_engine_renderer_uniform_scan_counters=uniform_scan_counters
         native_engine_shared_view_uniforms=shared_view_uniforms
+        native_engine_lights_node_outside_the_scene=lights_node_outside_the_scene
+        native_engine_listed_lights_keep_their_programs=listed_lights_keep_their_programs
         native_engine_shadow_batch_lod_rungs=shadow_batch_lod_rungs
         native_engine_geometry_cache_quick_slots=geometry_cache_quick_slots
         native_engine_velocity_and_shadow_group_caches=velocity_and_shadow_group_caches
