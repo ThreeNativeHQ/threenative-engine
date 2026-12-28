@@ -136,6 +136,8 @@ export const GENERATED_ASSERTION_FIELD_VALIDATORS: Readonly<Record<string, Reado
     "maxFrameMsReason": (value: unknown) => typeof value === "string" && value.trim() !== "",
     "minFps": (value: unknown) => typeof value === "number" && Number.isFinite(value),
     "maxFrameSpikeRatio": (value: unknown) => typeof value === "number" && Number.isFinite(value),
+    "maxFrameMs": (value: unknown) => typeof value === "number" && Number.isFinite(value),
+    "maxFreezes": (value: unknown) => typeof value === "number" && Number.isFinite(value),
     "maxPhaseMsP95": (value: unknown) => isRecord(value),
     "maxDrawCalls": (value: unknown) => typeof value === "number" && Number.isFinite(value),
     "maxPassDrawCalls": (value: unknown) => isRecord(value),
