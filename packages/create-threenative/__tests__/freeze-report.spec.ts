@@ -247,6 +247,37 @@ describe("the freeze report", () => {
     expect(report()).not.toMatch(/### 2\.|## No cause found|Where: (?:plainHouses|dress)/u);
   });
 
+  it("does not lend the share of a browser call to a function of the game", async () => {
+    await createFreezeStore(root, host).add(
+      batch({
+        freezes: [
+          freeze({
+            cause: "phase.render",
+            events: [
+              { bytes: 72_600_000, cause: "texture.upload", label: "sand", ms: 16.45, objects: 9 },
+            ],
+            gapMs: 100,
+            hot: [
+              { ms: 25, name: "copyExternalImageToTexture" },
+              {
+                line: 3,
+                ms: 8.3,
+                name: "plainHouses",
+                url: "http://127.0.0.1:5173/src/trevieres.ts",
+              },
+            ],
+            path: [],
+            phase: { ms: 69, name: "render" },
+          }),
+        ],
+      }),
+    );
+    expect(report()).toContain(
+      'Where: render, no single function, texture.upload "sand", 9 objects, 72.6 MB, 16.45 ms',
+    );
+    expect(report()).toContain("largest parts: render 69 ms, copyExternalImageToTexture 25 ms");
+  });
+
   it("names the engine's work when that took more of a shared gap than any function of the game", async () => {
     const part = (name: string, ms: number) => ({
       line: 3,

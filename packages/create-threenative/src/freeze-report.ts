@@ -18,7 +18,7 @@ import {
 } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { SourceMap, type SourceMapPayload } from "node:module";
-import { availableParallelism, loadavg } from "node:os";
+import { cpus, loadavg } from "node:os";
 import path from "node:path";
 
 /** The page's route; core's `FREEZE_ROUTE`. */
@@ -452,7 +452,7 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
       const most = await owner(hot);
       engine = events.find((sent) => number(sent.ms, "ms") >= Math.max(5, hot[0]?.ms ?? 0));
       const clear =
-        (hot[0]?.ms ?? 0) >= (cause.startsWith("phase.") ? ms * SLOW_FN_SHARE : SAMPLED_MS);
+        (most?.ms ?? 0) >= (cause.startsWith("phase.") ? ms * SLOW_FN_SHARE : SAMPLED_MS);
       if (engine === undefined && !clear && cause.startsWith("phase.")) {
         phase = cause.slice("phase.".length);
         const took = from.phase === undefined ? undefined : fields(from.phase, "phase");
@@ -486,7 +486,7 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
       (most, sent) => (megabytes(sent) > (most === undefined ? 1 : megabytes(most)) ? sent : most),
       undefined,
     );
-    const work = event ?? engine ?? (waited ? largest : undefined);
+    const work = event ?? engine ?? (waited || phase !== undefined ? largest : undefined);
     const what =
       work === undefined
         ? ""
@@ -743,7 +743,7 @@ export function machine(root: string): IFreezeHost {
   };
   return {
     branch: () => git("branch", "--show-current") || NO_BRANCH,
-    busy: () => (loadavg()[0] ?? 0) > availableParallelism() * BUSY_SHARE,
+    busy: () => (loadavg()[0] ?? 0) > cpus().length * BUSY_SHARE,
     commit: () => git("rev-parse", "--short", "HEAD") || "no commit",
     mainRoot: () => {
       const primary = /^worktree (.+)$/mu.exec(git("worktree", "list", "--porcelain"))?.[1];
