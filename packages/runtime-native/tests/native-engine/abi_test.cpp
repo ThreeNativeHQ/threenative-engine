@@ -5097,6 +5097,92 @@ void sphere_bounds() {
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
+// PRD-1048 phase 2: core's worldPositions in one call. `__tnWorldPositions` updates each attached
+// object with its ancestors, each distinct ancestor once per call and parents before children,
+// joins deferred bone transforms, and answers packed x,y,z in attach order.
+void world_positions() {
+    using namespace tn::engine;
+    const tn_version_info_t own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    tn_handle_t carrier{}, grandparent{}, left{}, right{}, loose{}, bone{}, expired{};
+    CHECK(tn_construct(ctx, "Group", nullptr, 0, &carrier, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Group", nullptr, 0, &grandparent, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Group", nullptr, 0, &left, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Group", nullptr, 0, &right, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Group", nullptr, 0, &loose, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Bone", nullptr, 0, &bone, &d.value) == TN_OK);
+    tn_value_t out{};
+    const auto addChild = [&](tn_handle_t parent, tn_handle_t child) {
+        const tn_value_t arg = ref(child);
+        CHECK(tn_invoke(parent, "add", &arg, 1, &out, &d.value) == TN_OK);
+    };
+    addChild(grandparent, left);
+    addChild(grandparent, right);
+    addChild(left, bone);
+    auto* grandparentPtr = engineObject<Object3D>(grandparent);
+    auto* leftPtr = engineObject<Object3D>(left);
+    auto* rightPtr = engineObject<Object3D>(right);
+    auto* loosePtr = engineObject<Object3D>(loose);
+    auto* bonePtr = engineObject<Bone>(bone);
+    grandparentPtr->position.set(2.0, 1.0, -3.0);
+    grandparentPtr->rotation.set(0.0, 0.5, 0.0);
+    grandparentPtr->scale.set(1.5, 2.0, 1.0);
+    leftPtr->position.set(1.0, 0.0, 0.0);
+    rightPtr->position.set(0.0, 1.0, 0.0);
+    loosePtr->position.set(-4.0, 2.5, 3.0);
+    bonePtr->position.set(0.0, 0.5, 0.0);
+    grandparentPtr->updateWorldMatrix(true, true);
+    bonePtr->enableTrackedTransform();
+    CHECK(bonePtr->enableDeferredTransform());
+    const double bonePose[] = {0.0, 0.75, 0.25};
+    CHECK(bonePtr->deferTransformValue(0, bonePose));
+    // Moved after the last walk: the call must compose these itself, as the JavaScript path's walk does.
+    grandparentPtr->position.set(2.0, 4.0, -3.0);
+    leftPtr->position.set(1.5, 0.0, 0.0);
+
+    const tn_value_t objects[] = {ref(left), ref(right), ref(loose), ref(bone)};
+    tn_value_t list{};
+    list.kind = TN_VALUE_ARRAY;
+    list.count = 4;
+    list.values = objects;
+    CHECK(tn_invoke(carrier, "__tnWorldPositions", nullptr, 0, &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(tn_invoke(carrier, "__tnWorldPositionsAttach", &list, 1, &out, &d.value) == TN_OK);
+    Object3D* const expectedObjects[] = {leftPtr, rightPtr, loosePtr, bonePtr};
+    const auto checkPositions = [&]() {
+        tn_value_t positions{};
+        const uint64_t before = Object3D::matrixEvaluations();
+        CHECK(tn_invoke(carrier, "__tnWorldPositions", nullptr, 0, &positions, &d.value) == TN_OK);
+        // grandparent, left, right, loose, bone: shared ancestors once, no node visited twice.
+        CHECK(Object3D::matrixEvaluations() - before == 5);
+        CHECK(positions.kind == TN_VALUE_NUMBERS && positions.count == 12);
+        if (positions.kind != TN_VALUE_NUMBERS || positions.count != 12) return;
+        for (size_t i = 0; i < 4; ++i) {
+            Vector3 expected;
+            expectedObjects[i]->getWorldPosition(expected);
+            CHECK(std::abs(positions.numbers[i * 3] - expected.x) < 1e-12);
+            CHECK(std::abs(positions.numbers[i * 3 + 1] - expected.y) < 1e-12);
+            CHECK(std::abs(positions.numbers[i * 3 + 2] - expected.z) < 1e-12);
+        }
+    };
+    checkPositions();
+    grandparentPtr->position.x -= 4.0;
+    checkPositions();
+
+    CHECK(tn_construct(ctx, "Object3D", nullptr, 0, &expired, &d.value) == TN_OK);
+    const tn_value_t expiredObjects[] = {ref(loose), ref(expired)};
+    tn_value_t expiredList{};
+    expiredList.kind = TN_VALUE_ARRAY;
+    expiredList.count = 2;
+    expiredList.values = expiredObjects;
+    CHECK(tn_invoke(carrier, "__tnWorldPositionsAttach", &expiredList, 1, &out, &d.value) == TN_OK);
+    CHECK(tn_object_release(expired, &d.value) == TN_OK);
+    CHECK(tn_invoke(carrier, "__tnWorldPositions", nullptr, 0, &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(d.message().find("__tnWorldPositions: an attached object is gone; attach again") != std::string::npos);
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
 // PRD-898 J1: core's frozen-root check is one call. A root keeps the record `__tnStaticWatch` took;
 // `__tnStaticChanged` answers only the roots whose own transform or parent pose moved since.
 void static_watch() {
@@ -9269,7 +9355,7 @@ void reflection_sky() {
 TN_TEST_MAIN({"handle_records", handleRecords}, {"named_read_allocates_nothing", named_read_allocates_nothing}, {"scriptw", scriptw}, {"tsl_texture_level_argument", tsl_texture_level_argument}, {"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_field_keeps_one_lane}, {"post_copy_unwrap_and_smaa_direct_input", post_copy_unwrap_and_smaa_direct_input}, {"sphere_bounds_build_keeps_gpu_skin_eligible", sphere_bounds_build_keeps_gpu_skin_eligible}, {"binding_fn", binding_fn}, {"tsl_ssr_parameters", tsl_ssr_parameters}, {"tsl_texture_store", tsl_texture_store}, {"tsl_mat4_element", tsl_mat4_element}, {"body_result_lowers_once", body_result_lowers_once}, {"body_result_in_a_branch", body_result_in_a_branch}, {"join_converts_integer_parts", join_converts_integer_parts}, {"join_truncates_overflow", join_truncates_overflow}, {"struct_function_return", struct_function_return}, {"authored_output", authored_output}, {"fragment_node_vec3_is_opaque", fragment_node_vec3_is_opaque}, {"rtt_quad_depth_has_a_vertex_output", rtt_quad_depth_has_a_vertex_output}, {"post_output_depth_has_a_vertex_output", post_output_depth_has_a_vertex_output}, {"skinned_bounds_before_the_first_frame", skinned_bounds_before_the_first_frame}, {"tsl_mat2_scalar_order", tsl_mat2_scalar_order}, {"tsl_bump_map", tsl_bump_map}, {"tsl_normal_map", tsl_normal_map}, {"tsl_flat_varying", tsl_flat_varying}, {"vertex_position_world", vertex_position_world}, {"starter_post_bindings", starter_post_bindings}, {"gpu_bind_escape", gpu_bind_escape}, {"version", version}, {"handles", handles}, {"generic", generic}, {"argument_position", argument_position}, {"scene", scene}, {"frustum_intersects_object", frustum_intersects_object}, {"frustum_intersects_boxes", frustum_intersects_boxes}, {"material_witness", material_witness}, {"rig_lane_follows_morph_set", rig_lane_follows_morph_set}, {"world_records", world_records}, {"world_stale_entries", world_stale_entries}, {"tsl_storage_texture_read", tsl_storage_texture_read}, {"tsl_storage_texture_3d", tsl_storage_texture_3d}, {"tsl_cube_texture", tsl_cube_texture}, {"tsl_mixed_operands", tsl_mixed_operands}, {"compressed_texture_levels", compressed_texture_levels},
              {"unsupported_member", unsupported_member}, {"material", material}, {"light", light}, {"ies_spot_light", ies_spot_light}, {"projector_light", projector_light}, {"spot_target_in_scene", spot_target_in_scene}, {"hierarchy_revision", hierarchy_revision}, {"matrix_evaluations", matrix_evaluations}, {"source_guard", source_guard}, {"shadow_camera_in_scene", shadow_camera_in_scene}, {"lifetime", lifetime},
              {"callbacks", callbacks}, {"color_set", color_set}, {"children", children}, {"tsl_call", tsl_call}, {"tsl_uniform_value", tsl_uniform_value}, {"tsl_set_uniforms", tsl_set_uniforms}, {"tsl_reads", tsl_reads}, {"tsl_matrix_columns", tsl_matrix_columns}, {"tsl_statements", tsl_statements}, {"tsl_assign_expression_target", tsl_assign_expression_target}, {"tsl_loop_nested", tsl_loop_nested}, {"tsl_effect_parameter", tsl_effect_parameter}, {"mixer_time_field", mixer_time_field}, {"visible_field", visible_field}, {"layers_field", layers_field}, {"walk_parents", walk_parents}, {"property_bind", property_bind}, {"euler_order_field", euler_order_field}, {"object_addresses", object_addresses}, {"geometry_shapes", geometry_shapes}, {"typed_bytes", typed_bytes}, {"attribute_fields_copy", attribute_fields_copy}, {"array_offset", array_offset}, {"spherical_harmonics", spherical_harmonics}, {"texture_update_ranges", texture_update_ranges}, {"attribute_update_range_merge", attribute_update_range_merge}, {"data_texture_bytes", data_texture_bytes}, {"material_events", material_events}, {"attribute_view_writes", attribute_view_writes},
-             {"attribute_defer", attribute_defer}, {"material_uuid", material_uuid}, {"material_alpha_hash", material_alpha_hash}, {"matrix_walk_count", matrix_walk_count}, {"hidden_rig_waits", hidden_rig_waits}, {"sphere_bounds", sphere_bounds}, {"instanced_matrix_read", instanced_matrix_read}, {"static_watch", static_watch}, {"geometry_index_null", geometry_index_null}, {"world_space_conversions", world_space_conversions},
+             {"attribute_defer", attribute_defer}, {"material_uuid", material_uuid}, {"material_alpha_hash", material_alpha_hash}, {"matrix_walk_count", matrix_walk_count}, {"hidden_rig_waits", hidden_rig_waits}, {"sphere_bounds", sphere_bounds}, {"world_positions", world_positions}, {"instanced_matrix_read", instanced_matrix_read}, {"static_watch", static_watch}, {"geometry_index_null", geometry_index_null}, {"world_space_conversions", world_space_conversions},
              {"projected_cull_list", projected_cull_list}, {"projected_cull_ranged_bound", projected_cull_ranged_bound}, {"projected_cull_bands", projected_cull_bands}, {"tsl_varying_from_variable", tsl_varying_from_variable},
              {"projected_cull_band_animation", projected_cull_band_animation},
              {"projected_cull_multiple_views", projected_cull_multiple_views},

@@ -11,6 +11,8 @@ import {
   LOCAL_TRS_HOOK,
   MERGE_UPDATE_RANGE_HOOK,
   SPHERE_BOUNDS_BUILD_HOOK,
+  WORLD_POSITIONS_ATTACH_HOOK,
+  WORLD_POSITIONS_HOOK,
   billboardFace,
   copyMatrixWorld,
   hasCopyMatrixWorldHook,
@@ -27,6 +29,8 @@ describe("the engine's world-matrix hook", () => {
     expect(definition).toContain(`b.methods["${BILLBOARD_FACE_HOOK}"]`);
     expect(definition).toContain(`b.methods["${SPHERE_BOUNDS_BUILD_HOOK}"]`);
     expect(definition).toContain(`b.methods["${GROUND_SNAP_APPLY_HOOK}"]`);
+    expect(definition).toContain(`b.methods["${WORLD_POSITIONS_HOOK}"]`);
+    expect(definition).toContain(`b.methods["${WORLD_POSITIONS_ATTACH_HOOK}"]`);
     const adapter = readFileSync(path.join(RUNTIME, "adapters/v8/math/entry.js"), "utf8");
     expect(adapter).toContain(`prototype?.${COPY_MATRIX_WORLD_HOOK}`);
   });

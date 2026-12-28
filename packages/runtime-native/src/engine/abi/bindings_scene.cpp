@@ -355,6 +355,23 @@ SphereSet& sphereSetOf(Object3D& root) {
     return entry.second;
 }
 
+// PRD-1048 phase 2: the objects a worldPositions call reads, held weakly and keyed to its carrier.
+struct WorldPositionSet {
+    std::vector<std::weak_ptr<Object3D>> objects;
+    bool attached = false;
+};
+
+WorldPositionSet& worldPositionSetOf(Object3D& carrier) {
+    static std::unordered_map<const Object3D*, std::pair<std::weak_ptr<Object3D>, WorldPositionSet>> sets;
+    auto& entry = sets[&carrier];
+    if (entry.first.expired()) {
+        for (auto it = sets.begin(); it != sets.end();)
+            it = (it->first != &carrier && it->second.first.expired()) ? sets.erase(it) : std::next(it);
+        entry = {carrier.weak_from_this(), WorldPositionSet{}};
+    }
+    return entry.second;
+}
+
 // One GroundSnap: `model`'s lowest posed point meets `surfaceY` by moving `group`.
 struct GroundSnapJob {
     Object3D& model;
@@ -1719,6 +1736,55 @@ void registerObject3D(ClassBinding& b) {
             }
         }
         return Value::list(std::move(box));
+    };
+    // PRD-1048 phase 2: core's worldPositions in one call. `__tnWorldPositionsAttach(objects)` hands over
+    // the fixed object set once; `__tnWorldPositions()` updates each attached object with its ancestors,
+    // each distinct ancestor once per call and parents before children, joins deferred bone transforms,
+    // and answers packed x,y,z per object in attach order.
+    b.methods["__tnWorldPositionsAttach"] = [](void* self, const Args& a, Store& store) {
+        const std::vector<Value> objects = refsOf(a.at(0));
+        WorldPositionSet set;
+        set.objects.reserve(objects.size());
+        for (const Value& object : objects) set.objects.push_back(objectArg(store, object).weak_from_this());
+        set.attached = true;
+        worldPositionSetOf(*as<Object3D>(self)) = std::move(set);
+        return Value::undefined();
+    };
+    b.methods["__tnWorldPositions"] = [](void* self, const Args&, Store&) {
+        const WorldPositionSet& set = worldPositionSetOf(*as<Object3D>(self));
+        if (!set.attached) throw Unsupported{"__tnWorldPositions before __tnWorldPositionsAttach"};
+        // Each distinct node updates once per call; the stored bool is the force each update returns, so
+        // a child below an already-updated node still recomposes like three's parents-first chain.
+        std::unordered_map<const Object3D*, bool> visited;
+        visited.reserve(set.objects.size() * 4);
+        std::vector<double> positions;
+        positions.reserve(set.objects.size() * 3);
+        std::vector<Object3D*> chain;
+        for (const std::weak_ptr<Object3D>& weak : set.objects) {
+            const std::shared_ptr<Object3D> held = weak.lock();
+            if (!held) throw Unsupported{"__tnWorldPositions: an attached object is gone; attach again"};
+            Object3D& object = *held;
+            chain.clear();
+            bool force = false;
+            for (Object3D* node = &object; node != nullptr; node = node->parent) {
+                const auto found = visited.find(node);
+                if (found != visited.end()) {
+                    force = found->second;
+                    break;
+                }
+                chain.push_back(node);
+            }
+            for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+                force = (*it)->updateWorldMatrix(false, false, force);
+                visited.emplace(*it, force);
+            }
+            object.joinDeferredWorldTransform();
+            const auto& e = object.matrixWorld.elements;
+            positions.push_back(e[12]);
+            positions.push_back(e[13]);
+            positions.push_back(e[14]);
+        }
+        return Value::list(std::move(positions));
     };
     b.methods["__tnSphereBoundsBuild"] = [](void* self, const Args& a, Store& store) {
         Object3D& model = *as<Object3D>(self);

@@ -75,6 +75,12 @@ export const BILLBOARD_FACE_HOOK = "__tnBillboardFace";
 /** Queue an update range, merging it into the last range when they touch or overlap, in C++. */
 export const MERGE_UPDATE_RANGE_HOOK = "__tnMergeUpdateRange";
 
+/** PRD-1048: the owned engine's batch world-position read, answering packed x,y,z per attached object. */
+export const WORLD_POSITIONS_HOOK = "__tnWorldPositions";
+
+/** The object set is handed to the engine once; each read then takes no arguments. */
+export const WORLD_POSITIONS_ATTACH_HOOK = "__tnWorldPositionsAttach";
+
 type MergeUpdateRangeHook = (this: unknown, start: number, count: number) => void;
 
 /**

@@ -647,6 +647,7 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_abi_instanced_matrix_read=instanced_matrix_read
     native_engine_abi_hidden_rig_waits=hidden_rig_waits
     native_engine_abi_sphere_bounds=sphere_bounds
+    native_engine_abi_world_positions=world_positions
     native_engine_abi_static_watch=static_watch
     native_engine_abi_geometry_index_null=geometry_index_null
     native_engine_abi_world_space_conversions=world_space_conversions

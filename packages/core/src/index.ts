@@ -2569,3 +2569,12 @@ export type { IGroundOffsetOptions } from "./ground-offsets.js";
  */
 export { planeGrid } from "./plane-grid.js";
 export type { IPlaneGrid } from "./plane-grid.js";
+/**
+ * Read the world positions of a fixed set of objects in one engine call.
+ * @situation read the world positions of many bones and props per tick
+ * @situation avoid one engine call per object when following several limbs or passengers
+ * @constraint the answer is packed x,y,z per object in the order given and is valid until the next read
+ * @constraint the engine path attaches the set once; plain three.js updates each shared ancestor once
+ * @example const positions = worldPositions([leftHand, rightHand]); const read = positions.read(); const x = read[0];
+ */
+export { worldPositions } from "./world-positions.js";
