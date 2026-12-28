@@ -1,6 +1,6 @@
 # PRD-774 — Take the render plan off the main thread
 
-**Status:** PARTIAL — TR1 and the JobPool async task are built in lane worktrees, with no paired browser proof yet.
+**Status:** PARTIAL — Phase 1 merged, Phase 2 closed. Phase 3 passed its size gate on 2026-12-27 and is not built. Epic: [rendering-performance](../rendering-performance/README.md).
 **Priority:** P1 — the C++ render plan runs on the main thread for about 7 ms per frame while 8 workers idle, which caps every web game's CPU frame (Phases 1-3).
 **Owner:** João · 2026-10-30
 **Depends on:** PRD-771 Phase 1 to price each step. PRD-770 Phase 1 for the paired A/B.
@@ -83,6 +83,24 @@ Each line was re-checked against the `UE 5.8.3` clone on 2026-11-10. Paths are u
   deform (`Renderer/Private/VirtualShadowMaps/VirtualShadowMapCacheManager.cpp:105,110-112`). On our side, caster selection goes to
   the pool above 16,384 page-caster pairs, a gate the code calls proposed and not measured (`renderer/renderer_internal.h:243`), and
   the row build after it is serial (`renderer/renderer_frame.cpp:1199`).
+
+## Gate 2 reading (2026-12-27)
+
+`?stress&systems&extended`, 1280x720, uncapped, RTX 2080, 8 workers, host load 6 to 9, three runs. Packages: core 0.3.44, runtime-native 0.3.45. p50, ms:
+
+| Stage | Run 1 | Run 2 | Run 3 |
+| --- | --- | --- | --- |
+| CPU frame | 11.81 | 12.73 | 12.88 |
+| `update` | 3.16 | 3.42 | 3.38 |
+| `wasmPlan` | 3.67 | 3.94 | 4.02 |
+| `planVirtualPages` + `planDraws` + `planShadowLists` | 2.47 | 2.61 | 2.62 |
+
+- **The gate passes.** The three stages make no direct WebGPU call, so up to 2.5 to 2.6 ms can overlap the update. The bar is 1.5 ms. This is a ceiling, not a gain: it excludes lazy program creation, and overlap adds one frame of latency.
+- **The join point above does not work.** `__restoreCull` enters the engine directly after the render ends. A join at the first engine export therefore overlaps almost nothing.
+- **An export fence alone is unsafe on the web.** The bridge writes positions and bone poses straight into the Wasm heap, about 1,400 doubles per frame, with no engine call.
+- **The window to the first likely conflict is about 2.9 ms.** That is 0.8 to 1.0 ms between callbacks, then 2.1 ms to the first `needsUpdate` on a buffer attribute. `DrawItem` copies `matrixWorld`, but it points at buffer stores, materials and bones. A raw typed-array write before `needsUpdate` was not traced.
+
+So Phase 3 needs a fence on the conflicting writes and on object release, not on the first export. The native prototype in `PERFORMANCE-LEARNINGS.md` cut main-thread CPU by 14.9% but not frame time, because the game waited at `setMatrixAt`.
 
 ## Blocked on
 
