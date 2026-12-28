@@ -188,10 +188,14 @@ describe("web engine nested render safe points", () => {
         return class {} as ReturnType<typeof rendererBinding.defineWebRenderer>;
       });
       let hooks: { print: (line: string) => void } | undefined;
+      let turns = 0;
+      const page = setInterval(() => (turns += 1), 0);
       await bindWebEngine(async (options) => {
         hooks = options;
         return {} as backend.TnAbiModule;
       }, []);
+      clearInterval(page);
+      expect(turns).toBeGreaterThan(0); // a menu that already shows can paint and answer meanwhile
       // The engine's stdout reads the console per line, so a console routed after load still gets it.
       const routed = vi.fn();
       const log = console.log;

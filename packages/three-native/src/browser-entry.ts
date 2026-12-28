@@ -173,6 +173,9 @@ export async function bindWebEngine(
     module,
     globalThis.crossOriginIsolated === true,
   );
+  // The page may already show a menu, and binding in one task held it for 0.7 s on a slow PC.
+  const pageTurn = () => new Promise((resolve) => setTimeout(resolve, 0));
+  await pageTurn();
   const runtime = createWasmRuntime(module);
   const { classes, wrap, collect, flush, crossings, counters } = defineBrowserClasses(
     registry as IRegistryDump,
@@ -194,6 +197,7 @@ export async function bindWebEngine(
           return totals;
         }
       : counters;
+  await pageTurn();
   defineTypeFlags(classes);
   defineStorageImages(classes);
   defineObjectDispose(classes);
@@ -250,6 +254,7 @@ export async function bindWebEngine(
   bound.Material = Material;
   bound.ShadowBaseNode = ShadowBaseNode;
   bound.ReadbackBuffer = ReadbackBuffer;
+  await pageTurn();
   // three's PropertyBinding statics and console function over the engine class (shared with V8).
   if (classes.PropertyBinding !== undefined)
     Object.assign(bound, definePropertyBinding(classes.PropertyBinding as never));
