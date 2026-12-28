@@ -638,12 +638,16 @@ function writeGlb(
  */
 export async function packModelAnimations(input: Buffer): Promise<Buffer> {
   const glb = input.length >= 20 && input.subarray(0, 4).toString("latin1") === "glTF";
-  const end = glb ? 20 + input.readUInt32LE(12) : input.length;
+  const end = glb ? 20 + input.readUInt32LE(12) : Number.POSITIVE_INFINITY;
+  const json = (end <= input.length ? JSON.parse(input.toString("utf8", 20, end)) : undefined) as
+    | GLTF.IGLTF
+    | undefined;
+  // A file without clips may have no binary chunk at all.
+  if (json !== undefined && !json.animations?.length) return input;
   const rest =
     end + 8 <= input.length ? end + 8 + input.readUInt32LE(end) : Number.POSITIVE_INFINITY;
   const whole = rest <= input.length && input.readUInt32LE(end + 4) === 0x004e4942;
-  const json = (whole ? JSON.parse(input.subarray(20, end).toString("utf8")) : {}) as GLTF.IGLTF;
-  if (!whole || json.buffers?.[0]?.uri !== undefined)
+  if (json === undefined || !whole || json.buffers?.[0]?.uri !== undefined)
     throw new Error("TN_ASSETS_ANIMATION_GLB: a GLB with its bytes in its binary chunk is needed.");
   const document = await readGltfDocument(await createGltfReader(input), input);
   const root = document.getRoot();
