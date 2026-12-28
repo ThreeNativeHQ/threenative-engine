@@ -650,6 +650,9 @@ void catalogCoverage() {
         // Object3D.raycast is the adapter's own JavaScript over Raycaster.intersectObject (it pushes onto the
         // caller's array), so no registry method stands behind it.
         if (binding.methods.count("worldToLocal")) expected.insert("raycast");
+        // The listeners are JavaScript functions, so the adapter alone implements the methods of the bare dispatcher.
+        if (name == "EventDispatcher")
+            expected.insert({"addEventListener", "removeEventListener", "hasEventListener", "dispatchEvent"});
         v8::Local<v8::Value> ctor;
         v8::Local<v8::Value> prototype;
         if (!global->Get(ctx, key(name)).ToLocal(&ctor) || !ctor->IsObject() ||
@@ -657,6 +660,12 @@ void catalogCoverage() {
             !prototype->IsObject()) {
             CHECK(false);
             continue;
+        }
+        // As in three, `clippingPlanes` is a field of each material, not of its prototype.
+        if (name.ends_with("Material") && expected.erase("clippingPlanes")) {
+            v8::Local<v8::Value> material;
+            CHECK(ctor.As<v8::Function>()->NewInstance(ctx).ToLocal(&material) &&
+                  material.As<v8::Object>()->HasOwnProperty(ctx, key("clippingPlanes")).FromMaybe(false));
         }
         std::set<std::string> exposed;
         // `id` and the write-only fields are hidden from `for...in`, as in three, and still count. A hidden
