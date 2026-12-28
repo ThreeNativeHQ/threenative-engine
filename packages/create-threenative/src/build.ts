@@ -34,7 +34,7 @@ import {
   sourceContentFor,
   traceSegment,
 } from "@jridgewell/trace-mapping";
-import { compileAssets } from "@threenative/assets";
+import { compileAssets, packModelAnimations } from "@threenative/assets";
 import {
   KHR_DF_MODEL_ASTC,
   KHR_DF_TRANSFER_LINEAR,
@@ -1255,6 +1255,7 @@ export async function buildWeb(
       cwd,
     );
     await pruneUnpackagedAssets(cwd, config, staging);
+    if (webRuntimeDecoders(config).acl) await packWebRootAnimations(staging, assets);
     const report = await writeCompressionSidecars(staging);
     if (report !== undefined) {
       process.stdout.write(
@@ -1352,6 +1353,33 @@ async function pruneUnpackagedAssets(
   if (selector === undefined) return;
   for (const file of selector.selectManifestAssets(assets).dropped)
     await rm(path.join(outDir, file), { force: true });
+}
+
+/**
+ * Pack the clips of the models the cook did not make, such as a GLB the game keeps in `public/` (PRD-1048).
+ *
+ * The cook packs its own outputs. A model that cannot be packed ships as it is.
+ */
+export async function packWebRootAnimations(outDir: string, assets: string): Promise<void> {
+  const manifest = await readFile(path.join(assets, "assets.manifest.json"), "utf8").catch(
+    () => "{}",
+  );
+  const { entries = {} } = JSON.parse(manifest) as {
+    readonly entries?: Readonly<Record<string, { readonly output: string }>>;
+  };
+  const cooked = new Set(Object.values(entries).map(({ output }) => path.normalize(output)));
+  for (const file of await readdir(outDir, { recursive: true })) {
+    if (!file.endsWith(".glb") || cooked.has(file)) continue;
+    const source = await readFile(path.join(outDir, file));
+    try {
+      const packed = await packModelAnimations(source);
+      if (packed !== source) await writeFile(path.join(outDir, file), packed);
+    } catch (error) {
+      process.stdout.write(
+        `TN_ASSETS_ANIMATION_KEPT: ${file}: ${error instanceof Error ? error.message : String(error)}\n`,
+      );
+    }
+  }
 }
 
 /** Vite's `--outDir`, or its `dist` default when the project left it to the config. */

@@ -24,7 +24,11 @@ does, so a frame between the same two keys decodes nothing.
 - `KeyframeTrack` keeps three's surface. A read decodes a copy. An edit turns that one track into ordinary keys.
 - The bytes are untrusted. `PackedClip::create` recomputes the whole layout before ACL reads it.
 - The target decides, as with meshopt: the owned engine on web and desktop gets packed clips. `engine: "threejs"`,
-  Android and iOS keep ordinary keys. A desktop build needs an engine player built with ACL: an older one refuses them. A page that falls back to upstream three decodes at load with a small Wasm.
+  Android and iOS keep ordinary keys. The desktop packager
+  reads the player it ships: one without the ACL decoder gets ordinary keys, because it would refuse packed ones.
+  `threenative build` also packs the models a game keeps in `public/`, which the cook does not see: on their way into
+  the desktop pack, and in the finished web build. The file in `public/` keeps its bytes. A game with its own web build
+  command calls `packModelAnimations` as its last step. A page that falls back to upstream three decodes at load with a small Wasm.
 
 STEP channels, morph weights, cubic splines and keys on no common frame rate stay ordinary.
 
@@ -51,7 +55,8 @@ STEP channels, morph weights, cubic splines and keys on no common frame rate sta
 - [x] AC-6 [local]: A template with the mannequin looks the same and holds its frame time on the Wasm engine. proof: `arena-fighter` production build, RTX 2080, 6 alternating pairs of `playtests/performance.playtest.json` (CPU p95 2.66 -> 2.58 ms, no hitch) and an independent judge, NEUTRAL on 4 stepped frames — 2026-12-27. Stills do not show motion.
 - [x] AC-7 [local]: The desktop player's cook and loader agree on the same clips. proof: `cd packages/runtime-native && pnpm exec vitest run tests/native-pack-animation-acl.test.mjs` and `ctest -R native_engine_animation_packed_gltf` — passed 2026-12-27. The packaged desktop player did not run.
 
-- [ ] AC-8 [local]: A game that ships its own GLB files, without the cook, packs them as its last build step and plays them in a browser. proof: `packModelAnimations` on a copy of a shipping game, built with this engine
+- [x] AC-8 [local]: A game that ships its own GLB files, without the cook, packs them as its last build step and plays them in a browser. proof: `packModelAnimations` on the release build of a copy of a shipping game, 14 of 15 files packed, played by its own bot through its first two parts on the Wasm engine, Intel laptop, with no page error — 2026-12-27
+- [ ] AC-9 [local]: That game plays packed clips in a packaged desktop build, and a player without the decoder gets ordinary clips. proof: `cd packages/runtime-native && pnpm exec vitest run tests/native-pack-animation-acl.test.mjs`, and a packaged run with a player built from this engine
 
 ## Integration Ledger
 

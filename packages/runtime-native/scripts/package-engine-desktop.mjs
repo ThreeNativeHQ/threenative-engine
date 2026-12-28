@@ -172,7 +172,9 @@ export async function packageEngineDesktop(
   mkdirSync(output, { recursive: true });
   const outfile = join(output, "game.js");
   const bundled = await bundle({ entry, outfile, project, gameName, engine, production: true });
-  await cook({ project, outfile });
+  // The player that ships decides: one built before the ACL decoder refuses a packed clip, and its characters
+  // would not load. The decoder's extension name is in the binary of each player that has it.
+  await cook({ project, outfile, acl: readFileSync(player).includes("TN_animation_acl") });
   copyFileSync(player, join(output, PLAYER));
   chmodSync(join(output, PLAYER), 0o755);
   if (ui) {
