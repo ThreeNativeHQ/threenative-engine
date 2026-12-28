@@ -409,6 +409,13 @@ function namedFrame(trace: IProfilerTrace, id: number, ms: number): IFreezeFrame
   ];
 }
 
+/** The sampler that these samples come from also shows up in them. No game can change what it costs. */
+const isSampler = (trace: IProfilerTrace, stackId: number | undefined): boolean => {
+  const frame =
+    stackId === undefined ? undefined : trace.frames[trace.stacks[stackId]?.frameId ?? -1];
+  return frame?.resourceId === undefined && (frame?.name === "Profiler" || frame?.name === "stop");
+};
+
 /** Share of the gap's samples a function must be on the stack for to belong to its path. */
 const PATH_SHARE = 0.4;
 const PATH_LIMIT = 16;
@@ -420,7 +427,9 @@ function pathOf(
   to: number,
 ): Pick<IFreeze, "path" | "idleMs" | "hot"> {
   if (trace === undefined) return {};
-  const samples = trace.samples.filter(({ timestamp }) => timestamp > from && timestamp <= to);
+  const samples = trace.samples.filter(
+    ({ stackId, timestamp }) => timestamp > from && timestamp <= to && !isSampler(trace, stackId),
+  );
   if (samples.length === 0) return {};
   const seen = new Map<number, { count: number; depth: number }>();
   for (const { stackId } of samples) {

@@ -195,13 +195,17 @@ describe("FreezeLog", () => {
       frames: [
         { column: 2, line: 9, name: "tick", resourceId: 0 },
         { column: 8, line: 84, name: "plainHouses", resourceId: 1 },
+        { name: "Profiler" },
       ],
       resources: [`${origin}/.vite/deps/@threenative_core.js?v=1`, `${origin}/src/trevieres.ts`],
       samples: Array.from({ length: 10 }, (_, at) => ({
         timestamp: 25 + at * 10,
         ...(at < 4 ? { stackId: 1 } : {}),
-      })),
-      stacks: [{ frameId: 0 }, { frameId: 1, parentId: 0 }],
+      })).concat(
+        // The sampler's own start and stop are not the game's work, however long the computer makes them.
+        Array.from({ length: 8 }, () => ({ stackId: 2, timestamp: 26 })),
+      ),
+      stacks: [{ frameId: 0 }, { frameId: 1, parentId: 0 }, { frameId: 2 }],
     };
     vi.stubGlobal(
       "Profiler",
