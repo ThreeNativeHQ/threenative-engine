@@ -418,6 +418,8 @@ const isSampler = (trace: IProfilerTrace, stackId: number | undefined): boolean 
 
 /** Share of the gap's samples a function must be on the stack for to belong to its path. */
 const PATH_SHARE = 0.4;
+/** The same for one more function, when most of the path's last one ran inside it. */
+const INNER_SHARE = 0.25;
 const PATH_LIMIT = 16;
 
 /** The chain of functions that held the gap, from the outermost one to the deepest that still did. */
@@ -432,20 +434,39 @@ function pathOf(
   );
   if (samples.length === 0) return {};
   const seen = new Map<number, { count: number; depth: number }>();
-  for (const { stackId } of samples) {
+  const stacks = samples.map(({ stackId }) => {
     const frames: number[] = [];
     for (let id = stackId; id !== undefined; id = trace.stacks[id]?.parentId)
       frames.push(trace.stacks[id]?.frameId ?? -1);
-    frames.reverse();
+    return frames.reverse();
+  });
+  for (const frames of stacks) {
     for (const frame of new Set(frames)) {
       const entry = seen.get(frame);
       if (entry === undefined) seen.set(frame, { count: 1, depth: frames.indexOf(frame) });
       else entry.count += 1;
     }
   }
-  const path = [...seen]
+  const held = [...seen]
     .filter(([, { count }]) => count >= samples.length * PATH_SHARE)
-    .sort((a, b) => a[1].depth - b[1].depth)
+    .sort((a, b) => a[1].depth - b[1].depth);
+  const last = held.at(-1);
+  if (last !== undefined) {
+    const inside = new Map<number, number>();
+    for (const frames of stacks)
+      if (frames.includes(last[0]))
+        for (const frame of new Set(frames.slice(frames.indexOf(last[0]) + 1)))
+          inside.set(frame, (inside.get(frame) ?? 0) + 1);
+    const deeper = [...inside]
+      .filter(([, count]) => count > last[1].count / 2 && count >= samples.length * INNER_SHARE)
+      .map(([frame, count]): (typeof held)[number] => [
+        frame,
+        { count, depth: seen.get(frame)?.depth ?? 0 },
+      ])
+      .sort((a, b) => a[1].depth - b[1].depth);
+    held.push(...deeper);
+  }
+  const path = held
     .slice(-PATH_LIMIT)
     .flatMap(([id, { count }]) =>
       namedFrame(trace, id, Math.round(((to - from) * count) / samples.length)),

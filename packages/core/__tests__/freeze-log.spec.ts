@@ -232,4 +232,31 @@ describe("FreezeLog", () => {
       { column: 8, line: 84, ms: 40, name: "plainHouses", url: `${origin}/src/trevieres.ts` },
     ]);
   });
+
+  it("goes one function deeper when most of the last one ran inside it", async () => {
+    // 5 of 10 samples in tick: 3 of them in fall, which alone has less than the share a path asks for.
+    const trace = {
+      frames: ["tick", "fall", "rod"].map((name, line) => ({ line, name, resourceId: 0 })),
+      resources: ["http://127.0.0.1:5173/src/coast.ts"],
+      samples: Array.from({ length: 10 }, (_, at) => ({
+        timestamp: 25 + at * 10,
+        ...(at < 5 ? { stackId: at < 3 ? 1 : 2 } : {}),
+      })),
+      stacks: [{ frameId: 0 }, { frameId: 1, parentId: 0 }, { frameId: 2, parentId: 0 }],
+    };
+    vi.stubGlobal(
+      "Profiler",
+      class {
+        addEventListener(): void {}
+        stop() {
+          return Promise.resolve(trace);
+        }
+      },
+    );
+    const { frame, freezes } = setup({ stacks: true });
+    frame();
+    frame(100);
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(freezes.recent()[0]?.path?.map(({ name }) => name)).toEqual(["tick", "fall"]);
+  });
 });

@@ -224,6 +224,29 @@ describe("the freeze report", () => {
     expect(report()).not.toContain("unsampled");
   });
 
+  it("names the phase, once for all its freezes, when a sample or two is all a function has", async () => {
+    const stalled = (name: string, line: number, gapMs: number) =>
+      freeze({
+        cause: "phase.render",
+        events: [],
+        gapMs,
+        hint: "the render phase stalled",
+        hot: [{ line, ms: 9.9, name, url: "http://127.0.0.1:5173/src/trevieres.ts" }],
+        path: [{ ms: 60, name: "render", url: "http://127.0.0.1:5173/node_modules/core.js" }],
+        phase: { ms: 62.9, name: "render" },
+      });
+    await createFreezeStore(root, host).add(
+      batch({ freezes: [stalled("plainHouses", 3, 129), stalled("dress", 1, 92)] }),
+    );
+    expect(report()).toContain("### 1. NEW, from this branch: 129 ms worst, 2 times, 221 ms total");
+    expect(report()).toContain("Where: render, no single function");
+    expect(report()).toContain(
+      "largest parts: render 62.9 ms, plainHouses (src/trevieres.ts:3) 9.9 ms",
+    );
+    expect(report()).toContain("Fix to try: open the game with `?tnFrameSpans=1`");
+    expect(report()).not.toMatch(/### 2\.|## No cause found|Where: (?:plainHouses|dress)/u);
+  });
+
   it("names the engine's work when that took more of a shared gap than any function of the game", async () => {
     const part = (name: string, ms: number) => ({
       line: 3,

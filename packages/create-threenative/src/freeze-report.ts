@@ -29,6 +29,8 @@ const MAX_BODY = 256 * 1024;
 const TOP = 10;
 /** Share of a slow frame's largest part from which one function is worth naming as the place to change. */
 const SLOW_FN_SHARE = 0.25;
+/** Two samples of the browser, about 10 ms each: below that, a function was only there by chance. */
+const SAMPLED_MS = 20;
 const NO_BRANCH = "no branch";
 const FEWER_DRAWS =
   "fewer separate draws: bake still scenery with mergeByMaterialAsync and repeat models with InstancedModel";
@@ -445,10 +447,21 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
     // Several tasks can share one gap, and then no function of the game was there for most of it.
     let shared = "";
     let engine: Record<string, unknown> | undefined;
+    let phase: string | undefined;
     if (event === undefined && found?.file === undefined) {
       const most = await owner(hot);
       engine = events.find((sent) => number(sent.ms, "ms") >= Math.max(5, hot[0]?.ms ?? 0));
-      if (engine !== undefined || most?.file !== undefined) {
+      const clear =
+        (hot[0]?.ms ?? 0) >= (cause.startsWith("phase.") ? ms * SLOW_FN_SHARE : SAMPLED_MS);
+      if (engine === undefined && !clear && cause.startsWith("phase.")) {
+        phase = cause.slice("phase.".length);
+        const took = from.phase === undefined ? undefined : fields(from.phase, "phase");
+        found = { fn: `${phase}, no single function` };
+        shared = [
+          ...(took === undefined ? [] : [`${text(took.name)} ${number(took.ms, "ms")} ms`]),
+          ...(await partsOf(hot, undefined)),
+        ].join(", ");
+      } else if (engine !== undefined || (most?.file !== undefined && clear)) {
         found = engine === undefined ? most : { fn: "the engine" };
         const own = engine === undefined ? [] : [`${text(engine.cause)} ${engine.ms} ms`];
         shared = [...own, ...(await partsOf(hot, found?.fn))].join(", ");
@@ -492,11 +505,14 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
         : engine !== undefined
           ? text(engine.hint, 300) ||
             "send less in one frame: attach built objects with addInSlices"
-          : cause !== "unsampled"
-            ? text(from.hint, 300) || "move this work to the load, or split it with yieldForLoading"
-            : sampled
-              ? "move this work to the load, or split it with yieldForLoading or addInSlices"
-              : "take a profile first: open the game with `?tnFreezeStacks=1`, or run the playtest with `--cpu-prof`",
+          : phase !== undefined
+            ? "open the game with `?tnFrameSpans=1`, which names the costly system in this part"
+            : cause !== "unsampled"
+              ? text(from.hint, 300) ||
+                "move this work to the load, or split it with yieldForLoading"
+              : sampled
+                ? "move this work to the load, or split it with yieldForLoading or addInSlices"
+                : "take a profile first: open the game with `?tnFreezeStacks=1`, or run the playtest with `--cpu-prof`",
       hidden: from.hidden === true,
       key: [
         waited ? "wait" : (found?.fn ?? ""),
@@ -513,14 +529,14 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
         : shared !== ""
           ? `no single function held the ${Math.round(ms)} ms; largest parts: ${shared}`
           : sampled
-            ? `the browser's call stack samples show this function for ${found?.ms} of ${Math.round(ms)} ms${inside === "" ? "" : `; largest parts of the gap: ${inside}`}`
+            ? `the browser's call stack samples show ${found?.file === undefined ? found?.fn || "a function without a name" : "this function"} for ${found?.ms} of ${Math.round(ms)} ms${inside === "" ? "" : `; largest parts of the gap: ${inside}`}`
             : cause === "unsampled"
               ? `unsampled: nothing measured ${Math.round(number(from.unsampledMs, "unsampledMs"))} of ${Math.round(ms)} ms`
               : event === undefined
                 ? `measured: ${cause} held most of ${Math.round(ms)} ms`
                 : `measured: ${cause} took ${Math.round(number(event.ms, "ms"))} of ${Math.round(ms)} ms`,
       ...(waited ? { fn: "no function of the page" } : place(found)),
-      ...(work === undefined && (waited || found?.file === undefined)
+      ...(work === undefined && phase === undefined && (waited || found?.file === undefined)
         ? { noCause: true as const }
         : {}),
     };
