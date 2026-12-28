@@ -1,0 +1,62 @@
+# PRD-1048 — Compressed animation clips with ACL
+
+**Status:** PARTIAL
+**Priority:** P2 — a rigged character still downloads and keeps its clips as full keys until AC-4 to AC-6 land
+**Complexity:** 7 (HIGH)
+**Owner:** João
+**Depends on:** None
+
+## Context
+
+A cooked clip is one channel, one sampler and one or two accessors per bone track, and the owned engine keeps
+each key as a 64-bit float. The combat mannequin's 33 clips cost 369,000 B of its brotli download and about
+1.96 MB of keys in memory.
+
+## Solution
+
+The cook packs a clip's transform keys with the Animation Compression Library
+([nfrechette/acl](https://github.com/nfrechette/acl) v2.2.0, MIT, on RTM v2.4.0, MIT). The owned C++ engine keeps
+the packed bytes and samples them once per action per frame, into the same mixer buffers as before.
+
+- The `TN_animation_acl` glTF extension holds the bytes. The cook verifies each clip with the engine's own decoder
+  and leaves a clip as it was when the error bound or the size does not pass.
+- `KeyframeTrack` keeps three's surface. A read decodes a copy. An edit turns that one track into ordinary keys.
+- The bytes are untrusted. `PackedClip::create` recomputes the whole layout before ACL reads it.
+- The target decides, as with meshopt: the owned engine on web and desktop gets packed clips. `engine: "threejs"`,
+  Android and iOS keep ordinary keys. A page that falls back to upstream three decodes at load with a small Wasm.
+
+STEP channels, morph weights, cubic splines and keys on no common frame rate stay ordinary.
+
+## Non-Goals
+
+- Android and iOS. They run upstream three, which has no ACL decoder.
+- ACL databases, key stripping, loop optimization and scalar tracks.
+
+## Phases
+
+### Phase 1: the engine samples packed clips
+
+- [x] AC-1 [local]: A packed clip plays as its ordinary keys through loops, reverse, seeks, fades, layers and additive blending. proof: `ctest -R native_engine_animation_packed` in a core-only ASan and UBSan build — 6 of 6 passed 2026-12-27.
+- [x] AC-2 [local]: Truncated, edited and resealed bytes are refused or sampled inside their buffer. proof: `native_engine_animation_packed_corrupt` under ASan and UBSan — 20,571 inputs, no report, 2026-12-27.
+
+### Phase 2: the cook writes them
+
+- [ ] AC-3 [local]: The model pass packs the shipped mannequin inside the stated error bound and keeps what it cannot pack. proof: `pnpm exec vitest run packages/assets/__tests__/pack-animation.spec.ts`
+- [ ] AC-4 [local]: A web page on upstream three, by choice or by fallback, still plays the clips. proof: `pnpm exec vitest run packages/create-threenative/__tests__/web-engine.spec.ts packages/create-threenative/__tests__/acl-fallback.spec.ts`
+
+### Phase 3: the net gain
+
+- [ ] AC-5 [local]: Download, decoder included, and key memory both fall on the shipped characters, and mixer time does not rise. proof: the paired table in the PR
+- [ ] AC-6 [local]: A template with the mannequin looks the same and holds its frame time on the Wasm engine. proof: the before and after captures in the PR
+- [ ] AC-7 [local]: The desktop player's cook and loader agree on the same clips. proof: `pnpm exec vitest run packages/runtime-native/__tests__/bundle-native-engine-assets.spec.ts`
+
+## Integration Ledger
+
+| Capability | Reachable consumer | Replaces | Evidence |
+|---|---|---|---|
+| `TN_animation_acl` clips | every web and desktop build of a kit with a rigged GLB | per-track glTF channels | AC-5, AC-6 |
+
+## Decisions
+
+- 2026-12-27: pin the v2.2.0 release, not the reference commit `a029bc34` (28 commits later on ACL's develop). A
+  released pin is what the lock file can review, and nothing after it is needed here.

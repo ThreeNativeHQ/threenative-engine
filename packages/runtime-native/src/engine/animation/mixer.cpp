@@ -143,6 +143,19 @@ KeyframeTrack::KeyframeTrack(std::string trackName, TrackType trackType, const s
         interpolation = mode == Interpolation::QuaternionLinear ? Interpolation::Linear : mode;
 }
 
+KeyframeTrack::KeyframeTrack(std::string trackName, std::shared_ptr<const PackedClip> clip, std::size_t at)
+    : name(std::move(trackName)), type(at % 3 == 0 ? TrackType::Quaternion : TrackType::Vector), packed(std::move(clip)),
+      slot(at), interpolation(at % 3 == 0 ? Interpolation::QuaternionLinear : Interpolation::Linear) {}
+
+KeyframeTrack& KeyframeTrack::unpack() {
+    if (packed) {
+        times = packed->times();
+        values = packed->values(slot);
+        packed.reset();
+    }
+    return *this;
+}
+
 std::unique_ptr<Interpolant> KeyframeTrack::createInterpolant() const {
     auto interpolant = std::make_unique<Interpolant>(interpolation, times, values, valueSize());
     interpolant->detectConstant();  // a track's keyframes are fixed once built
@@ -159,7 +172,7 @@ AnimationClip::AnimationClip(std::string clipName, double clipDuration, std::vec
 AnimationClip& AnimationClip::resetDuration() {
     double d = 0;
     for (const KeyframeTrack& track : tracks)
-        d = std::max(d, track.times.back());
+        d = std::max(d, track.lastTime());
     duration = d;
     return *this;
 }
@@ -284,11 +297,51 @@ void ControlInterpolant::set(double time0, double value0, double time1, double v
 AnimationAction::AnimationAction(AnimationMixer& mixer, std::shared_ptr<const AnimationClip> clip,
                                  std::shared_ptr<Object3D> localRoot, BlendMode mode)
     : blendMode(mode), mixer_(mixer), clip_(std::move(clip)), localRoot_(std::move(localRoot)) {
-    for (const KeyframeTrack& track : clip_->tracks) {
+    for (std::size_t i = 0; i != clip_->tracks.size(); ++i) {
+        const KeyframeTrack& track = clip_->tracks[i];
+        if (track.packed) {
+            auto pose = std::find_if(packed_.begin(), packed_.end(), [&](const PackedPose& p) { return p.clip == track.packed; });
+            if (pose == packed_.end())
+                pose = packed_.insert(pose, {track.packed, std::vector<double*>(track.packed->nodes() * 3, nullptr), {}});
+            pose->tracks.emplace_back(track.slot, i);
+            interpolants_.push_back(nullptr);
+            continue;
+        }
         interpolants_.push_back(track.createInterpolant());
         interpolants_.back()->settings = interpolantSettings_;
     }
     propertyBindings_.assign(clip_->tracks.size(), nullptr);
+}
+
+void AnimationAction::setTarget(std::size_t track, PropertyMixer& binding) {
+    // Two tracks on one property take turns in its incoming region, so a pose that fills every region at
+    // once cannot carry either: those tracks read ordinary keys.
+    if (!packed_.empty())
+        for (std::size_t i = 0; i != track; ++i)
+            if (propertyBindings_[i] == &binding) {
+                unpackTrack(i);
+                unpackTrack(track);
+            }
+    if (interpolants_[track]) return interpolants_[track]->setResultBuffer(binding.buffer.data());
+    for (PackedPose& pose : packed_)
+        for (const auto& [slot, index] : pose.tracks)
+            if (index == track) pose.targets[slot] = binding.buffer.data();
+}
+
+void AnimationAction::unpackTrack(std::size_t track) {
+    if (interpolants_[track]) return;
+    for (PackedPose& pose : packed_)
+        for (auto entry = pose.tracks.begin(); entry != pose.tracks.end(); ++entry) {
+            if (entry->second != track) continue;
+            const std::size_t slot = entry->first;
+            pose.targets[slot] = nullptr;
+            pose.tracks.erase(entry);
+            unpacked_.push_back(KeyframeTrack("", pose.clip, slot));
+            interpolants_[track] = unpacked_.back().unpack().createInterpolant();
+            interpolants_[track]->settings = interpolantSettings_;
+            interpolants_[track]->setResultBuffer(propertyBindings_[track]->buffer.data());
+            return;
+        }
 }
 
 Object3D& AnimationAction::getRoot() const { return localRoot_ ? *localRoot_ : *mixer_.root_; }
@@ -418,10 +471,11 @@ void AnimationAction::update(double t, double deltaTime, double timeDirection, i
     const double clipTime = updateTime(deltaTime);
     const double w = updateWeight(t);
     if (w > 0) {
+        for (const PackedPose& pose : packed_) pose.clip->sample(clipTime, pose.targets);
         if (blendMode == BlendMode::Additive) {
             for (std::size_t j = 0; j != interpolants_.size(); ++j) {
                 if (AnimationMixer::poseObservation.enabled) mixer_.observeBinding(*propertyBindings_[j], true);
-                interpolants_[j]->evaluate(clipTime);
+                if (interpolants_[j]) interpolants_[j]->evaluate(clipTime);
                 propertyBindings_[j]->accumulateAdditive(w);
             }
         } else {
@@ -443,7 +497,7 @@ void AnimationAction::update(double t, double deltaTime, double timeDirection, i
                 if (j + kFar < n) objects(j + kFar);
                 if (j + kMid < n) propertyBindings_[j + kMid]->prefetchData();
                 if (j + kNear < n) propertyBindings_[j + kNear]->prefetchColumns();
-                interpolants_[j]->evaluate(clipTime);
+                if (interpolants_[j]) interpolants_[j]->evaluate(clipTime);
                 propertyBindings_[j]->accumulate(accuIndex, w);
             }
         }
@@ -577,7 +631,8 @@ void AnimationAction::setEndings(bool atStart, bool atEnd, bool pingPong) {
     }
     // Changed endings invalidate each interpolant's cached interval (three 0.188.0: src/animation/AnimationAction.js:919-929).
     if (settings.endingStart != endingStart || settings.endingEnd != endingEnd)
-        for (const auto& interpolant : interpolants_) interpolant->resetCache();
+        for (const auto& interpolant : interpolants_)
+            if (interpolant) interpolant->resetCache();
 }
 
 AnimationAction& AnimationAction::scheduleFading(double duration, double weightNow, double weightThen) {
@@ -654,7 +709,7 @@ void AnimationMixer::bindAction(AnimationAction& action, AnimationAction* /*prot
             addInactiveBinding(*binding, root.get(), track.name);
             action.propertyBindings_[i] = binding;
         }
-        action.interpolants_[i]->setResultBuffer(binding->buffer.data());
+        action.setTarget(i, *binding);
     }
 }
 
