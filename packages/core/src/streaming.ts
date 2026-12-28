@@ -161,6 +161,7 @@ const loopFrames = {
  * @internal Shared with `game-frame-loop.ts`; not part of the public surface.
  */
 export function noteSliceFrame(frameMs: number, targetFps: number, visible: boolean): void {
+  uploadFrame.count++;
   loopFrames.visible = visible;
   loopFrames.epoch += 1;
   loopFrames.workStarted = undefined;
@@ -199,6 +200,15 @@ const nextLoopFrame = (): Promise<void> =>
     }, LOOP_FRAME_WAIT_MS);
     loopFrames.waiters.push(resume);
   }).then(yieldToHost);
+
+/** @internal Advanced only by a frame pulse, not by a loading task yielding to the host. */
+export const uploadFrame = {
+  count: 0,
+  get visible(): boolean {
+    return loopFrames.visible && !(typeof document !== "undefined" && document.hidden);
+  },
+  next: nextLoopFrame,
+};
 
 const yieldSlice = (): Promise<void> => (loopFrames.visible ? nextLoopFrame() : yieldToHost());
 const sliceBudget = (): number =>
