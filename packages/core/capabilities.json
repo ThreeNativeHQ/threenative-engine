@@ -20249,10 +20249,7 @@
 "symbol": "bakeRock"
 },
 {
-"aliases": [
-"SeedThree procedural plants",
-"SeedThree tree, shrub, palm, cactus and desert plant GLBs"
-],
+"aliases": [],
 "constraints": [
 "requires prepared SeedThree assets (local bundle from scripts/prepare-seedthree-assets.ts, assetsDir/bundle/bundleBytes, or TN_SEEDTHREE_ASSETS_*); npm ships no donor binaries and shared publication is pending approval",
 "fails closed on unknown species/options/controls/LODs/material slots and on donor shader-only controls (barkFlat, barkDamage, frond tints/dryness), which the headless GLB bake does not export",
@@ -20533,6 +20530,28 @@
 "summary": "Find the nature elements to bake, by biome, kind or words: trees, ground cover, forest-floor debris and rock forms (boulders, cliffs, sea stacks, mesas, arches, mountains), each with the exact bake call.",
 "supersedes": [],
 "symbol": "environmentElements"
+},
+{
+"aliases": [],
+"constraints": [
+"resolves with available: false and the error instead of throwing; bakeSeedThree itself throws without assets"
+],
+"example": "const { available, error } = await seedThreeAssetsAvailable();",
+"importPath": "@threenative/procedural-environment",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/procedural-environment",
+"requires": ["npm i -D @threenative/procedural-environment"],
+"members": [
+"options.assetsDir?: string",
+"options.bundle?: string",
+"options.bundleBytes?: Uint8Array"
+],
+"signature": "export async function seedThreeAssetsAvailable(options: ISeedThreeReaderOptions = { … }",
+"situations": ["check that the SeedThree plant textures are prepared before baking a tree"],
+"summary": "Whether a usable prepared SeedThree asset source is reachable, and why not when it is missing.",
+"supersedes": [],
+"symbol": "seedThreeAssetsAvailable"
 },
 {
 "aliases": [],

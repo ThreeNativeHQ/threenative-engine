@@ -781,7 +781,13 @@ export async function requireSeedThreeAssets(
     );
 }
 
-/** Whether a usable prepared SeedThree asset source is reachable, for docs/tests/status. */
+/**
+ * Whether a usable prepared SeedThree asset source is reachable, and why not when it is missing.
+ * @constraint resolves with available: false and the error instead of throwing; bakeSeedThree itself throws without assets
+ * @situation check that the SeedThree plant textures are prepared before baking a tree
+ * @requires npm i -D @threenative/procedural-environment
+ * @example const { available, error } = await seedThreeAssetsAvailable();
+ */
 export async function seedThreeAssetsAvailable(options: ISeedThreeReaderOptions = {}): Promise<{
   readonly available: boolean;
   readonly provider?: string;

@@ -1961,7 +1961,6 @@ export {
   type ISeedThreeSpeciesInfo,
   type SeedThreeSlot,
   bakeSeedThree,
-  seedThreeAssetsAvailable,
   seedThreeControls,
   seedThreeElements,
   seedThreeKind,
@@ -1969,3 +1968,4 @@ export {
   seedThreeSlots,
   seedThreeSpecies,
 } from "./seedthree.js";
+export { seedThreeAssetsAvailable } from "./seedthree-assets.js";

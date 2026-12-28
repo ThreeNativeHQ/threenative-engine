@@ -54,7 +54,6 @@ import {
   openSeedThreeAssets,
   requireSeedThreeAssets,
   seedThreeAssetPlan,
-  seedThreeAssetsAvailable,
   seedThreeWithheldAssets,
 } from "./seedthree-assets.js";
 import {
@@ -1531,8 +1530,6 @@ async function loadFruitModel(
  * @situation generate a SeedThree oak, pine, palm, saguaro or Joshua tree as a textured GLB
  * @situation procedural tree GLB with SeedThree species controls, material slots and LODs
  * @situation bake SeedThree plants for the Asset Library or a game forest
- * @alias SeedThree procedural plants
- * @alias SeedThree tree, shrub, palm, cactus and desert plant GLBs
  * @constraint requires prepared SeedThree assets (local bundle from scripts/prepare-seedthree-assets.ts, assetsDir/bundle/bundleBytes, or TN_SEEDTHREE_ASSETS_*); npm ships no donor binaries and shared publication is pending approval
  * @constraint fails closed on unknown species/options/controls/LODs/material slots and on donor shader-only controls (barkFlat, barkDamage, frond tints/dryness), which the headless GLB bake does not export
  * @constraint the same species, seed and options write identical bytes; lods accepts 0 to 2 and writes one GLB per LOD, or one MSFT_lod chain with lodChain: true
@@ -2022,6 +2019,3 @@ export function seedThreeControls(speciesInput: string): {
     lod: schema.lod,
   };
 }
-
-/** What a prepared/live SeedThree asset source looks like without throwing. */
-export { seedThreeAssetsAvailable };
