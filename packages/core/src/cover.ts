@@ -35,6 +35,9 @@ export function requestWorldDraws(request: IDrawRequest): () => void {
   return () => requests.delete(request);
 }
 
+/** The scene that asked is gone: its callbacks count no draw any more. @internal */
+export const dropWorldDraws = (): void => requests.clear();
+
 /**
  * The one owner of "a static screen stands over the world" (`ctx.cover`). While a cover stands, the engine
  * draws the world only when a load step asks for it, and the canvas keeps its last picture.
@@ -176,8 +179,9 @@ export class Cover {
   }
 
   dispose(): void {
-    requests.clear();
+    dropWorldDraws();
     this.#lift?.end();
+    if (this.interactive) this.#onInteractive(false);
     this.#shown = this.#lift = undefined;
   }
 }

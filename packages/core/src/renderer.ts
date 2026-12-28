@@ -248,6 +248,11 @@ export interface IRendererLike {
    */
   setPageInUse?(inUse: boolean): void;
   /**
+   * This frame draws no world: keep the last picture. Present only on the V8 player, whose own loop draws the
+   * published scene on every frame until the next `render()`.
+   */
+  holdPicture?(): void;
+  /**
    * A held startup's first world frame: `ready` once an ordinary submission drew since the hold engaged, that
    * frame's shadow inputs are initialized, and this install's auto exposure measured within 3% of its target; the
    * two inputs say which one is still cold, so a launch that revealed at its deadline names what never arrived.
@@ -1128,6 +1133,9 @@ function wrapRenderer(
           setPageInUse: (inUse: boolean): void =>
             (raw as unknown as { setPageInUse: (inUse: boolean) => void }).setPageInUse(inUse),
         }
+      : {}),
+    ...(typeof (raw as { holdPicture?: unknown }).holdPicture === "function"
+      ? { holdPicture: (): void => (raw as unknown as { holdPicture: () => void }).holdPicture() }
       : {}),
     gpuFrameAge: () => {
       const sample = gpuFrameSample();

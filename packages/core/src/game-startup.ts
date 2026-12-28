@@ -328,11 +328,12 @@ export async function startGameWorld<TState extends object, TPhysics>(
     game.viewport = undefined;
   });
   const cover = new Cover({
-    firstPictureReady: () => startupReadiness.ready && renderer.compiling !== true,
+    // Not the pipelines of a load that goes on: a resumed game would wait for a far village.
+    firstPictureReady: () => startupReadiness.ready,
     onInteractive: (interactive) => renderer.setPageInUse?.(interactive),
   });
   const canvasLayer = new CanvasLayer(viewport, cover);
-  // A new size empties the canvas, and a pause screen shows what is on it.
+  // A pause screen shows what is on the canvas, and that has the old size.
   const stopResize = viewport.onResize(() => cover.redraw());
   game.cleanup.push(() => {
     stopResize();

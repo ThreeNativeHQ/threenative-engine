@@ -436,6 +436,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
         );
       }
       const drawsWorld = cover.admits(!startupReadiness.ready);
+      if (cover.name !== undefined && !drawsWorld) renderer.holdPicture?.();
       // Ordinary render compute waits for startup readiness. Streaming explicitly opts in
       // after compilation so a spawn hold can finish behind the curtain. Present the loader
       // first; charge this admission to the same render phase as normal render compute.

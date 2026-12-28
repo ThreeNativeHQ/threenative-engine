@@ -125,10 +125,15 @@ interface IColorLike {
 }
 
 /** Resolves once compilation `id` (0: it never started) has built every pipeline; rejects naming the refusal. */
-async function compiled(module: WebEngineModule, id: number): Promise<void> {
+async function compiled(
+  module: WebEngineModule,
+  id: number,
+  beforeStep: () => void,
+): Promise<void> {
   const refused = (): Error => new Error(module.UTF8ToString(module._tnw_web_error()));
   if (id === 0) throw refused();
   for (;;) {
+    beforeStep();
     const status = module._tnw_web_compile_status(id);
     if (status === 1) return;
     if (status < 0) throw refused();
@@ -475,6 +480,7 @@ export function defineWebRenderer(
     /** The host's presentation hold is engaged, so this renderer has one of its own to release. */
     #presentationHeld = false;
     #pageInUse = false;
+    #inParts = false;
 
     constructor(parameters: Record<string, unknown> = {}) {
       if (claimed)
@@ -1148,12 +1154,13 @@ export function defineWebRenderer(
       writeHandle(0, scene, "scene");
       writeHandle(12, camera, "camera");
       if (targetScene != null) writeHandle(24, targetScene, "target scene");
+      this.#noteHidden();
       const id = module._tnw_web_compile_async(
         handles,
         handles + 12,
         targetScene == null ? 0 : handles + 24,
       );
-      await compiled(module, id);
+      await compiled(module, id, () => this.#noteHidden());
     }
 
     /**
@@ -1174,7 +1181,15 @@ export function defineWebRenderer(
     /** A person uses a menu over the world: compilations run in parts, with a turn for the page between them. */
     setPageInUse(inUse: boolean): void {
       this.#pageInUse = inUse;
-      module._tnw_web_set_page_in_use(inUse ? 1 : 0);
+      this.#noteHidden();
+    }
+
+    /** Nobody uses a hidden tab, and its timers come once a second: a compilation in parts would take minutes. */
+    #noteHidden(): void {
+      const parts = this.#pageInUse && globalThis.document?.hidden !== true;
+      if (parts === this.#inParts) return;
+      this.#inParts = parts;
+      module._tnw_web_set_page_in_use(parts ? 1 : 0);
     }
 
     /**

@@ -205,7 +205,17 @@ export class WebGPURenderer {
   // render() publishes the frame, and the player draws it after the frame callback: the engine runs
   // onBeforeRender then, so core's geometry capture keeps its hooks until the next frame.
   drawsAfterFrame = true;
+  // core's `ctx.cover`: a static screen stands over the world, so the player's loop draws no world until the next render().
+  holdPicture() {
+    if (this.__held) return;
+    this.__held = true;
+    globalThis.tn.holdPicture(true);
+  }
   render(scene, camera) {
+    if (this.__held) {
+      this.__held = false;
+      globalThis.tn.holdPicture(false);
+    }
     updateTempNodes(this, scene, camera);
     drawSecondaryPasses(this);
     globalThis.__tnGameSpan?.(GAME_SPANS.transport, 0);

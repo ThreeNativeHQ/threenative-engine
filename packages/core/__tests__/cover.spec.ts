@@ -22,6 +22,8 @@ async function boot(enter: (ctx: ICtx) => void = () => undefined, update: () => 
     render: (scene: { visible: boolean }) => drawn.push(scene.visible),
     setSize: () => undefined,
     compileAsync: async () => undefined,
+    holdPicture: vi.fn(),
+    setPageInUse: vi.fn(),
   };
   let ctx: ICtx | undefined;
   class World extends Scene {
@@ -68,7 +70,9 @@ async function boot(enter: (ctx: ICtx) => void = () => undefined, update: () => 
   return {
     ctx,
     drawn,
+    game,
     pump,
+    raw,
     async stop(): Promise<void> {
       await game.stop();
       install(requestFrame);
@@ -85,6 +89,7 @@ afterEach(async () => {
   await running?.stop();
   running = undefined;
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("ctx.cover", () => {
@@ -204,6 +209,59 @@ describe("ctx.cover", () => {
     for (let turn = 0; turn < 40 && done < 4; turn += 1) await pump(1);
     await paced;
     expect(done).toBe(4);
+  });
+
+  it("loads at full speed in a hidden tab, which has no frames", async () => {
+    const { ctx, pump } = await start();
+    ctx.cover.show("menu");
+    await pump(1);
+    const slice = async (): Promise<void> => {
+      const until = performance.now() + 9;
+      while (performance.now() < until);
+      await yieldForLoading();
+    };
+    vi.stubGlobal("document", { hidden: true });
+    const waits = vi.spyOn(globalThis, "setTimeout");
+    for (let piece = 0; piece < 4; piece += 1) await slice();
+    // The wait for a frame ends by a 250 ms timer, which a hidden tab stretches to a second.
+    expect(waits.mock.calls.filter(([, ms]) => ms === 250)).toHaveLength(0);
+  });
+
+  it("does not wait for the pipelines of a load that goes on", async () => {
+    const { ctx, pump, raw } = await start();
+    raw.compileAsync = () => new Promise(() => undefined);
+    void ctx.renderer.compileAsync?.(ctx.scene as never, ctx.camera as never);
+    ctx.cover.show("pause");
+    let lifted = false;
+    void ctx.cover.lift().then(() => {
+      lifted = true;
+    });
+    await pump(4);
+    expect(lifted).toBe(true);
+  });
+
+  it("forgets the draws that a left scene asked for", async () => {
+    const { ctx, drawn, pump } = await start();
+    ctx.cover.show("menu");
+    void warmUnculled(ctx, new Group(), { draws: 50 });
+    await pump(2);
+    ctx.goto("world");
+    await pump(4);
+    drawn.length = 0;
+    await pump(10);
+    expect(drawn).toHaveLength(0);
+  });
+
+  it("tells a renderer with its own loop to keep the picture, and the page's use to end with the game", async () => {
+    const { ctx, game, pump, raw } = await start();
+    await pump(2);
+    expect(raw.holdPicture).not.toHaveBeenCalled();
+    ctx.cover.show("menu");
+    expect(raw.setPageInUse).toHaveBeenLastCalledWith(true);
+    await pump(2);
+    expect(raw.holdPicture).toHaveBeenCalled();
+    await game.stop();
+    expect(raw.setPageInUse).toHaveBeenLastCalledWith(false);
   });
 
   it("runs one fixed step in a slow covered frame", async () => {

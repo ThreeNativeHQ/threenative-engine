@@ -149,6 +149,7 @@ const LOOP_FRAME_WAIT_MS = 250;
  */
 const loopFrames = {
   visible: false,
+  covered: false,
   epoch: 0,
   workStarted: undefined as number | undefined,
   budgetMs: DEFAULT_SLICE_BUDGET_MS,
@@ -170,6 +171,7 @@ export function noteSliceFrame(
 ): void {
   uploadFrame.count++;
   loopFrames.visible = visible || covered;
+  loopFrames.covered = covered;
   loopFrames.epoch += 1;
   loopFrames.workStarted = undefined;
   loopFrames.budgetMs =
@@ -217,7 +219,10 @@ export const uploadFrame = {
   next: nextLoopFrame,
 };
 
-const yieldSlice = (): Promise<void> => (loopFrames.visible ? nextLoopFrame() : yieldToHost());
+/** Behind a menu the page's frames pace the load. A hidden tab has none, and its timers come once a second. */
+const paced = (): boolean =>
+  loopFrames.visible && !(loopFrames.covered && hostDocument()?.hidden === true);
+const yieldSlice = (): Promise<void> => (paced() ? nextLoopFrame() : yieldToHost());
 const sliceBudget = (): number =>
   loopFrames.visible ? loopFrames.budgetMs : DEFAULT_SLICE_BUDGET_MS;
 
