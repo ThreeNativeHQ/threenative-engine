@@ -115,10 +115,7 @@
       "latin": "Quercus alba",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -128,10 +125,7 @@
       "latin": "Acer rubrum",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -141,11 +135,7 @@
       "latin": "Acer platanoides",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves",
-        "fruit"
-      ],
+      "materialSlots": ["bark", "leaves", "fruit"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -155,11 +145,7 @@
       "latin": "Acer pseudoplatanus",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves",
-        "fruit"
-      ],
+      "materialSlots": ["bark", "leaves", "fruit"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -169,11 +155,7 @@
       "latin": "Tilia cordata",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves",
-        "fruit"
-      ],
+      "materialSlots": ["bark", "leaves", "fruit"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -183,11 +165,7 @@
       "latin": "Tilia × europaea",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves",
-        "fruit"
-      ],
+      "materialSlots": ["bark", "leaves", "fruit"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -197,11 +175,7 @@
       "latin": "Quercus robur",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves",
-        "fruit"
-      ],
+      "materialSlots": ["bark", "leaves", "fruit"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -211,11 +185,7 @@
       "latin": "Aesculus hippocastanum",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves",
-        "fruit"
-      ],
+      "materialSlots": ["bark", "leaves", "fruit"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -225,11 +195,7 @@
       "latin": "Platanus × hispanica",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves",
-        "fruit"
-      ],
+      "materialSlots": ["bark", "leaves", "fruit"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -239,11 +205,7 @@
       "latin": "Fraxinus excelsior",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves",
-        "fruit"
-      ],
+      "materialSlots": ["bark", "leaves", "fruit"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -253,11 +215,7 @@
       "latin": "Juglans regia",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves",
-        "fruit"
-      ],
+      "materialSlots": ["bark", "leaves", "fruit"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -267,10 +225,7 @@
       "latin": "Liriodendron tulipifera",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -280,10 +235,7 @@
       "latin": "Liquidambar styraciflua",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -293,10 +245,7 @@
       "latin": "Fagus grandifolia",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -306,10 +255,7 @@
       "latin": "Carpinus betulus",
       "biome": "temperate",
       "generator": "dichotomous-lsystem",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -319,10 +265,7 @@
       "latin": "Pinus ponderosa",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -332,10 +275,7 @@
       "latin": "Pinus taeda",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -345,10 +285,7 @@
       "latin": "Pseudotsuga menziesii",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -358,10 +295,7 @@
       "latin": "Malus domestica",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": true,
       "fruitInLeafAtlas": false
     },
@@ -371,10 +305,7 @@
       "latin": "Prunus avium",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": true,
       "fruitInLeafAtlas": false
     },
@@ -384,11 +315,7 @@
       "latin": "Juniperus communis",
       "biome": "temperate",
       "generator": "dichotomous-lsystem",
-      "materialSlots": [
-        "bark",
-        "leaves",
-        "fruit"
-      ],
+      "materialSlots": ["bark", "leaves", "fruit"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -398,11 +325,7 @@
       "latin": "Vaccinium myrtillus",
       "biome": "temperate",
       "generator": "dichotomous-lsystem",
-      "materialSlots": [
-        "bark",
-        "leaves",
-        "fruit"
-      ],
+      "materialSlots": ["bark", "leaves", "fruit"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -412,11 +335,7 @@
       "latin": "Rubus idaeus",
       "biome": "temperate",
       "generator": "dichotomous-lsystem",
-      "materialSlots": [
-        "bark",
-        "leaves",
-        "fruit"
-      ],
+      "materialSlots": ["bark", "leaves", "fruit"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -426,10 +345,7 @@
       "latin": "Betula papyrifera",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -439,10 +355,7 @@
       "latin": "Populus tremuloides",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -452,10 +365,7 @@
       "latin": "Platanus occidentalis",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -465,10 +375,7 @@
       "latin": "Cornus florida",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -478,11 +385,7 @@
       "latin": "Cercis canadensis",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves",
-        "fruit"
-      ],
+      "materialSlots": ["bark", "leaves", "fruit"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -492,11 +395,7 @@
       "latin": "Asimina triloba",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves",
-        "fruit"
-      ],
+      "materialSlots": ["bark", "leaves", "fruit"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -506,10 +405,7 @@
       "latin": "Salix babylonica",
       "biome": "temperate",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -519,11 +415,7 @@
       "latin": "Yucca brevifolia",
       "biome": "desert",
       "generator": "dichotomous-lsystem",
-      "materialSlots": [
-        "bark",
-        "leaves",
-        "blooms"
-      ],
+      "materialSlots": ["bark", "leaves", "blooms"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -533,12 +425,7 @@
       "latin": "Carnegiea gigantea",
       "biome": "desert",
       "generator": "dichotomous-lsystem",
-      "materialSlots": [
-        "skin",
-        "spines",
-        "cork",
-        "blooms"
-      ],
+      "materialSlots": ["skin", "spines", "cork", "blooms"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -548,10 +435,7 @@
       "latin": "Larrea tridentata",
       "biome": "desert",
       "generator": "dichotomous-lsystem",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -561,10 +445,7 @@
       "latin": "Coleogyne ramosissima",
       "biome": "desert",
       "generator": "dichotomous-lsystem",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -574,10 +455,7 @@
       "latin": "Artemisia tridentata",
       "biome": "desert",
       "generator": "dichotomous-lsystem",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -587,11 +465,7 @@
       "latin": "Phoenix dactylifera",
       "biome": "desert",
       "generator": "dichotomous-trunk+fronds",
-      "materialSlots": [
-        "bark",
-        "leaves",
-        "fruit"
-      ],
+      "materialSlots": ["bark", "leaves", "fruit"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -601,10 +475,7 @@
       "latin": "Punica granatum",
       "biome": "desert",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": true
     },
@@ -614,10 +485,7 @@
       "latin": "Ficus carica",
       "biome": "desert",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": true
     },
@@ -627,11 +495,7 @@
       "latin": "Olea europaea",
       "biome": "desert",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves",
-        "fruit"
-      ],
+      "materialSlots": ["bark", "leaves", "fruit"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     },
@@ -641,10 +505,7 @@
       "latin": "Tamarix aphylla",
       "biome": "desert",
       "generator": "weber-penn",
-      "materialSlots": [
-        "bark",
-        "leaves"
-      ],
+      "materialSlots": ["bark", "leaves"],
       "fruitWithheld": false,
       "fruitInLeafAtlas": false
     }
