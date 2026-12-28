@@ -140,8 +140,8 @@ if(TN_ACL_INCLUDE_COUNT EQUAL 2)
     set(TN_ACL_FOUND ON)
     target_include_directories(tn_engine_animation SYSTEM PRIVATE ${TN_ACL_INCLUDES})
     if(EMSCRIPTEN)
-        # A frame between the same two keys decodes nothing (PackedPose), so the decoder is built for size there.
-        set_source_files_properties(src/engine/animation/packed_clip.cpp PROPERTIES COMPILE_OPTIONS "-Oz")
+        # For LIMITS.webEngineBytes. Not -Oz: that made a small clip play slower than its ordinary keys.
+        set_source_files_properties(src/engine/animation/packed_clip.cpp PROPERTIES COMPILE_OPTIONS "-Os")
     endif()
     target_compile_definitions(tn_engine_animation PUBLIC TN_ENGINE_ACL=1)
 else()

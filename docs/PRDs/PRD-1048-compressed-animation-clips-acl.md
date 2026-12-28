@@ -49,7 +49,7 @@ STEP channels, morph weights, cubic splines and keys on no common frame rate sta
 
 - [ ] AC-5 [local]: Download, decoder included, and key memory both fall on the shipped characters, and mixer time does not rise. proof: the paired table in the PR
 - [ ] AC-6 [local]: A template with the mannequin looks the same and holds its frame time on the Wasm engine. proof: the before and after captures in the PR
-- [ ] AC-7 [local]: The desktop player's cook and loader agree on the same clips. proof: `pnpm exec vitest run packages/runtime-native/__tests__/bundle-native-engine-assets.spec.ts`
+- [x] AC-7 [local]: The desktop player's cook and loader agree on the same clips. proof: `cd packages/runtime-native && pnpm exec vitest run tests/native-pack-animation-acl.test.mjs` and `ctest -R native_engine_animation_packed_gltf` — passed 2026-12-27. The packaged desktop player did not run.
 
 ## Integration Ledger
 
