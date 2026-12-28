@@ -2832,6 +2832,14 @@ void templateRanges() {
         checks.push(a.version === version + 1 && a.updateRanges.length === 1);
         const range = ranges[0]; range.count = 2;
         a.needsUpdate = true;
+        // PRD-1048 Phase 1: a range queued in C++ survives needsUpdate after an earlier read.
+        const hooked = new BufferAttribute(new Float32Array(12), 3);
+        hooked.addUpdateRange(0, 3);
+        const early = hooked.updateRanges;
+        checks.push(early.length === 1);
+        hooked.__tnMergeUpdateRange(3, 3);
+        hooked.needsUpdate = true;
+        checks.push(early.length === 1 && early[0].start === 0 && early[0].count === 6);
         if (!checks.every(Boolean)) throw new Error(checks.join(' '));
         a
     )JS", [&](v8::Local<v8::Value> result) {

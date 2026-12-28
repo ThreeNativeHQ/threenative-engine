@@ -72,6 +72,23 @@ export const GROUND_SNAP_APPLY_ALL_HOOK = "__tnGroundSnapApplyAll";
 /** Single-call Billboard3D facing computation on the owned engine. */
 export const BILLBOARD_FACE_HOOK = "__tnBillboardFace";
 
+/** Queue an update range, merging it into the last range when they touch or overlap, in C++. */
+export const MERGE_UPDATE_RANGE_HOOK = "__tnMergeUpdateRange";
+
+type MergeUpdateRangeHook = (this: unknown, start: number, count: number) => void;
+
+/**
+ * Add an update range through the engine's `__tnMergeUpdateRange` hook, which widens the last range
+ * when the two touch or overlap.
+ * @returns false on plain three.js, where the caller updates `updateRanges` itself
+ */
+export function mergeUpdateRange(attribute: object, start: number, count: number): boolean {
+  const hook = (attribute as Record<string, unknown>)[MERGE_UPDATE_RANGE_HOOK];
+  if (typeof hook !== "function") return false;
+  (hook as MergeUpdateRangeHook).call(attribute, start, count);
+  return true;
+}
+
 type BillboardFaceHook = (camera: Object3D, lockAxis: number) => void;
 
 /**

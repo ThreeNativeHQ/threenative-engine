@@ -73,6 +73,8 @@ public:
     }
     uint32_t gpuReleases() const { return gpuReleases_; }
     void addUpdateRange(uint64_t start, uint64_t count) { ranges_.push_back({start, count}); }
+    /** Adds one range, widening the last one when they touch or overlap (three's addRange merge). */
+    void mergeUpdateRange(uint64_t start, uint64_t count);
     void clearUpdateRanges() { ranges_.clear(); }
     std::span<const UpdateRange> updateRanges() const { return ranges_; }
     /** PRD-913 Phase 3: byte-level dirty ranges recorded since the last clear (resize/data() sets dirtyAll). */

@@ -9,6 +9,7 @@ import {
   COPY_MATRIX_WORLD_HOOK,
   GROUND_SNAP_APPLY_HOOK,
   LOCAL_TRS_HOOK,
+  MERGE_UPDATE_RANGE_HOOK,
   SPHERE_BOUNDS_BUILD_HOOK,
   billboardFace,
   copyMatrixWorld,
@@ -28,6 +29,11 @@ describe("the engine's world-matrix hook", () => {
     expect(definition).toContain(`b.methods["${GROUND_SNAP_APPLY_HOOK}"]`);
     const adapter = readFileSync(path.join(RUNTIME, "adapters/v8/math/entry.js"), "utf8");
     expect(adapter).toContain(`prototype?.${COPY_MATRIX_WORLD_HOOK}`);
+  });
+
+  it("should name the instance range hook as the geometry binding defines it", () => {
+    const geometry = readFileSync(path.join(RUNTIME, "engine/abi/bindings_geometry.cpp"), "utf8");
+    expect(geometry).toContain(`b.methods["${MERGE_UPDATE_RANGE_HOOK}"]`);
   });
 
   it("should leave an object without the hook to read matrixWorld itself", () => {

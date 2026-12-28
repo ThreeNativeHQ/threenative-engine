@@ -1249,7 +1249,10 @@ export function defineBrowserClasses(
       // Update-range bookkeeping reads no attribute bytes, so it flushes no shadow: a streamed batch
       // that clears and re-adds its range each write sent every pending array, whole, twice.
       const bookkeeping =
-        attributeClass && (method === "clearUpdateRanges" || method === "addUpdateRange");
+        attributeClass &&
+        (method === "clearUpdateRanges" ||
+          method === "addUpdateRange" ||
+          method === "__tnMergeUpdateRange");
       const geometryWrite = geometryClass && (method === "copy" || geometryWrites.has(method));
       const batchWrite =
         name === "BatchedMesh" && (method === "addGeometry" || method === "optimize");
