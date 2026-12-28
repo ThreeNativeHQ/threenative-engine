@@ -189,7 +189,9 @@ describe("web engine nested render safe points", () => {
       });
       let hooks: { print: (line: string) => void } | undefined;
       let turns = 0;
-      const page = setInterval(() => (turns += 1), 0);
+      const page = setInterval(() => {
+        turns += 1;
+      }, 0);
       await bindWebEngine(async (options) => {
         hooks = options;
         return {} as backend.TnAbiModule;
