@@ -68,6 +68,8 @@ export interface IFixedStepLoopOptions {
   readonly interpolation?: PhysicsInterpolation;
   readonly step?: number;
   readonly maxSteps?: number;
+  /** While true, a frame runs one step at most: a static screen has nothing to catch up. */
+  readonly singleStep?: () => boolean;
   /**
    * The most wall time one frame adds to the simulation, in seconds. Default 1/20, after Unreal's
    * `MaxPhysicsDeltaTime` (1/30 in UE 5.8.3: Engine/Source/Runtime/Engine/Private/PhysicsEngine/PhysicsSettings.cpp:22,
@@ -190,6 +192,7 @@ export class FixedStepLoop {
   readonly step: number;
   readonly maxSteps: number;
   readonly maxPhysicsDeltaTime: number;
+  readonly #singleStep: () => boolean;
   #onBeginFrame: (() => void) | undefined;
   #onUpdate: (dt: number) => void;
   #onAfterPhysics: (dt: number) => void;
@@ -241,6 +244,7 @@ export class FixedStepLoop {
       );
     }
     this.maxSteps = maxSteps;
+    this.#singleStep = options.singleStep ?? (() => false);
     const maxPhysicsDeltaTime = options.maxPhysicsDeltaTime ?? MAX_PHYSICS_DELTA_SECONDS;
     if (Number.isNaN(maxPhysicsDeltaTime) || maxPhysicsDeltaTime <= 0) {
       throw new Error(
@@ -470,7 +474,8 @@ export class FixedStepLoop {
     // clamped budget, and `maxSteps` is what still bounds one frame.
     this.#accumulator += Math.min(elapsed, this.maxPhysicsDeltaTime) * this.#timeScale;
     let updates = 0;
-    while (this.#accumulator + Number.EPSILON >= this.step && updates < this.maxSteps) {
+    const most = this.#singleStep() ? 1 : this.maxSteps;
+    while (this.#accumulator + Number.EPSILON >= this.step && updates < most) {
       this.#interpolation?.beginTick();
       this.#onUpdate(this.step);
       this.#onAfterPhysics(this.step);
@@ -479,7 +484,7 @@ export class FixedStepLoop {
       this.#accumulator -= this.step;
       updates += 1;
     }
-    if (updates === this.maxSteps && this.#accumulator >= this.step) this.#accumulator = 0;
+    if (updates === most && this.#accumulator >= this.step) this.#accumulator = 0;
     return updates;
   }
 

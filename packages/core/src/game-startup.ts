@@ -5,6 +5,7 @@ import { createAssetLoader, manifestNeedsRawAstc, preloadAssetManifest } from ".
 import { AutoBatch } from "./auto-batch.js";
 import { CanvasLayer } from "./canvas-layer.js";
 import { isComputeDriven } from "./compute-driven.js";
+import { Cover } from "./cover.js";
 import { Registry } from "./entities.js";
 import {
   type IBootPhase,
@@ -326,8 +327,15 @@ export async function startGameWorld<TState extends object, TPhysics>(
     viewport.dispose();
     game.viewport = undefined;
   });
-  const canvasLayer = new CanvasLayer(viewport);
-  game.cleanup.push(() => canvasLayer.dispose());
+  const cover = new Cover({
+    firstPictureReady: () => startupReadiness.ready && renderer.compiling !== true,
+    onInteractive: (interactive) => renderer.setPageInUse?.(interactive),
+  });
+  const canvasLayer = new CanvasLayer(viewport, cover);
+  game.cleanup.push(() => {
+    canvasLayer.dispose();
+    cover.dispose();
+  });
   const lazyKtx2 = web && rendererFacts(renderer).ownedEngine;
   let starting = true;
   const assets = createAssetLoader(
@@ -545,12 +553,7 @@ export async function startGameWorld<TState extends object, TPhysics>(
     imageReady: (): boolean | IStartupImageState => {
       // A cover the game asked not to draw the world behind has no frame to wait for, and waiting would
       // hold it open forever; every other game keeps drawing and reaches this on its own.
-      if (
-        canvasLayer.opaque &&
-        !canvasLayer.renderWorldDuringStartup &&
-        !canvasLayer.keepWorldRendering
-      )
-        return true;
+      if (cover.startsUndrawn) return true;
       return renderer.firstWorldFrame?.() ?? true;
     },
   });
@@ -569,10 +572,9 @@ export async function startGameWorld<TState extends object, TPhysics>(
   // lets a settled world render behind either kind of cover; only the unresolved first-use work
   // is held, so a persistent HUD cannot stop the world pass after loading.
   // An inline splash can paint even when a scene opted out of first-use warm-up.
-  let usesDomCover = false;
   const startupCoverActive = (): boolean =>
     !startupReadiness.ready &&
-    (canvasLayer.opaque || usesDomCover || (game.uiReady && game.uiBridge?.hasPeer() === true));
+    (cover.coversStartup || (game.uiReady && game.uiBridge?.hasPeer() === true));
   // A draw the warm-up makes in a timer task is presented by the browser on its own, without the
   // frame loop's overlay: a Wasm engine still baking the environment presents black, and the
   // cover flickers against it. Paint the cover again in the same task.
@@ -981,6 +983,7 @@ export async function startGameWorld<TState extends object, TPhysics>(
     },
     camera,
     canvasLayer,
+    cover,
     entities,
     every: (callback) => scheduler.every(callback),
     get fps() {
@@ -997,7 +1000,7 @@ export async function startGameWorld<TState extends object, TPhysics>(
     startup: {
       useDomCover() {
         if (bootSplash === undefined || game.uiRevealed) return false;
-        usesDomCover = true;
+        cover.dom = true;
         return true;
       },
       get warmup(): StartupWarmUp {
@@ -1095,6 +1098,7 @@ export async function startGameWorld<TState extends object, TPhysics>(
     autoBatch,
     camera,
     canvasLayer,
+    cover,
     checkStartupFailure,
     ctx,
     debug,

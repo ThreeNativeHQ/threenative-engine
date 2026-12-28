@@ -2389,6 +2389,7 @@
 "renderer.markFirstSceneDraw?(): void",
 "renderer.warmUpScopeSettled?(label: string, target?: Object3D): void",
 "renderer.setPresentationHeld?(held: boolean): void",
+"renderer.setPageInUse?(inUse: boolean): void",
 "renderer.firstWorldFrame?(): IStartupImageState",
 "renderer.warmUpWorldPass?( scene: Object3D, camera: Camera, targetScene?: Object3D, afterDraw?: () => void, ): void | Promise<void>",
 "renderer.alphaAntialiasing?: () => IAlphaAntialiasingReport",
@@ -2412,8 +2413,7 @@
 "renderer.observeRenderChainFrame?: () => void",
 "renderer.renderChainUsesPerObjectVelocity?: () => boolean",
 "renderer.setRenderChainVelocityEnabled?: (enabled: boolean) => void",
-"renderer.setOutputNode: RenderOutputSetter",
-"+29 more in node_modules/@threenative/core/dist/look/environment-preset.d.ts"
+"+30 more in node_modules/@threenative/core/dist/look/environment-preset.d.ts"
 ],
 "signature": "export function applyEnvironment( scene: Scene, renderer: IRendererLike, config: IEnvironmentConfig, ): IEnvironmentHandle { … }",
 "situations": [
@@ -3062,6 +3062,7 @@
 "package": "@threenative/core",
 "members": [
 "viewport: Pick<Viewport, \"onResize\" | \"size\">",
+"cover: Cover",
 "scene: Scene<Object3DEventMap>",
 "camera: OrthographicCamera",
 "opaque: boolean",
@@ -3375,6 +3376,44 @@
 "summary": "Count the frame's host-boundary crossings and the bytes it writes into GPU buffers, off unless `TN_FRAME_SPANS` asks for them. On the frame budget's own window as `counters`, so a crossing count and a millisecond split describe the same frames.",
 "supersedes": [],
 "symbol": "counterDeviceOf"
+},
+{
+"aliases": [],
+"constraints": [
+"while it stands, the world is drawn only for the startup, for `warmUnculled` and for `lift()`; `ctx.beforeRender` does not run in other frames",
+"an interactive cover lets the page paint between two load pieces; `TN_COVER` reports the draws and who asked for them"
+],
+"example": "ctx.cover.show(\"menu\"); await ctx.cover.lift(); menu.hidden = true;",
+"importPath": "@threenative/core",
+"kind": "class",
+"overrides": ["interactive: false loads at full speed behind a picture that nobody clicks"],
+"package": "@threenative/core",
+"members": [
+"options: { /** The picture behind the cover can be shown. */ firstPictureReady?: () => boolean; onInteractive?: (interactive: boolean) => void; }",
+"opaque: boolean",
+"keepWorldRendering: boolean",
+"renderWorldDuringStartup: boolean",
+"dom: boolean",
+"name: string | undefined",
+"interactive: boolean",
+"show(name: string, { interactive = true }: ICoverOptions = {}): void",
+"lift(): Promise<void>",
+"coversStartup: boolean",
+"startsUndrawn: boolean",
+"admits(starting: boolean): boolean",
+"drew(): void",
+"dispose(): void"
+],
+"signature": "export class Cover { … }",
+"situations": [
+"a menu, briefing, pause screen or opening film covers the whole canvas",
+"the game draws the world behind a static screen",
+"the menu freezes or answers late while the game loads"
+],
+"source": "node_modules/@threenative/core/src/cover.ts",
+"summary": "The one owner of a static screen over the world. Use the running game's own: `ctx.cover`.",
+"supersedes": [],
+"symbol": "Cover"
 },
 {
 "aliases": ["different area props", "first playable screen external assets"],
@@ -15850,7 +15889,7 @@
 {
 "aliases": [],
 "constraints": [
-"`ctx.beforeRender` runs on every world draw, also behind the curtain; join the promise to the curtain's hold"
+"`ctx.beforeRender` runs on every world draw. Behind `ctx.cover` it asks for its own draws and for no more"
 ],
 "example": "const warm = warmUnculled(ctx, lake.mesh); ctx.startup.hold(\"lake\", () => warm);",
 "importPath": "@threenative/core/world",
@@ -23332,6 +23371,7 @@
 "ctx.scene: ThreeScene",
 "ctx.camera: Camera",
 "ctx.canvasLayer: CanvasLayer",
+"ctx.cover: Pick<Cover, \"name\" | \"interactive\" | \"show\" | \"lift\">",
 "ctx.entities: Registry",
 "ctx.add: <T extends Object3D>(object: T) => T",
 "ctx.input: InputMap",
@@ -23359,8 +23399,7 @@
 "spec.colliderReach: number",
 "spec.edits?: IWorldPlacementEdits",
 "spec.groundCollisionLayer?: number",
-"spec.loadSurface: (ctx: StarterContext, url: string) => Promise<Material>",
-"+5 more in node_modules/@threenative/terrain/dist/starter.d.ts"
+"+6 more in node_modules/@threenative/terrain/dist/starter.d.ts"
 ],
 "signature": "export async function addStarterWorld<Extra extends { … }",
 "situations": ["attach a baked starter world with game-owned surfaces, prop dressing and water"],
@@ -23690,6 +23729,7 @@
 "ctx.scene: ThreeScene",
 "ctx.camera: Camera",
 "ctx.canvasLayer: CanvasLayer",
+"ctx.cover: Pick<Cover, \"name\" | \"interactive\" | \"show\" | \"lift\">",
 "ctx.entities: Registry",
 "ctx.add: <T extends Object3D>(object: T) => T",
 "ctx.input: InputMap",
@@ -24039,6 +24079,7 @@
 "ctx.scene: ThreeScene",
 "ctx.camera: Camera",
 "ctx.canvasLayer: CanvasLayer",
+"ctx.cover: Pick<Cover, \"name\" | \"interactive\" | \"show\" | \"lift\">",
 "ctx.entities: Registry",
 "ctx.add: <T extends Object3D>(object: T) => T",
 "ctx.input: InputMap",
@@ -24066,8 +24107,7 @@
 "manifest.terrain: IWorldTerrain",
 "manifest.assets: Readonly<Record<string, IWorldAsset>>",
 "manifest.placements: string",
-"manifest.placementIds?: string",
-"+12 more in node_modules/@threenative/terrain/dist/starter.d.ts"
+"+13 more in node_modules/@threenative/terrain/dist/starter.d.ts"
 ],
 "signature": "export class PropColliders extends Object3D implements IComputeDriven { … }",
 "situations": ["attach nearby prop collision bodies from baked placement records"],

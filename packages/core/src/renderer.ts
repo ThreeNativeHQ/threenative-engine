@@ -243,6 +243,11 @@ export interface IRendererLike {
    */
   setPresentationHeld?(held: boolean): void;
   /**
+   * A person uses a menu over the world: `compileAsync` and its geometry then go in parts, so the page can
+   * answer between them. Present only on the Wasm engine, which shares its thread with the page.
+   */
+  setPageInUse?(inUse: boolean): void;
+  /**
    * A held startup's first world frame: `ready` once an ordinary submission drew since the hold engaged, that
    * frame's shadow inputs are initialized, and this install's auto exposure measured within 3% of its target; the
    * two inputs say which one is still cold, so a launch that revealed at its deadline names what never arrived.
@@ -1116,6 +1121,12 @@ function wrapRenderer(
           },
           firstWorldFrame: (): IStartupImageState =>
             rendererFirstWorldFrame(raw, presentation.since),
+        }
+      : {}),
+    ...(typeof (raw as { setPageInUse?: unknown }).setPageInUse === "function"
+      ? {
+          setPageInUse: (inUse: boolean): void =>
+            (raw as unknown as { setPageInUse: (inUse: boolean) => void }).setPageInUse(inUse),
         }
       : {}),
     gpuFrameAge: () => {
