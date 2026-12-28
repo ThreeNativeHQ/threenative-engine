@@ -7485,6 +7485,39 @@
 {
 "aliases": [],
 "constraints": [
+"boxes are static; put boxes that come and go in a named `group` and call `show(group, visible)`",
+"terrain must be a packed PlaneGeometry in XZ; its heights are read live, so a crater counts at once",
+"`heightAt` runs in JavaScript for each sample in a `special` area, so keep those areas small",
+"the owned engine runs the query in C++; plain three.js gets the same answer in JavaScript"
+],
+"example": "const sight = new SightField(); sight.add({ x: 4, z: -10, halfX: 2, halfZ: 0.3, top: 1.6 });\nsight.setGround([{ grid: terrain, minX: -100, maxX: 100, minZ: -100, maxZ: 100 }], () => 0);\nconst seen = sight.clear(ax, ay, az, bx, by, bz);",
+"importPath": "@threenative/core",
+"kind": "class",
+"overrides": [
+"`step` metres between two ground samples (0.25) and `floor` the lowest height that blocks, for water"
+],
+"package": "@threenative/core",
+"members": [
+"options.step?: number",
+"options.floor?: number",
+"add(box: ISightBox): void",
+"show(group: string, visible: boolean): void",
+"setGround( grounds: readonly ISightGround[], heightAt: HeightAt, special: readonly ISightArea[] = [], ): void",
+"clear(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean"
+],
+"signature": "export class SightField { … }",
+"situations": [
+"check line of sight between many soldiers, turrets or guards per tick",
+"let hills, walls, trenches and craters block a shot or a look"
+],
+"source": "node_modules/@threenative/core/src/sight-field.ts",
+"summary": "Ask whether one point sees another over live terrain and static boxes, in one engine call.",
+"supersedes": [],
+"symbol": "SightField"
+},
+{
+"aliases": [],
+"constraints": [
 "use strideRoot to name the body moved by game code when the rig is parented under it",
 "requiredClips fails closed at load time if any requested clip is missing or binds 0 tracks"
 ],
@@ -8104,6 +8137,43 @@
 "summary": "Advance a game-owned non-uniform sprite atlas on the fixed step.",
 "supersedes": [],
 "symbol": "SpriteAnimator3D"
+},
+{
+"aliases": [],
+"constraints": [
+"geometry and material come from the game; the atlas layout and every sprite's look stay there",
+"call begin(camera) once per frame, then put(...) per sprite, then flush()",
+"the owned engine fills matrices, atlas cells, lighting and sorting in C++; plain three.js runs the same algorithm in JavaScript"
+],
+"example": "const smoke = new SpriteBatch3D({ geometry: new PlaneGeometry(), material, capacity: 1600, columns: 8, rows: 8, sorted: true, light: new Vector3(0.3, 0.6, 0.4) });\nsmoke.begin(camera);\nsmoke.put(x, y, z, width, height, frame, 1, alpha, rotation);\nsmoke.flush();",
+"importPath": "@threenative/core",
+"kind": "class",
+"overrides": [
+"columns and rows set the atlas grid; sorted draws far to near; light adds the spriteLight direction attribute"
+],
+"package": "@threenative/core",
+"members": [
+"options.geometry: BufferGeometry",
+"options.material: Material",
+"options.capacity: number",
+"options.columns?: number",
+"options.rows?: number",
+"options.sorted?: boolean",
+"options.light?: Vector3",
+"begin(camera: Camera): void",
+"put( x: number, y: number, z: number, width: number, height: number, frame: number, light: number, alpha: number, rotation = 0, ): void",
+"flush(): void"
+],
+"signature": "export class SpriteBatch3D extends InstancedMesh { … }",
+"situations": [
+"draw smoke, fire, sparks or flashes from one atlas in a single draw call",
+"billboard thousands of sprites toward the camera each frame",
+"sort translucent sprites far to near before drawing"
+],
+"source": "node_modules/@threenative/core/src/sprite-batch.ts",
+"summary": "Draw many camera-facing atlas sprites in one instanced draw.",
+"supersedes": [],
+"symbol": "SpriteBatch3D"
 },
 {
 "aliases": [],
@@ -8899,7 +8969,7 @@
 "importPath": "@threenative/core",
 "kind": "class",
 "overrides": [
-"every option on `IWorldEnvironmentOptions`: `tonemapMode: \"aces\" | \"agx\" | \"neutral\"`, `autoExposureEnabled: false` with a fixed `exposure`, `bloomEnabled`, `gtaoEnabled`, `ssgiEnabled`, `screenSpaceAA`"
+"every option on `IWorldEnvironmentOptions`: `tonemapMode: \"aces\" | \"agx\" | \"neutral\"`, `autoExposureEnabled: false` with a fixed `exposure`, `bloomEnabled`, `gtaoEnabled`, `ssgiEnabled`, `screenSpaceAA`, `lensFlare: { direction, color, sourceSize, glow, streak, ghosts }` (off when left out; the sky must not write depth)"
 ],
 "package": "@threenative/core",
 "members": [
@@ -8942,13 +9012,14 @@
 "given.gtaoResolutionScale?: number",
 "given.ssgiResolutionScale?: number",
 "given.sharpenEnabled?: boolean",
-"+21 more in node_modules/@threenative/core/dist/look/world-environment.d.ts"
+"+22 more in node_modules/@threenative/core/dist/look/world-environment.d.ts"
 ],
 "signature": "export class WorldEnvironment { … }",
 "situations": [
 "a scene should light and tone map like a fresh Unreal level without wiring each post stage by hand",
 "turn one lighting effect off, or pick a cheaper tier, for a weak GPU or a stylised look",
-"set night scene lighting and exposure for a foggy city with emissive signs"
+"set night scene lighting and exposure for a foggy city with emissive signs",
+"lens flare from the sun: glow, anamorphic streak and ghosts that hide behind things in front of the light"
 ],
 "source": "node_modules/@threenative/core/src/look/world-environment.ts",
 "summary": "The node that says which lighting effects a scene runs and how strong they are, with a fresh Unreal 5.8.3 project's defaults: the filmic tone curve, Unreal-metered auto exposure, screen-space GI and ambient occlusion, SMAA, Unreal's bloom and local exposure. It builds the post chain through `renderer.createRenderChain()` and prints `TN_RENDER_CHAIN` naming every stage as applied or refused with a reason. Property names are Godot's `Environment` where it has one.",

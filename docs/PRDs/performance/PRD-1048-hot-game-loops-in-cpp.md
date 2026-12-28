@@ -25,25 +25,32 @@ game stay in that game.
 
 ### Phase 1 — Queue an instance range in one call
 
-- [ ] `InstancedBatch.uploadAt` and `uploadPrefix` queue their range through one C++ call. Adjacent and overlapping ranges merge there.
-- [ ] The public `updateRanges` behavior does not change.
+- [x] `InstancedBatch.uploadAt` and `uploadPrefix` queue their range through one C++ call. Adjacent and overlapping ranges merge there.
+- [x] The public `updateRanges` behavior does not change.
 
 ### Phase 2 — Read many world positions in one call
 
-- [ ] `worldPositions(objects, out)` updates each parent chain once and returns packed XYZ.
+- [x] `worldPositions(objects).read()` updates each parent chain once and returns packed XYZ.
 
 ### Phase 3 — Sprites that face the camera
 
-- [ ] `SpriteBatch3D` takes plain numbers. C++ builds the matrices, picks the atlas cell, sorts far to near and queues the upload.
+- [x] `SpriteBatch3D` takes plain numbers. C++ builds the matrices, picks the atlas cell, sorts far to near and queues the upload.
 
 ### Phase 4 — Sight over ground and blockers
 
-- [ ] `SightField` holds static boxes in groups and samples live `PlaneGeometry` ground. One call answers one line.
+- [x] `SightField` holds static boxes in groups and samples live `PlaneGeometry` ground. One call answers one line.
 - [ ] The answer equals the previous JavaScript of the consumer for 100,000 random lines on its real map.
 
 ### Phase 5 — Scatter fields take turns
 
-- [ ] `ScatterField3D.inTurns(groups)` updates one field of each group per frame.
+- [x] `ScatterField3D.inTurns(groups)` updates one field of each group per frame.
+
+### Also in this PR
+
+Three commits that a consumer already ships and that `develop` did not have:
+
+- [x] The `lensFlare` option of `WorldEnvironment` (PRD-667), from the local branch `build/369-lens-flare`.
+- [x] After a camera cut, only the maps in the picture grow at once (`ddf6931a5c`, left out of #1065).
 
 ## Acceptance criteria
 

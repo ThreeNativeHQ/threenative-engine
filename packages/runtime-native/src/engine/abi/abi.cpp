@@ -723,7 +723,7 @@ void fromBinding(tn_context* context, tn_handle_t self, V&& in, tn_value_t* out,
 
 // Keep the common shapes constructed. Each depth owns its slots, including a nested call of the same shape.
 const tn::binding::Args* methodArguments(tn_context* context, tn_context::Scratch& scratch,
-                                         const tn_value_t* args, uint32_t count) {
+                                         const tn_value_t* args, uint32_t count, bool keepBytes) {
     // The additional typed slots passed the desktop gate only. Wasm reuses the generic vector.
 #ifndef __EMSCRIPTEN__
     using Kind = tn::binding::Value::Kind;
@@ -751,7 +751,7 @@ const tn::binding::Args* methodArguments(tn_context* context, tn_context::Scratc
         values[0].text = h.context == context->objects.context() ? tn_context::refText(h) : "x";
         return &values;
     }
-    if (count == 1 && args->kind == TN_VALUE_BYTES && args->bytes && args->count && args->count <= 16 &&
+    if (!keepBytes && count == 1 && args->kind == TN_VALUE_BYTES && args->bytes && args->count && args->count <= 16 &&
         args->text && std::strcmp(args->text, "Float32Array") == 0) {
         auto& values = scratch.floats;
         if (values.empty()) {
@@ -771,20 +771,21 @@ const tn::binding::Args* methodArguments(tn_context* context, tn_context::Scratc
     }
 generic:
 #endif
-    if (!toBinding(context, args, count, scratch.generic)) return nullptr;
+    if (!toBinding(context, args, count, scratch.generic, 0, keepBytes)) return nullptr;
     numberArguments(scratch.generic);
     return &scratch.generic;
 }
 
 // Only the two conversions are timed. A callback can re-enter during method(), outside both intervals.
 tn_status_t invokeConverted(tn_context* context, tn_handle_t self, void* target, const tn::binding::Method& method,
-                            const tn_value_t* args, uint32_t count, tn_value_t* result, tn_diagnostic_t* diagnostic) {
+                            const tn_value_t* args, uint32_t count, tn_value_t* result, tn_diagnostic_t* diagnostic,
+                            bool keepBytes = false) {
     using Clock = ConversionSample::Clock;
     if (sample.counting) ++sample.calls;
     const bool timed = sample.timing;
     const auto start = timed ? Clock::now() : Clock::time_point{};
     tn_context::Arguments frame(*context);
-    const auto* in = methodArguments(context, frame.get(), args, count);
+    const auto* in = methodArguments(context, frame.get(), args, count, keepBytes);
     if (!in) return report(diagnostic, TN_ERROR_INVALID_ARGUMENT, 0, "TN_ABI_VALUE: bad value kind");
     if (timed) sample.elapsed += Clock::now() - start;
     auto answer = method(target, *in, *context);
@@ -1202,7 +1203,8 @@ tn_status_t invokeMethod(tn_handle_t self, MethodSlot& slot, const std::string& 
         slot = {&binding, &m->second};
     }
     return guarded(diagnostic, [&]() -> tn_status_t {
-        const auto status = invokeConverted(context, self, object->ptr.get(), *slot.method, args, count, result, diagnostic);
+        const auto status = invokeConverted(context, self, object->ptr.get(), *slot.method, args, count, result, diagnostic,
+                                            binding.methodsTakeBytes.count(name) != 0);
         if (status != TN_OK) return status;
         return ok(diagnostic);
     });
@@ -1360,7 +1362,8 @@ tn_status_t tn_invoke(tn_handle_t self, const char* method, const tn_value_t* ar
         context->lastMethod = entry = &*found;
     }
     return guarded(diagnostic, [&]() -> tn_status_t {
-        const auto status = invokeConverted(context, self, object->ptr.get(), entry->second, args, arg_count, result, diagnostic);
+        const auto status = invokeConverted(context, self, object->ptr.get(), entry->second, args, arg_count, result, diagnostic,
+                                            binding.methodsTakeBytes.count(method) != 0);
         if (status != TN_OK) return status;
 #ifdef __EMSCRIPTEN__
         if (std::strcmp(method, "clone") == 0 && result->kind == TN_VALUE_HANDLE) {

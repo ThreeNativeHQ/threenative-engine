@@ -2283,6 +2283,22 @@ export type {
   SpritePlaybackMode,
 } from "./sprite-animator.js";
 /**
+ * Draw many camera-facing atlas sprites in one instanced draw.
+ * @situation draw smoke, fire, sparks or flashes from one atlas in a single draw call
+ * @situation billboard thousands of sprites toward the camera each frame
+ * @situation sort translucent sprites far to near before drawing
+ * @constraint geometry and material come from the game; the atlas layout and every sprite's look stay there
+ * @constraint call begin(camera) once per frame, then put(...) per sprite, then flush()
+ * @constraint the owned engine fills matrices, atlas cells, lighting and sorting in C++; plain three.js runs the same algorithm in JavaScript
+ * @override columns and rows set the atlas grid; sorted draws far to near; light adds the spriteLight direction attribute
+ * @example const smoke = new SpriteBatch3D({ geometry: new PlaneGeometry(), material, capacity: 1600, columns: 8, rows: 8, sorted: true, light: new Vector3(0.3, 0.6, 0.4) });
+ * smoke.begin(camera);
+ * smoke.put(x, y, z, width, height, frame, 1, alpha, rotation);
+ * smoke.flush();
+ */
+export { SpriteBatch3D } from "./sprite-batch.js";
+export type { ISpriteBatchOptions } from "./sprite-batch.js";
+/**
  * Keep transient render surfaces in the renderer's pipeline cache before first use.
  * @situation prewarm a projectile, tracer, particle, or other transient effect
  * @situation avoid a long first-use frame for a newly visible effect
@@ -2581,3 +2597,23 @@ export type { IPlaneGrid } from "./plane-grid.js";
  * @example const positions = worldPositions([leftHand, rightHand]); const read = positions.read(); const x = read[0];
  */
 export { worldPositions } from "./world-positions.js";
+/**
+ * Ask whether one point sees another over live terrain and static boxes, in one engine call.
+ * @situation check line of sight between many soldiers, turrets or guards per tick
+ * @situation let hills, walls, trenches and craters block a shot or a look
+ * @constraint boxes are static; put boxes that come and go in a named `group` and call `show(group, visible)`
+ * @constraint terrain must be a packed PlaneGeometry in XZ; its heights are read live, so a crater counts at once
+ * @constraint `heightAt` runs in JavaScript for each sample in a `special` area, so keep those areas small
+ * @constraint the owned engine runs the query in C++; plain three.js gets the same answer in JavaScript
+ * @override `step` metres between two ground samples (0.25) and `floor` the lowest height that blocks, for water
+ * @example const sight = new SightField(); sight.add({ x: 4, z: -10, halfX: 2, halfZ: 0.3, top: 1.6 });
+ * sight.setGround([{ grid: terrain, minX: -100, maxX: 100, minZ: -100, maxZ: 100 }], () => 0);
+ * const seen = sight.clear(ax, ay, az, bx, by, bz);
+ */
+export { SightField } from "./sight-field.js";
+export type {
+  ISightArea,
+  ISightBox,
+  ISightFieldOptions,
+  ISightGround,
+} from "./sight-field.js";

@@ -1441,6 +1441,28 @@ export function defineBrowserClasses(
               syncRecords(args[0] as object[], args[1]);
               for (const attribute of args[0] as object[]) forgetUploadRanges(attribute);
             }
+            // The sprite batch fills its instanceMatrix and sprite attributes in the engine. Any JS
+            // shadow of them is stale; drop it so a later needsUpdate cannot send the old bytes back.
+            if (method === "__tnFillSprites") {
+              const attributes: object[] = [];
+              const known = shapes.get(this);
+              const matrix = known?.get("instanceMatrix");
+              if (typeof matrix === "object" && matrix !== null) attributes.push(matrix);
+              known?.delete("count");
+              counts.delete(this);
+              labels.get(this)?.delete("visible");
+              animated.get(this)?.delete("visible");
+              for (const argument of [args[7], args[8]]) {
+                if (typeof argument === "object" && argument !== null) attributes.push(argument);
+              }
+              for (const attribute of attributes) {
+                arrays.delete(attribute);
+                pending.delete(attribute);
+                dirty.delete(attribute);
+                forgetUploadRanges(attribute);
+                firstSends.delete(attribute);
+              }
+            }
           }
           // The engine's clone and copy carry the material's graphs; the TSL nodes a slot reads back
           // follow them, or `clone().maskNode` answers null and a composed mask drops the source's.

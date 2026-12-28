@@ -5097,6 +5097,79 @@ void sphere_bounds() {
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
+// PRD-1048 phase 4: core's SightField. A 4 x 4 plane of 10 m cells holds one hill; the answers are 0 blocked, 1 clear,
+// 2 when the line needs a height from the caller.
+void sight_field() {
+    const tn_version_info_t own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    tn_handle_t carrier{}, attribute{};
+    CHECK(tn_construct(ctx, "Object3D", nullptr, 0, &carrier, &d.value) == TN_OK);
+    std::vector<float> plane;
+    for (int row = 0; row <= 4; ++row)
+        for (int col = 0; col <= 4; ++col) {
+            plane.push_back(float(col * 10 - 20));
+            plane.push_back(row == 2 && col == 2 ? 5.f : 0.f);
+            plane.push_back(float(row * 10 - 20));
+        }
+    const tn_value_t attr[] = {bytes("Float32Array", plane.data(), plane.size()), num(3)};
+    CHECK(tn_construct(ctx, "BufferAttribute", attr, 2, &attribute, &d.value) == TN_OK);
+    tn_value_t out{};
+    const auto list = [](const std::vector<double>& numbers) {
+        tn_value_t v{};
+        v.kind = TN_VALUE_NUMBERS;
+        v.numbers = numbers.data();
+        v.count = numbers.size();
+        return v;
+    };
+    const auto clear = [&](double ax, double ay, double az, double bx, double by, double bz) {
+        const tn_value_t args[] = {num(ax), num(ay), num(az), num(bx), num(by), num(bz),
+                                   num(std::ceil(std::hypot(bx - ax, bz - az) * 4))};
+        CHECK(tn_invoke(carrier, "__tnSightClear", args, 7, &out, &d.value) == TN_OK);
+        return out.kind == TN_VALUE_NUMBER ? out.number : -1;
+    };
+    // An empty field sees everything.
+    CHECK(clear(-15, 1, 0, 15, 1, 0) == 1);
+
+    const std::vector<double> grounds{4, 4, -20, 20, -20, 20}, special{12, 20, 12, 20};
+    const tn_value_t positions = ref(attribute);
+    tn_value_t attributes{};
+    attributes.kind = TN_VALUE_ARRAY;
+    attributes.count = 1;
+    attributes.values = &positions;
+    const tn_value_t ground[] = {attributes, list(grounds), list(special), num(-100)};
+    CHECK(tn_invoke(carrier, "__tnSightGround", ground, 4, &out, &d.value) == TN_OK);
+    CHECK(clear(-15, 1, 0, 15, 1, 0) == 0);   // the hill
+    CHECK(clear(-15, 6, 0, 15, 6, 0) == 1);   // over it
+    CHECK(clear(-15, 1, 15, 5, 1, 15) == 1);  // beside it
+    CHECK(clear(-15, 1, 15, 15, 1, 15) == 2);  // through the special area
+    CHECK(clear(-15, 1, 15, 30, 1, 15) == 2);  // outside every ground
+
+    // A wall at x 5, z -15 in group 1, and a turned one far away in another row of cells.
+    const std::vector<double> boxes{5, -15, 0.5, 2, 0, 1, 2, 1, -15, 12, 3, 0.2, std::sin(0.7), std::cos(0.7), INFINITY, 0};
+    const tn_value_t rows = list(boxes);
+    CHECK(tn_invoke(carrier, "__tnSightBoxes", &rows, 1, &out, &d.value) == TN_OK);
+    CHECK(clear(-5, 1, -15, 15, 1, -15) == 0);
+    CHECK(clear(-5, 3, -15, 15, 3, -15) == 1);
+    CHECK(clear(-15, 50, 5, -15, 50, 18) == 0);
+    const std::vector<double> hidden{1, 0};
+    const tn_value_t groups = list(hidden);
+    CHECK(tn_invoke(carrier, "__tnSightGroups", &groups, 1, &out, &d.value) == TN_OK);
+    CHECK(clear(-5, 1, -15, 15, 1, -15) == 1);
+
+    // The hill goes: the next query reads the new heights.
+    auto* edited = engineObject<tn::engine::BufferAttribute>(attribute);
+    const float flat = 0;
+    CHECK(edited->store->write((2 * 5 + 2) * 3 * 4 + 4, &flat, 4) == tn::engine::BufferError::None);
+    CHECK(clear(-15, 1, 0, 15, 1, 0) == 1);
+
+    const std::vector<double> broken{1, 2, 3};
+    const tn_value_t cut = list(broken);
+    CHECK(tn_invoke(carrier, "__tnSightBoxes", &cut, 1, &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
 // PRD-1048 phase 2: core's worldPositions in one call. `__tnWorldPositions` updates each attached
 // object with its ancestors, each distinct ancestor once per call and parents before children,
 // joins deferred bone transforms, and answers packed x,y,z in attach order.
@@ -9352,10 +9425,84 @@ void reflection_sky() {
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
+// PRD-1048 Phase 3: SpriteBatch3D's fill in one call. Three sprites sort far to near, turn the
+// camera axes by their rotation, map their atlas cells from the bottom row and turn the light.
+void fill_sprites() {
+    using namespace tn::engine;
+    const tn_version_info_t own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    tn_handle_t geometry{}, material{}, mesh{};
+    CHECK(tn_construct(ctx, "BoxGeometry", nullptr, 0, &geometry, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "MeshBasicMaterial", nullptr, 0, &material, &d.value) == TN_OK);
+    const tn_value_t meshArgs[] = {ref(geometry), ref(material), num(8)};
+    CHECK(tn_construct(ctx, "InstancedMesh", meshArgs, 3, &mesh, &d.value) == TN_OK);
+    tn_value_t out{};
+    CHECK(tn_get(mesh, "instanceMatrix", &out, &d.value) == TN_OK && out.kind == TN_VALUE_HANDLE);
+    const tn_handle_t matrices = out.handle;
+    std::vector<float> zeroCells(8 * 4, 0.0f), zeroLights(8 * 3, 0.0f);
+    tn_handle_t cell{}, light{};
+    const tn_value_t cellArgs[] = {bytes("Float32Array", zeroCells.data(), zeroCells.size()), num(4)};
+    const tn_value_t lightArgs[] = {bytes("Float32Array", zeroLights.data(), zeroLights.size()), num(3)};
+    CHECK(tn_construct(ctx, "InstancedBufferAttribute", cellArgs, 2, &cell, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "InstancedBufferAttribute", lightArgs, 2, &light, &d.value) == TN_OK);
+    const auto attrNumber = [&](tn_handle_t handle, const char* name) {
+        tn_value_t value{};
+        CHECK(tn_get(handle, name, &value, &d.value) == TN_OK && value.kind == TN_VALUE_NUMBER);
+        return value.number;
+    };
+    const double matrixVersion = attrNumber(matrices, "version");
+    const double cellVersion = attrNumber(cell, "version");
+    const double lightVersion = attrNumber(light, "version");
+    const float records[27] = {
+        1, 2, 0, 2, 3, 5.2f, 0.25f, 0.75f, 1.5707963267948966f,   // far: turned right
+        0, -2, 2, 1, 6, 11.9f, 0.9f, 1, -1.5707963267948966f,   // middle: turned left
+        -3, 1, 4, 4, 5, 2, 0.5f, 0.5f, 0,                       // near: axis aligned
+    };
+    const double camera[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 10};
+    const double way[2] = {0.3, 0.7};
+    const tn_value_t fill[] = {bytes("Float32Array", records, 27), num(3), num(4), num(3), boolean(true),
+                               bytes("Float64Array", camera, 12), bytes("Float64Array", way, 2), ref(cell), ref(light)};
+    CHECK(tn_invoke(mesh, "__tnFillSprites", fill, 9, &out, &d.value) == TN_OK && out.kind == TN_VALUE_UNDEFINED);
+    CHECK(attrNumber(mesh, "count") == 3);
+    tn_value_t visible{};
+    CHECK(tn_get(mesh, "visible", &visible, &d.value) == TN_OK && visible.kind == TN_VALUE_BOOL && visible.boolean);
+    CHECK(attrNumber(matrices, "version") == matrixVersion + 1);
+    CHECK(attrNumber(cell, "version") == cellVersion + 1);
+    CHECK(attrNumber(light, "version") == lightVersion + 1);
+    const auto ranges = [&](tn_handle_t handle, const char* want) {
+        tn_value_t value{};
+        CHECK(tn_get(handle, "updateRanges", &value, &d.value) == TN_OK);
+        CHECK(text(value) == want);
+    };
+    ranges(matrices, R"([{"count":48,"start":0}])");
+    ranges(cell, R"([{"count":12,"start":0}])");
+    ranges(light, R"([{"count":9,"start":0}])");
+    const auto matricesOut = numbersOf(matrices, "array", d);
+    const auto cellsOut = numbersOf(cell, "array", d);
+    const auto lightsOut = numbersOf(light, "array", d);
+    CHECK(matricesOut.size() == 8 * 16 && cellsOut.size() == 8 * 4 && lightsOut.size() == 8 * 3);
+    const double expectedMatrices[48] = {
+        0, 2, 0, 0, -3, 0, 0, 0, 0, 0, 1, 0, 1, 2, 0, 1,
+        0, -1, 0, 0, 6, 0, 0, 0, 0, 0, 1, 0, 0, -2, 2, 1,
+        4, 0, 0, 0, 0, 5, 0, 0, 0, 0, 1, 0, -3, 1, 4, 1,
+    };
+    const double expectedCells[12] = {1, 1, 0.25, 0.75, 3, 0, 0.9, 1, 2, 2, 0.5, 0.5};
+    const double expectedLights[9] = {0.7, -0.3, 2, -0.7, 0.3, 1, 0.3, 0.7, 4};
+    for (std::size_t i = 0; i < 48; ++i) CHECK(std::abs(matricesOut[i] - expectedMatrices[i]) < 1e-5);
+    for (std::size_t i = 0; i < 12; ++i) CHECK(std::abs(cellsOut[i] - expectedCells[i]) < 1e-5);
+    for (std::size_t i = 0; i < 9; ++i) CHECK(std::abs(lightsOut[i] - expectedLights[i]) < 1e-5);
+    const tn_value_t tooMany[] = {bytes("Float32Array", records, 27), num(9), num(4), num(3), boolean(true),
+                                  bytes("Float64Array", camera, 12), bytes("Float64Array", way, 2), ref(cell), ref(light)};
+    CHECK(tn_invoke(mesh, "__tnFillSprites", tooMany, 9, &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
 TN_TEST_MAIN({"handle_records", handleRecords}, {"named_read_allocates_nothing", named_read_allocates_nothing}, {"scriptw", scriptw}, {"tsl_texture_level_argument", tsl_texture_level_argument}, {"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_field_keeps_one_lane}, {"post_copy_unwrap_and_smaa_direct_input", post_copy_unwrap_and_smaa_direct_input}, {"sphere_bounds_build_keeps_gpu_skin_eligible", sphere_bounds_build_keeps_gpu_skin_eligible}, {"binding_fn", binding_fn}, {"tsl_ssr_parameters", tsl_ssr_parameters}, {"tsl_texture_store", tsl_texture_store}, {"tsl_mat4_element", tsl_mat4_element}, {"body_result_lowers_once", body_result_lowers_once}, {"body_result_in_a_branch", body_result_in_a_branch}, {"join_converts_integer_parts", join_converts_integer_parts}, {"join_truncates_overflow", join_truncates_overflow}, {"struct_function_return", struct_function_return}, {"authored_output", authored_output}, {"fragment_node_vec3_is_opaque", fragment_node_vec3_is_opaque}, {"rtt_quad_depth_has_a_vertex_output", rtt_quad_depth_has_a_vertex_output}, {"post_output_depth_has_a_vertex_output", post_output_depth_has_a_vertex_output}, {"skinned_bounds_before_the_first_frame", skinned_bounds_before_the_first_frame}, {"tsl_mat2_scalar_order", tsl_mat2_scalar_order}, {"tsl_bump_map", tsl_bump_map}, {"tsl_normal_map", tsl_normal_map}, {"tsl_flat_varying", tsl_flat_varying}, {"vertex_position_world", vertex_position_world}, {"starter_post_bindings", starter_post_bindings}, {"gpu_bind_escape", gpu_bind_escape}, {"version", version}, {"handles", handles}, {"generic", generic}, {"argument_position", argument_position}, {"scene", scene}, {"frustum_intersects_object", frustum_intersects_object}, {"frustum_intersects_boxes", frustum_intersects_boxes}, {"material_witness", material_witness}, {"rig_lane_follows_morph_set", rig_lane_follows_morph_set}, {"world_records", world_records}, {"world_stale_entries", world_stale_entries}, {"tsl_storage_texture_read", tsl_storage_texture_read}, {"tsl_storage_texture_3d", tsl_storage_texture_3d}, {"tsl_cube_texture", tsl_cube_texture}, {"tsl_mixed_operands", tsl_mixed_operands}, {"compressed_texture_levels", compressed_texture_levels},
              {"unsupported_member", unsupported_member}, {"material", material}, {"light", light}, {"ies_spot_light", ies_spot_light}, {"projector_light", projector_light}, {"spot_target_in_scene", spot_target_in_scene}, {"hierarchy_revision", hierarchy_revision}, {"matrix_evaluations", matrix_evaluations}, {"source_guard", source_guard}, {"shadow_camera_in_scene", shadow_camera_in_scene}, {"lifetime", lifetime},
              {"callbacks", callbacks}, {"color_set", color_set}, {"children", children}, {"tsl_call", tsl_call}, {"tsl_uniform_value", tsl_uniform_value}, {"tsl_set_uniforms", tsl_set_uniforms}, {"tsl_reads", tsl_reads}, {"tsl_matrix_columns", tsl_matrix_columns}, {"tsl_statements", tsl_statements}, {"tsl_assign_expression_target", tsl_assign_expression_target}, {"tsl_loop_nested", tsl_loop_nested}, {"tsl_effect_parameter", tsl_effect_parameter}, {"mixer_time_field", mixer_time_field}, {"visible_field", visible_field}, {"layers_field", layers_field}, {"walk_parents", walk_parents}, {"property_bind", property_bind}, {"euler_order_field", euler_order_field}, {"object_addresses", object_addresses}, {"geometry_shapes", geometry_shapes}, {"typed_bytes", typed_bytes}, {"attribute_fields_copy", attribute_fields_copy}, {"array_offset", array_offset}, {"spherical_harmonics", spherical_harmonics}, {"texture_update_ranges", texture_update_ranges}, {"attribute_update_range_merge", attribute_update_range_merge}, {"data_texture_bytes", data_texture_bytes}, {"material_events", material_events}, {"attribute_view_writes", attribute_view_writes},
-             {"attribute_defer", attribute_defer}, {"material_uuid", material_uuid}, {"material_alpha_hash", material_alpha_hash}, {"matrix_walk_count", matrix_walk_count}, {"hidden_rig_waits", hidden_rig_waits}, {"sphere_bounds", sphere_bounds}, {"world_positions", world_positions}, {"instanced_matrix_read", instanced_matrix_read}, {"static_watch", static_watch}, {"geometry_index_null", geometry_index_null}, {"world_space_conversions", world_space_conversions},
+             {"attribute_defer", attribute_defer}, {"material_uuid", material_uuid}, {"material_alpha_hash", material_alpha_hash}, {"matrix_walk_count", matrix_walk_count}, {"hidden_rig_waits", hidden_rig_waits}, {"sphere_bounds", sphere_bounds}, {"world_positions", world_positions}, {"sight_field", sight_field}, {"instanced_matrix_read", instanced_matrix_read}, {"static_watch", static_watch}, {"geometry_index_null", geometry_index_null}, {"world_space_conversions", world_space_conversions},
              {"projected_cull_list", projected_cull_list}, {"projected_cull_ranged_bound", projected_cull_ranged_bound}, {"projected_cull_bands", projected_cull_bands}, {"tsl_varying_from_variable", tsl_varying_from_variable},
              {"projected_cull_band_animation", projected_cull_band_animation},
              {"projected_cull_multiple_views", projected_cull_multiple_views},
@@ -9363,4 +9510,4 @@ TN_TEST_MAIN({"handle_records", handleRecords}, {"named_read_allocates_nothing",
              {"custom_shadow_materials", custom_shadow_materials},
              {"object_dispose", object_dispose}, {"instanced_mesh_clone", instanced_mesh_clone}, {"object3d_clone_cameras_points_sprite_lod", object3d_clone_cameras_points_sprite_lod}, {"instanced_lod_partial_partition", instanced_lod_partial_partition},
              {"ground_snap_apply", ground_snap_apply}, {"ground_snap_apply_all", ground_snap_apply_all},
-             {"billboard_face", billboard_face}, {"reflection_sky", reflection_sky}, {"ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes", ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes}, {"ground_snap_animated_bones_single_pass", ground_snap_animated_bones_single_pass}, {"instanced_lod_store_version_and_lease", instanced_lod_store_version_and_lease}, {"raycaster_flat_intersections_match_standard_without_handles", raycaster_flat_intersections_match_standard_without_handles}, {"dotted_bindings_roundtrip", dotted_bindings_roundtrip})
+             {"billboard_face", billboard_face}, {"reflection_sky", reflection_sky}, {"ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes", ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes}, {"ground_snap_animated_bones_single_pass", ground_snap_animated_bones_single_pass}, {"instanced_lod_store_version_and_lease", instanced_lod_store_version_and_lease}, {"raycaster_flat_intersections_match_standard_without_handles", raycaster_flat_intersections_match_standard_without_handles}, {"dotted_bindings_roundtrip", dotted_bindings_roundtrip}, {"fill_sprites", fill_sprites})

@@ -89,7 +89,7 @@ target_include_directories(tn_engine_foundation PUBLIC ${CMAKE_CURRENT_SOURCE_DI
 add_library(tn_engine_scene STATIC src/engine/scene/object3d.cpp src/engine/scene/camera.cpp
     src/engine/scene/nodes.cpp src/engine/scene/raycaster.cpp src/engine/scene/geometry.cpp src/engine/scene/geometries.cpp src/engine/scene/curves.cpp src/engine/scene/shape_utils.cpp
     src/engine/scene/material.cpp src/engine/scene/lights.cpp src/engine/scene/static_transform.cpp
-    src/engine/scene/projected_cull.cpp src/engine/scene/pose_history.cpp)
+    src/engine/scene/projected_cull.cpp src/engine/scene/pose_history.cpp src/engine/scene/sprite_batch.cpp src/engine/scene/sight_field.cpp)
 tn_native_engine_target(tn_engine_scene)
 if(EMSCRIPTEN)
     # The web engine ships under a 4 MiB budget (native-engine-wasm action). The ray BVH (PRD-752) and
@@ -648,6 +648,8 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_abi_hidden_rig_waits=hidden_rig_waits
     native_engine_abi_sphere_bounds=sphere_bounds
     native_engine_abi_world_positions=world_positions
+    native_engine_abi_sight_field=sight_field
+    native_engine_abi_fill_sprites=fill_sprites
     native_engine_abi_static_watch=static_watch
     native_engine_abi_geometry_index_null=geometry_index_null
     native_engine_abi_world_space_conversions=world_space_conversions

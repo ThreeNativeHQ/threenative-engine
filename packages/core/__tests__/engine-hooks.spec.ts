@@ -7,14 +7,20 @@ import { describe, expect, it } from "vitest";
 import {
   BILLBOARD_FACE_HOOK,
   COPY_MATRIX_WORLD_HOOK,
+  FILL_SPRITES_HOOK,
   GROUND_SNAP_APPLY_HOOK,
   LOCAL_TRS_HOOK,
   MERGE_UPDATE_RANGE_HOOK,
+  SIGHT_BOXES_HOOK,
+  SIGHT_CLEAR_HOOK,
+  SIGHT_GROUND_HOOK,
+  SIGHT_GROUPS_HOOK,
   SPHERE_BOUNDS_BUILD_HOOK,
   WORLD_POSITIONS_ATTACH_HOOK,
   WORLD_POSITIONS_HOOK,
   billboardFace,
   copyMatrixWorld,
+  fillSprites,
   hasCopyMatrixWorldHook,
   localTrs,
 } from "../src/engine-hooks.js";
@@ -31,6 +37,9 @@ describe("the engine's world-matrix hook", () => {
     expect(definition).toContain(`b.methods["${GROUND_SNAP_APPLY_HOOK}"]`);
     expect(definition).toContain(`b.methods["${WORLD_POSITIONS_HOOK}"]`);
     expect(definition).toContain(`b.methods["${WORLD_POSITIONS_ATTACH_HOOK}"]`);
+    for (const hook of [SIGHT_BOXES_HOOK, SIGHT_GROUPS_HOOK, SIGHT_GROUND_HOOK, SIGHT_CLEAR_HOOK])
+      expect(definition).toContain(`b.methods["${hook}"]`);
+    expect(definition).toContain(`b.methods["${FILL_SPRITES_HOOK}"]`);
     const adapter = readFileSync(path.join(RUNTIME, "adapters/v8/math/entry.js"), "utf8");
     expect(adapter).toContain(`prototype?.${COPY_MATRIX_WORLD_HOOK}`);
   });
@@ -61,6 +70,50 @@ describe("the engine's world-matrix hook", () => {
     expect(copyMatrixWorld(owner, target)).toBe(true);
     expect(receiver).toBe(owner);
     expect(target.elements.slice(12, 15)).toEqual([1, 2, 3]);
+  });
+
+  it("should invoke __tnFillSprites with the receiver and its arguments", () => {
+    const mesh = new Object3D();
+    const seen: unknown[] = [];
+    const records = new Float32Array(9);
+    const camera = new Float64Array(12);
+    const light = new Float64Array(2);
+    const cell = {};
+    const lightAttribute = {};
+    Object.assign(mesh, {
+      [FILL_SPRITES_HOOK](this: unknown, ...args: unknown[]) {
+        seen.push(this, ...args);
+      },
+    });
+    expect(
+      fillSprites(
+        mesh,
+        records,
+        1,
+        2,
+        3,
+        true,
+        camera,
+        light,
+        cell as never,
+        lightAttribute as never,
+      ),
+    ).toBe(true);
+    expect(seen).toEqual([mesh, records, 1, 2, 3, true, camera, light, cell, lightAttribute]);
+    expect(
+      fillSprites(
+        new Object3D(),
+        records,
+        1,
+        2,
+        3,
+        true,
+        camera,
+        light,
+        cell as never,
+        lightAttribute as never,
+      ),
+    ).toBe(false);
   });
 
   it("should invoke __tnBillboardFace with receiver, camera, and lock axis", () => {
