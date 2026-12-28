@@ -288,6 +288,18 @@ export function startFrameLoop<TState extends object, TPhysics>(
                     ),
                     ...(reported.gpu === undefined ? {} : { gpu: reported.gpu.mean }),
                   },
+                  ...(reported.stages === undefined
+                    ? {}
+                    : {
+                        stages: Object.fromEntries(
+                          Object.entries(reported.stages).map(([stage, { mean }]) => [stage, mean]),
+                        ),
+                      }),
+                  counts: {
+                    draws: reported.passes?.main?.draws.mean ?? 0,
+                    moved: reported.counters?.dirtyTransforms?.mean ?? 0,
+                    triangles: reported.passes?.main?.triangles.mean ?? 0,
+                  },
                   targetMs: target.targetFps > 0 ? 1_000 / target.targetFps : 0,
                 });
               const pooled =

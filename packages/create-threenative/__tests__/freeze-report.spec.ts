@@ -114,7 +114,7 @@ describe("the freeze report", () => {
     const rows = readFileSync(log(), "utf8").trim().split("\n");
     expect(rows).toHaveLength(2); // the places of the run, and the cause
     expect(report()).toContain("300 ms worst, 3 times, 556 ms total");
-    expect(report()).toContain("Where: no function measured");
+    expect(report()).toContain("## No cause found");
   });
 
   it("does not take the prebuilt engine for the game, wherever Vite keeps its cache", async () => {
@@ -190,7 +190,7 @@ describe("the freeze report", () => {
         ],
       }),
     );
-    expect(report()).toContain("33 ms a frame for 10 s");
+    expect(report()).toContain("33 ms a frame, 10 s in all");
     expect(report()).toContain("render 21 ms, update 9 ms");
     expect(report()).toContain("plainHouses (src/trevieres.ts:3)");
   });
@@ -287,30 +287,71 @@ describe("the freeze report", () => {
     );
   });
 
-  it("does not blame a function that took a small share of a slow place", async () => {
+  const slowPlace = (area: string, fn: string, over: Record<string, unknown> = {}) => ({
+    area,
+    costs: [
+      { ms: 16.4, part: "render" },
+      { ms: 6.8, part: "gpu" },
+    ],
+    counts: { draws: 705, moved: 3421, triangles: 24_800_000 },
+    durationMs: 6_000,
+    frameMs: 24,
+    hot: [{ line: 3, ms: 1, name: fn, url: "http://127.0.0.1:5173/src/trevieres.ts" }],
+    split: [
+      { ms: 4.7, part: "wasmPlan" },
+      { ms: 3.9, part: "wasmScene" },
+    ],
+    targetMs: 16.7,
+    ...over,
+  });
+
+  it("names the largest part of a slow place when no function holds a clear share, one entry for all places", async () => {
     await createFreezeStore(root, host).add(
       batch({
         freezes: [],
-        slow: [
-          {
-            area: "beach 0,-128",
-            costs: [{ ms: 12.2, part: "render" }],
-            durationMs: 6_000,
-            frameMs: 27.5,
-            hot: [
-              {
-                line: 3,
-                ms: 1,
-                name: "plainHouses",
-                url: "http://127.0.0.1:5173/src/trevieres.ts",
-              },
-            ],
-            targetMs: 16.7,
-          },
-        ],
+        slow: [slowPlace("beach 0,-128", "avoid"), slowPlace("beach 64,-192", "advance")],
       }),
     );
-    expect(report()).toContain("Where: the engine's render, plainHouses (src/trevieres.ts:3) 1 ms");
+    expect(report()).toContain(
+      "Where: render, no single function, at 2 places, worst at beach 0,-128",
+    );
+    expect(report()).toContain(
+      "render is split into draw plan 4.7 ms, scene walk 3.9 ms; 705 draws, up to 24.8 million triangles and 3421 moved objects a frame",
+    );
+    expect(report()).toContain("Fix to try: fewer separate draws");
+    expect(report()).not.toMatch(/avoid|advance|make this function cheaper|### 2\./u);
+  });
+
+  it("lists freezes first, then slow places, and what has no cause last in one line each", async () => {
+    const wait = freeze({ cause: "unsampled", events: [], gapMs: 900, idleMs: 850, path: [] });
+    await createFreezeStore(root, host).add(
+      batch({ freezes: [wait, freeze()], slow: [slowPlace("beach 0,-128", "avoid")] }),
+    );
+    const text = report();
+    const order = [
+      "## Freezes",
+      "plainHouses",
+      "## Slow places",
+      "render, no single",
+      "## No cause found",
+    ];
+    expect(order.map((part) => text.indexOf(part))).toEqual(
+      order.map((part) => text.indexOf(part)).sort((a, b) => a - b),
+    );
+    expect(order.every((part) => text.includes(part))).toBe(true);
+    expect(text).toMatch(
+      /## No cause found[^#]*\n- 900 ms worst, 1 times, 900 ms total, at beach 0,-128: the page ran no script/u,
+    );
+  });
+
+  it("writes only the commit for a checkout without a branch, and says when the run was sampled", async () => {
+    const detached = createFreezeStore(root, { ...host, branch: () => "no branch" });
+    await detached.add(batch());
+    expect(report()).toContain("### 1. NEW: 196 ms");
+    expect(report()).toContain("Last seen at abc1234.");
+    expect(report()).not.toMatch(/this branch|no branch|not as a speed result/u);
+    await detached.add(batch({ run: "run2", search: "?walk=inland&tnFreezeStacks=1" }));
+    expect(report()).toContain("not as a speed result");
   });
 
   it("shows what a busy computer measured, apart from the open causes, while there is no quiet run", async () => {

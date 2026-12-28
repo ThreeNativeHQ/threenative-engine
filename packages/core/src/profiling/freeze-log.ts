@@ -1,4 +1,5 @@
 import { CONSOLE_MARKER } from "../generated/console-markers.js";
+import { RENDER_STAGES } from "./FrameStages.js";
 import type { IHitchCause } from "./hitch-cause.js";
 
 /** A gap between presented frames from which a player sees the picture stop: three frames at 60 Hz. */
@@ -56,6 +57,10 @@ export interface ISlowWindow {
   readonly durationMs: number;
   /** The three largest measured parts of a mean frame, `gpu` among them. */
   readonly costs: ReadonlyArray<{ readonly part: string; readonly ms: number }>;
+  /** The three largest stages of the render phase. */
+  readonly split?: ReadonlyArray<{ readonly part: string; readonly ms: number }>;
+  /** What a mean frame drew and moved. */
+  readonly counts?: Readonly<Record<string, number>>;
   /** The game's functions that held most of the samples, with their share of a frame. */
   readonly hot?: readonly IFreezeFrame[];
 }
@@ -66,6 +71,9 @@ export interface IWindowSpeed {
   readonly frameMs: number;
   readonly targetMs: number;
   readonly parts: Readonly<Record<string, number>>;
+  /** The stages of the render phase; other names in it are left out. */
+  readonly stages?: Readonly<Record<string, number>>;
+  readonly counts?: Readonly<Record<string, number>>;
 }
 
 interface ILongFrameEntry {
@@ -187,14 +195,25 @@ export class FreezeLog {
   noteWindow(speed: IWindowSpeed): void {
     if (this.#url === undefined) return;
     const area = this.#visit();
-    const { frameMs, frames, parts, targetMs } = speed;
+    const { counts, frameMs, frames, parts, stages, targetMs } = speed;
     if (targetMs > 0 && frameMs > targetMs * SLOW_SHARE && frameMs * frames >= SLOW_MS)
       this.#slow.push({
         area,
-        costs: Object.entries(parts)
-          .map(([part, ms]) => ({ ms: Math.round(ms * 10) / 10, part }))
-          .sort((a, b) => b.ms - a.ms)
-          .slice(0, 3),
+        costs: largest(parts),
+        ...(stages === undefined
+          ? {}
+          : {
+              split: largest(
+                Object.fromEntries(RENDER_STAGES.map((stage) => [stage, stages[stage] ?? 0])),
+              ),
+            }),
+        ...(counts === undefined
+          ? {}
+          : {
+              counts: Object.fromEntries(
+                Object.entries(counts).map(([name, count]) => [name, Math.round(count)]),
+              ),
+            }),
         durationMs: Math.round(frameMs * frames),
         frameMs: Math.round(frameMs * 10) / 10,
         targetMs: Math.round(targetMs * 10) / 10,
@@ -293,6 +312,14 @@ export class FreezeLog {
       this.#profiler = undefined;
     }
   }
+}
+
+/** The three largest parts, costliest first. */
+function largest(parts: Readonly<Record<string, number>>): Array<{ part: string; ms: number }> {
+  return Object.entries(parts)
+    .map(([part, ms]) => ({ ms: Math.round(ms * 10) / 10, part }))
+    .sort((a, b) => b.ms - a.ms)
+    .slice(0, 3);
 }
 
 /** The page's own server, when it runs on this computer; a deployed game has nobody to tell. */

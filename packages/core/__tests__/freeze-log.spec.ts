@@ -148,7 +148,9 @@ describe("FreezeLog", () => {
     vi.advanceTimersByTime(1_100);
     freezes.noteWindow({ frameMs: 16.7, frames: 300, parts, targetMs: 16.7 });
     vi.advanceTimersByTime(1_100);
-    freezes.noteWindow({ frameMs: 33, frames: 300, parts, targetMs: 16.7 });
+    const stages = { planDraws: 3, wasmEncode: 1, wasmPlan: 4.72, wasmPost: 0.1, wasmScene: 3.86 };
+    const counts = { draws: 705.4, moved: 3421 };
+    freezes.noteWindow({ counts, frameMs: 33, frames: 300, parts, stages, targetMs: 16.7 });
     vi.advanceTimersByTime(1_100);
     expect(posts.map(({ body }) => body)).toMatchObject([
       { areas: ["beach 0,-128"], freezes: [], slow: [] },
@@ -162,7 +164,13 @@ describe("FreezeLog", () => {
               { ms: 9, part: "update" },
               { ms: 4, part: "gpu" },
             ],
+            counts: { draws: 705, moved: 3421 },
             durationMs: 9_900,
+            split: [
+              { ms: 4.7, part: "wasmPlan" },
+              { ms: 3.9, part: "wasmScene" },
+              { ms: 1, part: "wasmEncode" },
+            ],
           },
         ],
       },
