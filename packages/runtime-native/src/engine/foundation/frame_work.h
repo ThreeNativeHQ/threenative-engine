@@ -45,23 +45,24 @@ public:
         row.peakBytes = bytes;
         row.name.assign(name.substr(0, 120));
         row.subject = subject;
-        if (subject) unnamed_ = subject;
+        if (subject) unnamed_[std::size_t(kind)] = subject;
     }
 
     /** The subject of a shader or pipeline build: the draw that asked for it names it. */
     static constexpr char kDraw = 0;
 
-    /** The subject of the last note that still has no name; null in a frame that sent nothing new. */
-    const void* unnamed() const { return unnamed_; }
-    /** Names the rows that wait for `unnamed()`. An empty name closes the question. */
-    void name(std::string_view name) {
+    /** The subject of this kind's longest piece that still has no name; null in a frame that sent nothing new. */
+    const void* unnamed(Kind kind) const { return unnamed_[std::size_t(kind)]; }
+    /** Puts `name` before what the rows that wait for `unnamed(kind)` say already. An empty one closes the question. */
+    void name(Kind kind, std::string_view name) {
         const std::lock_guard lock(mutex_);
+        const void*& asked = unnamed_[std::size_t(kind)];
         for (Row& row : rows_)
-            if (row.subject && row.subject == unnamed_) {
-                row.name.assign(name.substr(0, 120));
+            if (row.subject && row.subject == asked && row.kind == kind) {
+                if (!name.empty()) row.name = std::string(name.substr(0, 120)) + (row.name.empty() ? "" : " ") + row.name;
                 row.subject = nullptr;
             }
-        unnamed_ = nullptr;
+        asked = nullptr;
     }
 
     /** One line per row that ended in the last `ms`: kind, ms, bytes, count and the name of the longest piece, by tabs. */
@@ -100,7 +101,7 @@ private:
     std::array<std::size_t, 3> latest_{kRows, kRows, kRows};
     std::size_t next_ = 0;
     uint64_t frame_ = 0;
-    const void* unnamed_ = nullptr;
+    std::array<const void*, 3> unnamed_{};  // one question for each kind: a shader build must not end a geometry's
     mutable std::mutex mutex_;
 };
 

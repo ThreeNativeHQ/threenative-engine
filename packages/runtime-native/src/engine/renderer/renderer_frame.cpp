@@ -416,7 +416,7 @@ std::string_view nameOf(const DrawItem& item) {
 struct BuildNamer {
     const DrawItem& item;
     explicit BuildNamer(const DrawItem& draw) : item(draw) {}
-    ~BuildNamer() { if (frameWork().unnamed() == &FrameWork::kDraw) frameWork().name(nameOf(item)); }
+    ~BuildNamer() { if (frameWork().unnamed(FrameWork::Kind::Shader)) frameWork().name(FrameWork::Kind::Shader, nameOf(item)); }
 };
 }  // namespace
 
@@ -5783,7 +5783,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     job.shadowKeys.resize(features().stablePasses ? shadowPasses.size() : 0);
     for (std::size_t k = 0; k < job.shadowKeys.size(); ++k) bundleKeyOf(shadowPasses[k].draws, job.shadowKeys[k]);
     // Every store this frame draws is synced: whoever draws the one that went up names it for the freeze report.
-    if (const void* asked = frameWork().unnamed(); asked && asked != &FrameWork::kDraw) {
+    if (const void* asked = frameWork().unnamed(FrameWork::Kind::Geometry)) {
         const auto drawsIt = [&](const DrawItem& item) {
             for (const BufferStore* store : {item.positions, item.normals, item.uvs, item.indices, item.skinIndices, item.skinWeights,
                                              item.colors, item.instanceMatrices, item.instanceColors})
@@ -5791,7 +5791,13 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             return std::ranges::any_of(*item.attributes, [&](const auto& attribute) { return attribute.store == asked; });
         };
         const auto found = std::ranges::find_if(items, drawsIt);
-        frameWork().name(found == items.end() ? std::string_view{} : nameOf(*found));
+        frameWork().name(FrameWork::Kind::Geometry, found == items.end() ? std::string_view{} : nameOf(*found));
+    }
+    if (const void* asked = frameWork().unnamed(FrameWork::Kind::Texture)) {
+        const auto found = std::ranges::find_if(items, [&](const DrawItem& item) {
+            return item.map == asked || item.normalMap == asked || std::ranges::find(item.pbrMaps, static_cast<const Texture*>(asked)) != item.pbrMaps.end();
+        });
+        frameWork().name(FrameWork::Kind::Texture, found == items.end() ? std::string_view{} : nameOf(*found));
     }
     // The pass's own layout: its named targets and its custom MRT slots, so a frame that adds a slot records
     // a bundle for the wider pass even when no row changed (aux_bundle_key.h).

@@ -651,6 +651,18 @@ void compileReachesOffScreenDraws() {
 // A freeze asks which object went up and whose shader was built: the first frame of a named mesh says both, a
 // frame that draws the same scene again says nothing.
 void frameWorkNamesTheObject() {
+    // A shader build after an upload asks its own question: the upload still waits for its name.
+    FrameWork work;
+    const int store = 0;
+    work.nextFrame();
+    const auto now = FrameWork::Clock::now();
+    work.note(FrameWork::Kind::Geometry, now, 20'900'000, {}, &store);
+    work.note(FrameWork::Kind::Shader, now, 0, {}, &FrameWork::kDraw);
+    work.name(FrameWork::Kind::Shader, "leaves");
+    CHECK(work.unnamed(FrameWork::Kind::Geometry) == &store);
+    work.name(FrameWork::Kind::Geometry, "hills");
+    CHECK(work.report(60000).find("\thills\n") != std::string::npos && work.report(60000).find("\tleaves\n") != std::string::npos);
+
     CompileDevice d;
     CHECK(d.device != nullptr);
     if (!d.device) return;
@@ -672,7 +684,26 @@ void frameWorkNamesTheObject() {
     };
     CHECK(row(first, "geometry").ends_with("\thedge row"));
     CHECK(row(first, "shader").ends_with("\thedge row"));
-    CHECK(frameWork().unnamed() == nullptr);
+    // A shader built after the longest upload of a frame took that upload's name: both draws keep their own.
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    Mesh cliff(makePlaneGeometry(1, 1, 200, 200), wall.material), pebble(makeBoxGeometry(), std::make_shared<Material>(MaterialType::Basic));
+    cliff.name = "cliff";
+    pebble.name = "pebble";
+    cliff.position.z = 2;
+    pebble.position.z = -2;
+    auto picture = std::make_shared<Texture>();
+    picture->width() = picture->height() = 64;
+    picture->data().assign(64 * 64 * 4, 255);
+    pebble.material->maps["map"] = picture;
+    scene.add(cliff);
+    scene.add(pebble);
+    const auto began = std::chrono::steady_clock::now();
+    database.render(renderer, scene, camera);
+    const std::string second = frameWork().report(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count() + 5);
+    std::printf("second frame:\n%s", second.c_str());
+    CHECK(row(second, "geometry").ends_with("\tcliff"));
+    CHECK(row(second, "shader").ends_with("\tpebble"));
+    CHECK(row(second, "texture").ends_with("\tpebble 64x64"));  // a picture without a name: who draws it, and its size
     std::this_thread::sleep_for(std::chrono::milliseconds(30));
     database.render(renderer, scene, camera);
     CHECK(frameWork().report(20).empty());
