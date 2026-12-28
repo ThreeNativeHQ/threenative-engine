@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { Matrix4, Object3D } from "three";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   BILLBOARD_FACE_HOOK,
@@ -20,6 +20,7 @@ import {
   WORLD_POSITIONS_HOOK,
   billboardFace,
   copyMatrixWorld,
+  engineHook,
   fillSprites,
   hasCopyMatrixWorldHook,
   localTrs,
@@ -54,6 +55,18 @@ describe("the engine's world-matrix hook", () => {
     expect(hasCopyMatrixWorldHook(plain)).toBe(false);
     expect(copyMatrixWorld(plain, new Matrix4())).toBe(false);
     expect(billboardFace(plain, new Object3D(), 0)).toBe(false);
+  });
+
+  it("should report one error when the engine runs without a method, and none on plain three.js", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(engineHook(new Object3D(), SIGHT_CLEAR_HOOK)).toBeUndefined();
+    expect(error).not.toHaveBeenCalled();
+    const owned = Object.assign(new Object3D(), { [COPY_MATRIX_WORLD_HOOK]: () => {} });
+    engineHook(owned, SIGHT_CLEAR_HOOK);
+    engineHook(owned, SIGHT_CLEAR_HOOK);
+    expect(error).toHaveBeenCalledOnce();
+    expect(error.mock.calls[0]?.[0]).toContain(`TN_ENGINE_HOOK_MISSING ${SIGHT_CLEAR_HOOK}`);
+    error.mockRestore();
   });
 
   it("should call the hook with the object as receiver", () => {

@@ -1,4 +1,5 @@
 import type { InstancedBufferAttribute, Matrix4, Object3D } from "three";
+import { reportMarkerOnce } from "./report-once.js";
 
 /**
  * The method the owned engine puts on every `Object3D` to copy its world matrix into a caller's
@@ -36,6 +37,22 @@ function hookOf(object: Object3D): CopyMatrixWorld | undefined {
 /** Whether `object` belongs to the owned engine, which copies world matrices out instead of aliasing them. */
 export function hasCopyMatrixWorldHook(object: Object3D): boolean {
   return hookOf(object) !== undefined;
+}
+
+/**
+ * The method `name` of `object` in the owned engine, or undefined on plain three.js. The owned engine
+ * without this method is an error: the slow TypeScript path runs then, and nobody would see it.
+ */
+export function engineHook(object: object, name: string): unknown {
+  const hook = (object as Record<string, unknown>)[name];
+  if (typeof hook === "function") return hook;
+  if (hookOf(object as Object3D) !== undefined)
+    reportMarkerOnce(
+      `TN_ENGINE_HOOK_MISSING ${name}`,
+      "the engine runs, but it does not have this method, so TypeScript does the work. Install the @threenative packages of one release.",
+      "error",
+    );
+  return undefined;
 }
 
 /**
@@ -122,8 +139,8 @@ export function fillSprites(
   cell: InstancedBufferAttribute,
   ways: InstancedBufferAttribute | null,
 ): boolean {
-  const hook = (mesh as { readonly [FILL_SPRITES_HOOK]?: unknown })[FILL_SPRITES_HOOK];
-  if (typeof hook !== "function") return false;
+  const hook = engineHook(mesh, FILL_SPRITES_HOOK);
+  if (hook === undefined) return false;
   (hook as FillSpritesHook).call(
     mesh,
     records,

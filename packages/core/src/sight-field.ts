@@ -4,6 +4,7 @@ import {
   SIGHT_CLEAR_HOOK,
   SIGHT_GROUND_HOOK,
   SIGHT_GROUPS_HOOK,
+  engineHook,
 } from "./engine-hooks.js";
 import { planeGrid } from "./plane-grid.js";
 
@@ -90,7 +91,7 @@ export class SightField {
     this.#step = step;
     this.#floor = floor;
     const carrier = new Object3D() as unknown as ISightHooks;
-    if (typeof carrier[SIGHT_CLEAR_HOOK] === "function") this.#hooks = carrier;
+    if (engineHook(carrier, SIGHT_CLEAR_HOOK) !== undefined) this.#hooks = carrier;
   }
 
   add(box: ISightBox): void {

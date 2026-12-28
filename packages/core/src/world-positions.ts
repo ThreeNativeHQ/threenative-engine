@@ -1,5 +1,5 @@
 import { Object3D } from "three";
-import { WORLD_POSITIONS_ATTACH_HOOK, WORLD_POSITIONS_HOOK } from "./engine-hooks.js";
+import { WORLD_POSITIONS_ATTACH_HOOK, WORLD_POSITIONS_HOOK, engineHook } from "./engine-hooks.js";
 
 type AttachHook = (objects: readonly Object3D[]) => void;
 type ReadHook = () => ArrayLike<number>;
@@ -10,9 +10,8 @@ interface IWorldPositionHooks {
 }
 
 function hooksOn(carrier: Object3D): IWorldPositionHooks | undefined {
-  const hooks = carrier as Object3D & Record<string, unknown>;
-  const attach = hooks[WORLD_POSITIONS_ATTACH_HOOK];
-  const read = hooks[WORLD_POSITIONS_HOOK];
+  const attach = engineHook(carrier, WORLD_POSITIONS_ATTACH_HOOK);
+  const read = engineHook(carrier, WORLD_POSITIONS_HOOK);
   return typeof attach === "function" && typeof read === "function"
     ? { attach: attach as AttachHook, read: read as ReadHook }
     : undefined;
