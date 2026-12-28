@@ -215,5 +215,9 @@ describe("FreezeLog", () => {
         { column: 8, line: 84, ms: 40, name: "plainHouses" },
       ],
     });
+    // The parts of the gap by the game's function that ran them, for a gap that no single one held.
+    expect(freezes.recent()[0]?.hot).toEqual([
+      { column: 8, line: 84, ms: 40, name: "plainHouses", url: `${origin}/src/trevieres.ts` },
+    ]);
   });
 });

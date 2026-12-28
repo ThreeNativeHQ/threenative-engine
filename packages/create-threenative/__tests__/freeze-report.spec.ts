@@ -195,11 +195,52 @@ describe("the freeze report", () => {
     expect(report()).toContain("plainHouses (src/trevieres.ts:3)");
   });
 
+  it("names each part of a gap that no single function held", async () => {
+    const at = (name: string, line: number, ms: number) => ({
+      line,
+      ms,
+      name,
+      url: "http://127.0.0.1:5173/src/trevieres.ts",
+    });
+    const loop = { ms: 300, name: "stepFrame", url: "http://127.0.0.1:5173/node_modules/core.js" };
+    await createFreezeStore(root, host).add(
+      batch({
+        freezes: [
+          freeze({
+            cause: "unsampled",
+            events: [],
+            gapMs: 442,
+            hot: [at("plainHouses", 3, 90), at("dress", 1, 41), { ...loop, ms: 30 }],
+            path: [loop],
+            unsampledMs: 411,
+          }),
+        ],
+      }),
+    );
+    expect(report()).toContain("Where: plainHouses (src/trevieres.ts:3)");
+    expect(report()).toContain(
+      "no single function held the 442 ms; largest parts: plainHouses 90 ms, dress (src/trevieres.ts:1) 41 ms, stepFrame 30 ms",
+    );
+    expect(report()).not.toContain("unsampled");
+  });
+
+  it("shows what a busy computer measured, apart from the open causes, while there is no quiet run", async () => {
+    // The browser stops the frames of a hidden tab: that says nothing about the game.
+    await createFreezeStore(root, host).add(batch({ freezes: [freeze({ hidden: true })] }));
+    expect(report()).not.toContain("plainHouses");
+    await createFreezeStore(root, { ...host, busy: () => true }).add(batch());
+    expect(report()).toContain("No open cause.");
+    expect(report()).toMatch(
+      /## Measured on a busy computer[^#]*plainHouses \(src\/trevieres\.ts:4\)/u,
+    );
+    expect(report()).not.toMatch(/NEW|## 1\./u);
+  });
+
   it("never opens a cause from a noisy run alone", async () => {
     const noisy = createFreezeStore(root, { ...host, busy: () => true });
     await noisy.add(batch());
     await noisy.add(batch({ run: "run2" }));
-    expect(report()).not.toContain("plainHouses");
+    expect(report()).toContain("No open cause.");
     expect(report()).toContain("2 freezes in noisy runs");
     await createFreezeStore(root, host).add(batch({ run: "run3" }));
     expect(report()).toContain("plainHouses");

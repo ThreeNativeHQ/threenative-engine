@@ -45,6 +45,8 @@ export interface IFreeze extends IHitchCause {
   readonly idleMs?: number;
   /** The functions that were on the stack for most of the gap, outermost first. */
   readonly path?: readonly IFreezeFrame[];
+  /** The game's functions with the most samples in the gap, for a gap that no single one held. */
+  readonly hot?: readonly IFreezeFrame[];
 }
 
 /** A window in which the frame rate stayed under the target, and what the frames were spent on. */
@@ -341,7 +343,7 @@ function longFrameOf(
 /** Packages, and Vite's prebuilt copies of them wherever a game keeps that cache. */
 const NOT_THE_GAME = /\/(?:node_modules|\.vite)\//u;
 
-/** Who the samples of a slow window belong to: the deepest function of the game itself, else the leaf. */
+/** Who the samples of a gap or a slow window belong to: the deepest function of the game itself, else the leaf. */
 function hotOf(trace: IProfilerTrace | undefined, frameMs: number): Pick<ISlowWindow, "hot"> {
   if (trace === undefined || trace.samples.length === 0) return {};
   const counts = new Map<number, number>();
@@ -389,7 +391,7 @@ function pathOf(
   trace: IProfilerTrace | undefined,
   from: number,
   to: number,
-): Pick<IFreeze, "path" | "idleMs"> {
+): Pick<IFreeze, "path" | "idleMs" | "hot"> {
   if (trace === undefined) return {};
   const samples = trace.samples.filter(({ timestamp }) => timestamp > from && timestamp <= to);
   if (samples.length === 0) return {};
@@ -416,5 +418,6 @@ function pathOf(
   return {
     ...(idle === 0 ? {} : { idleMs: Math.round(((to - from) * idle) / samples.length) }),
     ...(path.length === 0 ? {} : { path }),
+    ...hotOf({ ...trace, samples }, to - from),
   };
 }

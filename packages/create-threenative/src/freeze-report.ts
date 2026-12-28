@@ -72,6 +72,8 @@ interface IRow {
   readonly branch: string;
   readonly commit: string;
   readonly noisy: boolean;
+  /** The tab was in the background, so the browser stopped the frames and not the game. */
+  readonly hidden?: true;
   readonly areas?: readonly string[];
   readonly key?: string;
   readonly slow?: true;
@@ -175,7 +177,7 @@ function stackOf(at: unknown): IFrame[] {
 
 // ── what the rows say ──
 
-function causesOf(rows: readonly IRow[]): { causes: ICause[]; noisy: number } {
+function causesOf(rows: readonly IRow[]): { causes: ICause[]; busy: IRow[]; noisy: number } {
   const byKey = new Map<string, IRow[]>();
   /** Quiet runs by the place they passed, with the time they passed it last. */
   const passes = new Map<string, Map<string, number>>();
@@ -192,12 +194,16 @@ function causesOf(rows: readonly IRow[]): { causes: ICause[]; noisy: number } {
     }
   }
   const causes: ICause[] = [];
+  const busy: IRow[] = [];
   let noisy = 0;
   for (const all of byKey.values()) {
     const quiet = all.filter((row) => !row.noisy);
     const last = all.at(-1);
     if (quiet.length === 0 || last === undefined) {
       noisy += timesOf(all);
+      const shown = all.filter((row) => row.hidden !== true);
+      if (shown[0] !== undefined)
+        busy.push(shown.reduce((worst, row) => ((row.ms ?? 0) > (worst.ms ?? 0) ? row : worst)));
       continue;
     }
     const seenIn = new Set(all.map((row) => row.run));
@@ -215,7 +221,7 @@ function causesOf(rows: readonly IRow[]): { causes: ICause[]; noisy: number } {
       worst: all.reduce((worst, row) => ((row.ms ?? 0) > (worst.ms ?? 0) ? row : worst)),
     });
   }
-  return { causes: causes.sort((a, b) => b.total - a.total), noisy };
+  return { causes: causes.sort((a, b) => b.total - a.total), busy, noisy };
 }
 
 const timesOf = (rows: readonly IRow[]): number =>
@@ -242,7 +248,7 @@ const checkOf = ({ scenario, search }: IRow): string =>
     : `run ${CLEAN_RUNS} times \`pnpm build:web && npx threenative-playtest --scenario "${scenario}" --browser-recipe webgpu --headed --server-command "pnpm exec vite preview --host 127.0.0.1 --port $PORT --strictPort"\``;
 
 function markdown(root: string, rows: readonly IRow[], branch: string, main: ReadonlySet<string>) {
-  const { causes, noisy } = causesOf(rows);
+  const { busy, causes, noisy } = causesOf(rows);
   const here = causes.filter(({ last }) => stillThere(root, last));
   const open = here.filter(({ state }) => state !== "fixed").slice(0, TOP);
   const lines = [
@@ -278,8 +284,16 @@ function markdown(root: string, rows: readonly IRow[], branch: string, main: Rea
   if (fixed.length > 0) lines.push("");
   for (const { worst } of fixed.slice(0, TOP))
     lines.push(`- fixed: ${whereOf(worst)}, ${worst.ms} ms, at ${worst.place}`);
+  // Without a quiet run this is all there is to go by. It opens no cause: the times are too long, the names are right.
+  if (open.length === 0 && busy.length > 0) {
+    lines.push("", "## Measured on a busy computer: trust the names, not the times");
+    for (const row of busy.sort((a, b) => (b.ms ?? 0) - (a.ms ?? 0)).slice(0, TOP / 2))
+      lines.push(
+        `- ${row.ms} ms: ${whereOf(row)}${row.what ? `, ${row.what}` : ""}, at ${row.place}. Why: ${row.why}. Fix to try: ${row.fix}`,
+      );
+  }
   if (noisy > 0)
-    lines.push("", `${noisy} freezes in noisy runs (busy computer or hidden tab) are not listed.`);
+    lines.push("", `${noisy} freezes in noisy runs (busy computer or hidden tab) open no cause.`);
   return `${lines.join("\n")}\n`;
 }
 
@@ -364,7 +378,21 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
     const path_ = list(from.path, "path", 16).map(frameOf).reverse();
     const event = events.find((candidate) => candidate.cause === cause);
     const stack = stackOf(event?.at);
-    const found = await owner(stack.length > 0 ? stack : path_);
+    let found = await owner(stack.length > 0 ? stack : path_);
+    // Several tasks can share one gap, and then no function of the game was there for most of it.
+    let parts = "";
+    if (event === undefined && found?.file === undefined) {
+      const hot = list(from.hot, "hot", 3).map(frameOf);
+      const most = await owner(hot);
+      if (most?.file !== undefined) {
+        found = most;
+        const named = hot.map(async (frame) => {
+          const at = most.fn === frame.name ? undefined : await position(frame);
+          return `${frame.name || "a function without a name"}${at === undefined ? "" : ` (${at.file}:${at.line})`} ${frame.ms} ms`;
+        });
+        parts = (await Promise.all(named)).join(", ");
+      }
+    }
     const sampled = event === undefined && found?.ms !== undefined;
     const idle = from.idleMs === undefined ? 0 : number(from.idleMs, "idleMs");
     const waited = event === undefined && idle > ms / 2;
@@ -401,13 +429,15 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
         .join(", "),
       why: waited
         ? `the page ran no script for ${Math.round(idle)} of ${Math.round(ms)} ms, so the wait was in the browser's graphics process or the display`
-        : sampled
-          ? `the browser's call stack samples show this function for ${found?.ms} of ${Math.round(ms)} ms`
-          : cause === "unsampled"
-            ? `unsampled: nothing measured ${Math.round(number(from.unsampledMs, "unsampledMs"))} of ${Math.round(ms)} ms`
-            : event === undefined
-              ? `measured: ${cause} held most of ${Math.round(ms)} ms`
-              : `measured: ${cause} took ${Math.round(number(event.ms, "ms"))} of ${Math.round(ms)} ms`,
+        : parts !== ""
+          ? `no single function held the ${Math.round(ms)} ms; largest parts: ${parts}`
+          : sampled
+            ? `the browser's call stack samples show this function for ${found?.ms} of ${Math.round(ms)} ms`
+            : cause === "unsampled"
+              ? `unsampled: nothing measured ${Math.round(number(from.unsampledMs, "unsampledMs"))} of ${Math.round(ms)} ms`
+              : event === undefined
+                ? `measured: ${cause} held most of ${Math.round(ms)} ms`
+                : `measured: ${cause} took ${Math.round(number(event.ms, "ms"))} of ${Math.round(ms)} ms`,
       ...(waited ? { fn: "no function of the page" } : place(found)),
     };
   };
@@ -466,6 +496,7 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
               ...base,
               ...rest,
               noisy: busy || hidden,
+              ...(hidden ? { hidden } : {}),
               ...(search === "" ? {} : { search }),
               ...(SCENARIO.test(scenario) ? { scenario } : {}),
             };
@@ -483,7 +514,7 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
 function merged(rows: readonly IRow[]): IRow[] {
   const byKey = new Map<string, IRow>();
   for (const row of rows) {
-    const key = `${row.key} ${row.noisy}`;
+    const key = `${row.key} ${row.noisy} ${row.hidden}`;
     const same = byKey.get(key);
     if (same === undefined) {
       byKey.set(key, row);
