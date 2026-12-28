@@ -1358,9 +1358,14 @@ async function pruneUnpackagedAssets(
 /**
  * Pack the clips of the models the cook did not make, such as a GLB the game keeps in `public/` (PRD-1048).
  *
- * The cook packs its own outputs. A model that cannot be packed ships as it is.
+ * The cook packs its own outputs. A model that cannot be packed ships as it is. `from` is the folder whose
+ * models count: a plain `vite build` names `public/`, and leaves what the game's own plugins wrote alone.
  */
-export async function packWebRootAnimations(outDir: string, assets: string): Promise<void> {
+export async function packWebRootAnimations(
+  outDir: string,
+  assets: string,
+  from = outDir,
+): Promise<void> {
   const manifest = await readFile(path.join(assets, "assets.manifest.json"), "utf8").catch(
     () => "{}",
   );
@@ -1368,8 +1373,9 @@ export async function packWebRootAnimations(outDir: string, assets: string): Pro
     readonly entries?: Readonly<Record<string, { readonly output: string }>>;
   };
   const cooked = new Set(Object.values(entries).map(({ output }) => path.normalize(output)));
-  for (const file of await readdir(outDir, { recursive: true })) {
-    if (!file.endsWith(".glb") || cooked.has(file)) continue;
+  for (const file of await readdir(from, { recursive: true })) {
+    if (!file.endsWith(".glb") || cooked.has(file) || !existsSync(path.join(outDir, file)))
+      continue;
     const source = await readFile(path.join(outDir, file));
     try {
       const packed = await packModelAnimations(source);

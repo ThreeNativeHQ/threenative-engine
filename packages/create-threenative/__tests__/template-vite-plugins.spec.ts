@@ -80,11 +80,51 @@ describe("template vite configs", () => {
       "threenative-kernels",
       "threenative-asset-library",
       "threenative-assets-watch",
+      "threenative-pack-public-animations",
       "threenative-kit-defaults",
     ]);
     expect(
       threenative({ assetLibrary: false, assetsWatch: false }).map((p) => p.name),
     ).not.toContain("threenative-asset-library");
+  });
+
+  // PRD-1048. A game that runs plain `vite build` gets the packed clips too, and nothing else changes.
+  it("packs the clips of the models a plain vite build copies from public/", async () => {
+    const model = await readFile(
+      path.resolve("packages/create-threenative/template-assets/assets/mannequin.glb"),
+    );
+    const built = async (engine: string) => {
+      const root = await makeTempDir("tn-kit-clips-");
+      await mkdir(path.join(root, "public/men"), { recursive: true });
+      await writeFile(path.join(root, "package.json"), '{"name":"clips","version":"1.0.0"}\n');
+      await writeFile(path.join(root, "index.html"), "<!doctype html><title>t</title>");
+      await writeFile(
+        path.join(root, "threenative.config.ts"),
+        `export default { engine: ${JSON.stringify(engine)} };\n`,
+      );
+      await writeFile(path.join(root, "public/men/hero.glb"), model);
+      await build({
+        root,
+        configFile: false,
+        logLevel: "silent",
+        plugins: [
+          threenative().filter((p) => p.name === "threenative-pack-public-animations"),
+          {
+            name: "own-assets",
+            generateBundle() {
+              this.emitFile({ type: "asset", fileName: "own.glb", source: model });
+            },
+          },
+        ],
+      });
+      const read = (file: string) => readFile(path.join(root, file));
+      expect((await read("public/men/hero.glb")).equals(model)).toBe(true);
+      // The game's own next tool may have to open what its own plugin wrote.
+      expect((await read("dist/own.glb")).equals(model)).toBe(true);
+      return (await read("dist/men/hero.glb")).includes("TN_animation_acl");
+    };
+    expect(await built("threenative")).toBe(true);
+    expect(await built("threejs")).toBe(false);
   });
 
   it("keeps a build's own single input: the native HUD build does not get main.html back", async () => {

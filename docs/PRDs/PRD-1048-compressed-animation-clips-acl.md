@@ -27,8 +27,9 @@ does, so a frame between the same two keys decodes nothing.
   Android and iOS keep ordinary keys. The desktop packager
   reads the player it ships: one without the ACL decoder gets ordinary keys, because it would refuse packed ones.
   `threenative build` also packs the models a game keeps in `public/`, which the cook does not see: on their way into
-  the desktop pack, and in the finished web build. The file in `public/` keeps its bytes. A game with its own web build
-  command calls `packModelAnimations` as its last step. A page that falls back to upstream three decodes at load with a small Wasm.
+  the desktop pack, and in the finished web build. The file in `public/` keeps its bytes. The
+  `threenative()` Vite plugin does the same for a game that runs plain `vite build`. Only a game whose own tools
+  rewrite models after Vite calls `packModelAnimations`, as the last step of that command. A page that falls back to upstream three decodes at load with a small Wasm.
 
 STEP channels, morph weights, cubic splines and keys on no common frame rate stay ordinary.
 

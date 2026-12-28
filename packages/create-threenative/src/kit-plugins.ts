@@ -4,7 +4,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { type IAssetLibraryOptions, createAssetLibraryPlugin } from "./asset-library/plugin.js";
-import { warnUiEntry } from "./build.js";
+import { packWebRootAnimations, warnUiEntry } from "./build.js";
 import { loadConfig } from "./config.js";
 import { createEngineCatalogPlugin } from "./engine-catalog.js";
 import { createEngineFreshnessPlugin } from "./engine-freshness.js";
@@ -91,6 +91,31 @@ function scaffoldRequired() {
   };
 }
 
+/**
+ * Packs the clips of the models Vite copied from `public/`, for a game that runs plain `vite build` (PRD-1048).
+ * `threenative build` covers its own output. A model that the game's own plugin emits stays open, because the
+ * game's next tool may have to read it.
+ */
+function packPublicAnimations() {
+  let paths: { readonly root: string; readonly publicDir: string } | undefined;
+  return {
+    name: "threenative-pack-public-animations",
+    apply: "build" as const,
+    configResolved(config: { readonly root: string; readonly publicDir: string }) {
+      paths = config;
+    },
+    async writeBundle(output: { readonly dir?: string }) {
+      if (paths === undefined || output.dir === undefined || !existsSync(paths.publicDir)) return;
+      if (!webRuntimeDecoders(await loadConfig(paths.root)).acl) return;
+      await packWebRootAnimations(
+        path.resolve(paths.root, output.dir),
+        paths.publicDir,
+        paths.publicDir,
+      );
+    },
+  };
+}
+
 /** Dev-server and build defaults every kit carried: a polling watch, and the worker page's twin. */
 function kitDefaults() {
   return {
@@ -130,7 +155,7 @@ function kitDefaults() {
 
 /**
  * Every plugin a ThreeNative kit needs, in order: the scaffold check, engine freshness, brand and web engine, the
- * engine catalog, the C++ kernels, the Asset Library, the assets watch, and the dev-server defaults.
+ * engine catalog, the C++ kernels, the Asset Library, the assets watch, the packed clips, and the dev-server defaults.
  *
  * @example
  * export default defineConfig({ plugins: [threenative(), react(), tailwindcss()] });
@@ -144,6 +169,7 @@ export function threenative(options: IThreeNativeKitOptions = {}) {
     createKernelPlugin(),
     ...(options.assetLibrary === false ? [] : [createAssetLibraryPlugin(options.assetLibrary)]),
     ...(options.assetsWatch === false ? [] : [createAssetsWatchPlugin()]),
+    packPublicAnimations(),
     kitDefaults(),
   ];
 }
