@@ -691,7 +691,10 @@ function lexicalIndex<T>(
   rows: readonly T[],
   fieldsOf: (row: T) => readonly (readonly string[])[],
   boosts: readonly number[],
+  /** Rows that are searched, but whose words do not count towards how common a word is. */
+  isUncounted: (row: T) => boolean = () => false,
 ) {
+  const counted = rows.filter((row) => !isUncounted(row)).length;
   const fields = rows.map((row) =>
     fieldsOf(row).map((phrases) => phrases.map((text) => ({ text, words: tokens(text) }))),
   );
@@ -700,7 +703,8 @@ function lexicalIndex<T>(
     return phrases.reduce((sum, { words }) => sum + words.length, 0) / (phrases.length || 1);
   });
   const frequency = new Map<string, number>();
-  const documents = fields.map((row) => {
+  const documents = fields.map((row, index) => {
+    const uncounted = isUncounted(rows[index] as T);
     const seen = new Set<string>();
     const indexed = row.map((phrases, field) =>
       phrases.map(({ text, words }): IIndexedPhrase => {
@@ -714,12 +718,14 @@ function lexicalIndex<T>(
         return { boost: (boosts[field] ?? 0) / norm, terms, text, words };
       }),
     );
-    for (const word of seen) frequency.set(word, (frequency.get(word) ?? 0) + 1);
+    for (const word of seen) {
+      frequency.set(word, (frequency.get(word) ?? 0) + (uncounted ? 0 : 1));
+    }
     return indexed;
   });
   const idf = new Map<string, number>();
   for (const [word, df] of frequency) {
-    idf.set(word, Math.log1p((rows.length - df + 0.5) / (df + 0.5)));
+    idf.set(word, Math.log1p((counted - df + 0.5) / (df + 0.5)));
   }
   return { documents, idf };
 }
@@ -1444,6 +1450,7 @@ function indexCapabilities(entries: readonly ICapabilityEntry[]) {
       entry.summary.split(/(?<=[.!?])\s+/u),
     ],
     [2.8, 2.1, 1.25, 0.4],
+    isThemedEffect,
   );
   return {
     entries: entries.map((entry, index) => {
@@ -1488,6 +1495,18 @@ function byScore(
 
 const DUPLICATE_ANSWER_DISCOUNT = 0.7;
 
+/**
+ * A stock spell effect describes its look in scenery words ("glowing flowers", "a puff of smoke"),
+ * and a hundred of them push the general tool out of the top five. So they vote at a discount, and
+ * their prose does not make a word common. A search that spells the exact export is exempt.
+ */
+const THEMED_EFFECT_DISCOUNT = 0.55;
+const NAMED_EXPORT_SCORE = 4;
+
+function isThemedEffect(entry: ICapabilityEntry): boolean {
+  return entry.source?.includes("/src/vfx/library/") ?? false;
+}
+
 function searchMechanics(
   situation: string,
   manifest: ICapabilityManifest,
@@ -1521,6 +1540,11 @@ function searchMechanics(
         : [],
     )
     .filter(({ matchedSituation }) => matchedSituation.length > 0)
+    .map((row) =>
+      isThemedEffect(row.entry) && row.score < NAMED_EXPORT_SCORE
+        ? { ...row, score: row.score * THEMED_EFFECT_DISCOUNT }
+        : row,
+    )
     .sort(byScore);
   // Sibling exports keep their own row, but a second export with the same answer (same import
   // path, summary and situations) votes at a discount so it cannot crowd a distinct capability

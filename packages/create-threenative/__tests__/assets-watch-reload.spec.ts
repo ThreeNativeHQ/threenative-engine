@@ -129,6 +129,38 @@ describe("the kit's asset watch under a cook", () => {
   }, 20_000);
 });
 
+// Vite serves a `public/` file only once its own watcher has named it, and answers any other with the
+// page. On a loaded machine the first request won, and a model's shared image arrived as text/html.
+it("serves what a cook wrote before any Vite watch event, on the first cook and after an edit", async () => {
+  const root = await makeTempDir("tn-assets-public-");
+  await mkdir(path.join(root, "public"));
+  await writeFile(path.join(root, "index.html"), "<!doctype html><title>page</title>");
+  await writeFile(path.join(root, "package.json"), '{"name":"public-files","type":"module"}\n');
+  const cook = async (name: string) => {
+    await mkdir(path.join(root, "public/shared/images"), { recursive: true });
+    await writeFile(path.join(root, "public/shared/images", name), name);
+  };
+  let onChange: IWatchOptions["onChange"];
+  const plugin = await generatedPlugin((options) => {
+    onChange = options.onChange;
+    return { ready: cook("first.jpg"), close: () => undefined };
+  });
+  server = await createServer({
+    root,
+    configFile: false,
+    logLevel: "silent",
+    plugins: [plugin],
+    server: { host: "127.0.0.1", port: 0, watch: null },
+  });
+  await server.listen();
+  const read = async (name: string) =>
+    (await fetch(new URL(`shared/images/${name}`, server?.resolvedUrls?.local[0]))).text();
+  expect(await read("first.jpg")).toBe("first.jpg");
+  await cook("second.jpg");
+  onChange?.({ compiled: ["ship.glb"], failed: [] });
+  expect(await read("second.jpg")).toBe("second.jpg");
+}, 20_000);
+
 it("serves a cold-cooked WorldProbe chunk before any Vite watch events", async () => {
   const root = await makeTempDir("world-capture-public-");
   const logical = "world/chunks/yard_1_1.glb";

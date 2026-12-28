@@ -94,9 +94,11 @@ interface IShaderText {
 }
 
 function hash(array: ArrayLike<number>): number {
-  const bits = new Uint32Array(Float32Array.from(array).buffer);
+  // Plain loops and no copy of a float array: the heaviest effect hashes millions of numbers per run.
+  const floats = array instanceof Float32Array ? array : new Float32Array(array);
+  const bits = new Uint32Array(floats.buffer, floats.byteOffset, floats.length);
   let sum = 0;
-  for (const one of bits) sum = (Math.imul(sum, 31) + one) | 0;
+  for (let i = 0; i < bits.length; i++) sum = (Math.imul(sum, 31) + (bits[i] as number)) | 0;
   return sum;
 }
 

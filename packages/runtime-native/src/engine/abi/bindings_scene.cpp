@@ -3599,7 +3599,7 @@ void registerKeyframeTrack(ClassBinding& b, tn::engine::animation::TrackType typ
     b.getters["values"] = [](void* self) { return Value::list(as<KeyframeTrack>(self)->keyValues()); };
     // Engine only: what `values` would hash to, for a caller that only compares clips (core's rig cache). A
     // compressed track names its bytes here, so nobody decodes it to look. Undefined for ordinary keys.
-    b.getters["packedKey"] = [](void* self) {
+    b.getters["__packedKey"] = [](void* self) {
         const auto* track = as<KeyframeTrack>(self);
         return track->packed ? Value{Value::Kind::String, 0, track->packed->key(track->slot)} : Value::undefined();
     };
