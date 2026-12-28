@@ -247,6 +247,34 @@ void sharedPropertyCase() {
     CHECK(worst < kTranslation);
 }
 
+// One set of packed keys on two bones, as a game that clones a track and renames it makes: both move.
+void clonedTrackCase() {
+    const Source& s = source();
+    if (s.packed.empty()) return;
+    const auto cloned = [](const std::vector<KeyframeTrack>& all) {
+        std::vector<KeyframeTrack> tracks{all[4], all[4], all[3], all[3]};  // node 1's position and rotation
+        tracks[1].name = all[7].name;  // and node 2's
+        tracks[3].name = all[6].name;
+        return tracks;
+    };
+    Rig a(cloned(s.ordinary)), b(cloned(s.packed));
+    double worst = 0, moved = 0;
+    for (int frame = 0; frame < 200; ++frame) {
+        for (Rig* rig : {&a, &b}) {
+            rig->mixer->clipAction(rig->base)->play();
+            if (frame == 90) rig->mixer->clipAction(rig->base)->stop();  // lends the bindings back, then binds again
+            rig->mixer->update(0.02);
+        }
+        for (uint32_t n = 1; n < 3; ++n) {
+            worst = std::max(worst, apart(a.nodes[n]->position.toArray().data(), b.nodes[n]->position.toArray().data(), 3));
+            worst = std::max(worst, apart(a.nodes[n]->quaternion.toArray().data(), b.nodes[n]->quaternion.toArray().data(), 4));
+            for (double v : a.nodes[n]->position.toArray()) moved = std::max(moved, std::abs(v));
+        }
+    }
+    CHECK(moved > 0);
+    CHECK(worst < std::max(kTranslation, kRotation));
+}
+
 /** Stamps the size and hash a hostile file would carry, so only the structural checks are left. */
 void reseal(std::vector<uint8_t>& bytes) {
     if (bytes.size() < 8) return;
@@ -378,5 +406,5 @@ void gltfCase() {
 
 } // namespace
 
-TN_TEST_MAIN({"pose", poseCase}, {"mixer", mixerCase}, {"edit", editCase}, {"shared_property", sharedPropertyCase},
+TN_TEST_MAIN({"pose", poseCase}, {"mixer", mixerCase}, {"edit", editCase}, {"shared_property", sharedPropertyCase}, {"cloned_track", clonedTrackCase},
              {"corrupt", corruptCase}, {"gltf", gltfCase})

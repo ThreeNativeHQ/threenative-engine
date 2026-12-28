@@ -1051,6 +1051,7 @@ if(TN_ACL_FOUND)
     tn_native_engine_test(tn-native-engine-animation-packed-test tests/native-engine/animation/packed_clip_test.cpp
         native_engine_animation_packed_pose=pose native_engine_animation_packed_mixer=mixer
         native_engine_animation_packed_edit=edit native_engine_animation_packed_shared=shared_property
+        native_engine_animation_packed_cloned=cloned_track
         native_engine_animation_packed_corrupt=corrupt native_engine_animation_packed_gltf=gltf)
     target_sources(tn-native-engine-animation-packed-test PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../assets/scripts/acl-codec.cpp)

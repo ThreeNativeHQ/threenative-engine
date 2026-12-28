@@ -292,6 +292,61 @@ void ControlInterpolant::set(double time0, double value0, double time1, double v
     values[1] = float32(value1);
 }
 
+// ---- PackedPose
+
+PackedPose::PackedPose(std::shared_ptr<const PackedClip> clip) : clip_(std::move(clip)), at_(clip_->nodes() * 3, -1) {}
+
+void PackedPose::setTarget(std::size_t slot, double* to) {
+    const auto old = std::find_if(targets_.begin(), targets_.end(), [&](const Target& t) { return t.slot == slot; });
+    if (old != targets_.end() && to) {
+        old->to = to;
+        return;
+    }
+    if (old != targets_.end()) targets_.erase(old);
+    if (to) targets_.push_back({slot, 0, to});
+    std::fill(at_.begin(), at_.end(), -1);
+    std::size_t size = 0;
+    for (Target& target : targets_) {
+        at_[target.slot] = static_cast<int32_t>(target.at = size);
+        size += PackedClip::valueSize(target.slot);
+    }
+    from_.resize(size);
+    to_.resize(size);
+    key_ = SIZE_MAX;
+}
+
+void PackedPose::evaluate(double t) {
+    const PackedClip& clip = *clip_;
+    const std::size_t last = clip.keys() - 1;
+    t = std::clamp(std::isnan(t) ? 0.0 : t, 0.0, clip.duration());
+    std::size_t key = std::min(static_cast<std::size_t>(t * clip.rate()), last);
+    // A key's time is a float32, which can fall either side of the frame it names.
+    while (key > 0 && t < clip.time(key)) --key;
+    while (key < last && t >= clip.time(key + 1)) ++key;
+    const std::size_t next = std::min(key + 1, last);
+    if (key != key_) {
+        // Playing forward or back by one key reuses the pose the two pairs share.
+        if (key_ != SIZE_MAX && key == key_ + 1) {
+            from_.swap(to_);
+            clip.decode(next, to_.data(), at_);
+        } else if (key_ != SIZE_MAX && key + 1 == key_) {
+            to_.swap(from_);
+            clip.decode(key, from_.data(), at_);
+        } else {
+            clip.decode(key, from_.data(), at_);
+            clip.decode(next, to_.data(), at_);
+        }
+        key_ = key;
+    }
+    const double alpha = next == key ? 0 : (t - clip.time(key)) / (clip.time(next) - clip.time(key));
+    for (const Target& target : targets_) {
+        const double *a = from_.data() + target.at, *b = to_.data() + target.at;
+        if (target.slot % 3 == 0) slerpFlat(target.to, a, b, alpha);
+        else
+            for (int k = 0; k < 3; ++k) target.to[k] = a[k] * (1 - alpha) + b[k] * alpha;
+    }
+}
+
 // ---- AnimationAction
 
 AnimationAction::AnimationAction(AnimationMixer& mixer, std::shared_ptr<const AnimationClip> clip,
@@ -303,11 +358,16 @@ AnimationAction::AnimationAction(AnimationMixer& mixer, std::shared_ptr<const An
             auto pose = std::find_if(packed_.begin(), packed_.end(), [&](const PackedTracks& p) { return p.pose.clip() == track.packed; });
             if (pose == packed_.end())
                 pose = packed_.insert(pose, {PackedPose(track.packed), {}});
-            pose->tracks.emplace_back(track.slot, i);
-            interpolants_.push_back(nullptr);
-            continue;
+            // A pose fills one binding a slot, so a renamed clone of a track reads ordinary keys.
+            if (std::none_of(pose->tracks.begin(), pose->tracks.end(), [&](const auto& t) { return t.first == track.slot; })) {
+                pose->tracks.emplace_back(track.slot, i);
+                interpolants_.push_back(nullptr);
+                continue;
+            }
+            interpolants_.push_back(unpacked_.emplace_back(track).unpack().createInterpolant());
+        } else {
+            interpolants_.push_back(track.createInterpolant());
         }
-        interpolants_.push_back(track.createInterpolant());
         interpolants_.back()->settings = interpolantSettings_;
     }
     propertyBindings_.assign(clip_->tracks.size(), nullptr);

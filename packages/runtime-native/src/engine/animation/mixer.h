@@ -2,7 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <deque>
+#include <list>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -201,7 +201,7 @@ class AnimationAction {
         std::vector<std::pair<std::size_t, std::size_t>> tracks;  // slot, track index
     };
     std::vector<PackedTracks> packed_;
-    std::deque<KeyframeTrack> unpacked_;  // keys of the packed tracks that share a property (setTarget)
+    std::list<KeyframeTrack> unpacked_;  // keys of the packed tracks no pose can carry
     void setTarget(std::size_t track, PropertyMixer& binding);
     void unpackTrack(std::size_t track);
     std::vector<PropertyMixer*> propertyBindings_;

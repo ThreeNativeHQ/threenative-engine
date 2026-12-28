@@ -73,5 +73,5 @@ Nicholas Frechette & Animation Compression Library contributors) and Realtime Ma
 (https://github.com/nfrechette/rtm, commit `d333385e302686529fc2e981e8ba64249554040d`, copyright 2018
 Nicholas Frechette & Realtime Math contributors), both under the MIT License, with Emscripten 6.0.11 by
 `scripts/build-acl-codec.sh`. SHA-256:
-`284ee466903259da16aef51eb4b3a276cbea675df226b4e3e4acd5ff5fc6e382`.
+`d7aada3ceb16c0559981299a1bfbf4ffdad6f3dc81bb4bde9d34b5e24ad65856`.
 The full notices ship in `LICENSES/acl-rtm-MIT.txt`.

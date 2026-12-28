@@ -27,7 +27,9 @@ readonly FLAGS=(-std=c++20 -flto -msimd128 -ffp-contract=off -fno-exceptions -fn
   "${PACKAGE_ROOT}/scripts/acl-codec.cpp" "${RUNTIME}/src/engine/animation/packed_clip.cpp")
 em++ "${FLAGS[@]}" -DTN_ACL_ENCODER=1 -O3 -o "${BUILD_ROOT}/encoder.wasm" &
 em++ "${FLAGS[@]}" -Oz -o "${BUILD_ROOT}/decoder.wasm" &
-wait -n && wait -n
+# On two lines: `set -e` ignores a failure on the left of `&&`.
+wait -n
+wait -n
 
 mkdir -p "${PACKAGE_ROOT}/vendor/acl"
 install -m 0644 "${BUILD_ROOT}/encoder.wasm" "${PACKAGE_ROOT}/vendor/acl/acl-encoder.wasm"
