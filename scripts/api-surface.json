@@ -389,6 +389,7 @@
         "@threenative/core#measureBodyCapsules": "export function measureBodyCapsules( source: SkinnedMesh, maxCapsules = MAX_BODY_CAPSULES, clearOf: ArrayLike<number> = [], clearance = 0, clothBones: ReadonlySet<Object3D> = new Set(), ): ISoftBodyCapsule[] { … }",
         "@threenative/core#measureThreePose": "export function measureThreePose( object: Object3D, options: IMeasureThreePoseOptions = { … }",
         "@threenative/core#mergeByMaterial": "export function mergeByMaterial(root: Object3D, options: IMergeByMaterialOptions): Mesh[] { … }",
+        "@threenative/core#mergeByMaterialAsync": "export function mergeByMaterialAsync( root: Object3D, options: IMergeByMaterialOptions, ): Promise<Mesh[]> { … }",
         "@threenative/core#mergeParts": "export function mergeParts( parts: Iterable<IMergePart>, options: IMergePartsOptions, ): BufferGeometry { … }",
         "@threenative/core#mountVehicleBody": "export function mountVehicleBody(options: IVehicleMountOptions): IVehicleMount { … }",
         "@threenative/core#normaliseToMetres": "export function normaliseToMetres(object: Object3D, options: INormaliseToMetresOptions): number { … }",
