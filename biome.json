@@ -47,6 +47,7 @@
       "packages/three-native/generated/**",
       "packages/assets/vendor/basis-encoder/basis_encoder_threads.js",
       "packages/assets/vendor/xatlas/xatlas.cjs",
+      "packages/core/src/vfx/library/vendor/**",
       "packages/procedural-environment/vendor/apex/**",
       "packages/procedural-environment/vendor/arbor.js",
       "packages/procedural-environment/vendor/forest-kit/**",
