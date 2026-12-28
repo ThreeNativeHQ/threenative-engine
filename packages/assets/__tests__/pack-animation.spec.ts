@@ -221,8 +221,13 @@ describe("packModelAnimations", () => {
     // What a game's own tools leave: meshopt blocks in an order and at a level this package does not write.
     await MeshoptEncoder.ready;
     const document = await read(await readFile(MANNEQUIN));
-    const step = document.getRoot().listAnimations()[0]?.listSamplers()[0];
-    step?.setInterpolation("STEP");
+    // Not the first one, so its sampler moves to another place in the list.
+    const step = document
+      .getRoot()
+      .listAnimations()[0]
+      ?.listChannels()
+      .find((channel, at) => at > 0 && channel.getTargetPath() === "translation");
+    step?.getSampler()?.setInterpolation("STEP");
     document
       .createExtension(EXTMeshoptCompression)
       .setRequired(true)
@@ -253,6 +258,31 @@ describe("packModelAnimations", () => {
     expect(clips.every((animation) => packedAnimationOf(animation) !== null)).toBe(true);
     expect(clips[0]?.listChannels()).toHaveLength(1);
     expect(await packModelAnimations(packed)).toBe(packed);
+  });
+
+  it("keeps a chunk it does not know", async () => {
+    const source = await readFile(MANNEQUIN);
+    const extra = Buffer.from("\x04\0\0\0NOTEkeep", "latin1");
+    const noted = Buffer.concat([source, extra]);
+    noted.writeUInt32LE(noted.length, 8);
+    const packed = await packModelAnimations(noted);
+    expect(packed.length).toBeLessThan(noted.length);
+    expect(packed.readUInt32LE(8)).toBe(packed.length);
+    expect(packed.subarray(-extra.length)).toEqual(extra);
+  });
+
+  it("refuses by name a file whose bytes are not in its binary chunk", async () => {
+    const source = await readFile(MANNEQUIN);
+    const { json } = blocks(source);
+    const end = 20 + source.readUInt32LE(12);
+    json.buffers[0].uri = `data:application/octet-stream;base64,${source.subarray(end + 8).toString("base64")}`;
+    const text = Buffer.from(JSON.stringify(json));
+    const head = Buffer.concat([text, Buffer.alloc(-text.length & 3, " ")]);
+    const embedded = Buffer.concat([source.subarray(0, 20), head]);
+    embedded.writeUInt32LE(embedded.length, 8);
+    embedded.writeUInt32LE(head.length, 12);
+    await expect(packModelAnimations(embedded)).rejects.toThrow("TN_ASSETS_ANIMATION_GLB");
+    await expect(packModelAnimations(text)).rejects.toThrow("TN_ASSETS_ANIMATION_GLB");
   });
 
   it("returns the file it was given when there is nothing to gain", async () => {

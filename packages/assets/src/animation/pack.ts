@@ -512,7 +512,8 @@ export async function packAnimations(
     candidate.animation.setExtension(TN_ANIMATION_ACL, property);
   }
   if (packed === 0) {
-    extension.dispose();
+    // Disposing the extension would take the clips an earlier run packed with it.
+    if (!animations.some((animation) => packedAnimationOf(animation) !== null)) extension.dispose();
     return undefined;
   }
   // The keys the packed clips replaced, which the writer would otherwise still lay out.
@@ -591,8 +592,13 @@ function stubKeys(json: GLTF.IGLTF, dead: ReadonlySet<number>): void {
   }
 }
 
-/** The GLB of `json`, with the bytes its buffer views name in `binary` and then `added`. */
-function writeGlb(json: GLTF.IGLTF, binary: Buffer, added: readonly Uint8Array[]): Buffer {
+/** The GLB of `json`: the bytes its buffer views name in `binary`, then `added`, then the chunks of `rest`. */
+function writeGlb(
+  json: GLTF.IGLTF,
+  binary: Buffer,
+  added: readonly Uint8Array[],
+  rest: Buffer,
+): Buffer {
   const parts: Uint8Array[] = [];
   let length = 0;
   const append = (bytes: Uint8Array): number => {
@@ -617,11 +623,11 @@ function writeGlb(json: GLTF.IGLTF, binary: Buffer, added: readonly Uint8Array[]
   const text = Buffer.from(JSON.stringify(json));
   const head = Buffer.concat([text, Buffer.alloc(-text.length & 3, " ")]);
   const header = Buffer.from("glTF\x02\0\0\0\0\0\0\0\0\0\0\0JSON", "latin1");
-  header.writeUInt32LE(28 + head.length + length, 8);
+  header.writeUInt32LE(28 + head.length + length + rest.length, 8);
   header.writeUInt32LE(head.length, 12);
   const chunk = Buffer.from("\0\0\0\0BIN\0", "latin1");
   chunk.writeUInt32LE(length);
-  return Buffer.concat([header, head, chunk, ...parts]);
+  return Buffer.concat([header, head, chunk, ...parts, rest]);
 }
 
 /**
@@ -631,6 +637,11 @@ function writeGlb(json: GLTF.IGLTF, binary: Buffer, added: readonly Uint8Array[]
  * as it left it. No index moves either, because an extension this package does not know may hold one.
  */
 export async function packModelAnimations(input: Buffer): Promise<Buffer> {
+  const glb = input.length >= 20 && input.subarray(0, 4).toString("latin1") === "glTF";
+  const end = glb ? 20 + input.readUInt32LE(12) : 0;
+  const json = (glb ? JSON.parse(input.subarray(20, end).toString("utf8")) : {}) as GLTF.IGLTF;
+  if (!glb || json.buffers?.[0]?.uri !== undefined)
+    throw new Error("TN_ASSETS_ANIMATION_GLB: a GLB with its bytes in its binary chunk is needed.");
   const document = await readGltfDocument(await createGltfReader(input), input);
   const root = document.getRoot();
   const nodes = root.listNodes();
@@ -641,13 +652,12 @@ export async function packModelAnimations(input: Buffer): Promise<Buffer> {
     held: packedAnimationOf(animation),
   }));
   if ((await packAnimations(document)) === undefined) return input;
-  const end = 20 + input.readUInt32LE(12);
-  const json = JSON.parse(input.subarray(20, end).toString("utf8")) as GLTF.IGLTF;
   const keys = (json.animations ?? []).flatMap(({ samplers }) =>
     (samplers ?? []).flatMap((sampler) => [sampler.input, sampler.output]),
   );
   const added = writeClips(json, clips, nodes);
   stubKeys(json, new Set(keys.filter((key) => accessors[key]?.isDisposed())));
-  const output = writeGlb(json, input.subarray(end + 8), added);
+  const rest = end + 8 + input.readUInt32LE(end);
+  const output = writeGlb(json, input.subarray(end + 8, rest), added, input.subarray(rest));
   return gzipSync(output).length < gzipSync(input).length ? output : input;
 }
