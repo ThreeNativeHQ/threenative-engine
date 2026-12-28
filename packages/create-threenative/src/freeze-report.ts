@@ -27,6 +27,8 @@ const MAX_BYTES = 1_000_000;
 const MAX_AGE_MS = 7 * 86_400_000;
 const MAX_BODY = 256 * 1024;
 const TOP = 10;
+/** Share of a slow frame from which one function is worth naming as the place to change. */
+const SLOW_FN_SHARE = 0.2;
 /** Runs that must pass a place without the freeze before it counts as fixed. */
 const CLEAN_RUNS = 3;
 /** Load per core from which a freeze may be the computer's and not the game's. */
@@ -370,6 +372,15 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
       : { fn: innermostFirst[0].name, ms: innermostFirst[0].ms };
   };
 
+  /** Each function with its place and time; `known` is the one the row names already. */
+  const partsOf = (frames: readonly IFrame[], known: string | undefined): Promise<string[]> =>
+    Promise.all(
+      frames.map(async (frame) => {
+        const at = frame.name === known ? undefined : await position(frame);
+        return `${frame.name || "a function without a name"}${at === undefined ? "" : ` (${at.file}:${at.line})`} ${frame.ms} ms`;
+      }),
+    );
+
   const freezeRow = async (value: unknown) => {
     const from = fields(value, "freeze");
     const ms = number(from.gapMs, "gapMs");
@@ -381,27 +392,36 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
     const event = events.find((candidate) => candidate.cause === cause);
     const stack = stackOf(event?.at);
     let found = await owner(stack.length > 0 ? stack : path_);
+    const hot = list(from.hot, "hot", 3).map(frameOf);
     // Several tasks can share one gap, and then no function of the game was there for most of it.
-    let parts = "";
+    let shared = "";
+    let engine: Record<string, unknown> | undefined;
     if (event === undefined && found?.file === undefined) {
-      const hot = list(from.hot, "hot", 3).map(frameOf);
       const most = await owner(hot);
-      if (most?.file !== undefined) {
-        found = most;
-        const named = hot.map(async (frame) => {
-          const at = most.fn === frame.name ? undefined : await position(frame);
-          return `${frame.name || "a function without a name"}${at === undefined ? "" : ` (${at.file}:${at.line})`} ${frame.ms} ms`;
-        });
-        parts = (await Promise.all(named)).join(", ");
+      engine = events.find((sent) => number(sent.ms, "ms") >= Math.max(5, hot[0]?.ms ?? 0));
+      if (engine !== undefined || most?.file !== undefined) {
+        found = engine === undefined ? most : { fn: "the engine" };
+        const own = engine === undefined ? [] : [`${text(engine.cause)} ${engine.ms} ms`];
+        shared = [...own, ...(await partsOf(hot, found?.fn))].join(", ");
       }
     }
+    // The engine's own work has no caller to name, unless a function of the game was on the stack for it.
+    if (event !== undefined && stack.length === 0 && found?.file === undefined)
+      found = { fn: "the engine" };
+    const inside = (
+      await partsOf(
+        hot.filter(({ name }) => name !== found?.fn),
+        undefined,
+      )
+    ).join(", ");
     const sampled = event === undefined && found?.ms !== undefined;
     const idle = from.idleMs === undefined ? 0 : number(from.idleMs, "idleMs");
     const waited = event === undefined && idle > ms / 2;
     // A large upload costs the page little and its graphics process a lot, so a wait names what was sent.
     const megabytes = (work: Record<string, unknown>): number =>
       work.bytes === undefined ? 0 : number(work.bytes, "bytes") / 1e6;
-    const work = event ?? (waited ? events.find((sent) => megabytes(sent) >= 1) : undefined);
+    const work =
+      event ?? engine ?? (waited ? events.find((sent) => megabytes(sent) >= 1) : undefined);
     const what =
       work === undefined
         ? ""
@@ -417,13 +437,20 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
         ? work === undefined
           ? "nothing in the page's code held this gap and the engine sent nothing large: compare the `gpu` part of a slow place, or take a browser performance trace"
           : "send less in one frame: attach built objects with addInSlices, send pictures during the load with uploadTextures"
-        : cause !== "unsampled"
-          ? text(from.hint, 300) || "move this work to the load, or split it with yieldForLoading"
-          : sampled
-            ? "move this work to the load, or split it with yieldForLoading or addInSlices"
-            : "take a profile first: open the game with `?tnFreezeStacks=1`, or run the playtest with `--cpu-prof`",
+        : engine !== undefined
+          ? text(engine.hint, 300) ||
+            "send less in one frame: attach built objects with addInSlices"
+          : cause !== "unsampled"
+            ? text(from.hint, 300) || "move this work to the load, or split it with yieldForLoading"
+            : sampled
+              ? "move this work to the load, or split it with yieldForLoading or addInSlices"
+              : "take a profile first: open the game with `?tnFreezeStacks=1`, or run the playtest with `--cpu-prof`",
       hidden: from.hidden === true,
-      key: [waited ? "wait" : (found?.fn ?? ""), cause, area].join("|"),
+      key: [
+        waited ? "wait" : (found?.fn ?? ""),
+        engine === undefined ? cause : text(engine.cause),
+        area,
+      ].join("|"),
       ms: Math.round(ms),
       place: area,
       what: [what, camera.length === 3 ? `camera ${camera.join(" ")}` : ""]
@@ -431,10 +458,10 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
         .join(", "),
       why: waited
         ? `the page ran no script for ${Math.round(idle)} of ${Math.round(ms)} ms, so the wait was in the browser's graphics process or the display`
-        : parts !== ""
-          ? `no single function held the ${Math.round(ms)} ms; largest parts: ${parts}`
+        : shared !== ""
+          ? `no single function held the ${Math.round(ms)} ms; largest parts: ${shared}`
           : sampled
-            ? `the browser's call stack samples show this function for ${found?.ms} of ${Math.round(ms)} ms`
+            ? `the browser's call stack samples show this function for ${found?.ms} of ${Math.round(ms)} ms${inside === "" ? "" : `; largest parts of the gap: ${inside}`}`
             : cause === "unsampled"
               ? `unsampled: nothing measured ${Math.round(number(from.unsampledMs, "unsampledMs"))} of ${Math.round(ms)} ms`
               : event === undefined
@@ -448,28 +475,32 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
     const from = fields(value, "slow window");
     const area = text(from.area);
     if (area === "") throw new TypeError("A slow window needs an area.");
-    const costs = list(from.costs, "costs", 3).map((cost) => {
-      const { ms, part } = fields(cost, "cost");
-      return `${text(part)} ${number(ms, "ms")} ms`;
-    });
+    const parts = list(from.costs, "costs", 3).map((cost) => fields(cost, "cost"));
+    const costs = parts.map(({ ms, part }) => `${text(part)} ${number(ms, "ms")} ms`);
+    const frameMs = number(from.frameMs, "frameMs");
     const hot = list(from.hot, "hot", 3).map(frameOf);
-    const found = await owner(hot);
+    // A function with a small share of the frame is not why the frame is slow: the largest part is.
+    const small = (hot[0]?.ms ?? 0) < frameMs * SLOW_FN_SHARE;
+    const found = small ? undefined : await owner(hot);
+    const part =
+      small && parts[0] !== undefined
+        ? `${parts[0].part === "update" ? "the game's" : "the engine's"} ${text(parts[0].part)}`
+        : undefined;
     return {
       durationMs: Math.round(number(from.durationMs, "durationMs")),
       fix:
         found === undefined
-          ? "take a profile first: open the game with `?tnFreezeStacks=1`, or run the playtest with `--cpu-prof`"
+          ? hot.length > 0 && part !== undefined
+            ? "no single function to change: open the game with `?tnFrameSpans=1`, which splits this part by pass and system"
+            : "take a profile first: open the game with `?tnFreezeStacks=1`, or run the playtest with `--cpu-prof`"
           : "make this function cheaper or run it less often; `?tnFrameSpans=1` splits the largest part",
-      key: ["slow", found?.fn ?? "", area].join("|"),
-      ms: number(from.frameMs, "frameMs"),
+      key: ["slow", found?.fn ?? part ?? "", area].join("|"),
+      ms: frameMs,
       place: area,
       slow: true as const,
-      what: hot
-        .slice(1)
-        .map(({ ms, name }) => `${name || "?"} ${ms} ms`)
-        .join(", "),
+      what: (await partsOf(small ? hot : hot.slice(1), undefined)).join(", "),
       why: `the target is ${number(from.targetMs, "targetMs")} ms; largest parts of a frame: ${costs.join(", ")}`,
-      ...place(found),
+      ...place(found ?? (part === undefined ? undefined : { fn: part })),
     };
   };
 

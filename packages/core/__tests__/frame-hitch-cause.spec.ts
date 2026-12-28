@@ -111,6 +111,7 @@ describe("TN_FRAME_HITCH attribution", () => {
           bytes: 3_400_000,
           calls: 12,
           cause: "geometry.upload",
+          hint: expect.stringContaining("addInSlices"),
           label: "hedge row 7",
           ms: 2_061.5,
         },

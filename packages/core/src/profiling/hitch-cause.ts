@@ -15,6 +15,8 @@ export interface IHitchEvent {
   /** The functions above the engine's own note, for a call long enough to keep its stack. */
   readonly at?: string;
   readonly outside?: true;
+  /** What to change about this piece of work, also when it is not the gap's cause. */
+  readonly hint?: string;
 }
 
 /**
@@ -147,7 +149,10 @@ export function hitchCause(
     });
   }
   ranked.sort((a, b) => b.ms - a.ms);
-  const top = ranked.slice(0, 3);
+  const top = ranked.slice(0, 3).map((event) => {
+    const hint = HITCH_HINTS[event.cause];
+    return hint === undefined ? event : { ...event, hint };
+  });
   let phase: { name: string; ms: number } | undefined;
   for (const name of Object.keys(phases)) {
     const ms = phases[name] ?? 0;

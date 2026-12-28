@@ -224,6 +224,95 @@ describe("the freeze report", () => {
     expect(report()).not.toContain("unsampled");
   });
 
+  it("names the engine's work when that took more of a shared gap than any function of the game", async () => {
+    const part = (name: string, ms: number) => ({
+      line: 3,
+      ms,
+      name,
+      url: "http://127.0.0.1:5173/src/trevieres.ts",
+    });
+    await createFreezeStore(root, host).add(
+      batch({
+        freezes: [
+          freeze({
+            cause: "phase.render",
+            events: [
+              {
+                bytes: 20_900_000,
+                cause: "geometry.upload",
+                label: "cliff",
+                hint: "new geometry went to the graphics card in one frame",
+                ms: 15.82,
+                objects: 22,
+              },
+              { cause: "shader.build", label: "leaves", ms: 5.97, objects: 1 },
+            ],
+            gapMs: 67,
+            hot: [part("plainHouses", 5.6)],
+          }),
+        ],
+      }),
+    );
+    expect(report()).toContain(
+      'Where: the engine, geometry.upload "cliff", 22 objects, 20.9 MB, 15.82 ms',
+    );
+    expect(report()).toContain("Fix to try: new geometry went to the graphics card in one frame");
+    expect(report()).toContain(
+      "largest parts: geometry.upload 15.82 ms, plainHouses (src/trevieres.ts:3) 5.6 ms",
+    );
+  });
+
+  it("names what ran inside the function that held the gap", async () => {
+    const at = (name: string, line: number, ms: number) => ({
+      line,
+      ms,
+      name,
+      url: "http://127.0.0.1:5173/src/trevieres.ts",
+    });
+    await createFreezeStore(root, host).add(
+      batch({
+        freezes: [
+          freeze({
+            cause: "phase.update",
+            events: [],
+            gapMs: 92,
+            hot: [at("fall", 136, 12.3), at("plainHouses", 3, 9)],
+            path: [at("plainHouses", 3, 64)],
+          }),
+        ],
+      }),
+    );
+    expect(report()).toContain(
+      "show this function for 64 of 92 ms; largest parts of the gap: fall (src/trevieres.ts:136) 12.3 ms",
+    );
+  });
+
+  it("does not blame a function that took a small share of a slow place", async () => {
+    await createFreezeStore(root, host).add(
+      batch({
+        freezes: [],
+        slow: [
+          {
+            area: "beach 0,-128",
+            costs: [{ ms: 12.2, part: "render" }],
+            durationMs: 6_000,
+            frameMs: 27.5,
+            hot: [
+              {
+                line: 3,
+                ms: 1,
+                name: "plainHouses",
+                url: "http://127.0.0.1:5173/src/trevieres.ts",
+              },
+            ],
+            targetMs: 16.7,
+          },
+        ],
+      }),
+    );
+    expect(report()).toContain("Where: the engine's render, plainHouses (src/trevieres.ts:3) 1 ms");
+  });
+
   it("shows what a busy computer measured, apart from the open causes, while there is no quiet run", async () => {
     // The browser stops the frames of a hidden tab: that says nothing about the game.
     await createFreezeStore(root, host).add(batch({ freezes: [freeze({ hidden: true })] }));
