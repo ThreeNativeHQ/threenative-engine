@@ -5094,6 +5094,95 @@ void lightsNodeOutsideTheScene() {
     else unsetenv("TN_SHARED_VIEW_UNIFORM");
 }
 
+// Two first-person parts with rigs of their own (a hand and a gun): when one is out of the picture for a while, the other
+// keeps its program. A rig's light holds its place among the listed ones, and a program is keyed on the lights it reads.
+void listedLightsKeepTheirPrograms() {
+    namespace g = shader::graph;
+    mystral::webgpu::Context context;
+    const bool initialized = context.initializeHeadless();
+    CHECK(initialized);
+    if (!initialized) return;
+    Scene scene;
+    PerspectiveCamera camera(50, 1, 0.1, 100);
+    camera.position.set(0, 0, 5);
+    camera.updateProjectionMatrix();
+    const auto sun = std::make_shared<DirectionalLight>(Color().setHex(0xff4020), 2.0);
+    sun->position.set(-3, 1, 2);
+    scene.add(*sun);
+    const auto lamp = [](uint32_t color, double x) {
+        auto light = std::make_shared<DirectionalLight>(Color().setHex(color), 1.6);
+        light->position.set(x, 2, 3);
+        light->updateMatrixWorld();
+        return light;
+    };
+    const auto rig = [](std::initializer_list<std::shared_ptr<Light>> lights) {
+        auto node = std::make_shared<g::NodeData>();
+        node->kind = g::Kind::Struct; node->name = "lights";
+        for (const auto& light : lights) {
+            auto entry = std::make_shared<g::NodeData>();
+            entry->object = light;
+            node->args.push_back(std::move(entry));
+        }
+        return node;
+    };
+    // The keys come first and the shared fill last, so a key that leaves the list would move the fill.
+    auto gunKey = lamp(0x40ff60, 1), handKey = lamp(0x4060ff, -1);
+    const auto fill = lamp(0xffff80, 0);
+    const auto geometry = makeBoxGeometry();
+    std::shared_ptr<Mesh> parts[2];
+    for (int i = 0; i < 2; ++i) {
+        const auto material = std::make_shared<Material>(MaterialType::Standard);
+        material->roughness = 0.4;
+        material->nodes.lightsNode = i ? rig({handKey, fill}) : rig({gunKey, fill});
+        parts[i] = std::make_shared<Mesh>(geometry, material);
+        parts[i]->position.set(i ? 1 : -1, 0, 0);
+        scene.add(*parts[i]);
+    }
+    EventQueue events;
+    Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+    renderer.setSize(64, 64);
+    renderer.setOutput(OutputState{std::nullopt, 1, false});
+    RenderDatabase database;
+    const auto draw = [&](bool gun, bool hand) {
+        parts[0]->setVisible(gun);
+        parts[1]->setVisible(hand);
+        for (int frame = 0; frame < 2; ++frame) database.render(renderer, scene, camera);
+        return read(renderer, events);
+    };
+    const auto half = [](const std::vector<uint8_t>& pixels, bool right) {
+        std::vector<uint8_t> out;
+        for (std::size_t y = 0; y < 64; ++y)
+            out.insert(out.end(), pixels.begin() + (y * 64 + (right ? 32 : 0)) * 4, pixels.begin() + (y * 64 + (right ? 64 : 32)) * 4);
+        return out;
+    };
+    // A start compiles the parts one by one, each in a database of its own: the first picture finds those programs.
+    parts[0]->setVisible(false);
+    RenderDatabase{}.render(renderer, scene, camera);
+    const std::size_t started = renderer.programCount();
+    const auto both = draw(true, true);
+    const std::size_t programs = renderer.programCount();
+    CHECK(programs == started + 1);  // the gun's alone
+    const auto gun = draw(true, false), hand = draw(false, true), again = draw(true, true);
+    CHECK(renderer.programCount() == programs);  // nothing new to compile
+    if (rendersPixels(context)) {
+        CHECK(half(gun, false) == half(both, false));
+        CHECK(half(hand, true) == half(both, true));
+        CHECK(again == both);
+    }
+    // A rig that is thrown away gives its place to the next one, so a game that makes rigs for ever adds no lights.
+    for (int swap = 0; swap < 4; ++swap) {
+        parts[0]->material->nodes.lightsNode.reset();
+        gunKey = lamp(0x40ff60, 1);
+        parts[0]->material->nodes.lightsNode = rig({gunKey, fill});
+        parts[0]->material->needsUpdate();
+        const auto next = draw(true, true);
+        if (rendersPixels(context)) CHECK(next == both);
+    }
+    LightState lights;
+    database.prepare(scene, camera, lights);
+    CHECK(lights.sceneDirect == 1 && lights.direct.size() == 4);  // the sun, two keys and the fill
+}
+
 // PRD-913 Phase 2: the frame-constant half of every draw's uniform block (camera, projection, lights, shadow
 // matrices, hemisphere) moves out of the per-draw arena into one record per view, written once and bound for the
 // pass. A camera turn is where that pays: the legacy path re-copies every draw's frame slab and re-uploads the whole
@@ -6154,6 +6243,7 @@ TN_TEST_MAIN({"history_depth_rows", historyDepthRows}, {"aux_targets_without_dyn
              {"uniform_scan_counters", uniformScanCounters},
              {"shared_view_uniforms", sharedViewUniforms},
              {"lights_node_outside_the_scene", lightsNodeOutsideTheScene},
+             {"listed_lights_keep_their_programs", listedLightsKeepTheirPrograms},
               {"traa_dynamic_only_velocity", traaDynamicOnlyVelocity},
               {"traa_static_zero_churn", traaStaticZeroChurn},
               {"velocity_and_shadow_group_caches", velocityAndShadowGroupCaches},
