@@ -1,3 +1,4 @@
+import { hostDocument } from "./platform.js";
 import { yieldToHost } from "./warmup.js";
 
 /**
@@ -205,7 +206,7 @@ const nextLoopFrame = (): Promise<void> =>
 export const uploadFrame = {
   count: 0,
   get visible(): boolean {
-    return loopFrames.visible && !(typeof document !== "undefined" && document.hidden);
+    return loopFrames.visible && hostDocument()?.hidden !== true;
   },
   next: nextLoopFrame,
 };
