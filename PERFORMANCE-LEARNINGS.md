@@ -1783,3 +1783,14 @@ Epic: [rendering-performance](docs/PRDs/performance/rendering-performance/README
 - OPEN, plan overlap on the web (PRD-774): ceiling 2.5 to 2.6 ms of a 12 to 13 ms CPU frame. A join at the first engine
   export overlaps almost nothing, because `__restoreCull` runs directly after the render.
 - Lesson: on the web, an export is not a fence. The bridge writes about 1,400 doubles per frame straight into the Wasm heap.
+- OPEN, PRD-774 prototype: the middle of the plan on one worker cut CPU frame p50 by 17% to 22% in four pairs, p95 better in
+  each. Two safe versions failed first. A join at the ground snap left about 1 ms of overlap, and a box for every casting rig
+  cost about 6 ms. Reading boxes ahead only for rigs that recent plans used kept the gain. Not merged.
+- REJECT, a second depth pipeline place per caster (sun page and lamp map evict each other): lookups in a one-caster native
+  case fell from 3 to 1 per frame, but four paired StressLab runs read CPU frame p50 11.61/12.77/15.32/12.59 ms before and
+  12.84/11.43/14.33/14.56 after. The lookups are real and cost nothing measurable. Not merged.
+- REJECT, sharing the LOD `DrawItem` copies (about 400 per frame, 1,320 bytes each): the shadow stage moved about 3% at most
+  against untouched stages in four pairs on a noisy host. Not merged.
+- The plan has no single hot spot. A sampling profile gives `renderPrepared` 36% self time and then a long tail.
+- Lesson: sub-timers lied here. 15,000 clock reads per frame cost more than the work they timed. Use the sampling profile or
+  paired runs.
