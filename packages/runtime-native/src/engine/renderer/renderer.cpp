@@ -1150,7 +1150,10 @@ void Renderer::sendQueuedGeometry(double nowMs) {
     constexpr uint64_t kTurnBytes = 2u << 20;
     if (framePending() || (pacesGeometry_ && nowMs - geometrySentAt_ < kTurnMs)) return;
     geometrySentAt_ = nowMs;
-    geometry_->cache.trickle(pacesGeometry_ ? kTurnBytes : ~uint64_t{0});
+    // What the last frame's draws and textures sent counts too. A part always goes, or a video texture would stop the queue.
+    const uint64_t sent = textures_->frameUploadBytes + geometry_->cache.stats().bytesUploaded - textures_->geometryAtFrame;
+    const uint64_t left = std::max(kTurnBytes - std::min(kTurnBytes, sent), kTurnBytes / 16);
+    geometry_->cache.trickle(pacesGeometry_ ? left : ~uint64_t{0});
 }
 uint64_t Renderer::geometryQueued() const { return geometry_->cache.queued(); }
 uint64_t Renderer::geometrySettled() const { return geometry_->cache.settled(); }

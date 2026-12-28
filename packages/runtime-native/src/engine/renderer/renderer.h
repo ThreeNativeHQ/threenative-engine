@@ -1680,6 +1680,7 @@ private:
         std::vector<WGPUTextureView> supersededViews;  // coarser views of live textures, held so no address comes back
         uint64_t uploadBytes = 0;
         uint64_t frameUploadBytes = 0;
+        uint64_t geometryAtFrame = 0;  // the geometry cache's bytes when the frame began: both kinds share one limit
         std::chrono::steady_clock::duration frameUploadTime{};
         bool limitUpload = false;
         bool allocatedUploadSlot = false;

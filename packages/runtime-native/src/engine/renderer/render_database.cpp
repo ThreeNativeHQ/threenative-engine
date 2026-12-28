@@ -33,6 +33,7 @@
 namespace tn::engine {
 
 namespace {
+bool emptiedSet(const Object3D& node);  // an instanced set with a count of 0, below
 
 // three's geometry.setIndirect (PRD-857), read every frame: a GPU world scene points a geometry at its key's
 // record after the mesh is built, and points it at a grown buffer when the scene resizes.
@@ -1491,6 +1492,8 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
                 // Outside every frustum: keep its record alive and build nothing (PRD-610 AC-10).
                 if (Record* r = cached ? (cached->meshId == mesh.id() ? cached : nullptr) : findRecord(mesh, false))
                     markSeen(*r);
+                else if (collectUnseen_ && !hiddenPrecached_.contains(mesh.id()) && !emptiedSet(mesh))
+                    unseenQueue_.push_back(&object);
             } else {
                 const uint32_t dirtyRev = static_cast<uint32_t>(mesh.revision());
                 // A mirrored caster's winding faces away, so it never batches. The determinant is 20+ multiplies of
@@ -3065,7 +3068,17 @@ void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera&
         hiddenRoots(scene, false, warming, hiddenPrecached_, hiddenQueue_);
         std::reverse(hiddenQueue_.begin(), hiddenQueue_.end());
     }
-    if (hiddenQueue_.empty()) {
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    if (!warming) {
+        renderer.sendQueuedGeometry(std::chrono::duration<double, std::milli>(start.time_since_epoch()).count());
+        if (key != unseenKey_) {
+            unseenKey_ = key;
+            unseenQueue_.clear();
+            collectUnseen_ = true;  // this frame's own cull finds them
+        }
+    }
+    if (hiddenQueue_.empty() && unseenQueue_.empty()) {
         // It renders no frame that would sweep its materials and textures, so it goes after 256 idle ones; the programs stay.
         if (hiddenPrecache_ && ++hiddenIdle_ > 256) hiddenPrecache_.reset();
         return;
@@ -3076,18 +3089,18 @@ void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera&
     }
     hiddenPrecache_->batching = batching;
     hiddenPrecache_->shadowMapEnabled = shadowMapEnabled;
-    using Clock = std::chrono::steady_clock;
-    const auto start = Clock::now();
     // ponytail: 2 ms of unit compiles a frame; a unit already built costs a cache walk, a new one a program or two.
     do {
-        Object3D& root = *hiddenQueue_.back();
-        hiddenQueue_.pop_back();
+        const bool unseen = !unseenQueue_.empty();
+        std::vector<Object3D*>& queue = unseen ? unseenQueue_ : hiddenQueue_;
+        Object3D& root = *queue.back();
+        queue.pop_back();
         if (!warming && emptiedSet(root)) continue;
         hiddenPrecached_.insert(root.id());
-        // Its pipelines only: an object that never shows must not hold graphics memory.
-        hiddenPrecache_->compileAsync(renderer, root, camera, &scene, WGPUTextureFormat_RGBA8Unorm, false);
+        // A hidden one sends its pipelines only: an object that never shows must not hold graphics memory.
+        hiddenPrecache_->compileAsync(renderer, root, camera, &scene, WGPUTextureFormat_RGBA8Unorm, unseen);
         if (scene.subtreeKey() != key) return;  // a callback edited the scene: scan again
-    } while (!hiddenQueue_.empty() && std::chrono::duration<double, std::milli>(Clock::now() - start).count() <= 2.0);
+    } while (!(hiddenQueue_.empty() && unseenQueue_.empty()) && std::chrono::duration<double, std::milli>(Clock::now() - start).count() <= 2.0);
 }
 
 const std::array<double, 5>& RenderDatabase::uvDensity(BufferGeometry& g, uint32_t& budget) {
@@ -3445,8 +3458,16 @@ uint64_t RenderDatabase::render(Renderer& renderer, Object3D& scene, Camera& cam
     // caster cache on the draw list, so a scene with one keeps its empty draws; drop them there if that list gets long.
     skipEmptySets_ = renderer.precachesAfterReveal() && !renderer.hasVirtualShadows();
     gpuPreparing_ = true;
-    try { prepare(scene, camera, lights_, nullptr, renderer.hasVirtualShadows()); } catch (...) { gpuPreparing_ = false; throw; }
+    try { prepare(scene, camera, lights_, nullptr, renderer.hasVirtualShadows()); } catch (...) { gpuPreparing_ = collectUnseen_ = false; throw; }
     gpuPreparing_ = false;
+    if (std::exchange(collectUnseen_, false) && unseenQueue_.size() > 1) {
+        const auto& eye = camera.matrixWorld.elements;
+        const auto away = [&](const Object3D* object) {
+            const auto& at = object->matrixWorld.elements;
+            return (at[12] - eye[12]) * (at[12] - eye[12]) + (at[13] - eye[13]) * (at[13] - eye[13]) + (at[14] - eye[14]) * (at[14] - eye[14]);
+        };
+        std::ranges::sort(unseenQueue_, std::greater{}, away);
+    }
     const bool hadVirtual = renderer.hasVirtualShadows();
     // The main view's tan(hfov / 2) is 1 / P[0]; a reflection pass is another view and measures nothing.
     const bool mainView = !reflecting_ && dynamic_cast<const PerspectiveCamera*>(&camera) && camera.projectionMatrix.elements[0] > 0;

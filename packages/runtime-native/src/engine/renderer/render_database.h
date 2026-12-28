@@ -80,7 +80,7 @@ class RenderDatabase {
     [[nodiscard]] uint64_t projectVisits() const { return projectVisits_; }
     /** Scans for hidden subtrees, the ones still to compile, and the nodes that their compiles visited. */
     [[nodiscard]] uint64_t hiddenScans() const { return hiddenScans_; }
-    [[nodiscard]] std::size_t hiddenPending() const { return hiddenQueue_.size(); }
+    [[nodiscard]] std::size_t hiddenPending() const { return hiddenQueue_.size() + unseenQueue_.size(); }
     [[nodiscard]] uint64_t hiddenVisits() const { return hiddenPrecache_ ? hiddenPrecache_->projectVisits_ : 0; }
     /** What the last prepare drew, before sorting. */
     [[nodiscard]] const std::vector<DrawItem>& drawn() const { return items_; }
@@ -255,6 +255,14 @@ class RenderDatabase {
     Object3D::SubtreeKey hiddenScanKey_ = Object3D::kNoSubtree;
     std::vector<Object3D*> hiddenQueue_;            // what that scan found, last first; valid while the version holds
     uint64_t hiddenScans_ = 0;
+    /**
+     * After the reveal, the visible meshes outside every view that were never drawn. Their shaders and vertices go ahead
+     * within the same budget, nearest last (it is popped first), so the frame in which the camera turns to them sends and
+     * builds nothing. `prepare` fills it in the first frame of each topology; the pointers hold while that version stands.
+     */
+    std::vector<Object3D*> unseenQueue_;
+    Object3D::SubtreeKey unseenKey_ = Object3D::kNoSubtree;
+    bool collectUnseen_ = false;
     bool skipEmptySets_ = false;                    // render(): past the reveal, a set that stays empty is not projected
     struct ReflectionFilterEntry {
         bool valid = false;
