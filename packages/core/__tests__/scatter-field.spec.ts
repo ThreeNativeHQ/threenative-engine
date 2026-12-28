@@ -397,18 +397,7 @@ describe("ScatterField3D", () => {
       [fieldOf("d"), fieldOf("e")],
     ]);
     for (let frame = 1; frame <= 5; frame++) update(followAt(frame, 0));
-    expect(calls).toEqual([
-      "a:1",
-      "d:1",
-      "b:2",
-      "e:2",
-      "c:3",
-      "d:3",
-      "a:4",
-      "e:4",
-      "b:5",
-      "d:5",
-    ]);
+    expect(calls).toEqual(["a:1", "d:1", "b:2", "e:2", "c:3", "d:3", "a:4", "e:4", "b:5", "d:5"]);
   });
 
   it("fails closed on a malformed field, naming it", () => {
