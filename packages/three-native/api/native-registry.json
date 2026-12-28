@@ -10226,7 +10226,7 @@
         "trim",
         "validate"
       ],
-      "getters": ["ValueTypeName", "name", "times", "values"],
+      "getters": ["ValueTypeName", "name", "packedKey", "times", "values"],
       "setters": ["name", "values"],
       "members": [],
       "callbacks": [],
@@ -12616,7 +12616,7 @@
         "trim",
         "validate"
       ],
-      "getters": ["ValueTypeName", "name", "times", "values"],
+      "getters": ["ValueTypeName", "name", "packedKey", "times", "values"],
       "setters": ["name", "values"],
       "members": [],
       "callbacks": [],
@@ -16248,7 +16248,7 @@
         "trim",
         "validate"
       ],
-      "getters": ["ValueTypeName", "name", "times", "values"],
+      "getters": ["ValueTypeName", "name", "packedKey", "times", "values"],
       "setters": ["name", "values"],
       "members": [],
       "callbacks": [],
