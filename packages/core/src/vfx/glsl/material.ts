@@ -15,10 +15,12 @@ import {
   InstancedBufferAttribute,
   InstancedBufferGeometry,
   type InstancedMesh,
+  LinearSRGBColorSpace,
   Matrix3,
   Matrix4,
   Mesh,
   NoBlending,
+  NormalBlending,
   type Object3D,
   OneFactor,
   OneMinusSrcAlphaFactor,
@@ -54,7 +56,14 @@ export interface IShaderMaterialParameters {
   readonly [key: string]: unknown;
 }
 
-const waiting = new Set<ShaderMaterial>();
+const waiting = new WeakSet<ShaderMaterial>();
+/** The kind of mesh that each program was built for, and the copy that draws the other kind. */
+const built = new WeakMap<
+  ShaderMaterial,
+  { instanced: boolean; early: boolean; twin?: ShaderMaterial }
+>();
+/** Puts a mesh of the donor's opaque pass before its transparent ones, so a lens in front shows it. */
+const EARLY = -1000;
 
 /** WebGL switches with no meaning in TSL, and the physical inputs of a shader that replaces the program. */
 const SKIPPED = /^(extensions|glslVersion|clipping|lights|transmission|roughness|metalness)$/;
@@ -112,6 +121,15 @@ export class ShaderMaterial extends MeshBasicNodeMaterial {
       fragmentShader,
       defines: { ...defines },
     }) as this;
+  }
+
+  /** A copy that shares the live uniforms, and goes when this one goes. */
+  twin(): ShaderMaterial {
+    const twin = this.clone();
+    twin.uniforms = this.uniforms;
+    twin.onBeforeCompile = this.onBeforeCompile;
+    this.addEventListener("dispose", () => twin.dispose());
+    return twin;
   }
 
   override dispose(): void {
@@ -193,7 +211,7 @@ function uniformSource(material: ShaderMaterial): UniformSource {
         // WebGL counts rows from the bottom.
         texture: (uv) => {
           const at = typed<{ x: Node<"float">; y: Node<"float"> }>(uv);
-          return tsl.viewportSharedTexture(tsl.vec2(at.x, at.y.oneMinus())) as never;
+          return smoothViewport(tsl.vec2(at.x, at.y.oneMinus())) as never;
         },
       };
     if (uniform === undefined || ((uniform.value ?? null) === null && type !== "sampler2D")) {
@@ -332,33 +350,71 @@ export class PointQuads extends Mesh {
   }
 }
 
+/** WebGL draws as many instances as the attributes hold when no count is set. WebGPU needs the number. */
+function countInstances({ geometry }: Mesh): void {
+  if (!(geometry instanceof InstancedBufferGeometry) || Number.isFinite(geometry.instanceCount))
+    return;
+  const counts = Object.values(geometry.attributes).flatMap((attribute) =>
+    attribute instanceof InstancedBufferAttribute
+      ? attribute.count * attribute.meshPerAttribute
+      : [],
+  );
+  geometry.instanceCount = counts.length > 0 ? Math.min(...counts) : 1;
+}
+
+/** The picture behind the draw, mixed from four pixels: the engine and three read the nearest one. */
+function smoothViewport(uv: Node<"vec2">): Node<"vec4"> {
+  const at = uv.mul(tsl.screenSize).sub(0.5);
+  const low = at.floor().add(0.5).toVar();
+  const part = at.fract().toVar();
+  const read = (x: number, y: number) =>
+    tsl.viewportSharedTexture(low.add(tsl.vec2(x, y)).div(tsl.screenSize));
+  return tsl.mix(
+    tsl.mix(read(0, 0), read(1, 0), part.x),
+    tsl.mix(read(0, 1), read(1, 1), part.x),
+    part.y,
+  ) as Node<"vec4">;
+}
+
 /**
  * Reads the blend mode, and sets the factors for a colour that is final. A node material multiplies
  * by alpha for `premultipliedAlpha`; the GLSL of the donor has done that already.
  */
-function blendOf(material: ShaderMaterial): ShaderBlend {
+function blendOf(material: ShaderMaterial, linear: boolean): ShaderBlend {
   const { blending, premultipliedAlpha } = material;
-  if (!material.transparent || blending === NoBlending) return "mix";
+  if (blending === NoBlending) return linear ? "light" : "mix";
+  if (!material.transparent) {
+    if (blending === NormalBlending) return linear ? "light" : "mix";
+    // WebGL blends these too, after the floor only when the floor is older. Here they draw after it,
+    // and `prepareShaders` puts them before the transparent meshes.
+    material.transparent = true;
+  }
   const custom = blending === CustomBlending;
   const whole = custom ? material.blendSrc === OneFactor : premultipliedAlpha;
   const adds = custom ? material.blendDst === OneFactor : blending === AdditiveBlending;
   material.premultipliedAlpha = false;
-  if (!adds && !whole) return "mix";
-  if (!custom) {
+  const covers = !adds && !whole;
+  if (covers && custom && material.blendDst !== OneMinusSrcAlphaFactor)
+    return linear ? "light" : "mix";
+  if (linear && covers) return "light";
+  if (!custom || covers) {
     material.blending = CustomBlending;
     // A shader that takes the material opacity still has it in its alpha.
-    material.blendSrc = whole ? OneFactor : SrcAlphaFactor;
+    material.blendSrc = adds && !whole ? SrcAlphaFactor : OneFactor;
     material.blendDst = adds ? OneFactor : OneMinusSrcAlphaFactor;
     // The canvas keeps its own alpha.
     material.blendSrcAlpha = adds ? ZeroFactor : OneFactor;
     material.blendDstAlpha = material.blendDst;
   }
+  if (linear) return "light";
+  if (covers) return "cover";
   if (!adds) return "over";
   return whole ? "add" : "add-alpha";
 }
 
-function build(mesh: Mesh, material: ShaderMaterial): void {
+function build(mesh: Mesh, material: ShaderMaterial, linear: boolean): void {
   const instanced = (mesh as Partial<InstancedMesh>).isInstancedMesh === true;
+  const early = !material.transparent;
   // A node material multiplies its result by the instance colour. A GLSL shader does not.
   if (instanced && (mesh as InstancedMesh).instanceColor !== null)
     throw new Error("TN_VFX_GLSL: keep shader data in a geometry attribute, not in instanceColor.");
@@ -366,7 +422,7 @@ function build(mesh: Mesh, material: ShaderMaterial): void {
     uniforms: material.uniforms,
     vertexShader: material.vertexShader,
     fragmentShader: material.fragmentShader,
-    outputColorSpace: SRGBColorSpace,
+    outputColorSpace: linear ? LinearSRGBColorSpace : SRGBColorSpace,
   };
   // Some effects finish their text in the hook that three calls before it compiles.
   typed<(program: unknown) => void>(material.onBeforeCompile)(program);
@@ -391,24 +447,40 @@ function build(mesh: Mesh, material: ShaderMaterial): void {
     uniform: uniformSource(material),
     attribute: (name, type) => tsl.attribute(name, type as never),
     points: mesh instanceof PointQuads,
-    blend: blendOf(material),
+    blend: blendOf(material, linear),
     instance: instanced ? instanceMatrix : undefined,
   });
   material.vertexNode = made.vertex as never;
   material.colorNode = made.color as never;
   material.needsUpdate = true;
+  built.set(material, { instanced, early: early && material.transparent });
 }
 
-/** Builds the nodes of every shader under `root` that has none yet. */
-export function prepareShaders(root: Object3D): void {
+/**
+ * Builds the nodes of every shader under `root` that has none yet. With `linear` the layers mix in linear
+ * light, as in a render target. Without it they give the sums of a WebGL canvas, which mixes display values.
+ */
+export function prepareShaders(root: Object3D, linear = false): void {
   root.traverse((object) => {
     if (object instanceof PointQuads) object.sync();
     const { material } = object as Partial<Mesh>;
     if (material === undefined) return;
     for (const one of Array.isArray(material) ? material : [material]) {
       if (!(one instanceof ShaderMaterial)) continue;
-      for (const copy of one.copies) copy();
-      if (waiting.delete(one)) build(object as Mesh, one);
+      const instanced = (object as Partial<InstancedMesh>).isInstancedMesh === true;
+      if (!instanced) countInstances(object as Mesh);
+      const other = built.get(one);
+      if (other !== undefined && other.instanced !== instanced && !Array.isArray(material)) {
+        // three makes a program per kind of mesh. A node material holds one, so the other kind gets a
+        // copy that reads the same uniforms.
+        other.twin ??= one.twin();
+        (object as Mesh).material = other.twin;
+        if (waiting.delete(other.twin)) build(object as Mesh, other.twin, linear);
+      } else {
+        for (const copy of one.copies) copy();
+        if (waiting.delete(one)) build(object as Mesh, one, linear);
+      }
+      if (built.get(one)?.early && object.renderOrder > EARLY / 2) object.renderOrder += EARLY;
     }
   });
 }

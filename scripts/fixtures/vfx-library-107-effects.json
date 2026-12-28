@@ -1118,7 +1118,7 @@
       "vendor": ["rainbowBlackHole"],
       "load": "medium",
       "loops": false,
-      "donorPass": true
+      "donorPass": false
     },
     {
       "id": "watercolor-rose",

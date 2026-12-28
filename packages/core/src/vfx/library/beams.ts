@@ -336,6 +336,7 @@ export function createVenomStream(
 const SUSTAINED_ARC = {
   name: "sustained-arc",
   reach: 2.7,
+  linear: true,
   seed: 829655,
   loops: true,
   moves: ["hit", "setEndpoints", "setLayer"],
@@ -383,7 +384,7 @@ const STARBLADE_CATACLYSM = {
   reach: 18.5,
   seed: 829661,
   loops: false,
-  moves: ["setObject", "setSweepPath"],
+  moves: ["setSweepPath"],
   controls: {
     color: "#ffd35a",
     size: [1, 0.25, 2],
@@ -415,7 +416,7 @@ const STARBLADE_CATACLYSM = {
  * A sword becomes golden stars, gathers into a four-petal core, then fires a beam that burns a lava trench.
  * @situation an ultimate where a sword turns to golden stars and burns a lava trench
  * @situation a beam, starblade cataclysm: sword stars cross charge laser sweep lava
- * @constraint It plays once, then `finished` is true. `reset()` plays it again. `controls` holds `setObject`, `setSweepPath`.
+ * @constraint It plays once, then `finished` is true. `reset()` plays it again. `controls` holds `setSweepPath`.
  * @override amount, color, size, speed, detail, seed, lifetime
  * @example const effect = ctx.add(createStarbladeCataclysm({ color: "#66ccff", size: 1.5 })); effect.position.set(0, 0, -4);
  */
@@ -428,6 +429,7 @@ export function createStarbladeCataclysm(
 const ANIME_FLAME_SHIELD = {
   name: "anime-flame-shield",
   reach: 7.5,
+  linear: true,
   seed: 261109,
   loops: true,
   moves: ["hit", "setAim", "setLayerVisible"],
@@ -493,7 +495,6 @@ const DARK_ANNIHILATION_BEAM = {
     /** Void-ink sheath serration and coronal flame turbulence multiplier. */
     inkTurbulence: [1, 0.2, 2],
     /** Selective glow bloom strength; 0 disables bloom. */
-    glowIntensity: [1, 0, 2.2],
     /** Instanced sparks, ink clots, shards and debris density; keeps main beam and orb intact. */
     density: [1, 0.35, 1],
     /** Sustained laser firing duration in seconds; charge (2.0s) and collapse (1.0s) keep their own timing. */
@@ -512,7 +513,7 @@ const DARK_ANNIHILATION_BEAM = {
  * @situation a black-hole orb gathers red-violet dark energy, then fires a massive black-and-crimson beam that blasts flying rocks and leaves a glowing scorch trail
  * @situation a beam, dark annihilation beam: dark annihilation beam laser void singularity boulder scorch trail
  * @constraint It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact. `connect(from, to)` places its two ends. `controls` holds `setEmitter`, `setTarget`, `setAim`.
- * @override amount, color, outerAuraColor, size, beamRadius, orbScale, impactScale, rockScale, inkTurbulence, glowIntensity, beamDuration, speed, seed, lifetime
+ * @override amount, color, outerAuraColor, size, beamRadius, orbScale, impactScale, rockScale, inkTurbulence, beamDuration, speed, seed, lifetime
  * @example const effect = ctx.add(createDarkAnnihilationBeam({ color: "#66ccff", size: 1.5 })); effect.position.set(0, 0, -4);
  */
 export function createDarkAnnihilationBeam(

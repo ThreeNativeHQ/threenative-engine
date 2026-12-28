@@ -99,6 +99,7 @@ export function createPrismParry(
 const AEGIS_WEAVE = {
   name: "aegis-weave",
   reach: 3.2,
+  linear: true,
   seed: 829654,
   loops: true,
   moves: ["hit", "setLayer"],
@@ -150,7 +151,6 @@ const ICE_SHIELD = {
   controls: {
     size: [1, 0.25, 2],
     speed: [1, 0.25, 2],
-    bloom: [1.1, 0, 3],
     shiny: [1, 0, 3],
     color: "#d4e8ed",
   },
@@ -163,7 +163,7 @@ const ICE_SHIELD = {
  * @situation a shield, crystal ice shield: crystal ice shield frost
  * @constraint It plays once, then `finished` is true. `reset()` plays it again.
  * @constraint The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo.
- * @override size, speed, bloom, shiny, color, seed, lifetime
+ * @override size, speed, shiny, color, seed, lifetime
  * @example const effect = ctx.add(createIceShield({ color: "#66ccff", size: 1.5 })); effect.position.set(0, 0, -4);
  */
 export function createIceShield(

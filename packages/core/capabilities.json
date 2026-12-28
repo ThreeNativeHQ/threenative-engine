@@ -11032,7 +11032,7 @@
 "importPath": "@threenative/core/vfx",
 "kind": "function",
 "overrides": [
-"amount, size, speed, intensity, brushContrast, sparkEnergy, glowIntensity, forwardAxis, originHeight, hueShiftDeg, saturation, cutLength, impactRadius, cutAngleDeg, cutPitchDeg, hitTime, hitWindowDuration, duration, colorCrimson, colorGold, quality, seed, lifetime"
+"amount, size, speed, intensity, brushContrast, sparkEnergy, forwardAxis, originHeight, hueShiftDeg, saturation, cutLength, impactRadius, cutAngleDeg, cutPitchDeg, hitTime, hitWindowDuration, duration, colorCrimson, colorGold, quality, seed, lifetime"
 ],
 "package": "@threenative/core",
 "members": ["overrides: LibraryOverrides<typeof CRIMSON_SLASH_HIT>"],
@@ -11080,7 +11080,7 @@
 "importPath": "@threenative/core/vfx",
 "kind": "function",
 "overrides": [
-"amount, color, outerAuraColor, size, beamRadius, orbScale, impactScale, rockScale, inkTurbulence, glowIntensity, beamDuration, speed, seed, lifetime"
+"amount, color, outerAuraColor, size, beamRadius, orbScale, impactScale, rockScale, inkTurbulence, beamDuration, speed, seed, lifetime"
 ],
 "package": "@threenative/core",
 "members": ["overrides: LibraryOverrides<typeof DARK_ANNIHILATION_BEAM>"],
@@ -11506,7 +11506,7 @@
 "importPath": "@threenative/core/vfx",
 "kind": "function",
 "overrides": [
-"comboMode, hitTiming, hitRange, hitArcAngle, hitHeight, hitCount, forwardAxis, size, speed, intensity, arcSpan, bladeVolume, splatterDensity, inkContrast, windStrength, cyanBalance, glowIntensity, quality, colorPrimary, colorCyan, seed, lifetime"
+"comboMode, hitTiming, hitRange, hitArcAngle, hitHeight, hitCount, forwardAxis, size, speed, intensity, arcSpan, bladeVolume, splatterDensity, inkContrast, windStrength, cyanBalance, quality, colorPrimary, colorCyan, seed, lifetime"
 ],
 "package": "@threenative/core",
 "members": ["overrides: LibraryOverrides<typeof FIERCE_SLASH>"],
@@ -11681,7 +11681,7 @@
 "importPath": "@threenative/core/vfx",
 "kind": "function",
 "overrides": [
-"amount, color, colorB, colorC, colorD, fireworkCount, size, burstSize, glowIntensity, gravityDroop, launchSpread, hueShift, speed, seed, lifetime"
+"amount, color, colorB, colorC, colorD, fireworkCount, size, burstSize, gravityDroop, launchSpread, hueShift, speed, seed, lifetime"
 ],
 "package": "@threenative/core",
 "members": ["overrides: LibraryOverrides<typeof FIREWORKS_BLOOM>"],
@@ -11983,7 +11983,7 @@
 "example": "const effect = ctx.add(createGroundFreeze({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
 "importPath": "@threenative/core/vfx",
 "kind": "function",
-"overrides": ["size, speed, bloom, shiny, color, seed, lifetime"],
+"overrides": ["size, speed, shiny, color, seed, lifetime"],
 "package": "@threenative/core",
 "members": ["overrides: LibraryOverrides<typeof GROUND_FREEZE>"],
 "signature": "export function createGroundFreeze( overrides: LibraryOverrides<typeof GROUND_FREEZE> = { … }",
@@ -12194,7 +12194,7 @@
 "example": "const effect = ctx.add(createIceLance({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
 "importPath": "@threenative/core/vfx",
 "kind": "function",
-"overrides": ["size, speed, bloom, shiny, color, seed, lifetime"],
+"overrides": ["size, speed, shiny, color, seed, lifetime"],
 "package": "@threenative/core",
 "members": ["overrides: LibraryOverrides<typeof ICE_LANCE>"],
 "signature": "export function createIceLance( overrides: LibraryOverrides<typeof ICE_LANCE> = { … }",
@@ -12285,7 +12285,7 @@
 "example": "const effect = ctx.add(createIceShield({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
 "importPath": "@threenative/core/vfx",
 "kind": "function",
-"overrides": ["size, speed, bloom, shiny, color, seed, lifetime"],
+"overrides": ["size, speed, shiny, color, seed, lifetime"],
 "package": "@threenative/core",
 "members": ["overrides: LibraryOverrides<typeof ICE_SHIELD>"],
 "signature": "export function createIceShield( overrides: LibraryOverrides<typeof ICE_SHIELD> = { … }",
@@ -12939,7 +12939,7 @@
 "importPath": "@threenative/core/vfx",
 "kind": "function",
 "overrides": [
-"amount, color, secondaryColor, size, speed, swordScale, domeRadius, intensity, trailLength, dissolveDrift, glowIntensity, quality, seed, lifetime"
+"amount, color, secondaryColor, size, speed, swordScale, domeRadius, intensity, trailLength, dissolveDrift, quality, seed, lifetime"
 ],
 "package": "@threenative/core",
 "members": ["overrides: LibraryOverrides<typeof PRECISION_SWORD_RAIN>"],
@@ -13122,7 +13122,7 @@
 "importPath": "@threenative/core/vfx",
 "kind": "function",
 "overrides": [
-"amount, size, speed, glowIntensity, waveSpeed, waveAmp, tailSpread, intensity, starIntensity, saturation, colorCore, colorMagenta, colorGold, colorEmerald, colorCyan, colorViolet, quality, seed, lifetime"
+"amount, size, speed, waveSpeed, waveAmp, tailSpread, intensity, starIntensity, saturation, colorCore, colorMagenta, colorGold, colorEmerald, colorCyan, colorViolet, quality, seed, lifetime"
 ],
 "package": "@threenative/core",
 "members": ["overrides: LibraryOverrides<typeof RAINBOW_ARROW>"],
@@ -13138,10 +13138,7 @@
 },
 {
 "aliases": [],
-"constraints": [
-"It plays once, then `finished` is true. `reset()` plays it again.",
-"The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo."
-],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
 "example": "const effect = ctx.add(createRainbowBlackHole({ size: 1.5 })); effect.position.set(0, 0, -4);",
 "importPath": "@threenative/core/vfx",
 "kind": "function",
@@ -13170,7 +13167,7 @@
 "importPath": "@threenative/core/vfx",
 "kind": "function",
 "overrides": [
-"amount, size, speed, duration, glowIntensity, intensity, turbulence, wingSpread, starIntensity, saturation, colorCore, colorWarm, colorMagenta, colorEmerald, colorCobalt, colorVoid, quality, seed, lifetime"
+"amount, size, speed, duration, intensity, turbulence, wingSpread, starIntensity, saturation, colorCore, colorWarm, colorMagenta, colorEmerald, colorCobalt, colorVoid, quality, seed, lifetime"
 ],
 "package": "@threenative/core",
 "members": ["overrides: LibraryOverrides<typeof RAINBOW_FLAME>"],
@@ -13229,7 +13226,7 @@
 {
 "aliases": [],
 "constraints": [
-"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact. `controls` holds `setObject`."
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
 ],
 "example": "const effect = ctx.add(createSacredRelicDescent({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
 "importPath": "@threenative/core/vfx",
@@ -13529,7 +13526,7 @@
 "example": "const effect = ctx.add(createSpellIndicatorCircle({ color: \"#66ccff\", size: 4.5 })); effect.position.set(0, 0, -4);",
 "importPath": "@threenative/core/vfx",
 "kind": "function",
-"overrides": ["amount, color, size, detail, angleDeg, warningDuration, speed, seed, lifetime"],
+"overrides": ["color, size, detail, warningDuration, seed, lifetime"],
 "package": "@threenative/core",
 "members": ["overrides: LibraryOverrides<typeof SPELL_INDICATOR_CIRCLE>"],
 "signature": "export function createSpellIndicatorCircle( overrides: LibraryOverrides<typeof SPELL_INDICATOR_CIRCLE> = { … }",
@@ -13573,7 +13570,7 @@
 "example": "const effect = ctx.add(createSpellIndicatorSector({ color: \"#66ccff\", size: 4.5 })); effect.position.set(0, 0, -4);",
 "importPath": "@threenative/core/vfx",
 "kind": "function",
-"overrides": ["amount, color, size, detail, angleDeg, warningDuration, speed, seed, lifetime"],
+"overrides": ["color, size, detail, angleDeg, warningDuration, seed, lifetime"],
 "package": "@threenative/core",
 "members": ["overrides: LibraryOverrides<typeof SPELL_INDICATOR_SECTOR>"],
 "signature": "export function createSpellIndicatorSector( overrides: LibraryOverrides<typeof SPELL_INDICATOR_SECTOR> = { … }",
@@ -13654,7 +13651,7 @@
 {
 "aliases": [],
 "constraints": [
-"It plays once, then `finished` is true. `reset()` plays it again. `controls` holds `setObject`, `setSweepPath`."
+"It plays once, then `finished` is true. `reset()` plays it again. `controls` holds `setSweepPath`."
 ],
 "example": "const effect = ctx.add(createStarbladeCataclysm({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
 "importPath": "@threenative/core/vfx",
@@ -13824,7 +13821,7 @@
 "importPath": "@threenative/core/vfx",
 "kind": "function",
 "overrides": [
-"color, secondaryColor, cloudColor, sparkColor, size, speed, bloomIntensity, strikeDensity, boltThickness, swirlSpeed, rainIntensity, erosionSharpness, cloudHeight, quality, seed, lifetime"
+"color, secondaryColor, cloudColor, sparkColor, size, speed, strikeDensity, boltThickness, swirlSpeed, rainIntensity, erosionSharpness, cloudHeight, quality, seed, lifetime"
 ],
 "package": "@threenative/core",
 "members": ["overrides: LibraryOverrides<typeof THUNDERSTORM>"],
@@ -14294,7 +14291,7 @@
 "importPath": "@threenative/core/vfx",
 "kind": "function",
 "overrides": [
-"amount, size, speed, skyHeight, swordScale, intensity, trailLength, dissolveDrift, glowIntensity, summonDuration, rainDuration, outroDuration, fallDuration, timingMode, fallOrder, swordCount, areaRadius, innerRadius, landingPattern, groundY, colorCore, colorPrimary, colorAccent, colorSteel, colorDeep, colorCloud, colorSpark, quality, seed, lifetime"
+"amount, size, speed, skyHeight, swordScale, intensity, trailLength, dissolveDrift, summonDuration, rainDuration, outroDuration, fallDuration, timingMode, fallOrder, swordCount, areaRadius, innerRadius, landingPattern, groundY, colorCore, colorPrimary, colorAccent, colorSteel, colorDeep, colorCloud, colorSpark, quality, seed, lifetime"
 ],
 "package": "@threenative/core",
 "members": ["overrides: LibraryOverrides<typeof XIANXIA_SWORD_RAIN>"],

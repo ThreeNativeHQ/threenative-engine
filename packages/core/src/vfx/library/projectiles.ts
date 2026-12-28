@@ -15,6 +15,7 @@ import { DONOR_THREE } from "./three.js";
 const BLAZING_FIREBALL = {
   name: "fireball",
   reach: 1.9,
+  linear: true,
   seed: 9187,
   loops: true,
   moves: ["hit", "setDirection"],
@@ -391,7 +392,6 @@ const ICE_LANCE = {
   controls: {
     size: [1, 0.25, 2],
     speed: [1, 0.25, 2],
-    bloom: [1.1, 0, 3],
     shiny: [1, 0, 3],
     color: "#d4e8ed",
   },
@@ -404,7 +404,7 @@ const ICE_LANCE = {
  * @situation a projectile, ice lance: ice lance crystal frost
  * @constraint It plays once, then `finished` is true. `reset()` plays it again.
  * @constraint The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo.
- * @override size, speed, bloom, shiny, color, seed, lifetime
+ * @override size, speed, shiny, color, seed, lifetime
  * @example const effect = ctx.add(createIceLance({ color: "#66ccff", size: 1.5 })); effect.position.set(0, 0, -4);
  */
 export function createIceLance(
@@ -447,6 +447,7 @@ export function createFlameMagicBolt(
 const RAINBOW_ARROW = {
   name: "rainbow-arrow",
   reach: 19.0,
+  linear: true,
   seed: 4219,
   loops: false,
   moves: [
@@ -462,7 +463,6 @@ const RAINBOW_ARROW = {
     size: [1, 0.25, 2],
     speed: [1, 0.25, 2],
     /** Calibrated Level-2 selective linear glow strength; 0 disables offscreen glow passes. */
-    glowIntensity: [1, 0, 2.2],
     /** Rainbow ribbon tail undulation and flight slipstream speed multiplier. */
     waveSpeed: [1, 0.25, 2.5],
     /** Ribbon wave displacement amplitude multiplier along the arrow tail. */
@@ -504,7 +504,7 @@ const RAINBOW_ARROW = {
  * @situation a projectile, rainbow arrow: rainbow arrow prismatic bow archery projectile ribbon trail starburst pierce shockwave crystal impact
  * @constraint It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact. `point(direction)` turns it. `connect(from, to)` places its two ends. `controls` holds `fire`, `setContinuous`, `getTipOffset`, `getTipWorldPosition`.
  * @constraint The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo.
- * @override amount, size, speed, glowIntensity, waveSpeed, waveAmp, tailSpread, intensity, starIntensity, saturation, colorCore, colorMagenta, colorGold, colorEmerald, colorCyan, colorViolet, quality, seed, lifetime
+ * @override amount, size, speed, waveSpeed, waveAmp, tailSpread, intensity, starIntensity, saturation, colorCore, colorMagenta, colorGold, colorEmerald, colorCyan, colorViolet, quality, seed, lifetime
  * @example const effect = ctx.add(createRainbowArrow({ size: 1.5 })); effect.position.set(0, 0, -4);
  */
 export function createRainbowArrow(

@@ -38,7 +38,8 @@ flowchart LR
 
 - `impact-frame` and `impact-frame-2`. They are post-process passes over the whole screen, and post-processing stays out of core.
 - `interactive-ground-fog`. It is a fluid simulation in WebGL render targets.
-- The bloom passes that 18 donor effects can draw through their own `render(renderer, scene, camera)`. A game uses its own bloom.
+- The bloom passes that 15 integrated donor effects can draw through their own `render(renderer, scene, camera)`. A game uses its own bloom.
+- `setObject` of `sacred-relic-descent` and `starblade-cataclysm`, which mounts a model of the game. The donor patches the WebGL shader of that model, and a node material has no such hook.
 - A public GLSL API, a new renderer or an asset upload.
 
 ## Acceptance Criteria
@@ -57,6 +58,9 @@ flowchart LR
 - 2026-12-27 (João): integrate the library as engine VFX, as with PRD-917 and PRD-1028.
 - 2026-12-27 (João): "need visual judge to prove this shit was added properly, before absorbing to the engine". AC-7 is a merge gate: the PR stays a draft until the judge passes every effect.
 - 2026-12-27 (agent): one translator in core instead of 953 hand ports.
+- 2026-12-27 (agent): the lens pass of `rainbow-black-hole` is not a bloom. It bends the screen, so it is the last mesh of the effect and reads the viewport texture.
+- 2026-12-27 (agent): 11 donor effects draw into a linear target for their own pass. Their layers mix in linear light (`linear: true`), and so does each shader that reads the picture behind it. The other effects give the sums of a WebGL canvas.
+- 2026-12-27 (agent): a donor control that does nothing here is not an override. That is the strength of an unported bloom pass in 12 effects, and `angleDeg`, `speed` and `density` of the indicators, which the donor holds at one value. A spec plays every other control. Eight of them change only the hit and pull answers, and the spec names those.
 
 ## Execution Phases
 

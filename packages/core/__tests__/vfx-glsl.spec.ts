@@ -55,8 +55,8 @@ function wgsl(mesh: Mesh, material: Material): string {
 
 const VERTEX =
   "void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }";
-function shader(fragment: string, vertex = VERTEX): string {
-  const material = new ShaderMaterial({ vertexShader: vertex, fragmentShader: fragment });
+function shader(fragment: string, vertex = VERTEX, uniforms = {}): string {
+  const material = new ShaderMaterial({ vertexShader: vertex, fragmentShader: fragment, uniforms });
   const mesh = new Mesh(new BoxGeometry(), material);
   prepareShaders(mesh);
   return wgsl(mesh, material);
@@ -94,11 +94,29 @@ describe("GLSL to nodes", () => {
       `float f(float x) { if (x > 0.5) return 7.25; x += 3.5; return x; }
        void main() { gl_FragColor = vec4(f(gl_FragCoord.x), 0.0, 0.0, 1.0); }`,
     );
-    expect(text).toContain("7.25");
-    expect(text).toMatch(/else|== false|!/);
+    // The code after the return sits in a branch of its own.
+    expect(text).toMatch(/7\.25[\s\S]*?(else|if \()[\s\S]*?3\.5/);
+  });
+
+  it("folds atan with two sides, counts an inclusive float end, and copies a struct", () => {
+    const text = shader(
+      `struct S { float v; };
+       uniform float uN;
+       void main() { // a comment with /* in it
+         S a; a.v = gl_FragCoord.x; S b = a; a.v = 9.5;
+         float sum = atan(1.0, -1.0) + b.v;
+         for (float i = 0.0; i <= uN; i++) sum += 0.125;
+         gl_FragColor = vec4(sum, 0.0, 0.0, 1.0); /* the end */ }`,
+      VERTEX,
+      { uN: { value: 2.5 } },
+    );
+    expect(text).toContain("2.356194");
+    expect(text).toContain("floor(");
+    expect(text).toContain("0.125");
   });
 
   it.each([
+    ["void main() { mat2 m = mat2(1.0); m[0] = vec2(2.0); gl_FragColor = m[0].xyxy; }", /matrix/],
     ["void main() { gl_FragColor = vec4(nothing, 1.0); }", /the name "nothing"/],
     ["void main() { gl_FragColor = vec4(noSuch(1.0)); }", /noSuch/],
     [

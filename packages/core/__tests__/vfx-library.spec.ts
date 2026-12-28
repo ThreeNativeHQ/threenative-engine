@@ -3,8 +3,12 @@ import {
   type BufferAttribute,
   type BufferGeometry,
   type EventDispatcher,
-  type Material,
+  type InstancedBufferGeometry,
+  type InstancedMesh,
+  Material,
   type Mesh,
+  NoBlending,
+  NormalBlending,
   Object3D,
   PerspectiveCamera,
   type Texture,
@@ -83,18 +87,33 @@ function watchOf(effect: Effect, seen: Set<Disposable>): void {
   });
 }
 
+interface IShaderText {
+  readonly fragmentShader: string;
+  readonly vertexShader: string;
+  readonly defines: Readonly<Record<string, unknown>>;
+}
+
+function hash(array: ArrayLike<number>): number {
+  const bits = new Uint32Array(Float32Array.from(array).buffer);
+  let sum = 0;
+  for (const one of bits) sum = (Math.imul(sum, 31) + one) | 0;
+  return sum;
+}
+
 /** A digest of what the effect hands to the GPU, to compare two moments. */
 function state(effect: Effect): string {
   const parts: string[] = [];
   effect.updateMatrixWorld(true);
   effect.traverse((object) => {
     parts.push(object.visible ? "1" : "0", object.matrixWorld.elements.join());
-    const { geometry } = object as Partial<Mesh>;
-    for (const attribute of Object.values(geometry?.attributes ?? {})) {
-      const { array } = attribute as BufferAttribute;
-      let sum = 0;
-      for (let i = 0; i < array.length; i++) sum = Math.fround(sum * 31 + (array[i] as number));
-      parts.push(String(sum));
+    const { geometry, count, instanceMatrix } = object as Partial<InstancedMesh>;
+    parts.push(String(count), String((geometry as InstancedBufferGeometry)?.instanceCount));
+    parts.push(String(object.frustumCulled));
+    const { start = 0, count: drawn = 0 } = geometry?.drawRange ?? {};
+    parts.push(`${start} ${drawn}`);
+    for (const attribute of [...Object.values(geometry?.attributes ?? {}), instanceMatrix]) {
+      if (attribute === undefined) continue;
+      parts.push(String(hash((attribute as BufferAttribute).array)));
     }
   });
   each(effect, (_, material) => {
@@ -103,6 +122,14 @@ function state(effect: Effect): string {
       if (typeof value === "number") parts.push(value.toFixed(6));
       else if (value !== null && typeof value === "object" && "toArray" in value)
         parts.push(String((value as Vector3).toArray()));
+      else if ((value as Texture | null)?.isTexture === true) {
+        const { data } = (value as Texture).image as { data?: ArrayLike<number> };
+        if (data !== undefined) parts.push(String(hash(data)));
+      } else if (Array.isArray(value) || ArrayBuffer.isView(value))
+        parts.push(JSON.stringify(value));
+      else if (typeof value === "boolean") parts.push(String(value));
+    const { fragmentShader = "", vertexShader = "", defines } = material as Partial<IShaderText>;
+    parts.push(JSON.stringify(defines), String(fragmentShader.length + vertexShader.length));
   });
   return parts.join("|");
 }
@@ -141,9 +168,27 @@ describe.each(integrated.map((row) => [row.id, row] as const))("%s", (_, row) =>
     }
     if (row.id !== "weapon-smear" && row.id !== "spatial-smear")
       expect(state(effect), "it moves").not.toBe(first);
+    const kinds = new Map<Material, boolean>();
     each(effect, (mesh, material) => {
-      if ("isShaderMaterial" in material)
-        expect((material as { colorNode?: unknown }).colorNode, mesh.name).toBeTruthy();
+      if (!("isShaderMaterial" in material)) {
+        // A node material never calls this hook, so its patch would be lost without a word.
+        expect(material.onBeforeCompile, mesh.name).toBe(Material.prototype.onBeforeCompile);
+        return;
+      }
+      expect((material as { colorNode?: unknown }).colorNode, mesh.name).toBeTruthy();
+      const instanced = "isInstancedMesh" in mesh;
+      expect(kinds.get(material) ?? instanced, `${mesh.name}: the program of its kind`).toBe(
+        instanced,
+      );
+      kinds.set(material, instanced);
+      if (![NoBlending, NormalBlending].includes(material.blending as never))
+        expect(material.transparent, `${mesh.name}: draws after the floor`).toBe(true);
+      const { attributes, instanceCount = 1 } = mesh.geometry as InstancedBufferGeometry;
+      if (!instanced) expect(instanceCount, mesh.name).toBeLessThan(Number.POSITIVE_INFINITY);
+      if (attributes.pointPosition !== undefined)
+        expect([...(attributes.position as BufferAttribute).array], "point corners").toEqual([
+          -1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0,
+        ]);
     });
     const release = (one: Effect): Set<object> => {
       const kept = new Set<object>(seen);
@@ -184,6 +229,16 @@ describe.each(integrated.map((row) => [row.id, row] as const))("%s", (_, row) =>
   });
 });
 
+/** Controls with no effect on the state that this spec reads, and why. */
+const IDLE: Readonly<Record<string, readonly string[]>> = {
+  // The hit answers of the donor read these: the drawn effect is the same.
+  "crimson-slash-hit": ["hitWindowDuration"],
+  "energy-shield": ["deployActiveRatio", "shatterDamageDelay"],
+  "fierce-slash": ["hitHeight", "hitCount"],
+  // The first is the reach of the pull query. The others act only while the tornado has a target.
+  "energy-tornado": ["pullRadius", "moveSpeed", "leanResponse"],
+};
+
 describe("overrides", () => {
   it("throw on a wrong name or value, and name the effect", () => {
     const bad = (overrides: Record<string, unknown>) => () =>
@@ -200,19 +255,70 @@ describe("overrides", () => {
     expect(bad({ constructor: 1 })).toThrow(/unknown override/);
   });
 
+  it("throw for what a playing effect cannot take", () => {
+    const dart = library.createPlasmaDart();
+    const set = (controls: Record<string, unknown>) => () => dart.set(controls as never);
+    expect(set({ lifetime: 2 })).toThrow(/unknown override "lifetime"/);
+    expect(set({ seed: 3 })).toThrow(/unknown override "seed"/);
+    expect(set({ colorPrimary: Number.NaN })).toThrow(/must be a colour/);
+    expect(() => library.createPlasmaDart({ lifetime: 0.001 })).toThrow(/lifetime/);
+    dart.dispose();
+  });
+
+  it.each(integrated.map((row) => [row.id, row] as const))("%s follows its lifetime", (_, row) => {
+    const stock = make(row).update(0.7);
+    const slower = make(row, { lifetime: 2 }).update(1.4);
+    expect(state(slower), "lifetime 2 at twice the time").toBe(state(stock));
+    stock.dispose();
+    slower.dispose();
+  });
+
   it.each(integrated.map((row) => [row.id, row] as const))(
     "%s changes with each control",
-    (_, row) => {
-      const effect = make(row);
-      const { size } = effect.scale.toArray().every((v) => v === 1) ? { size: 1 } : { size: 0 };
-      expect(size, "the group stays free for the game").toBe(1);
-      effect.dispose();
-      const stock = make(row).update(0.7);
-      const larger = make(row, { lifetime: 2 }).update(1.4);
-      expect(state(larger), "lifetime 2 at twice the time").toBe(state(stock));
-      stock.dispose();
-      larger.dispose();
+    (id, row) => {
+      // Most controls show in the first seconds. A length of a late phase shows near the end.
+      const camera = new PerspectiveCamera();
+      camera.position.set(2, 3, 12);
+      camera.lookAt(0, 0, 0);
+      const early = [0.4, 1.5, 4];
+      const late = [6, 8, 10, 12, 15, 20];
+      const play = (overrides: Record<string, unknown>, times: readonly number[]): string => {
+        const effect = make(row, overrides);
+        effect.process(undefined, camera);
+        const sword = new Object3D();
+        if (/smear$/.test(id)) effect.attachTo(sword);
+        const seen = times.map((time) => {
+          for (let i = 1; i < 8; i++) {
+            sword.position.set(Math.sin(i / 4), 1, Math.cos(i / 4));
+            sword.rotation.y = i / 4;
+            sword.updateMatrixWorld(true);
+            effect.update(time - (8 - i) / 60);
+          }
+          return state(effect.update(time));
+        });
+        effect.dispose();
+        return seen.join();
+      };
+      const probe = make(row);
+      const { ranges } = probe;
+      probe.dispose();
+      const stock = play({}, early);
+      let end: string | undefined;
+      const idle = Object.entries(ranges).filter(([name, control]) => {
+        const [, low, high] = Array.isArray(control) ? control : [];
+        let others: unknown[] = [low, high];
+        if (typeof control === "boolean") others = [!control];
+        else if (typeof control === "string") others = ["#12ab34"];
+        else if (typeof low !== "number") others = [...(control as readonly unknown[])];
+        // A full turn of a hue is no change, so a value inside the range.
+        else if (name.startsWith("hue")) others = [low + ((high as number) - low) * 0.7];
+        if (others.some((other) => play({ [name]: other }, early) !== stock)) return false;
+        end ??= play({}, late);
+        return others.every((other) => play({ [name]: other }, late) === end);
+      });
+      expect(idle.map(([name]) => name)).toEqual(IDLE[id] ?? []);
     },
+    180_000,
   );
 
   it("change while the effect plays, and keep the others", () => {
@@ -264,6 +370,34 @@ describe("moves", () => {
     }
     expect(state(trail)).not.toBe(before);
     trail.attachTo(undefined).dispose();
+  });
+
+  it("stays out when it seeks back, and takes no call after dispose", () => {
+    const field = library.createHealingField().update(2).extinguish().update(8);
+    expect(field.finished).toBe(true);
+    field.update(3);
+    expect(field.lit).toBe(false);
+    expect(field.update(60).finished).toBe(true);
+    const shield = library.createEnergyShield();
+    const { shatter } = shield.controls;
+    shield.dispose();
+    expect(() => shatter?.()).not.toThrow();
+  });
+
+  it("leaves the camera hooks to the renderer until the loop gives a camera", () => {
+    const hole = library.createRainbowBlackHole().update(1);
+    const lens = hole.getObjectByName("rainbow-black-hole-lens") as Mesh;
+    const own = lens.onBeforeRender;
+    expect(own).not.toBe(new Object3D().onBeforeRender);
+    const { uCenter } = (lens.material as unknown as { uniforms: { uCenter: { value: Vector3 } } })
+      .uniforms;
+    hole.position.x = 3;
+    const camera = new PerspectiveCamera();
+    camera.position.z = 20;
+    hole.process(undefined, camera);
+    expect(lens.onBeforeRender).not.toBe(own);
+    expect(uCenter.value.x).toBeGreaterThan(0.55);
+    hole.dispose();
   });
 
   it("reach the other game functions of the donor by name", () => {

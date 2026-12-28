@@ -458,6 +458,7 @@ export function createVenomPool(
 const DIMENSIONAL_REND = {
   name: "dimensional-rend",
   reach: 14.1,
+  linear: true,
   seed: 671423,
   loops: false,
   moves: ["hit"],
@@ -852,11 +853,8 @@ const SPELL_INDICATOR_CIRCLE = {
     size: [3, 0.25, 20],
     /** Decorative-flow-strength. */
     detail: [1, 0.25, 2],
-    angleDeg: [360, 5, 360],
     /** In seconds. */
     warningDuration: [2, 0.1, 30],
-    speed: [1, 0.25, 2],
-    density: [0.5, 0.125, 1],
   },
   make: (options, seed) =>
     indicator().createSpellIndicatorEffect(
@@ -886,7 +884,7 @@ const SPELL_INDICATOR_CIRCLE = {
  * @situation a red circle on the ground warns where an area attack will land, and fills up as the countdown
  * @situation an area effect, red circle spell indicator: red circle spell indicator telegraph warning aoe countdown danger arcane
  * @constraint It plays once, then `finished` is true. `reset()` plays it again. `progress(0..1)` drives the countdown by hand.
- * @override amount, color, size, detail, angleDeg, warningDuration, speed, seed, lifetime
+ * @override color, size, detail, warningDuration, seed, lifetime
  * @example const effect = ctx.add(createSpellIndicatorCircle({ color: "#66ccff", size: 4.5 })); effect.position.set(0, 0, -4);
  */
 export function createSpellIndicatorCircle(
@@ -911,8 +909,6 @@ const SPELL_INDICATOR_SECTOR = {
     angleDeg: [90, 5, 360],
     /** In seconds. */
     warningDuration: [2, 0.1, 30],
-    speed: [1, 0.25, 2],
-    density: [0.5, 0.125, 1],
   },
   make: (options, seed) =>
     indicator().createSpellIndicatorEffect(
@@ -942,7 +938,7 @@ const SPELL_INDICATOR_SECTOR = {
  * @situation a red cone on the ground warns of a frontal attack and fills up
  * @situation a cone telegraph on the ground before a boss skill
  * @constraint It plays once, then `finished` is true. `reset()` plays it again. `progress(0..1)` drives the countdown by hand.
- * @override amount, color, size, detail, angleDeg, warningDuration, speed, seed, lifetime
+ * @override color, size, detail, angleDeg, warningDuration, seed, lifetime
  * @example const effect = ctx.add(createSpellIndicatorSector({ color: "#66ccff", size: 4.5 })); effect.position.set(0, 0, -4);
  */
 export function createSpellIndicatorSector(
@@ -1010,7 +1006,7 @@ const SACRED_RELIC_DESCENT = {
   reach: 12.1,
   seed: 829652,
   loops: false,
-  moves: ["hit", "setObject"],
+  moves: ["hit"],
   controls: {
     speed: [1, 0.25, 2],
     detail: [1, 0.25, 2],
@@ -1044,7 +1040,7 @@ const SACRED_RELIC_DESCENT = {
  * A layered white-gold magic circle turns as a triangular pyramid lands with flying rocks, followed by flowing waves and raised smoke every two seconds.
  * @situation a layered white-gold magic circle turns as a triangular pyramid lands with flying rocks, followed by flowing waves and raised smoke every two seconds
  * @situation an area effect, sacred relic descent: sacred relic healing holy triangular pyramid tetrahedron summon descent pulse debris dust cracks mid-height magic smoke ring two-layer
- * @constraint It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact. `controls` holds `setObject`.
+ * @constraint It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact.
  * @override amount, speed, detail, color, size, spread, seed, lifetime
  * @example const effect = ctx.add(createSacredRelicDescent({ color: "#66ccff", size: 1.5 })); effect.position.set(0, 0, -4);
  */
@@ -1108,7 +1104,6 @@ const GROUND_FREEZE = {
   controls: {
     size: [1, 0.25, 2],
     speed: [1, 0.25, 2],
-    bloom: [1.1, 0, 3],
     shiny: [1, 0, 3],
     color: "#d4e8ed",
   },
@@ -1121,7 +1116,7 @@ const GROUND_FREEZE = {
  * @situation an area effect, ground ice eruption: ground ice eruption crystal frost
  * @constraint It plays once, then `finished` is true. `reset()` plays it again.
  * @constraint The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo.
- * @override size, speed, bloom, shiny, color, seed, lifetime
+ * @override size, speed, shiny, color, seed, lifetime
  * @example const effect = ctx.add(createGroundFreeze({ color: "#66ccff", size: 1.5 })); effect.position.set(0, 0, -4);
  */
 export function createGroundFreeze(
@@ -1741,7 +1736,6 @@ const THUNDERSTORM = {
     size: [1, 0.25, 2],
     speed: [1, 0.25, 2],
     /** Optical bloom intensity; 0 disables bloom. */
-    bloomIntensity: [0, 0, 2],
     /** Lightning strike density multiplier. */
     strikeDensity: [1, 0.25, 1.22],
     /** Lightning bolt thickness multiplier. */
@@ -1769,7 +1763,7 @@ const THUNDERSTORM = {
  * @situation an area effect, thunderstorm: thunderstorm lightning storm rain shockwave
  * @constraint It plays once, then `finished` is true. `reset()` plays it again.
  * @constraint The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo.
- * @override color, secondaryColor, cloudColor, sparkColor, size, speed, bloomIntensity, strikeDensity, boltThickness, swirlSpeed, rainIntensity, erosionSharpness, cloudHeight, quality, seed, lifetime
+ * @override color, secondaryColor, cloudColor, sparkColor, size, speed, strikeDensity, boltThickness, swirlSpeed, rainIntensity, erosionSharpness, cloudHeight, quality, seed, lifetime
  * @example const effect = ctx.add(createThunderstorm({ color: "#66ccff", size: 1.5 })); effect.position.set(0, 0, -4);
  */
 export function createThunderstorm(
@@ -1835,6 +1829,7 @@ export function createFiveThunderLances(
 const RAINBOW_BLACK_HOLE = {
   name: "rainbow-black-hole",
   reach: 11.4,
+  linear: true,
   seed: 91211,
   loops: false,
   moves: [],
@@ -1885,7 +1880,6 @@ const RAINBOW_BLACK_HOLE = {
  * @situation a black hole tears open space with twin rainbow jets, pulls in ribbons and crystal shards, and bursts into stardust
  * @situation an area effect, rainbow black hole: rainbow black hole polar jets gravitational lensing singularity accretion prism starburst astral
  * @constraint It plays once, then `finished` is true. `reset()` plays it again.
- * @constraint The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo.
  * @override size, speed, tiltDeg, coreScale, jetIntensity, ribbonIntensity, flareIntensity, finaleIntensity, warpStrength, warpRadius, chromaticStrength, gold, magenta, cyan, lime, violet, orange, quality, seed, lifetime
  * @example const effect = ctx.add(createRainbowBlackHole({ size: 1.5 })); effect.position.set(0, 0, -4);
  */
@@ -1935,6 +1929,7 @@ export function createWatercolorRose(
 const RAINBOW_FLAME = {
   name: "rainbow-flame",
   reach: 10.5,
+  linear: true,
   seed: 20261219,
   loops: false,
   moves: [],
@@ -1944,7 +1939,6 @@ const RAINBOW_FLAME = {
     /** Total duration in seconds; opening ignition and closing 7-color outline dissolve keep their crisp timing. */
     duration: [8, 3, 20],
     /** Calibrated Level-2 selective linear glow strength; 0 disables offscreen glow passes. */
-    glowIntensity: [1, 0, 2.2],
     /** Overall flame, magic circle, and core luminance multiplier. */
     intensity: [1.05, 0.45, 1.85],
     /** Flame domain-warped curl turbulence and billowing displacement multiplier. */
@@ -1984,7 +1978,7 @@ const RAINBOW_FLAME = {
  * @situation an area effect, rainbow flame: rainbow flame prismatic fire magic circle four-point star starburst inferno phoenix arcane
  * @constraint It plays once, then `finished` is true. `reset()` plays it again.
  * @constraint The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo.
- * @override amount, size, speed, duration, glowIntensity, intensity, turbulence, wingSpread, starIntensity, saturation, colorCore, colorWarm, colorMagenta, colorEmerald, colorCobalt, colorVoid, quality, seed, lifetime
+ * @override amount, size, speed, duration, intensity, turbulence, wingSpread, starIntensity, saturation, colorCore, colorWarm, colorMagenta, colorEmerald, colorCobalt, colorVoid, quality, seed, lifetime
  * @example const effect = ctx.add(createRainbowFlame({ size: 1.5 })); effect.position.set(0, 0, -4);
  */
 export function createRainbowFlame(
@@ -1996,6 +1990,7 @@ export function createRainbowFlame(
 const PRECISION_SWORD_RAIN = {
   name: "precision-sword-rain",
   reach: 23.8,
+  linear: true,
   seed: 20261220,
   loops: false,
   moves: [],
@@ -2019,7 +2014,6 @@ const PRECISION_SWORD_RAIN = {
     /** Decorative spark needle, golden shard, dust, and star density multiplier; all 40 swords stay intact. */
     density: [1, 0.25, 1],
     /** Built-in calibrated Level-2 selective linear glow strength; 0 disables offscreen glow passes. */
-    glowIntensity: [1, 0, 2.2],
     quality: ["high", "medium", "low"],
   },
   make: (options, seed) =>
@@ -2035,7 +2029,7 @@ const PRECISION_SWORD_RAIN = {
  * @situation an area effect, precision sword rain: precision sword rain blade barrage magic circle arcane light spears shockwave golden dissolve
  * @constraint It plays once, then `finished` is true. `reset()` plays it again.
  * @constraint The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo.
- * @override amount, color, secondaryColor, size, speed, swordScale, domeRadius, intensity, trailLength, dissolveDrift, glowIntensity, quality, seed, lifetime
+ * @override amount, color, secondaryColor, size, speed, swordScale, domeRadius, intensity, trailLength, dissolveDrift, quality, seed, lifetime
  * @example const effect = ctx.add(createPrecisionSwordRain({ color: "#66ccff", size: 1.5 })); effect.position.set(0, 0, -4);
  */
 export function createPrecisionSwordRain(
@@ -2047,6 +2041,7 @@ export function createPrecisionSwordRain(
 const XIANXIA_SWORD_RAIN = {
   name: "xianxia-sword-rain",
   reach: 69.7,
+  linear: true,
   seed: 20261226,
   loops: false,
   moves: [
@@ -2074,7 +2069,6 @@ const XIANXIA_SWORD_RAIN = {
     /** Decorative basalt debris, ballistic sparks, cloud mist, and spirit mote density multiplier; all swords and shockwaves stay intact. */
     density: [1, 0.25, 1],
     /** Built-in calibrated Level-2 selective linear glow strength; 0 disables offscreen glow passes. */
-    glowIntensity: [1, 0, 2],
     summonDuration: [2, 0.5, 6],
     rainDuration: [5, 1, 15],
     outroDuration: [1.5, 0.5, 5],
@@ -2122,7 +2116,7 @@ const XIANXIA_SWORD_RAIN = {
  * @situation an area effect, xianxia sword rain: xianxia sword rain cultivation blades bagua magic array ultimate barrage shockwave cracks
  * @constraint It plays once, then `finished` is true. `reset()` plays it again. `controls` holds `cancel`, `getImpactSchedule`, `getActiveParticleCount`, `setStrikes`, `setGroundHeightFn`, `onImpact`, `onPhaseChange`.
  * @constraint The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo.
- * @override amount, size, speed, skyHeight, swordScale, intensity, trailLength, dissolveDrift, glowIntensity, summonDuration, rainDuration, outroDuration, fallDuration, timingMode, fallOrder, swordCount, areaRadius, innerRadius, landingPattern, groundY, colorCore, colorPrimary, colorAccent, colorSteel, colorDeep, colorCloud, colorSpark, quality, seed, lifetime
+ * @override amount, size, speed, skyHeight, swordScale, intensity, trailLength, dissolveDrift, summonDuration, rainDuration, outroDuration, fallDuration, timingMode, fallOrder, swordCount, areaRadius, innerRadius, landingPattern, groundY, colorCore, colorPrimary, colorAccent, colorSteel, colorDeep, colorCloud, colorSpark, quality, seed, lifetime
  * @example const effect = ctx.add(createXianxiaSwordRain({ size: 1.5 })); effect.position.set(0, 0, -4);
  */
 export function createXianxiaSwordRain(
@@ -2134,6 +2128,7 @@ export function createXianxiaSwordRain(
 const FIERCE_SLASH = {
   name: "fierce-slash",
   reach: 6.8,
+  linear: true,
   seed: 202604,
   loops: false,
   moves: [
@@ -2177,7 +2172,6 @@ const FIERCE_SLASH = {
     /** Outer supersonic electric-cyan plasma ionization rim balance. */
     cyanBalance: [1, 0, 1.6],
     /** Built-in calibrated Level-2 selective linear glow strength; 0 skips offscreen glow passes. */
-    glowIntensity: [1, 0, 2],
     quality: ["high", "medium", "low", "auto"],
     /** Primary slash color driving the blade body, orbital speed arcs, heated ground cracks, and automatically harmonized white-hot core, ink-flame wake, and splatter beads. */
     colorPrimary: "#ffb42e",
@@ -2187,7 +2181,7 @@ const FIERCE_SLASH = {
   make: (options, seed) =>
     fierceSlash().createFierceSlashEffect(
       { id: "fierce-slash", lifecycle: { start: 0.12, end: 0.65 }, seed },
-      { ...options, seed },
+      { ...options, seed, outputColorSpace: "linear" },
     ),
 } as const satisfies ILibraryEntry;
 
@@ -2197,7 +2191,7 @@ const FIERCE_SLASH = {
  * @situation an area effect, fierce slash: fierce slash combo katana cleave anime sword arc ink splatter crimson cyan ground crack
  * @constraint It plays once, then `finished` is true. `reset()` plays it again. `controls` holds `trigger`, `cancel`, `getHitSchedule`, `getHitVolume`, `isPointInRange`, `setLayerVisible`, `getLayerNames`.
  * @constraint The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo.
- * @override comboMode, hitTiming, hitRange, hitArcAngle, hitHeight, hitCount, forwardAxis, size, speed, intensity, arcSpan, bladeVolume, splatterDensity, inkContrast, windStrength, cyanBalance, glowIntensity, quality, colorPrimary, colorCyan, seed, lifetime
+ * @override comboMode, hitTiming, hitRange, hitArcAngle, hitHeight, hitCount, forwardAxis, size, speed, intensity, arcSpan, bladeVolume, splatterDensity, inkContrast, windStrength, cyanBalance, quality, colorPrimary, colorCyan, seed, lifetime
  * @example const effect = ctx.add(createFierceSlash({ size: 1.5 })); effect.position.set(0, 0, -4);
  */
 export function createFierceSlash(

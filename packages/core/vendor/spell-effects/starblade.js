@@ -1304,7 +1304,12 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 		bladeShape.lineTo(.12, .68);
 		bladeShape.closePath();
 		function solid(g, color) {
-			const m = new T.MeshBasicMaterial({ color }), o = new T.Mesh(g, m);
+			// ThreeNative: the dissolve of `adapt` below, as a shader of its own. A node material has no `onBeforeCompile`.
+			const m = new T.ShaderMaterial({
+				uniforms: { uColor: { value: new T.Color(color) }, uTime: u.uTime, uHeight: u.uHeight, uWorldToRoot: u.uWorldToRoot },
+				vertexShader: "varying float vY;uniform mat4 uWorldToRoot;void main(){vec4 world=modelMatrix*vec4(position,1.);vY=(uWorldToRoot*world).y;gl_Position=projectionMatrix*viewMatrix*world;}",
+				fragmentShader: "varying float vY;uniform float uTime,uHeight;uniform vec3 uColor;void main(){float front=1.-clamp((uTime-.45)/1.3,0.,1.);float h=(vY-.25)/uHeight;if(uTime>.45&&h>front)discard;float band=step(.45,uTime)*exp(-abs(h-front)*72.);gl_FragColor=vec4(mix(uColor,vec3(3.8,1.9,.32),band),1.);\n#include <colorspace_fragment>\n}"
+			}), o = new T.Mesh(g, m);
 			builtIn.add(o);
 			geometries.add(g);
 			materials.add(m);
@@ -1340,7 +1345,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 				if (o.isSkinnedMesh || o.isInstancedMesh || o.isBatchedMesh || o.isLine || o.isPoints || o.isSprite || o.isMesh && Object.keys(o.geometry.morphAttributes).length) throw new TypeError("Only rigid meshes are supported; no skins, morphs, instances, lines or sprites.");
 				if (o.isMesh) {
 					count++;
-					for (const m of [o.material].flat()) if (!m || !(m.isMeshBasicMaterial || m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial || m.isMeshToonMaterial || m.isMeshMatcapMaterial) || m.onBeforeCompile !== T.Material.prototype.onBeforeCompile) throw new TypeError("Use standard mesh materials without custom shader hooks.");
+					for (const m of [o.material].flat()) if (m?.isShaderMaterial) continue; else if (!m || !(m.isMeshBasicMaterial || m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial || m.isMeshToonMaterial || m.isMeshMatcapMaterial) || m.onBeforeCompile !== T.Material.prototype.onBeforeCompile) throw new TypeError("Use standard mesh materials without custom shader hooks.");
 				}
 			});
 			if (!count) throw new TypeError("Model must contain a mesh.");
@@ -1409,6 +1414,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 					o.receiveShadow = false;
 					o.frustumCulled = false;
 					const adapt = (original) => {
+						if (original.isShaderMaterial) return original;
 						if (map.has(original)) return map.get(original);
 						const m = original.clone();
 						map.set(original, m);

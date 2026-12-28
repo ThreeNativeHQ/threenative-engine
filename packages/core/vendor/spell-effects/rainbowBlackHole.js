@@ -84,8 +84,7 @@ three = __toESM(three, 1);
 	* - Act 2–3: smooth Einstein radial bending + frame-dragging swirl + crisp RGB dispersion
 	*/
 	const LocalGravitationalLensingShader = {
-		uniforms: {
-			tDiffuse: { value: null },
+		make: () => ({
 			uCenter: { value: new three.Vector2(.5, .5) },
 			uAspect: { value: 16 / 9 },
 			uHorizonRadius: { value: .075 },
@@ -101,16 +100,16 @@ three = __toESM(three, 1);
 			uColorCyan: { value: new three.Color("#00e5ff") },
 			uColorMagenta: { value: new three.Color("#ff0099") },
 			uColorGold: { value: new three.Color("#ffca28") }
-		},
+		}),
 		vertexShader: `
     varying vec2 vUv;
     void main() {
       vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      gl_Position = vec4(position.xy, 0.0, 1.0);
     }
   `,
 		fragmentShader: `
-    uniform sampler2D tDiffuse;
+    uniform sampler2D transmissionSamplerMap;
     uniform vec2 uCenter;
     uniform float uAspect;
     uniform float uHorizonRadius;
@@ -140,8 +139,7 @@ three = __toESM(three, 1);
       bool hasShock = uShockWave > 0.002 && dist < shockOuterR && dist > R * 0.18;
 
       if (uWarpStrength <= 0.001 || (!hasWell && !hasShock)) {
-        gl_FragColor = texture2D(tDiffuse, vUv);
-        return;
+        discard;
       }
 
       vec2 dir = dist > 1e-5 ? (aspectDelta / dist) : vec2(1.0, 0.0);
@@ -189,9 +187,9 @@ three = __toESM(three, 1);
       float caMag = uChromaticStrength * 0.0052 * dispMask;
       vec2 caOff = vec2(dir.x / uAspect, dir.y) * caMag;
 
-      float rCh = texture2D(tDiffuse, clamp(baseUv + caOff, 0.001, 0.999)).r;
-      float gCh = texture2D(tDiffuse, clamp(baseUv, 0.001, 0.999)).g;
-      float bCh = texture2D(tDiffuse, clamp(baseUv - caOff, 0.001, 0.999)).b;
+      float rCh = texture2D(transmissionSamplerMap, clamp(baseUv + caOff, 0.001, 0.999)).r;
+      float gCh = texture2D(transmissionSamplerMap, clamp(baseUv, 0.001, 0.999)).g;
+      float bCh = texture2D(transmissionSamplerMap, clamp(baseUv - caOff, 0.001, 0.999)).b;
       vec3 col = vec3(rCh, gCh, bCh);
 
       if (rimGlint > 0.004) {
@@ -276,6 +274,25 @@ three = __toESM(three, 1);
 			this._buildJewelStarFlares();
 			this._buildSingularityRiftAndNova();
 			this._buildSupernovaStardust();
+			this._buildLens();
+		}
+		/** ThreeNative: the lens of the donor's own render pass, as the last mesh of the effect. */
+		_buildLens() {
+			const mat = this._track(new three.ShaderMaterial({
+				transparent: true,
+				blending: three.NoBlending,
+				depthTest: false,
+				depthWrite: false,
+				uniforms: LocalGravitationalLensingShader.make(),
+				vertexShader: LocalGravitationalLensingShader.vertexShader,
+				fragmentShader: LocalGravitationalLensingShader.fragmentShader
+			}));
+			const lens = new three.Mesh(this._track(new three.PlaneGeometry(2, 2)), mat);
+			lens.name = "rainbow-black-hole-lens";
+			lens.frustumCulled = false;
+			lens.renderOrder = 100;
+			lens.onBeforeRender = (_renderer, _scene, camera) => this.syncLensingPass(mat, camera, camera.aspect || 1);
+			this.group.add(lens);
 		}
 		_track(res) {
 			this._disposables.push(res);
@@ -3141,53 +3158,6 @@ three = __toESM(three, 1);
 			}
 		}
 	};
-	var LensingRenderPipeline = class {
-		constructor(renderer, width, height) {
-			this.renderer = renderer;
-			this.postScene = new three.Scene();
-			this.postCam = new three.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-			this.quadGeo = new three.PlaneGeometry(2, 2);
-			const sceneRtOpts = {
-				minFilter: three.LinearFilter,
-				magFilter: three.LinearFilter,
-				format: three.RGBAFormat,
-				type: renderer.extensions.has("EXT_color_buffer_float") ? three.HalfFloatType : three.UnsignedByteType,
-				depthBuffer: true,
-				stencilBuffer: false
-			};
-			this.rtScene = new three.WebGLRenderTarget(Math.max(1, width), Math.max(1, height), sceneRtOpts);
-			const frag = LocalGravitationalLensingShader.fragmentShader.replace("gl_FragColor = texture2D(tDiffuse, vUv);\n        return;", "gl_FragColor = texture2D(tDiffuse, vUv);\n        #include <colorspace_fragment>\n        return;").replace("gl_FragColor = vec4(col, 1.0);", "gl_FragColor = vec4(col, 1.0);\n      #include <colorspace_fragment>");
-			this.lensingMat = new three.ShaderMaterial({
-				depthTest: false,
-				depthWrite: false,
-				toneMapped: false,
-				uniforms: three.UniformsUtils.clone(LocalGravitationalLensingShader.uniforms),
-				vertexShader: LocalGravitationalLensingShader.vertexShader,
-				fragmentShader: frag
-			});
-			this.quad = new three.Mesh(this.quadGeo, this.lensingMat);
-			this.quad.frustumCulled = false;
-			this.postScene.add(this.quad);
-		}
-		setSize(width, height) {
-			this.rtScene.setSize(Math.max(1, width), Math.max(1, height));
-		}
-		render(scene, camera, vfx, width, height, target, face, mipLevel) {
-			const r = this.renderer;
-			r.setRenderTarget(this.rtScene);
-			r.clear();
-			r.render(scene, camera);
-			this.lensingMat.uniforms.tDiffuse.value = this.rtScene.texture;
-			vfx.syncLensingPass(this.lensingMat, camera, width / Math.max(1, height));
-			r.setRenderTarget(target, face, mipLevel);
-			r.render(this.postScene, this.postCam);
-		}
-		dispose() {
-			this.rtScene.dispose();
-			this.quadGeo.dispose();
-			this.lensingMat.dispose();
-		}
-	};
 	function normalizeRainbowBlackHoleOptions(options = {}) {
 		const quality = options.quality === "low" || options.quality === "medium" ? options.quality : "high";
 		return {
@@ -3224,11 +3194,6 @@ three = __toESM(three, 1);
 		let elapsed = 0;
 		let disposed = false;
 		let viewCamera = null;
-		let rendererOwner = null;
-		let pipeline = null;
-		const drawSize = new three.Vector2();
-		const viewport = new three.Vector4();
-		const scissor = new three.Vector4();
 		let vfx = null;
 		const buildVfx = (opts) => {
 			if (vfx) {
@@ -3326,45 +3291,6 @@ three = __toESM(three, 1);
 				}
 				syncPhase();
 			},
-			render(renderer, scene, camera) {
-				viewCamera = camera;
-				if (disposed || !vfx || !group.visible || effect.finished || settings.warpStrength <= .001) {
-					if (!disposed && vfx && group.visible && !effect.finished) vfx.setTime(Math.min(elapsed, duration), camera);
-					renderer.render(scene, camera);
-					return false;
-				}
-				vfx.setTime(Math.min(elapsed, duration), camera);
-				const target = renderer.getRenderTarget();
-				const face = renderer.getActiveCubeFace();
-				const mipLevel = renderer.getActiveMipmapLevel();
-				const prevScissorTest = renderer.getScissorTest();
-				renderer.getViewport(viewport);
-				renderer.getScissor(scissor);
-				let width, height;
-				if (target) {
-					width = target.width;
-					height = target.height;
-				} else {
-					renderer.getDrawingBufferSize(drawSize);
-					width = drawSize.x;
-					height = drawSize.y;
-				}
-				if (!pipeline || rendererOwner !== renderer) {
-					pipeline?.dispose();
-					pipeline = new LensingRenderPipeline(renderer, width, height);
-					rendererOwner = renderer;
-				} else if (pipeline.rtScene.width !== width || pipeline.rtScene.height !== height) pipeline.setSize(width, height);
-				renderer.setScissorTest(false);
-				try {
-					pipeline.render(scene, camera, vfx, width, height, target, face, mipLevel);
-				} finally {
-					renderer.setRenderTarget(target, face, mipLevel);
-					renderer.setViewport(viewport);
-					renderer.setScissor(scissor);
-					renderer.setScissorTest(prevScissorTest);
-				}
-				return true;
-			},
 			dispose() {
 				if (disposed) return;
 				disposed = true;
@@ -3372,9 +3298,6 @@ three = __toESM(three, 1);
 				effect.phase = "finished";
 				group.visible = false;
 				group.removeFromParent();
-				pipeline?.dispose();
-				pipeline = null;
-				rendererOwner = null;
 				if (vfx) {
 					group.remove(vfx.group);
 					vfx.dispose();

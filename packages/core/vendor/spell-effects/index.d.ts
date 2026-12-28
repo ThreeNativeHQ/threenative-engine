@@ -1,5 +1,5 @@
 /** The vendored modules are plain JavaScript. Each default export takes the three.js classes to use. */
-import type { IDonorEffect } from "../effect.js";
+import type { IDonorEffect } from "../../src/vfx/library/effect.js";
 
 type Make = (...args: readonly unknown[]) => IDonorEffect;
 type Load<R> = (three: object, parts?: object) => R;

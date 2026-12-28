@@ -10,7 +10,8 @@ import { VolumeEffect } from "../volumes/effect.js";
 export interface IDonorEffect {
   readonly group: Object3D;
   readonly finished?: boolean;
-  update(delta: number): void;
+  /** Three effects turn a part to the camera, and ignore a missing one. */
+  update(delta: number, camera?: Camera): void;
   setOptions(options: Readonly<Record<string, unknown>>): void;
   reset(): void;
   dispose(): void;
@@ -30,6 +31,8 @@ export interface ILibraryEntry {
   readonly reach: number;
   /** Where the donor draws the floor under its origin. The effect stands with that floor at 0. */
   readonly floor?: number;
+  /** The donor draws it into a linear target for its own glow pass, so its layers mix in linear light. */
+  readonly linear?: boolean;
   readonly seed: number;
   readonly loops: boolean;
   /** The game functions that this effect answers to, by their donor names. */
@@ -86,7 +89,8 @@ function checked(effect: string, name: string, control: Control, value: unknown)
     return typeof value === "boolean" ? value : bad(effect, `${name} must be true or false.`);
   if (typeof control === "string") {
     const color = new Color(Number.NaN, 0, 0);
-    if (value !== undefined && value !== null) color.set(value as ColorRepresentation);
+    const empty = value === undefined || value === null || Number.isNaN(value);
+    if (!empty) color.set(value as ColorRepresentation);
     return Number.isNaN(color.r)
       ? bad(effect, `${name} must be a colour, got ${String(value)}.`)
       : `#${color.getHexString()}`;
@@ -101,7 +105,7 @@ function optionsOf(entry: ILibraryEntry, overrides: Values): Record<string, unkn
   const { name: effect, controls } = entry;
   const options: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(overrides)) {
-    if (value === undefined || name === "seed" || name === "lifetime") continue;
+    if (value === undefined) continue;
     const density = controls.density as Range | undefined;
     if (name === "amount" && density?.[0] !== undefined) {
       const [stock, min, max] = density;
@@ -111,7 +115,10 @@ function optionsOf(entry: ILibraryEntry, overrides: Values): Record<string, unkn
     const control = Object.hasOwn(controls, name) ? controls[name] : undefined;
     if (control === undefined || name === "density") {
       const known = Object.keys(controls).map((key) => (key === "density" ? "amount" : key));
-      return bad(effect, `unknown override "${name}". Use ${known.join(", ")}, seed, lifetime.`);
+      return bad(
+        effect,
+        `unknown override "${name}". Use ${known.join(", ")}. A factory also takes seed and lifetime.`,
+      );
     }
     options[name] = checked(effect, name, control, value);
   }
@@ -129,6 +136,8 @@ function stockOf(entry: ILibraryEntry): Record<string, unknown> {
 
 /** The longest step that the vendored simulations are stable with. */
 const STEP = 1 / 30;
+/** The most effect time that one update plays, in seconds. A longer jump skips the part before it. */
+const CATCH_UP = 120;
 /** The moves that have a method of their own on `LibraryEffect`. */
 const NAMED = /^(hit|setDirection|setEndpoints|attachWeapon|detachWeapon|setProgress)$/;
 
@@ -163,15 +172,16 @@ export class LibraryEffect<E extends ILibraryEntry = ILibraryEntry> extends Volu
   #scale: number;
   #shown = 0;
   #camera: Camera | undefined;
-  readonly #hooks: ((renderer: unknown, scene: unknown, camera: Camera) => void)[] = [];
+  readonly #hooks = new Map<Object3D, Object3D["onBeforeRender"]>();
   /** What the hooks read of a renderer: a frame number, to work once per frame. */
   readonly #frame = { info: { render: { frame: 0 } } };
 
   constructor(entry: E, overrides: LibraryOverrides<E>) {
-    const values = overrides as Values;
-    const seed = numberOf(entry.name, "seed", values.seed ?? entry.seed, -(2 ** 31), 2 ** 31);
+    const { seed: wanted = entry.seed, lifetime: pace = 1, ...values } = overrides as Values;
+    const seed = numberOf(entry.name, "seed", wanted, -(2 ** 31), 2 ** 31);
+    const lifetime = numberOf(entry.name, "lifetime", pace, 0.05, 1e3);
     const options = { ...stockOf(entry), ...optionsOf(entry, values) };
-    super(entry.name, { seed, lifetime: overrides.lifetime });
+    super(entry.name, { seed, lifetime });
     this.#entry = entry;
     this.#random = { at: seed };
     this.#scale = this.#sizeOf(options);
@@ -252,7 +262,9 @@ export class LibraryEffect<E extends ILibraryEntry = ILibraryEntry> extends Volu
   }
 
   override process(...args: Parameters<VolumeEffect["process"]>): void {
+    const first = this.#camera === undefined;
     this.#camera = args[1] ?? this.#camera;
+    if (first && this.#camera !== undefined && !this.released) this.#prepare();
     super.process(...args);
   }
 
@@ -262,11 +274,12 @@ export class LibraryEffect<E extends ILibraryEntry = ILibraryEntry> extends Volu
   }
 
   #move(name: string, ...args: readonly unknown[]): this {
-    if (!this.released) this.#call(name, args);
+    this.#call(name, args);
     return this;
   }
 
   #call(name: string, args: readonly unknown[]): unknown {
+    if (this.released) return undefined;
     const move = this.#entry.moves.includes(name) ? this.#donor[name] : undefined;
     if (typeof move !== "function") return bad(this.name, `this effect has no ${name}.`);
     return this.#run(() => Reflect.apply(move, this.#donor, args));
@@ -282,32 +295,50 @@ export class LibraryEffect<E extends ILibraryEntry = ILibraryEntry> extends Volu
   /**
    * Builds new shaders and takes over the `onBeforeRender` hooks. A hook on a mesh stops the engine
    * from batching it, and these hooks only copy the camera into uniforms: once per frame is enough.
+   * Without a camera from `process` they stay on their meshes, and the renderer calls them.
    */
   #prepare(): void {
-    prepareShaders(this.#donor.group);
+    prepareShaders(this.#donor.group, this.#entry.linear);
+    if (this.#camera === undefined) return;
     this.#donor.group.traverse((object) => {
       if (object.onBeforeRender === unhooked || object.onBeforeRender === none) return;
-      const hook = object.onBeforeRender;
-      this.#hooks.push((...args) => Reflect.apply(hook, object, args));
+      this.#hooks.set(object, object.onBeforeRender);
       object.onBeforeRender = none;
     });
   }
 
   protected override paint(): void {
     const camera = this.#camera;
-    if (camera === undefined || this.#hooks.length === 0) return;
+    if (camera === undefined || this.#hooks.size === 0) return;
     camera.updateWorldMatrix(true, false);
     this.updateWorldMatrix(true, true);
     this.#frame.info.render.frame++;
-    for (const hook of this.#hooks) hook(this.#frame, undefined, camera);
+    for (const [object, hook] of this.#hooks) {
+      if (this.#holds(object)) Reflect.apply(hook, object, [this.#frame, undefined, camera]);
+      else {
+        // The donor let the mesh go. It gets its hook back, in case it returns.
+        object.onBeforeRender = hook;
+        this.#hooks.delete(object);
+      }
+    }
+  }
+
+  #holds(object: Object3D): boolean {
+    let at: Object3D | null = object;
+    while (at !== null && at !== this) at = at.parent;
+    return at === this;
   }
 
   protected advance(seconds: number): void {
-    if (seconds < this.#shown) this.restart();
+    if (seconds < this.#shown) {
+      this.restart();
+      if (!this.lit) this.switched(false);
+    }
+    this.#shown = Math.max(this.#shown, seconds - CATCH_UP);
     this.#run(() => {
       while (this.#shown < seconds) {
         const step = Math.min(STEP, seconds - this.#shown);
-        this.#donor.update(step);
+        this.#donor.update(step, this.#camera);
         this.#shown = seconds - this.#shown <= STEP ? seconds : this.#shown + step;
       }
     });
@@ -329,6 +360,6 @@ export class LibraryEffect<E extends ILibraryEntry = ILibraryEntry> extends Volu
   }
   protected release(): void {
     this.#donor.dispose();
-    this.#hooks.length = 0;
+    this.#hooks.clear();
   }
 }

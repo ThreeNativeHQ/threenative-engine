@@ -162,6 +162,8 @@ class Lowering {
   readonly #scopes: Map<string, ISlot>[] = [new Map()];
   readonly #assigned: Set<string>[] = [];
   readonly #vertex: boolean;
+  /** The result goes to a linear target. */
+  light = false;
   #depth = 0;
 
   constructor(unit: IUnit, vertex: boolean) {
@@ -197,7 +199,7 @@ class Lowering {
   /** The value in a variable of its own. */
   variable(value: IValue): IValue {
     if (value.parts !== undefined)
-      return { ...value, parts: value.parts.map((p) => this.variable(p)) };
+      return { ...value, fixed: false, parts: value.parts.map((p) => this.variable(p)) };
     if (value.texture !== undefined) return value;
     return { t: value.t, n: nodeOf(value).toVar(), fixed: false };
   }
@@ -339,6 +341,8 @@ class Lowering {
     else if (s.k === "continue") (T.Continue as Build)();
     else if (s.k === "discard") (T.Discard as Build)();
     else if (s.k === "encode") {
+      // A linear target takes the linear colour: there the conversion of three does nothing.
+      if (this.light) return;
       const slot = this.#find("gl_FragColor");
       const node = nodeOf(slot.value);
       node.assign((T.vec4 as Build)(encode(read(node, "xyz")), read(node, "w")));
@@ -388,7 +392,8 @@ class Lowering {
       count = Math.max(0, inclusive ? Math.floor(span + 1e-6) + 1 : Math.ceil(span - 1e-6));
     } else {
       if (step !== 1 || !whole) unsupported("a for loop with this end");
-      const limit = d.type === "float" ? method(nodeOf(end), "ceil") : nodeOf(end);
+      const limit =
+        d.type === "float" ? method(nodeOf(end), inclusive ? "floor" : "ceil") : nodeOf(end);
       const n = method(
         (T.int as Build)(limit),
         "sub",
@@ -532,6 +537,7 @@ class Lowering {
     if (to.k !== "index") unsupported("this assignment");
     const of = this.expr(to.of);
     const at = this.expr(to.at);
+    if (SIZE[of.t] !== undefined) unsupported("an assignment to a matrix column");
     const cells =
       of.parts ??
       Array.from({ length: lanesOf(of.t) }, (_, i) => ({
@@ -798,7 +804,7 @@ function builtin(name: string, args: readonly IValue[], vertex: boolean): IValue
     return derived("vec4", (a.texture ?? unsupported("this sampler"))(nodeOf(uv), level), uv);
   }
   const known = args.map((v) => v.c);
-  const folded = FOLDS[name];
+  const folded = name === "atan" && b !== undefined ? Math.atan2 : FOLDS[name];
   if (folded !== undefined && a.t === "float" && known.every((v) => v !== undefined)) {
     const value = folded(...(known as number[]));
     if (Number.isFinite(value)) return constantValue(value);
@@ -899,18 +905,29 @@ const added = (rgb: INode, kept: INode | 1): INode => {
 };
 
 /**
- * The same for a layer that covers the picture by its alpha: the alpha that gives, in linear light, the
- * mix that the donor shows. With a square for the display curve, `(mix² - b²) / (s² - b²)` reduces to
- * this, which has no pole where the layer is as bright as the picture.
+ * A layer that covers the picture by its alpha stays such a layer, with the alpha that gives the donor's
+ * result on the mid-dark picture. So a stack of thin layers still ends at their own colour. A layer of
+ * half alpha or more is seldom in a stack: it gives the exact donor colour on that picture.
  */
-const covers = (shown: INode, alpha: INode): INode => {
-  const light = method(shown, "dot", (T.vec3 as Build)(0.2126, 0.7152, 0.0722));
-  const mixed = method(
-    method(light, "mul", alpha),
-    "add",
-    method(method((T.float as Build)(2), "sub", alpha), "mul", BEHIND),
+const covered = (shown: INode, alpha: INode): INode => {
+  // The share is 0 / 0 for a layer as bright as the picture, so the two stay a little apart.
+  const gap = method(shown, "sub", BEHIND);
+  const apart = (T.mix as Build)(
+    method(gap, "min", -0.02),
+    method(gap, "max", 0.02),
+    (T.step as Build)((T.vec3 as Build)(0), gap),
   );
-  return method(alpha, "mul", method(mixed, "div", method(light, "add", BEHIND)));
+  const dark = decode((T.vec3 as Build)(BEHIND));
+  const rise = (share: INode | number): INode =>
+    method(decode(method(method(apart, "mul", share), "add", BEHIND)), "sub", dark);
+  const mean = method(method(rise(alpha), "div", rise(1)), "dot", (T.vec3 as Build)(1 / 3));
+  const share = method(mean, "clamp", 0, 1);
+  const color = (T.mix as Build)(
+    method(decode(shown), "mul", share),
+    method(method(rise(alpha), "add", method(dark, "mul", share)), "max", 0),
+    method(method(alpha, "mul", 2), "clamp", 0, 1),
+  );
+  return (T.vec4 as Build)(color, share);
 };
 
 const LAST_ENCODE: Stmt = { k: "encode" };
@@ -941,9 +958,11 @@ export interface IShaderInput {
 
 /**
  * How a layer meets the picture: `add` and `add-alpha` add the colour, the second one scaled by its
- * alpha. In `over` the shader has multiplied its colour by alpha already, in `mix` the GPU does it.
+ * alpha. In `over` the shader has multiplied its colour by alpha already, in `cover` it has not. `mix`
+ * writes the colour and the alpha as they are. `light` does so with no display values at all, and keeps
+ * a colour above 1 for the bloom of the game.
  */
-export type ShaderBlend = "add" | "add-alpha" | "over" | "mix";
+export type ShaderBlend = "add" | "add-alpha" | "over" | "cover" | "mix" | "light";
 
 function bind(lowering: Lowering, unit: IUnit, input: IShaderInput): void {
   for (const d of unit.uniforms)
@@ -1028,6 +1047,7 @@ export function lowerPair(input: IShaderInput): {
   })();
   const color = fn(() => {
     const lowering = new Lowering(fragment, false);
+    lowering.light = input.blend === "light";
     bind(lowering, fragment, input);
     for (const v of fragment.varyings) {
       const node = carried.get(v.name);
@@ -1053,11 +1073,17 @@ export function lowerPair(input: IShaderInput): {
     lowering.declare("gl_FragColor", out, true);
     lowering.main();
     const node = nodeOf(out);
+    if (input.blend === "light")
+      return (T.vec4 as Build)(
+        method(read(node, "xyz"), "max", 0),
+        method(read(node, "w"), "clamp", 0, 1),
+      );
     // The donor canvas holds 0 to 1 per layer, and blends there. Keep that ceiling in linear light.
     const rgb = method(read(node, "xyz"), "clamp", 0, 1);
     const alpha = method(read(node, "w"), "clamp", 0, 1);
     const { blend } = input;
     const shown = linear ? encode(rgb) : rgb;
+    if (blend === "cover") return covered(shown, alpha);
     if (blend !== "mix") {
       if (blend === "over")
         return (T.vec4 as Build)(added(shown, (T.oneMinus as Build)(alpha)), alpha);
@@ -1066,7 +1092,7 @@ export function lowerPair(input: IShaderInput): {
         blend === "add" ? alpha : 1,
       );
     }
-    return (T.vec4 as Build)(linear ? rgb : decode(rgb), covers(shown, alpha));
+    return (T.vec4 as Build)(linear ? rgb : decode(rgb), alpha);
   })();
   return { vertex, color };
 }

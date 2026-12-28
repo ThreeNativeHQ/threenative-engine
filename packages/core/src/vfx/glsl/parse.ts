@@ -124,7 +124,7 @@ export function preprocess(source: string, defines: Readonly<Record<string, unkn
   // Each entry: is this branch taken, and was one of its siblings taken already.
   const stack: { on: boolean; done: boolean }[] = [];
   const live = () => stack.every((level) => level.on);
-  const text = source.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, "");
+  const text = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, " ");
   for (const line of text.replace(/\\\r?\n/g, " ").split("\n")) {
     const directive = /^\s*#\s*(\w+)\s*(.*?)\s*$/.exec(line);
     if (directive === null) {

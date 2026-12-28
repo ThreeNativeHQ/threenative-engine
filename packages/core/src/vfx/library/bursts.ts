@@ -731,7 +731,6 @@ const FIREWORKS_BLOOM = {
     /** Firework burst radius multiplier. */
     burstSize: [1, 0.6, 1.8],
     /** Selective outer glow intensity; 0 turns bloom off. */
-    glowIntensity: [1, 0, 2.2],
     /** Decorative glitter stardust and cloud density multiplier. */
     density: [1, 0.35, 1],
     /** Gravity droop intensity for chrysanthemum trails and weeping willow cascades. */
@@ -754,7 +753,7 @@ const FIREWORKS_BLOOM = {
  * @situation fireworks launch from the ground and burst into colorful chrysanthemum rays, sparkling stardust, and drooping golden rain
  * @situation an impact or explosion, fireworks bloom: fireworks bloom festival celebration burst sky chrysanthemum willow glitter sparks
  * @constraint It plays once, then `finished` is true. `reset()` plays it again.
- * @override amount, color, colorB, colorC, colorD, fireworkCount, size, burstSize, glowIntensity, gravityDroop, launchSpread, hueShift, speed, seed, lifetime
+ * @override amount, color, colorB, colorC, colorD, fireworkCount, size, burstSize, gravityDroop, launchSpread, hueShift, speed, seed, lifetime
  * @example const effect = ctx.add(createFireworksBloom({ color: "#66ccff", size: 1.5 })); effect.position.set(0, 0, -4);
  */
 export function createFireworksBloom(
@@ -803,6 +802,7 @@ export function createStellarExplosion(
 const CRIMSON_SLASH_HIT = {
   name: "crimson-slash-hit",
   reach: 2.0,
+  linear: true,
   seed: 202642,
   loops: false,
   moves: [
@@ -829,7 +829,6 @@ const CRIMSON_SLASH_HIT = {
     /** GPU-analytic particle density ratio for rays, sparks, charred shards, and rising embers; hero cut and starburst stay intact. */
     density: [1, 0.25, 1],
     /** Built-in calibrated Level-2 selective linear glow strength; 0 skips offscreen glow passes. */
-    glowIntensity: [1, 0, 2],
     /** Local forward axis. */
     forwardAxis: ["+z", "+x"],
     /** Local height above groundY where the slash-hit core sits; playAt() derives this automatically from hitPoint.y - groundY. */
@@ -861,7 +860,7 @@ const CRIMSON_SLASH_HIT = {
   make: (options, seed) =>
     crimsonSlashHit().createCrimsonSlashHitEffect(
       { id: "crimson-slash-hit", lifecycle: { start: 0.14, end: 0.42 }, seed },
-      { ...options, seed },
+      { ...options, seed, outputColorSpace: "linear" },
     ),
 } as const satisfies ILibraryEntry;
 
@@ -871,7 +870,7 @@ const CRIMSON_SLASH_HIT = {
  * @situation an impact or explosion, crimson slash hit: crimson slash hit impact burst starburst anime katana strike spark ink embers
  * @constraint It plays once, then `finished` is true. `reset()` plays it again. `controls` holds `playAt`, `cancel`, `getTimeline`, `getHitSchedule`, `getActiveHitboxes`, `isHitWindowActive`, `testSphereHit`, `setLayerVisible`, `setAllLayersVisible`, `getLayerNames`.
  * @constraint The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo.
- * @override amount, size, speed, intensity, brushContrast, sparkEnergy, glowIntensity, forwardAxis, originHeight, hueShiftDeg, saturation, cutLength, impactRadius, cutAngleDeg, cutPitchDeg, hitTime, hitWindowDuration, duration, colorCrimson, colorGold, quality, seed, lifetime
+ * @override amount, size, speed, intensity, brushContrast, sparkEnergy, forwardAxis, originHeight, hueShiftDeg, saturation, cutLength, impactRadius, cutAngleDeg, cutPitchDeg, hitTime, hitWindowDuration, duration, colorCrimson, colorGold, quality, seed, lifetime
  * @example const effect = ctx.add(createCrimsonSlashHit({ size: 1.5 })); effect.position.set(0, 0, -4);
  */
 export function createCrimsonSlashHit(

@@ -2144,7 +2144,7 @@ three = __toESM(three, 1);
 				if (this.postEmbers.visible) {
 					this.postEmberMat.uniforms.uTime.value = timeSec;
 					this.postEmberMat.uniforms.uAlpha.value = .94;
-					const eAttr = this.postEmbers.geometry.attributes.position;
+					const eAttr = this.postEmbers.geometry.attributes.pointPosition;
 					const elAttr = this.postEmbers.geometry.attributes.aLife;
 					for (let i = 0; i < this.emberBase.length; i++) {
 						const b = this.emberBase[i];
@@ -2320,7 +2320,7 @@ three = __toESM(three, 1);
 			if (anyActive) {
 				this.moteMat.uniforms.uTime.value = tSec;
 				this.moteMat.uniforms.uAlpha.value = .96;
-				const pAttr = this.tailMotes.geometry.attributes.position;
+				const pAttr = this.tailMotes.geometry.attributes.pointPosition;
 				const lAttr = this.tailMotes.geometry.attributes.aLife;
 				for (let i = 0; i < this.moteBase.length; i++) {
 					const b = this.moteBase[i];
