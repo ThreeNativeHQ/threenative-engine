@@ -283,6 +283,9 @@ describe("packModelAnimations", () => {
     embedded.writeUInt32LE(head.length, 12);
     await expect(packModelAnimations(embedded)).rejects.toThrow("TN_ASSETS_ANIMATION_GLB");
     await expect(packModelAnimations(text)).rejects.toThrow("TN_ASSETS_ANIMATION_GLB");
+    await expect(packModelAnimations(source.subarray(0, -12))).rejects.toThrow(
+      "TN_ASSETS_ANIMATION_GLB",
+    );
   });
 
   it("returns the file it was given when there is nothing to gain", async () => {

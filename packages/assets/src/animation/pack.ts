@@ -638,9 +638,12 @@ function writeGlb(
  */
 export async function packModelAnimations(input: Buffer): Promise<Buffer> {
   const glb = input.length >= 20 && input.subarray(0, 4).toString("latin1") === "glTF";
-  const end = glb ? 20 + input.readUInt32LE(12) : 0;
-  const json = (glb ? JSON.parse(input.subarray(20, end).toString("utf8")) : {}) as GLTF.IGLTF;
-  if (!glb || json.buffers?.[0]?.uri !== undefined)
+  const end = glb ? 20 + input.readUInt32LE(12) : input.length;
+  const rest =
+    end + 8 <= input.length ? end + 8 + input.readUInt32LE(end) : Number.POSITIVE_INFINITY;
+  const whole = rest <= input.length && input.readUInt32LE(end + 4) === 0x004e4942;
+  const json = (whole ? JSON.parse(input.subarray(20, end).toString("utf8")) : {}) as GLTF.IGLTF;
+  if (!whole || json.buffers?.[0]?.uri !== undefined)
     throw new Error("TN_ASSETS_ANIMATION_GLB: a GLB with its bytes in its binary chunk is needed.");
   const document = await readGltfDocument(await createGltfReader(input), input);
   const root = document.getRoot();
@@ -657,7 +660,6 @@ export async function packModelAnimations(input: Buffer): Promise<Buffer> {
   );
   const added = writeClips(json, clips, nodes);
   stubKeys(json, new Set(keys.filter((key) => accessors[key]?.isDisposed())));
-  const rest = end + 8 + input.readUInt32LE(end);
   const output = writeGlb(json, input.subarray(end + 8, rest), added, input.subarray(rest));
   return gzipSync(output).length < gzipSync(input).length ? output : input;
 }

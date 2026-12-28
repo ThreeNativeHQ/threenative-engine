@@ -418,7 +418,7 @@
 "constraints": [
 "only the C++ engine reads the result: a page on engine \"threejs\", Android and iOS refuse the file",
 "run it last: a glTF tool that does not know TN_animation_acl cannot open the result",
-"the result can be the input itself: a clip that stays ordinary, such as one with STEP keys, also keeps the buffer view that it shares"
+"the result can be the input itself: a channel that stays ordinary (STEP keys, morph weights, keys off the frame grid) also keeps the buffer view that it shares"
 ],
 "example": "const smaller = await packModelAnimations(await readFile(\"dist/cast.glb\"));",
 "importPath": "@threenative/assets",
