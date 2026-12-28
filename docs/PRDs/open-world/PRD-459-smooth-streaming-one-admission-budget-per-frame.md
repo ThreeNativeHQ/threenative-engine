@@ -4,7 +4,7 @@
 **Blocker:** Phase 1 landed in #358 (`4f9638c2e`) without updating this file; its boxes are ticked below from a 2026-10-09 run. AC-3 is measured and not met (see AC-3).
 **Priority:** P1 — Open: AC-3 pipelines still compile on streamed batches, prefetch has no spec, and the measured frame gate (Phase 3) is unrun.
 **Complexity:** 6 (MEDIUM); risk override: none. About 8 implementation files across `core` and `playtest`, one new per-frame budget, and an admission queue that resumes across frames.
-**Owner:** unassigned (drafted by Claude, 2026-09-26)
+**Owner:** lane smooth-by-default (drafted by Claude, 2026-09-26)
 **Depends on:** None. Landed prerequisites, already on `feat/world-cells-scatter-lod`: `aded4a85a` (per-instance package `lods` + rebuild skip and the `rebuildsPerUpdate` cap) and `f7164f850` (terrain seam/LOD thrash that cost ~39 ms/frame).
 
 ## Context
@@ -107,6 +107,12 @@ performance claim for the private 2 km map, whose own PRD owns that run.
 - [ ] AC-4 [local; actor: agent]: the `world-flythrough` playtest holds frame p95 ≤ 16.7 ms and max frame ≤ 33 ms while cells stream, on the dev machine's named WebGPU adapter — proof: `node packages/playtest/dist/runner/cli.js examples/abyss-framework/playtests/world-flythrough.playtest.json --url … --browser-recipe webgpu` — Evidence: pending.
 - [ ] AC-5 [local; actor: agent]: the same run keeps its residency assertions and reports 0 failed loads, with the new `maxFrameMs` performance key failing when the ceiling is exceeded (red control at 1 ms) — proof: `pnpm --filter @threenative/core test` + the playtest above — Evidence: pending.
 - [ ] AC-6 [local; actor: agent; needs a built desktop host]: the same scenario runs `--target desktop` with matching residency counts and 0 failures; the frame ceiling is not claimed for the native lane — proof: `node packages/playtest/dist/runner/cli.js examples/abyss-framework/playtests/world-flythrough.desktop.playtest.json --target desktop --executable <pkg>` — Evidence: pending.
+- [ ] AC-7 [local; actor: agent]: after the start, a presented gap over 50 ms gives one `TN_FRAME_HITCH` report that names the work, its object, its size and the function that started it, at most one report per second; time that nothing measured stays `unsampled` — proof: `pnpm exec vitest run packages/core/__tests__/freeze-report.spec.ts packages/core/__tests__/frame-hitch-cause.spec.ts` — Evidence: pending.
+- [ ] AC-8 [local; actor: agent; needs the NVIDIA card]: the report costs less than 0.05 ms per frame, on against off in turns, 3 runs each — proof: paired run through `tools/capture-lock.sh` — Evidence: pending.
+- [ ] AC-9 [local; actor: agent; needs the NVIDIA card]: in an Omaha Beach test copy, at least 9 of the 10 longest freezes on the walk to Trévières name the same function and object as a CPU profile of the same run — proof: the walk plus a `.cpuprofile` — Evidence: pending.
+- [ ] AC-10 [local; actor: agent]: a playtest can bound the largest gap (`maxFrameMs`) and the number of gaps over 50 ms (`maxFreezes`) — proof: `pnpm exec vitest run packages/playtest/__tests__` for the performance evaluator — Evidence: pending.
+- [ ] AC-11 [local; actor: agent]: after the start, geometry that is new to the scene goes to the GPU over several frames under one shared upload limit with textures; what the camera sees goes first, and a camera cut or a covered screen has no limit — proof: `native-engine-render-database-test` and `native-engine-geometry-cache-test` — Evidence: pending.
+- [ ] AC-12 [local; actor: agent; needs the NVIDIA card]: the largest gap on the Omaha walk is smaller than on the old engine, 3 runs each in turns, and a small model does not appear later — proof: paired run plus captures — Evidence: pending.
 
 ## Integration Ledger
 
@@ -156,3 +162,42 @@ performance claim for the private 2 km map, whose own PRD owns that run.
 - [ ] desktop-native run: matching residency, 0 failures. proof: `node packages/playtest/dist/runner/cli.js examples/abyss-framework/playtests/world-flythrough.desktop.playtest.json --target desktop --executable <pkg>`
 
 **Checkpoint:** pending
+
+## Smooth by default (2026-12-27, branch `feat/smooth-by-default`)
+
+João: "we should avoid performance issues at all costs, automatically if possible", and "make sure its specific and
+tells exactly where". `WorldCells` has its budget since Phase 1. These phases cover each game that loads work after the start.
+
+Measured in Omaha Beach (loaded PC, development build, use the order only): 158 ms for the first draw of a group of new
+meshes (80 ms of it in `writeBuffer`), 619 ms after a jump (275 ms in `writeTexture`), 100 to 196 ms for `mergeByMaterial`
+and `InstancedModel.build` in one block. The engine reported none of them: the hitch limit is 2000 ms.
+
+**Already shared on `develop`:** `addInSlices` and `yieldForLoading` spend one window per frame, sized from the time that
+the frame left free (`packages/core/src/streaming.ts`, `noteSliceFrame`). Phase 5 covers only the work outside that window.
+
+#### Phase 4: The engine reports each freeze and where it came from
+
+**Status:** IN PROGRESS
+**Files:** `packages/core/src/profiling/{frame-events,hitch-cause,freeze-report}.ts`, `frame-budget.ts`, `game-frame-loop.ts`, `telemetry.ts`, the C++ upload sites, `packages/playtest/src/evaluators/render-evidence.ts`.
+- [ ] A gap over 50 ms after the start is reported with its work, object, size and caller. A normal frame pays one comparison. proof: `freeze-report.spec.ts`
+- [ ] The engine labels its own costly work: geometry upload, texture upload, shader build, merge, instance build, projection build. proof: `freeze-report.spec.ts` and a native test
+- [ ] The `long-animation-frame` entries of the browser are joined to the freeze that they overlap, and a development run maps them to the source line. proof: `freeze-report.spec.ts`
+- [ ] The development telemetry gets one summary per cause: at most one send per 10 s and 20 per session. A built game keeps its last 50 freezes in memory and sends nothing. proof: `telemetry.spec.ts`
+- [ ] Playtest keys `maxFrameMs` and `maxFreezes`, both fail closed. proof: `pnpm --filter @threenative/playtest test`
+- [ ] AC-8 and AC-9 measured. proof: paired runs on the NVIDIA card
+
+#### Phase 5: One upload limit per frame
+
+**Status:** NOT STARTED
+- [ ] New geometry and textures after the start share one limit in C++. proof: native tests
+
+#### Phase 6: New things are on the GPU before the camera needs them
+
+**Status:** NOT STARTED
+- [ ] New geometry outside the view goes up over several frames. In view goes first. A camera cut or a covered screen lifts the limit. proof: native tests
+- [ ] A small model does not appear later (control). proof: native test and Omaha captures
+
+#### Phase 7: Merge and instance builds in slices
+
+**Status:** NOT STARTED
+- [ ] `mergeByMaterial` and `InstancedModel.build` have a form that yields to the loading window. proof: core tests
