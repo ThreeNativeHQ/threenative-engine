@@ -1,10 +1,23 @@
 import { gzipSync } from "node:zlib";
-import type { Accessor, Animation, AnimationChannel, Document, Node } from "@gltf-transform/core";
+import type {
+  Accessor,
+  Animation,
+  AnimationChannel,
+  Document,
+  GLTF,
+  Node,
+} from "@gltf-transform/core";
 import { PropertyType, getBounds } from "@gltf-transform/core";
-import { createGltfReader, createGltfWriter, readGltfDocument } from "../gltf-io.js";
+import { createGltfReader, readGltfDocument } from "../gltf-io.js";
 import { dropChannel } from "../passes/prune-rest-tracks.js";
 import { type IRawClip, POSE_STRIDE, type TAclCodec, aclCodec } from "./acl-codec.js";
-import { TNAnimationAcl, TN_ANIMATION_ACL, packedAnimationOf } from "./extension.js";
+import {
+  type IRigsDef,
+  type PackedAnimation,
+  TNAnimationAcl,
+  TN_ANIMATION_ACL,
+  packedAnimationOf,
+} from "./extension.js";
 
 /**
  * Packs a model's transform clips with ACL (PRD-1048).
@@ -512,10 +525,129 @@ export async function packAnimations(
 /** What holds an accessor that nothing reads: the document and the buffer it is stored in. */
 const KEY_OWNERS: ReadonlySet<string> = new Set([PropertyType.ROOT, PropertyType.BUFFER]);
 
-/** The clips of a finished GLB packed, or `input` itself when that would not make the download smaller. */
+interface IBytes {
+  buffer: number;
+  byteLength: number;
+  byteOffset?: number;
+}
+
+interface IClip {
+  readonly animation: Animation;
+  readonly channels: readonly AnimationChannel[];
+  /** What the clip held before this run. */
+  readonly held: PackedAnimation | null;
+}
+
+/** Points each newly packed clip of `json` at a buffer view past its last one, and returns their bytes. */
+function writeClips(
+  json: GLTF.IGLTF,
+  clips: readonly IClip[],
+  nodes: readonly Node[],
+): Uint8Array[] {
+  const rigs = [...((json.extensions?.[TN_ANIMATION_ACL] as IRigsDef | undefined)?.rigs ?? [])];
+  const first = json.bufferViews?.length ?? 0;
+  const added: Uint8Array[] = [];
+  for (const [index, { animation, channels, held }] of clips.entries()) {
+    const packed = packedAnimationOf(animation);
+    const def = json.animations?.[index];
+    if (packed === null || packed === held || def === undefined) continue;
+    if (added.length === 0)
+      rigs.push({ nodes: packed.listNodes().map((node) => nodes.indexOf(node)) });
+    def.extensions = {
+      ...def.extensions,
+      [TN_ANIMATION_ACL]: { bufferView: first + added.length, rig: rigs.length - 1 },
+    };
+    added.push(packed.getData());
+    const kept = def.channels.filter((_, channel) => channels[channel]?.isDisposed() === false);
+    const used = [...new Set(kept.map(({ sampler }) => sampler))];
+    const samplers = used.flatMap((sampler) => def.samplers[sampler] ?? []);
+    for (const channel of kept) channel.sampler = used.indexOf(channel.sampler);
+    // glTF allows no empty list.
+    const { channels: _channels, samplers: _samplers, ...rest } = def;
+    (json.animations as Partial<GLTF.IAnimation>[])[index] =
+      kept.length === 0 ? rest : { ...rest, channels: kept, samplers };
+  }
+  json.extensions = { ...json.extensions, [TN_ANIMATION_ACL]: { rigs } };
+  json.extensionsUsed = [...new Set([...(json.extensionsUsed ?? []), TN_ANIMATION_ACL])];
+  json.extensionsRequired = [...new Set([...(json.extensionsRequired ?? []), TN_ANIMATION_ACL])];
+  return added;
+}
+
+const viewsOf = (accessor: GLTF.IAccessor | undefined): number[] =>
+  [
+    accessor?.bufferView,
+    accessor?.sparse?.indices.bufferView,
+    accessor?.sparse?.values.bufferView,
+  ].filter((view) => view !== undefined);
+
+/** Makes each accessor of `dead`, and each buffer view only they read, a one-element stub. */
+function stubKeys(json: GLTF.IGLTF, dead: ReadonlySet<number>): void {
+  const { accessors = [], bufferViews = [] } = json;
+  const live = new Set(accessors.flatMap((def, at) => (dead.has(at) ? [] : viewsOf(def))));
+  for (const at of dead) {
+    for (const view of viewsOf(accessors[at]))
+      if (!live.has(view)) bufferViews[view] = { buffer: 0, byteLength: 1 };
+    accessors[at] = { componentType: 5126, count: 1, type: "SCALAR" };
+  }
+}
+
+/** The GLB of `json`, with the bytes its buffer views name in `binary` and then `added`. */
+function writeGlb(json: GLTF.IGLTF, binary: Buffer, added: readonly Uint8Array[]): Buffer {
+  const parts: Uint8Array[] = [];
+  let length = 0;
+  const append = (bytes: Uint8Array): number => {
+    const at = length;
+    const padding = -bytes.length & 3;
+    parts.push(bytes, Buffer.alloc(padding));
+    length += bytes.length + padding;
+    return at;
+  };
+  const views = json.bufferViews ?? [];
+  // A compressed view names its bytes in the extension, and an empty fallback buffer beside it.
+  for (const view of views)
+    for (const place of [view, ...Object.values(view.extensions ?? {})] as Partial<IBytes>[]) {
+      if (place.buffer !== 0 || place.byteLength === undefined) continue;
+      const offset = place.byteOffset ?? 0;
+      place.byteOffset = append(binary.subarray(offset, offset + place.byteLength));
+    }
+  for (const data of added)
+    views.push({ buffer: 0, byteLength: data.length, byteOffset: append(data) });
+  json.bufferViews = views;
+  json.buffers = [{ ...json.buffers?.[0], byteLength: length }, ...(json.buffers?.slice(1) ?? [])];
+  const text = Buffer.from(JSON.stringify(json));
+  const head = Buffer.concat([text, Buffer.alloc(-text.length & 3, " ")]);
+  const header = Buffer.from("glTF\x02\0\0\0\0\0\0\0\0\0\0\0JSON", "latin1");
+  header.writeUInt32LE(28 + head.length + length, 8);
+  header.writeUInt32LE(head.length, 12);
+  const chunk = Buffer.from("\0\0\0\0BIN\0", "latin1");
+  chunk.writeUInt32LE(length);
+  return Buffer.concat([header, head, chunk, ...parts]);
+}
+
+/**
+ * The clips of a finished GLB packed, or `input` itself when that would not make the download smaller.
+ *
+ * Only the clips change: every other block keeps its bytes, so whatever the last tool compressed stays
+ * as it left it. No index moves either, because an extension this package does not know may hold one.
+ */
 export async function packModelAnimations(input: Buffer): Promise<Buffer> {
   const document = await readGltfDocument(await createGltfReader(input), input);
+  const root = document.getRoot();
+  const nodes = root.listNodes();
+  const accessors = root.listAccessors();
+  const clips = root.listAnimations().map((animation) => ({
+    animation,
+    channels: animation.listChannels(),
+    held: packedAnimationOf(animation),
+  }));
   if ((await packAnimations(document)) === undefined) return input;
-  const output = Buffer.from(await (await createGltfWriter()).writeBinary(document));
+  const end = 20 + input.readUInt32LE(12);
+  const json = JSON.parse(input.subarray(20, end).toString("utf8")) as GLTF.IGLTF;
+  const keys = (json.animations ?? []).flatMap(({ samplers }) =>
+    (samplers ?? []).flatMap((sampler) => [sampler.input, sampler.output]),
+  );
+  const added = writeClips(json, clips, nodes);
+  stubKeys(json, new Set(keys.filter((key) => accessors[key]?.isDisposed())));
+  const output = writeGlb(json, input.subarray(end + 8), added);
   return gzipSync(output).length < gzipSync(input).length ? output : input;
 }

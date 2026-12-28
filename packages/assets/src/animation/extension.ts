@@ -69,7 +69,7 @@ interface IPackedAnimationDef {
   readonly rig: number;
 }
 
-interface IRigsDef {
+export interface IRigsDef {
   readonly rigs: { readonly nodes: readonly number[] }[];
 }
 

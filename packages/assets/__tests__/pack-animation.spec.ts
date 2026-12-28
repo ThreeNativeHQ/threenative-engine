@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Document, NodeIO } from "@gltf-transform/core";
+import { ALL_EXTENSIONS, EXTMeshoptCompression } from "@gltf-transform/extensions";
+import { MeshoptEncoder } from "meshoptimizer";
 import { describe, expect, it } from "vitest";
 import { packedAnimationOf } from "../src/animation/extension.js";
 import { packAnimations, packModelAnimations } from "../src/animation/pack.js";
@@ -19,6 +21,27 @@ interface ICooked {
 
 async function cook(source: Buffer, acl: boolean): Promise<ICooked> {
   return (await modelPass({ acl }).apply(source, "hero.glb")) as ICooked;
+}
+
+interface IView {
+  readonly byteLength: number;
+  readonly byteOffset?: number;
+  readonly extensions?: { readonly EXT_meshopt_compression?: IView };
+}
+
+const keysOf = (animation: { samplers?: { input: number; output: number }[] }): number[] =>
+  (animation.samplers ?? []).flatMap(({ input, output }) => [input, output]);
+
+/** A GLB's JSON, and the stored bytes of one of its buffer views. */
+function blocks(glb: Buffer) {
+  const end = 20 + glb.readUInt32LE(12);
+  const json = JSON.parse(glb.subarray(20, end).toString("utf8"));
+  const bytes = (index: number): string => {
+    const view: IView = json.bufferViews[index];
+    const { byteOffset = 0, byteLength } = view.extensions?.EXT_meshopt_compression ?? view;
+    return glb.subarray(end + 8 + byteOffset, end + 8 + byteOffset + byteLength).toString("base64");
+  };
+  return { bytes, json };
 }
 
 const read = async (bytes: Buffer): Promise<Document> =>
@@ -192,6 +215,44 @@ describe("packModelAnimations", () => {
     expect(after).toEqual(before);
     const clips = (await read(packed)).getRoot().listAnimations();
     expect(clips.every((animation) => packedAnimationOf(animation) !== null)).toBe(true);
+  });
+
+  it("keeps the bytes and the place of every block that is not a key", async () => {
+    // What a game's own tools leave: meshopt blocks in an order and at a level this package does not write.
+    await MeshoptEncoder.ready;
+    const document = await read(await readFile(MANNEQUIN));
+    const step = document.getRoot().listAnimations()[0]?.listSamplers()[0];
+    step?.setInterpolation("STEP");
+    document
+      .createExtension(EXTMeshoptCompression)
+      .setRequired(true)
+      .setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.FILTER });
+    const source = Buffer.from(
+      await new NodeIO()
+        .registerExtensions(ALL_EXTENSIONS)
+        .registerDependencies({ "meshopt.encoder": MeshoptEncoder })
+        .writeBinary(document),
+    );
+    const packed = await packModelAnimations(source);
+    expect(packed.length).toBeLessThan(source.length);
+    const [before, after] = [source, packed].map(blocks);
+    const keys = new Set(before?.json.animations.flatMap(keysOf));
+    const left = new Set(after?.json.animations.flatMap(keysOf));
+    expect(left.size).toBe(2);
+    let compared = 0;
+    for (const [at, accessor] of (before?.json.accessors ?? []).entries()) {
+      if (keys.has(at) && !left.has(at)) continue;
+      expect(after?.json.accessors[at]).toEqual(accessor);
+      expect(after?.bytes(accessor.bufferView)).toEqual(before?.bytes(accessor.bufferView));
+      compared += 1;
+    }
+    expect(compared).toBeGreaterThan(5);
+    for (const field of ["nodes", "meshes", "skins", "materials", "scenes"] as const)
+      expect(after?.json[field]).toEqual(before?.json[field]);
+    const clips = (await read(packed)).getRoot().listAnimations();
+    expect(clips.every((animation) => packedAnimationOf(animation) !== null)).toBe(true);
+    expect(clips[0]?.listChannels()).toHaveLength(1);
+    expect(await packModelAnimations(packed)).toBe(packed);
   });
 
   it("returns the file it was given when there is nothing to gain", async () => {
