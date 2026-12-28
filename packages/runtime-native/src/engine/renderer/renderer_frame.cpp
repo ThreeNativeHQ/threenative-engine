@@ -433,7 +433,6 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         throw std::logic_error("TN_RENDER_THREAD_BATON: a frame was planned before the previous one was encoded");
     if (!compilation && ownsPassTimer_) {
         textures_->frameUploadBytes = 0;
-        textures_->geometryAtFrame = geometry_->cache.stats().bytesUploaded;
         textures_->frameUploadTime = {};
         textures_->allocatedUploadSlot = false;
         textures_->limitUpload = revealed_;

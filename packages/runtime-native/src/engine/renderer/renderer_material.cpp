@@ -866,11 +866,8 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
     // draw ever samples a missing texture: a placeholder painted wings white and hid transparent hulls.
     const auto budgeted = [&] { return deferUpload && record.view != nullptr; };
     const auto rowsAllowed = [&](uint32_t wanted, uint32_t rowBytes) {
+        constexpr uint64_t byteLimit = 4u * 1024 * 1024;
         if (!budgeted()) return wanted;
-        // Geometry of this frame takes from the same limit, at most half of it: a game that rewrites geometry in each
-        // frame must not stop its textures.
-        constexpr uint64_t whole = 4u * 1024 * 1024;
-        const uint64_t byteLimit = whole - std::min(whole / 2, geometry_->cache.stats().bytesUploaded - textures_->geometryAtFrame);
         if (textures_->frameUploadTime >= std::chrono::milliseconds(2) ||
             textures_->frameUploadBytes >= byteLimit) return 0u;
         const uint32_t paddedRow = (rowBytes + 255) & ~255u;

@@ -476,7 +476,6 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_skinned_decline_cadence=skinned_decline_cadence
         native_engine_skinned_crowd_beside_exact_draws=skinned_crowd_beside_exact_draws
         native_engine_empty_instanced_sets_are_not_projected=empty_instanced_sets_are_not_projected
-        native_engine_unseen_meshes_are_ready_before_they_show=unseen_meshes_are_ready_before_they_show
         native_engine_hidden_precache_visits_what_it_compiles=hidden_precache_visits_what_it_compiles
         native_engine_node_textures_leave_the_database=node_textures_leave_the_database
         native_engine_node_textures_leave_the_renderer=node_textures_leave_the_renderer
