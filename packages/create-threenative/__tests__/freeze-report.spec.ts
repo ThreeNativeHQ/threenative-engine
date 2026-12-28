@@ -110,10 +110,10 @@ describe("the freeze report", () => {
   it("writes one row for the repeats of a cause in one batch, and never a function it did not see", async () => {
     const store = createFreezeStore(root, host);
     const same = freeze({ cause: "unsampled", events: undefined });
-    await store.add(batch({ freezes: [same, { ...same, gapMs: 300 }, { ...same, gapMs: 60 }] }));
+    await store.add(batch({ freezes: [same, { ...same, gapMs: 300 }, { ...same, gapMs: 160 }] }));
     const rows = readFileSync(log(), "utf8").trim().split("\n");
     expect(rows).toHaveLength(2); // the places of the run, and the cause
-    expect(report()).toContain("300 ms worst, 3 times, 556 ms total");
+    expect(report()).toContain("300 ms worst, 3 times, 656 ms total");
     expect(report()).toContain("## No cause found");
   });
 
@@ -236,15 +236,39 @@ describe("the freeze report", () => {
         phase: { ms: 62.9, name: "render" },
       });
     await createFreezeStore(root, host).add(
-      batch({ freezes: [stalled("plainHouses", 3, 129), stalled("dress", 1, 92)] }),
+      batch({ freezes: [stalled("plainHouses", 3, 129), stalled("dress", 1, 112)] }),
     );
-    expect(report()).toContain("### 1. NEW, from this branch: 129 ms worst, 2 times, 221 ms total");
+    expect(report()).toContain("### 1. NEW, from this branch: 129 ms worst, 2 times, 241 ms total");
     expect(report()).toContain("Where: render, no single function");
     expect(report()).toContain(
       "largest parts: render 62.9 ms, plainHouses (src/trevieres.ts:3) 9.9 ms",
     );
     expect(report()).toContain("Fix to try: open the game with `?tnFrameSpans=1`");
     expect(report()).not.toMatch(/### 2\.|## No cause found|Where: (?:plainHouses|dress)/u);
+  });
+
+  it("names no culprit for a short freeze: about, its samples and its three largest parts", async () => {
+    const short = (gapMs: number, name: string) =>
+      freeze({
+        cause: "phase.render",
+        events: [{ bytes: 9_000_000, cause: "texture.upload", label: "sand", ms: 16, objects: 9 }],
+        gapMs,
+        hot: [{ line: 3, ms: 24, name, url: "http://127.0.0.1:5173/src/trevieres.ts" }],
+        idleMs: 9,
+        path: [{ line: 3, ms: 40, name, url: "http://127.0.0.1:5173/src/trevieres.ts" }],
+        phase: { ms: 50, name: "render" },
+        samples: 10,
+      });
+    await createFreezeStore(root, host).add(
+      batch({ freezes: [short(100, "plainHouses"), short(92, "dress")] }),
+    );
+    expect(report()).toContain("## Short freezes, about");
+    expect(report()).toContain(
+      '- 100 ms worst, 2 times, 192 ms total, at beach 0,-128: about, from 10 samples; largest parts: render 50 ms, plainHouses (src/trevieres.ts:3) 40 ms, texture.upload "sand" 16 ms',
+    );
+    expect(report()).not.toMatch(/Where:|Fix to try|dress/u);
+    await createFreezeStore(root, host).add(batch({ freezes: [short(110, "plainHouses")] }));
+    expect(report()).toContain("Where: plainHouses (src/trevieres.ts:3)");
   });
 
   it("does not lend the share of a browser call to a function of the game", async () => {
@@ -256,7 +280,7 @@ describe("the freeze report", () => {
             events: [
               { bytes: 72_600_000, cause: "texture.upload", label: "sand", ms: 16.45, objects: 9 },
             ],
-            gapMs: 100,
+            gapMs: 120,
             hot: [
               { ms: 25, name: "copyExternalImageToTexture" },
               {
@@ -301,7 +325,7 @@ describe("the freeze report", () => {
               },
               { cause: "shader.build", label: "leaves", ms: 5.97, objects: 1 },
             ],
-            gapMs: 67,
+            gapMs: 140,
             hot: [part("plainHouses", 5.6)],
           }),
         ],
@@ -329,7 +353,7 @@ describe("the freeze report", () => {
           freeze({
             cause: "phase.update",
             events: [],
-            gapMs: 92,
+            gapMs: 120,
             hot: [at("fall", 136, 12.3), at("plainHouses", 3, 9)],
             path: [at("plainHouses", 3, 64)],
           }),
@@ -337,7 +361,7 @@ describe("the freeze report", () => {
       }),
     );
     expect(report()).toContain(
-      "show this function for 64 of 92 ms; largest parts of the gap: fall (src/trevieres.ts:136) 12.3 ms",
+      "show this function for 64 of 120 ms; largest parts of the gap: fall (src/trevieres.ts:136) 12.3 ms",
     );
   });
 

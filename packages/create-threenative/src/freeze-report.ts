@@ -31,6 +31,8 @@ const TOP = 10;
 const SLOW_FN_SHARE = 0.25;
 /** Two samples of the browser, about 10 ms each: below that, a function was only there by chance. */
 const SAMPLED_MS = 20;
+/** Below this, a freeze has about ten samples or fewer: its parts can be listed, but none is the culprit. */
+const NAMED_MS = 110;
 const NO_BRANCH = "no branch";
 const FEWER_DRAWS =
   "fewer separate draws: bake still scenery with mergeByMaterialAsync and repeat models with InstancedModel";
@@ -107,6 +109,8 @@ interface IRow {
   readonly lostMs?: number;
   /** Nothing measured says what to change. */
   readonly noCause?: true;
+  /** A short freeze: its `why` lists parts, and names no place. */
+  readonly about?: true;
   readonly fn?: string;
   readonly file?: string;
   readonly line?: number;
@@ -315,13 +319,17 @@ function markdown(root: string, rows: readonly IRow[], branch: string, main: Rea
     );
   };
   // What a player sees as a stop comes first; a slow place is felt less, and what has no cause cannot be fixed yet.
-  const named = open.filter(({ worst }) => worst.noCause !== true);
+  const named = open.filter(({ worst }) => worst.noCause !== true && worst.about !== true);
   const freezes = named.filter(({ worst }) => worst.slow !== true).slice(0, TOP);
   if (freezes.length > 0) lines.push("", "## Freezes, by the time lost");
   freezes.forEach(entry);
   const slow = named.filter(({ worst }) => worst.slow === true).slice(0, TOP / 2);
   if (slow.length > 0) lines.push("", "## Slow places");
   slow.forEach(entry);
+  const line = ({ rows: seen, total, worst }: ICause): string =>
+    `- ${worst.ms} ms worst, ${timesOf(seen)} times, ${Math.round(total)} ms total, at ${worst.place}: ${worst.why}`;
+  const short = open.filter(({ worst }) => worst.about === true).slice(0, TOP / 2);
+  if (short.length > 0) lines.push("", "## Short freezes, about", ...short.map(line));
   const unknown = open.filter(({ worst }) => worst.noCause === true).slice(0, TOP / 2);
   if (unknown.length > 0)
     lines.push(
@@ -329,10 +337,7 @@ function markdown(root: string, rows: readonly IRow[], branch: string, main: Rea
       "## No cause found",
       "Take a profile before you change code for these: open the game with `?tnFreezeStacks=1`, or run the playtest with `--cpu-prof`.",
     );
-  for (const { rows: seen, total, worst } of unknown)
-    lines.push(
-      `- ${worst.ms} ms worst, ${timesOf(seen)} times, ${Math.round(total)} ms total, at ${worst.place}: ${worst.why}`,
-    );
+  lines.push(...unknown.map(line));
   const fixed = here.filter(({ state }) => state === "fixed");
   if (fixed.length > 0) lines.push("");
   for (const { worst } of fixed.slice(0, TOP))
@@ -497,6 +502,50 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
             `${number(work.ms, "ms")} ms`,
           ].join(", ");
     const camera = list(from.camera, "camera", 3).map((metre) => Math.round(Number(metre)));
+    const key = [
+      waited ? "wait" : (found?.fn ?? ""),
+      engine === undefined ? cause : text(engine.cause),
+      area,
+    ].join("|");
+    if (ms < NAMED_MS) {
+      const took = from.phase === undefined ? undefined : fields(from.phase, "phase");
+      const frames = [
+        ...path_.filter(({ name }) => found?.file !== undefined && name === found.fn).slice(0, 1),
+        ...hot,
+      ];
+      const named = await partsOf(frames, undefined);
+      const parts = [
+        { ms: idle, part: `no script ran ${Math.round(idle)} ms` },
+        ...(took === undefined
+          ? []
+          : [
+              { ms: number(took.ms, "ms"), part: `${text(took.name)} ${number(took.ms, "ms")} ms` },
+            ]),
+        ...events.map((sent) => ({
+          ms: number(sent.ms, "ms"),
+          part: `${text(sent.cause)}${sent.label === undefined ? "" : ` "${text(sent.label)}"`} ${number(sent.ms, "ms")} ms`,
+        })),
+        ...frames.flatMap((frame, at) =>
+          frames.findIndex(({ name }) => name === frame.name) === at
+            ? [{ ms: frame.ms ?? 0, part: named[at] ?? "" }]
+            : [],
+        ),
+      ]
+        .filter((part) => part.ms > 0)
+        .sort((a, b) => b.ms - a.ms)
+        .slice(0, 3);
+      return {
+        about: true as const,
+        fix: "not sure: too short for one cause, start with the longer freezes",
+        fn: "not sure",
+        hidden: from.hidden === true,
+        key: event === undefined ? `about|${area}` : key,
+        ms: Math.round(ms),
+        place: area,
+        what: "",
+        why: `about${from.samples === undefined ? "" : `, from ${number(from.samples, "samples")} samples`}; ${parts.length === 0 ? "nothing measured its parts" : `largest parts: ${parts.map(({ part }) => part).join(", ")}`}`,
+      };
+    }
     return {
       fix: waited
         ? work === undefined
@@ -514,11 +563,7 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
                 ? "move this work to the load, or split it with yieldForLoading or addInSlices"
                 : "take a profile first: open the game with `?tnFreezeStacks=1`, or run the playtest with `--cpu-prof`",
       hidden: from.hidden === true,
-      key: [
-        waited ? "wait" : (found?.fn ?? ""),
-        engine === undefined ? cause : text(engine.cause),
-        area,
-      ].join("|"),
+      key,
       ms: Math.round(ms),
       place: area,
       what: [what, camera.length === 3 ? `camera ${camera.join(" ")}` : ""]

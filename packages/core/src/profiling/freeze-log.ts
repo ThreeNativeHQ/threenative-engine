@@ -44,6 +44,8 @@ export interface IFreeze extends IHitchCause {
   readonly layoutMs?: number;
   /** Milliseconds of the gap in which the page ran no script: the wait was in another process. */
   readonly idleMs?: number;
+  /** How many samples of the browser `idleMs`, `path` and `hot` rest on: few of them make a guess. */
+  readonly samples?: number;
   /** The functions that were on the stack for most of the gap, outermost first. */
   readonly path?: readonly IFreezeFrame[];
   /** The game's functions with the most samples in the gap, for a gap that no single one held. */
@@ -427,7 +429,7 @@ function pathOf(
   trace: IProfilerTrace | undefined,
   from: number,
   to: number,
-): Pick<IFreeze, "path" | "idleMs" | "hot"> {
+): Pick<IFreeze, "path" | "idleMs" | "hot" | "samples"> {
   if (trace === undefined) return {};
   const samples = trace.samples.filter(
     ({ stackId, timestamp }) => timestamp > from && timestamp <= to && !isSampler(trace, stackId),
@@ -473,6 +475,7 @@ function pathOf(
     );
   const idle = samples.filter(({ stackId }) => stackId === undefined).length;
   return {
+    samples: samples.length,
     ...(idle === 0 ? {} : { idleMs: Math.round(((to - from) * idle) / samples.length) }),
     ...(path.length === 0 ? {} : { path }),
     ...hotOf({ ...trace, samples }, to - from),

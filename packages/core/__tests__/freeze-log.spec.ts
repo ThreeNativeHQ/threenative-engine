@@ -222,6 +222,7 @@ describe("FreezeLog", () => {
     await vi.advanceTimersByTimeAsync(1_100);
     expect(freezes.recent()[0]).toMatchObject({
       idleMs: 60,
+      samples: 10,
       path: [
         { ms: 40, name: "tick" },
         { column: 8, line: 84, ms: 40, name: "plainHouses" },
