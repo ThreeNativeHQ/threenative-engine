@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FRAME_HITCH_MARKER, FrameBudget } from "../src/frame-budget.js";
 import { SPANS, SpanRecorder, setSpanRecorder } from "../src/profiling/Spans.js";
 import {
@@ -56,7 +56,10 @@ function setup(): {
 
 const NORMAL: IFrame = { presented: 16, render: 4, update: 2 };
 
-afterEach(() => setSpanRecorder(undefined));
+afterEach(() => {
+  setSpanRecorder(undefined);
+  vi.unstubAllGlobals();
+});
 
 describe("TN_FRAME_HITCH attribution", () => {
   it("names the engine event that covered most of the gap, with its objects and a fix", () => {
@@ -86,6 +89,28 @@ describe("TN_FRAME_HITCH attribution", () => {
       { cause: "renderProjection.build", ms: 40, objects: 484 },
     ]);
     expect(String(hitch?.hint)).toContain("userData.batch");
+  });
+
+  it("asks the engine what it sent and built, once and only after a freeze", () => {
+    const asked: number[] = [];
+    vi.stubGlobal("__tnFrameWork", (ms: number) => {
+      asked.push(ms);
+      return "geometry\t2061.50\t3400000\t12\thedge row 7\nshader\t9.00\t0\t2\troof\n";
+    });
+    const { budget, clock, lines } = setup();
+    for (let frame = 0; frame < 5; frame += 1) drive(budget, clock, NORMAL);
+    expect(asked).toEqual([]);
+    drive(budget, clock, { ...NORMAL, render: 2_350 });
+    drive(budget, clock, { ...NORMAL, presented: 2_400 });
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toBeGreaterThanOrEqual(2_400);
+    expect(hitches(lines)[0]).toMatchObject({
+      cause: "geometry.upload",
+      events: [
+        { bytes: 3_400_000, calls: 12, cause: "geometry.upload", label: "hedge row 7", ms: 2_061.5 },
+        { calls: 2, cause: "shader.build", label: "roof", ms: 9 },
+      ],
+    });
   });
 
   it("reports an unmeasured gap as unsampled, never as the callback's cause", () => {

@@ -32,6 +32,9 @@ const CLEAN_RUNS = 3;
 /** Load per core from which a freeze may be the computer's and not the game's. */
 const BUSY_SHARE = 0.6;
 
+/** Packages, and Vite's prebuilt copies of them wherever a game keeps that cache. */
+const NOT_THE_GAME = /\/(?:node_modules|\.vite)\//u;
+
 /** What the store asks of the machine. Tests replace it. */
 export interface IFreezeHost {
   readonly now: () => number;
@@ -72,7 +75,10 @@ interface IRow {
   readonly areas?: readonly string[];
   readonly key?: string;
   readonly slow?: true;
+  /** The longest one, for a row that counts several. */
   readonly ms?: number;
+  readonly count?: number;
+  readonly totalMs?: number;
   readonly durationMs?: number;
   readonly fn?: string;
   readonly file?: string;
@@ -189,7 +195,7 @@ function causesOf(rows: readonly IRow[]): { causes: ICause[]; noisy: number } {
     const quiet = all.filter((row) => !row.noisy);
     const last = all.at(-1);
     if (quiet.length === 0 || last === undefined) {
-      noisy += all.length;
+      noisy += timesOf(all);
       continue;
     }
     const seenIn = new Set(all.map((row) => row.run));
@@ -203,12 +209,15 @@ function causesOf(rows: readonly IRow[]): { causes: ICause[]; noisy: number } {
       last,
       rows: all,
       state: between(last.at, Number.POSITIVE_INFINITY) ? "fixed" : back ? "back" : "open",
-      total: all.reduce((sum, row) => sum + (row.durationMs ?? row.ms ?? 0), 0),
+      total: all.reduce((sum, row) => sum + (row.durationMs ?? row.totalMs ?? row.ms ?? 0), 0),
       worst: all.reduce((worst, row) => ((row.ms ?? 0) > (worst.ms ?? 0) ? row : worst)),
     });
   }
   return { causes: causes.sort((a, b) => b.total - a.total), noisy };
 }
+
+const timesOf = (rows: readonly IRow[]): number =>
+  rows.reduce((sum, { count = 1 }) => sum + count, 0);
 
 /** Whether the code a cause names is still there. A place outside the project cannot be checked. */
 function stillThere(root: string, { file, fn }: IRow): boolean {
@@ -220,7 +229,7 @@ function stillThere(root: string, { file, fn }: IRow): boolean {
 }
 
 const whereOf = (row: IRow): string =>
-  `${row.fn || "a function without a name"}${row.file === undefined ? "" : ` (${row.file}:${row.line})`}`;
+  `${row.fn === undefined ? "no function measured" : row.fn || "a function without a name"}${row.file === undefined ? "" : ` (${row.file}:${row.line})`}`;
 
 function markdown(root: string, rows: readonly IRow[], branch: string, main: ReadonlySet<string>) {
   const { causes, noisy } = causesOf(rows);
@@ -245,7 +254,7 @@ function markdown(root: string, rows: readonly IRow[], branch: string, main: Rea
     const size =
       worst.slow === true
         ? `${worst.ms} ms a frame for ${Math.round((worst.durationMs ?? 0) / 1_000)} s`
-        : `${worst.ms} ms worst, ${seen.length} times, ${Math.round(total)} ms total`;
+        : `${worst.ms} ms worst, ${timesOf(seen)} times, ${Math.round(total)} ms total`;
     lines.push(
       "",
       `## ${at + 1}. ${label}: ${size}`,
@@ -317,10 +326,10 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
   };
 
   const position = async (frame: IFrame): Promise<IPosition | undefined> => {
-    if (frame.url.includes("/node_modules/")) return undefined;
+    if (NOT_THE_GAME.test(frame.url)) return undefined;
     const mapped = await host.map?.(frame.url, frame.line, frame.column);
     const file = mapped?.file ?? projectFile(root, frame.url);
-    if (file === undefined || file.includes("node_modules/")) return undefined;
+    if (file === undefined || NOT_THE_GAME.test(`/${file}`)) return undefined;
     return { file, line: mapped?.line ?? frame.line };
   };
 
@@ -347,33 +356,49 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
     const stack = stackOf(event?.at);
     const found = await owner(stack.length > 0 ? stack : path_);
     const sampled = event === undefined && found?.ms !== undefined;
+    const idle = from.idleMs === undefined ? 0 : number(from.idleMs, "idleMs");
+    const waited = event === undefined && idle > ms / 2;
+    // A large upload costs the page little and its graphics process a lot, so a wait names what was sent.
+    const megabytes = (work: Record<string, unknown>): number =>
+      work.bytes === undefined ? 0 : number(work.bytes, "bytes") / 1e6;
+    const work = event ?? (waited ? events.find((sent) => megabytes(sent) >= 1) : undefined);
     const what =
-      event === undefined
+      work === undefined
         ? ""
-        : `${cause}${event.label === undefined ? "" : ` "${text(event.label)}"`}, ${number(event.objects, "objects")} objects, ${number(event.ms, "ms")} ms`;
+        : [
+            `${text(work.cause)}${work.label === undefined ? "" : ` "${text(work.label)}"`}`,
+            `${number(work.objects, "objects")} objects`,
+            ...(megabytes(work) < 0.1 ? [] : [`${Math.round(megabytes(work) * 10) / 10} MB`]),
+            `${number(work.ms, "ms")} ms`,
+          ].join(", ");
     const camera = list(from.camera, "camera", 3).map((metre) => Math.round(Number(metre)));
     return {
-      fix:
-        cause !== "unsampled"
+      fix: waited
+        ? work === undefined
+          ? "nothing in the page's code held this gap and the engine sent nothing large: compare the `gpu` part of a slow place, or take a browser performance trace"
+          : "send less in one frame: attach built objects with addInSlices, send pictures during the load with uploadTextures"
+        : cause !== "unsampled"
           ? text(from.hint, 300) || "move this work to the load, or split it with yieldForLoading"
           : sampled
             ? "move this work to the load, or split it with yieldForLoading or addInSlices"
             : "take a profile first: open the game with `?tnFreezeStacks=1`, or run the playtest with `--cpu-prof`",
       hidden: from.hidden === true,
-      key: [found?.fn ?? "", cause, area].join("|"),
+      key: [waited ? "wait" : (found?.fn ?? ""), cause, area].join("|"),
       ms: Math.round(ms),
       place: area,
       what: [what, camera.length === 3 ? `camera ${camera.join(" ")}` : ""]
         .filter(Boolean)
         .join(", "),
-      why: sampled
-        ? `the browser's call stack samples show this function for ${found?.ms} of ${Math.round(ms)} ms`
-        : cause === "unsampled"
-          ? `unsampled: nothing measured ${Math.round(number(from.unsampledMs, "unsampledMs"))} of ${Math.round(ms)} ms`
-          : event === undefined
-            ? `measured: ${cause} held most of ${Math.round(ms)} ms`
-            : `measured: ${cause} took ${Math.round(number(event.ms, "ms"))} of ${Math.round(ms)} ms`,
-      ...place(found),
+      why: waited
+        ? `the page ran no script for ${Math.round(idle)} of ${Math.round(ms)} ms, so the wait was in the browser's graphics process or the display`
+        : sampled
+          ? `the browser's call stack samples show this function for ${found?.ms} of ${Math.round(ms)} ms`
+          : cause === "unsampled"
+            ? `unsampled: nothing measured ${Math.round(number(from.unsampledMs, "unsampledMs"))} of ${Math.round(ms)} ms`
+            : event === undefined
+              ? `measured: ${cause} held most of ${Math.round(ms)} ms`
+              : `measured: ${cause} took ${Math.round(number(event.ms, "ms"))} of ${Math.round(ms)} ms`,
+      ...(waited ? { fn: "no function of the page" } : place(found)),
     };
   };
 
@@ -423,16 +448,43 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
       save([
         ...readRows(log),
         ...(areas.length === 0 ? [] : [{ ...base, areas, noisy: busy }]),
-        ...found.map((row): IRow => {
-          const { hidden, ...rest } = { hidden: false, ...row };
-          return { ...base, ...rest, noisy: busy || hidden, ...(search === "" ? {} : { search }) };
-        }),
+        ...merged(
+          found.map((row): IRow => {
+            const { hidden, ...rest } = { hidden: false, ...row };
+            return {
+              ...base,
+              ...rest,
+              noisy: busy || hidden,
+              ...(search === "" ? {} : { search }),
+            };
+          }),
+        ),
       ]);
     },
     clean() {
       if (plain() && existsSync(log)) save(readRows(log));
     },
   };
+}
+
+/** One row for each cause of a batch: a run that is slow throughout would else fill the log by itself. */
+function merged(rows: readonly IRow[]): IRow[] {
+  const byKey = new Map<string, IRow>();
+  for (const row of rows) {
+    const key = `${row.key} ${row.noisy}`;
+    const same = byKey.get(key);
+    if (same === undefined) {
+      byKey.set(key, row);
+      continue;
+    }
+    const worst = (row.ms ?? 0) > (same.ms ?? 0) ? row : same;
+    byKey.set(key, {
+      ...worst,
+      count: (same.count ?? 1) + 1,
+      totalMs: (same.totalMs ?? same.ms ?? 0) + (row.ms ?? 0),
+    });
+  }
+  return [...byKey.values()];
 }
 
 function place(found: { fn: string; file?: string; line?: number } | undefined) {

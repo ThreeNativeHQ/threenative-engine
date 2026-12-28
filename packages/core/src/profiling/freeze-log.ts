@@ -41,6 +41,8 @@ export interface IFreeze extends IHitchCause {
   readonly scripts?: readonly IFreezeFrame[];
   /** Milliseconds of forced style and layout work inside those scripts. */
   readonly layoutMs?: number;
+  /** Milliseconds of the gap in which the page ran no script: the wait was in another process. */
+  readonly idleMs?: number;
   /** The functions that were on the stack for most of the gap, outermost first. */
   readonly path?: readonly IFreezeFrame[];
 }
@@ -334,7 +336,10 @@ function longFrameOf(
   };
 }
 
-/** Who the samples of a slow window belong to: the deepest function outside `node_modules`, else the leaf. */
+/** Packages, and Vite's prebuilt copies of them wherever a game keeps that cache. */
+const NOT_THE_GAME = /\/(?:node_modules|\.vite)\//u;
+
+/** Who the samples of a slow window belong to: the deepest function of the game itself, else the leaf. */
 function hotOf(trace: IProfilerTrace | undefined, frameMs: number): Pick<ISlowWindow, "hot"> {
   if (trace === undefined || trace.samples.length === 0) return {};
   const counts = new Map<number, number>();
@@ -346,7 +351,7 @@ function hotOf(trace: IProfilerTrace | undefined, frameMs: number): Pick<ISlowWi
       owner ??= frameId;
       const resource = trace.frames[frameId]?.resourceId;
       const url = resource === undefined ? "" : (trace.resources[resource] ?? "");
-      if (url === "" || url.includes("/node_modules/")) continue;
+      if (url === "" || NOT_THE_GAME.test(url)) continue;
       owner = frameId;
       break;
     }
@@ -382,7 +387,7 @@ function pathOf(
   trace: IProfilerTrace | undefined,
   from: number,
   to: number,
-): Pick<IFreeze, "path"> {
+): Pick<IFreeze, "path" | "idleMs"> {
   if (trace === undefined) return {};
   const samples = trace.samples.filter(({ timestamp }) => timestamp > from && timestamp <= to);
   if (samples.length === 0) return {};
@@ -405,5 +410,9 @@ function pathOf(
     .flatMap(([id, { count }]) =>
       namedFrame(trace, id, Math.round(((to - from) * count) / samples.length)),
     );
-  return path.length === 0 ? {} : { path };
+  const idle = samples.filter(({ stackId }) => stackId === undefined).length;
+  return {
+    ...(idle === 0 ? {} : { idleMs: Math.round(((to - from) * idle) / samples.length) }),
+    ...(path.length === 0 ? {} : { path }),
+  };
 }

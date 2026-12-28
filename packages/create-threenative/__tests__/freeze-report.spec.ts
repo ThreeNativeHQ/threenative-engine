@@ -107,6 +107,46 @@ describe("the freeze report", () => {
     expect(report()).not.toContain("guess");
   });
 
+  it("writes one row for the repeats of a cause in one batch, and never a function it did not see", async () => {
+    const store = createFreezeStore(root, host);
+    const same = freeze({ cause: "unsampled", events: undefined });
+    await store.add(batch({ freezes: [same, { ...same, gapMs: 300 }, { ...same, gapMs: 60 }] }));
+    const rows = readFileSync(log(), "utf8").trim().split("\n");
+    expect(rows).toHaveLength(2); // the places of the run, and the cause
+    expect(report()).toContain("300 ms worst, 3 times, 556 ms total");
+    expect(report()).toContain("Where: no function measured");
+  });
+
+  it("does not take the prebuilt engine for the game, wherever Vite keeps its cache", async () => {
+    mkdirSync(path.join(root, ".vite", "deps"), { recursive: true });
+    writeFileSync(path.join(root, ".vite", "deps", "core.js"), "function mergeByMaterial() {}");
+    const [event] = freeze().events;
+    const at = event?.at.replace("/node_modules/.vite/", "/.vite/");
+    const store = createFreezeStore(root, host);
+    await store.add(batch({ freezes: [freeze({ events: [{ ...event, at }] })] }));
+    expect(report()).toContain("plainHouses (src/trevieres.ts:4)");
+  });
+
+  it("says when the page only waited, so the time is in the graphics process", async () => {
+    const store = createFreezeStore(root, host);
+    await store.add(
+      batch({
+        freezes: [freeze({ cause: "unsampled", events: undefined, gapMs: 133, idleMs: 120 })],
+      }),
+    );
+    expect(report()).toContain("the page ran no script for 120 of 133 ms");
+    expect(report()).toContain("graphics process");
+  });
+
+  it("says what the engine sent in a gap in which the page only waited", async () => {
+    const store = createFreezeStore(root, host);
+    const sent = { bytes: 34_000_000, calls: 12, cause: "geometry.upload", ms: 6, objects: 12 };
+    const events = [{ ...sent, label: "hedge row 7" }];
+    await store.add(batch({ freezes: [freeze({ cause: "unsampled", events, idleMs: 180 })] }));
+    expect(report()).toContain('geometry.upload "hedge row 7", 12 objects, 34 MB, 6 ms');
+    expect(report()).toContain("addInSlices");
+  });
+
   it("lists steady slowness with its largest costs", async () => {
     const store = createFreezeStore(root, host);
     await store.add(

@@ -4,7 +4,7 @@ import { noteFrameEvent } from "../src/profiling/frame-events.js";
 import { FreezeLog, type IFreeze } from "../src/profiling/freeze-log.js";
 
 /** A budget with its freeze log, on a hand-driven clock. */
-function setup(options: { print?: boolean; reportEvery?: number } = {}) {
+function setup(options: { print?: boolean; reportEvery?: number; stacks?: boolean } = {}) {
   const lines: string[] = [];
   const posts: Array<{ url: string; body: { freezes: IFreeze[] } }> = [];
   const freezes = new FreezeLog({
@@ -13,6 +13,7 @@ function setup(options: { print?: boolean; reportEvery?: number } = {}) {
       posts.push({ body: JSON.parse(body), url });
       return Promise.resolve(true);
     },
+    ...(options.stacks === undefined ? {} : { stacks: options.stacks }),
     ...(options.print === false ? {} : { print: (line: string) => lines.push(line) }),
   });
   const budget = new FrameBudget({
@@ -166,5 +167,42 @@ describe("FreezeLog", () => {
         ],
       },
     ]);
+  });
+
+  it("reads the browser's samples: who held the gap, and how long the page only waited", async () => {
+    const origin = "http://127.0.0.1:5173";
+    // 10 samples in the 100 ms gap: 4 in the game's function under the engine's loop, 6 with no script at all.
+    const trace = {
+      frames: [
+        { column: 2, line: 9, name: "tick", resourceId: 0 },
+        { column: 8, line: 84, name: "plainHouses", resourceId: 1 },
+      ],
+      resources: [`${origin}/.vite/deps/@threenative_core.js?v=1`, `${origin}/src/trevieres.ts`],
+      samples: Array.from({ length: 10 }, (_, at) => ({
+        timestamp: 25 + at * 10,
+        ...(at < 4 ? { stackId: 1 } : {}),
+      })),
+      stacks: [{ frameId: 0 }, { frameId: 1, parentId: 0 }],
+    };
+    vi.stubGlobal(
+      "Profiler",
+      class {
+        addEventListener(): void {}
+        stop() {
+          return Promise.resolve(trace);
+        }
+      },
+    );
+    const { frame, freezes } = setup({ stacks: true });
+    frame();
+    frame(100);
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(freezes.recent()[0]).toMatchObject({
+      idleMs: 60,
+      path: [
+        { ms: 40, name: "tick" },
+        { column: 8, line: 84, ms: 40, name: "plainHouses" },
+      ],
+    });
   });
 });

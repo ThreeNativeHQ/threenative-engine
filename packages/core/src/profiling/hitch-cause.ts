@@ -8,6 +8,8 @@ export interface IHitchEvent {
   readonly objects: number;
   /** Calls added up in `ms`, when there was more than one. */
   readonly calls?: number;
+  /** Bytes the engine sent to the graphics card. */
+  readonly bytes?: number;
   /** What the longest call worked on. */
   readonly label?: string;
   /** The functions above the engine's own note, for a call long enough to keep its stack. */
@@ -58,6 +60,12 @@ export const HITCH_HINTS: Readonly<Record<string, string>> = {
     "AutoBatch merged a large settled subtree in one frame; add scenery while the scene loads, or merge it yourself with mergeParts",
   "renderProjection.build":
     "the render projection rebuilt its mirror after meshes were added or removed; reuse pooled meshes (toggle visible) instead of adding and removing them",
+  "geometry.upload":
+    "new geometry went to the graphics card in one frame; attach the built objects with addInSlices",
+  "shader.build":
+    "a material's shader was built when it was first drawn; run warmUpScene before the player can see it",
+  "texture.upload":
+    "new pictures went to the graphics card in one frame; send them during the load with uploadTextures",
   "instancedModel.build":
     "InstancedModel.build filled every batch in one frame; build one model per cell and add the cells with addInSlices, or build before the start",
   "merge.byMaterial":
@@ -69,6 +77,34 @@ export const HITCH_HINTS: Readonly<Record<string, string>> = {
   unsampled:
     "most of the gap ran outside the engine's frame callback (present or GPU wait, garbage collection, another task); take a browser performance trace",
 };
+
+/**
+ * What the C++ engine sent or built during the gap. It keeps its own notes and answers this one question after a
+ * freeze, so a normal frame makes no call. One line per kind: kind, ms, bytes, count, name of the longest piece.
+ */
+function engineWork(gapMs: number): IHitchEvent[] {
+  const read: ((ms: number) => string) | undefined = Reflect.get(globalThis, "__tnFrameWork");
+  const rows = new Map<string, IHitchEvent>();
+  // Past the gap: the question comes a little after the frame that closed it.
+  for (const line of read?.(gapMs + 5).split("\n") ?? []) {
+    const [kind, ms, bytes, count, label = ""] = line.split("\t");
+    if (kind === undefined || count === undefined) continue;
+    const cause = kind === "shader" ? "shader.build" : `${kind}.upload`;
+    const same = rows.get(cause);
+    const calls = Number(count) + (same?.calls ?? 0);
+    const sent = Number(bytes) + (same?.bytes ?? 0);
+    const name = same?.label !== undefined && same.ms >= Number(ms) ? same.label : label;
+    rows.set(cause, {
+      cause,
+      ms: round(Number(ms) + (same?.ms ?? 0)),
+      objects: calls,
+      calls,
+      ...(sent === 0 ? {} : { bytes: sent }),
+      ...(name === "" ? {} : { label: name.slice(0, 120) }),
+    });
+  }
+  return [...rows.values()];
+}
 
 function round(value: number): number {
   return Math.round(value * 100) / 100;
@@ -91,7 +127,7 @@ export function hitchCause(
   phases: Readonly<Record<string, number>>,
 ): IHitchCause {
   const events = previousFrameEvents();
-  const ranked: IHitchEvent[] = [];
+  const ranked: IHitchEvent[] = engineWork(gapMs);
   let outsideMs = 0;
   for (let at = 0; at < events.count; at += 1) {
     const ms = events.ms[at] ?? 0;
