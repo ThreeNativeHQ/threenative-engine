@@ -358,7 +358,9 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
   };
 
   /** The innermost function of the game itself, or the innermost one when none is the game's. */
-  const owner = async (innermostFirst: readonly IFrame[]) => {
+  const owner = async (
+    innermostFirst: readonly IFrame[],
+  ): Promise<(Partial<IPosition> & Pick<IFrame, "ms"> & { fn: string }) | undefined> => {
     for (const frame of innermostFirst) {
       const at = await position(frame);
       if (at !== undefined) return { ...at, fn: frame.name, ms: frame.ms };
