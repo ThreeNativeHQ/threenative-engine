@@ -1,7 +1,7 @@
 # PRD-1048 — Compressed animation clips with ACL
 
-**Status:** PARTIAL
-**Priority:** P2 — a rigged character still downloads and keeps its clips as full keys until AC-4 to AC-6 land
+**Status:** DONE
+**Priority:** P2 — landed: rigged clips are packed by default
 **Complexity:** 7 (HIGH)
 **Owner:** João
 **Depends on:** None
@@ -59,7 +59,12 @@ STEP channels, morph weights, cubic splines and keys on no common frame rate sta
 - [x] AC-8 [local]: A game that ships its own GLB files, without the cook, packs them as its last build step and plays them in a browser. proof: `packModelAnimations` on the release build of a copy of a shipping game, 14 of 15 files packed, played by its own bot through its first two parts on the Wasm engine, Intel laptop, with no page error — 2026-12-27
 - [x] AC-9 [local]: That game plays packed clips in a packaged desktop build, and a player without the decoder gets ordinary clips. proof: `cd packages/runtime-native && pnpm exec vitest run tests/native-pack-animation-acl.test.mjs`, passed 2026-12-27, and a packaged Linux build with a player from this engine: menu, first part and 40 s of the second part with no fault on an RTX 2080, and the same parts on an Intel laptop, where the poses match a build with ordinary clips — 2026-12-27
 - [x] AC-10 [local]: Packing needs no setting and no step, and `assets.models: "none"` turns it off. It covers cooked models, models in `public/` and models a game imports, for `threenative build` on web and desktop and for plain `vite build`. proof: `pnpm exec vitest run packages/create-threenative/__tests__/template-vite-plugins.spec.ts packages/create-threenative/__tests__/build.spec.ts` and the test of AC-9 — passed 2026-12-27
-- [x] AC-11 [local]: Packed clips do not make a desktop start slower. The check found two bugs, both fixed. A bone at rest in a packed clip changed in its last digit, so the engine saw it as moved. The desktop player counted timers in game ticks, and a slow frame adds at most 50 ms of ticks, so the 3 s and 10 s limits of the loading cover took about 25 s and 76 s at 2 fps, with and without packed clips. proof: `tn-native-engine-animation-packed-test rest` (ctest name `native_engine_animation_packed_rest`) and `cd packages/runtime-native && pnpm exec vitest run tests/core-host-clock.test.mjs`, both failed first and pass 2026-12-28. Packaged Linux build of a larger game on an Intel laptop, 5 alternating starts per arm: median 54.0 s ordinary, 53.9 s packed, slowest 61.1 and 64.7 s. Before the timer fix 3 of 12 starts took about 120 s.
+- [x] AC-11 [local]: Packed clips do not make a desktop start slower. The check found two bugs, both fixed. A bone at rest in a packed clip changed in its last digit, so the engine saw it as moved. The desktop player counted timers in game ticks, and a slow frame adds at most 50 ms of ticks, so the 3 s and 10 s limits of the loading cover took about 25 s and 76 s at 2 fps, with and without packed clips. proof: `tn-native-engine-animation-packed-test rest` (ctest name `native_engine_animation_packed_rest`) and `cd packages/runtime-native && pnpm exec vitest run tests/core-host-clock.test.mjs`, both failed first and pass 2026-12-28. Packaged Linux build of a larger game on an Intel laptop, 5 alternating starts per arm: median 54.0 s ordinary, 53.9 s packed, slowest 61.1 and 64.7 s. Before the timer fix 3 of 12 starts took about 120 s. RTX 2080, undisturbed starts only: 4 ordinary 12.7 to 13.6 s (median 13.1), 3 packed 12.5 to 13.7 s (median 12.9). The file-loading part of those starts read about 0.4 s longer with packed clips, and equal on the laptop.
+
+## Acceptance criteria
+
+- [x] The measured net gain is positive with the decoder counted, and playback stays within the error limit. proof: Phase 3, AC-5 and AC-6.
+- [x] Packing is automatic on web and desktop, and does not slow the start. proof: Phase 3, AC-10 and AC-11.
 
 ## Integration Ledger
 
