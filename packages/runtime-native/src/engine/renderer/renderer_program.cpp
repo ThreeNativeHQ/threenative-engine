@@ -156,6 +156,7 @@ Renderer::Program* Renderer::program(MaterialKind kind, const shader::VertexVari
     // The program's light fields, on a built program and on one whose stages equal an earlier program's alike.
     const auto lit = [&](Program& built) {
         built.kind = kind; built.variant = vv; built.lightKinds = layout.kinds;
+        built.variant.nodes.lightsNode = nullptr;  // the ids below stand for it, so a rig that is thrown away frees its lights
         if (selection != std::string::npos) {
             built.selective = true;
             for (std::size_t at = selection + 1; at < lights.size(); at = lights.find(',', at) + 1)

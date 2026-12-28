@@ -10425,6 +10425,28 @@
 {
 "aliases": [],
 "constraints": [
+"It loops until `extinguish()`. `hit(point, normal)` plays its contact. `controls` holds `setLayer`.",
+"The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo."
+],
+"example": "const effect = ctx.add(createAegisWeave({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["size, speed, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof AEGIS_WEAVE>"],
+"signature": "export function createAegisWeave( overrides: LibraryOverrides<typeof AEGIS_WEAVE> = { … }",
+"situations": [
+"a magic shield effect with a clear blue barrier around a target, showing a protected state",
+"a shield, aegis weave: aegis weave shield"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/shields.ts",
+"summary": "A magic shield effect with a clear blue barrier around a target, showing a protected state.",
+"supersedes": [],
+"symbol": "createAegisWeave"
+},
+{
+"aliases": [],
+"constraints": [
 "The stock plume is 6.7 m long and 3.1 m wide. Use `size` to fit the nozzle.",
 "It blends over the scene behind it. Geometry inside the plume does not cut into the gas.",
 "`ctx.add(jet)` drives the clock. Without `ctx`, call `jet.update(seconds)` each frame."
@@ -10462,6 +10484,108 @@
 {
 "aliases": [],
 "constraints": [
+"It loops until `extinguish()`. `hit(point, normal)` plays its contact. `controls` holds `setAim`, `setLayerVisible`.",
+"The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo."
+],
+"example": "const effect = ctx.add(createAnimeFlameShield({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["color, size, speed, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof ANIME_FLAME_SHIELD>"],
+"signature": "export function createAnimeFlameShield( overrides: LibraryOverrides<typeof ANIME_FLAME_SHIELD> = { … }",
+"situations": [
+"flames hit a sphere or cube, curl along its surface, then fade into thick smoke",
+"a beam, anime flame flow: anime flame flow sphere cube aim fire smoke toon"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/beams.ts",
+"summary": "Flames hit a sphere or cube, curl along its surface, then fade into thick smoke.",
+"supersedes": [],
+"symbol": "createAnimeFlameShield"
+},
+{
+"aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createArcaneArrowRain({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, spread, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof ARCANE_ARROW_RAIN>"],
+"signature": "export function createArcaneArrowRain( overrides: LibraryOverrides<typeof ARCANE_ARROW_RAIN> = { … }",
+"situations": [
+"every fallen arrow flashes as a white-gold four-point star. Golden feathers fly skyward and a violet wave sweeps past the outer row",
+"an area effect, arcane arrow rain: arcane arrow rain purple magic energy arrows ground cracks trails"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Every fallen arrow flashes as a white-gold four-point star. Golden feathers fly skyward and a violet wave sweeps past the outer row.",
+"supersedes": [],
+"symbol": "createArcaneArrowRain"
+},
+{
+"aliases": [],
+"constraints": ["It loops until `extinguish()`. `hit(point, normal)` plays its contact."],
+"example": "const effect = ctx.add(createArcaneMatrix({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof ARCANE_MATRIX>"],
+"signature": "export function createArcaneMatrix( overrides: LibraryOverrides<typeof ARCANE_MATRIX> = { … }",
+"situations": [
+"a square magic pattern connects piece by piece while floating symbols rearrange",
+"an area effect, floating rune matrix: arcane matrix"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A square magic pattern connects piece by piece while floating symbols rearrange.",
+"supersedes": [],
+"symbol": "createArcaneMatrix"
+},
+{
+"aliases": [],
+"constraints": [
+"It loops until `extinguish()`. `hit(point, normal)` plays its contact. `point(direction)` turns it."
+],
+"example": "const effect = ctx.add(createArcaneMissile({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, spread, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof ARCANE_MISSILE>"],
+"signature": "export function createArcaneMissile( overrides: LibraryOverrides<typeof ARCANE_MISSILE> = { … }",
+"situations": [
+"three magic crystals circle as they fly, trailing glowing shapes",
+"a projectile, runic crystal missiles: arcane missile"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/projectiles.ts",
+"summary": "Three magic crystals circle as they fly, trailing glowing shapes.",
+"supersedes": [],
+"symbol": "createArcaneMissile"
+},
+{
+"aliases": [],
+"constraints": [
+"It loops until `extinguish()`. `hit(point, normal)` plays its contact. `connect(from, to)` places its two ends."
+],
+"example": "const effect = ctx.add(createArcRay({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof ARC_RAY>"],
+"signature": "export function createArcRay( overrides: LibraryOverrides<typeof ARC_RAY> = { … }",
+"situations": [
+"blue-white lightning connects two ends, with little branches and sparks at the hit",
+"a beam, forked lightning stream: arc ray"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/beams.ts",
+"summary": "Blue-white lightning connects two ends, with little branches and sparks at the hit.",
+"supersedes": [],
+"symbol": "createArcRay"
+},
+{
+"aliases": [],
+"constraints": [
 "every colour, size, count and timing is a named override on the call",
 "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
 ],
@@ -10483,6 +10607,148 @@
 "summary": "A dark column of ash that billows upward.",
 "supersedes": [],
 "symbol": "createAshPlume"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
+],
+"example": "const effect = ctx.add(createAstralConvergence({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof ASTRAL_CONVERGENCE>"],
+"signature": "export function createAstralConvergence( overrides: LibraryOverrides<typeof ASTRAL_CONVERGENCE> = { … }",
+"situations": [
+"starlight circles inward, squeezes together and bursts into bright trails",
+"an impact or explosion, astral ring detonation: astral convergence"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/bursts.ts",
+"summary": "Starlight circles inward, squeezes together and bursts into bright trails.",
+"supersedes": [],
+"symbol": "createAstralConvergence"
+},
+{
+"aliases": [],
+"constraints": ["It loops until `extinguish()`. `hit(point, normal)` plays its contact."],
+"example": "const effect = ctx.add(createAstralGate({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof ASTRAL_GATE>"],
+"signature": "export function createAstralGate( overrides: LibraryOverrides<typeof ASTRAL_GATE> = { … }",
+"situations": [
+"a glowing doorway opens piece by piece, with flowing stars inside, then closes when stopped",
+"a portal, gate of astral tracery: astral gate"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/portals.ts",
+"summary": "A glowing doorway opens piece by piece, with flowing stars inside, then closes when stopped.",
+"supersedes": [],
+"symbol": "createAstralGate"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
+],
+"example": "const effect = ctx.add(createAzureSweep({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof AZURE_SWEEP>"],
+"signature": "export function createAzureSweep( overrides: LibraryOverrides<typeof AZURE_SWEEP> = { … }",
+"situations": [
+"a blue-white slash sweeps almost a full circle, pauses, then closes from tail to tip",
+"an area effect, azure blade sweep: slash sweep sword blade arc azure spin arcane"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A blue-white slash sweeps almost a full circle, pauses, then closes from tail to tip.",
+"supersedes": [],
+"symbol": "createAzureSweep"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
+],
+"example": "const effect = ctx.add(createBillowingAirburst({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof BILLOWING_AIRBURST>"],
+"signature": "export function createBillowingAirburst( overrides: LibraryOverrides<typeof BILLOWING_AIRBURST> = { … }",
+"situations": [
+"a fireball bursts in midair with thick smoke trails, then cools into fading smoke",
+"an impact or explosion, billowing airburst: fire explosion airburst billowing smoke jets impact"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/bursts.ts",
+"summary": "A fireball bursts in midair with thick smoke trails, then cools into fading smoke.",
+"supersedes": [],
+"symbol": "createBillowingAirburst"
+},
+{
+"aliases": [],
+"constraints": ["It loops until `extinguish()`. `hit(point, normal)` plays its contact."],
+"example": "const effect = ctx.add(createBindingCurse({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof BINDING_CURSE>"],
+"signature": "export function createBindingCurse( overrides: LibraryOverrides<typeof BINDING_CURSE> = { … }",
+"situations": [
+"hook-shaped magic marks glow while curved bands tighten like a binding spell",
+"an area effect, hooked binding sigil: dark binding curse"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Hook-shaped magic marks glow while curved bands tighten like a binding spell.",
+"supersedes": [],
+"symbol": "createBindingCurse"
+},
+{
+"aliases": [],
+"constraints": ["It loops until `extinguish()`. `hit(point, normal)` plays its contact."],
+"example": "const effect = ctx.add(createBlackHole({ color: \"#66ccff\", size: 9.0 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof BLACK_HOLE>"],
+"signature": "export function createBlackHole( overrides: LibraryOverrides<typeof BLACK_HOLE> = { … }",
+"situations": [
+"light spirals into a black hole while the scenery behind it appears to bend",
+"an area effect, luminous vortex black hole: black hole gravity gravitational lens accretion distortion astral"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Light spirals into a black hole while the scenery behind it appears to bend.",
+"supersedes": [],
+"symbol": "createBlackHole"
+},
+{
+"aliases": [],
+"constraints": [
+"It loops until `extinguish()`. `hit(point, normal)` plays its contact. `point(direction)` turns it.",
+"The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo."
+],
+"example": "const effect = ctx.add(createBlazingFireball({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof BLAZING_FIREBALL>"],
+"signature": "export function createBlazingFireball( overrides: LibraryOverrides<typeof BLAZING_FIREBALL> = { … }",
+"situations": [
+"a trailing fireball bursts into bright arcs and sparks, leaving fading cracks on contact",
+"a projectile, blazing fireball: fireball"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/projectiles.ts",
+"summary": "A trailing fireball bursts into bright arcs and sparks, leaving fading cracks on contact.",
+"supersedes": [],
+"symbol": "createBlazingFireball"
 },
 {
 "aliases": [],
@@ -10562,6 +10828,25 @@
 },
 {
 "aliases": [],
+"constraints": ["It loops until `extinguish()`. `hit(point, normal)` plays its contact."],
+"example": "const effect = ctx.add(createBurningGround({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof BURNING_GROUND>"],
+"signature": "export function createBurningGround( overrides: LibraryOverrides<typeof BURNING_GROUND> = { … }",
+"situations": [
+"red cracks glow on the ground as flames keep rising and fading",
+"an area effect, flame-etched ground: burning ground"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Red cracks glow on the ground as flames keep rising and fading.",
+"supersedes": [],
+"symbol": "createBurningGround"
+},
+{
+"aliases": [],
 "constraints": [
 "every colour, size, count and timing is a named override on the call",
 "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
@@ -10612,6 +10897,87 @@
 },
 {
 "aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createCelestialArrowRain({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["size, speed, quantity, spread, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof CELESTIAL_ARROW_RAIN>"],
+"signature": "export function createCelestialArrowRain( overrides: LibraryOverrides<typeof CELESTIAL_ARROW_RAIN> = { … }",
+"situations": [
+"blue and gold seals summon a rain of arrows. A giant arrow strikes last, raising a pillar of light and cracking the ground",
+"an area effect, celestial arrow rain: celestial arrow rain gold blue magic impact"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Blue and gold seals summon a rain of arrows. A giant arrow strikes last, raising a pillar of light and cracking the ground.",
+"supersedes": [],
+"symbol": "createCelestialArrowRain"
+},
+{
+"aliases": [],
+"constraints": [
+"It loops until `extinguish()`. `hit(point, normal)` plays its contact. `connect(from, to)` places its two ends."
+],
+"example": "const effect = ctx.add(createChargedBeam({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof CHARGED_BEAM>"],
+"signature": "export function createChargedBeam( overrides: LibraryOverrides<typeof CHARGED_BEAM> = { … }",
+"situations": [
+"light gathers before a steady blast fires, with flashes and rings where it hits",
+"a beam, charged light cannon: charged beam"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/beams.ts",
+"summary": "Light gathers before a steady blast fires, with flashes and rings where it hits.",
+"supersedes": [],
+"symbol": "createChargedBeam"
+},
+{
+"aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createColorfulBigExplosion({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["size, speed, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof COLORFUL_BIG_EXPLOSION>"],
+"signature": "export function createColorfulBigExplosion( overrides: LibraryOverrides<typeof COLORFUL_BIG_EXPLOSION> = { … }",
+"situations": [
+"a rainbow meteor dives into the ground, bursting into prismatic fire clouds, lightning, shock rings, and glowing cracks with flying shards",
+"an area effect, rainbow meteor: rainbow meteor all-element elemental colorful big explosion prismatic blast shockwave lightning crater"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A rainbow meteor dives into the ground, bursting into prismatic fire clouds, lightning, shock rings, and glowing cracks with flying shards.",
+"supersedes": [],
+"symbol": "createColorfulBigExplosion"
+},
+{
+"aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createComicInkArcs({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": [
+"size, speed, inkStyle, inkArcCount, inkArcWidth, inkArcLength, inkRadius, inkSpeed, inkIrregularity, inkDryness, inkOpacity, inkArcDuration, inkFadeStart, seed, lifetime"
+],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof COMIC_INK_ARCS>"],
+"signature": "export function createComicInkArcs( overrides: LibraryOverrides<typeof COMIC_INK_ARCS> = { … }",
+"situations": [
+"pointed ink arcs spread outward, thin and fade, with eight brush styles to choose from",
+"comic ink strokes around a hit",
+"an impact or explosion, comic ink arcs: ink arc comic impact brush"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/bursts.ts",
+"summary": "Pointed ink arcs spread outward, thin and fade, with eight brush styles to choose from.",
+"supersedes": [],
+"symbol": "createComicInkArcs"
+},
+{
+"aliases": [],
 "constraints": [
 "every colour, size, count and timing is a named override on the call",
 "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
@@ -10638,6 +11004,51 @@
 {
 "aliases": [],
 "constraints": [
+"It loops until `extinguish()`. `hit(point, normal)` plays its contact. `connect(from, to)` places its two ends."
+],
+"example": "const effect = ctx.add(createContinuousBeam({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof CONTINUOUS_BEAM>"],
+"signature": "export function createContinuousBeam( overrides: LibraryOverrides<typeof CONTINUOUS_BEAM> = { … }",
+"situations": [
+"a steady beam has light swirling around it and sparks where it hits",
+"a beam, threadwoven beam: continuous beam"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/beams.ts",
+"summary": "A steady beam has light swirling around it and sparks where it hits.",
+"supersedes": [],
+"symbol": "createContinuousBeam"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `controls` holds `playAt`, `cancel`, `getTimeline`, `getHitSchedule`, `getActiveHitboxes`, `isHitWindowActive`, `testSphereHit`, `setLayerVisible`, `setAllLayersVisible`, `getLayerNames`.",
+"The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo."
+],
+"example": "const effect = ctx.add(createCrimsonSlashHit({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": [
+"amount, size, speed, intensity, brushContrast, sparkEnergy, forwardAxis, originHeight, hueShiftDeg, saturation, cutLength, impactRadius, cutAngleDeg, cutPitchDeg, hitTime, hitWindowDuration, duration, colorCrimson, colorGold, quality, seed, lifetime"
+],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof CRIMSON_SLASH_HIT>"],
+"signature": "export function createCrimsonSlashHit( overrides: LibraryOverrides<typeof CRIMSON_SLASH_HIT> = { … }",
+"situations": [
+"a golden-white starburst and crimson slash tear burst open on impact, spinning red arcs, lightning, and sparks before fading into smoke and embers",
+"an impact or explosion, crimson slash hit: crimson slash hit impact burst starburst anime katana strike spark ink embers"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/bursts.ts",
+"summary": "A golden-white starburst and crimson slash tear burst open on impact, spinning red arcs, lightning, and sparks before fading into smoke and embers.",
+"supersedes": [],
+"symbol": "createCrimsonSlashHit"
+},
+{
+"aliases": [],
+"constraints": [
 "every colour, size, count and timing is a named override on the call",
 "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
 ],
@@ -10659,6 +11070,128 @@
 "summary": "A flame whose tongues curl as they rise.",
 "supersedes": [],
 "symbol": "createCurlingFlame"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact. `connect(from, to)` places its two ends. `controls` holds `setEmitter`, `setTarget`, `setAim`."
+],
+"example": "const effect = ctx.add(createDarkAnnihilationBeam({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": [
+"amount, color, outerAuraColor, size, beamRadius, orbScale, impactScale, rockScale, inkTurbulence, beamDuration, speed, seed, lifetime"
+],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof DARK_ANNIHILATION_BEAM>"],
+"signature": "export function createDarkAnnihilationBeam( overrides: LibraryOverrides<typeof DARK_ANNIHILATION_BEAM> = { … }",
+"situations": [
+"a black-hole orb gathers red-violet dark energy, then fires a massive black-and-crimson beam that blasts flying rocks and leaves a glowing scorch trail",
+"a beam, dark annihilation beam: dark annihilation beam laser void singularity boulder scorch trail"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/beams.ts",
+"summary": "A black-hole orb gathers red-violet dark energy, then fires a massive black-and-crimson beam that blasts flying rocks and leaves a glowing scorch trail.",
+"supersedes": [],
+"symbol": "createDarkAnnihilationBeam"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
+],
+"example": "const effect = ctx.add(createDarkchainDetonation({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, color, size, speed, detail, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof DARKCHAIN_DETONATION>"],
+"signature": "export function createDarkchainDetonation( overrides: LibraryOverrides<typeof DARKCHAIN_DETONATION> = { … }",
+"situations": [
+"magic circles draw chains and smoke toward a dark ball, which shrinks and bursts with red-purple lightning",
+"an area effect, darkchain sigil rupture: darkchain detonation dark purple lightning discharge magic circle sigil chains charge pulse orb explosion"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Magic circles draw chains and smoke toward a dark ball, which shrinks and bursts with red-purple lightning.",
+"supersedes": [],
+"symbol": "createDarkchainDetonation"
+},
+{
+"aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createDarkGravitySphere({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["size, speed, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof DARK_GRAVITY_SPHERE>"],
+"signature": "export function createDarkGravitySphere( overrides: LibraryOverrides<typeof DARK_GRAVITY_SPHERE> = { … }",
+"situations": [
+"a giant violet-black orb pulls in rocks and lightning, then slams down and bursts into rings of light and glowing cracks",
+"an area effect, dark gravity sphere: dark gravity orb void vortex arcane lightning rock explosion"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A giant violet-black orb pulls in rocks and lightning, then slams down and bursts into rings of light and glowing cracks.",
+"supersedes": [],
+"symbol": "createDarkGravitySphere"
+},
+{
+"aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createDarkLightning({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["size, speed, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof DARK_LIGHTNING>"],
+"signature": "export function createDarkLightning( overrides: LibraryOverrides<typeof DARK_LIGHTNING> = { … }",
+"situations": [
+"dark clouds gather red lightning that strikes the ground, throwing out a ring of light and flying rocks",
+"an area effect, dark lightning: dark lightning thunder storm red cloud strike rocks"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Dark clouds gather red lightning that strikes the ground, throwing out a ring of light and flying rocks.",
+"supersedes": [],
+"symbol": "createDarkLightning"
+},
+{
+"aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createDarkPillarBurst({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["size, speed, circleDiameter, pillarHeight, pillarWidth, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof DARK_PILLAR_BURST>"],
+"signature": "export function createDarkPillarBurst( overrides: LibraryOverrides<typeof DARK_PILLAR_BURST> = { … }",
+"situations": [
+"white threads gather into a dark pillar. Violet lightning tears across the sky as three shockwaves send rocks flying. Use it for area spells",
+"an area effect, dark pillar burst: dark pillar burst void lightning sigil shadow smoke magic"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "White threads gather into a dark pillar. Violet lightning tears across the sky as three shockwaves send rocks flying. Use it for area spells.",
+"supersedes": [],
+"symbol": "createDarkPillarBurst"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
+],
+"example": "const effect = ctx.add(createDimensionalRend({ color: \"#66ccff\", size: 3.0 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, panelCount, quantity, spread, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof DIMENSIONAL_REND>"],
+"signature": "export function createDimensionalRend( overrides: LibraryOverrides<typeof DIMENSIONAL_REND> = { … }",
+"situations": [
+"a slash makes the background split like broken glass, spread apart and slowly return",
+"an area effect, rift-shattering slashes: slash cut rift dimensional rend spatial astral"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A slash makes the background split like broken glass, spread apart and slowly return.",
+"supersedes": [],
+"symbol": "createDimensionalRend"
 },
 {
 "aliases": [],
@@ -10700,6 +11233,25 @@
 },
 {
 "aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createDoomsdayMeteor({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["size, speed, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof DOOMSDAY_METEOR>"],
+"signature": "export function createDoomsdayMeteor( overrides: LibraryOverrides<typeof DOOMSDAY_METEOR> = { … }",
+"situations": [
+"a giant meteor tears through the clouds and cracks the ground before erupting into a pillar of fire, sending rocks and smoke rolling outward",
+"an area effect, colossal doomsday meteor impact: doomsday meteor volcanic impact detonation firestorm blast"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A giant meteor tears through the clouds and cracks the ground before erupting into a pillar of fire, sending rocks and smoke rolling outward.",
+"supersedes": [],
+"symbol": "createDoomsdayMeteor"
+},
+{
+"aliases": [],
 "constraints": [
 "every colour, size, count and timing is a named override on the call",
 "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
@@ -10728,6 +11280,46 @@
 },
 {
 "aliases": [],
+"constraints": ["It loops until `extinguish()`. `hit(point, normal)` plays its contact."],
+"example": "const effect = ctx.add(createDustDevil({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof DUST_DEVIL>"],
+"signature": "export function createDustDevil( overrides: LibraryOverrides<typeof DUST_DEVIL> = { … }",
+"situations": [
+"bands of sand spiral upward around an open center, with grit flying nearby",
+"a whirlwind, sand-swept vortex: dust devil"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/vortices.ts",
+"summary": "Bands of sand spiral upward around an open center, with grit flying nearby.",
+"supersedes": [],
+"symbol": "createDustDevil"
+},
+{
+"aliases": [],
+"constraints": [
+"It loops until `extinguish()`. `hit(point, normal)` plays its contact. `point(direction)` turns it."
+],
+"example": "const effect = ctx.add(createElectricMagicArrowStrike({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof ELECTRIC_MAGIC_ARROW_STRIKE>"],
+"signature": "export function createElectricMagicArrowStrike( overrides: LibraryOverrides<typeof ELECTRIC_MAGIC_ARROW_STRIKE> = { … }",
+"situations": [
+"a golden arrow flies wrapped in lightning, bursting into flashes and two rings on impact",
+"a projectile, golden-bladed lightning arrow: electric magic arrow strike lightning charge impact projectile golden"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/projectiles.ts",
+"summary": "A golden arrow flies wrapped in lightning, bursting into flashes and two rings on impact.",
+"supersedes": [],
+"symbol": "createElectricMagicArrowStrike"
+},
+{
+"aliases": [],
 "constraints": [
 "every colour, size, count and timing is a named override on the call",
 "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
@@ -10750,6 +11342,130 @@
 "summary": "Glowing embers that shoot up and drift down.",
 "supersedes": [],
 "symbol": "createEmberFountain"
+},
+{
+"aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createEnergyBladeFlyingSlash({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, color, quantity, size, speed, detail, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof ENERGY_BLADE_FLYING_SLASH>"],
+"signature": "export function createEnergyBladeFlyingSlash( overrides: LibraryOverrides<typeof ENERGY_BLADE_FLYING_SLASH> = { … }",
+"situations": [
+"blue crescent blades fly in quick succession. Each hit bursts into smaller slashes, sparks, and flying stone",
+"an area effect, azure blade barrage: azure blade barrage sequential energy flying slash crescent impact"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Blue crescent blades fly in quick succession. Each hit bursts into smaller slashes, sparks, and flying stone.",
+"supersedes": [],
+"symbol": "createEnergyBladeFlyingSlash"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
+],
+"example": "const effect = ctx.add(createEnergyBurst({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof ENERGY_BURST>"],
+"signature": "export function createEnergyBurst( overrides: LibraryOverrides<typeof ENERGY_BURST> = { … }",
+"situations": [
+"blue-white light bursts into branching lightning, then fades to scattered flashes",
+"an impact or explosion, lightning arc burst: energy burst"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/bursts.ts",
+"summary": "Blue-white light bursts into branching lightning, then fades to scattered flashes.",
+"supersedes": [],
+"symbol": "createEnergyBurst"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact. `controls` holds `triggerHit`, `shatter`, `release`, `setHealthRatio`, `recycle`, `getHitboxInfo`, `containsPoint`, `isInShatterRange`, `getLightIntensity`."
+],
+"example": "const effect = ctx.add(createEnergyShield({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": [
+"amount, size, radius, centerY, shatterRangeMult, startDuration, sustainDuration, shatterDuration, deployActiveRatio, shatterDamageDelay, infiniteSustain, speed, intensity, glowIntensity, lightningIntensity, lightningFlickerRate, tileDriftAmp, tileDriftSpeed, rimBlend, shatterForce, integrity, showGroundCaustic, groundYOffset, frustumCulled, colorCore, colorPrimary, colorGrid, colorMid, colorRim, quality, seed, lifetime"
+],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof ENERGY_SHIELD>"],
+"signature": "export function createEnergyShield( overrides: LibraryOverrides<typeof ENERGY_SHIELD> = { … }",
+"situations": [
+"blue-to-rose hexagonal energy tiles assemble into a glowing sphere shield that gently drifts while active, then crackles with lightning and shatters",
+"a shield, energy shield: energy shield barrier dome hex hexagon forcefield armor lightning shatter"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/shields.ts",
+"summary": "Blue-to-rose hexagonal energy tiles assemble into a glowing sphere shield that gently drifts while active, then crackles with lightning and shatters.",
+"supersedes": [],
+"symbol": "createEnergyShield"
+},
+{
+"aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createEnergySwordWave({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["quantity, spread, theme, size, speed, detail, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof ENERGY_SWORD_WAVE>"],
+"signature": "export function createEnergySwordWave( overrides: LibraryOverrides<typeof ENERGY_SWORD_WAVE> = { … }",
+"situations": [
+"crescent sword waves fan out, carving the ground and throwing sparks and stones. Use them for sweeping area attacks",
+"an area effect, energy sword wave: energy sword wave fan slash crescent sparks"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Crescent sword waves fan out, carving the ground and throwing sparks and stones. Use them for sweeping area attacks.",
+"supersedes": [],
+"symbol": "createEnergySwordWave"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact. `controls` holds `release`, `setPosition`, `setTargetPosition`, `setVelocity`, `setSustainDuration`, `isDamageActive`, `getHitbox`, `containsPoint`, `getPullForce`, `getLightIntensity`, `getLayerNames`, `setLayerVisible`."
+],
+"example": "const effect = ctx.add(createEnergyTornado({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": [
+"amount, size, speed, startupDuration, sustainDuration, dissolveDuration, holdSustain, funnelWidth, spinSpeed, swayAmount, intensity, inkContrast, glowIntensity, hitRadius, pullRadius, hitHeight, damageStartDelay, damageEndOffset, hitInterval, moveSpeed, leanResponse, colorCore, colorPrimary, colorMid, colorInk, colorAccent, quality, frustumCulled, seed, lifetime"
+],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof ENERGY_TORNADO>"],
+"signature": "export function createEnergyTornado( overrides: LibraryOverrides<typeof ENERGY_TORNADO> = { … }",
+"situations": [
+"a cyan-white energy tornado erupts and twists into motion, whipping up dark wind blades, lightning, and debris before rapidly fading",
+"a whirlwind, energy tornado: energy tornado vortex cyclone storm wind blade lightning boss maelstrom"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/vortices.ts",
+"summary": "A cyan-white energy tornado erupts and twists into motion, whipping up dark wind blades, lightning, and debris before rapidly fading.",
+"supersedes": [],
+"symbol": "createEnergyTornado"
+},
+{
+"aliases": [],
+"constraints": ["It loops until `extinguish()`. `hit(point, normal)` plays its contact."],
+"example": "const effect = ctx.add(createEnergyVortex({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof ENERGY_VORTEX>"],
+"signature": "export function createEnergyVortex( overrides: LibraryOverrides<typeof ENERGY_VORTEX> = { … }",
+"situations": [
+"glowing bands spiral upward as magic symbols move around the open center",
+"a whirlwind, runic ring vortex: energy vortex"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/vortices.ts",
+"summary": "Glowing bands spiral upward as magic symbols move around the open center.",
+"supersedes": [],
+"symbol": "createEnergyVortex"
 },
 {
 "aliases": [],
@@ -10783,6 +11499,30 @@
 {
 "aliases": [],
 "constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `controls` holds `trigger`, `cancel`, `getHitSchedule`, `getHitVolume`, `isPointInRange`, `setLayerVisible`, `getLayerNames`.",
+"The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo."
+],
+"example": "const effect = ctx.add(createFierceSlash({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": [
+"comboMode, hitTiming, hitRange, hitArcAngle, hitHeight, hitCount, forwardAxis, size, speed, intensity, arcSpan, bladeVolume, splatterDensity, inkContrast, windStrength, cyanBalance, quality, colorPrimary, colorCyan, seed, lifetime"
+],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof FIERCE_SLASH>"],
+"signature": "export function createFierceSlash( overrides: LibraryOverrides<typeof FIERCE_SLASH> = { … }",
+"situations": [
+"unleashes 1 to 3 instant golden-cyan 3D combo slashes with crimson ink splatter and flat glowing ground cracks before fading into embers",
+"an area effect, fierce slash: fierce slash combo katana cleave anime sword arc ink splatter crimson cyan ground crack"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Unleashes 1 to 3 instant golden-cyan 3D combo slashes with crimson ink splatter and flat glowing ground cracks before fading into embers.",
+"supersedes": [],
+"symbol": "createFierceSlash"
+},
+{
+"aliases": [],
+"constraints": [
 "It is a sprite. For a fire that the player sees up close, use the volume `createWoodFire`.",
 "every colour, size, count and timing is a named override on the call",
 "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
@@ -10812,6 +11552,27 @@
 {
 "aliases": [],
 "constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
+],
+"example": "const effect = ctx.add(createFireExplosion({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof FIRE_EXPLOSION>"],
+"signature": "export function createFireExplosion( overrides: LibraryOverrides<typeof FIRE_EXPLOSION> = { … }",
+"situations": [
+"a fireball bursts with a ring of smoke, then cools into smoke and little embers",
+"an impact or explosion, white-hot fireburst: fire explosion"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/bursts.ts",
+"summary": "A fireball bursts with a ring of smoke, then cools into smoke and little embers.",
+"supersedes": [],
+"symbol": "createFireExplosion"
+},
+{
+"aliases": [],
+"constraints": [
 "every colour, size, count and timing is a named override on the call",
 "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
 ],
@@ -10833,6 +11594,27 @@
 "summary": "Fireflies that blink and drift over an area.",
 "supersedes": [],
 "symbol": "createFireflies"
+},
+{
+"aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createFireGodSword({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": [
+"coreColor, flameColor, deepColor, cloudColor, size, speed, glowIntensity, turbulence, blastScale, seed, lifetime"
+],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof FIRE_GOD_SWORD>"],
+"signature": "export function createFireGodSword( overrides: LibraryOverrides<typeof FIRE_GOD_SWORD> = { … }",
+"situations": [
+"a burning sword falls from storm clouds, splits the ground, and erupts into a fire column amid glowing cracks and flying rocks",
+"an area effect, fire god sword descent: fire god flaming sword descent impact lava fissure blast"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A burning sword falls from storm clouds, splits the ground, and erupts into a fire column amid glowing cracks and flying rocks.",
+"supersedes": [],
+"symbol": "createFireGodSword"
 },
 {
 "aliases": [],
@@ -10872,6 +11654,109 @@
 "summary": "A pressurised volumetric fire jet: torn sheets that entrain air along the core, and a valve whose pulses travel up the column. The jet runs along local +Y. Rotate the object to point it.",
 "supersedes": [],
 "symbol": "createFireJet"
+},
+{
+"aliases": [],
+"constraints": ["It loops until `extinguish()`. `hit(point, normal)` plays its contact."],
+"example": "const effect = ctx.add(createFireVortex({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof FIRE_VORTEX>"],
+"signature": "export function createFireVortex( overrides: LibraryOverrides<typeof FIRE_VORTEX> = { … }",
+"situations": [
+"orange flames spiral upward, lighting the dust and smoke below",
+"a whirlwind, flame-swept vortex: fire vortex"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/vortices.ts",
+"summary": "Orange flames spiral upward, lighting the dust and smoke below.",
+"supersedes": [],
+"symbol": "createFireVortex"
+},
+{
+"aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createFireworksBloom({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": [
+"amount, color, colorB, colorC, colorD, fireworkCount, size, burstSize, gravityDroop, launchSpread, hueShift, speed, seed, lifetime"
+],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof FIREWORKS_BLOOM>"],
+"signature": "export function createFireworksBloom( overrides: LibraryOverrides<typeof FIREWORKS_BLOOM> = { … }",
+"situations": [
+"fireworks launch from the ground and burst into colorful chrysanthemum rays, sparkling stardust, and drooping golden rain",
+"an impact or explosion, fireworks bloom: fireworks bloom festival celebration burst sky chrysanthemum willow glitter sparks"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/bursts.ts",
+"summary": "Fireworks launch from the ground and burst into colorful chrysanthemum rays, sparkling stardust, and drooping golden rain.",
+"supersedes": [],
+"symbol": "createFireworksBloom"
+},
+{
+"aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createFiveThunderLances({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": [
+"amount, size, speed, quality, coreColor, midColor, outerColor, energyIntensity, jitterScale, pillarHeight, pillarRadius, formationSpread, spearScale, burstDuration, seed, lifetime"
+],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof FIVE_THUNDER_LANCES>"],
+"signature": "export function createFiveThunderLances( overrides: LibraryOverrides<typeof FIVE_THUNDER_LANCES> = { … }",
+"situations": [
+"five golden lances strike the ground in sequence, lighting a ring before five pillars of lightning erupt",
+"an area effect, ultimate thunder lance array: ultimate thunder lance array five lances lightning spears pillars golden shockwave"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Five golden lances strike the ground in sequence, lighting a ring before five pillars of lightning erupt.",
+"supersedes": [],
+"symbol": "createFiveThunderLances"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `controls` holds `setLayerVisible`."
+],
+"example": "const effect = ctx.add(createFlameMagicBolt({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["size, speed, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof FLAME_MAGIC_BOLT>"],
+"signature": "export function createFlameMagicBolt( overrides: LibraryOverrides<typeof FLAME_MAGIC_BOLT> = { … }",
+"situations": [
+"a violet-red fireball leaves a flaming trail and bursts into starlight, sparks, and smoke on impact",
+"a projectile, flame magic bolt: flame magic bolt projectile fireball explosion sparks"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/projectiles.ts",
+"summary": "A violet-red fireball leaves a flaming trail and bursts into starlight, sparks, and smoke on impact.",
+"supersedes": [],
+"symbol": "createFlameMagicBolt"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
+],
+"example": "const effect = ctx.add(createFlameSurge({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof FLAME_SURGE>"],
+"signature": "export function createFlameSurge( overrides: LibraryOverrides<typeof FLAME_SURGE> = { … }",
+"situations": [
+"a wide fan of flames rolls upward, breaking into little embers at the edges",
+"an impact or explosion, surging flame tide: fire flame surge"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/bursts.ts",
+"summary": "A wide fan of flames rolls upward, breaking into little embers at the edges.",
+"supersedes": [],
+"symbol": "createFlameSurge"
 },
 {
 "aliases": [],
@@ -10951,6 +11836,67 @@
 },
 {
 "aliases": [],
+"constraints": ["It loops until `extinguish()`. `hit(point, normal)` plays its contact."],
+"example": "const effect = ctx.add(createFrostField({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof FROST_FIELD>"],
+"signature": "export function createFrostField( overrides: LibraryOverrides<typeof FROST_FIELD> = { … }",
+"situations": [
+"a snowflake-shaped magic pattern lights outward, with ice sparkling above it",
+"an area effect, sixfold frost sigil: frost field"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A snowflake-shaped magic pattern lights outward, with ice sparkling above it.",
+"supersedes": [],
+"symbol": "createFrostField"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
+],
+"example": "const effect = ctx.add(createFrostLanceRain({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, spread, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof FROST_LANCE_RAIN>"],
+"signature": "export function createFrostLanceRain( overrides: LibraryOverrides<typeof FROST_LANCE_RAIN> = { … }",
+"situations": [
+"ice spears fall one after another, shatter on landing and leave fading frost",
+"an impact or explosion, falling frost spear array: ice frost lance rain"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/bursts.ts",
+"summary": "Ice spears fall one after another, shatter on landing and leave fading frost.",
+"supersedes": [],
+"symbol": "createFrostLanceRain"
+},
+{
+"aliases": [],
+"constraints": [
+"It loops until `extinguish()`. `hit(point, normal)` plays its contact. `point(direction)` turns it."
+],
+"example": "const effect = ctx.add(createFrostWheel({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof FROST_WHEEL>"],
+"signature": "export function createFrostWheel( overrides: LibraryOverrides<typeof FROST_WHEEL> = { … }",
+"situations": [
+"an ice wheel with sharp teeth spins quickly and leaves frost behind",
+"a projectile, crystal-toothed ice wheel: ice frost wheel"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/projectiles.ts",
+"summary": "An ice wheel with sharp teeth spins quickly and leaves frost behind.",
+"supersedes": [],
+"symbol": "createFrostWheel"
+},
+{
+"aliases": [],
 "constraints": [
 "The stock ring is 84 mm wide. Pass `ports` for another layout and `size` for another scale.",
 "`ctx.add(burner)` drives the clock. Without `ctx`, call `burner.update(seconds)` each frame."
@@ -10985,6 +11931,70 @@
 "summary": "A blue gas burner: 28 premixed jets that bend outward from a ring, each with a sharp primary cone, and an ignition that runs around the ring from the igniter.",
 "supersedes": [],
 "symbol": "createGasBurner"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
+],
+"example": "const effect = ctx.add(createGoldenChainRain({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": [
+"amount, spriteChains, speed, detail, color, size, crackBloomSpread, crackBloom, textureDensity, quantity, spread, seed, lifetime"
+],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof GOLDEN_CHAIN_RAIN>"],
+"signature": "export function createGoldenChainRain( overrides: LibraryOverrides<typeof GOLDEN_CHAIN_RAIN> = { … }",
+"situations": [
+"golden chains fall in three waves, bursting into gold shards on contact; glowing cracks release slowly rising fragments",
+"an area effect, golden chain rain: golden chain rain holy light gold cracks embedded arrows ripples fragments"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Golden chains fall in three waves, bursting into gold shards on contact; glowing cracks release slowly rising fragments.",
+"supersedes": [],
+"symbol": "createGoldenChainRain"
+},
+{
+"aliases": [],
+"constraints": ["It loops until `extinguish()`. `hit(point, normal)` plays its contact."],
+"example": "const effect = ctx.add(createGroundFog({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof GROUND_FOG>"],
+"signature": "export function createGroundFog( overrides: LibraryOverrides<typeof GROUND_FOG> = { … }",
+"situations": [
+"low fog spreads across the ground, adding mystery and hiding low areas",
+"smoke or fog, ground-hugging mist: ground fog"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/smoke.ts",
+"summary": "Low fog spreads across the ground, adding mystery and hiding low areas.",
+"supersedes": [],
+"symbol": "createGroundFog"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again.",
+"The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo."
+],
+"example": "const effect = ctx.add(createGroundFreeze({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["size, speed, shiny, color, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof GROUND_FREEZE>"],
+"signature": "export function createGroundFreeze( overrides: LibraryOverrides<typeof GROUND_FREEZE> = { … }",
+"situations": [
+"ice crystals erupt from the ground amid rolling cold mist, then explode into shards",
+"an area effect, ground ice eruption: ground ice eruption crystal frost"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Ice crystals erupt from the ground amid rolling cold mist, then explode into shards.",
+"supersedes": [],
+"symbol": "createGroundFreeze"
 },
 {
 "aliases": [],
@@ -11074,6 +12084,44 @@
 },
 {
 "aliases": [],
+"constraints": ["It loops until `extinguish()`. `hit(point, normal)` plays its contact."],
+"example": "const effect = ctx.add(createHealingField({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof HEALING_FIELD>"],
+"signature": "export function createHealingField( overrides: LibraryOverrides<typeof HEALING_FIELD> = { … }",
+"situations": [
+"a magic pattern sends out rings of light and floating crosses for healing",
+"an area effect, healing sigil: healing field"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A magic pattern sends out rings of light and floating crosses for healing.",
+"supersedes": [],
+"symbol": "createHealingField"
+},
+{
+"aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createHellfirePillar({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["theme, size, speed, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof HELLFIRE_PILLAR>"],
+"signature": "export function createHellfirePillar( overrides: LibraryOverrides<typeof HELLFIRE_PILLAR> = { … }",
+"situations": [
+"lava erupts from the magic circle, then a pillar of fire sweeps forward and leaves glowing cracks",
+"an area effect, hellfire pillar: hellfire pillar fire lava flame sigil smoke lightning"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Lava erupts from the magic circle, then a pillar of fire sweeps forward and leaves glowing cracks.",
+"supersedes": [],
+"symbol": "createHellfirePillar"
+},
+{
+"aliases": [],
 "constraints": [
 "every colour, size, count and timing is a named override on the call",
 "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
@@ -11099,6 +12147,112 @@
 },
 {
 "aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createHyperdimensionalMeteorArrow({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["size, speed, quantity, arrowSize, blastSize, blastGlow, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof HYPERDIMENSIONAL_METEOR_ARROW>"],
+"signature": "export function createHyperdimensionalMeteorArrow( overrides: LibraryOverrides<typeof HYPERDIMENSIONAL_METEOR_ARROW> = { … }",
+"situations": [
+"blue and purple portals fire volleys of meteor arrows that burst on impact, scattering rocks and leaving glowing cracks",
+"an area effect, hyperdimensional meteor arrow: hyperdimensional portal meteor arrow rain arcane impact ground cracks"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Blue and purple portals fire volleys of meteor arrows that burst on impact, scattering rocks and leaving glowing cracks.",
+"supersedes": [],
+"symbol": "createHyperdimensionalMeteorArrow"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
+],
+"example": "const effect = ctx.add(createIceBurst({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof ICE_BURST>"],
+"signature": "export function createIceBurst( overrides: LibraryOverrides<typeof ICE_BURST> = { … }",
+"situations": [
+"cracks light up on ice pillars before they burst into flying ice pieces",
+"an impact or explosion, shattering frostburst: ice shatter"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/bursts.ts",
+"summary": "Cracks light up on ice pillars before they burst into flying ice pieces.",
+"supersedes": [],
+"symbol": "createIceBurst"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again.",
+"The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo."
+],
+"example": "const effect = ctx.add(createIceLance({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["size, speed, shiny, color, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof ICE_LANCE>"],
+"signature": "export function createIceLance( overrides: LibraryOverrides<typeof ICE_LANCE> = { … }",
+"situations": [
+"crystal pieces forge an icy spear, which launches and bursts into shards and rolling frost on impact",
+"a projectile, ice lance: ice lance crystal frost"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/projectiles.ts",
+"summary": "Crystal pieces forge an icy spear, which launches and bursts into shards and rolling frost on impact.",
+"supersedes": [],
+"symbol": "createIceLance"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact. `controls` holds `shatterNow`."
+],
+"example": "const effect = ctx.add(createIcePillarSkill({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, color, size, speed, detail, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof ICE_PILLAR_SKILL>"],
+"signature": "export function createIcePillarSkill( overrides: LibraryOverrides<typeof ICE_PILLAR_SKILL> = { … }",
+"situations": [
+"ice pillars erupt forward through cold mist, then burst into scattering shards",
+"an area effect, ice pillar skill: ice pillar skill frost crystal shatter"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Ice pillars erupt forward through cold mist, then burst into scattering shards.",
+"supersedes": [],
+"symbol": "createIcePillarSkill"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `controls` holds `aim`, `recycle`."
+],
+"example": "const effect = ctx.add(createIceShard({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": [
+"amount, color, secondaryColor, size, speed, intensity, crystalSharpness, trailIntensity, impactScale, glowIntensity, quality, seed, lifetime"
+],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof ICE_SHARD>"],
+"signature": "export function createIceShard( overrides: LibraryOverrides<typeof ICE_SHARD> = { … }",
+"situations": [
+"a frost circle forges a crystal dart that streaks across the air, erupts into an ice crown and spreading frost on impact, then melts into sparkling dust",
+"a projectile, frostcrystal dart: ice shard frostcrystal dart"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/projectiles.ts",
+"summary": "A frost circle forges a crystal dart that streaks across the air, erupts into an ice crown and spreading frost on impact, then melts into sparkling dust.",
+"supersedes": [],
+"symbol": "createIceShard"
+},
+{
+"aliases": [],
 "constraints": [
 "every colour, size, count and timing is a named override on the call",
 "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
@@ -11121,6 +12275,28 @@
 "summary": "Ice shards that fly up and bounce on the floor.",
 "supersedes": [],
 "symbol": "createIceShatter"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again.",
+"The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo."
+],
+"example": "const effect = ctx.add(createIceShield({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["size, speed, shiny, color, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof ICE_SHIELD>"],
+"signature": "export function createIceShield( overrides: LibraryOverrides<typeof ICE_SHIELD> = { … }",
+"situations": [
+"ice plates form a curved shield, hold steady, then break apart and fall",
+"a shield, crystal ice shield: crystal ice shield frost"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/shields.ts",
+"summary": "Ice plates form a curved shield, hold steady, then break apart and fall.",
+"supersedes": [],
+"symbol": "createIceShield"
 },
 {
 "aliases": [],
@@ -11365,6 +12541,25 @@
 },
 {
 "aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createLightningFireTornado({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, color, size, detail, speed, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof LIGHTNING_FIRE_TORNADO>"],
+"signature": "export function createLightningFireTornado( overrides: LibraryOverrides<typeof LIGHTNING_FIRE_TORNADO> = { … }",
+"situations": [
+"a fiery tornado crackles with blue lightning around the edges, ideal for wide-area magic",
+"an area effect, lightning fire tornado: lightning fire tornado cyclone sparks"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A fiery tornado crackles with blue lightning around the edges, ideal for wide-area magic.",
+"supersedes": [],
+"symbol": "createLightningFireTornado"
+},
+{
+"aliases": [],
 "constraints": [
 "every colour, size, count and timing is a named override on the call",
 "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
@@ -11387,6 +12582,25 @@
 "summary": "Electric arcs that whirl around a sphere.",
 "supersedes": [],
 "symbol": "createLightningSphere"
+},
+{
+"aliases": [],
+"constraints": ["It loops until `extinguish()`. `hit(point, normal)` plays its contact."],
+"example": "const effect = ctx.add(createMagicBarrier({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof MAGIC_BARRIER>"],
+"signature": "export function createMagicBarrier( overrides: LibraryOverrides<typeof MAGIC_BARRIER> = { … }",
+"situations": [
+"a half-round shield rises from the ground with glowing squares on its surface",
+"an area effect, runic mesh barrier: magic barrier"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A half-round shield rises from the ground with glowing squares on its surface.",
+"supersedes": [],
+"symbol": "createMagicBarrier"
 },
 {
 "aliases": [],
@@ -11466,6 +12680,27 @@
 {
 "aliases": [],
 "constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
+],
+"example": "const effect = ctx.add(createMagmaFissure({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof MAGMA_FISSURE>"],
+"signature": "export function createMagmaFissure( overrides: LibraryOverrides<typeof MAGMA_FISSURE> = { … }",
+"situations": [
+"glowing cracks spread along the ground, lifting stones before fading to small embers",
+"an impact or explosion, molten vein fissure: fire magma fissure"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/bursts.ts",
+"summary": "Glowing cracks spread along the ground, lifting stones before fading to small embers.",
+"supersedes": [],
+"symbol": "createMagmaFissure"
+},
+{
+"aliases": [],
+"constraints": [
 "The stock pool is about 7 m wide inside a 40 m bed. Use `size` to scale it.",
 "The surface lights itself. Scene lights do not change it, and it adds no light. Read `radiance` for a light.",
 "The bed moves on the CPU. Use one `medium` bed per view, or `quality: \"low\"` for a distant one.",
@@ -11496,6 +12731,25 @@
 "summary": "A magma pool inside a basalt shore: three upwellings that swell, burst and throw spatter, with a cracked crust that circulates between them.",
 "supersedes": [],
 "symbol": "createMagmaPool"
+},
+{
+"aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createMeteorStrike({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["size, speed, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof METEOR_STRIKE>"],
+"signature": "export function createMeteorStrike( overrides: LibraryOverrides<typeof METEOR_STRIKE> = { … }",
+"situations": [
+"a blazing meteor crashes down, scattering rocks and sparks and leaving thick smoke and glowing cracks",
+"an area effect, meteor strike: meteor strike asteroid fire explosion smoke crater"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A blazing meteor crashes down, scattering rocks and sparks and leaving thick smoke and glowing cracks.",
+"supersedes": [],
+"symbol": "createMeteorStrike"
 },
 {
 "aliases": [],
@@ -11560,6 +12814,70 @@
 },
 {
 "aliases": [],
+"constraints": ["It loops until `extinguish()`. `hit(point, normal)` plays its contact."],
+"example": "const effect = ctx.add(createPainterlyGrass({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof PAINTERLY_GRASS>"],
+"signature": "export function createPainterlyGrass( overrides: LibraryOverrides<typeof PAINTERLY_GRASS> = { … }",
+"situations": [
+"painted-looking grass dotted with white flowers sways gently in the wind",
+"a stylized painted grass patch with flowers in the wind",
+"ground plants, windswept meadow: grass painterly meadow foliage flowers wind nature"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/portals.ts",
+"summary": "Painted-looking grass dotted with white flowers sways gently in the wind.",
+"supersedes": [],
+"symbol": "createPainterlyGrass"
+},
+{
+"aliases": [],
+"constraints": [
+"It loops until `extinguish()`. `hit(point, normal)` plays its contact. `point(direction)` turns it."
+],
+"example": "const effect = ctx.add(createPlasmaBolt({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof PLASMA_BOLT>"],
+"signature": "export function createPlasmaBolt( overrides: LibraryOverrides<typeof PLASMA_BOLT> = { … }",
+"situations": [
+"a bright arrow flies with blue lightning and tiny sparks behind it",
+"a projectile, plasma dart: plasma bolt"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/projectiles.ts",
+"summary": "A bright arrow flies with blue lightning and tiny sparks behind it.",
+"supersedes": [],
+"symbol": "createPlasmaBolt"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact. `point(direction)` turns it. `controls` holds `launch`, `aim`, `setProjectileState`, `setImpactSurface`, `recycle`, `getTipWorldPosition`, `getLightIntensity`."
+],
+"example": "const effect = ctx.add(createPlasmaDart({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": [
+"amount, size, speed, travelSpeed, chargeDuration, impactDuration, skyBoltHeight, flightMode, forwardAxis, holdCharge, intensity, arcChaos, flickerRate, trailIntensity, impactScale, glowIntensity, colorCore, colorPrimary, colorMid, colorDeep, colorAccent, impactSurface, quality, seed, lifetime"
+],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof PLASMA_DART>"],
+"signature": "export function createPlasmaDart( overrides: LibraryOverrides<typeof PLASMA_DART> = { … }",
+"situations": [
+"a railgun surge fires a high-speed plasma dart trailing crackling lightning that calls down a sky thunderbolt on impact, then flickers away in sparks",
+"a projectile, thunder plasma dart: thunder plasma dart lightning railgun electric projectile arc storm thunderbolt"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/projectiles.ts",
+"summary": "A railgun surge fires a high-speed plasma dart trailing crackling lightning that calls down a sky thunderbolt on impact, then flickers away in sparks.",
+"supersedes": [],
+"symbol": "createPlasmaDart"
+},
+{
+"aliases": [],
 "constraints": [
 "every colour, size, count and timing is a named override on the call",
 "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
@@ -11614,6 +12932,88 @@
 {
 "aliases": [],
 "constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again.",
+"The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo."
+],
+"example": "const effect = ctx.add(createPrecisionSwordRain({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": [
+"amount, color, secondaryColor, size, speed, swordScale, domeRadius, intensity, trailLength, dissolveDrift, quality, seed, lifetime"
+],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof PRECISION_SWORD_RAIN>"],
+"signature": "export function createPrecisionSwordRain( overrides: LibraryOverrides<typeof PRECISION_SWORD_RAIN> = { … }",
+"situations": [
+"forty sky magic circles extend light swords aimed at the center, plunge them into the ground with shockwaves, then dissolve blade-first into golden shards",
+"an area effect, precision sword rain: precision sword rain blade barrage magic circle arcane light spears shockwave golden dissolve"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Forty sky magic circles extend light swords aimed at the center, plunge them into the ground with shockwaves, then dissolve blade-first into golden shards.",
+"supersedes": [],
+"symbol": "createPrecisionSwordRain"
+},
+{
+"aliases": [],
+"constraints": ["It loops until `extinguish()`. `hit(point, normal)` plays its contact."],
+"example": "const effect = ctx.add(createPrismGuard({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof PRISM_GUARD>"],
+"signature": "export function createPrismGuard( overrides: LibraryOverrides<typeof PRISM_GUARD> = { … }",
+"situations": [
+"crystal shield pieces form a curved wall, then fold away one by one when stopped",
+"a shield, prismatic crystal bulwark: light prism guard"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/shields.ts",
+"summary": "Crystal shield pieces form a curved wall, then fold away one by one when stopped.",
+"supersedes": [],
+"symbol": "createPrismGuard"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
+],
+"example": "const effect = ctx.add(createPrismParry({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof PRISM_PARRY>"],
+"signature": "export function createPrismParry( overrides: LibraryOverrides<typeof PRISM_PARRY> = { … }",
+"situations": ["a flash of crystal shards when a parry succeeds", "a light prism parry"],
+"source": "node_modules/@threenative/core/src/vfx/library/shields.ts",
+"summary": "A bright line flashes as a small crystal shield blocks a hit and scatters light.",
+"supersedes": [],
+"symbol": "createPrismParry"
+},
+{
+"aliases": [],
+"constraints": [
+"It loops until `extinguish()`. `hit(point, normal)` plays its contact. `connect(from, to)` places its two ends."
+],
+"example": "const effect = ctx.add(createPulseBeam({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof PULSE_BEAM>"],
+"signature": "export function createPulseBeam( overrides: LibraryOverrides<typeof PULSE_BEAM> = { … }",
+"situations": [
+"glowing balls light up along a beam as rings travel forward",
+"a beam, ringpulse ray: pulse beam"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/beams.ts",
+"summary": "Glowing balls light up along a beam as rings travel forward.",
+"supersedes": [],
+"symbol": "createPulseBeam"
+},
+{
+"aliases": [],
+"constraints": [
 "Give `path` in metres in the frame of the effect. `size` scales the cloud, not the path.",
 "It builds its density field on the CPU each frame. Use one per view, and `quality: \"low\"` on a phone.",
 "`ctx.add(flow)` drives the clock. Without `ctx`, call `flow.update(seconds)` each frame.",
@@ -11649,6 +13049,46 @@
 },
 {
 "aliases": [],
+"constraints": ["It loops until `extinguish()`. `hit(point, normal)` plays its contact."],
+"example": "const effect = ctx.add(createQuicksandSeal({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof QUICKSAND_SEAL>"],
+"signature": "export function createQuicksandSeal( overrides: LibraryOverrides<typeof QUICKSAND_SEAL> = { … }",
+"situations": [
+"sand piles rise and collapse inside a magic triangle as nearby sand flows inward",
+"an area effect, sand-gathering sigil: sand quicksand seal"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Sand piles rise and collapse inside a magic triangle as nearby sand flows inward.",
+"supersedes": [],
+"symbol": "createQuicksandSeal"
+},
+{
+"aliases": [],
+"constraints": [
+"It loops until `extinguish()`. `hit(point, normal)` plays its contact. `connect(from, to)` places its two ends."
+],
+"example": "const effect = ctx.add(createRadiantBeam({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof RADIANT_BEAM>"],
+"signature": "export function createRadiantBeam( overrides: LibraryOverrides<typeof RADIANT_BEAM> = { … }",
+"situations": [
+"a round symbol fires a steady pillar of light with petal-like flashes where it hits",
+"a beam, solar halo beam: light radiant beam"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/beams.ts",
+"summary": "A round symbol fires a steady pillar of light with petal-like flashes where it hits.",
+"supersedes": [],
+"symbol": "createRadiantBeam"
+},
+{
+"aliases": [],
 "constraints": [
 "every colour, size, count and timing is a named override on the call",
 "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
@@ -11675,6 +13115,159 @@
 {
 "aliases": [],
 "constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact. `point(direction)` turns it. `connect(from, to)` places its two ends. `controls` holds `fire`, `setContinuous`, `getTipOffset`, `getTipWorldPosition`.",
+"The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo."
+],
+"example": "const effect = ctx.add(createRainbowArrow({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": [
+"amount, size, speed, waveSpeed, waveAmp, tailSpread, intensity, starIntensity, saturation, colorCore, colorMagenta, colorGold, colorEmerald, colorCyan, colorViolet, quality, seed, lifetime"
+],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof RAINBOW_ARROW>"],
+"signature": "export function createRainbowArrow( overrides: LibraryOverrides<typeof RAINBOW_ARROW> = { … }",
+"situations": [
+"a glowing bow fires a rainbow arrow with flowing ribbons that bursts into shockwaves and falling crystals on impact",
+"a projectile, rainbow arrow: rainbow arrow prismatic bow archery projectile ribbon trail starburst pierce shockwave crystal impact"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/projectiles.ts",
+"summary": "A glowing bow fires a rainbow arrow with flowing ribbons that bursts into shockwaves and falling crystals on impact.",
+"supersedes": [],
+"symbol": "createRainbowArrow"
+},
+{
+"aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createRainbowBlackHole({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": [
+"size, speed, tiltDeg, coreScale, jetIntensity, ribbonIntensity, flareIntensity, finaleIntensity, warpStrength, warpRadius, chromaticStrength, gold, magenta, cyan, lime, violet, orange, quality, seed, lifetime"
+],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof RAINBOW_BLACK_HOLE>"],
+"signature": "export function createRainbowBlackHole( overrides: LibraryOverrides<typeof RAINBOW_BLACK_HOLE> = { … }",
+"situations": [
+"a black hole tears open space with twin rainbow jets, pulls in ribbons and crystal shards, and bursts into stardust",
+"an area effect, rainbow black hole: rainbow black hole polar jets gravitational lensing singularity accretion prism starburst astral"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A black hole tears open space with twin rainbow jets, pulls in ribbons and crystal shards, and bursts into stardust.",
+"supersedes": [],
+"symbol": "createRainbowBlackHole"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again.",
+"The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo."
+],
+"example": "const effect = ctx.add(createRainbowFlame({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": [
+"amount, size, speed, duration, intensity, turbulence, wingSpread, starIntensity, saturation, colorCore, colorWarm, colorMagenta, colorEmerald, colorCobalt, colorVoid, quality, seed, lifetime"
+],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof RAINBOW_FLAME>"],
+"signature": "export function createRainbowFlame( overrides: LibraryOverrides<typeof RAINBOW_FLAME> = { … }",
+"situations": [
+"a magic circle opens underfoot as rainbow flames and four-point stars surge upward, flaring brighter mid-show before fading along glowing edges",
+"an area effect, rainbow flame: rainbow flame prismatic fire magic circle four-point star starburst inferno phoenix arcane"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A magic circle opens underfoot as rainbow flames and four-point stars surge upward, flaring brighter mid-show before fading along glowing edges.",
+"supersedes": [],
+"symbol": "createRainbowFlame"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
+],
+"example": "const effect = ctx.add(createRevivalBloom({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof REVIVAL_BLOOM>"],
+"signature": "export function createRevivalBloom( overrides: LibraryOverrides<typeof REVIVAL_BLOOM> = { … }",
+"situations": [
+"soft light gathers low down and blooms upward like a flower for revival or healing",
+"an impact or explosion, vitality blossom: nature light revival bloom"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/bursts.ts",
+"summary": "Soft light gathers low down and blooms upward like a flower for revival or healing.",
+"supersedes": [],
+"symbol": "createRevivalBloom"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `controls` holds `rerollDebris`."
+],
+"example": "const effect = ctx.add(createRollingFireburst({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["size, speed, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof ROLLING_FIREBURST>"],
+"signature": "export function createRollingFireburst( overrides: LibraryOverrides<typeof ROLLING_FIREBURST> = { … }",
+"situations": [
+"a large fire cloud rolls outward, cools into smoke, then breaks apart from the bottom up",
+"an impact or explosion, rolling flame burst: fire smoke explosion rolling anime"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/bursts.ts",
+"summary": "A large fire cloud rolls outward, cools into smoke, then breaks apart from the bottom up.",
+"supersedes": [],
+"symbol": "createRollingFireburst"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
+],
+"example": "const effect = ctx.add(createSacredRelicDescent({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, spread, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof SACRED_RELIC_DESCENT>"],
+"signature": "export function createSacredRelicDescent( overrides: LibraryOverrides<typeof SACRED_RELIC_DESCENT> = { … }",
+"situations": [
+"a layered white-gold magic circle turns as a triangular pyramid lands with flying rocks, followed by flowing waves and raised smoke every two seconds",
+"an area effect, sacred relic descent: sacred relic healing holy triangular pyramid tetrahedron summon descent pulse debris dust cracks mid-height magic smoke ring two-layer"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A layered white-gold magic circle turns as a triangular pyramid lands with flying rocks, followed by flowing waves and raised smoke every two seconds.",
+"supersedes": [],
+"symbol": "createSacredRelicDescent"
+},
+{
+"aliases": [],
+"constraints": [
+"It loops until `extinguish()`. `hit(point, normal)` plays its contact. `point(direction)` turns it."
+],
+"example": "const effect = ctx.add(createShadowGlaive({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof SHADOW_GLAIVE>"],
+"signature": "export function createShadowGlaive( overrides: LibraryOverrides<typeof SHADOW_GLAIVE> = { … }",
+"situations": [
+"a curved blade twists forward, leaving shadows that break apart and vanish",
+"a projectile, afterimage glaive: shadow glaive"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/projectiles.ts",
+"summary": "A curved blade twists forward, leaving shadows that break apart and vanish.",
+"supersedes": [],
+"symbol": "createShadowGlaive"
+},
+{
+"aliases": [],
+"constraints": [
 "every colour, size, count and timing is a named override on the call",
 "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
 ],
@@ -11696,6 +13289,27 @@
 "summary": "A shield that cracks into flying shards.",
 "supersedes": [],
 "symbol": "createShieldBreak"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
+],
+"example": "const effect = ctx.add(createShockwave({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof SHOCKWAVE>"],
+"signature": "export function createShockwave( overrides: LibraryOverrides<typeof SHOCKWAVE> = { … }",
+"situations": [
+"a ring of dust rushes outward, lifting clouds before small stones fall back down",
+"an impact or explosion, dust-raising shockwave: shockwave"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/bursts.ts",
+"summary": "A ring of dust rushes outward, lifting clouds before small stones fall back down.",
+"supersedes": [],
+"symbol": "createShockwave"
 },
 {
 "aliases": [],
@@ -11752,6 +13366,46 @@
 },
 {
 "aliases": [],
+"constraints": ["It loops until `extinguish()`. `hit(point, normal)` plays its contact."],
+"example": "const effect = ctx.add(createSmokeColumn({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof SMOKE_COLUMN>"],
+"signature": "export function createSmokeColumn( overrides: LibraryOverrides<typeof SMOKE_COLUMN> = { … }",
+"situations": [
+"puffs of smoke rise, spread out and fade as they climb",
+"smoke or fog, billowing smoke column: smoke column"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/smoke.ts",
+"summary": "Puffs of smoke rise, spread out and fade as they climb.",
+"supersedes": [],
+"symbol": "createSmokeColumn"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
+],
+"example": "const effect = ctx.add(createSmokePuff({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof SMOKE_PUFF>"],
+"signature": "export function createSmokePuff( overrides: LibraryOverrides<typeof SMOKE_PUFF> = { … }",
+"situations": [
+"a puff swells and fades, useful when something appears, vanishes or lands",
+"smoke or fog, dispersing smoke puff: smoke puff"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/smoke.ts",
+"summary": "A puff swells and fades, useful when something appears, vanishes or lands.",
+"supersedes": [],
+"symbol": "createSmokePuff"
+},
+{
+"aliases": [],
 "constraints": [
 "every colour, size, count and timing is a named override on the call",
 "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
@@ -11778,6 +13432,27 @@
 {
 "aliases": [],
 "constraints": [
+"It loops until `extinguish()`. `hit(point, normal)` plays its contact. `connect(from, to)` places its two ends."
+],
+"example": "const effect = ctx.add(createSoulSiphon({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof SOUL_SIPHON>"],
+"signature": "export function createSoulSiphon( overrides: LibraryOverrides<typeof SOUL_SIPHON> = { … }",
+"situations": [
+"streams of dark magic flow back from the target and finish draining when stopped",
+"a beam, dark energy siphon: dark soul siphon"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/beams.ts",
+"summary": "Streams of dark magic flow back from the target and finish draining when stopped.",
+"supersedes": [],
+"symbol": "createSoulSiphon"
+},
+{
+"aliases": [],
+"constraints": [
 "every colour, size, count and timing is a named override on the call",
 "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
 ],
@@ -11799,6 +13474,136 @@
 "summary": "Bright spark streaks that fly out and fall.",
 "supersedes": [],
 "symbol": "createSparkStreaks"
+},
+{
+"aliases": [],
+"constraints": [
+"It loops until `extinguish()`. `hit(point, normal)` plays its contact. It draws nothing until `attachTo(weapon)` gives it a moving object."
+],
+"example": "const effect = ctx.add(createSpatialSmear({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof SPATIAL_SMEAR>"],
+"signature": "export function createSpatialSmear( overrides: LibraryOverrides<typeof SPATIAL_SMEAR> = { … }",
+"situations": [
+"a sword swing leaves a clear trail that bends the view behind it and quickly fades",
+"a sword swing bends the picture behind the blade",
+"an area effect, riftblade trail: spatial slash smear refraction distortion weapon sword trail astral"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A sword swing leaves a clear trail that bends the view behind it and quickly fades.",
+"supersedes": [],
+"symbol": "createSpatialSmear"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
+],
+"example": "const effect = ctx.add(createSpatialSweep({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof SPATIAL_SWEEP>"],
+"signature": "export function createSpatialSweep( overrides: LibraryOverrides<typeof SPATIAL_SWEEP> = { … }",
+"situations": [
+"a clear curved slash stretches and shifts the scenery behind it, then fades away",
+"an area effect, riftblade sweep: spatial sweep slash refraction distortion shock anime astral"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A clear curved slash stretches and shifts the scenery behind it, then fades away.",
+"supersedes": [],
+"symbol": "createSpatialSweep"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `progress(0..1)` drives the countdown by hand."
+],
+"example": "const effect = ctx.add(createSpellIndicatorCircle({ color: \"#66ccff\", size: 4.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["color, size, detail, warningDuration, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof SPELL_INDICATOR_CIRCLE>"],
+"signature": "export function createSpellIndicatorCircle( overrides: LibraryOverrides<typeof SPELL_INDICATOR_CIRCLE> = { … }",
+"situations": [
+"a red circle marks danger and fills as an attack approaches, disappearing when the countdown ends",
+"a red circle on the ground warns where an area attack will land, and fills up as the countdown",
+"an area effect, red circle spell indicator: red circle spell indicator telegraph warning aoe countdown danger arcane"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A red circle marks danger and fills as an attack approaches, disappearing when the countdown ends.",
+"supersedes": [],
+"symbol": "createSpellIndicatorCircle"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `progress(0..1)` drives the countdown by hand."
+],
+"example": "const effect = ctx.add(createSpellIndicatorRectangle()); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["color, length, width, fillMode, detail, warningDuration, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof SPELL_INDICATOR_RECTANGLE>"],
+"signature": "export function createSpellIndicatorRectangle( overrides: LibraryOverrides<typeof SPELL_INDICATOR_RECTANGLE> = { … }",
+"situations": [
+"a red rectangle telegraph that fills from one end or from the center",
+"a red rectangle on the ground warns of a line or charge attack and fills up",
+"a line telegraph on the ground before a boss charge"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A red rectangle marks danger, filling from one end or from the center toward both sides before an attack.",
+"supersedes": [],
+"symbol": "createSpellIndicatorRectangle"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `progress(0..1)` drives the countdown by hand."
+],
+"example": "const effect = ctx.add(createSpellIndicatorSector({ color: \"#66ccff\", size: 4.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["color, size, detail, angleDeg, warningDuration, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof SPELL_INDICATOR_SECTOR>"],
+"signature": "export function createSpellIndicatorSector( overrides: LibraryOverrides<typeof SPELL_INDICATOR_SECTOR> = { … }",
+"situations": [
+"a red fan telegraph that fills up, with a size and an angle",
+"a red cone on the ground warns of a frontal attack and fills up",
+"a cone telegraph on the ground before a boss skill"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A red fan marks an attack direction and fills as it approaches. Its size and angle can change.",
+"supersedes": [],
+"symbol": "createSpellIndicatorSector"
+},
+{
+"aliases": [],
+"constraints": [
+"It loops until `extinguish()`. `hit(point, normal)` plays its contact. `point(direction)` turns it."
+],
+"example": "const effect = ctx.add(createSpiralGale({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof SPIRAL_GALE>"],
+"signature": "export function createSpiralGale( overrides: LibraryOverrides<typeof SPIRAL_GALE> = { … }",
+"situations": [
+"spinning wind rushes forward like a spear, leaving a trail that narrows and fades",
+"a projectile, spiraling wind spear: wind spiral gale"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/projectiles.ts",
+"summary": "Spinning wind rushes forward like a spear, leaving a trail that narrows and fades.",
+"supersedes": [],
+"symbol": "createSpiralGale"
 },
 {
 "aliases": ["wildfire", "burning house", "burning building"],
@@ -11846,6 +13651,65 @@
 {
 "aliases": [],
 "constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `controls` holds `setSweepPath`."
+],
+"example": "const effect = ctx.add(createStarbladeCataclysm({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, color, size, speed, detail, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof STARBLADE_CATACLYSM>"],
+"signature": "export function createStarbladeCataclysm( overrides: LibraryOverrides<typeof STARBLADE_CATACLYSM> = { … }",
+"situations": [
+"an ultimate where a sword turns to golden stars and burns a lava trench",
+"a beam, starblade cataclysm: sword stars cross charge laser sweep lava"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/beams.ts",
+"summary": "A sword becomes golden stars, gathers into a four-petal core, then fires a beam that burns a lava trench.",
+"supersedes": [],
+"symbol": "createStarbladeCataclysm"
+},
+{
+"aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createStarbladeExplosion({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["size, speed, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof STARBLADE_EXPLOSION>"],
+"signature": "export function createStarbladeExplosion( overrides: LibraryOverrides<typeof STARBLADE_EXPLOSION> = { … }",
+"situations": [
+"white-hot fire bursts outward, throwing rocks and sparks before leaving cracks and rolling smoke",
+"an impact or explosion, starfire explosion: starfire explosion blast fire debris smoke cracks"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/bursts.ts",
+"summary": "White-hot fire bursts outward, throwing rocks and sparks before leaving cracks and rolling smoke.",
+"supersedes": [],
+"symbol": "createStarbladeExplosion"
+},
+{
+"aliases": [],
+"constraints": ["It loops until `extinguish()`. `hit(point, normal)` plays its contact."],
+"example": "const effect = ctx.add(createSteamJet({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof STEAM_JET>"],
+"signature": "export function createSteamJet( overrides: LibraryOverrides<typeof STEAM_JET> = { … }",
+"situations": [
+"a narrow jet of steam shoots upward and spreads into mist at the top",
+"smoke or fog, rising steam jet: steam jet"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/smoke.ts",
+"summary": "A narrow jet of steam shoots upward and spreads into mist at the top.",
+"supersedes": [],
+"symbol": "createSteamJet"
+},
+{
+"aliases": [],
+"constraints": [
 "every colour, size, count and timing is a named override on the call",
 "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
 ],
@@ -11867,6 +13731,151 @@
 "summary": "A pale plume of steam that rises from a vent.",
 "supersedes": [],
 "symbol": "createSteamPlume"
+},
+{
+"aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createStellarExplosion({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, color, secondaryColor, size, speed, detail, spread, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof STELLAR_EXPLOSION>"],
+"signature": "export function createStellarExplosion( overrides: LibraryOverrides<typeof STELLAR_EXPLOSION> = { … }",
+"situations": [
+"colorful stars gather as a beam drops through five magic circles. A huge blast kicks up a sustained wind that carries dust and embers outward",
+"an impact or explosion, stellar explosion magic: stellar explosion magic starburst supernova sigil charge shockwave"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/bursts.ts",
+"summary": "Colorful stars gather as a beam drops through five magic circles. A huge blast kicks up a sustained wind that carries dust and embers outward.",
+"supersedes": [],
+"symbol": "createStellarExplosion"
+},
+{
+"aliases": [],
+"constraints": [
+"It loops until `extinguish()`. `hit(point, normal)` plays its contact. `connect(from, to)` places its two ends. `controls` holds `setLayer`.",
+"The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo."
+],
+"example": "const effect = ctx.add(createSustainedArc({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["size, speed, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof SUSTAINED_ARC>"],
+"signature": "export function createSustainedArc( overrides: LibraryOverrides<typeof SUSTAINED_ARC> = { … }",
+"situations": [
+"a sustained lightning effect with branching currents linking the source to a target, suited to ongoing electric attacks",
+"a beam, sustained arc: sustained arc lightning"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/beams.ts",
+"summary": "A sustained lightning effect with branching currents linking the source to a target, suited to ongoing electric attacks.",
+"supersedes": [],
+"symbol": "createSustainedArc"
+},
+{
+"aliases": [],
+"constraints": ["It loops until `extinguish()`. `hit(point, normal)` plays its contact."],
+"example": "const effect = ctx.add(createThornCrown({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof THORN_CROWN>"],
+"signature": "export function createThornCrown( overrides: LibraryOverrides<typeof THORN_CROWN> = { … }",
+"situations": [
+"thorny vines grow from a magic pattern, opening leaves and glowing flowers",
+"an area effect, thornvine blossom crown: nature thorn crown"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Thorny vines grow from a magic pattern, opening leaves and glowing flowers.",
+"supersedes": [],
+"symbol": "createThornCrown"
+},
+{
+"aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createThousandSlashes({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, color, size, speed, detail, duration, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof THOUSAND_SLASHES>"],
+"signature": "export function createThousandSlashes( overrides: LibraryOverrides<typeof THOUSAND_SLASHES> = { … }",
+"situations": [
+"red-orange cuts cross into a storm of blades, leaving glowing cracks in the ground",
+"an area effect, thousand slashes: thousand slashes blade sword arc ink ground cracks"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Red-orange cuts cross into a storm of blades, leaving glowing cracks in the ground.",
+"supersedes": [],
+"symbol": "createThousandSlashes"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again.",
+"The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo."
+],
+"example": "const effect = ctx.add(createThunderstorm({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": [
+"color, secondaryColor, cloudColor, sparkColor, size, speed, strikeDensity, boltThickness, swirlSpeed, rainIntensity, erosionSharpness, cloudHeight, quality, seed, lifetime"
+],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof THUNDERSTORM>"],
+"signature": "export function createThunderstorm( overrides: LibraryOverrides<typeof THUNDERSTORM> = { … }",
+"situations": [
+"storm clouds gather and lightning tears through heavy rain, sending blue and purple flashes, shockwaves, and rocks outward",
+"an area effect, thunderstorm: thunderstorm lightning storm rain shockwave"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Storm clouds gather and lightning tears through heavy rain, sending blue and purple flashes, shockwaves, and rocks outward.",
+"supersedes": [],
+"symbol": "createThunderstorm"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
+],
+"example": "const effect = ctx.add(createThunderStrike({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof THUNDER_STRIKE>"],
+"signature": "export function createThunderStrike( overrides: LibraryOverrides<typeof THUNDER_STRIKE> = { … }",
+"situations": [
+"light gathers above, then blue-white lightning strikes the ground with sparks",
+"an impact or explosion, vortex lightning strike: storm thunder strike"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/bursts.ts",
+"summary": "Light gathers above, then blue-white lightning strikes the ground with sparks.",
+"supersedes": [],
+"symbol": "createThunderStrike"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `hit(point, normal)` plays its contact."
+],
+"example": "const effect = ctx.add(createTidalSurge({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof TIDAL_SURGE>"],
+"signature": "export function createTidalSurge( overrides: LibraryOverrides<typeof TIDAL_SURGE> = { … }",
+"situations": [
+"a wave rolls outward, breaking into foam and droplets along its edge",
+"an impact or explosion, breaking tidal surge: water tidal surge"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/bursts.ts",
+"summary": "A wave rolls outward, breaking into foam and droplets along its edge.",
+"supersedes": [],
+"symbol": "createTidalSurge"
 },
 {
 "aliases": [],
@@ -11906,6 +13915,87 @@
 },
 {
 "aliases": [],
+"constraints": ["It loops until `extinguish()`. `hit(point, normal)` plays its contact."],
+"example": "const effect = ctx.add(createVenomPool({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof VENOM_POOL>"],
+"signature": "export function createVenomPool( overrides: LibraryOverrides<typeof VENOM_POOL> = { … }",
+"situations": [
+"a green magic pattern bubbles with poison, making ripples and low mist as bubbles pop",
+"an area effect, bubbling venom sigil: poison venom pool"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A green magic pattern bubbles with poison, making ripples and low mist as bubbles pop.",
+"supersedes": [],
+"symbol": "createVenomPool"
+},
+{
+"aliases": [],
+"constraints": [
+"It loops until `extinguish()`. `hit(point, normal)` plays its contact. `connect(from, to)` places its two ends."
+],
+"example": "const effect = ctx.add(createVenomStream({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, quantity, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof VENOM_STREAM>"],
+"signature": "export function createVenomStream( overrides: LibraryOverrides<typeof VENOM_STREAM> = { … }",
+"situations": [
+"poison sprays toward a target with splashing drops, finishing its flow when stopped",
+"a beam, corrosive venom jet: poison venom stream"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/beams.ts",
+"summary": "Poison sprays toward a target with splashing drops, finishing its flow when stopped.",
+"supersedes": [],
+"symbol": "createVenomStream"
+},
+{
+"aliases": [],
+"constraints": [
+"It loops until `extinguish()`. `hit(point, normal)` plays its contact. `controls` holds `setLayer`.",
+"The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo."
+],
+"example": "const effect = ctx.add(createVerdantRestoration({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["size, speed, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof VERDANT_RESTORATION>"],
+"signature": "export function createVerdantRestoration( overrides: LibraryOverrides<typeof VERDANT_RESTORATION> = { … }",
+"situations": [
+"a nature-themed healing effect with soft green light and drifting leaves around a target, showing ongoing recovery",
+"an area effect, verdant restoration: verdant restoration heal"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A nature-themed healing effect with soft green light and drifting leaves around a target, showing ongoing recovery.",
+"supersedes": [],
+"symbol": "createVerdantRestoration"
+},
+{
+"aliases": [],
+"constraints": ["It plays once, then `finished` is true. `reset()` plays it again."],
+"example": "const effect = ctx.add(createWatercolorRose({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, color, size, speed, detail, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof WATERCOLOR_ROSE>"],
+"signature": "export function createWatercolorRose( overrides: LibraryOverrides<typeof WATERCOLOR_ROSE> = { … }",
+"situations": [
+"red roses bloom out of watercolor flames. Pink and gold lights drift slowly among the petals, a gentle touch for healing spells",
+"an area effect, watercolor rose: watercolor rose flame fire bloom petals healing nature glow romantic sparkles"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Red roses bloom out of watercolor flames. Pink and gold lights drift slowly among the petals, a gentle touch for healing spells.",
+"supersedes": [],
+"symbol": "createWatercolorRose"
+},
+{
+"aliases": [],
 "constraints": [
 "every colour, size, count and timing is a named override on the call",
 "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
@@ -11928,6 +14018,28 @@
 "summary": "Mist that rolls off falling water.",
 "supersedes": [],
 "symbol": "createWaterfallMist"
+},
+{
+"aliases": [],
+"constraints": [
+"It loops until `extinguish()`. `hit(point, normal)` plays its contact. It draws nothing until `attachTo(weapon)` gives it a moving object."
+],
+"example": "const effect = ctx.add(createWeaponSmear({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof WEAPON_SMEAR>"],
+"signature": "export function createWeaponSmear( overrides: LibraryOverrides<typeof WEAPON_SMEAR> = { … }",
+"situations": [
+"swinging a sword leaves a see-through blue trail that quickly fades when you stop",
+"a glowing trail behind a sword blade while the character swings",
+"an area effect, gleaming blade trail: smear slash weapon trail sword blade arcane"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "Swinging a sword leaves a see-through blue trail that quickly fades when you stop.",
+"supersedes": [],
+"symbol": "createWeaponSmear"
 },
 {
 "aliases": [],
@@ -12076,6 +14188,25 @@
 },
 {
 "aliases": [],
+"constraints": ["It loops until `extinguish()`. `hit(point, normal)` plays its contact."],
+"example": "const effect = ctx.add(createWindVortex({ color: \"#66ccff\", size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": ["amount, speed, detail, color, size, seed, lifetime"],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof WIND_VORTEX>"],
+"signature": "export function createWindVortex( overrides: LibraryOverrides<typeof WIND_VORTEX> = { … }",
+"situations": [
+"wind spirals upward, carrying leaves through its center and drawing in dust",
+"a whirlwind around a wind spell or a storm mage"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/vortices.ts",
+"summary": "Wind spirals upward, carrying leaves through its center and drawing in dust.",
+"supersedes": [],
+"symbol": "createWindVortex"
+},
+{
+"aliases": [],
 "constraints": [
 "`ctx.add(fire)` drives the clock. Without `ctx`, call `fire.update(seconds)` each frame."
 ],
@@ -12149,6 +14280,30 @@
 "summary": "A volumetric wood fire: folded reaction sheets that rise from advected fuel, with real depth from every camera angle and a light that follows the flame. Presets: campfire, torch, sconce, barrel, brazier, stove, forge and wall (nine ports that catch from the centre).",
 "supersedes": [],
 "symbol": "createWoodFire"
+},
+{
+"aliases": [],
+"constraints": [
+"It plays once, then `finished` is true. `reset()` plays it again. `controls` holds `cancel`, `getImpactSchedule`, `getActiveParticleCount`, `setStrikes`, `setGroundHeightFn`, `onImpact`, `onPhaseChange`.",
+"The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo."
+],
+"example": "const effect = ctx.add(createXianxiaSwordRain({ size: 1.5 })); effect.position.set(0, 0, -4);",
+"importPath": "@threenative/core/vfx",
+"kind": "function",
+"overrides": [
+"amount, size, speed, skyHeight, swordScale, intensity, trailLength, dissolveDrift, summonDuration, rainDuration, outroDuration, fallDuration, timingMode, fallOrder, swordCount, areaRadius, innerRadius, landingPattern, groundY, colorCore, colorPrimary, colorAccent, colorSteel, colorDeep, colorCloud, colorSpark, quality, seed, lifetime"
+],
+"package": "@threenative/core",
+"members": ["overrides: LibraryOverrides<typeof XIANXIA_SWORD_RAIN>"],
+"signature": "export function createXianxiaSwordRain( overrides: LibraryOverrides<typeof XIANXIA_SWORD_RAIN> = { … }",
+"situations": [
+"a giant magic array opens high in storm clouds as hundreds of swords rain down with shockwaves and cracks, then dissolve from the hilt into rising light",
+"an area effect, xianxia sword rain: xianxia sword rain cultivation blades bagua magic array ultimate barrage shockwave cracks"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/areas.ts",
+"summary": "A giant magic array opens high in storm clouds as hundreds of swords rain down with shockwaves and cracks, then dissolve from the hilt into rising light.",
+"supersedes": [],
+"symbol": "createXianxiaSwordRain"
 },
 {
 "aliases": [],
@@ -12388,6 +14543,46 @@
 "summary": "A lava surface with its rock, its crust and its spatter, driven by one basalt heat state.",
 "supersedes": [],
 "symbol": "LavaEffect"
+},
+{
+"aliases": [],
+"constraints": [
+"Make one with its factory, such as `createEnergyShield`.",
+"An effect with a ground part has its ground at its origin: place it at the height of the floor.",
+"Its first creation builds the shaders. For a spell that the player casts often, keep one effect and call `reset()`.",
+"A new effect with the same seed plays the same frames. `reset()` and a seek back may draw a new variation, as each cast does in the donor.",
+"A move that the effect does not have throws `TN_VFX_LIBRARY`. The factory of each effect lists its moves."
+],
+"example": "const shield = ctx.add(createEnergyShield()); shield.set({ colorPrimary: \"#ff5533\" }); if (shield.finished) shield.reset();",
+"importPath": "@threenative/core/vfx",
+"kind": "class",
+"overrides": ["paused, seed"],
+"package": "@threenative/core",
+"members": [
+"entry: E",
+"overrides: LibraryOverrides<E>",
+"reach: number",
+"finished: boolean",
+"loops: boolean",
+"ranges: Readonly<Record<string, Control>>",
+"set(controls: LibraryControls<E>): this",
+"hit(point?: Point, normal?: Point): this",
+"point(direction: Point): this",
+"connect(from: Point, to: Point): this",
+"attachTo(weapon: Object3D | undefined, options?: Values): this",
+"progress(share: number): this",
+"controls: Readonly<Record<string, (...args: readonly unknown[]) => unknown>>",
+"process(...args: Parameters<VolumeEffect[\"process\"]>): void"
+],
+"signature": "export class LibraryEffect<E extends ILibraryEntry = ILibraryEntry> extends VolumeEffect { … }",
+"situations": [
+"replay, stop, recolour, aim or attach a stylized spell effect while the game runs",
+"know when a one-shot spell effect has finished, to remove it or to play it again"
+],
+"source": "node_modules/@threenative/core/src/vfx/library/effect.ts",
+"summary": "104 stylized spell effects, ported from 00GameDevs VFX Library (MIT). Coverage: `scripts/fixtures/vfx-library-107-effects.json`.",
+"supersedes": [],
+"symbol": "LibraryEffect"
 },
 {
 "aliases": [],
