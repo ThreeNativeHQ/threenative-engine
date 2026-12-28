@@ -49,6 +49,22 @@ describe("@threenative/core/vfx tree shaking", () => {
       expect(bundle(symbol)).toContain(mark);
   });
 
+  it("keeps the spell effects out of the others, and each donor module out of its neighbours", () => {
+    const particles = bundle("createHealingAura");
+    expect(particles).not.toContain("TN_VFX_GLSL");
+    expect(particles).not.toContain("TN_VFX_LIBRARY");
+    const shield = bundle("createEnergyShield");
+    expect(shield).toContain("hexArmorBack");
+    expect(shield).toContain("TN_VFX_GLSL");
+    const plasma = bundle("createPlasmaDart");
+    expect(plasma).toContain("railgunCaliperStages");
+    expect(plasma).not.toContain("hexArmorBack");
+    expect(shield).not.toContain("railgunCaliperStages");
+    // Two effects of the shared donor module: the crystal shield needs a part that the bolt does not.
+    expect(bundle("createPrismGuard")).toContain("utility-body");
+    expect(bundle("createPlasmaBolt")).not.toContain("utility-body");
+  });
+
   it("ships only the imported effect's recipe", () => {
     const output = bundle("createHealingAura");
     for (const id of layerIds(presets.healingAuraLayers)) expect(output).toContain(id);

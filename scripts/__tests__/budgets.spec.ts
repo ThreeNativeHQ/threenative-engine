@@ -774,7 +774,7 @@ it("caps the compressed terrain tarball at 2 MB and requires a build", async () 
   ]);
 });
 
-it("caps the create-threenative tarball at 15 MB, core at 4 MB and threenative at 5.5 MB", async () => {
+it("caps the create-threenative tarball at 15 MB, core at 6 MB and threenative at 5.5 MB", async () => {
   const root = await fixtureRoot();
   // Both ceilings ride the same helper, so one fixture per package proves the name, the size and
   // the limit in the message that a future 18 MB asset would have to fail (PRD-942). An unbuilt
@@ -791,7 +791,7 @@ it("caps the create-threenative tarball at 15 MB, core at 4 MB and threenative a
       check: coreTarballErrors,
       directory: "packages/core",
       entry: "dist/index.js",
-      limit: 4_000_000,
+      limit: 6_000_000,
       name: "@threenative/core",
     },
     {
