@@ -810,6 +810,13 @@ public:
     /** Everything compileAsync queued so far is on the GPU once geometrySettled() reaches this number. */
     uint64_t geometryQueued() const;
     uint64_t geometrySettled() const;
+    /** A compile in parts: `program` builds no further one after `until`, one at least, and says so in `cut`. */
+    struct ProgramLimit {
+        std::chrono::steady_clock::time_point until;
+        int built = 0;
+        bool cut = false;
+    };
+    ProgramLimit* programLimit = nullptr;
     /** Pipeline preparation only: shares render's planning, submits no frame. */
     std::vector<std::shared_ptr<PipelineCompilation>> compileAsync(std::span<const DrawItem> items,
         const CameraState& camera, const LightState& lights, WGPUTextureFormat outputFormat = WGPUTextureFormat_RGBA8Unorm,

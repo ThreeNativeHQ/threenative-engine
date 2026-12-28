@@ -3068,7 +3068,14 @@ bool CompileParts::step(Renderer& renderer, Object3D& root, Camera& camera, Obje
                         std::vector<std::shared_ptr<PipelineCompilation>>& out) {
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();
+    Renderer::ProgramLimit limit{start + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(std::min(budgetMs, 1e6)))};
+    // One node material took 50 ms on a slow PC, so a part ends between two programs, not between two units.
     const auto compile = [&](Object3D& unit, Object3D* target) {
+        struct Limited {
+            Renderer& renderer;
+            ~Limited() { renderer.programLimit = nullptr; }
+        } limited{renderer};
+        renderer.programLimit = &limit;
         auto pipelines = database.compileAsync(renderer, unit, camera, target, outputFormat);
         out.insert(out.end(), pipelines.begin(), pipelines.end());
         diagnostics.insert(diagnostics.end(), database.diagnostics().begin(), database.diagnostics().end());
@@ -3084,12 +3091,14 @@ bool CompileParts::step(Renderer& renderer, Object3D& root, Camera& camera, Obje
         // Nothing left, or the root is one unit itself: its own compile is the whole one.
         if (units_.empty() || units_.back() == &root) {
             compile(root, targetScene);
-            return true;
+            return !limit.cut;  // the next step goes on: what is built stays in the cache
         }
         Object3D& unit = *units_.back();
-        units_.pop_back();
-        done_.insert(unit.id());
+        const uint64_t id = unit.id();
         compile(unit, targetScene ? targetScene : &root);
+        if (limit.cut) return false;
+        units_.pop_back();
+        done_.insert(id);
     } while (std::chrono::duration<double, std::milli>(Clock::now() - start).count() < budgetMs);
     return false;
 }
@@ -3612,7 +3621,9 @@ void RenderDatabase::precacheReflections(Renderer& renderer, Object3D& root, Cam
         // A camera under the plane leaves the mirror's last pose: a program does not depend on where it looks.
         poseReflection(*reflector, camera, *reflector->camera);
         pass.database->activeReflector_ = reflector.get();
+        pass.renderer->programLimit = renderer.programLimit;
         auto more = pass.database->compileAsync(*pass.renderer, root, *reflector->camera, targetScene);
+        pass.renderer->programLimit = nullptr;
         pass.database->activeReflector_ = nullptr;
         compilations.insert(compilations.end(), more.begin(), more.end());
     }

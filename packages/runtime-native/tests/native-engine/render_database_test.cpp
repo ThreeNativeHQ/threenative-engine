@@ -15020,6 +15020,12 @@ void compileInParts() {
         scene.add(*group);
         for (int i = 0; i < 40; ++i) mesh(*group, g < 2 ? MaterialType::Standard : MaterialType::Lambert, g % 2);
     }
+    // One small group with a program for each mesh: a part stops inside it too.
+    const auto mixed = std::make_shared<Group>();
+    kept.push_back(mixed);
+    scene.add(*mixed);
+    for (const auto type : {MaterialType::Phong, MaterialType::Basic, MaterialType::Physical, MaterialType::Lambert})
+        for (int side = 0; side < 2; ++side) mesh(*mixed, type, side);
     mesh(scene, MaterialType::Phong, 0);
     mesh(scene, MaterialType::Physical, 0)->setVisible(false);
     scene.updateMatrixWorld(true);
@@ -15047,7 +15053,7 @@ void compileInParts() {
     std::printf("compile in parts: %d steps, %zu programs, %zu in the largest part, %zu at once\n", steps,
                 std::size_t(renderer.programCount()), largest, std::size_t(atOnce.programCount()));
     CHECK(steps >= 6);
-    CHECK(largest * 2 < atOnce.programCount());
+    CHECK(largest == 1);
     CHECK(!pipelines.empty());
     scene.updateMatrixWorld(true);
     const auto compiled = renderer.pipelines().compiles();
