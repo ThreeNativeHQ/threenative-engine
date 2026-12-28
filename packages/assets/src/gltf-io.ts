@@ -11,6 +11,7 @@ import {
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { KHR_DF_MODEL_ASTC, read as readKTX2 } from "ktx-parse";
 import { MeshoptDecoder, MeshoptEncoder } from "meshoptimizer";
+import { TNAnimationAcl } from "./animation/extension.js";
 import { TNDiscreteLod } from "./lod/extension.js";
 import { TNVirtualGeometry } from "./virtual/extension.js";
 
@@ -139,7 +140,13 @@ export function peekExtensions(input: Buffer): ReadonlySet<string> {
 export async function createGltfReader(input: Buffer): Promise<NodeIO> {
   await MeshoptDecoder.ready;
   let io = new NodeIO()
-    .registerExtensions([...ALL_EXTENSIONS, EXTTextureAstc, TNVirtualGeometry, TNDiscreteLod])
+    .registerExtensions([
+      ...ALL_EXTENSIONS,
+      EXTTextureAstc,
+      TNVirtualGeometry,
+      TNDiscreteLod,
+      TNAnimationAcl,
+    ])
     .registerDependencies({ "meshopt.decoder": MeshoptDecoder });
   if (peekExtensions(input).has(DRACO_EXTENSION)) {
     const { createDecoderModule } = await import("draco3dgltf");
@@ -156,7 +163,7 @@ export async function createGltfReader(input: Buffer): Promise<NodeIO> {
 export async function createGltfWriter(): Promise<NodeIO> {
   await MeshoptEncoder.ready;
   return new NodeIO()
-    .registerExtensions([...ALL_EXTENSIONS, TNDiscreteLod])
+    .registerExtensions([...ALL_EXTENSIONS, TNDiscreteLod, TNAnimationAcl])
     .registerDependencies({ "meshopt.encoder": MeshoptEncoder });
 }
 

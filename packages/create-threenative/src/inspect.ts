@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Box3, LoadingManager, Vector3 } from "three";
+import { registerAclAnimation } from "../../three-native/src/addons/acl-animation.js";
 import {
   type IFrameInspection,
   type IManifestAudit,
@@ -247,9 +248,11 @@ export async function parseGltfAsset(
     const manager = new LoadingManager();
     manager.setURLModifier(await localResourceResolver(file, data));
     const loader = new GLTFLoader(manager);
-    // The asset cook writes EXT_meshopt_compression, so a cooked or squeezed GLB must parse too.
+    // The asset cook writes EXT_meshopt_compression and TN_animation_acl, so a cooked or
+    // squeezed GLB must parse too.
     const { MeshoptDecoder } = await import("three/addons/libs/meshopt_decoder.module.js");
     loader.setMeshoptDecoder(MeshoptDecoder);
+    registerAclAnimation(loader);
     const extension = path.extname(file).toLowerCase();
     const payload =
       extension === ".gltf"

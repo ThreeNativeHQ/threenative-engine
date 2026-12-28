@@ -24,6 +24,17 @@ export type {
 export { compileAssets } from "./compile.js";
 
 /**
+ * Packs the animation clips of a finished GLB with ACL and keeps its meshes, materials and images.
+ * @situation a game ships its own GLB files without the asset cook and wants smaller animation
+ * @situation reduce the memory that a character's animation clips take
+ * @constraint only the C++ engine reads the result: a page on engine "threejs", Android and iOS refuse the file
+ * @constraint run it last: a glTF tool that does not know TN_animation_acl cannot open the result
+ * @constraint the result can be the input itself: a channel that stays ordinary (STEP keys, morph weights, keys off the frame grid) also keeps the buffer view that it shares
+ * @example const smaller = await packModelAnimations(await readFile("dist/cast.glb"));
+ */
+export { packModelAnimations } from "./animation/pack.js";
+
+/**
  * Finds Three.js's Basis Universal transcoder files for the runtime KTX2 loader.
  * @situation prepare compressed textures for runtime loading
  * @situation copy the Basis transcoder into a compiled asset output

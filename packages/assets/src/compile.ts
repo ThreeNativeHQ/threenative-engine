@@ -260,6 +260,9 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCookResult
   const successfulBefore = await readPreviousReceiptPaths(receiptPath);
   const failedBefore = await readPreviousReceiptPaths(pendingReceiptPath);
   const writtenBefore = new Set([...successfulBefore, ...failedBefore]);
+  // `models: "none"` is the author's word that every model ships as it is, the web root's too.
+  const packWebRoot =
+    layout.runtimeDecoderCapabilities.acl === true && options.config?.models !== "none";
   if (!(await hasSourceDirectory(layout.sourceRoot))) {
     await removeStaleReceiptOutputs(layout.outputRoot, writtenBefore, new Set());
     for (const line of formatBudget(
@@ -272,7 +275,13 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCookResult
     // Nothing to cook, but a web root of hand-placed files (Midway's `public/assets`) still ships
     // to the native engine, and the receipt names the package so a later bake can remove it.
     const native = layout.nativePackage
-      ? await writeNativePackageOutput(layout.outputRoot, {}, writtenBefore, layout.exclude)
+      ? await writeNativePackageOutput(
+          layout.outputRoot,
+          {},
+          writtenBefore,
+          layout.exclude,
+          packWebRoot,
+        )
       : undefined;
     if (native !== undefined) await writeReceipt(layout.outputRoot, [native]);
     return { concurrencyUsed: 1, passCosts: [], skipped: 0, skippedCompression: [], written: 0 };
@@ -1092,6 +1101,7 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCookResult
       entries,
       new Set([...writtenBefore, ...receiptOutputs.map((output) => output.path)]),
       layout.exclude,
+      packWebRoot,
     );
     if (output !== undefined) receiptOutputs.push(output);
   }

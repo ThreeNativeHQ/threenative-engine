@@ -25,7 +25,7 @@ export async function cookModel(slug: string, bytes: Uint8Array): Promise<ICooke
     await writeFile(source, bytes);
     const options = {
       cwd: work,
-      runtimeDecoders: { ktx2: true, meshopt: true },
+      runtimeDecoders: { acl: true, ktx2: true, meshopt: true },
       transcoder: resolveBasisTranscoder(path.resolve("packages/core")),
     };
     await compileAssets(options);
