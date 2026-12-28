@@ -5,14 +5,17 @@ biome. An agent asks for `oak`, `reeds`, `log` or a coastal `cliff` and gets a G
 generators are [Arbor](LICENSES/Arbor-MIT.txt), [forest-kit](LICENSES/forest-kit-MIT.txt),
 [Outcrop](LICENSES/Outcrop-MIT.txt) and the [Apex City Kit](LICENSES/Apex-MIT.txt), all written by João Paulo Furtado and vendored under the
 MIT licence. The tree conditions and the fungi are adapted from
-[ProcThreeTree](https://github.com/SamG-Coder/ProcThreeTree) and
-[SeedThree](https://github.com/SkyeShark/SeedThree) under their MIT licences
-([ProcThreeTree](LICENSES/ProcThreeTree-MIT.txt), Copyright (c) 2026 SamG-Coder and contributors;
-[SeedThree](LICENSES/SeedThree-MIT.txt), Copyright (c) 2026 SkyeShark). SeedThree's textures and
-fruit models are prepared outside the npm package; see [SeedThree plants](#seedthree-plants) and
-[LICENSES/seedthree.md](LICENSES/seedthree.md) for provenance, withheld assets and pending
-shared-library publication. Each
-of those GLBs carries the full licence text, the source address and the revision in `asset.extras`. `Arbor.three`, forest-kit's `build()`,
+[ProcThreeTree](https://github.com/SamG-Coder/ProcThreeTree) under the
+[MIT licence](LICENSES/ProcThreeTree-MIT.txt), Copyright (c) 2026 SamG-Coder and contributors. Each
+of those GLBs carries the full licence text, the source address and the revision in `asset.extras`.
+SeedThree plants are adapted from [SeedThree](https://github.com/SkyeShark/SeedThree) under its
+[MIT licence](LICENSES/SeedThree-MIT.txt), Copyright (c) 2026 SkyeShark; SeedThree's textures and
+fruit models are prepared outside the npm package. SeedThree GLBs carry a short `license` summary
+in `asset.extras`; the full donor licence, pinned source address/revision, asset hashes, withheld
+assets and pending shared-library publication are in
+[LICENSES/seedthree.md](LICENSES/seedthree.md) and
+[LICENSES/seedthree-assets.json](LICENSES/seedthree-assets.json). See
+[SeedThree plants](#seedthree-plants) for package usage. `Arbor.three`, forest-kit's `build()`,
 its three shapes and the browser PNG encoder are cut: the game owns the look and the sway, so no
 game ships the generator.
 

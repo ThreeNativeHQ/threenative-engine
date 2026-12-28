@@ -45,8 +45,7 @@ export, replaces `OffscreenCanvas`/`ImageData` in the cactus exporter with `Data
 `FileReader` polyfill for Node GLTFExporter, preserves `normalTexture.scale` from material
 overrides, and wraps the donor API in `bake-api.js`. `src/seedthree.ts` resolves assets from a
 prepared directory/bundle/shared URL, flattens the donor controls into bake options, maps donor
-materials into stable slots (`bark`, `leaves`, `twigs`, `fruit`, `blooms`, `skin`, `cork`,
-`spines`), splits the Joshua tree's shader bark layers into distinct exported materials, applies
+materials into stable slots (`bark`, `leaves`, `fruit`, `blooms`, `skin`, `cork`, `spines`), splits the Joshua tree's shader bark layers into distinct exported materials, applies
 material overrides, and adds SeedThree metadata to GLB extras. Each bake writes one GLB per
 requested LOD (0–2), or one donor `MSFT_lod` chain when `lodChain: true`. Donor TSL wind and the
 renderer-baked far impostor are live-render features and are **not exported**; no `_wind` attribute
