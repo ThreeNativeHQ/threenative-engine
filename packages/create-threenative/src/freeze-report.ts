@@ -29,10 +29,6 @@ const MAX_BODY = 256 * 1024;
 const TOP = 10;
 /** Share of a slow frame's largest part from which one function is worth naming as the place to change. */
 const SLOW_FN_SHARE = 0.25;
-/** Two samples of the browser, about 10 ms each: below that, a function was only there by chance. */
-const SAMPLED_MS = 20;
-/** Below this, a freeze has about ten samples or fewer: its parts can be listed, but none is the culprit. */
-const NAMED_MS = 110;
 const NO_BRANCH = "no branch";
 const FEWER_DRAWS =
   "fewer separate draws: bake still scenery with mergeByMaterialAsync and repeat models with InstancedModel";
@@ -109,8 +105,6 @@ interface IRow {
   readonly lostMs?: number;
   /** Nothing measured says what to change. */
   readonly noCause?: true;
-  /** A short freeze: its `why` lists parts, and names no place. */
-  readonly about?: true;
   readonly fn?: string;
   readonly file?: string;
   readonly line?: number;
@@ -312,14 +306,14 @@ function markdown(root: string, rows: readonly IRow[], branch: string, main: Rea
     lines.push(
       "",
       `### ${at}. ${label}: ${size}`,
-      `- Where: ${whereOf(worst)}${worst.what ? `, ${worst.what}` : ""}, at ${places > 1 ? `${places} places, worst at ` : ""}${worst.place}`,
+      `- Where: ${worst.slow === true ? `${whereOf(worst)}, ` : ""}at ${places > 1 ? `${places} places, worst at ` : ""}${worst.place}${worst.what ? `, ${worst.what}` : ""}`,
       `- Why: ${worst.why}`,
       `- Fix to try: ${worst.fix}`,
       `- Check: ${checkOf(worst)}, and read this file again. Last seen at ${last.commit}${last.branch === NO_BRANCH ? "" : ` on ${last.branch}`}.`,
     );
   };
   // What a player sees as a stop comes first; a slow place is felt less, and what has no cause cannot be fixed yet.
-  const named = open.filter(({ worst }) => worst.noCause !== true && worst.about !== true);
+  const named = open.filter(({ worst }) => worst.noCause !== true);
   const freezes = named.filter(({ worst }) => worst.slow !== true).slice(0, TOP);
   if (freezes.length > 0) lines.push("", "## Freezes, by the time lost");
   freezes.forEach(entry);
@@ -328,8 +322,6 @@ function markdown(root: string, rows: readonly IRow[], branch: string, main: Rea
   slow.forEach(entry);
   const line = ({ rows: seen, total, worst }: ICause): string =>
     `- ${worst.ms} ms worst, ${timesOf(seen)} times, ${Math.round(total)} ms total, at ${worst.place}: ${worst.why}`;
-  const short = open.filter(({ worst }) => worst.about === true).slice(0, TOP / 2);
-  if (short.length > 0) lines.push("", "## Short freezes, about", ...short.map(line));
   const unknown = open.filter(({ worst }) => worst.noCause === true).slice(0, TOP / 2);
   if (unknown.length > 0)
     lines.push(
@@ -428,162 +420,100 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
       : { fn: innermostFirst[0].name, ms: innermostFirst[0].ms };
   };
 
-  /** Each function with its place and time; `known` is the one the row names already. */
-  const partsOf = (frames: readonly IFrame[], known: string | undefined): Promise<string[]> =>
-    Promise.all(
-      frames.map(async (frame) => {
-        const at = frame.name === known ? undefined : await position(frame);
-        return `${frame.name || "a function without a name"}${at === undefined ? "" : ` (${at.file}:${at.line})`} ${frame.ms} ms`;
-      }),
-    );
+  const placed = (at: Partial<IPosition> & { fn: string }): string =>
+    `${at.fn || "a function without a name"}${at.file === undefined ? "" : ` (${at.file}:${at.line})`}`;
 
+  /**
+   * The largest measured parts of a freeze. They can lie inside each other, and about ten samples a 100 ms are too
+   * few to blame one function, so the row lists them and is grouped by the largest.
+   */
   const freezeRow = async (value: unknown) => {
     const from = fields(value, "freeze");
     const ms = number(from.gapMs, "gapMs");
     const area = text(from.area);
-    const cause = text(from.cause);
-    if (area === "" || cause === "") throw new TypeError("A freeze needs an area and a cause.");
-    const events = list(from.events, "events", 3).map((event) => fields(event, "event"));
-    const path_ = list(from.path, "path", 16).map(frameOf).reverse();
-    const event = events.find((candidate) => candidate.cause === cause);
-    const stack = stackOf(event?.at);
-    let found = await owner(stack.length > 0 ? stack : path_);
-    const hot = list(from.hot, "hot", 3).map(frameOf);
-    // Several tasks can share one gap, and then no function of the game was there for most of it.
-    let shared = "";
-    let engine: Record<string, unknown> | undefined;
-    let phase: string | undefined;
-    if (event === undefined && found?.file === undefined) {
-      const most = await owner(hot);
-      engine = events.find((sent) => number(sent.ms, "ms") >= Math.max(5, hot[0]?.ms ?? 0));
-      const clear =
-        (most?.ms ?? 0) >= (cause.startsWith("phase.") ? ms * SLOW_FN_SHARE : SAMPLED_MS);
-      if (engine === undefined && !clear && cause.startsWith("phase.")) {
-        phase = cause.slice("phase.".length);
-        const took = from.phase === undefined ? undefined : fields(from.phase, "phase");
-        found = { fn: `${phase}, no single function` };
-        shared = [
-          ...(took === undefined ? [] : [`${text(took.name)} ${number(took.ms, "ms")} ms`]),
-          ...(await partsOf(hot, undefined)),
-        ].join(", ");
-      } else if (engine !== undefined || (most?.file !== undefined && clear)) {
-        found = engine === undefined ? most : { fn: "the engine" };
-        const own = engine === undefined ? [] : [`${text(engine.cause)} ${engine.ms} ms`];
-        shared = [...own, ...(await partsOf(hot, found?.fn))].join(", ");
-      }
+    if (area === "" || text(from.cause) === "")
+      throw new TypeError("A freeze needs an area and a cause.");
+    // `fix` is missing where nothing measured says what to change.
+    const parts: Array<
+      Partial<IPosition> & { fix?: string; fn: string; ms: number; text: string }
+    > = [];
+    let megabytes = 0;
+    for (const event of list(from.events, "events", 3).map((sent) => fields(sent, "event"))) {
+      const took = number(event.ms, "ms");
+      const sent = event.bytes === undefined ? 0 : number(event.bytes, "bytes") / 1e6;
+      megabytes += sent;
+      const caller = await owner(stackOf(event.at));
+      parts.push({
+        fix:
+          text(event.hint, 300) || "send less in one frame: attach built objects with addInSlices",
+        ...(caller?.file === undefined ? { fn: text(event.cause) } : caller),
+        ms: took,
+        text: [
+          `${text(event.cause)}${event.label === undefined ? "" : ` "${text(event.label)}"`}`,
+          `${number(event.objects, "objects")} objects`,
+          ...(sent < 0.1 ? [] : [`${Math.round(sent * 10) / 10} MB`]),
+          `${took} ms`,
+          ...(caller?.file === undefined ? [] : [`started by ${placed(caller)}`]),
+        ].join(", "),
+      });
     }
-    // The engine's own work has no caller to name, unless a function of the game was on the stack for it.
-    if (event !== undefined && stack.length === 0 && found?.file === undefined)
-      found = { fn: "the engine" };
-    const inside = (
-      await partsOf(
-        hot.filter(({ name }) => name !== found?.fn),
-        undefined,
-      )
-    ).join(", ");
-    const sampled = event === undefined && found?.ms !== undefined;
     const idle = from.idleMs === undefined ? 0 : number(from.idleMs, "idleMs");
-    const waited = event === undefined && idle > ms / 2;
-    // A large upload costs the page little and its graphics process a lot, so a wait names what was sent.
-    const megabytes = (work: Record<string, unknown>): number =>
-      work.bytes === undefined ? 0 : number(work.bytes, "bytes") / 1e6;
-    const largest = events.reduce<Record<string, unknown> | undefined>(
-      (most, sent) => (megabytes(sent) > (most === undefined ? 1 : megabytes(most)) ? sent : most),
-      undefined,
-    );
-    const work = event ?? engine ?? (waited || phase !== undefined ? largest : undefined);
-    const what =
-      work === undefined
-        ? ""
-        : [
-            `${text(work.cause)}${work.label === undefined ? "" : ` "${text(work.label)}"`}`,
-            `${number(work.objects, "objects")} objects`,
-            ...(megabytes(work) < 0.1 ? [] : [`${Math.round(megabytes(work) * 10) / 10} MB`]),
-            `${number(work.ms, "ms")} ms`,
-          ].join(", ");
-    const camera = list(from.camera, "camera", 3).map((metre) => Math.round(Number(metre)));
-    const key = [
-      waited ? "wait" : (found?.fn ?? ""),
-      engine === undefined ? cause : text(engine.cause),
-      area,
-    ].join("|");
-    if (ms < NAMED_MS) {
-      const took = from.phase === undefined ? undefined : fields(from.phase, "phase");
-      const frames = [
-        ...path_.filter(({ name }) => found?.file !== undefined && name === found.fn).slice(0, 1),
-        ...hot,
-      ];
-      const named = await partsOf(frames, undefined);
-      const parts = [
-        { ms: idle, part: `no script ran ${Math.round(idle)} ms` },
-        ...(took === undefined
-          ? []
-          : [
-              { ms: number(took.ms, "ms"), part: `${text(took.name)} ${number(took.ms, "ms")} ms` },
-            ]),
-        ...events.map((sent) => ({
-          ms: number(sent.ms, "ms"),
-          part: `${text(sent.cause)}${sent.label === undefined ? "" : ` "${text(sent.label)}"`} ${number(sent.ms, "ms")} ms`,
-        })),
-        ...frames.flatMap((frame, at) =>
-          frames.findIndex(({ name }) => name === frame.name) === at
-            ? [{ ms: frame.ms ?? 0, part: named[at] ?? "" }]
-            : [],
-        ),
-      ]
-        .filter((part) => part.ms > 0)
-        .sort((a, b) => b.ms - a.ms)
-        .slice(0, 3);
-      return {
-        about: true as const,
-        fix: "not sure: too short for one cause, start with the longer freezes",
-        fn: "not sure",
-        hidden: from.hidden === true,
-        key: event === undefined ? `about|${area}` : key,
-        ms: Math.round(ms),
-        place: area,
-        what: "",
-        why: `about${from.samples === undefined ? "" : `, from ${number(from.samples, "samples")} samples`}; ${parts.length === 0 ? "nothing measured its parts" : `largest parts: ${parts.map(({ part }) => part).join(", ")}`}`,
-      };
+    parts.push({
+      ...(megabytes < 1
+        ? {}
+        : {
+            fix: "send less in one frame: attach built objects with addInSlices, send pictures during the load with uploadTextures",
+          }),
+      fn: "no script",
+      ms: idle,
+      text: `no script ran for ${Math.round(idle)} ms (graphics process or display)${megabytes < 1 ? "" : `, while the engine sent ${Math.round(megabytes * 10) / 10} MB`}`,
+    });
+    if (from.phase !== undefined) {
+      const phase = fields(from.phase, "phase");
+      const took = number(phase.ms, "ms");
+      parts.push({
+        fix: "open the game with `?tnFrameSpans=1`, which names the costly system in this part",
+        fn: text(phase.name),
+        ms: took,
+        text: `${text(phase.name)} ${took} ms`,
+      });
     }
+    const held = await owner(list(from.path, "path", 16).map(frameOf).reverse());
+    const hot = await Promise.all(
+      list(from.hot, "hot", 3).map(async (frame) => owner([frameOf(frame)])),
+    );
+    for (const found of [held?.file === undefined ? undefined : held, ...hot])
+      if (found !== undefined && !parts.some(({ fn }) => fn === found.fn))
+        parts.push({
+          ...(found.file === undefined
+            ? {}
+            : {
+                fix: "move this work to the load, or split it with yieldForLoading or addInSlices",
+              }),
+          ...found,
+          ms: found.ms ?? 0,
+          text: `${placed(found)} ${found.ms} ms`,
+        });
+    if (from.samples === undefined && idle === 0 && held === undefined && hot.length === 0) {
+      const unknown = number(from.unsampledMs, "unsampledMs");
+      parts.push({ fn: "", ms: unknown, text: `unsampled: nothing measured ${unknown} ms` });
+    }
+    const largest = parts
+      .filter((part) => part.ms > 0)
+      .sort((a, b) => b.ms - a.ms)
+      .slice(0, 3);
+    const most = largest[0];
+    const camera = list(from.camera, "camera", 3).map((metre) => Math.round(Number(metre)));
     return {
-      fix: waited
-        ? work === undefined
-          ? "nothing in the page's code held this gap and the engine sent nothing large: compare the `gpu` part of a slow place, or take a browser performance trace"
-          : "send less in one frame: attach built objects with addInSlices, send pictures during the load with uploadTextures"
-        : engine !== undefined
-          ? text(engine.hint, 300) ||
-            "send less in one frame: attach built objects with addInSlices"
-          : phase !== undefined
-            ? "open the game with `?tnFrameSpans=1`, which names the costly system in this part"
-            : cause !== "unsampled"
-              ? text(from.hint, 300) ||
-                "move this work to the load, or split it with yieldForLoading"
-              : sampled
-                ? "move this work to the load, or split it with yieldForLoading or addInSlices"
-                : "take a profile first: open the game with `?tnFreezeStacks=1`, or run the playtest with `--cpu-prof`",
+      fix: most?.fix ?? "take a browser performance trace",
       hidden: from.hidden === true,
-      key,
+      key: `${most?.fn ?? ""}|${area}`,
       ms: Math.round(ms),
       place: area,
-      what: [what, camera.length === 3 ? `camera ${camera.join(" ")}` : ""]
-        .filter(Boolean)
-        .join(", "),
-      why: waited
-        ? `the page ran no script for ${Math.round(idle)} of ${Math.round(ms)} ms, so the wait was in the browser's graphics process or the display${work === undefined ? "" : "; the engine sent this work in the same gap"}`
-        : shared !== ""
-          ? `no single function held the ${Math.round(ms)} ms; largest parts: ${shared}`
-          : sampled
-            ? `the browser's call stack samples show ${found?.file === undefined ? found?.fn || "a function without a name" : "this function"} for ${found?.ms} of ${Math.round(ms)} ms${inside === "" ? "" : `; largest parts of the gap: ${inside}`}`
-            : cause === "unsampled"
-              ? `unsampled: nothing measured ${Math.round(number(from.unsampledMs, "unsampledMs"))} of ${Math.round(ms)} ms`
-              : event === undefined
-                ? `measured: ${cause} held most of ${Math.round(ms)} ms`
-                : `measured: ${cause} took ${Math.round(number(event.ms, "ms"))} of ${Math.round(ms)} ms`,
-      ...(waited ? { fn: "no function of the page" } : place(found)),
-      ...(work === undefined && phase === undefined && (waited || found?.file === undefined)
-        ? { noCause: true as const }
-        : {}),
+      what: camera.length === 3 ? `camera ${camera.join(" ")}` : "",
+      why: `about${from.samples === undefined ? "" : `, from ${number(from.samples, "samples")} samples`}; largest parts: ${largest.map((part) => part.text).join("; ")}`,
+      ...place(most),
+      ...(most?.fix === undefined ? { noCause: true as const } : {}),
     };
   };
 
@@ -606,7 +536,12 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
     const split = list(from.split, "split", 3).map((cost) => fields(cost, "stage"));
     const counts = from.counts === undefined ? undefined : fields(from.counts, "counts");
     const inside: string[] = [];
-    if (most !== "render") inside.push((await partsOf(hot, undefined)).join(", "));
+    if (most !== "render")
+      inside.push(
+        (await Promise.all(hot.map((frame) => owner([frame]))))
+          .flatMap((at) => (at === undefined ? [] : [`${placed(at)} ${at.ms} ms`]))
+          .join(", "),
+      );
     else if (split.length > 0)
       inside.push(
         `render is split into ${split

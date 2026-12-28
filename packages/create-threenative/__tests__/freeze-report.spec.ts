@@ -41,11 +41,11 @@ const freeze = (over: Record<string, unknown> = {}) => ({
       cause: "merge.byMaterial",
       label: "House",
       ms: 180,
+      hint: "mergeByMaterial baked every mesh in one frame; merge smaller groups with yieldForLoading between them",
       objects: 214,
     },
   ],
   gapMs: 196,
-  hint: "mergeByMaterial baked every mesh in one frame; merge smaller groups with yieldForLoading between them",
   spans: "off",
   unsampledMs: 16,
   uptimeMs: 42_000,
@@ -134,8 +134,7 @@ describe("the freeze report", () => {
         freezes: [freeze({ cause: "unsampled", events: undefined, gapMs: 133, idleMs: 120 })],
       }),
     );
-    expect(report()).toContain("the page ran no script for 120 of 133 ms");
-    expect(report()).toContain("graphics process");
+    expect(report()).toContain("no script ran for 120 ms (graphics process or display)");
   });
 
   it("says what the engine sent in a gap in which the page only waited", async () => {
@@ -143,7 +142,9 @@ describe("the freeze report", () => {
     const sent = { bytes: 34_000_000, calls: 12, cause: "geometry.upload", ms: 6, objects: 12 };
     const events = [{ ...sent, label: "hedge row 7" }];
     await store.add(batch({ freezes: [freeze({ cause: "unsampled", events, idleMs: 180 })] }));
-    expect(report()).toContain('geometry.upload "hedge row 7", 12 objects, 34 MB, 6 ms');
+    expect(report()).toContain(
+      'no script ran for 180 ms (graphics process or display), while the engine sent 34 MB; geometry.upload "hedge row 7", 12 objects, 34 MB, 6 ms',
+    );
     expect(report()).toContain("addInSlices");
   });
 
@@ -195,174 +196,67 @@ describe("the freeze report", () => {
     expect(report()).toContain("plainHouses (src/trevieres.ts:3)");
   });
 
-  it("names each part of a gap that no single function held", async () => {
+  it("lists the three largest parts of a freeze of any length, and names no culprit", async () => {
+    const mixed = (gapMs: number, chance: string) =>
+      freeze({
+        cause: "phase.render",
+        events: [
+          {
+            bytes: 9_000_000,
+            cause: "texture.upload",
+            hint: "send the pictures during the load",
+            label: "sand",
+            ms: 16,
+            objects: 9,
+          },
+        ],
+        gapMs,
+        hot: [
+          { ms: 25, name: "copyExternalImageToTexture" },
+          { line: 3, ms: 9.9, name: chance, url: "http://127.0.0.1:5173/src/trevieres.ts" },
+        ],
+        idleMs: 9,
+        path: [{ ms: 60, name: "stepFrame", url: "http://127.0.0.1:5173/node_modules/core.js" }],
+        phase: { ms: 62.9, name: "render" },
+        samples: 10,
+      });
+    await createFreezeStore(root, host).add(
+      batch({ freezes: [mixed(129, "plainHouses"), mixed(92, "dress")] }),
+    );
+    expect(report()).toContain("### 1. NEW, from this branch: 129 ms worst, 2 times, 221 ms total");
+    expect(report()).toContain("- Where: at beach 0,-128, camera 12 4 -80");
+    expect(report()).toContain(
+      'about, from 10 samples; largest parts: render 62.9 ms; copyExternalImageToTexture 25 ms; texture.upload "sand", 9 objects, 9 MB, 16 ms',
+    );
+    expect(report()).toContain("Fix to try: open the game with `?tnFrameSpans=1`");
+    expect(report()).not.toMatch(/### 2\.|## No cause found|plainHouses|dress/u);
+  });
+
+  it("lists the game's function that held the freeze once, with what ran inside it", async () => {
     const at = (name: string, line: number, ms: number) => ({
       line,
       ms,
       name,
       url: "http://127.0.0.1:5173/src/trevieres.ts",
     });
-    const loop = { ms: 300, name: "stepFrame", url: "http://127.0.0.1:5173/node_modules/core.js" };
     await createFreezeStore(root, host).add(
       batch({
         freezes: [
           freeze({
             cause: "unsampled",
             events: [],
-            gapMs: 442,
-            hot: [at("plainHouses", 3, 90), at("dress", 1, 41), { ...loop, ms: 30 }],
-            path: [loop],
-            unsampledMs: 411,
-          }),
-        ],
-      }),
-    );
-    expect(report()).toContain("Where: plainHouses (src/trevieres.ts:3)");
-    expect(report()).toContain(
-      "no single function held the 442 ms; largest parts: plainHouses 90 ms, dress (src/trevieres.ts:1) 41 ms, stepFrame 30 ms",
-    );
-    expect(report()).not.toContain("unsampled");
-  });
-
-  it("names the phase, once for all its freezes, when a sample or two is all a function has", async () => {
-    const stalled = (name: string, line: number, gapMs: number) =>
-      freeze({
-        cause: "phase.render",
-        events: [],
-        gapMs,
-        hint: "the render phase stalled",
-        hot: [{ line, ms: 9.9, name, url: "http://127.0.0.1:5173/src/trevieres.ts" }],
-        path: [{ ms: 60, name: "render", url: "http://127.0.0.1:5173/node_modules/core.js" }],
-        phase: { ms: 62.9, name: "render" },
-      });
-    await createFreezeStore(root, host).add(
-      batch({ freezes: [stalled("plainHouses", 3, 129), stalled("dress", 1, 112)] }),
-    );
-    expect(report()).toContain("### 1. NEW, from this branch: 129 ms worst, 2 times, 241 ms total");
-    expect(report()).toContain("Where: render, no single function");
-    expect(report()).toContain(
-      "largest parts: render 62.9 ms, plainHouses (src/trevieres.ts:3) 9.9 ms",
-    );
-    expect(report()).toContain("Fix to try: open the game with `?tnFrameSpans=1`");
-    expect(report()).not.toMatch(/### 2\.|## No cause found|Where: (?:plainHouses|dress)/u);
-  });
-
-  it("names no culprit for a short freeze: about, its samples and its three largest parts", async () => {
-    const short = (gapMs: number, name: string) =>
-      freeze({
-        cause: "phase.render",
-        events: [{ bytes: 9_000_000, cause: "texture.upload", label: "sand", ms: 16, objects: 9 }],
-        gapMs,
-        hot: [{ line: 3, ms: 24, name, url: "http://127.0.0.1:5173/src/trevieres.ts" }],
-        idleMs: 9,
-        path: [{ line: 3, ms: 40, name, url: "http://127.0.0.1:5173/src/trevieres.ts" }],
-        phase: { ms: 50, name: "render" },
-        samples: 10,
-      });
-    await createFreezeStore(root, host).add(
-      batch({ freezes: [short(100, "plainHouses"), short(92, "dress")] }),
-    );
-    expect(report()).toContain("## Short freezes, about");
-    expect(report()).toContain(
-      '- 100 ms worst, 2 times, 192 ms total, at beach 0,-128: about, from 10 samples; largest parts: render 50 ms, plainHouses (src/trevieres.ts:3) 40 ms, texture.upload "sand" 16 ms',
-    );
-    expect(report()).not.toMatch(/Where:|Fix to try|dress/u);
-    await createFreezeStore(root, host).add(batch({ freezes: [short(110, "plainHouses")] }));
-    expect(report()).toContain("Where: plainHouses (src/trevieres.ts:3)");
-  });
-
-  it("does not lend the share of a browser call to a function of the game", async () => {
-    await createFreezeStore(root, host).add(
-      batch({
-        freezes: [
-          freeze({
-            cause: "phase.render",
-            events: [
-              { bytes: 72_600_000, cause: "texture.upload", label: "sand", ms: 16.45, objects: 9 },
-            ],
-            gapMs: 120,
-            hot: [
-              { ms: 25, name: "copyExternalImageToTexture" },
-              {
-                line: 3,
-                ms: 8.3,
-                name: "plainHouses",
-                url: "http://127.0.0.1:5173/src/trevieres.ts",
-              },
-            ],
-            path: [],
-            phase: { ms: 69, name: "render" },
-          }),
-        ],
-      }),
-    );
-    expect(report()).toContain(
-      'Where: render, no single function, texture.upload "sand", 9 objects, 72.6 MB, 16.45 ms',
-    );
-    expect(report()).toContain("largest parts: render 69 ms, copyExternalImageToTexture 25 ms");
-  });
-
-  it("names the engine's work when that took more of a shared gap than any function of the game", async () => {
-    const part = (name: string, ms: number) => ({
-      line: 3,
-      ms,
-      name,
-      url: "http://127.0.0.1:5173/src/trevieres.ts",
-    });
-    await createFreezeStore(root, host).add(
-      batch({
-        freezes: [
-          freeze({
-            cause: "phase.render",
-            events: [
-              {
-                bytes: 20_900_000,
-                cause: "geometry.upload",
-                label: "cliff",
-                hint: "new geometry went to the graphics card in one frame",
-                ms: 15.82,
-                objects: 22,
-              },
-              { cause: "shader.build", label: "leaves", ms: 5.97, objects: 1 },
-            ],
-            gapMs: 140,
-            hot: [part("plainHouses", 5.6)],
-          }),
-        ],
-      }),
-    );
-    expect(report()).toContain(
-      'Where: the engine, geometry.upload "cliff", 22 objects, 20.9 MB, 15.82 ms',
-    );
-    expect(report()).toContain("Fix to try: new geometry went to the graphics card in one frame");
-    expect(report()).toContain(
-      "largest parts: geometry.upload 15.82 ms, plainHouses (src/trevieres.ts:3) 5.6 ms",
-    );
-  });
-
-  it("names what ran inside the function that held the gap", async () => {
-    const at = (name: string, line: number, ms: number) => ({
-      line,
-      ms,
-      name,
-      url: "http://127.0.0.1:5173/src/trevieres.ts",
-    });
-    await createFreezeStore(root, host).add(
-      batch({
-        freezes: [
-          freeze({
-            cause: "phase.update",
-            events: [],
             gapMs: 120,
             hot: [at("fall", 136, 12.3), at("plainHouses", 3, 9)],
             path: [at("plainHouses", 3, 64)],
+            samples: 12,
           }),
         ],
       }),
     );
     expect(report()).toContain(
-      "show this function for 64 of 120 ms; largest parts of the gap: fall (src/trevieres.ts:136) 12.3 ms",
+      "largest parts: plainHouses (src/trevieres.ts:3) 64 ms; fall (src/trevieres.ts:136) 12.3 ms\n",
     );
+    expect(report()).toContain("yieldForLoading");
   });
 
   const slowPlace = (area: string, fn: string, over: Record<string, unknown> = {}) => ({
@@ -418,7 +312,7 @@ describe("the freeze report", () => {
     );
     expect(order.every((part) => text.includes(part))).toBe(true);
     expect(text).toMatch(
-      /## No cause found[^#]*\n- 900 ms worst, 1 times, 900 ms total, at beach 0,-128: the page ran no script/u,
+      /## No cause found[^#]*\n- 900 ms worst, 1 times, 900 ms total, at beach 0,-128: about; largest parts: no script ran for 850 ms/u,
     );
   });
 
