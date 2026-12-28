@@ -572,7 +572,8 @@ export function freezeMiddleware(store: IFreezeStore) {
 
 // ── the Vite plugin ──
 
-interface IFreezeServer {
+/** The part of a Vite dev or preview server this needs. */
+export interface IFreezeServer {
   readonly config: { readonly root: string };
   readonly middlewares: {
     use(handler: (req: IncomingMessage, res: ServerResponse, next: () => void) => unknown): void;
