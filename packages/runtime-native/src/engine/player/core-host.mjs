@@ -1,4 +1,4 @@
-// Browser-service compatibility for core's existing seams; time advances on native fixed ticks.
+// Browser-service compatibility for core's existing seams.
 // The native marker keeps assets/physics/platform selection on the native path, even without DOM.
 import { audio } from "./core-audio.mjs";
 import { GAME_SPANS } from "../../../../core/src/profiling/Spans.ts";
@@ -44,8 +44,8 @@ globalThis.removeEventListener = canvas.removeEventListener;
 globalThis.__tnPointerLost = () => pointerLock(false);
 canvas.requestPointerLock = () => pointerLock(true);
 canvas.exitPointerLock = () => pointerLock(false);
-// A real monotonic clock, as a page has: ticks and timers keep their fixed-step time, but
-// intra-frame phases and startup milestones must read real milliseconds.
+// A real monotonic clock, as a page has: ticks keep their fixed-step time, but intra-frame phases,
+// startup milestones and a player's timers must read real milliseconds.
 globalThis.performance = { now: typeof globalThis.__tnWallMs === "function" ? globalThis.__tnWallMs : () => time };
 globalThis.console = Object.fromEntries(["debug", "log", "info", "warn", "error"].map((name) => [name, (...args) => globalThis.tn.log(...args)]));
 globalThis.requestAnimationFrame = (callback) => {
@@ -53,14 +53,17 @@ globalThis.requestAnimationFrame = (callback) => {
   return nextId;
 };
 globalThis.cancelAnimationFrame = (id) => frames.delete(id);
+// A slow frame runs at most 50 ms of ticks, so a timer that counted ticks ran 10 times late at 2 fps: the 3 s and
+// 10 s limits that lift the loading cover took 25 s and 76 s. Under a runner the ticks are the only clock.
+const timerNow = () => (runnerAttached() ? time : globalThis.performance.now());
 globalThis.setTimeout = (callback, delay = 0) => {
-  timers.set(++nextId, { callback, due: time + delay });
+  timers.set(++nextId, { callback, due: timerNow() + delay });
   return nextId;
 };
 globalThis.clearTimeout = (id) => timers.delete(id);
 globalThis.setInterval = (callback, delay) => {
   if (!Number.isFinite(delay) || delay <= 0) throw new Error("TN_CORE_TIMER: interval must be positive");
-  timers.set(++nextId, { callback, due: time + delay, interval: delay });
+  timers.set(++nextId, { callback, due: timerNow() + delay, interval: delay });
   return nextId;
 };
 globalThis.clearInterval = globalThis.clearTimeout;
@@ -209,11 +212,14 @@ if (typeof postTelemetry === "function" && globalThis.__TN_BUILD_ID__ === undefi
 // A timer that a callback sets waits for the next pump, as on a page: a callback that sets itself again
 // with no delay would otherwise hold this loop forever.
 function pumpTimers(limit = nextId) {
-  for (const [id, timer] of timers) {
-    if (id > limit) break;
-    if (timer.due > time) continue;
+  const now = timerNow();
+  const due = [];
+  for (const [id, timer] of timers) if (id <= limit && timer.due <= now) due.push([id, timer]);
+  due.sort((a, b) => a[1].due - b[1].due); // as a page: a slow frame passes many, and the earliest runs first
+  for (const [id, timer] of due) {
+    if (timers.get(id) !== timer) continue; // an earlier callback cleared it
     if (timer.interval === undefined) timers.delete(id);
-    else timer.due += timer.interval;
+    else timer.due = Math.max(timer.due + timer.interval, now); // a long stall owes one call, not all it missed
     timer.callback();
   }
 }

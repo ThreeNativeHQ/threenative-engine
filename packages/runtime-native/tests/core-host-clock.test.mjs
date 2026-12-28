@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const stubs = ["tn", "__tnWallMs", "__tnHeldCodes", "__tnGameSpan", "performance", "__tnAudio"];
+const stubs = ["tn", "TN_PLAYTEST_ENDPOINT", "__tnWallMs", "__tnHeldCodes", "__tnGameSpan", "performance", "__tnAudio"];
 let saved;
 beforeEach(() => {
   saved = Object.fromEntries(stubs.map((key) => [key, globalThis[key]]));
@@ -28,7 +28,8 @@ it("performance.now is the host's real clock, advancing inside one frame with no
   expect(globalThis.performance.now()).toBeGreaterThan(before);
 });
 
-it("timers keep fixed-step time while performance.now follows the wall", async () => {
+it("timers keep fixed-step time under a runner, while performance.now follows the wall", async () => {
+  globalThis.TN_PLAYTEST_ENDPOINT = "test";
   globalThis.__tnWallMs = () => 5_000;
   await import("../src/engine/player/core-host.mjs");
   const fired = vi.fn();
@@ -37,6 +38,28 @@ it("timers keep fixed-step time while performance.now follows the wall", async (
   expect(fired).not.toHaveBeenCalled();
   globalThis.__tick(0.011);
   expect(fired).toHaveBeenCalledTimes(1);
+});
+
+it("a player's timers follow the wall, in due order: a slow frame's few ticks do not stretch them", async () => {
+  let wall = 100;
+  globalThis.__tnWallMs = () => wall;
+  await import("../src/engine/player/core-host.mjs");
+  const fired = [];
+  globalThis.setTimeout(() => fired.push("late"), 3_000);
+  globalThis.setTimeout(() => fired.push("soon"), 1_000);
+  const repeat = globalThis.setInterval(() => fired.push("repeat"), 2_900);
+  wall += 900;
+  globalThis.__tick(1 / 60);
+  expect(fired).toEqual([]);
+  wall += 20_000; // one stalled frame: the interval owes one call, not seven
+  globalThis.__tick(1 / 60);
+  expect(fired).toEqual(["soon", "repeat", "late"]);
+  wall += 100;
+  globalThis.__tick(1 / 60);
+  expect(fired).toHaveLength(4);
+  globalThis.__tick(1 / 60);
+  expect(fired).toHaveLength(4);
+  globalThis.clearInterval(repeat);
 });
 
 it("a timer that sets itself again with no delay runs once a tick, not forever inside one", async () => {
