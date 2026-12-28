@@ -15,13 +15,25 @@ import { fileURLToPath, pathToFileURL } from "node:url";
  * on it. The web cook keeps an authored WebP a KTX2 cannot undercut, so Midway's KTX2 cook is
  * 98,236,952 B against 125,132,608 B with WebP model textures.
  *
+ * Packed clips (`TN_animation_acl`, PRD-1048) are the owned engine's: it plays them compressed, and
+ * upstream three has no decoder. A page that falls back to three reads them through
+ * `web-engine-acl-animation.js`.
+ *
  * `threenative build` and each template's dev-server asset watch both read it, so the two cook the
  * same bytes.
  */
-export function webRuntimeDecoders(_config: {
+export function webRuntimeDecoders(config: {
   readonly engine?: "threejs" | "threenative";
-}): { readonly ktx2: boolean; readonly meshopt: boolean } {
-  return { ktx2: true, meshopt: true };
+}): { readonly acl: boolean; readonly ktx2: boolean; readonly meshopt: boolean } {
+  return { acl: config.engine !== "threejs", ktx2: true, meshopt: true };
+}
+
+/** Whether a web build packs the clips of models the cook did not make: `assets.models: "none"` leaves each model as it is. */
+export function packsAnimations(config: {
+  readonly engine?: "threejs" | "threenative";
+  readonly assets?: { readonly models?: unknown };
+}): boolean {
+  return webRuntimeDecoders(config).acl && config.assets?.models !== "none";
 }
 
 /** The module every `three`, `three/webgpu` and `three/tsl` import becomes under `engine: "threenative"`. */
@@ -388,12 +400,23 @@ export function createWebEnginePlugin(options: IWebEngineOptions = {}): IWebEngi
       if (native && id === GLTF_LOADER_ID) {
         const upstream = resolveUpstreamEntry(projectRoot(), "three/addons/loaders/GLTFLoader.js");
         const engineGltf = browserModule("web-engine-gltf-loader.js", "addons/gltf-loader-web.ts");
+        const aclAnimation = browserModule(
+          "web-engine-acl-animation.js",
+          "addons/acl-animation.ts",
+        );
         return [
           'import "three";',
           "const __mod = globalThis.__tnWebEngineFallback",
           `  ? await import(${JSON.stringify(upstream)})`,
           `  : await import(${JSON.stringify(engineGltf)});`,
-          "export const { GLTFLoader } = __mod;",
+          // The cook packs clips for the engine, so three needs the decoder the engine has built in.
+          "const __acl = globalThis.__tnWebEngineFallback",
+          `  ? await import(${JSON.stringify(aclAnimation)})`,
+          "  : undefined;",
+          "export const GLTFLoader = __acl === undefined ? __mod.GLTFLoader",
+          "  : class GLTFLoader extends __mod.GLTFLoader {",
+          "      constructor(manager) { super(manager); __acl.registerAclAnimation(this); }",
+          "    };",
           "",
         ].join("\n");
       }

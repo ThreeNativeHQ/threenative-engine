@@ -126,11 +126,28 @@ target_include_directories(tn_engine_graph PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/sr
 
 # Animation is a renderer/binding dependency, including in the browser-only build.
 add_library(tn_engine_animation STATIC src/engine/animation/interpolant.cpp src/engine/animation/property_binding.cpp
-    src/engine/animation/mixer.cpp src/engine/animation/schedule.cpp src/engine/animation/tick_batch.cpp
+    src/engine/animation/mixer.cpp src/engine/animation/packed_clip.cpp src/engine/animation/schedule.cpp src/engine/animation/tick_batch.cpp
     src/engine/animation/skinning/skeleton.cpp src/engine/animation/skinning/palette.cpp)
 tn_native_engine_target(tn_engine_animation)
 target_link_libraries(tn_engine_animation PUBLIC tn_engine_scene)
 target_include_directories(tn_engine_animation PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+# The Animation Compression Library's decoder for cooked clips (TN_animation_acl), MIT and header only.
+# Only packed_clip.cpp includes it; a tree without the sources refuses the extension by name.
+file(GLOB TN_ACL_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/acl/acl-*/includes
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/rtm/rtm-*/includes)
+list(LENGTH TN_ACL_INCLUDES TN_ACL_INCLUDE_COUNT)
+if(TN_ACL_INCLUDE_COUNT EQUAL 2)
+    set(TN_ACL_FOUND ON)
+    target_include_directories(tn_engine_animation SYSTEM PRIVATE ${TN_ACL_INCLUDES})
+    if(EMSCRIPTEN)
+        # For LIMITS.webEngineBytes. Not -Oz: that made a small clip play slower than its ordinary keys.
+        set_source_files_properties(src/engine/animation/packed_clip.cpp PROPERTIES COMPILE_OPTIONS "-Os")
+    endif()
+    target_compile_definitions(tn_engine_animation PUBLIC TN_ENGINE_ACL=1)
+else()
+    set(TN_ACL_FOUND OFF)
+    message(STATUS "acl/rtm not found: the native glTF loader refuses TN_animation_acl. Run 'node scripts/download-deps.mjs --only acl' and '--only rtm'.")
+endif()
 
 # Shader IR (N08): typed, hash-consed expressions and ordered effects. Portable like foundation.
 add_library(tn_engine_shader STATIC src/engine/shader/ir.cpp src/engine/shader/wgsl.cpp src/engine/shader/package.cpp
@@ -1029,6 +1046,22 @@ tn_native_engine_test(tn-native-engine-animation-mixer-test tests/native-engine/
     native_engine_animation_evaluate_then_flush_events=evaluate_then_flush_events)
 target_link_libraries(tn-native-engine-animation-mixer-test PRIVATE tn_engine_animation)
 target_include_directories(tn-native-engine-animation-mixer-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/animation)
+if(TN_ACL_FOUND)
+    # The cook's encoder source, compiled here, so the clips under test are the ones it writes.
+    tn_native_engine_test(tn-native-engine-animation-packed-test tests/native-engine/animation/packed_clip_test.cpp
+        native_engine_animation_packed_pose=pose native_engine_animation_packed_mixer=mixer
+        native_engine_animation_packed_rest=rest native_engine_animation_packed_edit=edit native_engine_animation_packed_shared=shared_property
+        native_engine_animation_packed_cloned=cloned_track
+        native_engine_animation_packed_corrupt=corrupt native_engine_animation_packed_gltf=gltf)
+    target_sources(tn-native-engine-animation-packed-test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../assets/scripts/acl-codec.cpp)
+    target_link_libraries(tn-native-engine-animation-packed-test PRIVATE tn_engine_animation)
+    target_include_directories(tn-native-engine-animation-packed-test SYSTEM PRIVATE ${TN_ACL_INCLUDES})
+    target_compile_definitions(tn-native-engine-animation-packed-test PRIVATE TN_ACL_ENCODER=1)
+    if(TARGET tn_engine_gltf)
+        target_link_libraries(tn-native-engine-animation-packed-test PRIVATE tn_engine_gltf)
+    endif()
+endif()
 if(EMSCRIPTEN)
     # cpuTiming verifies that a listener exception unwinds through mixer.update() and is caught by
     # the test. The engine itself does not throw, so enable Wasm EH on the test executable only.
@@ -1278,6 +1311,13 @@ if(EMSCRIPTEN)
         # so a web engine without the decoder would refuse every cooked model: same error as no cgltf.
         add_custom_command(TARGET tn-native-engine-web PRE_LINK
             COMMAND ${CMAKE_COMMAND} -E echo "TN_WEB_ENGINE_DEPS_MISSING: third_party/meshopt is not provisioned. Run node scripts/download-deps.mjs --only meshopt, then reconfigure."
+            COMMAND ${CMAKE_COMMAND} -E false
+            VERBATIM)
+    endif()
+    if(NOT TN_ACL_FOUND)
+        # Same reason: the web bake compresses animation clips for this engine.
+        add_custom_command(TARGET tn-native-engine-web PRE_LINK
+            COMMAND ${CMAKE_COMMAND} -E echo "TN_WEB_ENGINE_DEPS_MISSING: third_party/acl or third_party/rtm is not provisioned. Run node scripts/download-deps.mjs --only acl, then --only rtm, then reconfigure."
             COMMAND ${CMAKE_COMMAND} -E false
             VERBATIM)
     endif()

@@ -20,6 +20,7 @@
         "@threenative/assets#materialStateOf": "export function materialStateOf(material: Material): IMaterialState { … }",
         "@threenative/assets#modelPass": "export function modelPass(options: IModelPassOptions = { … }",
         "@threenative/assets#packAtlas": "export function packAtlas( sources: readonly IAtlasSource[], options: IAtlasOptions = { … }",
+        "@threenative/assets#packModelAnimations": "export async function packModelAnimations(input: Buffer): Promise<Buffer> { … }",
         "@threenative/assets#parseAudioConfig": "export function parseAudioConfig(raw: unknown): IAudioPassOptions | undefined { … }",
         "@threenative/assets#parsePng": "export function parsePng(value: Buffer): IPngInfo | undefined { … }",
         "@threenative/assets#resolveBasisTranscoder": "export function resolveBasisTranscoder(cwd: string): IBasisTranscoder { … }",

@@ -100,7 +100,7 @@ Run these from `packages/runtime-native` unless a line says otherwise.
 
 ```sh
 # Engine core tests, no GPU (source: .github/workflows/ci.yml:1576-1581)
-for dependency in stb cgltf webp-source meshopt basisu; do node scripts/download-deps.mjs --only "$dependency"; done
+for dependency in stb cgltf webp-source meshopt basisu acl rtm; do node scripts/download-deps.mjs --only "$dependency"; done
 cmake -S . -B build/native-engine -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DTN_ENGINE_CORE_ONLY=ON
 cmake --build build/native-engine --target all tn-native-engine-core-tests --parallel "$(nproc)"
 ctest --test-dir build/native-engine -L native-engine --no-tests=error --output-on-failure

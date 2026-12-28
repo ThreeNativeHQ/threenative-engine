@@ -711,6 +711,62 @@
       ]
     },
     {
+      "name": "acl",
+      "version": "2.2.0",
+      "source": {
+        "repository": "nfrechette/acl",
+        "revision": "793c534d1b4cd9f6096e97cd050c36fb1a4bae92"
+      },
+      "license": {
+        "spdx": "MIT",
+        "evidence": {
+          "url": "https://raw.githubusercontent.com/nfrechette/acl/793c534d1b4cd9f6096e97cd050c36fb1a4bae92/LICENSE",
+          "sha256": "f706403ad318029b593c6acdfc98d3ba8dbdf501e61e466bc417ed68af11599e",
+          "bytes": 1120
+        }
+      },
+      "payloads": [
+        {
+          "id": "acl-source",
+          "url": "https://codeload.github.com/nfrechette/acl/tar.gz/793c534d1b4cd9f6096e97cd050c36fb1a4bae92",
+          "sha256": "39c77fbaf178b1518b9bec9b1a4c096c6f64f94aa6e1fa9aae3cf7b572718fca",
+          "bytes": 1661160,
+          "targets": [
+            "all"
+          ],
+          "bootstrap": "two-run-fetch-2026-12-27-tag-v2.2.0"
+        }
+      ]
+    },
+    {
+      "name": "rtm",
+      "version": "2.4.0",
+      "source": {
+        "repository": "nfrechette/rtm",
+        "revision": "d333385e302686529fc2e981e8ba64249554040d"
+      },
+      "license": {
+        "spdx": "MIT",
+        "evidence": {
+          "url": "https://raw.githubusercontent.com/nfrechette/rtm/d333385e302686529fc2e981e8ba64249554040d/LICENSE",
+          "sha256": "f436784db9587c7ce9b3453a8e95bb3d95bca31f7dc7c59f4148bfc54c0bde61",
+          "bytes": 1075
+        }
+      },
+      "payloads": [
+        {
+          "id": "rtm-source",
+          "url": "https://codeload.github.com/nfrechette/rtm/tar.gz/d333385e302686529fc2e981e8ba64249554040d",
+          "sha256": "286bbaf4ad5ac6c2d635d02ed1c54a9bc4a547fa41f2956cdddc77009d9a0bac",
+          "bytes": 420904,
+          "targets": [
+            "all"
+          ],
+          "bootstrap": "two-run-fetch-2026-12-27-tag-v2.4.0"
+        }
+      ]
+    },
+    {
       "name": "meshopt",
       "version": "1.3",
       "source": {

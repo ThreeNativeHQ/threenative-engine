@@ -28,7 +28,7 @@ test('should lock every selectable payload when the full target matrix is resolv
   for (const expected of [
     'wgpu', 'wgpu-regression', 'wgpu-ios', 'wgpu-android', 'dawn', 'v8', 'v8-android',
     'quickjs', 'sdl3', 'sdl3-ios', 'sdl3-android', 'quiche', 'quiche-ios', 'quiche-android',
-    'stb', 'webp', 'webp-source', 'skia', 'skia-ios', 'skia-win-static',
+    'stb', 'acl', 'rtm', 'webp', 'webp-source', 'skia', 'skia-ios', 'skia-win-static',
     'swc', 'libuv', 'libuv-source', 'gradle-wrapper',
   ]) {
     assert.ok(components.has(expected), `lock is missing component '${expected}'`);
@@ -54,7 +54,7 @@ test('Linux arm64 fetches libuv source where no prebuilt exists, and CMake build
   assert.ok(arm64, 'download-deps must keep an explicit Linux arm64 desktop set');
   assert.match(arm64, /'libuv-source'/u);
   assert.deepEqual([...arm64.matchAll(/'([^']+)'/gu)].map((match) => match[1]),
-    ['wgpu', 'sdl3', 'v8', 'quickjs', 'stb', 'cgltf', 'meshopt', 'basisu', 'webp', 'webp-source', 'skia', 'swc', 'quiche', 'libuv-source']);
+    ['wgpu', 'sdl3', 'v8', 'quickjs', 'stb', 'cgltf', 'acl', 'rtm', 'meshopt', 'basisu', 'webp', 'webp-source', 'skia', 'swc', 'quiche', 'libuv-source']);
 
   const cmake = readFileSync(join(PACKAGE_ROOT, 'CMakeLists.txt'), 'utf8');
   assert.match(

@@ -2,16 +2,17 @@
 // A kit's `vite.config.ts` names only what is its own (React, Tailwind); a new piece of plumbing
 // lands here once instead of being stamped into sixteen configs and every game made from them.
 import { existsSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { type IAssetLibraryOptions, createAssetLibraryPlugin } from "./asset-library/plugin.js";
-import { warnUiEntry } from "./build.js";
+import { packWebRootAnimations, warnUiEntry } from "./build.js";
 import { loadConfig } from "./config.js";
 import { createEngineCatalogPlugin } from "./engine-catalog.js";
 import { createEngineFreshnessPlugin } from "./engine-freshness.js";
 import { assertScaffoldedGame } from "./index.js";
 import { createKernelPlugin } from "./kernels.js";
 import { createWebBrandPlugin } from "./web-brand.js";
-import { webRuntimeDecoders } from "./web-engine.js";
+import { packsAnimations, webRuntimeDecoders } from "./web-engine.js";
 
 export interface IThreeNativeKitOptions {
   /** The Asset Library at `/__assets/` and the `Game | Asset Library` switcher; `false` drops both. */
@@ -91,6 +92,41 @@ function scaffoldRequired() {
   };
 }
 
+/**
+ * Packs the clips of the models Vite copied from `public/` or that the game imports, for a game that runs plain
+ * `vite build` (PRD-1048). `threenative build` covers its own output. A model that the game's own plugin emits
+ * stays open, because the game's next tool may have to read it.
+ */
+function packViteAnimations() {
+  let paths: { readonly root: string; readonly publicDir: string } | undefined;
+  return {
+    name: "threenative-pack-animations",
+    apply: "build" as const,
+    configResolved(config: { readonly root: string; readonly publicDir: string }) {
+      paths = config;
+    },
+    async writeBundle(
+      output: { readonly dir?: string },
+      bundle: Readonly<Record<string, { readonly originalFileNames?: readonly string[] }>>,
+    ) {
+      if (paths === undefined || output.dir === undefined) return;
+      if (!packsAnimations(await loadConfig(paths.root))) return;
+      // `publicDir: false` resolves to an empty string.
+      const copied = existsSync(paths.publicDir)
+        ? await readdir(paths.publicDir, { recursive: true })
+        : [];
+      // Vite names the source of a file the game imports, and a plugin's own file has none.
+      const imported = Object.keys(bundle).filter(
+        (file) => bundle[file]?.originalFileNames?.length,
+      );
+      await packWebRootAnimations(path.resolve(paths.root, output.dir), paths.publicDir, [
+        ...copied,
+        ...imported,
+      ]);
+    },
+  };
+}
+
 /** Dev-server and build defaults every kit carried: a polling watch, and the worker page's twin. */
 function kitDefaults() {
   return {
@@ -130,7 +166,7 @@ function kitDefaults() {
 
 /**
  * Every plugin a ThreeNative kit needs, in order: the scaffold check, engine freshness, brand and web engine, the
- * engine catalog, the C++ kernels, the Asset Library, the assets watch, and the dev-server defaults.
+ * engine catalog, the C++ kernels, the Asset Library, the assets watch, the packed clips, and the dev-server defaults.
  *
  * @example
  * export default defineConfig({ plugins: [threenative(), react(), tailwindcss()] });
@@ -144,6 +180,7 @@ export function threenative(options: IThreeNativeKitOptions = {}) {
     createKernelPlugin(),
     ...(options.assetLibrary === false ? [] : [createAssetLibraryPlugin(options.assetLibrary)]),
     ...(options.assetsWatch === false ? [] : [createAssetsWatchPlugin()]),
+    packViteAnimations(),
     kitDefaults(),
   ];
 }

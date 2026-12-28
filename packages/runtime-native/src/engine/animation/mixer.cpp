@@ -143,6 +143,19 @@ KeyframeTrack::KeyframeTrack(std::string trackName, TrackType trackType, const s
         interpolation = mode == Interpolation::QuaternionLinear ? Interpolation::Linear : mode;
 }
 
+KeyframeTrack::KeyframeTrack(std::string trackName, std::shared_ptr<const PackedClip> clip, std::size_t at)
+    : name(std::move(trackName)), type(at % 3 == 0 ? TrackType::Quaternion : TrackType::Vector), packed(std::move(clip)),
+      slot(at), interpolation(at % 3 == 0 ? Interpolation::QuaternionLinear : Interpolation::Linear) {}
+
+KeyframeTrack& KeyframeTrack::unpack() {
+    if (packed) {
+        times = packed->times();
+        values = packed->values(slot);
+        packed.reset();
+    }
+    return *this;
+}
+
 std::unique_ptr<Interpolant> KeyframeTrack::createInterpolant() const {
     auto interpolant = std::make_unique<Interpolant>(interpolation, times, values, valueSize());
     interpolant->detectConstant();  // a track's keyframes are fixed once built
@@ -159,7 +172,7 @@ AnimationClip::AnimationClip(std::string clipName, double clipDuration, std::vec
 AnimationClip& AnimationClip::resetDuration() {
     double d = 0;
     for (const KeyframeTrack& track : tracks)
-        d = std::max(d, track.times.back());
+        d = std::max(d, track.lastTime());
     duration = d;
     return *this;
 }
@@ -279,16 +292,117 @@ void ControlInterpolant::set(double time0, double value0, double time1, double v
     values[1] = float32(value1);
 }
 
+// ---- PackedPose
+
+PackedPose::PackedPose(std::shared_ptr<const PackedClip> clip) : clip_(std::move(clip)), at_(clip_->nodes() * 3, -1) {}
+
+void PackedPose::setTarget(std::size_t slot, double* to) {
+    const auto old = std::find_if(targets_.begin(), targets_.end(), [&](const Target& t) { return t.slot == slot; });
+    if (old != targets_.end() && to) {
+        old->to = to;
+        return;
+    }
+    if (old != targets_.end()) targets_.erase(old);
+    if (to) targets_.push_back({slot, 0, to});
+    std::fill(at_.begin(), at_.end(), -1);
+    std::size_t size = 0;
+    for (Target& target : targets_) {
+        at_[target.slot] = static_cast<int32_t>(target.at = size);
+        size += PackedClip::valueSize(target.slot);
+    }
+    from_.resize(size);
+    to_.resize(size);
+    key_ = SIZE_MAX;
+}
+
+void PackedPose::evaluate(double t) {
+    const PackedClip& clip = *clip_;
+    const std::size_t last = clip.keys() - 1;
+    t = std::clamp(std::isnan(t) ? 0.0 : t, 0.0, clip.duration());
+    std::size_t key = std::min(static_cast<std::size_t>(t * clip.rate()), last);
+    // A key's time is a float32, which can fall either side of the frame it names.
+    while (key > 0 && t < clip.time(key)) --key;
+    while (key < last && t >= clip.time(key + 1)) ++key;
+    const std::size_t next = std::min(key + 1, last);
+    if (key != key_) {
+        // Playing forward or back by one key reuses the pose the two pairs share.
+        if (key_ != SIZE_MAX && key == key_ + 1) {
+            from_.swap(to_);
+            clip.decode(next, to_.data(), at_);
+        } else if (key_ != SIZE_MAX && key + 1 == key_) {
+            to_.swap(from_);
+            clip.decode(key, from_.data(), at_);
+        } else {
+            clip.decode(key, from_.data(), at_);
+            clip.decode(next, to_.data(), at_);
+        }
+        key_ = key;
+    }
+    const double alpha = next == key ? 0 : (t - clip.time(key)) / (clip.time(next) - clip.time(key));
+    for (const Target& target : targets_) {
+        const double *a = from_.data() + target.at, *b = to_.data() + target.at;
+        if (target.slot % 3 == 0) slerpFlat(target.to, a, b, alpha);
+        else
+            // A bone at rest keeps its exact bits: the blend of two equal keys can round, and that reads as a move.
+            for (int k = 0; k < 3; ++k) target.to[k] = a[k] == b[k] ? a[k] : a[k] * (1 - alpha) + b[k] * alpha;
+    }
+}
+
 // ---- AnimationAction
 
 AnimationAction::AnimationAction(AnimationMixer& mixer, std::shared_ptr<const AnimationClip> clip,
                                  std::shared_ptr<Object3D> localRoot, BlendMode mode)
     : blendMode(mode), mixer_(mixer), clip_(std::move(clip)), localRoot_(std::move(localRoot)) {
-    for (const KeyframeTrack& track : clip_->tracks) {
-        interpolants_.push_back(track.createInterpolant());
+    for (std::size_t i = 0; i != clip_->tracks.size(); ++i) {
+        const KeyframeTrack& track = clip_->tracks[i];
+        if (track.packed) {
+            auto pose = std::find_if(packed_.begin(), packed_.end(), [&](const PackedTracks& p) { return p.pose.clip() == track.packed; });
+            if (pose == packed_.end())
+                pose = packed_.insert(pose, {PackedPose(track.packed), {}});
+            // A pose fills one binding a slot, so a renamed clone of a track reads ordinary keys.
+            if (std::none_of(pose->tracks.begin(), pose->tracks.end(), [&](const auto& t) { return t.first == track.slot; })) {
+                pose->tracks.emplace_back(track.slot, i);
+                interpolants_.push_back(nullptr);
+                continue;
+            }
+            interpolants_.push_back(unpacked_.emplace_back(track).unpack().createInterpolant());
+        } else {
+            interpolants_.push_back(track.createInterpolant());
+        }
         interpolants_.back()->settings = interpolantSettings_;
     }
     propertyBindings_.assign(clip_->tracks.size(), nullptr);
+}
+
+void AnimationAction::setTarget(std::size_t track, PropertyMixer& binding) {
+    // Two tracks on one property take turns in its incoming region, so a pose that fills every region at
+    // once cannot carry either: those tracks read ordinary keys.
+    if (!packed_.empty())
+        for (std::size_t i = 0; i != track; ++i)
+            if (propertyBindings_[i] == &binding) {
+                unpackTrack(i);
+                unpackTrack(track);
+            }
+    if (interpolants_[track]) return interpolants_[track]->setResultBuffer(binding.buffer.data());
+    for (PackedTracks& packed : packed_)
+        for (const auto& [slot, index] : packed.tracks)
+            if (index == track) packed.pose.setTarget(slot, binding.buffer.data());
+}
+
+void AnimationAction::unpackTrack(std::size_t track) {
+    if (interpolants_[track]) return;
+    for (PackedTracks& packed : packed_)
+        for (auto entry = packed.tracks.begin(); entry != packed.tracks.end(); ++entry) {
+            if (entry->second != track) continue;
+            const std::size_t slot = entry->first;
+            packed.pose.setTarget(slot, nullptr);
+            packed.tracks.erase(entry);
+            unpacked_.push_back(KeyframeTrack("", packed.pose.clip(), slot));
+            interpolants_[track] = unpacked_.back().unpack().createInterpolant();
+            interpolants_[track]->settings = interpolantSettings_;
+            interpolants_[track]->setResultBuffer(propertyBindings_[track]->buffer.data());
+            return;
+        }
 }
 
 Object3D& AnimationAction::getRoot() const { return localRoot_ ? *localRoot_ : *mixer_.root_; }
@@ -418,10 +532,11 @@ void AnimationAction::update(double t, double deltaTime, double timeDirection, i
     const double clipTime = updateTime(deltaTime);
     const double w = updateWeight(t);
     if (w > 0) {
+        for (PackedTracks& packed : packed_) packed.pose.evaluate(clipTime);
         if (blendMode == BlendMode::Additive) {
             for (std::size_t j = 0; j != interpolants_.size(); ++j) {
                 if (AnimationMixer::poseObservation.enabled) mixer_.observeBinding(*propertyBindings_[j], true);
-                interpolants_[j]->evaluate(clipTime);
+                if (interpolants_[j]) interpolants_[j]->evaluate(clipTime);
                 propertyBindings_[j]->accumulateAdditive(w);
             }
         } else {
@@ -443,7 +558,7 @@ void AnimationAction::update(double t, double deltaTime, double timeDirection, i
                 if (j + kFar < n) objects(j + kFar);
                 if (j + kMid < n) propertyBindings_[j + kMid]->prefetchData();
                 if (j + kNear < n) propertyBindings_[j + kNear]->prefetchColumns();
-                interpolants_[j]->evaluate(clipTime);
+                if (interpolants_[j]) interpolants_[j]->evaluate(clipTime);
                 propertyBindings_[j]->accumulate(accuIndex, w);
             }
         }
@@ -577,7 +692,8 @@ void AnimationAction::setEndings(bool atStart, bool atEnd, bool pingPong) {
     }
     // Changed endings invalidate each interpolant's cached interval (three 0.188.0: src/animation/AnimationAction.js:919-929).
     if (settings.endingStart != endingStart || settings.endingEnd != endingEnd)
-        for (const auto& interpolant : interpolants_) interpolant->resetCache();
+        for (const auto& interpolant : interpolants_)
+            if (interpolant) interpolant->resetCache();
 }
 
 AnimationAction& AnimationAction::scheduleFading(double duration, double weightNow, double weightThen) {
@@ -654,7 +770,7 @@ void AnimationMixer::bindAction(AnimationAction& action, AnimationAction* /*prot
             addInactiveBinding(*binding, root.get(), track.name);
             action.propertyBindings_[i] = binding;
         }
-        action.interpolants_[i]->setResultBuffer(binding->buffer.data());
+        action.setTarget(i, *binding);
     }
 }
 

@@ -9,6 +9,8 @@ export interface IAssetBudget {
 
 /** Runtime decoder capabilities that decide which emitted bytes can be compressed on-device. */
 export interface IAssetRuntimeDecoderCapabilities {
+  /** Plays clips packed as `TN_animation_acl`. Only the owned engine does, so absent means no. */
+  readonly acl?: boolean;
   readonly ktx2: boolean;
   readonly meshopt: boolean;
 }
