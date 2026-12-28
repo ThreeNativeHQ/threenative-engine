@@ -47,9 +47,11 @@ STEP channels, morph weights, cubic splines and keys on no common frame rate sta
 
 ### Phase 3: the net gain
 
-- [ ] AC-5 [local]: Download, decoder included, and key memory both fall on the shipped characters, and mixer time does not rise. proof: the paired table in the PR
-- [ ] AC-6 [local]: A template with the mannequin looks the same and holds its frame time on the Wasm engine. proof: the before and after captures in the PR
+- [x] AC-5 [local]: Download, decoder included, and key memory both fall on the shipped characters, and mixer time does not rise. proof: the paired table in PR #1069 — 10 alternating rounds on one pinned laptop core, 2026-12-27. The two-clip swimmer about breaks even on download and mixer time. A file with no packed clip still pays the 9.8 KB decoder.
+- [x] AC-6 [local]: A template with the mannequin looks the same and holds its frame time on the Wasm engine. proof: `arena-fighter` production build, RTX 2080, 6 alternating pairs of `playtests/performance.playtest.json` (CPU p95 2.66 -> 2.58 ms, no hitch) and an independent judge, NEUTRAL on 4 stepped frames — 2026-12-27. Stills do not show motion.
 - [x] AC-7 [local]: The desktop player's cook and loader agree on the same clips. proof: `cd packages/runtime-native && pnpm exec vitest run tests/native-pack-animation-acl.test.mjs` and `ctest -R native_engine_animation_packed_gltf` — passed 2026-12-27. The packaged desktop player did not run.
+
+- [ ] AC-8 [local]: A game that ships its own GLB files, without the cook, packs them as its last build step and plays them in a browser. proof: `packModelAnimations` on a copy of a shipping game, built with this engine
 
 ## Integration Ledger
 
