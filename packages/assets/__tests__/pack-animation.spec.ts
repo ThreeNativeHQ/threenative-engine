@@ -3,7 +3,7 @@ import path from "node:path";
 import { Document, NodeIO } from "@gltf-transform/core";
 import { describe, expect, it } from "vitest";
 import { packedAnimationOf } from "../src/animation/extension.js";
-import { packAnimations } from "../src/animation/pack.js";
+import { packAnimations, packModelAnimations } from "../src/animation/pack.js";
 import { createGltfReader, readGltfDocument } from "../src/gltf-io.js";
 import { modelPass } from "../src/passes/model.js";
 
@@ -160,5 +160,45 @@ describe("ACL animation packing", () => {
     // Centimetre keys: were the aim in local units, the error would be a hundred times smaller.
     expect(summary?.maxError).toBeGreaterThan(1e-6);
     expect(summary?.maxError).toBeLessThan(5e-4);
+  });
+});
+
+describe("packModelAnimations", () => {
+  it("packs a finished file's clips and changes nothing else in it", async () => {
+    const source = await readFile(MANNEQUIN);
+    const packed = await packModelAnimations(source);
+    expect(packed.length).toBeLessThan(source.length);
+    const [before, after] = [await read(source), await read(packed)].map((document) => {
+      const root = document.getRoot();
+      return {
+        images: root
+          .listTextures()
+          .map((texture) => Buffer.from(texture.getImage() ?? []).toString("base64")),
+        nodes: root.listNodes().map((node) => [node.getName(), node.getMatrix()]),
+        meshes: root
+          .listMeshes()
+          .map((mesh) =>
+            mesh
+              .listPrimitives()
+              .map((primitive) => [
+                Array.from(primitive.getIndices()?.getArray() ?? []),
+                ...primitive
+                  .listAttributes()
+                  .map((attribute) => Array.from(attribute.getArray() ?? [])),
+              ]),
+          ),
+      };
+    });
+    expect(after).toEqual(before);
+    const clips = (await read(packed)).getRoot().listAnimations();
+    expect(clips.every((animation) => packedAnimationOf(animation) !== null)).toBe(true);
+  });
+
+  it("returns the file it was given when there is nothing to gain", async () => {
+    const still = new Document();
+    still.createBuffer();
+    still.getRoot().setDefaultScene(still.createScene().addChild(still.createNode("rock")));
+    const source = Buffer.from(await new NodeIO().writeBinary(still));
+    expect(await packModelAnimations(source)).toBe(source);
   });
 });

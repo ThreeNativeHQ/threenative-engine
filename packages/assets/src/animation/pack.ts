@@ -1,5 +1,7 @@
+import { gzipSync } from "node:zlib";
 import type { Accessor, Animation, AnimationChannel, Document, Node } from "@gltf-transform/core";
 import { PropertyType, getBounds } from "@gltf-transform/core";
+import { createGltfReader, createGltfWriter, readGltfDocument } from "../gltf-io.js";
 import { dropChannel } from "../passes/prune-rest-tracks.js";
 import { type IRawClip, POSE_STRIDE, type TAclCodec, aclCodec } from "./acl-codec.js";
 import { TNAnimationAcl, TN_ANIMATION_ACL, packedAnimationOf } from "./extension.js";
@@ -509,3 +511,11 @@ export async function packAnimations(
 
 /** What holds an accessor that nothing reads: the document and the buffer it is stored in. */
 const KEY_OWNERS: ReadonlySet<string> = new Set([PropertyType.ROOT, PropertyType.BUFFER]);
+
+/** The clips of a finished GLB packed, or `input` itself when that would not make the download smaller. */
+export async function packModelAnimations(input: Buffer): Promise<Buffer> {
+  const document = await readGltfDocument(await createGltfReader(input), input);
+  if ((await packAnimations(document)) === undefined) return input;
+  const output = Buffer.from(await (await createGltfWriter()).writeBinary(document));
+  return gzipSync(output).length < gzipSync(input).length ? output : input;
+}

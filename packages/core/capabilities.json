@@ -416,6 +416,27 @@
 {
 "aliases": [],
 "constraints": [
+"only the C++ engine reads the result: a page on engine \"threejs\", Android and iOS refuse the file",
+"run it last: a glTF tool that does not know TN_animation_acl cannot open the result"
+],
+"example": "const smaller = await packModelAnimations(await readFile(\"dist/cast.glb\"));",
+"importPath": "@threenative/assets",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/assets",
+"members": ["input: Buffer"],
+"signature": "export async function packModelAnimations(input: Buffer): Promise<Buffer> { … }",
+"situations": [
+"a game ships its own GLB files without the asset cook and wants smaller animation",
+"reduce the memory that a character's animation clips take"
+],
+"summary": "Packs the animation clips of a finished GLB with ACL and keeps its meshes, materials and images.",
+"supersedes": [],
+"symbol": "packModelAnimations"
+},
+{
+"aliases": [],
+"constraints": [
 "returns undefined for `\"none\"`, which drops the audio pass; an absent block returns the defaults",
 "throws TN_ASSETS_CONFIG_INVALID or TN_ASSETS_CONFIG_UNKNOWN_KEY rather than dropping a key it does not know"
 ],

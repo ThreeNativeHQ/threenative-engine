@@ -23,8 +23,8 @@ does, so a frame between the same two keys decodes nothing.
   and leaves a clip as it was when the error bound or the size does not pass.
 - `KeyframeTrack` keeps three's surface. A read decodes a copy. An edit turns that one track into ordinary keys.
 - The bytes are untrusted. `PackedClip::create` recomputes the whole layout before ACL reads it.
-- The target decides, as with meshopt: the owned engine on web and the engine player's cook get packed clips. `engine: "threejs"`,
-  Android, iOS and `threenative build --target desktop` (the host that runs upstream three) keep ordinary keys. A page that falls back to upstream three decodes at load with a small Wasm.
+- The target decides, as with meshopt: the owned engine on web and desktop gets packed clips. `engine: "threejs"`,
+  Android and iOS keep ordinary keys. A desktop build needs an engine player built with ACL: an older one refuses them. A page that falls back to upstream three decodes at load with a small Wasm.
 
 STEP channels, morph weights, cubic splines and keys on no common frame rate stay ordinary.
 
@@ -55,7 +55,7 @@ STEP channels, morph weights, cubic splines and keys on no common frame rate sta
 
 | Capability | Reachable consumer | Replaces | Evidence |
 |---|---|---|---|
-| `TN_animation_acl` clips | every web build of a kit with a rigged GLB, and the engine player's cook | per-track glTF channels | AC-5, AC-6 |
+| `TN_animation_acl` clips | every web and desktop build of a kit with a rigged GLB | per-track glTF channels | AC-5, AC-6 |
 
 ## Decisions
 
