@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 
 namespace tn::engine {
 
@@ -1278,6 +1279,11 @@ void RenderDatabase::projectGroups(const Mesh& mesh, const Camera& camera, std::
         project(*part, camera, items, lights, false, false, nullptr, true, false, excluded);
     }
 }
+
+/** The direct lights that only a lightsNode lists, in the order of their places after a scene's own. One list for every
+ *  database: a start compiles each part in a database of its own, and the frame's must ask for the same programs. */
+static std::mutex listedLightsMutex;
+static std::vector<std::pair<uint64_t, std::weak_ptr<const void>>> listedLights;
 
 /** One light's term this render. `inScene`: every material sums it; otherwise only a material whose lightsNode lists it. */
 void RenderDatabase::collectLight(Object3D& object, const Camera& camera, LightState& lights, bool inScene) {
@@ -2669,26 +2675,42 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
     for (const auto& [id, light] : direct_) { lights.direct.push_back(light); lights.direct.back().id = id; }
     lights.sceneDirect = lights.direct.size();
     // NodeMaterial.lightsNode sums the lights it lists wherever they live, a first-person rig's outside the scene too.
-    // They follow the scene's own, so a rig that comes or goes moves no other program's light layout.
+    // They follow the scene's own, and each keeps its place while nothing that lists it draws, so a rig that comes or
+    // goes moves no other program's light layout.
     direct_.clear();
-    std::vector<uint64_t> collected;
+    std::vector<std::pair<uint64_t, std::weak_ptr<const void>>> collected;
     const auto collectListed = [&](const shader::graph::Node& listed) {
         if (!listed) return;
         for (const auto& entry : listed->args) {
             auto& light = *static_cast<Light*>(const_cast<void*>(entry->object.get()));  // its shadow camera moves
             const uint64_t id = light.id();
             const auto has = [id](const auto& list, auto key) { return std::any_of(list.begin(), list.end(), [&](const auto& l) { return key(l) == id; }); };
-            if (has(collected, [](uint64_t seen) { return seen; }) || has(lights.direct, [](const auto& l) { return l.id; }) ||
+            if (has(collected, [](const auto& l) { return l.first; }) || has(lights.direct, [](const auto& l) { return l.id; }) ||
                 has(lights.ambients, [](const auto& l) { return l.first; }) || has(lights.hemispheres, [](const auto& l) { return l.id; }))
                 continue;
-            collected.push_back(id);
+            collected.emplace_back(id, entry->object);
             collectLight(light, camera, lights, false);
         }
     };
     for (const DrawItem& item : items) if (item.nodes) collectListed(item.nodes->lightsNode);
     for (const auto& member : batchMeshes_) if (member.mesh->material) collectListed(member.mesh->material->nodes.lightsNode);
     std::stable_sort(direct_.begin(), direct_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    for (const auto& [id, light] : direct_) { lights.direct.push_back(light); lights.direct.back().id = id; }
+    // An undrawn light's place holds an empty light, which no program reads: it costs neither a term nor a shadow map.
+    if (!direct_.empty()) {
+        std::lock_guard lock(listedLightsMutex);
+        for (const auto& [id, light] : direct_) {
+            const auto owner = std::find_if(collected.begin(), collected.end(), [&](const auto& l) { return l.first == id; });
+            auto place = std::find_if(listedLights.begin(), listedLights.end(), [&](const auto& l) { return l.first == id; });
+            if (place == listedLights.end())  // a new light takes the place of one that is gone
+                place = std::find_if(listedLights.begin(), listedLights.end(), [](const auto& l) { return l.second.expired(); });
+            if (place == listedLights.end()) place = listedLights.insert(place, *owner);
+            else *place = *owner;
+            const std::size_t at = lights.sceneDirect + std::size_t(place - listedLights.begin());
+            if (lights.direct.size() <= at) lights.direct.resize(at + 1);
+            lights.direct[at] = light;
+            lights.direct[at].id = id;
+        }
+    }
     // Callbacks may detach members or edit their transforms. Snapshot their draws before invoking
     // any hook, just as the exact path does; the common hook-free path stays compact.
     if (!callbacks_.empty()) {
