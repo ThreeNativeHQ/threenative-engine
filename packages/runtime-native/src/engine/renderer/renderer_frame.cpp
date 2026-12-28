@@ -1610,6 +1610,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         out = item.receiveShadow ? listedKinds : listedUnshadowedKinds;
         for (std::size_t i = 0; i < lights.direct.size(); ++i)
             if (!listed(lights.direct[i].id)) out[i] = shader::LightLayout::kExcluded;
+        out.resize(out.find_last_not_of(shader::LightLayout::kExcluded) + 1);  // a light that joins after them is not in the key
         out += '#';
         for (const uint64_t id : ids) out += std::to_string(id) + ',';
         return out;
@@ -2043,6 +2044,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         Program& program = *built;
         if (std::exchange(program.graphsDropped, false)) {
             program.variant.nodes = variant.nodes;
+            program.variant.nodes.lightsNode = nullptr;
             program.variant.positionNode = variant.positionNode;
         }
         if (!compilation && revealed_ && item.instanceCount == 0) continue;
