@@ -261,7 +261,7 @@ export interface ICtx<TState extends object = Record<string, unknown>, TPhysics 
   readonly camera: Camera;
   readonly canvasLayer: CanvasLayer;
   /** The static screen over the world, such as a menu: `show()` it, then `lift()` it. */
-  readonly cover: Pick<Cover, "name" | "interactive" | "show" | "lift">;
+  readonly cover: Pick<Cover, "name" | "interactive" | "show" | "lift" | "redraw">;
   readonly entities: Registry;
   /**
    * Adds a node to the scene and hands it straight back, with its own type intact.

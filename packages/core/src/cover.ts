@@ -55,6 +55,7 @@ export class Cover {
   #shown: { name: string; interactive: boolean; since: number; draws: number } | undefined;
   #by: Record<string, number> = {};
   #asking: string[] = [];
+  #redraws = 0;
   #lift: { promise: Promise<void>; draws: number; since: number; end: () => void } | undefined;
 
   constructor(
@@ -111,6 +112,11 @@ export class Cover {
     return this.#lift.promise;
   }
 
+  /** Draws the world once behind the cover: a see-through screen shows a change, such as a new setting. */
+  redraw(): void {
+    if (this.#shown !== undefined) this.#redraws = 1;
+  }
+
   /** The start of the game is hidden: first-use work may run behind it. @internal */
   get coversStartup(): boolean {
     return this.#shown !== undefined || this.opaque || this.dom;
@@ -135,6 +141,7 @@ export class Cover {
     if (starting) asking.push("startup");
     if (this.#lift !== undefined) asking.push("lift");
     if (this.keepWorldRendering) asking.push("keepWorldRendering");
+    if (this.#redraws > 0) asking.push("redraw");
     for (const request of requests) if (request.wants()) asking.push(request.by);
     return asking.length > 0;
   }
@@ -145,6 +152,7 @@ export class Cover {
     const shown = this.#shown;
     if (shown === undefined) return;
     shown.draws += 1;
+    this.#redraws = 0;
     for (const by of this.#asking) this.#by[by] = (this.#by[by] ?? 0) + 1;
     const lift = this.#lift;
     if (lift === undefined) return;
@@ -153,6 +161,7 @@ export class Cover {
     const late = !this.#firstPictureReady();
     if (late && now() - lift.since < LIFT_LIMIT_MS) return;
     this.#shown = this.#lift = undefined;
+    this.#redraws = 0;
     if (shown.interactive) this.#onInteractive(false);
     console.info(
       `TN_COVER:${JSON.stringify({

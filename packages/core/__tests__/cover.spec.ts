@@ -133,6 +133,16 @@ describe("ctx.cover", () => {
     expect(drawn).toHaveLength(0);
   });
 
+  it("draws one picture for a change behind a see-through screen", async () => {
+    const { ctx, drawn, pump } = await start();
+    ctx.cover.show("pause");
+    drawn.length = 0;
+    ctx.cover.redraw();
+    ctx.cover.redraw();
+    await pump(5);
+    expect(drawn).toHaveLength(1);
+  });
+
   it("lifts after the first pictures are drawn, and reports who drew", async () => {
     const log = vi.spyOn(console, "info").mockImplementation(() => undefined);
     const { ctx, drawn, pump } = await start();
@@ -172,29 +182,28 @@ describe("ctx.cover", () => {
 
   it("lets the page paint between two load pieces behind an interactive cover", async () => {
     const { ctx, pump } = await start();
-    const pieces = async (): Promise<number> => {
-      const spend = async () => {
+    let done = 0;
+    const work = async (): Promise<void> => {
+      for (done = 0; done < 4; done += 1) {
         const until = performance.now() + 9;
         while (performance.now() < until);
         await yieldForLoading();
-      };
-      let done = 0;
-      const work = (async () => {
-        for (; done < 4; done += 1) await spend();
-      })();
-      // No frame runs here, so no piece after the first may start.
-      await new Promise((resolve) => setTimeout(resolve, 60));
-      const unpainted = done;
-      for (let turn = 0; turn < 12 && done < 4; turn += 1) await pump(1);
-      await work;
-      return unpainted;
+      }
     };
+    // Nobody waits for the page: the whole load runs without one frame.
     ctx.cover.show("load", { interactive: false });
     await pump(1);
-    expect(await pieces()).toBe(4);
+    await work();
+    expect(done).toBe(4);
+
     ctx.cover.show("menu");
     await pump(1);
-    expect(await pieces()).toBeLessThanOrEqual(1);
+    const paced = work();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(done).toBeLessThanOrEqual(1);
+    for (let turn = 0; turn < 40 && done < 4; turn += 1) await pump(1);
+    await paced;
+    expect(done).toBe(4);
   });
 
   it("runs one fixed step in a slow covered frame", async () => {

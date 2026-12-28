@@ -332,7 +332,10 @@ export async function startGameWorld<TState extends object, TPhysics>(
     onInteractive: (interactive) => renderer.setPageInUse?.(interactive),
   });
   const canvasLayer = new CanvasLayer(viewport, cover);
+  // A new size empties the canvas, and a pause screen shows what is on it.
+  const stopResize = viewport.onResize(() => cover.redraw());
   game.cleanup.push(() => {
+    stopResize();
     canvasLayer.dispose();
     cover.dispose();
   });

@@ -46,6 +46,7 @@ type HostCall =
   | "_tnw_web_render"
   | "_tnw_web_prepare_environment"
   | "_tnw_web_set_presentation_hold"
+  | "_tnw_web_set_page_in_use"
   | "_tnw_web_compile_async"
   | "_tnw_web_compile_status"
   | "_tnw_web_renderer_state"
@@ -77,7 +78,7 @@ export function isWebHostModule(module: TnAbiModule): module is WebEngineModule 
  * The tnw_* contract this facade speaks (web_host.cpp `kWebHostAbi`). Bump both on every tnw_*
  * signature change: web-host-abi.spec.ts pins the signatures per number, and a mismatch fails init.
  */
-export const WEB_HOST_ABI = 16;
+export const WEB_HOST_ABI = 17;
 
 /**
  * The device features three reads by name, as `tnw_web_device_feature`'s argument (web_host.cpp): every
@@ -473,6 +474,7 @@ export function defineWebRenderer(
     #timestampFrames: number[] = [];
     /** The host's presentation hold is engaged, so this renderer has one of its own to release. */
     #presentationHeld = false;
+    #pageInUse = false;
 
     constructor(parameters: Record<string, unknown> = {}) {
       if (claimed)
@@ -1169,6 +1171,12 @@ export function defineWebRenderer(
       module._tnw_web_set_presentation_hold(next ? 1 : 0);
     }
 
+    /** A person uses a menu over the world: compilations run in parts, with a turn for the page between them. */
+    setPageInUse(inUse: boolean): void {
+      this.#pageInUse = inUse;
+      module._tnw_web_set_page_in_use(inUse ? 1 : 0);
+    }
+
     /**
      * Startup warm-up's native counterpart of three's PMREM preparer: the engine bakes an environment
      * a retained packet per call and skips every frame until it is done, so advance the bake one step
@@ -1210,7 +1218,8 @@ export function defineWebRenderer(
       const compiling = (async () => {
         const compiles: Promise<unknown>[] = [];
         let since = performance.now();
-        for (const part of [...children, undefined]) {
+        // While a person uses the page, the engine cuts the whole scene into parts itself.
+        for (const part of this.#pageInUse ? [undefined] : [...children, undefined]) {
           compiles.push(
             part === undefined
               ? this.compileAsync(scene, camera)

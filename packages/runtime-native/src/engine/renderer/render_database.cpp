@@ -3052,7 +3052,47 @@ void hiddenRoots(Object3D& node, bool hidden, bool warming, const std::unordered
     }
     for (Object3D* child : node.children) hiddenRoots(*child, hidden, warming, done, out);
 }
+
+/** The units of `node` not compiled yet, in draw order: small subtrees whole, a big group by its children. */
+void compileUnits(Object3D& node, const std::unordered_set<uint64_t>& done, std::vector<Object3D*>& out) {
+    if (node.batchHidden() || typeid(node) == typeid(Bone) || done.contains(node.id())) return;
+    constexpr std::size_t kUnitNodes = 48;
+    const bool group = typeid(node) == typeid(Group) || typeid(node) == typeid(Object3D) || typeid(node) == typeid(Scene);
+    if (!group || nodeCount(node, kUnitNodes) <= kUnitNodes) out.push_back(&node);
+    else for (Object3D* child : node.children) compileUnits(*child, done, out);
+}
 }  // namespace
+
+bool CompileParts::step(Renderer& renderer, Object3D& root, Camera& camera, Object3D* targetScene,
+                        WGPUTextureFormat outputFormat, double budgetMs,
+                        std::vector<std::shared_ptr<PipelineCompilation>>& out) {
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    const auto compile = [&](Object3D& unit, Object3D* target) {
+        auto pipelines = database.compileAsync(renderer, unit, camera, target, outputFormat);
+        out.insert(out.end(), pipelines.begin(), pipelines.end());
+        diagnostics.insert(diagnostics.end(), database.diagnostics().begin(), database.diagnostics().end());
+    };
+    do {
+        // An object removed from the root or destroyed in it changes the key, so the units hold live objects while it stands.
+        if (const auto key = root.subtreeKey(); key != key_) {
+            key_ = key;
+            units_.clear();
+            compileUnits(root, done_, units_);
+            std::reverse(units_.begin(), units_.end());
+        }
+        // Nothing left, or the root is one unit itself: its own compile is the whole one.
+        if (units_.empty() || units_.back() == &root) {
+            compile(root, targetScene);
+            return true;
+        }
+        Object3D& unit = *units_.back();
+        units_.pop_back();
+        done_.insert(unit.id());
+        compile(unit, targetScene ? targetScene : &root);
+    } while (std::chrono::duration<double, std::milli>(Clock::now() - start).count() < budgetMs);
+    return false;
+}
 
 void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera& camera) {
     // An object removed from the scene or destroyed in it changes the key, so the queue holds live objects while it stands.
