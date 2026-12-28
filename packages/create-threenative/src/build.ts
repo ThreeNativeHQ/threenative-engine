@@ -543,6 +543,17 @@ export async function assertNativeAssetsCompatible(
       `TN_NATIVE_KTX2_UNSUPPORTED: ${target} cannot ship compiled KTX2 textures (${namedAssets(ktx2)}). Selected artifact ${capabilities.artifact} (${capabilities.engine}) has no admitted Basis/KTX2 decoder in its bundle. Replace or transcode the authored KTX2 source for ${target === "desktop" ? "this runtime" : "mobile"}, or exclude it from ${target === "desktop" ? "this runtime's" : "mobile"} builds; keep compressed textures on the web target.`,
     );
   }
+  const packedClips = rows
+    .filter(
+      ([, entry]) =>
+        Array.isArray(entry.extensions) && entry.extensions.includes("TN_animation_acl"),
+    )
+    .map(([logical]) => logical);
+  if (packedClips.length > 0) {
+    throw new Error(
+      `TN_NATIVE_ANIMATION_ACL_UNSUPPORTED: ${target} cannot play compressed animation clips (${namedAssets(packedClips)}). Selected artifact ${capabilities.artifact} (${capabilities.engine}) runs three.js, which has no ACL decoder. Rebuild the assets for ${target}; packed clips are for the web engine and the engine player.`,
+    );
+  }
   const compressedModels = rows
     .filter(([, entry]) =>
       (Array.isArray(entry.extensions) ? (entry.extensions as unknown[]) : []).some(

@@ -113,22 +113,42 @@ void poseCase() {
     CHECK(clip.times() == s.ordinary[0].times);
     double worst[3] = {};
     std::vector<double> out(kNodes * 12);
-    std::vector<double*> targets;
-    for (std::size_t slot = 0; slot < kNodes * 3; ++slot) targets.push_back(&out[slot * 4]);
+    PackedPose played(s.packed[0].packed);
+    for (std::size_t slot = 0; slot < kNodes * 3; ++slot) played.setTarget(slot, &out[slot * 4]);
+    // Its own keys, read as ordinary tracks: they play the same between keys too, along the arc.
+    std::vector<KeyframeTrack> plain = s.packed;
+    std::vector<std::unique_ptr<Interpolant>> authored, unpacked;
+    for (const KeyframeTrack& track : s.ordinary) authored.push_back(track.createInterpolant());
+    for (KeyframeTrack& track : plain) unpacked.push_back(track.unpack().createInterpolant());
+    double join = 0;
     for (int step = -20; step < int(kKeys) * 4 + 20; ++step) {
         const double t = step / (4.0 * kRate);
-        clip.sample(t, targets);
-        for (std::size_t slot = 0; slot < targets.size(); ++slot) {
-            const auto expected = s.ordinary[slot].createInterpolant();
-            worst[slot % 3] = std::max(worst[slot % 3], apart(expected->evaluate(t).data(), targets[slot], PackedClip::valueSize(slot)));
+        played.evaluate(t);
+        for (std::size_t slot = 0; slot < s.ordinary.size(); ++slot) {
+            const std::size_t size = PackedClip::valueSize(slot);
+            worst[slot % 3] = std::max(worst[slot % 3], apart(authored[slot]->evaluate(t).data(), &out[slot * 4], size));
+            join = std::max(join, apart(unpacked[slot]->evaluate(t).data(), &out[slot * 4], size));
         }
     }
     std::printf("packed %zu bytes; worst rotation %.2e translation %.2e scale %.2e\n", clip.bytes(), worst[0], worst[1], worst[2]);
     for (std::size_t c = 0; c < 3; ++c) CHECK(worst[c] < limit(c));
-    // A null target is skipped, NaN is the clip's start.
-    std::vector<double*> none(kNodes * 3, nullptr);
-    clip.sample(0.5, none);
-    clip.sample(std::nan(""), targets);
+    CHECK(join < 1e-6);  // a float32 rounding step: decoding one slot alone may take another code path
+    // Whatever order the times come in, the pose is the one a fresh player gives.
+    std::mt19937 rng(3);
+    for (int i = 0; i < 300; ++i) {
+        const double t = i % 3 == 0 ? rng() % 1000 / 300.0 : i / (1.7 * kRate) * (i % 2 ? 1 : 0.98);
+        std::vector<double> fresh(out.size());
+        PackedPose alone(s.packed[0].packed);
+        for (std::size_t slot = 0; slot < kNodes * 3; ++slot) alone.setTarget(slot, &fresh[slot * 4]);
+        alone.evaluate(t);
+        played.evaluate(t);
+        CHECK(fresh == out);
+    }
+    // A dropped target is left alone, NaN is the clip's start.
+    played.setTarget(0, nullptr);
+    out[0] = 42;
+    played.evaluate(std::nan(""));
+    CHECK(out[0] == 42);
     for (double v : out) CHECK(std::isfinite(v));
 }
 
@@ -239,8 +259,8 @@ void corruptCase() {
     const std::vector<uint8_t> sound = encode();
     std::string why;
     std::vector<double> out(kNodes * 12);
-    std::vector<double*> targets;
-    for (std::size_t slot = 0; slot < kNodes * 3; ++slot) targets.push_back(&out[slot * 4]);
+    std::vector<int32_t> at;
+    for (std::size_t slot = 0; slot < kNodes * 3; ++slot) at.push_back(static_cast<int32_t>(slot * 4));
     CHECK(PackedClip::create(sound, kNodes, why) != nullptr);
     CHECK(PackedClip::create({}, kNodes, why) == nullptr);
     CHECK(PackedClip::create(sound, kNodes - 1, why) == nullptr);
@@ -262,7 +282,7 @@ void corruptCase() {
         reseal(bytes);
         const auto clip = PackedClip::create(bytes, kNodes, why);
         if (!clip) return false;
-        for (double t : {0.0, 0.01, clip->duration() / 2, clip->duration()}) clip->sample(t, targets);
+        for (std::size_t key : {std::size_t(0), std::size_t(1), clip->keys() / 2, clip->keys() - 1}) clip->decode(key, out.data(), at);
         return true;
     };
     std::size_t refused = 0, tried = 0;

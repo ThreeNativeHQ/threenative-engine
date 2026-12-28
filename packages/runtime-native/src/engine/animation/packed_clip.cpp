@@ -29,24 +29,25 @@ struct Settings : default_transform_decompression_settings {
 };
 
 struct Writer : track_writer {
-    double* const* targets;
-    explicit Writer(double* const* t) : targets(t) {}
+    double* out;
+    const int32_t* at;
+    Writer(double* to, const int32_t* places) : out(to), at(places) {}
     static constexpr default_sub_track_mode get_default_scale_mode() { return default_sub_track_mode::constant; }
-    bool skip_track_rotation(uint32_t i) const { return !targets[i * 3]; }
-    bool skip_track_translation(uint32_t i) const { return !targets[i * 3 + 1]; }
-    bool skip_track_scale(uint32_t i) const { return !targets[i * 3 + 2]; }
+    bool skip_track_rotation(uint32_t i) const { return at[i * 3] < 0; }
+    bool skip_track_translation(uint32_t i) const { return at[i * 3 + 1] < 0; }
+    bool skip_track_scale(uint32_t i) const { return at[i * 3 + 2] < 0; }
     void RTM_SIMD_CALL write_rotation(uint32_t i, rtm::quatf_arg0 q) {
         float v[4];
         rtm::quat_store(q, v);
-        for (int k = 0; k < 4; ++k) targets[i * 3][k] = v[k];
+        for (int k = 0; k < 4; ++k) out[at[i * 3] + k] = v[k];
     }
     void vector(double* to, rtm::vector4f_arg0 q) {
         float v[4];
         rtm::vector_store(q, v);
         for (int k = 0; k < 3; ++k) to[k] = v[k];
     }
-    void RTM_SIMD_CALL write_translation(uint32_t i, rtm::vector4f_arg0 q) { vector(targets[i * 3 + 1], q); }
-    void RTM_SIMD_CALL write_scale(uint32_t i, rtm::vector4f_arg0 q) { vector(targets[i * 3 + 2], q); }
+    void RTM_SIMD_CALL write_translation(uint32_t i, rtm::vector4f_arg0 q) { vector(out + at[i * 3 + 1], q); }
+    void RTM_SIMD_CALL write_scale(uint32_t i, rtm::vector4f_arg0 q) { vector(out + at[i * 3 + 2], q); }
 };
 
 constexpr std::size_t kAlign = 16;
@@ -77,7 +78,7 @@ const char* defect(const compressed_tracks& tracks, std::size_t size, std::size_
         header.get_scale_format() != vector_format8::vector3f_variable)
         return "format";
     if (header.get_has_database() || header.get_has_stripped_keyframes() || header.get_has_metadata() ||
-        !header.get_has_trivial_default_values() || header.get_is_wrap_optimized() || header.get_default_scale() != 1)
+        header.get_is_wrap_optimized() || header.get_default_scale() != 1)
         return "feature";
     if (header.num_tracks == 0 || header.num_tracks != nodes) return "node count";
     if (header.num_samples < 2 || header.num_samples > kMaxKeys) return "key count";
@@ -178,14 +179,12 @@ std::shared_ptr<const PackedClip> PackedClip::create(std::span<const uint8_t> by
     return clip;
 }
 
-void PackedClip::sample(double t, std::span<double* const> targets) const {
+void PackedClip::decode(std::size_t key, double* out, std::span<const int32_t> at) const {
     // Binding a context copies a few header fields, so one per call beats one kept per action.
     decompression_context<Settings> context;
-    if (targets.size() < nodes_ * 3 ||
-        !context.initialize(*reinterpret_cast<const compressed_tracks*>(data_.get())))
-        return;
-    context.seek(static_cast<float>(std::clamp(std::isnan(t) ? 0.0 : t, 0.0, duration())), sample_rounding_policy::none);
-    Writer writer(targets.data());
+    if (at.size() < nodes_ * 3 || !context.initialize(*reinterpret_cast<const compressed_tracks*>(data_.get()))) return;
+    context.seek(static_cast<float>(time(std::min(key, keys_ - 1))), sample_rounding_policy::nearest);
+    Writer writer(out, at.data());
     context.decompress_tracks(writer);
 }
 
@@ -196,7 +195,7 @@ std::shared_ptr<const PackedClip> PackedClip::create(std::span<const uint8_t>, s
     why = "no ACL decoder in this build";
     return nullptr;
 }
-void PackedClip::sample(double, std::span<double* const>) const {}
+void PackedClip::decode(std::size_t, double*, std::span<const int32_t>) const {}
 #endif
 
 std::string PackedClip::key(std::size_t slot) const {
@@ -214,11 +213,9 @@ std::vector<double> PackedClip::times() const {
 std::vector<double> PackedClip::values(std::size_t slot) const {
     const std::size_t stride = valueSize(slot);
     std::vector<double> out(keys_ * stride);
-    std::vector<double*> targets(nodes_ * 3, nullptr);
-    for (std::size_t k = 0; k < keys_; ++k) {
-        targets[slot] = out.data() + k * stride;
-        sample(time(k), targets);
-    }
+    std::vector<int32_t> at(nodes_ * 3, -1);
+    at[slot] = 0;
+    for (std::size_t k = 0; k < keys_; ++k) decode(k, out.data() + k * stride, at);
     return out;
 }
 

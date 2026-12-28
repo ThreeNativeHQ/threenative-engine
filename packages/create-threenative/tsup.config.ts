@@ -69,6 +69,7 @@ export default defineConfig([
       "web-engine-lut-cube-loader": "../three-native/src/addons/lut-cube-loader-web.ts",
       "web-engine-hdr-loader": "../three-native/src/addons/hdr-loader.ts",
       "web-engine-gltf-loader": "../three-native/src/addons/gltf-loader-web.ts",
+      "web-engine-acl-animation": "../three-native/src/addons/acl-animation.ts",
       "web-engine-post-effects": "../three-native/src/addons/post-effects-web.ts",
     },
     platform: "browser",

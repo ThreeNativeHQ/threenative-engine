@@ -16,7 +16,8 @@ each key as a 64-bit float. The combat mannequin's 33 clips cost 369,000 B of it
 
 The cook packs a clip's transform keys with the Animation Compression Library
 ([nfrechette/acl](https://github.com/nfrechette/acl) v2.2.0, MIT, on RTM v2.4.0, MIT). The owned C++ engine keeps
-the packed bytes and samples them once per action per frame, into the same mixer buffers as before.
+the packed bytes. Each playing action decodes the two keys around its time and interpolates between them as three
+does, so a frame between the same two keys decodes nothing.
 
 - The `TN_animation_acl` glTF extension holds the bytes. The cook verifies each clip with the engine's own decoder
   and leaves a clip as it was when the error bound or the size does not pass.
@@ -41,8 +42,8 @@ STEP channels, morph weights, cubic splines and keys on no common frame rate sta
 
 ### Phase 2: the cook writes them
 
-- [ ] AC-3 [local]: The model pass packs the shipped mannequin inside the stated error bound and keeps what it cannot pack. proof: `pnpm exec vitest run packages/assets/__tests__/pack-animation.spec.ts`
-- [ ] AC-4 [local]: A web page on upstream three, by choice or by fallback, still plays the clips. proof: `pnpm exec vitest run packages/create-threenative/__tests__/web-engine.spec.ts packages/create-threenative/__tests__/acl-fallback.spec.ts`
+- [x] AC-3 [local]: The model pass packs the shipped mannequin inside the stated error bound and keeps what it cannot pack. proof: `pnpm exec vitest run packages/assets/__tests__/pack-animation.spec.ts` — 9 of 9 passed 2026-12-27.
+- [x] AC-4 [local]: A web page on upstream three, by choice or by fallback, still plays the clips. proof: `pnpm exec vitest run packages/create-threenative/__tests__/web-engine.spec.ts packages/create-threenative/__tests__/acl-fallback.spec.ts` — passed 2026-12-27.
 
 ### Phase 3: the net gain
 
@@ -60,3 +61,6 @@ STEP channels, morph weights, cubic splines and keys on no common frame rate sta
 
 - 2026-12-27: pin the v2.2.0 release, not the reference commit `a029bc34` (28 commits later on ACL's develop). A
   released pin is what the lock file can review, and nothing after it is needed here.
+- 2026-12-27: ACL gives keys only. Its own interpolation turns a joint along the chord and three turns it along the
+  arc: a quarter of the way between two keys of a fast swing, that moved a finger 3 mm. A finer key grid also fixed it,
+  but cost a third or more of the saving.

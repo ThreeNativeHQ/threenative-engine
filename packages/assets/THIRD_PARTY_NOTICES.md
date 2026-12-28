@@ -64,3 +64,14 @@ caller, at least 2. `scripts/build-xatlas.sh` builds it with the Emscripten cont
 
 - `xatlas.cjs` SHA-256: `173b9c5b228655129af7b1ffb02bfbcf45721a1d67a9a21afb4dc09ca1970a30`
 - `xatlas.wasm` SHA-256: `a71411380f486d4bef114d59157d3075f8eb4d099c82d814517264b49b187b78`
+
+## Animation Compression Library and Realtime Math
+
+`vendor/acl/acl-encoder.wasm` is built from the Animation Compression Library v2.2.0
+(https://github.com/nfrechette/acl, commit `793c534d1b4cd9f6096e97cd050c36fb1a4bae92`, copyright 2017
+Nicholas Frechette & Animation Compression Library contributors) and Realtime Math v2.4.0
+(https://github.com/nfrechette/rtm, commit `d333385e302686529fc2e981e8ba64249554040d`, copyright 2018
+Nicholas Frechette & Realtime Math contributors), both under the MIT License, with Emscripten 6.0.11 by
+`scripts/build-acl-codec.sh`. SHA-256:
+`284ee466903259da16aef51eb4b3a276cbea675df226b4e3e4acd5ff5fc6e382`.
+The full notices ship in `LICENSES/acl-rtm-MIT.txt`.

@@ -194,14 +194,13 @@ class AnimationAction {
     std::shared_ptr<const AnimationClip> clip_;
     std::shared_ptr<Object3D> localRoot_;
     std::shared_ptr<InterpolantSettings> interpolantSettings_ = std::make_shared<InterpolantSettings>();
-    std::vector<std::unique_ptr<Interpolant>> interpolants_;  // null for a track a PackedPose samples
-    /** A compressed clip and where each of its slots goes: one sample a frame fills every binding. */
-    struct PackedPose {
-        std::shared_ptr<const PackedClip> clip;
-        std::vector<double*> targets;
+    std::vector<std::unique_ptr<Interpolant>> interpolants_;  // null for a track `packed_` plays
+    /** The tracks one compressed clip carries: one pose a frame fills every binding. */
+    struct PackedTracks {
+        PackedPose pose;
         std::vector<std::pair<std::size_t, std::size_t>> tracks;  // slot, track index
     };
-    std::vector<PackedPose> packed_;
+    std::vector<PackedTracks> packed_;
     std::deque<KeyframeTrack> unpacked_;  // keys of the packed tracks that share a property (setTarget)
     void setTarget(std::size_t track, PropertyMixer& binding);
     void unpackTrack(std::size_t track);

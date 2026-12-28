@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 import {
   Accessor,
   type Document,
@@ -13,6 +14,7 @@ import {
 } from "@gltf-transform/core";
 import { ALL_EXTENSIONS, EXTMeshoptCompression } from "@gltf-transform/extensions";
 import {
+  cloneDocument,
   dedup,
   getTextureColorSpace,
   listTextureSlots,
@@ -21,6 +23,12 @@ import {
   simplify,
 } from "@gltf-transform/functions";
 import { MeshoptEncoder, MeshoptSimplifier } from "meshoptimizer";
+import { TNAnimationAcl, packedAnimationOf } from "../animation/extension.js";
+import {
+  ANIMATION_ACL_VERSION,
+  type IAnimationAclSummary,
+  packAnimations,
+} from "../animation/pack.js";
 import {
   type IAssetAuxiliaryOutput,
   type IAssetPass,
@@ -175,6 +183,11 @@ export interface IModelSimplifyOptions {
 }
 
 export interface IModelPassOptions {
+  /**
+   * The target decodes `TN_animation_acl`, so clips are packed with ACL where that makes the file
+   * smaller. Not a project setting: the compile sets it from `runtimeDecoders.acl`.
+   */
+  readonly acl?: boolean;
   readonly passes?: IModelPassesOptions;
   /**
    * Lossless scene-graph compaction (flatten → instance → join) against one protected-node set.
@@ -235,6 +248,7 @@ export interface IModelSimplifySummary {
 }
 
 export interface IModelPassOutputEntry {
+  readonly animationAcl?: IAnimationAclSummary;
   readonly compact?: IModelCompactSummary;
   readonly embeddedTextures?: IEmbeddedTextureSummary;
   readonly extensions: readonly string[];
@@ -342,7 +356,13 @@ async function modelWriter(vertexLayout: IModelPassOptions["vertexLayout"], orde
       : new NodeIO().registerDependencies({ "meshopt.encoder": MeshoptEncoder })
   )
     .setVertexLayout(vertexLayout === "separate" ? VertexLayout.SEPARATE : VertexLayout.INTERLEAVED)
-    .registerExtensions([...ALL_EXTENSIONS, EXTTextureAstc, TNVirtualGeometry, TNDiscreteLod]);
+    .registerExtensions([
+      ...ALL_EXTENSIONS,
+      EXTTextureAstc,
+      TNVirtualGeometry,
+      TNDiscreteLod,
+      TNAnimationAcl,
+    ]);
 }
 
 async function writeDocument(
@@ -638,12 +658,14 @@ export function reachableStats(root: RootOf): IModelStats {
   return {
     boundingBox: finite ? { max: [maxX, maxY, maxZ], min: [minX, minY, minZ] } : undefined,
     // A clip survives when something reachable is still animated by it.
-    clips: root.listAnimations().filter((animation) =>
-      animation.listChannels().some((channel) => {
-        const targetNode = channel.getTargetNode();
-        return targetNode !== null && visited.has(targetNode);
-      }),
-    ).length,
+    clips: root
+      .listAnimations()
+      .filter((animation) =>
+        [
+          ...animation.listChannels().map((channel) => channel.getTargetNode()),
+          ...(packedAnimationOf(animation)?.listNodes() ?? []),
+        ].some((node) => node !== null && visited.has(node)),
+      ).length,
     joints,
     triangles,
     vertices,
@@ -860,6 +882,7 @@ export function modelPass(options: IModelPassOptions = {}): IAssetPass {
         restTracks: options.passes?.restTracks ?? true,
       },
       ...(options.vertexLayout === undefined ? {} : { vertexLayout: options.vertexLayout }),
+      ...(options.acl === true ? { acl: ANIMATION_ACL_VERSION } : {}),
       quantize: {
         normalBits: options.quantize?.normalBits ?? DEFAULT_NORMAL_BITS,
         positionBits: options.quantize?.positionBits ?? DEFAULT_POSITION_BITS,
@@ -960,7 +983,7 @@ export function modelPass(options: IModelPassOptions = {}): IAssetPass {
       const geometryActive = options.vertexLayout !== undefined || transformsActive;
       if (!geometryActive && textureOptions === undefined) return input;
 
-      const document = await readDocument(input, logicalPath);
+      let document = await readDocument(input, logicalPath);
       // Nothing left to do once the document turns out to carry no images: re-emitting it
       // would rewrite the container for no gain, and the byte-identical output is what a
       // fully switched-off pass promises.
@@ -1133,6 +1156,21 @@ export function modelPass(options: IModelPassOptions = {}): IAssetPass {
               ordered,
             );
       let written = await write();
+      let animationAcl: IAnimationAclSummary | undefined;
+      if (options.acl === true && transformsActive) {
+        // Packed bytes barely compress again and plain keys do, so the two files are compared as sent.
+        const plain = { document, written };
+        document = cloneDocument(document);
+        animationAcl = await packAnimations(document);
+        if (animationAcl !== undefined) written = await write();
+        if (
+          animationAcl === undefined ||
+          gzipSync(written.buffer).length >= gzipSync(plain.written.buffer).length
+        ) {
+          animationAcl = undefined;
+          ({ document, written } = plain);
+        }
+      }
       let output = reachableStats(written.verified);
       if (options.simplify === undefined) {
         assertNoDrift(source, output, logicalPath);
@@ -1182,6 +1220,7 @@ export function modelPass(options: IModelPassOptions = {}): IAssetPass {
         });
       }
       const entry: IModelPassOutputEntry = {
+        ...(animationAcl === undefined ? {} : { animationAcl }),
         ...(compact === undefined ? {} : { compact }),
         ...(embeddedTextures === undefined ? {} : { embeddedTextures }),
         extensions: [...extensions].sort(),

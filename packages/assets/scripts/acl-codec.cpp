@@ -24,38 +24,37 @@ using tn::engine::animation::PackedClip;
 
 extern "C" {
 
-TN_EXPORT(tn_acl_alloc) void* tn_acl_alloc(uint32_t bytes) { return std::malloc(bytes); }
-TN_EXPORT(tn_acl_free) void tn_acl_free(void* p) { std::free(p); }
+TN_EXPORT(aclAlloc) void* tn_acl_alloc(uint32_t bytes) { return std::malloc(bytes); }
+TN_EXPORT(aclFree) void tn_acl_free(void* p) { std::free(p); }
 
 /** A clip the engine would accept, or null. Release with tn_acl_close. */
-TN_EXPORT(tn_acl_open) const void* tn_acl_open(const uint8_t* bytes, uint32_t size, uint32_t nodes) {
+TN_EXPORT(aclOpen) const void* tn_acl_open(const uint8_t* bytes, uint32_t size, uint32_t nodes) {
     std::string why;
     auto clip = PackedClip::create({bytes, size}, nodes, why);
     return clip ? new std::shared_ptr<const PackedClip>(std::move(clip)) : nullptr;
 }
-TN_EXPORT(tn_acl_close) void tn_acl_close(const void* clip) { delete static_cast<const std::shared_ptr<const PackedClip>*>(clip); }
-TN_EXPORT(tn_acl_keys) uint32_t tn_acl_keys(const void* clip) {
+TN_EXPORT(aclClose) void tn_acl_close(const void* clip) { delete static_cast<const std::shared_ptr<const PackedClip>*>(clip); }
+TN_EXPORT(aclKeys) uint32_t tn_acl_keys(const void* clip) {
     return static_cast<uint32_t>((*static_cast<const std::shared_ptr<const PackedClip>*>(clip))->keys());
 }
-TN_EXPORT(tn_acl_time) double tn_acl_time(const void* clip, uint32_t key) {
+TN_EXPORT(aclTime) double tn_acl_time(const void* clip, uint32_t key) {
     return (*static_cast<const std::shared_ptr<const PackedClip>*>(clip))->time(key);
 }
-/** Every node's rotation, translation and scale at `t`: ten doubles a node. */
-TN_EXPORT(tn_acl_sample) void tn_acl_sample(const void* clip, double t, double* out) {
+/** Every node's rotation, translation and scale at `key`: ten doubles a node. */
+TN_EXPORT(aclDecode) void tn_acl_decode(const void* clip, uint32_t key, double* out) {
     const PackedClip& packed = **static_cast<const std::shared_ptr<const PackedClip>*>(clip);
-    std::vector<double*> targets(packed.nodes() * 3);
-    for (std::size_t n = 0; n < packed.nodes(); ++n)
-        for (std::size_t c = 0; c < 3; ++c) targets[n * 3 + c] = out + n * 10 + (c == 0 ? 0 : c == 1 ? 4 : 7);
-    packed.sample(t, targets);
+    std::vector<int32_t> at;
+    for (int32_t n = 0; n < static_cast<int32_t>(packed.nodes()); ++n) at.insert(at.end(), {n * 10, n * 10 + 4, n * 10 + 7});
+    packed.decode(key, out, at);
 }
 
 #ifdef TN_ACL_ENCODER
 /**
  * Compresses `keys` poses of `nodes` nodes (ten floats each: quaternion, translation, scale). `drop`
  * holds ten floats a node: a channel that never leaves its value there is not stored, and decodes as
- * the identity. Returns the ACL bytes, their count in `size`, or null. Release with tn_acl_free.
+ * the identity whatever that value was. Returns the ACL bytes, their count in `size`, or null. Release with tn_acl_free.
  */
-TN_EXPORT(tn_acl_encode) uint8_t* tn_acl_encode(const float* poses, const float* drop, const int32_t* parents,
+TN_EXPORT(aclEncode) uint8_t* tn_acl_encode(const float* poses, const float* drop, const int32_t* parents,
         const float* shells, const float* precisions, uint32_t nodes, uint32_t keys, float rate, uint32_t* size) {
     using namespace acl;
     ansi_allocator allocator;
@@ -76,6 +75,7 @@ TN_EXPORT(tn_acl_encode) uint8_t* tn_acl_encode(const float* poses, const float*
     compression_settings settings = get_default_compression_settings();
     settings.level = compression_level8::highest;
     settings.optimize_loops = false;  // the clip clamps; the mixer owns looping
+    settings.keyframe_stripping = {};  // a second key layout, which packed_clip.cpp refuses
     output_stats stats;
     compressed_tracks* packed = nullptr;
     if (compress_track_list(allocator, tracks, settings, packed, stats).any()) return nullptr;

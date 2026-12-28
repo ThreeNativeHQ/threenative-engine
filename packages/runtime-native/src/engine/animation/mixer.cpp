@@ -300,9 +300,9 @@ AnimationAction::AnimationAction(AnimationMixer& mixer, std::shared_ptr<const An
     for (std::size_t i = 0; i != clip_->tracks.size(); ++i) {
         const KeyframeTrack& track = clip_->tracks[i];
         if (track.packed) {
-            auto pose = std::find_if(packed_.begin(), packed_.end(), [&](const PackedPose& p) { return p.clip == track.packed; });
+            auto pose = std::find_if(packed_.begin(), packed_.end(), [&](const PackedTracks& p) { return p.pose.clip() == track.packed; });
             if (pose == packed_.end())
-                pose = packed_.insert(pose, {track.packed, std::vector<double*>(track.packed->nodes() * 3, nullptr), {}});
+                pose = packed_.insert(pose, {PackedPose(track.packed), {}});
             pose->tracks.emplace_back(track.slot, i);
             interpolants_.push_back(nullptr);
             continue;
@@ -323,20 +323,20 @@ void AnimationAction::setTarget(std::size_t track, PropertyMixer& binding) {
                 unpackTrack(track);
             }
     if (interpolants_[track]) return interpolants_[track]->setResultBuffer(binding.buffer.data());
-    for (PackedPose& pose : packed_)
-        for (const auto& [slot, index] : pose.tracks)
-            if (index == track) pose.targets[slot] = binding.buffer.data();
+    for (PackedTracks& packed : packed_)
+        for (const auto& [slot, index] : packed.tracks)
+            if (index == track) packed.pose.setTarget(slot, binding.buffer.data());
 }
 
 void AnimationAction::unpackTrack(std::size_t track) {
     if (interpolants_[track]) return;
-    for (PackedPose& pose : packed_)
-        for (auto entry = pose.tracks.begin(); entry != pose.tracks.end(); ++entry) {
+    for (PackedTracks& packed : packed_)
+        for (auto entry = packed.tracks.begin(); entry != packed.tracks.end(); ++entry) {
             if (entry->second != track) continue;
             const std::size_t slot = entry->first;
-            pose.targets[slot] = nullptr;
-            pose.tracks.erase(entry);
-            unpacked_.push_back(KeyframeTrack("", pose.clip, slot));
+            packed.pose.setTarget(slot, nullptr);
+            packed.tracks.erase(entry);
+            unpacked_.push_back(KeyframeTrack("", packed.pose.clip(), slot));
             interpolants_[track] = unpacked_.back().unpack().createInterpolant();
             interpolants_[track]->settings = interpolantSettings_;
             interpolants_[track]->setResultBuffer(propertyBindings_[track]->buffer.data());
@@ -471,7 +471,7 @@ void AnimationAction::update(double t, double deltaTime, double timeDirection, i
     const double clipTime = updateTime(deltaTime);
     const double w = updateWeight(t);
     if (w > 0) {
-        for (const PackedPose& pose : packed_) pose.clip->sample(clipTime, pose.targets);
+        for (PackedTracks& packed : packed_) packed.pose.evaluate(clipTime);
         if (blendMode == BlendMode::Additive) {
             for (std::size_t j = 0; j != interpolants_.size(); ++j) {
                 if (AnimationMixer::poseObservation.enabled) mixer_.observeBinding(*propertyBindings_[j], true);

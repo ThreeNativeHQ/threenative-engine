@@ -1,9 +1,12 @@
 #include "engine/animation/interpolant.h"
+#include "engine/animation/packed_clip.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 #include "engine/foundation/math/ieee754.h"
 
@@ -244,6 +247,59 @@ std::span<const double> Interpolant::interpolate(std::size_t i1, double t0, doub
     }
     }
     return {result_, valueSize_};
+}
+
+PackedPose::PackedPose(std::shared_ptr<const PackedClip> clip) : clip_(std::move(clip)), at_(clip_->nodes() * 3, -1) {}
+
+void PackedPose::setTarget(std::size_t slot, double* to) {
+    const auto old = std::find_if(targets_.begin(), targets_.end(), [&](const Target& t) { return t.slot == slot; });
+    if (old != targets_.end() && to) {
+        old->to = to;
+        return;
+    }
+    if (old != targets_.end()) targets_.erase(old);
+    if (to) targets_.push_back({slot, 0, to});
+    std::fill(at_.begin(), at_.end(), -1);
+    std::size_t size = 0;
+    for (Target& target : targets_) {
+        at_[target.slot] = static_cast<int32_t>(target.at = size);
+        size += PackedClip::valueSize(target.slot);
+    }
+    from_.resize(size);
+    to_.resize(size);
+    key_ = SIZE_MAX;
+}
+
+void PackedPose::evaluate(double t) {
+    const PackedClip& clip = *clip_;
+    const std::size_t last = clip.keys() - 1;
+    t = std::clamp(std::isnan(t) ? 0.0 : t, 0.0, clip.duration());
+    std::size_t key = std::min(static_cast<std::size_t>(t * clip.rate()), last);
+    // A key's time is a float32, which can fall either side of the frame it names.
+    while (key > 0 && t < clip.time(key)) --key;
+    while (key < last && t >= clip.time(key + 1)) ++key;
+    const std::size_t next = std::min(key + 1, last);
+    if (key != key_) {
+        // Playing forward or back by one key reuses the pose the two pairs share.
+        if (key_ != SIZE_MAX && key == key_ + 1) {
+            from_.swap(to_);
+            clip.decode(next, to_.data(), at_);
+        } else if (key_ != SIZE_MAX && key + 1 == key_) {
+            to_.swap(from_);
+            clip.decode(key, from_.data(), at_);
+        } else {
+            clip.decode(key, from_.data(), at_);
+            clip.decode(next, to_.data(), at_);
+        }
+        key_ = key;
+    }
+    const double alpha = next == key ? 0 : (t - clip.time(key)) / (clip.time(next) - clip.time(key));
+    for (const Target& target : targets_) {
+        const double *a = from_.data() + target.at, *b = to_.data() + target.at;
+        if (target.slot % 3 == 0) slerpFlat(target.to, a, b, alpha);
+        else
+            for (int k = 0; k < 3; ++k) target.to[k] = a[k] * (1 - alpha) + b[k] * alpha;
+    }
 }
 
 } // namespace tn::engine::animation
