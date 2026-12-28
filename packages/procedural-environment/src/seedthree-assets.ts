@@ -1,6 +1,7 @@
 // SeedThree's textures and fruit models live outside git: the package reads a prepared local
 // directory/bundle (the prepare script compresses donor PNGs to WebP) or the gzipped JSON bundle
 // published to the Cloudflare shared library. Only the MIT code and the asset manifest are tracked.
+import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -267,7 +268,7 @@ export function openSeedThreeAssets(
   const key = JSON.stringify([
     options.assetsDir ?? null,
     options.bundle ?? null,
-    options.bundleBytes ? Buffer.from(options.bundleBytes).toString("base64").slice(0, 64) : null,
+    options.bundleBytes ? createHash("sha256").update(options.bundleBytes).digest("hex") : null,
     process.env.TN_SEEDTHREE_ASSETS_BUNDLE ?? null,
     process.env.TN_SEEDTHREE_ASSETS_DIR ?? null,
     process.env.TN_SEEDTHREE_ASSETS_URL ?? null,
@@ -452,9 +453,9 @@ function readAccessor(
   const view =
     accessor.bufferView === undefined ? undefined : parsed.json.bufferViews?.[accessor.bufferView];
   if (!view) throw new Error(`SeedThree model accessor ${index} has no bufferView`);
-  const stride = view.byteStride ?? COMPONENT_BYTES[accessor.componentType] ?? 0;
   const components = TYPE_COMPONENTS[accessor.type] ?? 0;
   const size = COMPONENT_BYTES[accessor.componentType] ?? 0;
+  const stride = view.byteStride ?? size * components;
   if (!stride || !components || !size)
     throw new Error(`SeedThree model accessor ${index} has an unsupported layout`);
   const base = parsed.bin.byteOffset + (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0);

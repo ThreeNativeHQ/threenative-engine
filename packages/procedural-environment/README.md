@@ -584,7 +584,7 @@ const lods = await bakeSeedThree({
   with no recorded license in the pinned donor revision. They are omitted from the bundle and
   exports; apple and cherry still bake bark and foliage, list no `fruit` slot, return a
   `fruit skipped` warning, and appear as `(fruit withheld)` in the catalog.
-- **Material slots:** `bark`, `leaves`, `twigs`, `fruit`, `blooms`, `skin`, `cork`, `spines` (the
+- **Material slots:** `bark`, `leaves`, `fruit`, `blooms`, `skin`, `cork`, `spines` (the
   slots a species actually exports are in `seedThreeSpecies()`, `seedThreeMaterialSlots()`, the
   bake entry and the Asset Library Docs tab). Flat aliases `barkColor`, `barkRoughness`,
   `leafColor`, `leafRoughness`, `fruitColor`, `fruitRoughness`, `bloomColor`, `bloomRoughness`,
@@ -594,9 +594,10 @@ const lods = await bakeSeedThree({
   preserve donor textures, alpha cutouts, double-sided leaves and fruit normal scales. The Joshua
   tree's donor bark/thatch/head shader layers become three distinct exported bark materials; the
   saguaro exports separate `skin`, `cork`, `spines` and `blooms` materials.
-- **Controls:** shape and plant controls come from the donor schema; camera/lighting-only runtime
-  knobs are excluded from the Asset Library panel but remain available through `controls`.
-  Species controls named `fruit` (`pawpaw`, `pomegranate`, `fig`) are donor dropdowns
+- **Controls:** shape and plant controls come from the donor schema. Donor shader-only knobs
+  (`barkFlat`, `barkDamage`, frond tints and `frondDryness`) are not carried by the headless GLB
+  bake: `bakeSeedThree` rejects them with an explicit error instead of silently ignoring them, and
+  the Asset Library panel omits them. Species controls named `fruit` (`pawpaw`, `pomegranate`, `fig`) are donor dropdowns
   (`"Off"`/`"On"`), not the withheld-asset switch. LOD options are nested under `lod` or flat
   (`meshQuality`, `lod1Dist`, `lod2Dist`). `lods` are 0–2; by default each requested LOD writes
   its own GLB (`-lodN.glb`). `lodChain: true` writes one donor LOD-chain GLB with `_LODn` nodes
@@ -612,8 +613,10 @@ const lods = await bakeSeedThree({
   GLBs through the common GLTFLoader consumer without donor wind.
 - **Validation:** `__tests__/seedthree.spec.ts` covers synthetic fixtures on every run and real
   donor assets when a prepared bundle/directory is available, including determinism, controls,
-  material overrides in the exported GLB and reload, withheld fruit, invalid options, Asset
-  Library catalog/bake routing, and Khronos glTF Validator zero errors on representative species.
+  material overrides in the exported GLB and reload, tightly packed fruit/bloom geometry bounds
+  (synthetic and real date-palm bunch), withheld fruit, renderer-only control rejection, invalid
+  options, Asset Library catalog/bake routing, and Khronos glTF Validator zero errors on
+  representative species.
   Donor provenance, modifications and bundled file hashes are in
   [seedthree.md](LICENSES/seedthree.md) and [seedthree-assets.json](LICENSES/seedthree-assets.json).
 

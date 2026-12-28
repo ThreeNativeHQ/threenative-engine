@@ -20,6 +20,7 @@ import {
   seedThreeSpecies,
 } from "../src/index.js";
 import {
+  loadSeedThreeModel,
   openSeedThreeAssets,
   requireSeedThreeAssets,
   seedThreeAssetPlan,
@@ -298,6 +299,49 @@ describe("SeedThree metadata, controls and asset plan", () => {
     await expect(openSeedThreeAssets({ assetsDir: path.join(root, "nope") })).rejects.toThrow(
       /not found/u,
     );
+
+    const bundleWith = (value: string) =>
+      gzipSync(Buffer.from(JSON.stringify({ files: { "bark/white_oak_albedo.webp": value } })));
+    const sharedPrefix = "A".repeat(80);
+    const firstBundle = await openSeedThreeAssets({
+      bundleBytes: bundleWith(`${sharedPrefix}AAAA`),
+    });
+    const secondBundle = await openSeedThreeAssets({
+      bundleBytes: bundleWith(`${sharedPrefix}AAAB`),
+    });
+    expect(await secondBundle.bytes("bark/white_oak_albedo.png")).not.toEqual(
+      await firstBundle.bytes("bark/white_oak_albedo.png"),
+    );
+  });
+
+  it("reads tightly packed model accessors using element strides", async () => {
+    const root = await makeTempDir("tn-seedthree-model-");
+    const fixture = await makeSeedThreeFixture(root);
+    const reader = await openSeedThreeAssets({ assetsDir: fixture });
+    const englishOak = SPECIES.englishOak;
+    if (!englishOak) throw new Error("englishOak fixture missing");
+    const fruitGlb =
+      seedThreeAssetPlan(englishOak).required.find((rel) => rel.endsWith(".glb")) ??
+      "fruits/english_oak_acorns.glb";
+    const model = await loadSeedThreeModel(reader, fruitGlb);
+    let mesh: Mesh | undefined;
+    model.scene.traverse((object) => {
+      const candidate = object as Mesh;
+      if (candidate.isMesh && !mesh) mesh = candidate;
+    });
+    if (!mesh) throw new Error("synthetic fruit mesh missing");
+    mesh.geometry.computeBoundingBox();
+    const box = mesh.geometry.boundingBox;
+    if (!box) throw new Error("synthetic fruit bounds missing");
+    expect(box.min.x).toBeCloseTo(-0.05, 5);
+    expect(box.min.y).toBeCloseTo(0, 5);
+    expect(box.min.z).toBeCloseTo(0, 5);
+    expect(box.max.x).toBeCloseTo(0.05, 5);
+    expect(box.max.y).toBeCloseTo(0.12, 5);
+    expect(box.max.z).toBeCloseTo(0.05, 5);
+    expect(mesh.geometry.getAttribute("position").count).toBe(12);
+    expect(mesh.geometry.getAttribute("normal").count).toBe(12);
+    expect(mesh.geometry.getAttribute("uv").count).toBe(12);
   });
 });
 
@@ -737,6 +781,10 @@ describe("SeedThree baking with synthetic donor assets", () => {
     await expect(bake({ assetsDir: 7 })).rejects.toThrow(/assetsDir/u);
     await expect(bake({ controls: "bad" })).rejects.toThrow(/controls must be an object/u);
     await expect(bake({ controls: { seed: 2 } })).rejects.toThrow(/pass the seed/u);
+    await expect(bake({ barkFlat: true })).rejects.toThrow(/shader-only/u);
+    await expect(bake({ species: "joshuaTree", frondDryness: 0.5 })).rejects.toThrow(
+      /shader-only/u,
+    );
     await expect(bake({ nonexistent: 1 })).rejects.toThrow(/unknown option/u);
     await expect(bake({ bogusControl: 1 })).rejects.toThrow(/unknown option/u);
     await expect(bake({ height: -1 })).rejects.toThrow(/height must be between/u);
@@ -960,6 +1008,10 @@ describe("SeedThree real donor assets", () => {
       const joshua = need(results, "joshuaTree");
       expect(joshua.materialSlots).toEqual(["bark", "blooms", "leaves"]);
       const joshuaDoc = await readGlb(joshua.path as string);
+      expect(joshuaDoc.json.extensionsUsed).not.toContain("SEEDTHREE_snow");
+      expect(
+        (joshuaDoc.json.nodes ?? []).every((node: Json) => !node.extensions?.SEEDTHREE_snow),
+      ).toBe(true);
       const barkMaterials = (joshuaDoc.json.materials ?? []).filter(
         (material: Json) => material.extras?.materialSlot === "bark",
       );
@@ -995,6 +1047,7 @@ describe("SeedThree real donor assets", () => {
       const saguaro = need(results, "saguaro");
       expect(saguaro.materialSlots).toEqual(["blooms", "cork", "skin", "spines"]);
       const saguaroDoc = await readGlb(saguaro.path as string);
+      expect(saguaroDoc.json.extensionsUsed).not.toContain("SEEDTHREE_snow");
       expect(materialFor(saguaroDoc.json, "cork").alphaMode).toBe("MASK");
       expect(materialFor(saguaroDoc.json, "spines").alphaMode).toBe("MASK");
 
@@ -1005,6 +1058,22 @@ describe("SeedThree real donor assets", () => {
       expect(palmFruit.doubleSided).toBe(true);
       expect(palmFruit.pbrMetallicRoughness.baseColorTexture).toBeDefined();
       expect(palmFruit.normalTexture).toBeDefined();
+      const palmModel = await loadSeedThreeModel(
+        await openSeedThreeAssets(),
+        "fruits/date_palm_bunch.glb",
+      );
+      let palmMesh: Mesh | undefined;
+      palmModel.scene.traverse((object) => {
+        const candidate = object as Mesh;
+        if (candidate.isMesh && !palmMesh) palmMesh = candidate;
+      });
+      if (!palmMesh) throw new Error("real date palm bunch mesh missing");
+      palmMesh.geometry.computeBoundingBox();
+      const palmBox = palmMesh.geometry.boundingBox;
+      if (!palmBox) throw new Error("real date palm bunch bounds missing");
+      expect(palmBox.min.y).toBeCloseTo(-0.6262, 2);
+      expect(palmBox.max.y).toBeCloseTo(0.000285, 2);
+      expect(palmBox.max.y - palmBox.min.y).toBeGreaterThan(0.6);
 
       const apple = need(results, "apple");
       expect(apple.materialSlots).toEqual(["bark", "leaves"]);

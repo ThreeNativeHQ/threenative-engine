@@ -64,10 +64,8 @@ import { webpImages } from "./webp.js";
 
 interface ISeedThreeMaterial extends Material {
   color?: Color;
-  flatShading?: boolean;
   userData: {
     barkTint?: { value: Color };
-    barkDamage?: { value: unknown };
     barkSeed?: { value: Color };
     coverageCutNode?: { value: unknown };
     coverageCut?: unknown;
@@ -100,10 +98,6 @@ interface ISeedThreeAssets {
   leafTintAmount?: { value: unknown };
   clusterTintAmount?: { value: unknown };
   leafTexture?: Texture;
-  frondGreenTint?: { value: Color };
-  frondDryTint?: { value: Color };
-  frondDryestTint?: { value: Color };
-  frondDryness?: { value: unknown };
   blooms?: unknown;
   fruitGeo?: BufferGeometry;
   fruitTexture?: Texture | null;
@@ -160,20 +154,11 @@ interface IGltfJson {
 
 export const seedThreeKind = "seedthree";
 
-export type SeedThreeSlot =
-  | "bark"
-  | "leaves"
-  | "twigs"
-  | "fruit"
-  | "blooms"
-  | "skin"
-  | "cork"
-  | "spines";
+export type SeedThreeSlot = "bark" | "leaves" | "fruit" | "blooms" | "skin" | "cork" | "spines";
 
 export const seedThreeSlots: readonly SeedThreeSlot[] = [
   "bark",
   "leaves",
-  "twigs",
   "fruit",
   "blooms",
   "skin",
@@ -315,7 +300,8 @@ function fruitAtlas(sp: ISeedThreeSpeciesConfig): boolean {
 }
 
 /**
- * Stable material slots a SeedThree species can export: bark, leaves, fruit, blooms, skin, cork, spines or twigs.
+ * Stable material slots a SeedThree species can export: bark, leaves, fruit, blooms, skin, cork or spines.
+ * @constraint slots vary by species and exclude withheld fruit (apple, cherry); unknown species or slots throw naming the valid choices
  * @situation check which material slots a SeedThree species exports before overriding materials
  * @requires npm i -D @threenative/procedural-environment
  * @example seedThreeMaterialSlots("saguaro"); // ["skin", "spines", "cork", "blooms"]
@@ -358,7 +344,6 @@ function donorCategory(key: string, sp: ISeedThreeSpeciesConfig): string {
   if (sp.foliageType === "fronds") return "SeedThree palms";
   if (sp.biome === "desert") return "SeedThree desert plants";
   if (["commonJuniper", "bilberry", "raspberry"].includes(key)) return "SeedThree shrubs";
-  if (sp.foliageType === "sprayClusters") return "SeedThree trees";
   return "SeedThree trees";
 }
 
@@ -366,6 +351,7 @@ let speciesInfo: ISeedThreeSpeciesInfo[] | undefined;
 
 /**
  * Every pinned SeedThree species with its catalog id, biomes, generator, material slots and withheld scope.
+ * @constraint 40 species from the pinned SeedThree revision; apple and cherry flag fruitWithheld because their AI-generated fruit GLBs have no recorded license
  * @situation list the SeedThree trees, shrubs, palms, cacti and desert plants this package can bake
  * @situation find SeedThree species by biome or generator family
  * @requires npm i -D @threenative/procedural-environment
@@ -404,6 +390,7 @@ export function seedThreeSpecies(): readonly ISeedThreeSpeciesInfo[] {
 
 /**
  * SeedThree entries for the Asset Library catalog (not in environmentElements, whose recipes bake without assets).
+ * @constraint separate kind "seedthree"; baking an element needs prepared donor assets and withheld apple/cherry names say "(fruit withheld)"
  * @situation find SeedThree plant elements for the Asset Library catalog by biome, name or category
  * @situation bake a SeedThree element from the asset library with its exact bake call
  * @requires npm i -D @threenative/procedural-environment
@@ -612,6 +599,10 @@ function normalizeControls(
       throw new Error(
         'bakeSeedThree: pass the seed as the top-level "seed" option, not in controls',
       );
+    if (RENDERER_ONLY_CONTROLS.has(key))
+      throw new Error(
+        `bakeSeedThree: control "${key}" is a donor shader-only control and is not exported by this headless GLB bake`,
+      );
     if (key === "paramOverrides") {
       if (!paramLevels.size)
         throw new Error(`bakeSeedThree: species "${species}" has no paramOverrides controls`);
@@ -666,6 +657,15 @@ function normalizeControls(
     defaulted: defaults,
   };
 }
+
+const RENDERER_ONLY_CONTROLS = new Set([
+  "barkFlat",
+  "barkDamage",
+  "frondGreenTint",
+  "frondDryTint",
+  "frondDryestTint",
+  "frondDryness",
+]);
 
 const LOD_FLAT_KEYS = new Set([
   "meshQuality",
@@ -1230,22 +1230,10 @@ function applyMaterialTweaks(
       assets.barkMat?.color?.set(c.barkTint as string | number);
     }
   }
-  if (c.barkFlat !== undefined && assets.barkMat && assets.barkMat.flatShading !== c.barkFlat) {
-    assets.barkMat.flatShading = c.barkFlat as boolean;
-    assets.barkMat.needsUpdate = true;
-  }
-  if (c.barkDamage !== undefined && assets.barkMat?.userData?.barkDamage)
-    assets.barkMat.userData.barkDamage.value = c.barkDamage;
   if (assets.barkMat?.userData?.barkSeed) {
     const h = Math.abs(Math.sin((Number(seed) || 0) * 12.9898) * 43758.5453);
     assets.barkMat.userData.barkSeed.value.set(h % 10, (h * 1.37) % 10, (h * 2.71) % 10);
   }
-  for (const key of ["frondGreenTint", "frondDryTint", "frondDryestTint"] as const) {
-    const value = c[key];
-    if (value !== undefined) assets[key]?.value.set(value as string | number).convertSRGBToLinear();
-  }
-  if (c.frondDryness !== undefined && assets.frondDryness)
-    assets.frondDryness.value = c.frondDryness;
   if (c.spineTint !== undefined) assets.spineMat?.color?.set(c.spineTint as string | number);
 }
 
@@ -1270,7 +1258,6 @@ function materialSlotFor(
   if (material === assets.spineMat) return "spines";
   if (material === assets.bloomMat) return "blooms";
   if (material === assets.fruitMat) return assets.fruitMat === assets.leafMat ? "leaves" : "fruit";
-  if (material.userData?.drawnAlphaTest != null) return "twigs";
   if (material.userData?.gltfDiffuseTransmission) return "leaves";
   if (/spine/u.test(meshName)) return "spines";
   if (/bloom/u.test(meshName)) return "blooms";
@@ -1535,6 +1522,11 @@ async function loadFruitModel(
  * @situation bake SeedThree plants for the Asset Library or a game forest
  * @alias SeedThree procedural plants
  * @alias SeedThree tree, shrub, palm, cactus and desert plant GLBs
+ * @constraint requires prepared SeedThree assets (local bundle from scripts/prepare-seedthree-assets.ts, assetsDir/bundle/bundleBytes, or TN_SEEDTHREE_ASSETS_*); npm ships no donor binaries and shared publication is pending approval
+ * @constraint fails closed on unknown species/options/controls/LODs/material slots and on donor shader-only controls (barkFlat, barkDamage, frond tints/dryness), which the headless GLB bake does not export
+ * @constraint the same species, seed and options write identical bytes; lods accepts 0 to 2 and writes one GLB per LOD, or one MSFT_lod chain with lodChain: true
+ * @constraint material slots are bark, leaves, fruit, blooms, skin, cork and spines; apple and cherry fruit meshes are withheld with a warning and no fruit slot, while pawpaw/pomegranate/fig expose a donor "fruit": "Off" | "On" control
+ * @constraint exported GLBs carry plain PBR materials, WebP pictures and metadata; donor TSL wind, far impostors, horizon scatter, engine-pack export and audio are not exported
  * @requires npm i -D @threenative/procedural-environment
  * @example await bakeSeedThree({ species: "whiteOak", seed: 1, lods: [0, 1], out: "assets/seedthree" });
  * @example await bakeSeedThree({ species: "saguaro", seed: 2, materials: { skin: { color: "#7c9a62" } }, out: "assets/desert" });
@@ -1923,7 +1915,7 @@ export function seedThreeCatalogControls(): Record<string, ISeedThreeControl[]> 
     };
     for (const slot of info.materialSlots) {
       const label = slotLabels[slot];
-      if (!label || slot === "twigs") continue;
+      if (!label) continue;
       const keyPrefix =
         slot === "leaves"
           ? "leaf"
@@ -1975,6 +1967,7 @@ export function seedThreeCatalogControls(): Record<string, ISeedThreeControl[]> 
 
 /**
  * The donor schema for a species, for programmatic control discovery: shape, advanced, global and LOD controls.
+ * @constraint the donor schema includes shader-only entries (barkFlat, barkDamage, frond tints/dryness) that bakeSeedThree rejects with an explicit not-exported error; LODs are 0 to 2
  * @situation inspect SeedThree species controls, ranges, select options and LOD settings before baking
  * @requires npm i -D @threenative/procedural-environment
  * @example seedThreeControls("whiteOak").shape.map((entry) => entry.key);

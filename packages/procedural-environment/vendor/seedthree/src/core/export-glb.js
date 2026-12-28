@@ -484,7 +484,6 @@ export async function exportGLB(object3d, { far = null, plainOf = null } = {}) {
   exporter.register((writer) => new DiffuseTransmissionExtension(writer));
   exporter.register((writer) => new PicturesExtension(writer));
   exporter.register((writer) => new ImpostorAtlasExtension(writer, object3d));
-  exporter.register((writer) => new SnowExtension(writer));
   exporter.register((writer) => new MSFTLodExtension(writer, object3d));
   if (baked) {
     try {
