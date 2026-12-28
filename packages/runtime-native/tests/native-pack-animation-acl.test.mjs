@@ -30,7 +30,11 @@ test("a desktop package packs clips only for a player that can read them", async
   const project = join(root, "project");
   await mkdir(join(project, "assets"), { recursive: true });
   await copyFile(SWIM, join(project, "assets", "swim.glb"));
-  const packed = async (name, bytes) => {
+  // A model beside the cook, in the web root.
+  await mkdir(join(project, "public"));
+  await copyFile(SWIM, join(project, "public", "own.glb"));
+  const packed = async (name, bytes, models) => {
+    await writeFile(join(project, "threenative.config.ts"), `export default { assets: { models: ${JSON.stringify(models)} } };\n`);
     const player = join(root, name);
     await writeFile(player, bytes);
     const output = join(root, `${name}-out`);
@@ -38,10 +42,15 @@ test("a desktop package packs clips only for a player that can read them", async
       { project, entry: join(project, "game.ts"), player, output },
       { bundle: async () => ({ engineCommit: "a".repeat(40) }) },
     );
-    return (await readFile(join(output, "native", "assets.tnpk"))).includes("TN_animation_acl");
+    // Each packed model names its rigs once.
+    return (await readFile(join(output, "native", "assets.tnpk"), "latin1")).split('"rigs":').length - 1;
   };
-  assert.equal(await packed("old", "EXT_meshopt_compression"), false);
-  assert.equal(await packed("new", "EXT_meshopt_compression\0TN_animation_acl"), true);
+  const decoder = "EXT_meshopt_compression\0TN_animation_acl";
+  assert.equal(await packed("old", "EXT_meshopt_compression"), 0);
+  assert.equal(await packed("new", decoder), 2);
   // Back to the old one: the cook cache of the new player must not reach it.
-  assert.equal(await packed("old-again", "EXT_meshopt_compression"), false);
+  assert.equal(await packed("old-again", "EXT_meshopt_compression"), 0);
+  // Built without the library: it knows the extension's name and refuses the clip.
+  assert.equal(await packed("stub", `${decoder}\0no ACL decoder in this build`), 0);
+  assert.equal(await packed("as-authored", decoder, "none"), 0);
 });

@@ -28,6 +28,14 @@ export function webRuntimeDecoders(config: {
   return { acl: config.engine !== "threejs", ktx2: true, meshopt: true };
 }
 
+/** Whether a web build packs the clips of models the cook did not make: `assets.models: "none"` leaves each model as it is. */
+export function packsAnimations(config: {
+  readonly engine?: "threejs" | "threenative";
+  readonly assets?: { readonly models?: unknown };
+}): boolean {
+  return webRuntimeDecoders(config).acl && config.assets?.models !== "none";
+}
+
 /** The module every `three`, `three/webgpu` and `three/tsl` import becomes under `engine: "threenative"`. */
 export const WEB_ENGINE_ID = "\0threenative:web-engine";
 const UPSTREAM = ["three", "three/webgpu", "three/tsl"] as const;

@@ -53,7 +53,7 @@ import {
   describeNativeCssFindings,
   findNativeCssViolations,
 } from "./native-css-compat.js";
-import { webRuntimeDecoders } from "./web-engine.js";
+import { packsAnimations, webRuntimeDecoders } from "./web-engine.js";
 
 export type BuildTarget = "android" | "desktop" | "ios" | "web";
 type NativeBuildTarget = Exclude<BuildTarget, "web">;
@@ -1255,7 +1255,7 @@ export async function buildWeb(
       cwd,
     );
     await pruneUnpackagedAssets(cwd, config, staging);
-    if (webRuntimeDecoders(config).acl) await packWebRootAnimations(staging, assets);
+    if (packsAnimations(config)) await packWebRootAnimations(staging, assets);
     const report = await writeCompressionSidecars(staging);
     if (report !== undefined) {
       process.stdout.write(
@@ -1358,13 +1358,13 @@ async function pruneUnpackagedAssets(
 /**
  * Pack the clips of the models the cook did not make, such as a GLB the game keeps in `public/` (PRD-1048).
  *
- * The cook packs its own outputs. A model that cannot be packed ships as it is. `from` is the folder whose
- * models count: a plain `vite build` names `public/`, and leaves what the game's own plugins wrote alone.
+ * The cook packs its own outputs. A model that cannot be packed ships as it is. `files` are the ones to look at,
+ * relative to `outDir`: all of them unless the caller knows better.
  */
 export async function packWebRootAnimations(
   outDir: string,
   assets: string,
-  from = outDir,
+  files?: readonly string[],
 ): Promise<void> {
   const manifest = await readFile(path.join(assets, "assets.manifest.json"), "utf8").catch(
     () => "{}",
@@ -1373,18 +1373,19 @@ export async function packWebRootAnimations(
     readonly entries?: Readonly<Record<string, { readonly output: string }>>;
   };
   const cooked = new Set(Object.values(entries).map(({ output }) => path.normalize(output)));
-  for (const file of await readdir(from, { recursive: true })) {
+  for (const file of files ?? (await readdir(outDir, { recursive: true }))) {
     if (!file.endsWith(".glb") || cooked.has(file) || !existsSync(path.join(outDir, file)))
       continue;
     const source = await readFile(path.join(outDir, file));
+    let packed: Uint8Array = source;
     try {
-      const packed = await packModelAnimations(source);
-      if (packed !== source) await writeFile(path.join(outDir, file), packed);
+      packed = await packModelAnimations(source);
     } catch (error) {
       process.stdout.write(
         `TN_ASSETS_ANIMATION_KEPT: ${file}: ${error instanceof Error ? error.message : String(error)}\n`,
       );
     }
+    if (packed !== source) await writeFile(path.join(outDir, file), packed);
   }
 }
 

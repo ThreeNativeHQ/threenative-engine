@@ -402,7 +402,14 @@ describe("threenative build", () => {
     // The engine's glTF loader decodes Meshopt (PRD-861), so the web cook for the native engine emits it.
     await mkdir(path.join(root, "assets"), { recursive: true });
     await writeFile(path.join(root, "assets/hero.glb"), await buildFixtureGlb());
+    // The cook does not see a model in `public/`, and its clips are packed all the same (PRD-1048).
+    const own = path.join(import.meta.dirname, "../template-assets/assets/mannequin.glb");
+    await mkdir(path.join(root, "public"), { recursive: true });
+    await writeFile(path.join(root, "public/own.glb"), await readFile(own));
     await buildWeb(root, args);
+    expect((await readFile(path.join(root, "dist/own.glb"))).includes("TN_animation_acl")).toBe(
+      true,
+    );
     const cooked = JSON.parse(await readFile(path.join(root, "dist/assets.manifest.json"), "utf8"));
     expect(cooked.entries["hero.glb"].extensions ?? []).toContain("EXT_meshopt_compression");
     const html = await readFile(path.join(root, "dist/index.html"), "utf8");
