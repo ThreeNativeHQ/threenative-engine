@@ -107,7 +107,13 @@ describe("TN_FRAME_HITCH attribution", () => {
     expect(hitches(lines)[0]).toMatchObject({
       cause: "geometry.upload",
       events: [
-        { bytes: 3_400_000, calls: 12, cause: "geometry.upload", label: "hedge row 7", ms: 2_061.5 },
+        {
+          bytes: 3_400_000,
+          calls: 12,
+          cause: "geometry.upload",
+          label: "hedge row 7",
+          ms: 2_061.5,
+        },
         { calls: 2, cause: "shader.build", label: "roof", ms: 9 },
       ],
     });
