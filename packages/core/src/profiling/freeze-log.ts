@@ -263,6 +263,8 @@ export class FreezeLog {
         areas,
         freezes,
         run: this.#run,
+        // Set by the playtest runner, so the report can name the command that plays this place again.
+        scenario: Reflect.get(globalThis, "__tnPlaytestScenario"),
         search: globalThis.location?.search ?? "",
         slow,
       }),

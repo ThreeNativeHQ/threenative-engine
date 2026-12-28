@@ -169,6 +169,17 @@ describe("FreezeLog", () => {
     ]);
   });
 
+  it("tells the server which playtest it is in", async () => {
+    vi.stubGlobal("__tnPlaytestScenario", "playtests/village.playtest.json");
+    const { frame, posts } = setup();
+    frame();
+    frame(100);
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(posts[0]?.body).toMatchObject({
+      scenario: "playtests/village.playtest.json",
+    });
+  });
+
   it("reads the browser's samples: who held the gap, and how long the page only waited", async () => {
     const origin = "http://127.0.0.1:5173";
     // 10 samples in the 100 ms gap: 4 in the game's function under the engine's loop, 6 with no script at all.

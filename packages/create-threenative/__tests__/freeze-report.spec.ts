@@ -147,6 +147,22 @@ describe("the freeze report", () => {
     expect(report()).toContain("addInSlices");
   });
 
+  it("checks a freeze of a playtest with the command that plays it again, and trusts no other text", async () => {
+    const store = createFreezeStore(root, host);
+    const scenario = "playtests/village.playtest.json";
+    await store.add(batch({ freezes: [freeze()], scenario }));
+    expect(report()).toContain(`--scenario "${scenario}"`);
+    expect(report()).toContain("pnpm build:web && npx threenative-playtest");
+    for (const bad of [
+      'x"; rm -rf ~ #.playtest.json',
+      "../up.playtest.json",
+      "$(id).playtest.json",
+    ]) {
+      await store.add(batch({ freezes: [freeze()], run: `bad${bad.length}`, scenario: bad }));
+      expect(report()).not.toContain(bad);
+    }
+  });
+
   it("lists steady slowness with its largest costs", async () => {
     const store = createFreezeStore(root, host);
     await store.add(

@@ -88,6 +88,8 @@ interface IRow {
   readonly fix?: string;
   readonly place?: string;
   readonly search?: string;
+  /** The playtest it was measured in, from the project folder. */
+  readonly scenario?: string;
 }
 
 interface ICause {
@@ -231,6 +233,14 @@ function stillThere(root: string, { file, fn }: IRow): boolean {
 const whereOf = (row: IRow): string =>
   `${row.fn === undefined ? "no function measured" : row.fn || "a function without a name"}${row.file === undefined ? "" : ` (${row.file}:${row.line})`}`;
 
+/** The page names its playtest, and this text becomes a command: only a plain path below the project may pass. */
+const SCENARIO = /^(?!.*\.\.)[\w-][\w./-]*\.playtest\.json$/u;
+
+const checkOf = ({ scenario, search }: IRow): string =>
+  scenario === undefined
+    ? `open the game${search ? ` with \`${search}\`` : ""}, pass this place in ${CLEAN_RUNS} runs`
+    : `run ${CLEAN_RUNS} times \`pnpm build:web && npx threenative-playtest --scenario "${scenario}" --browser-recipe webgpu --headed --server-command "pnpm exec vite preview --host 127.0.0.1 --port $PORT --strictPort"\``;
+
 function markdown(root: string, rows: readonly IRow[], branch: string, main: ReadonlySet<string>) {
   const { causes, noisy } = causesOf(rows);
   const here = causes.filter(({ last }) => stillThere(root, last));
@@ -261,7 +271,7 @@ function markdown(root: string, rows: readonly IRow[], branch: string, main: Rea
       `- Where: ${whereOf(worst)}${worst.what ? `, ${worst.what}` : ""}, at ${worst.place}`,
       `- Why: ${worst.why}`,
       `- Fix to try: ${worst.fix}`,
-      `- Check: open the game${worst.search ? ` with \`${worst.search}\`` : ""}, pass this place in ${CLEAN_RUNS} runs, and read this file again. Last seen at ${last.commit} on ${last.branch}.`,
+      `- Check: ${checkOf(worst)}, and read this file again. Last seen at ${last.commit} on ${last.branch}.`,
     );
   });
   const fixed = here.filter(({ state }) => state === "fixed");
@@ -437,6 +447,7 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
       const run = text(from.run, 16);
       if (run === "") throw new TypeError("A batch needs a run.");
       const search = text(from.search, 200);
+      const scenario = text(from.scenario, 200);
       const found = [
         ...(await Promise.all(list(from.freezes, "freezes", 100).map(freezeRow))),
         ...(await Promise.all(list(from.slow, "slow", 20).map(slowRow))),
@@ -456,6 +467,7 @@ export function createFreezeStore(root: string, host: IFreezeHost = machine(root
               ...rest,
               noisy: busy || hidden,
               ...(search === "" ? {} : { search }),
+              ...(SCENARIO.test(scenario) ? { scenario } : {}),
             };
           }),
         ),
