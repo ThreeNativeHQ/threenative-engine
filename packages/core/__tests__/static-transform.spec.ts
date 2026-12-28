@@ -1,4 +1,13 @@
-import { Group, type Matrix4, Mesh, Object3D, Scene } from "three";
+import {
+  BufferGeometry,
+  Group,
+  InstancedMesh,
+  type Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  Object3D,
+  Scene,
+} from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { COPY_MATRIX_WORLD_HOOK } from "../src/engine-hooks.js";
 import {
@@ -11,7 +20,9 @@ import {
   markEngineStatic,
   markStatic,
   refreshStaticTransforms,
+  releaseStatics,
   resetStaticTransforms,
+  staticRoots,
   staticTransformCensus,
   unmarkStatic,
 } from "../src/static-transform.js";
@@ -202,6 +213,87 @@ describe("markStatic", () => {
     const census = staticTransformCensus();
     expect(census.roots).toBe(1);
     expect(census.objects).toBe(objects);
+  });
+});
+
+describe("letting go of a frozen root", () => {
+  it("releases every root under an object, at any depth, and no other", () => {
+    const { scene, island } = scenery(1, 4);
+    const other = scenery(1, 4).island;
+    const nested = new Scene();
+    const inner = new Group();
+    nested.add(inner);
+    scene.add(nested);
+    for (const root of [island, other, inner]) markStatic(root);
+    releaseStatics(scene);
+    expect(staticRoots()).toEqual([other]);
+    // The game may keep the object: it composes again wherever it goes next.
+    const moved = new Group();
+    moved.position.x = 5;
+    moved.add(island);
+    moved.updateMatrixWorld();
+    expect(island.matrixWorld.elements[12]).toBe(8);
+  });
+
+  it("leaves a root frozen inside the released one as it was", () => {
+    const { scene, island } = scenery(1, 4);
+    const socket = new Group();
+    const child = new Object3D();
+    island.add(socket.add(child));
+    scene.updateMatrixWorld(true);
+    markStatic(island);
+    markStatic(socket);
+    const flags = () =>
+      [socket, child].map((node) => [
+        node.matrixAutoUpdate,
+        node.matrixWorldAutoUpdate,
+        Reflect.get(node, "static"),
+      ]);
+    const before = flags();
+    unmarkStatic(island);
+    refreshStaticTransforms();
+    expect(isStatic(socket)).toBe(true);
+    expect(flags()).toEqual(before);
+    expect(island.matrixAutoUpdate).toBe(true);
+    // Its own check still follows the released parent.
+    island.position.x += 7;
+    scene.updateMatrixWorld();
+    refreshStaticTransforms();
+    expect(child.matrixWorld.elements[12]).toBe(island.matrixWorld.elements[12]);
+    unmarkStatic(socket);
+    expect(child.matrixAutoUpdate).toBe(true);
+  });
+
+  it("releases an engine draw when it is disposed, and only once", () => {
+    const draw = new InstancedMesh(new BufferGeometry(), new MeshBasicMaterial(), 4);
+    markEngineStatic(draw);
+    markEngineStatic(draw);
+    draw.dispose();
+    expect(isStatic(draw)).toBe(false);
+    markStatic(draw);
+    draw.dispose();
+    expect(isStatic(draw)).toBe(true);
+    // A draw the game froze first is the engine's from the engine's own mark on.
+    markEngineStatic(draw);
+    draw.dispose();
+    expect(isStatic(draw)).toBe(false);
+  });
+
+  it("keeps no parent of a released draw alive in the per-frame check", () => {
+    const { scene } = scenery(0, 0);
+    const world = new Group();
+    const draw = new InstancedMesh(new BufferGeometry(), new MeshBasicMaterial(), 4);
+    world.add(draw);
+    scene.add(world);
+    markEngineStatic(draw);
+    const cleared = vi.spyOn(Map.prototype, "clear");
+    const read = vi.spyOn(Map.prototype, "set");
+    refreshStaticTransforms();
+    const last = (calls: { mock: { invocationCallOrder: number[] } }) =>
+      calls.mock.invocationCallOrder.at(-1) ?? 0;
+    expect(read.mock.calls.flat()).toContain(world);
+    expect(last(cleared)).toBeGreaterThan(last(read));
+    vi.restoreAllMocks();
   });
 });
 

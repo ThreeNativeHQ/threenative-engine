@@ -66,7 +66,7 @@ void WorkerRegistry::postToWorker(int id, WorkerMessage msg) {
         return;
     }
 
-    it->second->postMessage(std::move(msg.payload), std::move(msg.transfers));
+    it->second->postMessage(std::move(msg.payload), std::move(msg.buffers));
 }
 
 void WorkerRegistry::terminateWorker(int id) {

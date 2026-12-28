@@ -51,7 +51,7 @@ import {
   type IPlaytestVisualElementRegionObservation,
   type PlaytestVec3,
 } from "../index.js";
-import type { IPlaytestObservationSnapshot } from "../protocol.js";
+import { PLAYTEST_SOFTWARE_FRAME_HEADROOM_MS, type IPlaytestObservationSnapshot } from "../protocol.js";
 import { CaptureGuardError, collectRegionalTone } from "../capture.js";
 import { captureWithRetry } from "./capture-retry.js";
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from "playwright";
@@ -545,7 +545,7 @@ async function runStandalonePlaytestOnce(
     const requestUrls = new Set<string>();
     page.on("request", (request) => requestUrls.add(request.url()));
     ensureRunning();
-    await page.addInitScript((liveClock) => {
+    await page.addInitScript(({ adapterAnswerMs, liveClock }) => {
       // Announce the runner before any game code evaluates, so an adapter can hold its loop
       // instead of racing this run's first observation.
       (globalThis as Record<string, unknown>).__THREENATIVE_PLAYTEST_RUNNER_EXPECTED__ = true;
@@ -554,6 +554,9 @@ async function runStandalonePlaytestOnce(
       // evaluated is one the engine never saw. The wire name is literal because the other end of
       // it is the page's engine, not this package.
       if (liveClock) (globalThis as Record<string, unknown>).__THREENATIVE_PLAYTEST_CLOCK__ = "wall-clock";
+      // A stalled CPU rasteriser can answer `requestAdapter` after the page's own 10 s limit, and the
+      // rest of the run would then play on the far slower WebGL fallback.
+      if (adapterAnswerMs !== undefined) (globalThis as Record<string, unknown>).__THREENATIVE_ADAPTER_ANSWER_MS__ = adapterAnswerMs;
       // The engine counts its work into TN_FRAME_BUDGET.counters.engine (and three-native prints its
       // census) for the run; the worker host forwards every __THREENATIVE_ page global, so a worker
       // game reports them too.
@@ -564,7 +567,10 @@ async function runStandalonePlaytestOnce(
           : String(event.reason);
         console.error(`__THREENATIVE_PLAYTEST_UNHANDLED_REJECTION__:${reason}`);
       });
-    }, activeConfig.liveClock === true);
+    }, {
+      adapterAnswerMs: activeConfig.allowSoftwareAdapter === true ? 10_000 + PLAYTEST_SOFTWARE_FRAME_HEADROOM_MS : undefined,
+      liveClock: activeConfig.liveClock === true,
+    });
     page.on("console", (entry) => {
       const text = entry.text();
       const unhandledRejection = text.startsWith(UNHANDLED_REJECTION_PREFIX);

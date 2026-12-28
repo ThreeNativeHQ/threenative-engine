@@ -6,23 +6,28 @@ type Attribute = new (array: ArrayLike<number>, itemSize: number, normalized?: b
 type Storage = new (array: ArrayLike<number>) => ArrayLike<number>;
 
 /** `Uint16BufferAttribute` is `defineTypedBufferAttribute(BufferAttribute, Uint16Array)`. */
-export function defineTypedBufferAttribute(base: Attribute, storage: Storage) {
+export function defineTypedBufferAttribute(base: Attribute, storage: Storage): Attribute {
   return class extends base {
     constructor(array: ArrayLike<number>, itemSize: number, normalized = false) {
       // three's default, explicit: the engine constructor refuses an undefined `normalized`.
       super(new storage(array), itemSize, normalized);
+    }
+    clone() {
+      // C++ owns the storage copy. Its base wrapper lacks the public typed subclass.
+      return Object.setPrototypeOf(base.prototype.clone.call(this), Object.getPrototypeOf(this));
     }
   };
 }
 
 /**
  * three r188's `Float16BufferAttribute(array, itemSize, normalized)`: plain float values, no half bits.
- * three holds a Float16Array where the host has one and falls back to a Float32Array. The engine has no
- * float16 vertex storage, so it always takes three's fallback.
+ * A host with a half-precision array view can supply it. The native engine view uses float32.
  */
-export function defineFloat16BufferAttribute(base: Attribute) {
-  return class Float16BufferAttribute extends defineTypedBufferAttribute(base, Float32Array) {
-    readonly isFloat16BufferAttribute = true;
+export function defineFloat16BufferAttribute(base: Attribute, storage: Storage = Float32Array) {
+  return class Float16BufferAttribute extends defineTypedBufferAttribute(base, storage) {
+    get isFloat16BufferAttribute() {
+      return true;
+    }
   };
 }
 
@@ -50,5 +55,27 @@ export function defineUploadCallbacks(classes: readonly unknown[]): void {
           return this;
         },
       });
+  }
+}
+
+/** Plain array-like inputs need numeric slots, not the ABI's options-object encoding. */
+export function defineBulkWrites(prototype: object, length: (target: object) => number): void {
+  for (const name of ["set", "copyArray"]) {
+    const write = Object.getOwnPropertyDescriptor(prototype, name)?.value;
+    if (typeof write !== "function") continue;
+    Object.defineProperty(prototype, name, {
+      value(this: object, input: ArrayLike<number>, offset = 0) {
+        const at = name === "set" ? Math.trunc(offset) || 0 : 0;
+        const count = Math.max(0, Math.trunc(input.length) || 0);
+        const capacity = length(this);
+        if (at < 0 || at > capacity || count > capacity - at)
+          throw new RangeError("Source exceeds buffer attribute");
+        const source =
+          Array.isArray(input) || (ArrayBuffer.isView(input) && !(input instanceof DataView))
+            ? input
+            : Array.from({ length: count }, (_, i) => Number(input[i]));
+        return name === "set" ? write.call(this, source, at) : write.call(this, source);
+      },
+    });
   }
 }

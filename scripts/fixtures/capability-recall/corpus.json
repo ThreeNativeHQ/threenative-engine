@@ -1449,6 +1449,415 @@
       "source": "template:kart#This kit",
       "expect": ["createJetFlame"],
       "reject": []
+    },
+    {
+      "id": "kernel.slow-loop",
+      "query": "My update loop over 5000 agents takes 9 ms in JavaScript and there is no built-in for it.",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["C++ kernel"],
+      "reject": []
+    },
+    {
+      "id": "kernel.boids",
+      "query": "Simulate a flock of thousands of boids with separation, alignment and cohesion.",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["C++ kernel"],
+      "reject": []
+    },
+    {
+      "id": "kernel.cpp",
+      "query": "Can I write my own C++ code for this game?",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["C++ kernel"],
+      "reject": []
+    },
+    {
+      "id": "kernel.solver",
+      "query": "Run a custom grid solver over large float arrays every tick.",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["C++ kernel"],
+      "reject": []
+    },
+    {
+      "id": "perf.frame-stutter-every-few-seconds",
+      "query": "frame stutter every few seconds",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["threenative-playtest trace"],
+      "reject": []
+    },
+    {
+      "id": "perf.frame-rate-drops-when-many-enemies",
+      "query": "frame rate drops when many enemies are on screen",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["renderer.projection", "InstancedBatch", "SkeletalMesh3D", "AnimationPlayer"],
+      "reject": []
+    },
+    {
+      "id": "perf.game-runs-slow-on-my-phone",
+      "query": "game runs slow on my phone",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["FrameBudget"],
+      "reject": []
+    },
+    {
+      "id": "perf.memory-keeps-growing-until-the-tab",
+      "query": "memory keeps growing until the tab crashes",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["threenative-playtest perf"],
+      "reject": []
+    },
+    {
+      "id": "perf.loading-screen-takes-forever-on-first",
+      "query": "loading screen takes forever on first visit",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["loadAll", "createAssetLoader"],
+      "reject": []
+    },
+    {
+      "id": "perf.textures-make-the-download-too-big",
+      "query": "textures make the download too big",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["assets.textures", "texturePass"],
+      "reject": []
+    },
+    {
+      "id": "perf.too-many-draw-calls-per-frame",
+      "query": "too many draw calls per frame",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["InstancedBatch", "mergeParts", "renderer.projection"],
+      "reject": []
+    },
+    {
+      "id": "perf.shadows-are-killing-my-frame-rate",
+      "query": "shadows are killing my frame rate",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["ShadowFilterBudget", "VirtualShadowNode"],
+      "reject": []
+    },
+    {
+      "id": "perf.how-do-i-measure-frame-time",
+      "query": "how do I measure frame time per system",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["TN_DEBUG", "FrameBudget"],
+      "reject": []
+    },
+    {
+      "id": "perf.show-me-where-the-cpu-time",
+      "query": "show me where the CPU time goes",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["FrameBudget", "threenative-playtest trace"],
+      "reject": []
+    },
+    {
+      "id": "perf.game-overheats-and-throttles-on-laptop",
+      "query": "game overheats and throttles on laptop",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["resolveTargetFps", "threenative-playtest doctor"],
+      "reject": []
+    },
+    {
+      "id": "perf.phone-battery-drains-too-fast-while",
+      "query": "phone battery drains too fast while playing",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["resolveTargetFps"],
+      "reject": []
+    },
+    {
+      "id": "perf.pick-a-quality-preset-for-low",
+      "query": "pick a quality preset for low end devices",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["qualityPreset"],
+      "reject": []
+    },
+    {
+      "id": "perf.set-a-frame-rate-cap",
+      "query": "set a frame rate cap",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["resolveTargetFps"],
+      "reject": []
+    },
+    {
+      "id": "perf.reduce-resolution-to-keep-smooth-framerate",
+      "query": "reduce resolution to keep smooth framerate",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["renderer.resolutionScale"],
+      "reject": []
+    },
+    {
+      "id": "perf.particles-drop-the-frame-rate",
+      "query": "particles drop the frame rate",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["GPUParticles3D"],
+      "reject": []
+    },
+    {
+      "id": "perf.mesh-files-are-too-large-to",
+      "query": "mesh files are too large to load",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["assets.models", "modelPass"],
+      "reject": []
+    },
+    {
+      "id": "perf.model-has-too-many-triangles-for",
+      "query": "model has too many triangles for mobile",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["assets.lod", "assets.models", "ClusteredMesh"],
+      "reject": []
+    },
+    {
+      "id": "perf.gpu-memory-runs-out-on-android",
+      "query": "GPU memory runs out on Android",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["assets.textures"],
+      "reject": []
+    },
+    {
+      "id": "perf.javascript-garbage-collection-pauses-the-game",
+      "query": "JavaScript garbage collection pauses the game",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["threenative-playtest trace"],
+      "reject": []
+    },
+    {
+      "id": "perf.physics-step-gets-slow-with-many",
+      "query": "physics step gets slow with many bodies",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["TN_DEBUG", "threenative-playtest trace"],
+      "reject": []
+    },
+    {
+      "id": "perf.measure-steady-state-fps-excluding-startup",
+      "query": "measure steady state fps excluding startup",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["threenative-playtest perf"],
+      "reject": []
+    },
+    {
+      "id": "perf.check-whether-the-scene-exceeds-a",
+      "query": "check whether the scene exceeds a budget",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["performanceBudget", "assets.budget", "describeSceneShape"],
+      "reject": []
+    },
+    {
+      "id": "perf.compare-native-build-against-web-build",
+      "query": "compare native build against web build speed",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["engine", "threenative-playtest perf"],
+      "reject": []
+    },
+    {
+      "id": "perf.page-freezes-when-i-load-a",
+      "query": "page freezes when I load a big level",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["addInSlices", "WorldCells", "warmUpScene"],
+      "reject": []
+    },
+    {
+      "id": "perf.shader-compile-stall-on-first-appearance",
+      "query": "shader compile stall on first appearance",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["warmUpScene", "prewarm"],
+      "reject": []
+    },
+    {
+      "id": "perf.background-tab-drops-my-game-to",
+      "query": "background tab drops my game to zero fps",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["Scene.applicationPaused"],
+      "reject": []
+    },
+    {
+      "id": "perf.avoid-repeated-work-every-frame",
+      "query": "avoid repeated work every frame",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#blind-queries",
+      "expect": ["markStatic", "ctx.beforeRender"],
+      "reject": []
+    },
+    {
+      "id": "perf.tn-frame-hitch",
+      "query": "TN_FRAME_HITCH",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#symptom-audit",
+      "expect": ["threenative-playtest trace"],
+      "reject": []
+    },
+    {
+      "id": "perf.tn-hot-call",
+      "query": "TN_HOT_CALL",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#symptom-audit",
+      "expect": ["TN_DEBUG"],
+      "reject": []
+    },
+    {
+      "id": "perf.tn-auto-batch",
+      "query": "TN_AUTO_BATCH",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#symptom-audit",
+      "expect": ["defineGame({ autoBatch })"],
+      "reject": []
+    },
+    {
+      "id": "perf.garbage-collection-spikes",
+      "query": "garbage collection spikes",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#symptom-audit",
+      "expect": ["threenative-playtest trace"],
+      "reject": []
+    },
+    {
+      "id": "perf.memory-keeps-growing-over-time",
+      "query": "memory keeps growing over time",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#symptom-audit",
+      "expect": ["threenative-playtest perf"],
+      "reject": []
+    },
+    {
+      "id": "perf.adaptive-resolution-scaling",
+      "query": "adaptive resolution scaling",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#symptom-audit",
+      "expect": ["renderer.resolutionScale"],
+      "reject": []
+    },
+    {
+      "id": "perf.shadows-are-too-expensive",
+      "query": "shadows are too expensive",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#symptom-audit",
+      "expect": ["ShadowFilterBudget", "VirtualShadowNode"],
+      "reject": []
+    },
+    {
+      "id": "perf.level-of-detail-for-models",
+      "query": "level of detail for models",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#symptom-audit",
+      "expect": ["assets.lod"],
+      "reject": []
+    },
+    {
+      "id": "perf.far-objects-impostor",
+      "query": "far objects impostor",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#symptom-audit",
+      "expect": ["WorldCells"],
+      "reject": []
+    },
+    {
+      "id": "perf.compress-glb-models-meshopt-draco",
+      "query": "compress glb models meshopt draco",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#symptom-audit",
+      "expect": ["modelPass", "assets.models"],
+      "reject": []
+    },
+    {
+      "id": "perf.record-a-performance-trace",
+      "query": "record a performance trace",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#symptom-audit",
+      "expect": ["threenative-playtest trace"],
+      "reject": []
+    },
+    {
+      "id": "perf.too-many-lights-slow",
+      "query": "too many lights slow",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#symptom-audit",
+      "expect": ["assets.models"],
+      "reject": []
+    },
+    {
+      "id": "perf.transparent-overdraw-is-slow",
+      "query": "transparent overdraw is slow",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#symptom-audit",
+      "expect": ["renderer.resolutionScale"],
+      "reject": []
+    },
+    {
+      "id": "perf.split-work-over-several-frames",
+      "query": "split work over several frames",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#symptom-audit",
+      "expect": ["addInSlices"],
+      "reject": []
+    },
+    {
+      "id": "perf.raycast-every-frame-is-slow",
+      "query": "raycast every frame is slow",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#symptom-audit",
+      "expect": ["ScenePicker"],
+      "reject": []
+    },
+    {
+      "id": "perf.input-latency-feels-laggy",
+      "query": "input latency feels laggy",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#symptom-audit",
+      "expect": ["threenative-playtest trace"],
+      "reject": []
+    },
+    {
+      "id": "perf.turn-off-the-native-engine-and",
+      "query": "turn off the native engine and use three.js",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#symptom-audit",
+      "expect": ["engine"],
+      "reject": []
+    },
+    {
+      "id": "perf.compute-shader",
+      "query": "compute shader",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#symptom-audit",
+      "expect": ["ComputeDrivenRegistry"],
+      "reject": []
+    },
+    {
+      "id": "perf.occlusion-culling",
+      "query": "occlusion culling",
+      "scope": "mechanic",
+      "source": "sandbox:perf-discoverability#symptom-audit",
+      "expect": ["WorldCells"],
+      "reject": [],
+      "notOwned": "occlusion-culling"
     }
   ]
 }

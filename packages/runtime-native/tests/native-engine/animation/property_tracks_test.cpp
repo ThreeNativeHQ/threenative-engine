@@ -6,6 +6,7 @@
 // be three's, bit for bit; two paths three cannot bind (a Standard material's sheen, a light's fov)
 // must stay unwritten here too.
 #include "check.h"
+#include "engine/animation/property_binding.h"
 #include "engine/scene/camera.h"
 #include "engine/scene/geometries.h"
 #include "engine/scene/lights.h"
@@ -53,6 +54,8 @@ void propertyTracks() {
 
     const auto flag = [](bool x) { return x ? "1" : "0"; };
     const Replay r = replay(kTracks, kClips, kOps, kDeltas, stage, [&] {
+        CHECK(cubeMaterial->publicVersion() == cubeMaterial->version());
+        CHECK(ballMaterial->publicVersion() == ballMaterial->version());
         return "cube:c=" + color(cubeMaterial->color) + ";o=" + bits(cubeMaterial->opacity) +
                ";r=" + bits(cubeMaterial->roughness) + ";v=" + std::to_string(cubeMaterial->version()) +
                "|ball:sh=" + bits(ballMaterial->shininess) + ";em=" + color(ballMaterial->emissive) +
@@ -67,6 +70,20 @@ void propertyTracks() {
     std::printf("property tracks: %zu samples, %zu differ\n", r.samples.size(), diffs);
     CHECK(diffs == 0);
     CHECK(cubeMaterial->sheen == 0); // never bound, as in three
+    auto physical = std::make_shared<Material>(MaterialType::Physical);
+    auto mesh = std::make_shared<Mesh>(makeBoxGeometry(), physical);
+    for (const char* key : {"alphaTest", "clearcoat", "sheen", "transmission", "iridescence", "anisotropy",
+                            "dispersion", "diffuseRoughness", "retroreflectivity"}) {
+        const auto initial = physical->publicVersion();
+        PropertyBinding binding(mesh, std::string(".material.") + key);
+        for (double value : {0.25, 0.5, 0.0}) {
+            binding.setValue(&value, 0);
+            double read = -1;
+            binding.getValue(&read, 0);
+            CHECK(read == value);
+        }
+        CHECK(physical->publicVersion() == initial + 5);
+    }
 }
 
 } // namespace

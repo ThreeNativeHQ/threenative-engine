@@ -168,6 +168,11 @@ CameraCull::BoundKind CameraCull::boundsOf(Object3D& object, Sphere& out) {
         out.copy(*geometry.boundingSphere);
         return BoundKind::Sphere;
     }
+    if (!known.stale && geometry.growBoundingSphere(known.version)) {
+        known.version = version;
+        out.copy(*geometry.boundingSphere);
+        return BoundKind::Sphere;
+    }
     known.version = version;
     if (known.changedLastConsult) {
         // The buffer moved again on the very next consult: it is rewritten every frame. Treat the

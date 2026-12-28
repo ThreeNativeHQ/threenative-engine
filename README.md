@@ -360,8 +360,8 @@ Community projects built on or around ThreeNative:
 
 - **What we collect:** when the engine logs a `TN_` error or warning, the game sends one small
   event: the code, the level, a scrubbed message (at most 200 characters, with URLs, file paths
-  and emails removed), the game name, the engine version, the platform, the renderer and a random
-  id for that run. No stack trace, no IP address, nothing about the player. The CLI sends the same
+  and emails removed), the game name, the engine version, the platform, the renderer, the
+  browser name and major version, and a random id for that run. No stack trace, no IP address, nothing about the player. The CLI sends the same
   fault reports and no usage analytics.
 - **Why:** to find and fix engine faults fast, so every ThreeNative game gets more stable.
 - **Where it goes:** to our own Cloudflare account only, kept for about three months. Never sold,

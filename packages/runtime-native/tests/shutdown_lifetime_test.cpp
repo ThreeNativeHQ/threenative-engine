@@ -132,8 +132,13 @@ int runHttpMode() {
     auto& client = mystral::http::AsyncHttpClient::instance();
     client.init();
     bool callbackRan = false;
-    client.get("http://127.0.0.1:" + std::to_string(port) + "/slow",
-        [&callbackRan](const mystral::http::HttpResponse&) { callbackRan = true; });
+    const std::string url = "http://127.0.0.1:" + std::to_string(port) + "/slow";
+    // Retry on failure, as a game does: the cancel callback runs inside shutdown, and a request it
+    // starts there registers a new socket poll just before the polls are closed.
+    client.get(url, [&callbackRan, &client, url](const mystral::http::HttpResponse&) {
+        callbackRan = true;
+        client.get(url, [](const mystral::http::HttpResponse&) {});
+    });
 
     // Pump enough frames for curl to connect and register its socket polls.
     for (int frame = 0; frame < 10 && !callbackRan; ++frame) {

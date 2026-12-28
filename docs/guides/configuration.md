@@ -11,9 +11,12 @@ the page has no `__TN_INIT__` record. The plugin and `threenative build` write t
 config. The native bundlers write it only after the project's own `create-threenative` loads and
 validates the config. A config that does not load or validate stops the build with its
 `TN_CONFIG_*` code, and a project with no `create-threenative` stops with `TN_CONFIG_LOADER_MISSING`.
-A project that only installed `@threenative/core` has no record. Every generated project
-already has both. To add them to an older project, create the file (`export default {}` is enough)
-and add the plugin. `threenative doctor` reports the `project config` check. A one-file HTML page
+`@threenative/core` does not install on its own: npm stops with `TN_SCAFFOLD_REQUIRED` in a project
+that `create-threenative` did not make. Every generated project already has both. If a generated
+project lost them, restore the file (`export default {}` is enough) and the plugin. `threenative()` also stops a project that `create-threenative` did not make
+(`TN_SCAFFOLD_REQUIRED`). It warns `TN_UI_ENTRY_MISSING` when `src/ui/main.tsx` is missing and
+`ui.renderer` is not `"native"`, and a native build of that project stops.
+`threenative doctor` reports the `project config` and `ui entry` checks. A one-file HTML page
 with no project uses [Zero Build](zero-build.md), or declares the standalone route as the
 [no-build guide](no-build.md) shows.
 

@@ -184,15 +184,6 @@ class FacadeBatch {
   }
 }
 
-/**
- * A piece of our own to transform: `roundedBox` hands back a cached geometry
- * shared with every other caller. `worldGridUVs` writes the UVs once the piece
- * is placed.
- */
-function normalised(source: BufferGeometry): BufferGeometry {
-  return source.clone();
-}
-
 export type Facade = {
   readonly group: Group;
   readonly hittable: Mesh[];
@@ -330,14 +321,12 @@ function put(
   at: readonly [number, number, number],
   options: PutOptions = {},
 ): void {
-  const source =
+  // `roundedBox` hands back a cached geometry shared with every other caller, so
+  // only that one is copied. `worldGridUVs` writes the UVs once the piece is placed.
+  const geometry =
     options.soft === undefined
       ? new BoxGeometry(size[0], size[1], size[2])
-      : roundedBox(size[0], size[1], size[2], options.soft, 2);
-  const geometry = normalised(source);
-  // `roundedBox` hands back a cached geometry shared with every other caller;
-  // only the throwaway boxes are ours to dispose.
-  if (options.soft === undefined) source.dispose();
+      : roundedBox(size[0], size[1], size[2], options.soft, 2).clone();
   geometry.applyMatrix4(place(at, options).premultiply(wall.matrix));
   wall.facade.batch.push(material, geometry, options.hit ?? false);
 }
@@ -352,9 +341,7 @@ function putTube(
   segments = 6,
   pitch = 0,
 ): void {
-  const source = new CylinderGeometry(radius, radius, length, segments, 1);
-  const geometry = normalised(source);
-  source.dispose();
+  const geometry = new CylinderGeometry(radius, radius, length, segments, 1);
   geometry.applyMatrix4(place(at, { pitch }).premultiply(wall.matrix));
   wall.facade.batch.push(material, geometry, false);
 }
@@ -740,9 +727,7 @@ function addArchivolt(
 ): void {
   const band = archShape(radius + width, springing);
   band.holes.push(archHole(radius, springing));
-  const ring = normalised(
-    new ExtrudeGeometry(band, { depth, bevelEnabled: false, curveSegments: 14 }),
-  );
+  const ring = new ExtrudeGeometry(band, { depth, bevelEnabled: false, curveSegments: 14 });
   ring.applyMatrix4(new Matrix4().setPosition(cx, 0, 0).premultiply(wall.matrix));
   wall.facade.batch.push(material, ring, false);
 }
@@ -757,7 +742,7 @@ function addArchNiche(wall: Wall, cx: number, width: number, height: number): vo
   const radius = width / 2;
   const springing = Math.max(0.7, height - radius);
 
-  const back = normalised(new ShapeGeometry(archShape(radius, springing), 14));
+  const back = new ShapeGeometry(archShape(radius, springing), 14);
   back.applyMatrix4(new Matrix4().setPosition(cx, 0, 0.05).premultiply(wall.matrix));
   wall.facade.batch.push(extra.reveal, back, false);
 
@@ -1156,12 +1141,10 @@ export function addRoofLife(facade: Facade, spec: FacadeSpec, index: number): vo
     hit = false,
     soft?: number,
   ): void => {
-    const source =
+    const geometry =
       soft === undefined
         ? new BoxGeometry(size[0], size[1], size[2])
-        : roundedBox(size[0], size[1], size[2], soft, 2);
-    const geometry = normalised(source);
-    if (soft === undefined) source.dispose();
+        : roundedBox(size[0], size[1], size[2], soft, 2).clone();
     geometry.applyMatrix4(new Matrix4().setPosition(at[0], at[1], at[2]));
     batch.push(material, geometry, hit);
   };
@@ -1173,9 +1156,7 @@ export function addRoofLife(facade: Facade, spec: FacadeSpec, index: number): vo
     segments = 8,
     hit = false,
   ): void => {
-    const source = new CylinderGeometry(radius, radius, length, segments, 1);
-    const geometry = normalised(source);
-    source.dispose();
+    const geometry = new CylinderGeometry(radius, radius, length, segments, 1);
     geometry.applyMatrix4(new Matrix4().setPosition(at[0], at[1], at[2]));
     batch.push(material, geometry, hit);
   };

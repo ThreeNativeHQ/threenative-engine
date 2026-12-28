@@ -39,6 +39,59 @@ it("serves a package entry by its tnpk: URL", async () => {
   await expect(globalThis.fetch("tnpk:animals/cat.animal")).rejects.toThrow(/TN_NATIVE_ASSET_MISSING/);
 });
 
+it("loads on while a playtest runner holds every tick: pictures alone open the turn a load waits for", async () => {
+  let wall = 0;
+  let picture;
+  globalThis.__tnWallMs = () => wall;
+  globalThis.tn.onFrame = (callback) => { picture = callback; };
+  globalThis.tn.surfaceSize = () => ({ width: 640, height: 360 });
+  await import("../src/engine/player/core-host.mjs");
+  wall = 50; // the boot spent this turn's budget before the first load
+  let body;
+  void globalThis.fetch("tnpk:animals/wolf.animal").then(async (answer) => { body = await answer.json(); });
+  await vi.waitFor(() => {
+    picture(wall);
+    expect(body).toEqual({ legs: 4 });
+  }, { timeout: 500, interval: 1 });
+});
+
+it.each(["picture", "tick"])("loads on when the game's own work spends the budget of each %s", async (clock) => {
+  let wall = 0;
+  let picture;
+  let tick;
+  globalThis.__tnWallMs = () => wall;
+  globalThis.tn.onFrame = (callback) => { picture = callback; };
+  globalThis.tn.onUpdate = (callback) => { tick = callback; };
+  globalThis.tn.surfaceSize = () => ({ width: 640, height: 360 });
+  await import("../src/engine/player/core-host.mjs");
+  wall = 50;
+  // 13 ms of work in each turn, after the turn opened and before a waiting load can resume.
+  // It also asks for a new load each time, which must not push the older one back.
+  const work = () => { void globalThis.fetch("tnpk:animals/wolf.animal"); wall += 13; };
+  const again = () => { work(); globalThis.requestAnimationFrame(again); };
+  if (clock === "picture") globalThis.requestAnimationFrame(again);
+  else globalThis.setInterval(work, 1);
+  let body;
+  void globalThis.fetch("tnpk:animals/wolf.animal").then(async (answer) => { body = await answer.json(); });
+  await vi.waitFor(() => {
+    if (clock === "picture") picture(wall);
+    else for (let count = 0; count < 6; count += 1) tick(1 / 60);
+    expect(body).toEqual({ legs: 4 });
+  }, { timeout: 500, interval: 1 });
+});
+
+it("compiles a wasm file of the package through the streaming calls that V8 leaves to its embedder", async () => {
+  // (func (export "f") (result i32) i32.const 42)
+  const wasm = Uint8Array.from(Buffer.from("0061736d010000000105016000017f03020100070501016600000a06010400412a0b", "hex"));
+  const { compile, instantiate, Module } = WebAssembly;
+  vi.stubGlobal("WebAssembly", { compile, instantiate, Module });
+  globalThis.tn.loadAsset = () => ({ value: wasm.buffer });
+  await import("../src/engine/player/core-host.mjs");
+  const { instance } = await WebAssembly.instantiateStreaming(globalThis.fetch("tnpk:sim.wasm"));
+  expect(instance.exports.f()).toBe(42);
+  expect(await WebAssembly.compileStreaming(await globalThis.fetch("tnpk:sim.wasm"))).toBeInstanceOf(Module);
+});
+
 it("refuses a network URL by name", async () => {
   await import("../src/engine/player/core-host.mjs");
   await expect(globalThis.fetch("https://example.com/wolf.animal")).rejects.toThrow(/TN_NATIVE_FETCH_NETWORK_UNSUPPORTED/);

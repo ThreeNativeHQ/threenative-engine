@@ -280,6 +280,8 @@ describe("the game loop reports frames the renderer declined to draw", () => {
     // racing-shift-brakes), so the hand-off never counted three and the HUD stayed covered for
     // the whole run: no pause button, no train button, no boost readout.
     const canvas = testCanvas();
+    const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    vi.stubGlobal("__tnAppVisibility", page);
     let frame: ((time: number) => void) | undefined;
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     for (const method of ["info", "log"] as const)
@@ -342,7 +344,15 @@ describe("the game loop reports frames the renderer declined to draw", () => {
       declining = "all";
       await run(20);
       expect(state.getPublishedState().loaded).toBe(false);
+      // Time the tab spent hidden ran no frame, so it is not the GPU failing to retire one.
+      page.visibilityState = "hidden";
+      page.dispatchEvent(new Event("visibilitychange"));
       skew = STARTUP_STABLE_WINDOW_MS + 1;
+      page.visibilityState = "visible";
+      page.dispatchEvent(new Event("visibilitychange"));
+      await run(2);
+      expect(state.getPublishedState().loaded).toBe(false);
+      skew = 2 * (STARTUP_STABLE_WINDOW_MS + 1);
       await run(2);
       expect(state.getPublishedState().loaded).toBe(true);
       const marker = warn.mock.calls
@@ -359,6 +369,7 @@ describe("the game loop reports frames the renderer declined to draw", () => {
         value: requestFrame,
       });
       game.stop();
+      vi.unstubAllGlobals();
       vi.restoreAllMocks();
     }
   });

@@ -606,14 +606,12 @@ RTTLASHandle MetalRTBackend::createTLAS(const RTTLASInstance* instances, size_t 
                 return RTTLASHandle{};
             }
 
-            // Convert column-major 4x4 matrix to MTLPackedFloat4x3 (row-major 3x4)
-            // Metal uses row-major 3x4 transform: each row is [m00, m01, m02, m03]
+            // Column-major 4x4 to MTLPackedFloat4x3, which is column-major too: drop the last row.
             MTLPackedFloat4x3 transform;
-            for (int row = 0; row < 3; row++) {
-                transform.columns[0][row] = inst.transform[row * 4 + 0];  // Column 0
-                transform.columns[1][row] = inst.transform[row * 4 + 1];  // Column 1
-                transform.columns[2][row] = inst.transform[row * 4 + 2];  // Column 2
-                transform.columns[3][row] = inst.transform[row * 4 + 3];  // Column 3 (translation)
+            for (int col = 0; col < 4; col++) {
+                for (int row = 0; row < 3; row++) {
+                    transform.columns[col][row] = inst.transform[col * 4 + row];
+                }
             }
 
             instanceDescs[i].transformationMatrix = transform;
@@ -677,11 +675,10 @@ void MetalRTBackend::updateTLAS(RTTLASHandle tlas, const RTTLASInstance* instanc
 
             // Convert transform matrix
             MTLPackedFloat4x3 transform;
-            for (int row = 0; row < 3; row++) {
-                transform.columns[0][row] = inst.transform[row * 4 + 0];
-                transform.columns[1][row] = inst.transform[row * 4 + 1];
-                transform.columns[2][row] = inst.transform[row * 4 + 2];
-                transform.columns[3][row] = inst.transform[row * 4 + 3];
+            for (int col = 0; col < 4; col++) {
+                for (int row = 0; row < 3; row++) {
+                    transform.columns[col][row] = inst.transform[col * 4 + row];
+                }
             }
 
             instanceDescs[i].transformationMatrix = transform;

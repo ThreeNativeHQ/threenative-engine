@@ -10,6 +10,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace tn::adapters::v8adapter {
@@ -35,10 +36,12 @@ class Tsl {
     v8::Local<v8::FunctionTemplate> function(v8::Local<v8::Context> context, const char* name, bool method);
     static void dispatch(const v8::FunctionCallbackInfo<v8::Value>& info);
     void call(const Call& call, const v8::FunctionCallbackInfo<v8::Value>& info);
+    void setNode(Wrapper* w, engine::shader::graph::Node node);
 
     v8::Isolate* isolate_;
-    v8::Global<v8::ObjectTemplate> nodeTemplate_;
+    v8::Global<v8::FunctionTemplate> nodeTemplate_;
     std::set<Wrapper*> wrappers_;
+    std::unordered_map<const engine::shader::graph::NodeData*, Wrapper*> byNode_;  // the object each live node answers with
     std::vector<std::unique_ptr<Call>> calls_;
     abi::TslScopes scopes_;  // the bodies open while JS callbacks run (shared with the Wasm back end)
     uint64_t serial_ = 0;

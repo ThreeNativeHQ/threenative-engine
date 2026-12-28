@@ -1,4 +1,12 @@
-import { BatchedMesh, BoxGeometry, DataTexture, Mesh, MeshStandardMaterial, Scene } from "three";
+import {
+  BatchedMesh,
+  BoxGeometry,
+  DataTexture,
+  Mesh,
+  MeshStandardMaterial,
+  Scene,
+  type Texture,
+} from "three";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -100,6 +108,39 @@ describe("BatchedMesh velocity", () => {
     projection.reconcile();
     expect(matrixData(batch, "_previousMatricesTexture")).toEqual(movedCurrent);
 
+    projection.dispose();
+  });
+
+  it("writes and uploads no previous matrix while the batch is at rest", () => {
+    const scene = new Scene();
+    const material = new MeshStandardMaterial();
+    const shared = new BoxGeometry(1, 1, 1);
+    for (let index = 0; index < 8; index += 1) scene.add(new Mesh(shared, material));
+    const meshes = Array.from({ length: 8 }, (_, index) => {
+      const mesh = new Mesh(new BoxGeometry(1, 2 + index, 1), material);
+      mesh.position.x = index * 3;
+      scene.add(mesh);
+      return mesh;
+    });
+    const projection = new SceneRenderProjection(scene, { minMeshes: 2, velocity: true });
+    projection.reconcile();
+    const uploads = (frames: number) => {
+      const texture = readBatchedMeshPreviousMatrices(materialBatch(projection.root)) as Texture;
+      const { version } = texture;
+      for (let frame = 0; frame < frames; frame += 1) projection.reconcile();
+      return texture.version - version;
+    };
+    uploads(1);
+    expect(uploads(10)).toBe(0);
+    // One slot moves: its old matrix goes in, then its new one, then the batch is at rest again.
+    (meshes[1] as Mesh).position.x += 2;
+    expect(uploads(1)).toBe(1);
+    expect(uploads(1)).toBe(1);
+    expect(uploads(10)).toBe(0);
+    const batch = materialBatch(projection.root);
+    expect(matrixData(batch, "_previousMatricesTexture")).toEqual(
+      matrixData(batch, "_matricesTexture"),
+    );
     projection.dispose();
   });
 

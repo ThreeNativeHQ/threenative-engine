@@ -1,6 +1,8 @@
 import { flushAnimationTicks } from "./animation-batch.js";
+import { installApplicationLifecycle } from "./app-lifecycle.js";
 import { drawWorld } from "./auto-batch.js";
 import { updateClusteredMeshes } from "./clustered-mesh.js";
+import { enginePictures, noteDevMenuReport, recorderRuns, runningEngine } from "./dev-menu.js";
 import { FrameBudget } from "./frame-budget.js";
 import { isDevLaunch } from "./game-dev-tools.js";
 import {
@@ -48,7 +50,7 @@ import { describeSceneShape, formatSceneWarning, sceneWarning } from "./profilin
 import { installSpanProbes } from "./profiling/span-probes.js";
 import { formatProjectionWindow } from "./projection-marker.js";
 import { RenderPassBudget } from "./render-pass-budget.js";
-import type { VirtualShadowNode } from "./render/virtual-shadow.js";
+import { virtualShadowNodes } from "./render/virtual-shadow-nodes.js";
 import { resolvePlatformResolutionFloor } from "./renderer-config.js";
 import { rendererFrameGateSkips, rendererWorldPresented } from "./renderer.js";
 import { RESOLUTION_SCALER, ResolutionScaler } from "./resolution-scaler.js";
@@ -214,6 +216,13 @@ export function startFrameLoop<TState extends object, TPhysics>(
                 );
               }
               if (game.config.frameBudget !== false) game.config.frameBudget?.onWindow?.(reported);
+              if (game.config.devMenu !== false)
+                noteDevMenuReport({
+                  ...runningEngine(),
+                  backend: renderer.kind,
+                  ...(renderer.gpuClass === undefined ? {} : { gpu: renderer.gpuClass }),
+                  window: reported,
+                });
               // The span tree closes on the same window, so the two lines in a log describe the
               // same frames and a reader can subtract one from the other without a second clock.
               const spanWindow = spans?.window();
@@ -259,7 +268,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
               // the framework already defines as "the world is safe to show", it now includes
               // anything the game held startup for, and a host that never reaches it still gets
               // there on the bounded fallbacks inside `StartupReadiness`.
-              if (!steadyState) return;
+              if (!steadyState || reported.surface?.recording === true) return;
               const stepped = scaler.observe(reported);
               if (stepped !== undefined) renderer.setResolutionScale(stepped, scaler.scaleSource);
             },
@@ -280,6 +289,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
                 ...renderer.surface(),
                 ...(scaler === undefined ? {} : { atFloor: scaler.atFloor }),
                 compiling: compilingInWindow,
+                ...(recorderRuns.active ? { recording: true } : {}),
               };
             },
           },
@@ -352,6 +362,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
   const devMetricsEnabled = isDevLaunch();
   const poolHint = new PoolHint();
   let lastGateSkips = 0;
+  let shownAtMs = 0;
   let readinessGateSkips = 0;
   const gameLoop: FixedStepLoop = new FixedStepLoop({
     interpolation,
@@ -384,16 +395,11 @@ export function startFrameLoop<TState extends object, TPhysics>(
       if (!startup.projectionSettled) {
         for (const node of startupShadows) node.startupCovered = false;
         startupShadows.clear();
-        threeScene.traverseVisible((object) => {
-          if (!object.castShadow || !object.visible) return;
-          // A type flag, not instanceof: a value import would pull the shadow nodes into every
-          // native bundle, where the engine binds none of them.
-          const node = Reflect.get(object, "shadow")?.shadowNode as VirtualShadowNode | undefined;
-          if (node?.isVirtualShadowNode === true) {
-            startupShadows.add(node);
-            node.startupCovered = startupCoverActive();
-          }
-        });
+        for (const node of virtualShadowNodes) {
+          if (!node.drawsIn(threeScene)) continue;
+          startupShadows.add(node);
+          node.startupCovered = startupCoverActive();
+        }
       }
       renderPassBudget?.beginFrame();
       // Runs on web as well as native, so the two stay one behaviour rather than diverging into
@@ -635,6 +641,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
             if (declined) frameBudget?.addRenderSkip();
             lastGateSkips = gateSkips;
           }
+          if (!declined) enginePictures.drawn += 1;
           if (!declined && frameBudget !== undefined)
             textureUploads = (
               renderer.raw as {
@@ -945,7 +952,8 @@ export function startFrameLoop<TState extends object, TPhysics>(
       // Bounded like every other startup wait: a renderer that retires no frame (hosted CI's
       // SwiftShader declined 73 of 73 after readiness) would otherwise keep the HUD covered for
       // the whole session. Past the window the cover lifts anyway, and says why.
-      const handOffWaitedMs = now() - (timeline.readyMs ?? now());
+      // From the last time the page was shown: a hidden tab runs no frame for the GPU to retire.
+      const handOffWaitedMs = now() - Math.max(timeline.readyMs ?? now(), shownAtMs);
       const handOffBounded = handOffWaitedMs >= STARTUP_STABLE_WINDOW_MS;
       // A draw the gate accepted is only queued: the cover lifts once the GPU has finished the first world frame.
       const worldOnDisplay = rendererWorldPresented(renderer.raw) !== false;
@@ -975,6 +983,14 @@ export function startFrameLoop<TState extends object, TPhysics>(
   });
   loopState.current = gameLoop;
   game.cleanup.push(endSliceFrames);
+  game.cleanup.push(
+    installApplicationLifecycle({
+      paused: () => undefined,
+      resumed: () => {
+        shownAtMs = now();
+      },
+    }),
+  );
 
   return {
     geometryCapture,

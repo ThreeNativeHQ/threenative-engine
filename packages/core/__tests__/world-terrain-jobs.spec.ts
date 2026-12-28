@@ -568,8 +568,9 @@ describe("terrain jobs", () => {
           expect(cpuWorker?.has("seam")).toBe(true);
           await gpuWorker?.answer();
           await cpuWorker?.answer();
-          // Completing frame three changed the rendered level after frame two's replacement request.
-          expect(gpuWorker?.has("seam")).toBe(true);
+          // Completing frame three changed the rendered level after frame two's replacement request. The
+          // GPU blend moved no vertex, so its frame two reply stood and it made no replacement.
+          expect(gpuWorker?.has("seam")).toBe(false);
           expect(cpuWorker?.has("seam")).toBe(true);
           await gpuWorker?.answer();
           await cpuWorker?.answer();
@@ -578,6 +579,13 @@ describe("terrain jobs", () => {
           expect(gpuWorker?.has("seam")).toBe(false);
           expect(cpuWorker?.has("seam")).toBe(false);
         }
+        const bridges = (tiles: TerrainTiles) =>
+          tiles.children
+            .filter((child): child is Mesh => child instanceof Mesh && child.name === "")
+            .map((mesh) => Array.from(mesh.geometry.getAttribute("position").array).join())
+            .sort();
+        expect(bridges(gpu).length).toBeGreaterThan(0);
+        expect(bridges(gpu)).toEqual(bridges(cpu));
         expect(gpu.lodTransitions).toBeGreaterThan(0);
         expect(cpu.lodTransitions).toBe(gpu.lodTransitions);
         expect(() => cpu.process()).not.toThrow();

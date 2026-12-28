@@ -8,6 +8,9 @@
 
 namespace tn::engine {
 
+// One write of `trickle`. A browser stages a larger one in memory of its own (gpu_resources.cpp, kInitialWriteBytes).
+constexpr uint64_t kPartBytes = 128u << 10;
+
 // GPU buffer writes are whole 4-byte words. A range is widened to words; a final partial word
 // (an odd-count uint16 index buffer) goes up through a zero-padded copy, never dropped.
 void GeometryCache::upload(Handle buffer, const BufferStore& store, uint64_t offset, uint64_t size) {
@@ -25,13 +28,13 @@ void GeometryCache::upload(Handle buffer, const BufferStore& store, uint64_t off
     waste::debugAdd(waste::counters().attributeUploadBytes, whole + ((end - begin) != whole ? 4 : 0));
 }
 
-Handle GeometryCache::sync(BufferStore& store, uint32_t usage) {
+Handle GeometryCache::sync(BufferStore& store, uint32_t usage, bool compiling) {
     const uint64_t byteLength = (store.byteLength() + 3) & ~uint64_t{3};
     // Steady-state fast path: the slot this store resolved in answers without the map descent. When no BufferStore
     // was destroyed or disposed since the last sweep, a tracked entry cannot be expired, so skip the atomic weak_ptr
     // load too. Anything else falls through to the full path below, which is the same comparison.
     QuickSlot& quick = quick_[quickIndex(&store)];
-    if (quick.store == &store) {
+    if (quick.storeId == store.id()) {
         Entry& e = *quick.entry;
         if ((!e.tracked || sweptAt_ == BufferStore::released()) &&
             (e.usage & usage) == usage &&
@@ -46,33 +49,41 @@ Handle GeometryCache::sync(BufferStore& store, uint32_t usage) {
     }
     auto [it, isNew] = entries_.try_emplace(&store);
     Entry& e = it->second;
-    quick = {&store, &e};  // `e` lives in its map node: the slot stays valid until this store is forgotten or swept
-    e.bytes = store.byteLength();
-    e.scalar = store.scalar();
     // A released store's copy at this address belongs to the dead store, never to this one.
-    if (!isNew && e.tracked && e.owner.expired()) {
+    if (!isNew && (e.storeId != store.id() || (e.tracked && e.owner.expired()))) {
+        clearQuick(e);
         gpu_.destroy(e.buffer);
         e = Entry{};
         isNew = true;
     }
+    e.bytes = store.byteLength();
+    e.scalar = store.scalar();
+    if (entries_.size() > quick_.size() && quick_.size() < kMaxQuickSlots) {
+        quick_.assign(quick_.size() * 2, {});
+    }
+    quick_[quickIndex(&store)] = {store.id(), &e};
+    e.storeId = store.id();
     // A store bound as storage and as vertex or indirect data is one buffer carrying every usage it is
     // bound with: wgpu validates a binding against the buffer's usage, and the first caller's usage used
     // to be the only one kept, so the second binding was refused (PRD-857). One bit test when nothing new.
     const bool widened = !isNew && (e.usage & usage) != usage;
+    const bool resized = !isNew && (e.byteLength != byteLength || e.epoch != store.epoch());
+    const bool released = !isNew && e.releases != store.gpuReleases();
     // A resize reallocates, and a disposed geometry let its copy go: the whole store goes up again.
     if (!isNew && (widened || e.byteLength != byteLength || e.epoch != store.epoch() || e.releases != store.gpuReleases())) {
         gpu_.destroy(e.buffer);
         isNew = true;
     }
     if (isNew) {
+        if (betweenUploads) betweenUploads();
         // The union, so a copy re-created for another reason keeps every usage an earlier caller asked for.
         const WGPUBufferUsage created = e.usage | usage | WGPUBufferUsage_CopyDst;
         e.buffer = gpu_.createBuffer(byteLength == 0 ? 4 : byteLength, created,
                                      static_cast<const BufferStore&>(store).data(), store.byteLength());
         // A null buffer would only fail later, in a render bundle, as a device error that names no geometry.
         if (!gpu_.buffer(e.buffer)) {
+            clearQuick(e);
             entries_.erase(&store);
-            quick = {};
             throw std::runtime_error("TN_NATIVE_GEOMETRY_BUFFER_REFUSED: the device refused a buffer of " +
                                      std::to_string(byteLength) + " bytes for a geometry attribute of " +
                                      std::to_string(store.count()) + " items");
@@ -86,6 +97,23 @@ Handle GeometryCache::sync(BufferStore& store, uint32_t usage) {
         stats_.bytesUploaded += store.byteLength();
         waste::debugAdd(waste::counters().attributeUploadBytes, store.byteLength());
         ++stats_.fullUploads;
+        // Attribute actual successful allocation bytes, with mutually exclusive reasons and a
+        // separate explicit compile-versus-other-sync split. Explicitly released entries already swept are new
+        // cache misses; no attempt is made to infer content duplicates or visibility from these.
+        if (waste::debugEnabled().load(std::memory_order_relaxed)) {
+            auto& w = waste::counters();
+            const uint64_t bytes = store.byteLength();
+            const auto count = [bytes](auto& copies, auto& total) {
+                copies.fetch_add(1, std::memory_order_relaxed);
+                total.fetch_add(bytes, std::memory_order_relaxed);
+            };
+            if (released) count(w.geometryReleaseCopies, w.geometryReleaseBytes);
+            else if (resized) count(w.geometryResizeCopies, w.geometryResizeBytes);
+            else if (widened) count(w.geometryWidenCopies, w.geometryWidenBytes);
+            else count(w.geometryNewCopies, w.geometryNewBytes);
+            if (compiling) count(w.geometryCompileCopies, w.geometryCompileBytes);
+            else count(w.geometrySyncCopies, w.geometrySyncBytes);
+        }
     } else if (store.version() != e.version) {
         const auto ranges = store.updateRanges();
         if (ranges.empty()) {
@@ -120,20 +148,83 @@ Handle GeometryCache::sync(BufferStore& store, uint32_t usage) {
     return e.buffer;
 }
 
+void GeometryCache::queue(BufferStore& store, uint32_t usage) {
+    auto shared = store.weak_from_this();
+    if (shared.expired() || entries_.contains(&store)) return static_cast<void>(sync(store, usage, true));
+    queue_.push_back({std::move(shared), usage, store.gpuReleases(), {}, 0});
+}
+
+void GeometryCache::trickle(uint64_t bytes) {
+    while (bytes >= 4 && !queue_.empty()) {
+        Queued& next = queue_.front();
+        Entry& copy = next.copy;
+        const auto store = next.store.lock();
+        const auto settle = [&] { queue_.pop_front(); ++settled_; };
+        // Nobody waits for a store that died, that the game disposed, or that a draw sent first.
+        const bool needless = !store || store->gpuReleases() != next.releases || entries_.contains(store.get());
+        const uint64_t byteLength = needless ? 0 : (store->byteLength() + 3) & ~uint64_t{3};
+        const bool changed = next.sent > 0 && !needless && (copy.version != store->version() ||
+                             copy.epoch != store->epoch() || copy.byteLength != byteLength);
+        if (next.sent > 0 && (needless || changed)) gpu_.destroy(copy.buffer);
+        if (needless) { settle(); continue; }
+        // One that changed on the way goes at once: a store that changes in each frame would start again for ever.
+        if (changed || (next.sent == 0 && byteLength <= bytes)) {
+            const uint32_t usage = next.usage;
+            settle();
+            try { sync(*store, usage, true); } catch (const std::runtime_error&) {}  // the draw asks again, and names the refusal
+            bytes -= std::min(bytes, std::max<uint64_t>(byteLength, 4));
+            continue;
+        }
+        if (next.sent == 0) {
+            copy.usage = next.usage | WGPUBufferUsage_CopyDst;
+            copy.buffer = gpu_.createBuffer(byteLength, copy.usage);
+            if (!gpu_.buffer(copy.buffer)) { settle(); continue; }  // as above
+            copy.byteLength = byteLength;
+            copy.version = store->version();
+            copy.epoch = store->epoch();
+            copy.releases = next.releases;
+            copy.storeId = store->id();
+            copy.owner = store;
+            copy.tracked = true;
+        }
+        const uint64_t part = std::min({kPartBytes, bytes & ~uint64_t{3}, store->byteLength() - next.sent});
+        upload(copy.buffer, *store, next.sent, part);
+        next.sent += part;
+        bytes -= std::min(bytes, part);
+        if (next.sent < store->byteLength()) continue;
+        copy.bytes = store->byteLength();
+        copy.scalar = store->scalar();
+        entries_.emplace(store.get(), std::move(copy));
+        store->clearUpdateRanges();
+        ++stats_.fullUploads;
+        if (waste::debugEnabled().load(std::memory_order_relaxed)) {
+            auto& w = waste::counters();
+            for (auto* copies : {&w.geometryNewCopies, &w.geometryCompileCopies}) copies->fetch_add(1, std::memory_order_relaxed);
+            for (auto* total : {&w.geometryNewBytes, &w.geometryCompileBytes}) total->fetch_add(store->byteLength(), std::memory_order_relaxed);
+        }
+        settle();
+    }
+}
+
 GeometryCache::Resolved GeometryCache::resolved(const BufferStore& store) const {
+    // The store is an address here and nothing more: it may be dead by now. The quick slots are
+    // indexed by its id, so this takes the map.
     const auto it = entries_.find(&store);
     if (it == entries_.end()) throw std::runtime_error("TN_RENDER_THREAD_UNSYNCED: a drawn store reached encode without a sync");
     return {it->second.buffer, it->second.bytes, it->second.scalar};
 }
 
+void GeometryCache::clearQuick(const Entry& entry) {
+    QuickSlot& quick = quick_[entry.storeId & (quick_.size() - 1)];
+    if (quick.storeId == entry.storeId) quick = {};
+}
+
 void GeometryCache::forget(const BufferStore& store) {
     const auto it = entries_.find(&store);
     if (it == entries_.end()) return;
+    clearQuick(it->second);
     gpu_.destroy(it->second.buffer);
     entries_.erase(it);
-    // The erased node is gone with it: never leave a slot pointing at the freed address.
-    QuickSlot& quick = quick_[quickIndex(&store)];
-    if (quick.store == &store) quick = {};
 }
 
 void GeometryCache::sweep() {
@@ -156,7 +247,7 @@ void GeometryCache::sweep() {
         }
     }
     // A swept entry's node is gone: every slot it filled points at a freed address.
-    if (erased) quick_.fill({});
+    if (erased) std::fill(quick_.begin(), quick_.end(), QuickSlot{});
 }
 
 }  // namespace tn::engine

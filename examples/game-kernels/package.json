@@ -1,0 +1,31 @@
+{
+  "name": "game-kernels",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bench": "node bench.mjs",
+    "build": "node ../../packages/create-threenative/dist/threenative.js build --target web",
+    "build:desktop": "node ../../packages/create-threenative/dist/threenative.js build --target desktop",
+    "build:android": "node ../../packages/create-threenative/dist/threenative.js build --target android",
+    "dev": "vite",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "playtest": "node ../../packages/playtest/dist/runner/cli.js playtests/flock.playtest.json --url \"http://127.0.0.1:5311/?arm=cpp&agents=2000\" --server-command \"pnpm exec vite --host 127.0.0.1 --port 5311 --strictPort\" --browser-recipe webgpu --headed",
+    "playtest:desktop": "node ../../packages/playtest/dist/runner/cli.js --scenario playtests/flock-native.playtest.json --target desktop --executable dist-native/game-kernels",
+    "playtest:android": "node ../../packages/playtest/dist/runner/cli.js --scenario playtests/flock-native.playtest.json --target android --package com.threenative.gamekernels --activity com.threenative.runtime.MystralActivity --timeout 90000"
+  },
+  "dependencies": {
+    "@threenative/core": "workspace:*",
+    "three": "catalog:"
+  },
+  "devDependencies": {
+    "@threenative/playtest": "workspace:*",
+    "@threenative/runtime-native": "workspace:*",
+    "@types/three": "0.188.0",
+    "@yowasp/clang": "22.0.0-git20695-13",
+    "binaryen": "134.0.0",
+    "create-threenative": "workspace:*",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}

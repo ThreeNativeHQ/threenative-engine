@@ -90,26 +90,30 @@ function adjacency(
   springs: Uint32Array,
 ): Pick<IClothTopology, "maxNeighbors" | "neighborCounts" | "neighborRestLengths" | "neighbors"> {
   const vertexCount = positions.length / 3;
-  const lists = Array.from({ length: vertexCount }, () => [] as { index: number; rest: number }[]);
+  // Counted, then filled: one list object per vertex cost more than the springs it held.
+  const neighborCounts = new Uint32Array(vertexCount);
+  for (let spring = 0; spring < springs.length; spring += 1) {
+    const vertex = valueAt(springs, spring, "spring");
+    neighborCounts[vertex] = (neighborCounts[vertex] as number) + 1;
+  }
+  let maxNeighbors = 1;
+  for (let vertex = 0; vertex < vertexCount; vertex += 1)
+    maxNeighbors = Math.max(maxNeighbors, neighborCounts[vertex] as number);
+  const neighbors = new Uint32Array(vertexCount * maxNeighbors);
+  const neighborRestLengths = new Float32Array(vertexCount * maxNeighbors);
+  const filled = new Uint32Array(vertexCount);
   for (let spring = 0; spring < springs.length; spring += 2) {
     const a = valueAt(springs, spring, "spring");
     const b = valueAt(springs, spring + 1, "spring");
     const rest = restLength(positions, a, b);
-    lists[a]?.push({ index: b, rest });
-    lists[b]?.push({ index: a, rest });
-  }
-  const maxNeighbors = Math.max(1, ...lists.map((list) => list.length));
-  const neighborCounts = new Uint32Array(vertexCount);
-  const neighbors = new Uint32Array(vertexCount * maxNeighbors);
-  const neighborRestLengths = new Float32Array(vertexCount * maxNeighbors);
-  for (let vertex = 0; vertex < lists.length; vertex += 1) {
-    const list = lists[vertex] as { index: number; rest: number }[];
-    neighborCounts[vertex] = list.length;
-    for (let neighbor = 0; neighbor < list.length; neighbor += 1) {
-      const entry = list[neighbor] as { index: number; rest: number };
-      const slot = vertex * maxNeighbors + neighbor;
-      neighbors[slot] = entry.index;
-      neighborRestLengths[slot] = entry.rest;
+    for (const [vertex, other] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      const slot = vertex * maxNeighbors + (filled[vertex] as number);
+      filled[vertex] = (filled[vertex] as number) + 1;
+      neighbors[slot] = other;
+      neighborRestLengths[slot] = rest;
     }
   }
   return { maxNeighbors, neighborCounts, neighborRestLengths, neighbors };
@@ -144,7 +148,8 @@ export function buildClothTopology(
   }
   const positions = new Float32Array(uniqueValues);
   const triangle = triangleIndices(geometry, attribute.count);
-  const springKeys = new Set<string>();
+  const springKeys = new Set<number>();
+  const uniqueCount = uniqueValues.length / 3;
   const springValues: number[] = [];
   for (let offset = 0; offset < triangle.length; offset += 3) {
     const vertices = [
@@ -160,7 +165,7 @@ export function buildClothTopology(
       if (left === undefined || right === undefined || left === right) continue;
       const a = Math.min(left, right);
       const b = Math.max(left, right);
-      const key = `${a}:${b}`;
+      const key = a * uniqueCount + b;
       if (springKeys.has(key)) continue;
       springKeys.add(key);
       springValues.push(a, b);

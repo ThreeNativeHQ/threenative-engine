@@ -159,6 +159,34 @@ describe("GrassField3D", () => {
     expect(writes).toEqual([]);
   });
 
+  it("reads nothing from its meshes while the camera stands still", () => {
+    const grass = field();
+    const camera = cameraAt(20, 20);
+    for (let i = 0; i < 4; i++) grass.update(camera);
+    let reads = 0;
+    for (const mesh of grass.children as Mesh[])
+      for (const [target, key] of [
+        [mesh, "visible"],
+        [mesh, "receiveShadow"],
+        [mesh.geometry, "instanceCount"],
+        [mesh.geometry, "drawRange"],
+      ] as const) {
+        let value = (target as unknown as Record<string, unknown>)[key];
+        Object.defineProperty(target, key, {
+          configurable: true,
+          get: () => {
+            reads += 1;
+            return value;
+          },
+          set: (next: unknown) => {
+            value = next;
+          },
+        });
+      }
+    grass.update(camera);
+    expect(reads).toBe(0);
+  });
+
   it("asks for no ground height outside its bounds", () => {
     // A resident heightfield throws outside its region; the slope ring one cell past a chunk edge
     // reads the edge height instead.

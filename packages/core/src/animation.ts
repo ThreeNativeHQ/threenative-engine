@@ -35,7 +35,7 @@ import {
   trackAnimationRate,
   untrackAnimationRate,
 } from "./render-camera-cull.js";
-import { type ISharedStride, type RigPreparation, uniformYawScale } from "./rig-preparation.js";
+import { type ISharedStride, RigPreparation, uniformYawScale } from "./rig-preparation.js";
 
 export interface IAnimationPlayerOptions {
   readonly clips: readonly AnimationClip[];
@@ -43,7 +43,8 @@ export interface IAnimationPlayerOptions {
   readonly requiredClips?: readonly string[] | Readonly<Record<string, string>>;
   /**
    * Shared preparation for clones of one source rig. Set by `SkeletalMesh3D`; a standalone
-   * player leaves it undefined and keeps the per-instance binding audit and stride sample.
+   * player leaves it undefined, keeps the per-instance binding audit and shares stride measures
+   * with every other standalone player of the same clip object.
    */
   readonly preparation?: RigPreparation;
   /**
@@ -404,6 +405,9 @@ function tracksTargetRoot(root: Object3D, clip: AnimationClip): boolean {
   return false;
 }
 
+/** Stride measures of players built without a source rig's preparation. */
+const standaloneStrides = new RigPreparation();
+
 function footPlantSpeed(root: Object3D, clip: AnimationClip): number {
   const objects: Object3D[] = [];
   root.traverse((object) => objects.push(object));
@@ -616,9 +620,25 @@ class LoopAwareAnimationMixer extends AnimationMixer<AnimationMixerEventMap> {
   }
 }
 
+/**
+ * `run` on `target` while the game still has it. The engine's mixer keeps the rig and its actions, so a closure on
+ * one of them that named the player would keep the player, its mixer and so the rig for good.
+ */
+function weakly<T extends object, R>(target: T, run: (target: T) => R): () => R | undefined {
+  const ref = new WeakRef(target);
+  return () => {
+    const live = ref.deref();
+    return live && run(live);
+  };
+}
+
 export class AnimationPlayer {
-  readonly #packetReader = () => this.#readPacketState();
-  readonly #packetTimeReader = () => this.#trustedPacketTime();
+  // Static: a closure made beside one that uses `this` shares its scope, and with it the player.
+  static readonly #readPacket = (player: AnimationPlayer) => player.#readPacketState();
+  static readonly #readPacketTime = (player: AnimationPlayer) => player.#trustedPacketTime();
+  static readonly #syncBones = (player: AnimationPlayer) => player.#flushPending();
+  readonly #packetReader = weakly(this, AnimationPlayer.#readPacket);
+  readonly #packetTimeReader = weakly(this, AnimationPlayer.#readPacketTime);
   /** The action and clip the last full packet validation accepted, reused for a bounded number of reads. */
   #packetTrust: { action: AnimationAction; clip: AnimationClip; left: number } | undefined;
   readonly mixer: AnimationMixer;
@@ -630,7 +650,7 @@ export class AnimationPlayer {
     source: undefined,
     evaluated: true,
     evaluation: 0,
-    syncBones: () => this.#flushPending(),
+    syncBones: weakly(this, AnimationPlayer.#syncBones),
   };
   readonly #staggerOffset = nextAnimationOffset++;
   #updateRate: "auto" | number = "auto";
@@ -733,7 +753,7 @@ export class AnimationPlayer {
       const action = this.mixer.clipAction(clip);
       if (action === null)
         throw new Error(`Animation clip '${clip.name}' could not create an action.`);
-      this.#observeTimeScaleInterpolation(action);
+      AnimationPlayer.#observeTimeScaleInterpolation(new WeakRef(this), action);
       this.#actions.set(clip.name, action);
       this.#clips.set(clip.name, clip);
     }
@@ -814,22 +834,30 @@ export class AnimationPlayer {
       : 8;
   }
 
-  #observeTimeScaleInterpolation(action: AnimationAction): void {
+  static #observeTimeScaleInterpolation(
+    ref: WeakRef<AnimationPlayer>,
+    action: AnimationAction,
+  ): void {
     const warp = action.warp.bind(action);
     const stopWarping = action.stopWarping.bind(action);
     const crossFadeFrom = action.crossFadeFrom.bind(action);
+    const flush = () => {
+      const player = ref.deref();
+      if (player && !player.#evaluating) player.#flushPending();
+      return player ? player.#timeScaleInterpolations : undefined;
+    };
     action.warp = (startTimeScale, endTimeScale, duration) => {
-      if (!this.#evaluating) this.#flushPending();
-      this.#timeScaleInterpolations.add(action);
+      flush()?.add(action);
       return warp(startTimeScale, endTimeScale, duration);
     };
     action.crossFadeFrom = (fadeOutAction, duration, warp) => {
-      if (!this.#evaluating) this.#flushPending();
+      flush();
       return crossFadeFrom(fadeOutAction, duration, warp);
     };
     action.stopWarping = () => {
       const result = stopWarping();
-      this.#timeScaleInterpolations.delete(action);
+      const player = ref.deref();
+      if (player) player.#timeScaleInterpolations.delete(action);
       return result;
     };
   }
@@ -933,19 +961,25 @@ export class AnimationPlayer {
    * translation, so a tilted, mirrored or non-uniformly scaled instance keeps its own sample.
    */
   #sharedStride(clip: AnimationClip): ISharedStride | undefined {
-    if (this.#preparation === undefined) return undefined;
-    if (this.#uniformWorldScale() === undefined) return undefined;
-    return this.#preparation.stride(this.mixer.getRoot() as Object3D, clip);
+    const shared = (this.#preparation ?? standaloneStrides).stride(
+      this.mixer.getRoot() as Object3D,
+      clip,
+    );
+    // The world read comes after the lookup: a miss owes the engine nothing.
+    return shared !== undefined && this.#uniformWorldScale() !== undefined ? shared : undefined;
   }
 
   #rememberSharedStride(clip: AnimationClip, measured: IClipStride): void {
-    if (this.#preparation === undefined) return;
     const scale = this.#uniformWorldScale();
     if (scale === undefined) return;
-    this.#preparation.rememberStride(this.mixer.getRoot() as Object3D, clip, {
-      groundSpeed: measured.groundSpeed / scale,
-      inPlace: measured.inPlace,
-    });
+    (this.#preparation ?? standaloneStrides).rememberStride(
+      this.mixer.getRoot() as Object3D,
+      clip,
+      {
+        groundSpeed: measured.groundSpeed / scale,
+        inPlace: measured.inPlace,
+      },
+    );
   }
 
   #uniformWorldScale(): number | undefined {

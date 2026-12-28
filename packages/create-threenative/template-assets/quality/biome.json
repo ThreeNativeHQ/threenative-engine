@@ -3,5 +3,5 @@
   "organizeImports": { "enabled": false },
   "linter": { "enabled": false },
   "formatter": { "enabled": true, "indentStyle": "space", "lineWidth": 100 },
-  "files": { "include": ["src/**/*.ts", "src/**/*.tsx"] }
+  "files": { "include": ["src/**/*.ts", "src/**/*.tsx"], "ignore": ["**/*.cpp.d.ts"] }
 }

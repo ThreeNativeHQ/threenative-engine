@@ -8,6 +8,7 @@
 #include "mystral/config_keys.h"
 #include "mystral/platform/input.h"
 #include "mystral/platform/ui_overlay.h"
+#include "mystral/platform/window.h"
 #include "mystral/vfs/embedded_bundle.h"
 #include <iostream>
 
@@ -53,74 +54,6 @@ struct Window {
 };
 
 static Window g_window;
-
-#if defined(__linux__) && !defined(__ANDROID__)
-struct UiKeyOwnership {
-    bool held = false;
-    bool ui = false;
-    bool cancelled = false;
-    uint32_t keycode = 0, modifiers = 0, group = 0;
-
-    bool route(bool down, bool captured) {
-        if (down && !held) {
-            ui = captured;
-            cancelled = false;
-        }
-        held = down;
-        return ui;
-    }
-};
-static std::array<UiKeyOwnership, SDL_SCANCODE_COUNT> g_uiKeys{};
-static SDL_ThreadID g_uiEventThread = 0;
-static thread_local XKeyEvent g_xKey{};
-static thread_local bool g_xKeyValid = false;
-
-// Capture metadata only. SDL must update its keyboard state before filtering UI-owned input.
-static bool forwardUiX11Key(void*, XEvent* event) {
-    g_xKeyValid = event->type == KeyPress || event->type == KeyRelease;
-    if (g_xKeyValid) g_xKey = event->xkey;
-    return true;
-}
-
-static bool filterUiKey(void*, SDL_Event* event) {
-    if (SDL_GetCurrentThreadID() != g_uiEventThread || g_window.sdlWindow == nullptr ||
-        (event->type != SDL_EVENT_KEY_DOWN && event->type != SDL_EVENT_KEY_UP) ||
-        event->key.windowID != SDL_GetWindowID(g_window.sdlWindow)) return true;
-    const auto& key = event->key;
-    if (key.scancode <= SDL_SCANCODE_UNKNOWN || key.scancode >= SDL_SCANCODE_COUNT) return true;
-    const bool down = event->type == SDL_EVENT_KEY_DOWN;
-    auto& owner = g_uiKeys[key.scancode];
-    const bool native = g_xKeyValid && key.raw == g_xKey.keycode &&
-        down == (g_xKey.type == KeyPress) && g_xKey.window == SDL_GetNumberProperty(
-            SDL_GetWindowProperties(g_window.sdlWindow), SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
-    // ResetKeyboard supplies raw=0 releases. Other injected SDL events carry no X11 metadata.
-    if (!native && !(key.raw == 0 && !down && owner.held)) return true;
-    uint32_t time = 0;
-    if (native) {
-        owner.keycode = g_xKey.keycode;
-        owner.modifiers = g_xKey.state;
-        owner.group = (g_xKey.state >> 13) & 3;
-        time = static_cast<uint32_t>(g_xKey.time);
-        g_xKeyValid = false;
-    }
-    if (!owner.route(down, uiOverlayKeyboardCaptured())) return true;
-    if (!owner.cancelled) uiOverlayInjectKey(owner.keycode, owner.modifiers, owner.group, time, down);
-    return false; // SDL state is current; only delivery to gameplay is filtered.
-}
-#endif
-
-void resetUiOverlayKeyboard() {
-#if defined(__linux__) && !defined(__ANDROID__)
-    for (auto& key : g_uiKeys) {
-        if (key.held && key.ui && !key.cancelled) {
-            uiOverlayInjectKey(key.keycode, key.modifiers, key.group, 0, false);
-            // Keep ownership through physical release; repeats must not reach the game or a
-            // newly attached UI after the original control was cancelled.
-            key.cancelled = true;
-        }
-    }
-#endif
-}
 
 static void applyEmbeddedWindowIcon() {
     const char* configured = std::getenv("THREENATIVE_WINDOW_ICON_BUNDLE");
@@ -282,7 +215,6 @@ bool createWindow(
         return false;
     }
     setUiOverlayWindow(g_window.sdlWindow);
-    setUiOverlayKeyboardReset(&resetUiOverlayKeyboard);
 
     // Get actual window size (may differ from requested, especially on mobile)
     int actualWidth, actualHeight;
@@ -294,11 +226,6 @@ bool createWindow(
     g_window.fullscreen = fullscreen;
     g_window.shouldQuit = false;
 
-#if defined(__linux__) && !defined(__ANDROID__)
-    g_uiEventThread = SDL_GetCurrentThreadID();
-    SDL_SetX11EventHook(forwardUiX11Key, nullptr);
-    SDL_SetEventFilter(filterUiKey, nullptr);
-#endif
     applyEmbeddedWindowIcon();
     applyEmbeddedBootSplash();
 
@@ -508,7 +435,16 @@ bool routeWheelToUi(const SDL_MouseWheelEvent& wheel) {
  */
 bool pollEvents() {
     SDL_Event event;
+    // Consecutive mouse moves reach the game as one, as a browser delivers them once a frame: a
+    // 1,000 Hz mouse sends about 16. Any other event delivers the pending move first, so order holds.
+    SDL_MouseMotionEvent motion{};
+    bool motionPending = false;
+    const auto deliverMotion = [&]() {
+        if (motionPending) processMouseMotion(motion);
+        motionPending = false;
+    };
     while (SDL_PollEvent(&event)) {
+        if (event.type != SDL_EVENT_MOUSE_MOTION) deliverMotion();
         // The UI is offered every pointer event before the game sees it, and either takes it or
         // declines. `uiOverlayAttached()` is false for a `renderer: "native"` game and on every
         // platform without an offscreen UI, which is what keeps those targets on the exact path
@@ -599,7 +535,18 @@ bool pollEvents() {
                 break;
 
             case SDL_EVENT_MOUSE_MOTION:
-                processMouseMotion(event.motion);
+                if (motionPending && motion.which == event.motion.which &&
+                    motion.windowID == event.motion.windowID) {
+                    const float xrel = motion.xrel + event.motion.xrel;
+                    const float yrel = motion.yrel + event.motion.yrel;
+                    motion = event.motion;
+                    motion.xrel = xrel;
+                    motion.yrel = yrel;
+                } else {
+                    deliverMotion();
+                    motion = event.motion;
+                    motionPending = true;
+                }
                 break;
 
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -631,6 +578,7 @@ bool pollEvents() {
         }
     }
 
+    deliverMotion();
     return !g_window.shouldQuit;
 }
 

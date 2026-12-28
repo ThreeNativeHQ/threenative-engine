@@ -152,7 +152,7 @@ std::vector<std::string> renderToTarget(Renderer& main, RenderTarget& target, Ob
     }
     gpu.database->shadowMapEnabled = shadowMap;
     gpu.database->autoClear = autoClear;
-    gpu.renderer->setSourceAttachments(main.sceneColorView(), main.sceneDepthView());
+    gpu.renderer->setSourceAttachments(main);
     gpu.renderer->setPostSource(&main);
 
     Mesh* quadMesh = (!deferred && !sampledCopy(target) && !target.depthTexture && target.more.empty() &&
@@ -163,7 +163,7 @@ std::vector<std::string> renderToTarget(Renderer& main, RenderTarget& target, Ob
                      quadMesh->parent != nullptr || !quadMesh->visible() || quadMesh->onBeforeRender ||
                      !quadMesh->geometry || !quadMesh->material || !quadMesh->materials.empty() ||
                      !quadMesh->morphTargetInfluences.empty() || quadMesh->geometry->groups.size() > 1 ||
-                     quadMesh->geometry->instanced || quadMesh->material->type != MaterialType::Basic ||
+                     quadMesh->geometry->indirect || quadMesh->geometry->instanced || quadMesh->material->type != MaterialType::Basic ||
                      quadMesh->material->alphaTest != 0.0 || !quadMesh->material->visible ||
                      quadMesh->material->lineMaterial || quadMesh->material->pointsMaterial ||
                      quadMesh->material->spriteMaterial || !quadMesh->material->maps.empty())) {

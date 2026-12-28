@@ -232,7 +232,8 @@ jobs:
   gate-receipts:
     needs: [validate-tag, gates, pack-workspace]
     if: >-
-      ${{ !cancelled() && github.event_name == 'pull_request' && vars.TN_RUNNER_GPU != '' &&
+      ${{ !cancelled() && needs.pack-workspace.result == 'success' &&
+      github.event_name == 'pull_request' && vars.TN_RUNNER_GPU != '' &&
       needs.gates.result == 'success' &&
       contains(github.event.pull_request.labels.*.name, 'release-proof') }}
     runs-on: ${{ vars.TN_RUNNER_GPU }}
@@ -281,7 +282,8 @@ jobs:
   build:
     needs: [validate-tag, gates, pack-workspace]
     if: >-
-      ${{ !cancelled() && needs.validate-tag.outputs.proof_run == '' &&
+      ${{ !cancelled() && needs.pack-workspace.result == 'success' &&
+      needs.validate-tag.outputs.proof_run == '' &&
       ((github.ref_type != 'tag' && needs.gates.result == 'success') ||
       (github.ref_type == 'tag' && needs.validate-tag.outputs.candidate_sha == github.sha)) }}
     strategy:
@@ -302,7 +304,7 @@ jobs:
           - key: darwin-arm64
             published: false
             platform: macOS
-            runner: macos-15
+            runner: macos-26
             preset: tn-macos
             executable: mystral
             asset: threenative-runtime-darwin-arm64
@@ -363,13 +365,13 @@ jobs:
         if: runner.os == 'Linux'
         run: >-
           sh scripts/retry-download.sh sudo apt-get update && sh scripts/retry-download.sh sudo apt-get install -y
-          ccache
+          ccache gstreamer1.0-plugins-base gstreamer1.0-plugins-good
           libasound2-dev libcurl4-openssl-dev libfontconfig1-dev libfreetype6-dev
           libpulse-dev libudev-dev libx11-dev libxext-dev libxrandr-dev
           libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxkbcommon-dev
           libgtk-3-dev libwebkit2gtk-4.1-dev libxcomposite-dev xcompmgr
           libvulkan1 mesa-vulkan-drivers vulkan-tools zlib1g-dev
-          xdotool xvfb x11-utils
+          xdotool xvfb x11-utils imagemagick psmisc
       - name: Install Windows HTTP build dependencies
         if: runner.os == 'Windows'
         run: >-
@@ -448,6 +450,18 @@ jobs:
           set -e
           printf '%s\nexit=%s\n' "$out" "$code"
           [ "$code" = 2 ] && grep -q 'TN_PLAYER_V8_ARGS: unknown argument --tn-smoke' <<<"$out"
+      # PRD-1034: this runner has no WPE WebKit, so the player must fall back to the WebKitGTK page by itself.
+      - name: The engine player shows a web HUD without WPE WebKit
+        if: runner.os == 'Linux'
+        shell: bash
+        working-directory: packages/runtime-native
+        env:
+          TN_PLAYTEST_ALLOW_SOFTWARE: "1"
+          TN_UI_PAGE_ENGINE: webkitgtk
+        run: |
+          for page in overlay resize select quit; do
+            node "tests/native-engine/player-ui-$page.mjs" "build/tn-engine-ui/${{ matrix.player }}"
+          done
       # PRD-859: the game thread wins the CPU. Windows reads THREAD_PRIORITY_ABOVE_NORMAL on the frame-critical
       # threads and LOWEST on the rest; macOS reads QOS_CLASS_USER_INTERACTIVE. Linux runs
       # player-thread-placement.mjs in the native-engine ctest lane.
@@ -537,6 +551,15 @@ jobs:
             if (statSync(output).size === 0) throw new Error(`${output} is empty.`);
           }
           NODE
+      - name: Stage Linux media plugins
+        if: matrix.key == 'linux-x64'
+        run: |
+          media=$(mktemp -d)
+          node packages/runtime-native/scripts/collect-gstreamer.mjs "$media" /usr/lib/x86_64-linux-gnu/gstreamer-1.0
+          for package in gstreamer1.0-plugins-base gstreamer1.0-plugins-good libvpx libmpg123 LGPL-2.1; do
+            grep -Fq "===== $package" "$media/gstreamer-1.0/NOTICE.txt"
+          done
+          tar -czf release/threenative-gstreamer-linux-x64.tar.gz -C "$media" gstreamer-1.0
       # `publish` and `gates` collect `pattern: runtime-*`. macOS still builds and verifies above - a
       # row that stops compiling rots silently - but uploads under a name those jobs do not match, so
       # it is never staged into a release: Gatekeeper refuses an un-notarized download outright.
@@ -549,6 +572,7 @@ jobs:
             release/${{ matrix.asset }}
             release/${{ matrix.tools_asset }}
             release/${{ matrix.player_asset }}
+            release/threenative-gstreamer-linux-x64.tar.gz
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         if: always()
@@ -560,7 +584,8 @@ jobs:
   build-android:
     needs: [validate-tag, gates, pack-workspace]
     if: >-
-      ${{ !cancelled() && needs.validate-tag.outputs.proof_run == '' &&
+      ${{ !cancelled() && needs.pack-workspace.result == 'success' &&
+      needs.validate-tag.outputs.proof_run == '' &&
       ((github.ref_type != 'tag' && needs.gates.result == 'success') ||
       (github.ref_type == 'tag' && needs.validate-tag.outputs.candidate_sha == github.sha)) }}
     runs-on: ubuntu-24.04
@@ -675,10 +700,11 @@ jobs:
     # Windows build, which is the longer job, so it adds no wall time.
     needs: [validate-tag, gates, pack-workspace]
     if: >-
-      ${{ !cancelled() && needs.validate-tag.outputs.proof_run == '' &&
+      ${{ !cancelled() && needs.pack-workspace.result == 'success' &&
+      needs.validate-tag.outputs.proof_run == '' &&
       ((github.ref_type != 'tag' && needs.gates.result == 'success') ||
       (github.ref_type == 'tag' && needs.validate-tag.outputs.candidate_sha == github.sha)) }}
-    runs-on: macos-15
+    runs-on: macos-26
     # 90, not 60: run 46504632654 hit the job limit while the verifier was still running. Its
     # runner was about 6x slower than attempt 2 everywhere — checkout 77s against 21s, install 81s
     # against 7s, the dependency build 25.5min against 4min — so a slow runner plus a 45-minute
@@ -1371,7 +1397,7 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.publish.result == 'success' && needs.validate-tag.outputs.candidate_sha == github.sha &&
       needs.validate-tag.outputs.proof_run == '' && needs.validate-tag.outputs.override != 'true' }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7

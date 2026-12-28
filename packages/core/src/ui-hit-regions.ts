@@ -107,6 +107,7 @@ interface IScopeLike extends IEventTargetLike {
   console?: { warn?: (message: string) => void };
   innerWidth?: number;
   innerHeight?: number;
+  getComputedStyle?: (element: unknown) => { readonly pointerEvents?: string };
   requestAnimationFrame?: (callback: () => void) => number;
   cancelAnimationFrame?: (handle: number) => void;
   // `MutationObserver` and `ResizeObserver` are read through the index signature above rather than
@@ -183,6 +184,9 @@ export function publishHitRegions(options: IRegistryOptions): IHitRegionRegistry
    * boxes, and their union covers empty page between them.
    */
   const boxesOf = (element: IElementLike): IRectLike[] => {
+    // A faded-out layer keeps its box. The page lets the pointer through it, so the host must too:
+    // a full-screen one took every mouse move and shot from the game under it.
+    if (scope.getComputedStyle?.(element).pointerEvents === "none") return [];
     const list = element.getClientRects?.();
     if (list === undefined || list.length === 0) return [element.getBoundingClientRect()];
     const boxes: IRectLike[] = [];

@@ -107,6 +107,28 @@ describe("starter post import bindings", () => {
     expect(await readFile(outfile, "utf8")).not.toContain("TN_NATIVE_ENGINE_UNBOUND:");
   });
 
+  // A web game that draws with these could not be packaged for the V8 player: the engine implements
+  // them, and only the player's facades did not export them.
+  it("bundles the texture formats, normal nodes and meshopt decoder the Wasm engine already has", async () => {
+    const directory = await mkdtemp(path.resolve("packages/runtime-native/.starter-post-"));
+    directories.push(directory);
+    const entry = path.join(directory, "entry.ts");
+    const outfile = path.join(directory, "game.js");
+    await writeFile(
+      entry,
+      `
+      import { LinearMipMapLinearFilter, RedFormat, RGFormat } from "three";
+      import { bumpMap, normalMap, positionView } from "three/tsl";
+      import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+      globalThis.bound = { LinearMipMapLinearFilter, RedFormat, RGFormat, bumpMap, normalMap, positionView, MeshoptDecoder };
+    `,
+    );
+    await bundleNativeEngine({ entry, outfile, boot: false, host: false });
+    const bundle = await readFile(outfile, "utf8");
+    expect(bundle).not.toContain("TN_NATIVE_ENGINE_UNBOUND:");
+    expect(bundle).not.toContain('unsupportedExport("positionView")');
+  });
+
   it("lays the game name and engine ahead of the game, as index.html does on web (PRD-905)", async () => {
     const directory = await mkdtemp(path.resolve("packages/runtime-native/.starter-post-"));
     directories.push(directory);

@@ -5,7 +5,7 @@
 // PRD-545).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -92,7 +92,11 @@ try {
   assert.equal(described.result?.name, "async-bridge");
   assert(described.result.frames >= 10, `describe answered before the scene: ${JSON.stringify(described.result)}`);
   assert.equal(described.result.samples, 8, `the decode settled with the wrong data: ${JSON.stringify(described.result)}`);
-  writeFileSync(request, JSON.stringify({ id: "2", method: "applySetup", argument: { entities: [] } }));
+  // The player polls between the open and the write of this request: it must wait, not consume an empty one.
+  const file = openSync(request, "w");
+  await new Promise((done) => setTimeout(done, 300));
+  writeSync(file, JSON.stringify({ id: "2", method: "applySetup", argument: { entities: [] } }));
+  closeSync(file);
   const applied = await answer("2", 30_000);
   assert(applied, `applySetup was never answered:\n${output.slice(-2000)}`);
   assert.equal(applied.error, undefined, `applySetup failed: ${JSON.stringify(applied.error)}`);

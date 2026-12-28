@@ -3,7 +3,7 @@
 // the player is far enough away. `buildSkyline` below stands in for every block that is
 // not built, so the horizon never empties. Building is charged to a frame budget, so driving across
 // the city never stalls a frame on the blocks it brings in.
-import { InstancedBatch, markStatic, mergeByMaterial } from "@threenative/core";
+import { InstancedBatch, markStatic, mergeByMaterial, unmarkStatic } from "@threenative/core";
 import { AdmissionBudget } from "@threenative/core/world";
 import { CollisionShape3D, type IPhysicsContext, RigidBody3D } from "@threenative/physics";
 import { BoxGeometry, Group, Mesh, type Vector3 } from "three";
@@ -89,6 +89,7 @@ export class CityStreamer {
   #free(target: IBlock, built: IResident): void {
     for (const body of built.bodies) body.dispose();
     built.root.removeFromParent();
+    unmarkStatic(built.root);
     disposeMeshes(built.root);
     this.#resident.delete(target);
   }

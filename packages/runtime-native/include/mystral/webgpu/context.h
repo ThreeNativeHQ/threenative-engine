@@ -210,6 +210,8 @@ public:
     WGPUInstance getInstance() const { return instance_; }
     WGPUSurface getSurface() const { return surface_; }
     WGPUAdapter getAdapter() const { return adapter_; }
+    /** The DRM layouts of a BGRA picture that this device can import as a DMA-BUF, best first. Empty without support. */
+    std::vector<uint64_t> sharedPictureLayouts() const;
     WGPUDevice getDevice() const { return device_; }
     WGPUQueue getQueue() const { return queue_; }
     uint32_t getPreferredFormat() const { return preferredFormat_; }

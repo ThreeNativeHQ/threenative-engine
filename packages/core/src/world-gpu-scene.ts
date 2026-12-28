@@ -313,6 +313,8 @@ export class WorldGpuScene {
   readonly #order: string[] = [];
   /** Source records whose cell has left the ring, handed back before the buffer grows. */
   readonly #free: number[] = [];
+  /** Placements written since the last dispatch, which is the only reader of their buffer. */
+  readonly #unsent: number[] = [];
   #buffers: IGpuSceneBuffers | undefined;
   #dispatched = 0;
   #drawnCapacity = 0;
@@ -846,6 +848,7 @@ export class WorldGpuScene {
     // one thread per key. The main pass writes the same uniform before its own pair.
     const keys = this.#regions.length;
     this.#counts.value.set(this.placements.length, this.#order.length, keys, keys);
+    this.#sendPlacements();
     // One pass holds both kernels: storage writes reach the next dispatch, so clear precedes cull.
     renderer.compute([kernel.clear, kernel.cull]);
   }
@@ -896,6 +899,7 @@ export class WorldGpuScene {
     if (kernel === undefined) return;
     const keys = this.#regions.length;
     this.#counts.value.set(this.placements.length, this.#order.length, keys, keys);
+    this.#sendPlacements();
     // One pass holds both kernels: storage writes reach the next dispatch, so clear precedes cull.
     renderer.compute([kernel.clear, kernel.cull]);
     this.#dispatched += 1;
@@ -993,6 +997,7 @@ export class WorldGpuScene {
     this.#groups.clear();
     this.#order.length = 0;
     this.#free.length = 0;
+    this.#unsent.length = 0;
     this.#live = 0;
     this.#on = false;
   }
@@ -1100,8 +1105,30 @@ export class WorldGpuScene {
     // `info.y` is the placement's uniform scale, read by the kernel's impostor gate. The remaining
     // `info` words stay whatever they were, which is zero.
     array[at + 21] = placement.scale ?? 1;
-    addRange(buffers.source, at, PLACEMENT_WORDS);
-    buffers.source.needsUpdate = true;
+    this.#unsent.push(index);
+  }
+
+  /**
+   * Hands the written placements to the engine once, each run of neighbours as one range. Marked per
+   * record, a streamed cell sent every range it had so far again with each placement it added.
+   */
+  #sendPlacements(): void {
+    const source = this.#buffers?.source;
+    if (source === undefined || this.#unsent.length === 0) return;
+    this.#unsent.sort((a, b) => a - b);
+    let from = this.#unsent[0] as number;
+    let to = from + 1;
+    const send = () => source.addUpdateRange(from * PLACEMENT_WORDS, (to - from) * PLACEMENT_WORDS);
+    for (const index of this.#unsent) {
+      if (index > to) {
+        send();
+        from = index;
+      }
+      to = index + 1;
+    }
+    send();
+    source.needsUpdate = true;
+    this.#unsent.length = 0;
   }
 
   #writeKey(index: number): void {

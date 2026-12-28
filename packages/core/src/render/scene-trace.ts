@@ -212,13 +212,14 @@ function flatten(
     const mirrored = mesh.matrixWorld.determinant() < 0;
     const triangles = Math.floor((index?.count ?? position.count) / 3);
     const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    // Read once: the owned engine builds a new array at each read.
+    const groups = Array.isArray(mesh.material) ? geometry.groups : [];
     for (let t = 0; t < triangles; t += 1) {
       let slot = 0;
       if (Array.isArray(mesh.material)) {
         const first = t * 3;
         slot =
-          geometry.groups.find((g) => first >= g.start && first < g.start + g.count)
-            ?.materialIndex ?? 0;
+          groups.find((g) => first >= g.start && first < g.start + g.count)?.materialIndex ?? 0;
       }
       const material = list[slot] ?? list[0];
       if (material === undefined) continue;

@@ -35,6 +35,11 @@ void* operator new(std::size_t bytes) {
 }
 void operator delete(void* memory) noexcept { std::free(memory); }
 void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
+// The library's temporary buffers (std::stable_sort) come from nothrow new and go to the delete above.
+// ASan replaces nothrow new on its own, so it has to be replaced here too, or the pair mismatches.
+void* operator new(std::size_t bytes, const std::nothrow_t&) noexcept {
+    try { return ::operator new(bytes); } catch (...) { return nullptr; }
+}
 
 namespace {
 

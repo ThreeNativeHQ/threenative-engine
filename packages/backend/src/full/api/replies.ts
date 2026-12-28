@@ -4,7 +4,7 @@
 // server); a reconnect rejects every call because the old session is gone.
 
 import { fromBinary } from "@bufbuild/protobuf";
-import { MmoError } from "../errors.js";
+import { BackendFullError } from "../errors.js";
 import { ServiceErrorSchema } from "../gen/common_pb.js";
 
 /** How long one channel 3 call waits for its reply frame. */
@@ -25,7 +25,7 @@ export class Replies {
       let waiter: Waiter | undefined;
       const timer = setTimeout(() => {
         if (waiter !== undefined) this.remove(type, waiter);
-        reject(new MmoError("timeout", `no ${type} reply within ${REPLY_TIMEOUT_MS} ms`));
+        reject(new BackendFullError("timeout", `no ${type} reply within ${REPLY_TIMEOUT_MS} ms`));
       }, REPLY_TIMEOUT_MS);
       waiter = { resolve, reject, timer };
       const queue = this.waiting.get(type) ?? [];
@@ -55,7 +55,7 @@ export class Replies {
    * Rejects the oldest waiting call for `type`; every call in flight when
    * `type` is empty (an older server's error, or a reconnect).
    */
-  fail(error: MmoError, type = ""): void {
+  fail(error: BackendFullError, type = ""): void {
     if (type !== "") {
       const waiter = this.waiting.get(type)?.shift();
       if (waiter === undefined) return;
@@ -82,8 +82,8 @@ export class Replies {
 
 /** One decoded `mmo.common.ServiceError` frame. */
 export interface ServiceErrorFrame {
-  /** The server code and message as the SDK's `MmoError`. */
-  error: MmoError;
+  /** The server code and message as the SDK's `BackendFullError`. */
+  error: BackendFullError;
   /** Reply frame type the error answers; empty from an older server. */
   replyType: string;
 }
@@ -93,12 +93,12 @@ export function serviceError(payload: Uint8Array): ServiceErrorFrame {
   try {
     const envelope = fromBinary(ServiceErrorSchema, payload);
     return {
-      error: new MmoError(envelope.code, envelope.message),
+      error: new BackendFullError(envelope.code, envelope.message),
       replyType: envelope.replyType,
     };
   } catch {
     return {
-      error: new MmoError("internal", "unreadable ServiceError"),
+      error: new BackendFullError("internal", "unreadable ServiceError"),
       replyType: "",
     };
   }

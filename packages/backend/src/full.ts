@@ -34,9 +34,14 @@ export {
   type LobbyParty,
   type LobbyPartyMember,
   type LobbyPresence,
+  type MatchEndpoint,
   Matchmaking,
   type MatchmakingEvents,
+  type PickSeat,
+  type PickView,
   type QueueState,
+  type RoomSeat,
+  type RoomView,
 } from "./full/api/matchmaking.js";
 export {
   Inventory,
@@ -60,6 +65,16 @@ export {
   type NotificationPreferences,
   Notifications,
 } from "./full/api/notifications.js";
+export {
+  type Leaderboard,
+  type LeaderboardEntry,
+  Leaderboards,
+  Matches,
+  type MatchSeat,
+  type OpenMatch,
+  type PlayerProfile,
+  Profile,
+} from "./full/api/player.js";
 export {
   type Friend,
   type Guild,
@@ -99,6 +114,7 @@ export {
   Auth,
   type ClientRuntime,
   type FederatedProvider,
+  type LoginStorage,
   type TokenStorage,
 } from "./full/auth.js";
 export {
@@ -109,11 +125,14 @@ export {
   type QueueStatus,
 } from "./full/characters.js";
 export {
+  type BackendClient,
+  type BackendClientOptions,
+  createBackendClient,
   createMmoClient,
   type MmoClient,
   type MmoClientOptions,
 } from "./full/client.js";
-export { MmoError } from "./full/errors.js";
+export { BackendFullError, MmoError } from "./full/errors.js";
 export type { CharacterRecord } from "./full/gen/character_pb.js";
 export { Lobby } from "./full/lobby.js";
 export { CharacterRecordSchema } from "./full/gen/character_pb.js";
@@ -131,6 +150,14 @@ export {
   type SessionEvent,
   type SessionEvents,
 } from "./full/session.js";
+export {
+  PlayerSession,
+  type SessionError,
+  type SessionErrorCode,
+  type SessionMatch,
+  type SessionPhase,
+  type SessionState,
+} from "./full/session-flow.js";
 export {
   connectTransport,
   type IMmoNetworkStats,

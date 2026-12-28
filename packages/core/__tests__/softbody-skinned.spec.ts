@@ -194,6 +194,52 @@ describe("skinned SoftBody3D helpers", () => {
     expect([...distance]).toEqual([0, 1, 3]);
   });
 
+  /** A square cloth with equal steps, so many vertices tie on distance. */
+  function squareCloth(side: number) {
+    const unique = new Float32Array(side * side * 3);
+    const edges = new Map<number, number[]>();
+    for (let v = 0; v < side * side; v++) {
+      const [x, y] = [v % side, Math.floor(v / side)];
+      unique.set([x, y, 0], v * 3);
+      const near: number[] = [];
+      if (x > 0) near.push(v - 1);
+      if (x < side - 1) near.push(v + 1);
+      if (y > 0) near.push(v - side);
+      if (y < side - 1) near.push(v + side);
+      edges.set(v, near);
+    }
+    return { unique, edges };
+  }
+
+  it("gives a tied vertex the anchor that a scan in vertex order gives it", () => {
+    const { unique, edges } = squareCloth(12);
+    const pins = new Set([0, 5, 11, 77, 140]);
+    const { anchor, distance } = buildTethers(unique, edges, (v) => pins.has(v));
+    const wantAnchor = Array.from(anchor, (_, v) => (pins.has(v) ? v : -1));
+    const want = wantAnchor.map((v) => (v < 0 ? Number.POSITIVE_INFINITY : 0));
+    const open = new Set(want.keys());
+    while (open.size > 0) {
+      const best = [...open].reduce((a, b) => ((want[b] as number) < (want[a] as number) ? b : a));
+      open.delete(best);
+      for (const n of edges.get(best) ?? [])
+        if ((want[best] as number) + 1 < (want[n] as number)) {
+          want[n] = (want[best] as number) + 1;
+          wantAnchor[n] = wantAnchor[best] as number;
+        }
+    }
+    expect([...distance]).toEqual(want);
+    expect([...anchor]).toEqual(wantAnchor);
+  });
+
+  it("tethers a dense cape without a scan of every vertex for each vertex", () => {
+    const { unique, edges } = squareCloth(220);
+    const from = performance.now();
+    const { distance } = buildTethers(unique, edges, (v) => v < 220);
+    // The scan takes more than 2 s here, the heap about 50 ms.
+    expect(performance.now() - from).toBeLessThan(1000);
+    expect(distance[220 * 220 - 1]).toBe(219);
+  });
+
   it("reads the mask from a colour channel or an array and fails closed on a missing channel", () => {
     const plane = new PlaneGeometry(1, 1, 1, 1);
     expect(readClothMask(plane, [1, 1, 0, 0], () => false).mask).toEqual(

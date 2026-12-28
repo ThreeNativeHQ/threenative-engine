@@ -48,6 +48,8 @@ export interface ICapabilityManifestEntry {
   readonly requires?: readonly string[];
   readonly supersedes: readonly string[];
   readonly deprecated?: readonly string[];
+  /** The shipped TypeScript that implements it; present only for a package that publishes `src`. */
+  readonly source?: string;
 }
 
 export interface IStarterKit {
@@ -95,6 +97,7 @@ interface ICapabilityCandidate extends IRawExport {
   readonly importPath: string;
   readonly kind: CapabilityKind;
   readonly members?: readonly string[];
+  readonly source?: string;
 }
 
 const EMPTY_DOCUMENTATION: IParsedDocumentation = {
@@ -809,6 +812,25 @@ function callableExportNames(
   return result;
 }
 
+/**
+ * The published TypeScript behind an export, as a path inside a game project. A game's debugger and
+ * stack traces name bundled `dist` chunks, so this is how an agent reads the implementation. Only a
+ * package whose `files` publish `src` gets one: any other path would not exist after an install.
+ */
+function shippedSource(root: string, declaration: ts.Declaration): string | undefined {
+  const file = path
+    .relative(root, path.resolve(declaration.getSourceFile().fileName))
+    .replaceAll("\\", "/");
+  const match = /^(packages\/[^/]+)\/(src\/.+\.ts)$/u.exec(file);
+  if (match === null) return undefined;
+  const manifest = JSON.parse(
+    readFileSync(path.join(root, match[1] as string, "package.json")),
+  ) as { files?: readonly string[]; name?: string };
+  return manifest.files?.includes("src/**/*.ts") === true
+    ? `node_modules/${manifest.name}/${match[2]}`
+    : undefined;
+}
+
 function packageExportCandidates(root: string): ICapabilityCandidate[] {
   const entries = capabilityPackageDirectories(root).flatMap(packageEntrySources);
   const sources = entries.map(({ source }) => source);
@@ -826,12 +848,14 @@ function packageExportCandidates(root: string): ICapabilityCandidate[] {
         source,
         symbol: entry.symbol,
       });
+      const shipped = shippedSource(root, entry.declaration);
       return [
         {
           ...entry,
           importPath: importPath(name, subpath),
           kind,
           ...(members === undefined ? {} : { members }),
+          ...(shipped === undefined ? {} : { source: shipped }),
           packageName: name,
         },
       ];
@@ -1075,6 +1099,7 @@ export function buildCapabilityManifest(
       ...(candidate.members === undefined ? {} : { members: candidate.members }),
       signature: signature(candidate.declaration),
       situations: candidate.documentation.situations,
+      ...(candidate.source === undefined ? {} : { source: candidate.source }),
       summary: candidate.documentation.summary || candidate.symbol,
       supersedes: candidate.documentation.supersedes,
       symbol: candidate.symbol,
@@ -1407,33 +1432,26 @@ export async function checkCapabilityScaffoldImports(
 
 const JSON_LINE_WIDTH = 100;
 
-function jsonIndent(level: number): string {
-  return " ".repeat(level * 2);
-}
-
-function serialiseJson(value: unknown, level: number, propertyPrefix = ""): string {
+/**
+ * One field per line and no indentation. The manifest ships in the core tarball, which has a hard
+ * size limit, and the indentation alone was 6.9 KB of it packed.
+ */
+function serialiseJson(value: unknown, propertyPrefix = ""): string {
   if (Array.isArray(value)) {
     const compact = `[${value.map((item) => JSON.stringify(item) ?? "null").join(", ")}]`;
-    if ((jsonIndent(level) + propertyPrefix + compact).length < JSON_LINE_WIDTH) return compact;
-    return `[
-${value.map((item) => `${jsonIndent(level + 1)}${serialiseJson(item, level + 1)}`).join(",\n")}
-${jsonIndent(level)}]`;
+    if ((propertyPrefix + compact).length < JSON_LINE_WIDTH) return compact;
+    return `[\n${value.map((item) => serialiseJson(item)).join(",\n")}\n]`;
   }
   if (typeof value !== "object" || value === null) return JSON.stringify(value) ?? "null";
-  const entries = Object.entries(value);
-  return `{
-${entries
-  .map(([key, item], index) => {
+  const fields = Object.entries(value).map(([key, item]) => {
     const prefix = `${JSON.stringify(key)}: `;
-    const comma = index === entries.length - 1 ? "" : ",";
-    return `${jsonIndent(level + 1)}${prefix}${serialiseJson(item, level + 1, prefix)}${comma}`;
-  })
-  .join("\n")}
-${jsonIndent(level)}}`;
+    return `${prefix}${serialiseJson(item, prefix)}`;
+  });
+  return `{\n${fields.join(",\n")}\n}`;
 }
 
 function serialiseManifest(manifest: ICapabilityManifest): string {
-  return `${serialiseJson(manifest, 0)}\n`;
+  return `${serialiseJson(manifest)}\n`;
 }
 
 export async function writeCapabilityManifest(root: string): Promise<ICapabilityManifest> {

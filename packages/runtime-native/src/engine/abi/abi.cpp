@@ -31,13 +31,17 @@
 #include <vector>
 
 #include "engine/abi/abi_internal.h"
+#include "engine/animation/mixer.h"
 #include "engine/animation/tick_batch.h"
 #include "engine/foundation/waste_counters.h"
 #include "engine/scene/geometry.h"
+#include "engine/scene/lights.h"
 #include "engine/scene/object3d.h"
 #include "engine/scene/nodes.h"
+#include "engine/scene/raycaster.h"
 #include "engine/abi/tsl_call.h"
 #include "engine/scene/material.h"
+#include "engine/scene/render_target.h"
 #include "engine/abi/bindings.h"
 #include "engine/foundation/handles.h"
 
@@ -48,6 +52,42 @@ extern "C" uint16_t tn_type_id(const char* name);
 
 // Lane "waste" counters (foundation/waste_counters.h), by their short name in this file.
 namespace waste = tn::engine::waste;
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#endif
+
+namespace {
+struct ConversionSample {
+    using Clock = std::chrono::steady_clock;
+    bool timing = false, counting = false;
+    Clock::duration elapsed{};
+    uint64_t calls = 0, callbacks = 0, bytes = 0, buffers = 0, lists = 0;
+};
+thread_local ConversionSample sample;
+}  // namespace
+
+// Benchmark-only controls. -1 disables, -2 counts, -3 times without counting.
+extern "C"
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+double tn_boundary_sample(int field) {
+    switch (field) {
+        case -1: case -2: case -3:
+            sample = {};
+            sample.counting = field == -2;
+            sample.timing = field == -3;
+            return 0;
+        case 0: return std::chrono::duration<double, std::milli>(sample.elapsed).count();
+        case 1: return double(sample.calls);
+        case 2: return double(sample.callbacks);
+        case 3: return double(sample.bytes);
+        case 4: return double(sample.buffers);
+        case 5: return double(sample.lists);
+        default: return -1;
+    }
+}
 
 namespace {
 
@@ -83,6 +123,20 @@ bool holdsObjects(const tn::binding::Object& object) {
         object.holdsObjects = std::find(std::begin(kMath), std::end(kMath), object.cls) == std::end(kMath);
     }
     return object.holdsObjects != 0;
+}
+
+enum HolderKind : int8_t { kOther, kNode, kMesh, kMixer, kTexture, kTarget };
+HolderKind holderKind(const tn::binding::Object& object) {
+    if (object.holderKind < 0) {
+        object.holderKind = kOther;
+        if (object.cls == "AnimationMixer") object.holderKind = kMixer;
+        else if (object.cls == "RenderTarget") object.holderKind = kTarget;
+        else if (object.cls == "Texture" || object.cls == "Data3DTexture" || object.cls == "CubeTexture")
+            object.holderKind = kTexture;
+        else if (tn::binding::isObject3DClass(object.cls))
+            object.holderKind = dynamic_cast<tn::engine::Mesh*>(static_cast<tn::engine::Object3D*>(object.ptr.get())) != nullptr ? kMesh : kNode;
+    }
+    return static_cast<HolderKind>(object.holderKind);
 }
 
 }  // namespace
@@ -125,13 +179,16 @@ struct tn_context : tn::binding::Store {
     uint64_t tslSerial = 0;  // names the uniforms and render textures tn_tsl_call makes
     tn::abi::TslScopes tslScopes;  // the bodies open while the game's TSL callbacks run
     std::vector<tn::binding::Object> values;  // by handle index
-    // (address, class) -> the one handle naming it: member aliases and shared objects. The class is
-    // part of the key because a first member shares its owner's address (Box3::min).
-    // address -> (class, handle) pairs: almost always one; the class tells a first member from its owner.
-    std::unordered_map<const void*, std::vector<std::pair<std::string, tn_handle_t>>> identities_;
-    std::unordered_map<const void*, tn_handle_t> primary_;  // an object's own handle, by address
-    std::unordered_map<const void*, std::shared_ptr<void>> owners_;  // an object pointer -> its record
-    // The shared_ptr copies the context itself holds (handle slots and owners_), by control block: an
+    // What the context knows of one object address, from its first handle to its last.
+    struct Record {
+        std::shared_ptr<void> owner;
+        tn_handle_t primary{};  // the object's own handle
+        // (class, handle) of member aliases and shared objects: almost always one. The class tells a first member
+        // from its owner, which has the same address (Box3::min).
+        std::vector<std::pair<std::string, tn_handle_t>> identities;
+    };
+    std::unordered_map<const void*, Record> records_;
+    // The shared_ptr copies the context itself holds (handle slots and record owners), by control block: an
     // object's use count minus these is what other engine objects hold (engineReferences).
     std::map<std::weak_ptr<void>, uint32_t, std::owner_less<>> ownCopies_;
     void ownCopy(const std::shared_ptr<void>& ptr, int delta) {
@@ -140,22 +197,58 @@ struct tn_context : tn::binding::Store {
         it->second += delta;
         if (it->second == 0) ownCopies_.erase(it);
     }
-    void setOwner(const void* address, std::shared_ptr<void> ptr) {
-        auto& owner = owners_[address];
-        ownCopy(owner, -1);
-        ownCopy(ptr, +1);
-        owner = std::move(ptr);
+    static bool sameOwner(const std::shared_ptr<void>& a, const std::shared_ptr<void>& b) {
+        return !a.owner_before(b) && !b.owner_before(a);
     }
-    void dropOwner(const void* address) {
-        const auto it = owners_.find(address);
-        if (it == owners_.end()) return;
-        ownCopy(it->second, -1);
-        owners_.erase(it);
+    // A handle slot and the owner record almost always start and stop holding one object together, so both
+    // copies move in one ownCopies_ search.
+    void addCopies(std::shared_ptr<void>& owner, const std::shared_ptr<void>& ptr) {
+        if (owner && sameOwner(owner, ptr)) return ownCopy(ptr, +1);
+        ownCopy(owner, -1);
+        owner = ptr;
+        ownCopy(ptr, +2);
+    }
+    // Empties the slot of a released handle. The record outlives it while another handle names the same address: a
+    // Ray and its first member, `origin`. That record is what adoptAlias reads for both.
+    void forget(tn_handle_t handle) {
+        if (handle.index >= values.size()) return;
+        tn::binding::Object& slot = values[handle.index];
+        if (slot.ptr) {
+            const auto it = records_.find(slot.ptr.get());
+            const auto lives = [&](const tn_handle_t& other) { return object(other) != nullptr; };
+            if (it == records_.end() || lives(it->second.primary) ||
+                std::any_of(it->second.identities.begin(), it->second.identities.end(), [&](const auto& known) { return lives(known.second); })) {
+                ownCopy(slot.ptr, -1);
+            } else {
+                const bool same = sameOwner(it->second.owner, slot.ptr);
+                if (!same) ownCopy(it->second.owner, -1);
+                ownCopy(slot.ptr, same ? -2 : -1);
+                records_.erase(it);
+            }
+        }
+        slot = tn::binding::Object{};
     }
     // Registry entries live for the process. Keep the registry's key, never the caller's method buffer.
     const tn::binding::ClassBinding* lastClass = nullptr;
     const std::pair<const std::string, tn::binding::Method>* lastMethod = nullptr;
-    tn::binding::Args scratchArgs;
+    // A nested callback can grow this deque without moving its caller's arguments.
+    struct Scratch {
+        tn::binding::Args generic;
+#ifndef __EMSCRIPTEN__
+        tn::binding::Args numbers[4], handle, floats;
+#endif
+    };
+    std::deque<Scratch> scratchArgs;
+    size_t argumentDepth = 0;
+    struct Arguments {
+        tn_context& context;
+        explicit Arguments(tn_context& c) : context(c) {
+            if (c.argumentDepth == c.scratchArgs.size()) c.scratchArgs.emplace_back();
+            ++c.argumentDepth;
+        }
+        Scratch& get() { return context.scratchArgs[context.argumentDepth - 1]; }
+        ~Arguments() { context.scratchArgs[--context.argumentDepth].generic.clear(); }
+    };
     std::string scratchText;                  // a returned string, valid until the next call
     std::deque<std::vector<tn_value_t>> scratchValues;
     std::deque<std::string> scratchStrings;
@@ -195,20 +288,20 @@ struct tn_context : tn::binding::Store {
         return tn::binding::Value{tn::binding::Value::Kind::Ref, 0, refText(h)};
     }
     tn::binding::Value adoptAlias(std::string cls, void* member, void* owner) override {
-        const auto held = owners_.find(owner);
-        if (held == owners_.end()) throw tn::binding::Unsupported{"this object is not one the caller owns"};
+        const auto held = records_.find(owner);
+        if (held == records_.end()) throw tn::binding::Unsupported{"this object is not one the caller owns"};
         // One handle per member address, so `object.position` is the same handle on every call. The
         // aliasing shared_ptr keeps the owner alive, so releasing the owner's handle first is safe.
-        return identity(std::move(cls), std::shared_ptr<void>(held->second, member), false);
+        return identity(std::move(cls), std::shared_ptr<void>(held->second.owner, member), false);
     }
     tn::binding::Value share(std::string cls, std::shared_ptr<void> shared) override {
         if (!shared) return tn::binding::Value{};
         waste::count(waste::counters().shareCalls);
         // An object the caller already holds answers its own handle (`mesh.geometry` is the
         // BoxGeometry it was built from), whatever class name the asking binding knows it by.
-        if (const auto known = primary_.find(shared.get()); known != primary_.end() && object(known->second) != nullptr) {
+        if (const auto known = records_.find(shared.get()); known != records_.end() && object(known->second.primary) != nullptr) {
             waste::count(waste::counters().shareHits);
-            return tn::binding::Value{tn::binding::Value::Kind::Ref, 0, refText(known->second)};
+            return tn::binding::Value{tn::binding::Value::Kind::Ref, 0, refText(known->second.primary)};
         }
         // Counted here, not in identity(): adoptAlias asks identity() too, and is not a share.
         bool minted = false;
@@ -218,20 +311,19 @@ struct tn_context : tn::binding::Store {
     }
     // The cached handle while its object lives; a released handle is replaced, never reused.
     tn::binding::Value identity(std::string cls, std::shared_ptr<void> ptr, bool primary, bool* minted = nullptr) {
-        auto& known = identities_[ptr.get()];
-        for (auto& [knownCls, handle] : known) {
-            if (knownCls != cls) continue;
-            if (object(handle) != nullptr) return tn::binding::Value{tn::binding::Value::Kind::Ref, 0, refText(handle)};
-            tn_handle_t h{};
-            if (minted != nullptr) *minted = true;
-            if (!hold(cls, std::move(ptr), h, primary)) throw tn::binding::Unsupported{"the catalog publishes no such class"};
-            handle = h;
-            return tn::binding::Value{tn::binding::Value::Kind::Ref, 0, refText(h)};
-        }
+        const void* const address = ptr.get();
+        if (const auto it = records_.find(address); it != records_.end())
+            for (const auto& [knownCls, handle] : it->second.identities)
+                if (knownCls == cls && object(handle) != nullptr)
+                    return tn::binding::Value{tn::binding::Value::Kind::Ref, 0, refText(handle)};
         tn_handle_t h{};
         if (minted != nullptr) *minted = true;
-        if (!hold(cls, std::move(ptr), h, primary)) throw tn::binding::Unsupported{"the catalog publishes no such class"};
-        known.emplace_back(std::move(cls), h);
+        Record* record = nullptr;
+        if (!hold(cls, std::move(ptr), h, primary, &record)) throw tn::binding::Unsupported{"the catalog publishes no such class"};
+        auto& known = record->identities;
+        const auto stale = std::find_if(known.begin(), known.end(), [&](const auto& entry) { return entry.first == cls; });
+        if (stale != known.end()) stale->second = h;
+        else known.emplace_back(std::move(cls), h);
         return tn::binding::Value{tn::binding::Value::Kind::Ref, 0, refText(h)};
     }
     // A callback argument as share() answers it: the object's live handle, minted again if the
@@ -253,22 +345,23 @@ struct tn_context : tn::binding::Store {
         if (object == nullptr) return {};
         // A borrowed object (no shared owner) has no handle to give.
         std::shared_ptr<const tn::engine::Object3D> shared = object->weak_from_this().lock();
-        return shared ? valueOf(std::string(object->type()), shared) : tn_value_t{};
+        return shared ? valueOf(std::string(tn::engine::bindingType(*object)), shared) : tn_value_t{};
     }
     std::vector<double> numbers(const tn::binding::Value& arg) override {
         return tn::binding::numbersOf(arg);
     }
     // `primary`: the handle names the object itself, not a member alias at the same address.
-    bool hold(std::string cls, std::shared_ptr<void> ptr, tn_handle_t& out, bool primary = true) {
+    bool hold(std::string cls, std::shared_ptr<void> ptr, tn_handle_t& out, bool primary = true, Record** held = nullptr) {
         const uint16_t type = tn_type_id(cls.c_str());
         if (type == 0) return false;
         const tn::engine::Handle h = objects.allocate(type);
         if (values.size() <= h.index) values.resize(h.index + 1);
-        setOwner(ptr.get(), ptr);
-        ownCopy(ptr, +1);
+        Record& record = records_[ptr.get()];
+        addCopies(record.owner, ptr);
         values[h.index] = tn::binding::Object{std::move(cls), std::move(ptr)};
         out = tn_handle_t{h.type, h.context, h.index, h.generation};
-        if (primary) primary_[values[h.index].ptr.get()] = out;
+        if (primary) record.primary = out;
+        if (held != nullptr) *held = &record;
         return true;
     }
 };
@@ -394,11 +487,15 @@ tn_status_t tn_context_destroy(tn_context_t* context, tn_diagnostic_t* diagnosti
 
 uint16_t tn_type_id(const char* name) {
     if (!name) return 0;
-    const std::string_view wanted(name);
-    for (const TypeEntry& entry : kTypes) {
-        if (entry.name == wanted) return entry.id;
-    }
-    return 0;
+    // Asked for every handle the context mints, so it is a lookup and not a walk of the catalog.
+    static const auto* const ids = [] {
+        auto* map = new std::unordered_map<std::string_view, uint16_t>;
+        map->reserve(kTypeCount);
+        for (const TypeEntry& entry : kTypes) map->emplace(entry.name, entry.id);
+        return map;
+    }();
+    const auto found = ids->find(name);
+    return found == ids->end() ? 0 : found->second;
 }
 
 tn_status_t tn_object_create(tn_context_t* context, uint16_t type, tn_handle_t* out_object,
@@ -420,9 +517,10 @@ tn_status_t tn_object_create(tn_context_t* context, uint16_t type, tn_handle_t* 
 static bool releasesNoOwnership(tn_context& context, tn_handle_t handle) {
     const tn::binding::Object* held = context.object(handle);
     if (held == nullptr || holdsObjects(*held)) return false;
-    const auto primary = context.primary_.find(held->ptr.get());
-    return primary != context.primary_.end() && primary->second.index == handle.index &&
-           primary->second.generation == handle.generation && primary->second.type == handle.type;
+    const auto record = context.records_.find(held->ptr.get());
+    if (record == context.records_.end()) return false;
+    const tn_handle_t& primary = record->second.primary;
+    return primary.index == handle.index && primary.generation == handle.generation && primary.type == handle.type;
 }
 
 uint32_t tn_ownership_epoch(void) { return static_cast<uint32_t>(tn::abi::ownershipEpoch()); }
@@ -430,6 +528,17 @@ uint32_t tn_ownership_epoch(void) { return static_cast<uint32_t>(tn::abi::owners
 void tn_object_engine_references(const tn_handle_t* objects, uint32_t count, uint32_t* out_counts) {
     if (!objects || !out_counts) return;
     for (uint32_t i = 0; i < count; ++i) out_counts[i] = tn::abi::engineReferences(objects[i]);
+}
+
+void tn_object_sole_holders(const tn_handle_t* objects, const tn_handle_t* candidates, uint32_t count, tn_handle_t* out_holders) {
+    if (!objects || !candidates || !out_holders) return;
+    for (uint32_t i = 0; i < count; ++i) out_holders[i] = tn::abi::soleHolder(objects[i], candidates[i]);
+}
+
+uint32_t tn_object_drawn_under(tn_handle_t root, tn_handle_t* out_drawn, uint32_t capacity) {
+    const std::vector<tn_handle_t> drawn = tn::abi::drawnUnder(root);
+    if (out_drawn) std::copy_n(drawn.begin(), std::min<size_t>(drawn.size(), capacity), out_drawn);
+    return static_cast<uint32_t>(drawn.size());
 }
 
 tn_status_t tn_object_release(tn_handle_t object, tn_diagnostic_t* diagnostic) {
@@ -443,26 +552,7 @@ tn_status_t tn_object_release(tn_handle_t object, tn_diagnostic_t* diagnostic) {
     if (!releasesNoOwnership(*context, object)) gOwnership.fetch_add(1, std::memory_order_relaxed);
     switch (context->release(handle)) {
         case tn::engine::HandleError::None:
-            if (object.index < context->values.size()) {
-                tn::binding::Object& slot = context->values[object.index];
-                // An alias of one of its members still holds the object, so the record outlives the
-                // handle that named it; the aliasing shared_ptr is what keeps it alive.
-                if (slot.ptr) {
-                    const void* address = slot.ptr.get();
-                    const auto lives = [&](const tn_handle_t& other) {
-                        return !(other.index == object.index && other.generation == object.generation && other.type == object.type) &&
-                               context->object(other) != nullptr;
-                    };
-                    bool shared = false;
-                    if (const auto known = context->identities_.find(address); known != context->identities_.end())
-                        for (const auto& [cls, other] : known->second) shared = shared || lives(other);
-                    if (const auto primary = context->primary_.find(address); primary != context->primary_.end())
-                        shared = shared || lives(primary->second);
-                    if (!shared) context->dropOwner(address);
-                }
-                context->ownCopy(slot.ptr, -1);
-                slot = tn::binding::Object{};
-            }
+            context->forget(object);
             return ok(diagnostic);
         case tn::engine::HandleError::Stale:
             return report(diagnostic, TN_ERROR_STALE_HANDLE, 0, "TN_HANDLE_STALE: the slot was reclaimed");
@@ -497,6 +587,7 @@ const tn::binding::ClassBinding& bindingOf(const tn::binding::Object& object) {
 bool toBinding(tn_context* context, const tn_value_t* in, uint32_t count, tn::binding::Args& out, unsigned depth = 0,
                bool keepBytes = false) {
     if (depth > 64 || (count && !in)) return false;
+    if (sample.counting && out.size() + count > out.capacity()) ++sample.buffers;
     out.reserve(out.size() + count);  // one allocation, not a growth step per argument
     using Kind = tn::binding::Value::Kind;
     for (uint32_t i = 0; i < count; ++i) {
@@ -516,6 +607,11 @@ bool toBinding(tn_context* context, const tn_value_t* in, uint32_t count, tn::bi
                 break;
             case TN_VALUE_NUMBERS:
                 if (!v.numbers && v.count) return false;
+                if (sample.counting && v.count) {
+                    ++sample.lists;
+                    ++sample.buffers;
+                    sample.bytes += v.count * sizeof(double);
+                }
                 out.push_back(tn::binding::Value::list(v.count ? std::vector<double>(v.numbers, v.numbers + v.count) : std::vector<double>{}));
                 // A typed array names its type in `text` (null-terminated), as `a:Uint16Array:` does.
                 if (v.text) out.back().text = v.text;
@@ -533,7 +629,14 @@ bool toBinding(tn_context* context, const tn_value_t* in, uint32_t count, tn::bi
                 const std::string_view bytes(static_cast<const char*>(v.bytes), size_t(v.count) * size);
                 out.push_back(tn::binding::Value{Kind::Numbers, 0, std::string(type)});
                 if (keepBytes) out.back().bytes = bytes;
-                else out.back().numbers = tn::binding::typedArrayNumbers(type, bytes);
+                else {
+                    if (sample.counting && v.count) {
+                        ++sample.buffers;
+                        ++sample.lists;
+                        sample.bytes += bytes.size();
+                    }
+                    out.back().numbers = tn::binding::typedArrayNumbers(type, bytes);
+                }
                 break;
             }
             case TN_VALUE_ARRAY: {
@@ -569,7 +672,8 @@ void numberArguments(tn::binding::Args& in) {
     for (size_t i = 0; i < in.size(); ++i) in[i].position = uint32_t(i + 1);
 }
 
-void fromBinding(tn_context* context, tn_handle_t self, const tn::binding::Value& in, tn_value_t* out, bool root = true) {
+template<class V>
+void fromBinding(tn_context* context, tn_handle_t self, V&& in, tn_value_t* out, bool root = true) {
     if (root) { context->scratchValues.clear(); context->scratchStrings.clear(); context->scratchArrays.clear(); }
     using Kind = tn::binding::Value::Kind;
     *out = tn_value_t{};
@@ -585,10 +689,10 @@ void fromBinding(tn_context* context, tn_handle_t self, const tn::binding::Value
             out->count = in.text.size();
             break;
         case Kind::Numbers:
-            context->scratchArrays.push_back(in.numbers);
+            context->scratchArrays.push_back(std::forward<V>(in).numbers);
             out->kind = TN_VALUE_NUMBERS;
             out->numbers = context->scratchArrays.back().data();
-            out->count = in.numbers.size();
+            out->count = context->scratchArrays.back().size();
             break;
         case Kind::Ref:
             out->kind = TN_VALUE_HANDLE;
@@ -615,6 +719,79 @@ void fromBinding(tn_context* context, tn_handle_t self, const tn::binding::Value
         case Kind::ShaderNode: break; // graph values use the in-process node bridge
         case Kind::Refs: break; // an argument shape only; no binding returns one
     }
+}
+
+// Keep the common shapes constructed. Each depth owns its slots, including a nested call of the same shape.
+const tn::binding::Args* methodArguments(tn_context* context, tn_context::Scratch& scratch,
+                                         const tn_value_t* args, uint32_t count) {
+    // The additional typed slots passed the desktop gate only. Wasm reuses the generic vector.
+#ifndef __EMSCRIPTEN__
+    using Kind = tn::binding::Value::Kind;
+    if (!count) return &scratch.generic;
+    if (count <= 4 && args[0].kind == TN_VALUE_NUMBER) {
+        auto& values = scratch.numbers[count - 1];
+        if (values.empty()) {
+            if (sample.counting) ++sample.buffers;
+            values.resize(count, tn::binding::Value{Kind::Number});
+            numberArguments(values);
+        }
+        for (uint32_t i = 0; i < count; ++i) {
+            if (args[i].kind != TN_VALUE_NUMBER) goto generic;
+            values[i].number = args[i].number;
+        }
+        return &values;
+    }
+    if (count == 1 && args[0].kind == TN_VALUE_HANDLE) {
+        auto& values = scratch.handle;
+        if (values.empty()) {
+            if (sample.counting) ++sample.buffers;
+            values.emplace_back(Kind::Ref).position = 1;
+        }
+        const auto h = args[0].handle;
+        values[0].text = h.context == context->objects.context() ? tn_context::refText(h) : "x";
+        return &values;
+    }
+    if (count == 1 && args->kind == TN_VALUE_BYTES && args->bytes && args->count && args->count <= 16 &&
+        args->text && std::strcmp(args->text, "Float32Array") == 0) {
+        auto& values = scratch.floats;
+        if (values.empty()) {
+            if (sample.counting) sample.buffers += 2;
+            values.emplace_back(Kind::Numbers, 0, "Float32Array").position = 1;
+            values[0].numbers.reserve(16);
+        }
+        auto& lanes = values[0].numbers;
+        if (sample.counting) sample.bytes += args->count * sizeof(float);
+        lanes.resize(args->count);
+        for (size_t i = 0; i < lanes.size(); ++i) {
+            float lane;
+            std::memcpy(&lane, static_cast<const char*>(args->bytes) + i * sizeof(float), sizeof(float));
+            lanes[i] = lane;
+        }
+        return &values;
+    }
+generic:
+#endif
+    if (!toBinding(context, args, count, scratch.generic)) return nullptr;
+    numberArguments(scratch.generic);
+    return &scratch.generic;
+}
+
+// Only the two conversions are timed. A callback can re-enter during method(), outside both intervals.
+tn_status_t invokeConverted(tn_context* context, tn_handle_t self, void* target, const tn::binding::Method& method,
+                            const tn_value_t* args, uint32_t count, tn_value_t* result, tn_diagnostic_t* diagnostic) {
+    using Clock = ConversionSample::Clock;
+    if (sample.counting) ++sample.calls;
+    const bool timed = sample.timing;
+    const auto start = timed ? Clock::now() : Clock::time_point{};
+    tn_context::Arguments frame(*context);
+    const auto* in = methodArguments(context, frame.get(), args, count);
+    if (!in) return report(diagnostic, TN_ERROR_INVALID_ARGUMENT, 0, "TN_ABI_VALUE: bad value kind");
+    if (timed) sample.elapsed += Clock::now() - start;
+    auto answer = method(target, *in, *context);
+    const auto returned = timed ? Clock::now() : Clock::time_point{};
+    fromBinding(context, self, std::move(answer), result);
+    if (timed) sample.elapsed += Clock::now() - returned;
+    return TN_OK;
 }
 
 // Every binding throw stops here: Unsupported becomes TN_ERROR_UNSUPPORTED with its reason,
@@ -649,6 +826,9 @@ std::mutex gHistogramLock;
 std::unordered_map<std::string, uint64_t, NameHash, std::equal_to<>> gHistogram;
 
 void crossed(std::string_view name) {
+#ifdef TN_TEST_BINDING_SITES
+    if (tn::abi::crossingTrace) tn::abi::crossingTrace(name);
+#endif
     gCrossings.fetch_add(1, std::memory_order_relaxed);
     if (!gHistogramOn.load(std::memory_order_relaxed)) return;
     const std::lock_guard<std::mutex> hold(gHistogramLock);
@@ -734,6 +914,8 @@ tn::binding::Object* objectOf(tn_handle_t handle) {
     return context ? context->object(handle) : nullptr;
 }
 
+size_t handleRecords(const tn_context_t* context) { return context->records_.size(); }
+
 uint32_t engineReferences(tn_handle_t handle) {
     tn_context* context = contextFor(handle.context);
     tn::binding::Object* object = context ? context->object(handle) : nullptr;
@@ -747,6 +929,85 @@ uint32_t engineReferences(tn_handle_t handle) {
     const auto* entry = static_cast<const Entry*>(object->ownEntry);
     const long others = entry->first.use_count() - static_cast<long>(entry->second);
     return others > 0 ? static_cast<uint32_t>(others) : 0;
+}
+
+bool holdsAlone(tn_handle_t holder, tn_handle_t handle) {
+    if (engineReferences(handle) != 1) return false;
+    const tn::binding::Object* kept = objectOf(handle);
+    const tn::binding::Object* by = objectOf(holder);
+    if (!by) return false;
+    // A child's one reference is its parent's: the parent takes one when it takes the child.
+    if (holderKind(*kept) == kNode || holderKind(*kept) == kMesh)
+        if (const auto* parent = static_cast<const engine::Object3D*>(kept->ptr.get())->parent) return parent == by->ptr.get();
+    if (holderKind(*by) == kMixer) return &static_cast<const engine::animation::AnimationMixer*>(by->ptr.get())->getRoot() == kept->ptr.get();
+    if (holderKind(*by) == kTarget && holderKind(*kept) == kTexture) {
+        const auto& pass = *static_cast<const engine::RenderTarget*>(by->ptr.get());
+        // Check membership as well as the weak hint. A texture cloned separately may carry a stale hint.
+        if (!pass.layerTexture) return false;
+        if (pass.layerTexture.get() == kept->ptr.get()) return true;
+        for (const auto& extra : pass.more)
+            if ((extra->layerTexture ? extra->layerTexture : extra->texture).get() == kept->ptr.get()) return true;
+        return false;
+    }
+    if (holderKind(*by) != kMesh) return false;
+    const auto* mesh = static_cast<const engine::Mesh*>(static_cast<const engine::Object3D*>(by->ptr.get()));
+    return mesh->geometry.get() == kept->ptr.get() || mesh->material.get() == kept->ptr.get();
+}
+
+bool partOf(tn_handle_t handle, tn_handle_t owner) {
+    const tn::binding::Object* part = objectOf(handle);
+    const tn::binding::Object* whole = objectOf(owner);
+    return part && whole && part != whole && tn_context::sameOwner(part->ptr, whole->ptr);
+}
+
+tn_handle_t soleHolder(tn_handle_t handle, tn_handle_t candidate) {
+    if (partOf(handle, candidate)) return candidate;
+    const tn::binding::Object* object = objectOf(handle);
+    if (object && (holderKind(*object) == kNode || holderKind(*object) == kMesh))
+        if (const auto* parent = static_cast<const engine::Object3D*>(object->ptr.get())->parent) {
+            const tn_context* context = contextFor(handle.context);
+            const auto known = context->records_.find(parent);
+            if (known == context->records_.end()) return {};
+            candidate = known->second.primary;
+        }
+    // The layer destination comes through a nested option, outside the adapter's direct argument list.
+    if (object && holderKind(*object) == kTexture)
+        if (auto pass = static_cast<const engine::Texture*>(object->ptr.get())->layerOwner.lock()) {
+            const tn_context* context = contextFor(handle.context);
+            const auto known = context->records_.find(pass.get());
+            if (known != context->records_.end()) candidate = known->second.primary;
+        }
+    return holdsAlone(candidate, handle) ? candidate : tn_handle_t{};
+}
+
+std::vector<tn_handle_t> drawnUnder(tn_handle_t root) {
+    const auto* object = objectOf(root);
+    if (!object || (holderKind(*object) != kNode && holderKind(*object) != kMesh)) return {};
+    const auto* context = contextFor(root.context);
+    std::vector<tn_handle_t> found;
+    // Clone also reaches detached LOD levels and both SpotLight subgraphs. They can
+    // intersect the normal child tree or lead back to the same light.
+    using Node = const engine::Object3D*;
+    std::vector<Node> pending{static_cast<Node>(object->ptr.get())};
+    std::unordered_set<Node> visited;
+    while (!pending.empty()) {
+        const auto* node = pending.back();
+        pending.pop_back();
+        if (!node || !visited.insert(node).second) continue;
+        if (const auto* lod = dynamic_cast<const engine::LOD*>(node))
+            for (const auto& level : lod->levels)
+                if (level.object && level.object->parent != node) pending.push_back(level.object);
+        if (const auto* spot = dynamic_cast<const engine::SpotLight*>(node)) {
+            if (spot->shadow) pending.push_back(spot->shadow->camera.get());
+            pending.push_back(spot->target.get());
+        }
+        pending.insert(pending.end(), node->children.rbegin(), node->children.rend());
+        const auto* mesh = dynamic_cast<const engine::Mesh*>(node);
+        if (!mesh) continue;
+        for (const void* drawn : {static_cast<const void*>(mesh->geometry.get()), static_cast<const void*>(mesh->material.get())})
+            if (const auto known = context->records_.find(drawn); known != context->records_.end()) found.push_back(known->second.primary);
+    }
+    return found;
 }
 
 struct ViewClaim {
@@ -798,22 +1059,7 @@ void dropHandle(tn_handle_t handle) {
     tn_context* context = contextFor(handle.context);
     if (!context) return;
     const tn::engine::Handle h{handle.type, handle.context, handle.index, handle.generation};
-    if (context->release(h) != tn::engine::HandleError::None || handle.index >= context->values.size()) return;
-    tn::binding::Object& slot = context->values[handle.index];
-    // Another live handle may name the same address (a Ray and its first member, `origin`): the owner
-    // record is what adoptAlias reads for both, so it stays while any of them lives.
-    const void* address = slot.ptr.get();
-    const auto lives = [&](const tn_handle_t& other) {
-        return !(other.index == handle.index && other.generation == handle.generation && other.type == handle.type) &&
-               context->object(other) != nullptr;
-    };
-    bool shared = false;
-    if (const auto known = context->identities_.find(address); known != context->identities_.end())
-        for (const auto& [cls, other] : known->second) shared = shared || lives(other);
-    if (const auto primary = context->primary_.find(address); primary != context->primary_.end()) shared = shared || lives(primary->second);
-    if (slot.ptr && !shared) context->dropOwner(address);
-    context->ownCopy(slot.ptr, -1);
-    slot = tn::binding::Object{};
+    if (context->release(h) == tn::engine::HandleError::None) context->forget(handle);
 }
 
 tn_handle_t shareObject(tn_context_t* context, std::string cls, std::shared_ptr<void> object) {
@@ -956,10 +1202,8 @@ tn_status_t invokeMethod(tn_handle_t self, MethodSlot& slot, const std::string& 
         slot = {&binding, &m->second};
     }
     return guarded(diagnostic, [&]() -> tn_status_t {
-        tn::binding::Args in;
-        if (!toBinding(context, args, count, in)) return report(diagnostic, TN_ERROR_INVALID_ARGUMENT, 0, "TN_ABI_VALUE: bad value kind");
-        numberArguments(in);
-        fromBinding(context, self, (*slot.method)(object->ptr.get(), in, *context), result);
+        const auto status = invokeConverted(context, self, object->ptr.get(), *slot.method, args, count, result, diagnostic);
+        if (status != TN_OK) return status;
         return ok(diagnostic);
     });
 }
@@ -1116,13 +1360,8 @@ tn_status_t tn_invoke(tn_handle_t self, const char* method, const tn_value_t* ar
         context->lastMethod = entry = &*found;
     }
     return guarded(diagnostic, [&]() -> tn_status_t {
-        // A callback can re-enter tn_invoke. Lend the capacity, keeping each call's values local.
-        tn::binding::Args in;
-        in.swap(context->scratchArgs);
-        if (!toBinding(context, args, arg_count, in)) return report(diagnostic, TN_ERROR_INVALID_ARGUMENT, 0, "TN_ABI_VALUE: bad value kind");
-        numberArguments(in);
-        void* target = object->ptr.get();
-        fromBinding(context, self, entry->second(target, in, *context), result);
+        const auto status = invokeConverted(context, self, object->ptr.get(), entry->second, args, arg_count, result, diagnostic);
+        if (status != TN_OK) return status;
 #ifdef __EMSCRIPTEN__
         if (std::strcmp(method, "clone") == 0 && result->kind == TN_VALUE_HANDLE) {
             if (auto* cloned = tn::abi::objectOf(result->handle); cloned && tn::binding::isObject3DClass(cloned->cls)) {
@@ -1131,8 +1370,6 @@ tn_status_t tn_invoke(tn_handle_t self, const char* method, const tn_value_t* ar
             }
         }
 #endif
-        in.clear();
-        in.swap(context->scratchArgs);
         return ok(diagnostic);
     });
 }
@@ -1235,6 +1472,7 @@ tn_status_t tn_set_callback(tn_handle_t self, const char* name, tn_object_callba
         });
         auto callback = std::make_shared<const std::function<bool(const tn::binding::Value&, std::string&)>>(
             [invoke, owner, context, self](const tn::binding::Value& value, std::string& error) {
+                if (sample.counting) ++sample.callbacks;
                 tn_value_t arg{};
                 fromBinding(context, self, value, &arg);
                 char message[512] = {};
@@ -1503,9 +1741,53 @@ extern "C" tn_status_t tn_tsl_compile(tn_handle_t material, const char* wgsl_pat
     return guarded(diagnostic, [&]() -> tn_status_t {
         namespace s = tn::engine::shader;
         s::VertexVariant variant;
-        variant.nodes.colorNode = tn::abi::shaderNode(material, "colorNode");
-        if (!variant.nodes.colorNode) return report(diagnostic, TN_ERROR_INVALID_STATE, 0, "TN_TSL_GRAPH_MISSING");
-        const auto programs = s::buildBasic(variant);
+        const auto* object = tn::abi::objectOf(material);
+        const bool lambert = object && object->cls == "MeshLambertNodeMaterial";
+        const bool phong = object && object->cls == "MeshPhongNodeMaterial";
+        if (lambert || phong) {
+            // Compile only graph inputs consumed by this pass. Shadow overrides,
+            // light selection and slots inherited from a PBR copy are not color graphs.
+            const auto& surface = *static_cast<const tn::engine::Material*>(object->ptr.get());
+            const auto& nodes = surface.nodes;
+            variant.unlit = s::unlitDiffuse(surface.lights, nodes.lightsNode);
+            auto& pass = variant.nodes;
+            pass.positionNode = nodes.positionNode;
+            pass.vertexNode = nodes.vertexNode;
+            pass.fragmentNode = nodes.fragmentNode;
+            pass.depthNode = nodes.depthNode;
+            pass.mrt = nodes.mrt;
+            pass.colorNode = nodes.colorNode;
+            pass.opacityNode = nodes.opacityNode;
+            if (!pass.fragmentNode) {
+                pass.emissiveNode = nodes.emissiveNode;
+                if (!variant.unlit) {
+                    pass.normalNode = nodes.normalNode;
+                    pass.aoNode = nodes.aoNode;
+                    if (surface.lights) {
+                        pass.lightMapNode = nodes.lightMapNode;
+                        variant.combine = s::litCombine(surface.combine);
+                        if (variant.combine != s::LitCombine::Unsupported) pass.envNode = nodes.envNode;
+                    }
+                }
+                if (phong && !variant.unlit) {
+                    pass.shininessNode = nodes.shininessNode;
+                    pass.specularNode = nodes.specularNode;
+                }
+                pass.backdropNode = nodes.backdropNode;
+                if (pass.backdropNode) pass.backdropAlphaNode = nodes.backdropAlphaNode;
+                pass.outputNode = nodes.outputNode;
+                pass.maskNode = nodes.maskNode;
+                pass.alphaTestNode = nodes.alphaTestNode;
+            }
+        } else {
+            variant.nodes.colorNode = tn::abi::shaderNode(material, "colorNode");
+        }
+        if (variant.nodes == s::MaterialNodes{})
+            return report(diagnostic, TN_ERROR_INVALID_STATE, 0, "TN_TSL_GRAPH_MISSING");
+        // As in RenderDatabase, a fragment override supplies the entire output.
+        const auto programs = variant.nodes.fragmentNode ? s::buildBasic(variant)
+                            : lambert ? s::buildLambert(variant)
+                            : phong ? s::buildPhong(variant) : s::buildBasic(variant);
         const auto vertex = s::WgslEmitter::emit(programs.vertex);
         const auto fragment = s::WgslEmitter::emit(programs.fragment, 1);
         if (!programs.diagnostics.empty() || !vertex.ok() || !fragment.ok())
@@ -1519,8 +1801,8 @@ extern "C" tn_status_t tn_tsl_compile(tn_handle_t material, const char* wgsl_pat
 // with a typed array over the attribute's own storage, so an element write is a write to the
 // attribute. The view leases the store, so it cannot reallocate under the view, until
 // tnw_attribute_view_release. out[0] is the data address, out[1] the element count, out[2] the
-// Scalar and out[3] the store's write count, which the view itself leaves: the JS side writes through
-// it only the copy it keeps. The result is the lease (0: not an attribute).
+// view tag (Scalar or 8 for Uint8ClampedArray) and out[3] the store's write count. The view itself
+// leaves that count unchanged. The result is the lease (0: not an attribute).
 extern "C" uintptr_t tnw_attribute_view(const tn_handle_t* attribute, uint64_t* out) {
     tn::binding::Object* object = attribute ? tn::abi::objectOf(*attribute) : nullptr;
     if (object == nullptr || out == nullptr) return 0;
@@ -1532,7 +1814,7 @@ extern "C" uintptr_t tnw_attribute_view(const tn_handle_t* attribute, uint64_t* 
     store->acquireLease();
     out[0] = reinterpret_cast<uintptr_t>(std::as_const(*store).data());
     out[1] = store->count();
-    out[2] = static_cast<uint64_t>(store->scalar());
+    out[2] = store->clamped() ? 8 : static_cast<uint64_t>(store->scalar());
     out[3] = store->writes();
     return reinterpret_cast<uintptr_t>(new std::shared_ptr<tn::engine::BufferStore>(std::move(store)));
 }
@@ -1634,6 +1916,25 @@ extern "C" tn_status_t tn_anim_tick(tn_context_t* context, const tn_handle_t* ha
             out[2] = (result[i].finished ? double(TN_ANIM_STATUS_FINISHED) : 0.0) +
                      (result[i].changed ? double(TN_ANIM_STATUS_CHANGED) : 0.0);
         }
+        return ok(diagnostic);
+    });
+}
+
+// One call poses a crowd whose clip times the game owns (include/threenative/abi/tn_anim.h).
+extern "C" tn_status_t tn_anim_pose(tn_context_t* context, const tn_handle_t* mixers, uint32_t count, double delta,
+                                    tn_diagnostic_t* diagnostic) {
+    if (!context || (count && !mixers)) return report(diagnostic, TN_ERROR_INVALID_ARGUMENT, 0, "TN_ANIM_ARGUMENT");
+    return guarded(diagnostic, [&]() -> tn_status_t {
+        namespace animation = tn::engine::animation;
+        std::vector<animation::AnimationMixer*> rigs;
+        rigs.reserve(count);
+        for (uint32_t i = 0; i < count; i++) {
+            tn::binding::Object* object = tn::abi::objectOf(mixers[i]);
+            if (object == nullptr || object->cls != "AnimationMixer")
+                return report(diagnostic, TN_ERROR_INVALID_HANDLE, 0, "TN_ANIM_MIXER_INVALID");
+            rigs.push_back(static_cast<animation::AnimationMixer*>(object->ptr.get()));
+        }
+        animation::poseMixers(rigs, delta);
         return ok(diagnostic);
     });
 }

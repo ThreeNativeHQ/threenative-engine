@@ -1,7 +1,19 @@
-import { BoxGeometry, Mesh, MeshBasicMaterial, Scene } from "three";
+import {
+  BoxGeometry,
+  Color,
+  DirectionalLight,
+  Group,
+  InstancedMesh,
+  Mesh,
+  MeshBasicMaterial,
+  type Object3D,
+  Scene,
+  SkinnedMesh,
+} from "three";
 import { PMREMNode } from "three/webgpu";
 import { describe, expect, test, vi } from "vitest";
 
+import { createPipelineCensus } from "../src/pipeline-census.js";
 import { StartupReadiness } from "../src/startup-readiness.js";
 import {
   type IWarmUpProgress,
@@ -86,6 +98,62 @@ test("retains the warm-up proof through a transform, but invalidates for materia
 
   original.material.needsUpdate = true;
   expect(unchanged()).toBe(false);
+});
+
+test("a mesh that was added, shown or changed needs a new warm-up, also with a known material", () => {
+  const scene = new Scene();
+  const geometry = new BoxGeometry();
+  const material = new MeshBasicMaterial();
+  const mesh = new InstancedMesh(geometry, material, 2);
+  const light = new DirectionalLight();
+  const hidden = new Group();
+  hidden.visible = false;
+  hidden.add(new Mesh(geometry, material));
+  scene.add(mesh, light, hidden);
+  const unchanged = observeWarmUpInputs(scene, () => []);
+  const during = (change: () => void, undo: () => void): boolean => {
+    change();
+    const same = unchanged();
+    undo();
+    expect(unchanged()).toBe(true);
+    return same;
+  };
+  const adds = (object: Object3D): boolean =>
+    during(
+      () => scene.add(object),
+      () => scene.remove(object),
+    );
+
+  const mirrored = new Mesh(geometry, material);
+  mirrored.scale.x = -1;
+  expect(adds(mirrored)).toBe(false);
+  expect(adds(new SkinnedMesh(geometry, material))).toBe(false);
+  const sets = <T extends object>(target: T, change: Partial<T>, undo: Partial<T>): boolean =>
+    during(
+      () => Object.assign(target, change),
+      () => Object.assign(target, undo),
+    );
+  expect(sets(hidden, { visible: true }, { visible: false })).toBe(false);
+  expect(sets(light, { castShadow: true }, { castShadow: false })).toBe(false);
+  expect(sets(mesh, { receiveShadow: true }, { receiveShadow: false })).toBe(false);
+  expect(sets(mesh, { geometry: geometry.clone() }, { geometry })).toBe(false);
+  expect(sets(mesh.layers, { mask: 9 }, { mask: 1 })).toBe(false);
+  expect(
+    during(
+      () => mesh.setColorAt(0, new Color()),
+      () => Object.assign(mesh, { instanceColor: null }),
+    ),
+  ).toBe(false);
+  // Lit materials are built for the lights that shine, so a light that goes counts too.
+  expect(sets(light, { visible: false }, { visible: true })).toBe(false);
+  expect(
+    during(
+      () => scene.remove(light),
+      () => scene.add(light),
+    ),
+  ).toBe(false);
+  // Hiding a mesh costs no pipeline.
+  expect(sets(mesh, { visible: false }, { visible: true })).toBe(true);
 });
 
 describe("scene warm-up", () => {
@@ -893,6 +961,30 @@ describe("scene warm-up", () => {
         uniquePipelines: 2,
         status: "incomplete",
       },
+    });
+  });
+
+  test("should count a native engine's pipelines from its own cache", async () => {
+    // The desktop player's backend: no creation hook to wrap, and the engine's cache answers for itself.
+    let engine = { creations: 4, failures: 0, pending: 0, uniquePrograms: 2 };
+    const census = createPipelineCensus({ kind: "webgpu" });
+    census.install({ pipelineCounts: () => engine });
+    const renderer = {
+      ...fakeRenderer(),
+      pipelineCensus: () => census.snapshot(),
+      compileAsync: () => {
+        engine = { creations: 11, failures: 0, pending: 0, uniquePrograms: 5 };
+        return Promise.resolve();
+      },
+    };
+    const report = await run(renderer, sceneOf(2), { yieldFrame: () => Promise.resolve() });
+    expect(report.observed).toEqual({
+      created: 7,
+      failed: 0,
+      pending: 0,
+      uniquePrograms: 3,
+      uniquePipelines: 7,
+      status: "complete",
     });
   });
 

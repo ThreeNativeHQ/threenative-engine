@@ -1,0 +1,53 @@
+diff --git a/packages/compiler/dist/backend/wasmgc/emitter.js b/packages/compiler/dist/backend/wasmgc/emitter.js
+index fe6b1d0..dfeb007 100644
+--- a/packages/compiler/dist/backend/wasmgc/emitter.js
++++ b/packages/compiler/dist/backend/wasmgc/emitter.js
+@@ -3332,12 +3332,14 @@ function emitModule(given, opts, setPhase) {
+         }
+         if (!tempsAvailable())
+             return m.call(toInt32Helper(), [e], i32);
+-        // Inside (-2^31, 2^31) ToInt32 is truncation toward zero (-0 and fractions included), which trunc_sat computes; the
+-        // general reduction (NaN, infinities, anything wider) stays out of line. Testing the range rather than whether the
+-        // value is already an integer keeps fractions (`(a / b) | 0`) on the inline path.
+-        const x = temp(f64), t = temp(i32);
+-        return m.block(null, [m.local.set(x, e), m.local.set(t, m.i32.trunc_s_sat.f64(m.local.get(x, f64))),
+-            m.if(m.f64.lt(m.f64.abs(m.local.get(x, f64)), m.f64.const(2147483648)), m.local.get(t, i32), m.call(toInt32Helper(), [m.local.get(x, f64)], i32))], i32);
++        // Below 2^63 ToInt32 is the low half of the truncation toward zero (-0 and fractions included; NaN gives 0), which
++        // trunc_sat computes in i64; a saturated result (2^63 and more, the infinities) reduces out of line. The test is one
++        // integer compare: a typed-array index pays it on every access.
++        const x = temp(f64), t = temp(binaryen.i64);
++        const i64 = m.i64.const;
++        return m.block(null, [m.local.set(x, e), m.local.set(t, m.i64.trunc_s_sat.f64(m.local.get(x, f64))),
++            // (both ends at once: t + 1 wraps the largest i64 to the smallest)
++            m.if(m.i64.gt_s(m.i64.add(m.local.get(t, binaryen.i64), i64(1n)), i64(-(2n ** 63n) + 1n)), m.i32.wrap(m.local.get(t, binaryen.i64)), m.call(toInt32Helper(), [m.local.get(x, f64)], i32))], i32);
+     };
+     const toInt32Helper = () => defineHelper("$toInt32", () => {
+         const x = () => m.local.get(0, f64), t = () => m.local.get(1, i32);
+@@ -10196,6 +10198,9 @@ function emitModule(given, opts, setPhase) {
+         return m.block(null, [m.local.set(a, expr(e.arr)), m.local.set(i, indexOf(e.index)),
+             m.if(m.i32.lt_u(I_(), rt.len(A_())), m.if(m.ref.is_null(rt.st(A_())), m.i32.const(SLOT_VALUE), m.array.get(rt.st(A_()), I_(), i32, false)), m.i32.const(SLOT_HOLE))], i32);
+     };
++    /** `arrayState(a, i) === VALUE` at the site: below the length (a negative index is past it, unsigned) and the
++     * array has no state array, or its byte says VALUE. */
++    const slotPresent = (rt, A_, I_) => m.if(m.i32.lt_u(I_(), rt.len(A_())), m.if(m.ref.is_null(rt.st(A_())), m.i32.const(1), m.i32.eq(m.array.get(rt.st(A_()), I_(), i32, false), m.i32.const(SLOT_VALUE))), m.i32.const(0));
+     /** `%arr.idxOr.*(a, i)` (the safe read `a[i]` of a typed array: the element, or undefined for a hole, present
+      * undefined or an index outside it) at its site, in a loop: the receiver and index evaluate once into locals (the
+      * index as an i32: an int index such as `i & 3` never round-trips through f64), the slot is present when the index
+@@ -10237,7 +10242,7 @@ function emitModule(given, opts, setPhase) {
+         fn.locals.set(iName, i);
+         (fn.i32 ??= new Map()).set(iName, "s");
+         const A_ = () => m.local.get(a, rt.arr), I_ = () => m.local.get(i, i32);
+-        const present = m.if(m.i32.lt_u(I_(), rt.len(A_())), m.if(m.ref.is_null(rt.st(A_())), m.i32.const(1), m.i32.eq(m.array.get(rt.st(A_()), I_(), i32, false), m.i32.const(SLOT_VALUE))), m.i32.const(0));
++        const present = slotPresent(rt, A_, I_);
+         const out = valueType(e.type);
+         // The present arm of `xs[i]!` is the bare element read: the index is the one just tested below the length, so it reads
+         // the backing store there (the generic arrayGet would clamp the index again).
+@@ -28674,7 +28679,7 @@ function emitModule(given, opts, setPhase) {
+                 const i = temp(i32);
+                 return withArr([
+                     m.local.set(i, indexOf(e.args[0])),
+-                    m.if(m.i32.eq(m.call(rt.state, [arr(), m.local.get(i, i32)], i32), m.i32.const(SLOT_VALUE)), m.array.get(rt.buf(arr()), m.local.get(i, i32), f64, false), m.f64.const(NaN)),
++                    m.if(slotPresent(rt, arr, () => m.local.get(i, i32)), m.array.get(rt.buf(arr()), m.local.get(i, i32), f64, false), m.f64.const(NaN)),
+                 ], f64);
+             }
+             case "indexOf":

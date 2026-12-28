@@ -43,6 +43,8 @@ prd_contract: v1
 - **The irradiance field path has no screen history** (Medium; UE 5.8.3: `Engine/Config/BaseScalability.ini`,
   comment at `[GlobalIlluminationQuality@1]`). Its stability comes from the world-space cache.
 
+**Secondary reference: ThreeRT** (MIT, `meshy-dev/ThreeRT@0526676`, checked 2026-12-23). Phase 1 can use its method: compare each moving frame with a converged frame of the same pose, and report the trail length in pixels. It has one test each for the [camera](https://github.com/meshy-dev/ThreeRT/blob/05266768a57a6e2f4016d973b5c5a2ae23f755b3/tools/bench-ghosting.ts), [objects](https://github.com/meshy-dev/ThreeRT/blob/05266768a57a6e2f4016d973b5c5a2ae23f755b3/tools/bench-object-ghosting.ts) and [lights](https://github.com/meshy-dev/ThreeRT/blob/05266768a57a6e2f4016d973b5c5a2ae23f755b3/tools/bench-temporal.ts). The scripts drive ThreeRT's own renderer, so only the method moves.
+
 ## Solution
 
 1. **Measure first (Phase 1).** Run every registered PRD-638 motion run (`pan`, this PRD's `neon`, and `door` and `occluder` from PRD-VQ-09 when they exist) on the current chain and on Unreal

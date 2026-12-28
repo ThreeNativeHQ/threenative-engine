@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { ShallowWaterField } from "../src/shallow-water-field.js";
 
@@ -195,5 +196,26 @@ describe("ShallowWaterField", () => {
     // The band that scrolled in arrives dry; what scrolled out has left.
     expect(water.surfaceAt(11.5, 0)).toBeUndefined();
     expect(water.volume()).toBeCloseTo(24, 4);
+  });
+});
+
+describe("ShallowWaterField step results", () => {
+  it("keeps every depth and velocity bit of a wet and dry run", () => {
+    const field = new ShallowWaterField({
+      ground: { heightAt: (x, z) => Math.sin(x * 0.2) * 0.4 + Math.cos(z * 0.13) * 0.3 },
+      resolution: 64,
+      size: 32,
+    });
+    field.source(-5, -5, 8, 900);
+    for (let i = 0; i < 100; i++) field.advance(1 / 60);
+    field.displace(2, 2, 3, 20);
+    for (let i = 0; i < 400; i++) {
+      field.advance(1 / 60);
+      if (i % 100 === 50) field.recenter(field.centerX + 1, field.centerZ);
+    }
+    const hash = createHash("sha1");
+    for (const cells of [field.depth, field.velocityX, field.velocityZ])
+      hash.update(new Uint8Array(cells.buffer));
+    expect(hash.digest("hex")).toBe("d7e0a8e3c434a9b857b64861643e5e1d7c664d39");
   });
 });

@@ -110,6 +110,14 @@ export interface IPipelineCensusCounts {
   readonly directCreations?: number;
 }
 
+/** What an engine with its own pipeline cache answers where no creation hook can see its pipelines. */
+export interface IEnginePipelineCounts {
+  readonly creations: number;
+  readonly failures: number;
+  readonly pending: number;
+  readonly uniquePrograms: number;
+}
+
 export interface IPipelineCensus {
   readonly version: typeof PIPELINE_CENSUS_VERSION;
   readonly complete: boolean;
@@ -155,6 +163,8 @@ export interface IPipelineCensus {
     };
   }[];
   readonly counts: IPipelineCensusCounts;
+  /** Present on a renderer whose pipelines no hook observes but whose engine counts them itself. */
+  readonly engineCounts?: IEnginePipelineCounts;
   readonly events: readonly IPipelineCensusEvent[];
   /** False when this renderer has no Three NodeManager observation. */
   readonly nodeBuildsObserved?: false;
@@ -208,6 +218,8 @@ interface IBackendLike {
   device?: unknown;
   /** Actual device when the backend's public device entry is a facade. */
   pipelineCensusDevice?: unknown;
+  /** The engine's own pipeline cache, on a backend that creates its pipelines outside JavaScript. */
+  pipelineCounts?: () => IEnginePipelineCounts | undefined;
 }
 
 /** The device methods that turn a descriptor into a real GPU object. */
@@ -362,6 +374,7 @@ export class PipelineCensus {
   #deviceObserved = false;
   #overflowed = false;
   #unsupported = false;
+  #engineCounts: (() => IEnginePipelineCounts | undefined) | undefined;
   #firstPresentMs: number | undefined;
   #eventsSettledAtFirstPresent = 0;
   #firstSceneDraw: IPipelineCensus["firstSceneDraw"];
@@ -429,6 +442,7 @@ export class PipelineCensus {
       this.#installed.push(installed);
     } else {
       this.#unsupported = true;
+      this.#engineCounts = backend.pipelineCounts;
     }
     return () => {
       this.#restoreDevices(backend);
@@ -847,6 +861,7 @@ export class PipelineCensus {
     if (this.#creations !== this.#events.length + this.#dropped)
       incompleteReasons.push("observed creation count does not reconcile with recorded events");
     const events = this.#events.map((event) => freezeEvent(event));
+    const engineCounts = this.#engineCounts?.();
     return {
       version: PIPELINE_CENSUS_VERSION,
       complete: incompleteReasons.length === 0 && this.#creations > 0,
@@ -902,6 +917,7 @@ export class PipelineCensus {
         nodeBuilds: this.#nodeBuilds,
         ...this.#deviceCounts(),
       },
+      ...(engineCounts === undefined ? {} : { engineCounts }),
       events,
       ...(this.#hasNodeBuilderObservation ? {} : { nodeBuildsObserved: false as const }),
       ...(this.#nodeBuildEvents.length === 0 && this.#nodeBuilds === 0
@@ -1399,16 +1415,21 @@ function utf8Bytes(value: string): number {
 
 /** Stable non-cryptographic identity; the full shader is intentionally never retained. */
 function hashText(value: string): string {
-  let hash = 0xcbf29ce484222325n;
+  // 64-bit FNV-1a in two halves: a big integer for each byte took 50 ms of a large level's load.
+  let high = 0xcbf29ce4;
+  let low = 0x84222325;
   const bytes =
     typeof TextEncoder !== "undefined"
       ? new TextEncoder().encode(value)
       : [...unescape(encodeURIComponent(value))].map((character) => character.charCodeAt(0));
   for (const byte of bytes) {
-    hash ^= BigInt(byte);
-    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+    // The prime is 2^40 + 435.
+    const mixed = (low ^ byte) >>> 0;
+    const product = mixed * 435;
+    high = (high * 435 + Math.floor(product / 0x100000000) + ((mixed << 8) >>> 0)) >>> 0;
+    low = product >>> 0;
   }
-  return hash.toString(16).padStart(16, "0");
+  return high.toString(16).padStart(8, "0") + low.toString(16).padStart(8, "0");
 }
 
 function isPromiseLike(value: unknown): value is PromiseLike<unknown> {

@@ -11,10 +11,11 @@ while the game owns gameplay and the Three.js scene.
 
 ## Install
 
-Install the package with its peer dependencies:
+Start from a kit with a React HUD, such as the default `starter`. It has this package, the React and
+Tailwind plugins, and the `src/ui/main.tsx` entry that native builds load:
 
 ```sh
-pnpm add @threenative/ui @threenative/core react react-dom three
+pnpm create threenative my-game
 ```
 
 ## Example

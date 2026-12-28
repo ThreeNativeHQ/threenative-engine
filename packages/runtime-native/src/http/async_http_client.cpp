@@ -104,6 +104,7 @@ struct AsyncHttpClientImpl {
     uv_timer_t timeoutTimer;
     bool initialized = false;
     int activeRequests = 0;
+    bool shuttingDown = false;
 
     // Map from socket fd to SocketContext
     std::unordered_map<curl_socket_t, std::unique_ptr<SocketContext>> sockets;
@@ -486,6 +487,8 @@ void AsyncHttpClient::init() {
 
 void AsyncHttpClient::shutdown() {
     if (!impl_->initialized) return;
+    // A cancel callback may retry. Nothing can run that retry, and answering it here would recurse.
+    impl_->shuttingDown = true;
 
     // Cancel all pending requests
     for (auto& [easy, ctx] : impl_->requests) {
@@ -517,7 +520,8 @@ void AsyncHttpClient::shutdown() {
     // Close all socket handles
     for (auto& [fd, sockCtx] : impl_->sockets) {
         uv_poll_stop(&sockCtx->poll);
-        uv_close(reinterpret_cast<uv_handle_t*>(&sockCtx->poll), nullptr);
+        // The loop holds the handle until EventLoop drains it: the close callback frees it.
+        uv_close(reinterpret_cast<uv_handle_t*>(&sockCtx.release()->poll), onPollCloseCallback);
     }
     impl_->sockets.clear();
 
@@ -535,6 +539,7 @@ void AsyncHttpClient::shutdown() {
 
     impl_->initialized = false;
     impl_->activeRequests = 0;
+    impl_->shuttingDown = false;
     std::cout << "[AsyncHttp] Shutdown complete" << std::endl;
 }
 
@@ -560,6 +565,7 @@ void AsyncHttpClient::request(const std::string& method,
                               const std::vector<uint8_t>& body,
                               AsyncHttpCallback callback,
                               const HttpOptions& options) {
+    if (impl_->shuttingDown) return;
     // Auto-initialize if needed
     if (!impl_->initialized) {
         init();
@@ -666,6 +672,7 @@ uint32_t AsyncHttpClient::openStream(const std::string& method,
                                      const std::vector<uint8_t>& body,
                                      HttpStreamCallback callback,
                                      const HttpOptions& options) {
+    if (impl_->shuttingDown) return 0;
     if (!impl_->initialized) init();
     auto ctx = std::make_unique<StreamContext>();
     ctx->id = impl_->nextStreamId++;

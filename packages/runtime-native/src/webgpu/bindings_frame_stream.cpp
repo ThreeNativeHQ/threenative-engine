@@ -292,7 +292,13 @@ static bool replayFrameRecords(BindingsState* state, const uint8_t* data, size_t
     uint32_t seen = 0;
     uint32_t replaySubmits = 0;
     std::vector<ReplayOpTiming> opTiming(kFrameOpCount);
-    const auto replayBegin = std::chrono::steady_clock::now();
+    uint64_t clockReads = 0;
+    const auto readClock = [&clockReads]() {
+        ++clockReads;
+        return std::chrono::steady_clock::now();
+    };
+    const auto replayBegin = readClock();
+    auto opBegin = replayBegin;
     while (r.cursor < declaredBytes && r.ok) {
         const size_t start = r.cursor;
         uint32_t opcode = 0;
@@ -320,7 +326,6 @@ static bool replayFrameRecords(BindingsState* state, const uint8_t* data, size_t
             state->profiling.frameOpStreamLastOrder.emplace_back(kFrameOpNames[opcode]);
         }
         seen += 1;
-        const auto opBegin = std::chrono::steady_clock::now();
 #if TN_ANDROID_JS_PROFILE
         const auto opProfileStart = beginProfiledBinding();
 #endif
@@ -903,7 +908,7 @@ static bool replayFrameRecords(BindingsState* state, const uint8_t* data, size_t
                     fail("upload payload exceeds record");
                     break;
                 }
-                flushUploadStaging(state);
+                // No staging flush: the batch holds buffer copies only, and they read no texture.
                 if (state->profiling.frameOpStreamNativeCallObserver)
                     state->profiling.frameOpStreamNativeCallObserver("writeTexture");
                 wgpuQueueWriteTexture(state->queue, &d, data + r.cursor, n, &l, &z);
@@ -912,7 +917,8 @@ static bool replayFrameRecords(BindingsState* state, const uint8_t* data, size_t
             }
             case TN_FRAME_OP_COPY_EXTERNAL_IMAGE_TO_TEXTURE: {
                 const uint32_t sourceWidth = r.u32(), sourceHeight = r.u32(), originX = r.u32();
-                const uint32_t originY = r.u32(), flipY = r.u32();
+                const uint32_t originY = r.u32(), flags = r.u32();
+                const bool flipY = flags & 1, premultiply = flags & 2;
                 if (!r.ok)
                     break;
                 WGPUImageCopyTexture_Compat d{};
@@ -946,10 +952,23 @@ static bool replayFrameRecords(BindingsState* state, const uint8_t* data, size_t
                                 data + r.cursor + (uint64_t(sourceY) * sourceWidth + originX) * 4,
                                 uint64_t(z.width) * 4);
                 }
+                // The source is RGBA, as for the direct call (bindings.cpp).
+                const WGPUTextureFormat format = wgpuTextureGetFormat(d.texture);
+                const bool swapRB = format == WGPUTextureFormat_BGRA8Unorm ||
+                                    format == WGPUTextureFormat_BGRA8UnormSrgb;
+                if (premultiply || swapRB) {
+                    for (size_t i = 0; i + 3 < cropped.size(); i += 4) {
+                        if (premultiply) {
+                            const uint32_t a = cropped[i + 3];
+                            for (int c = 0; c < 3; c++) cropped[i + c] = uint8_t((cropped[i + c] * a + 127) / 255);
+                        }
+                        if (swapRB) std::swap(cropped[i], cropped[i + 2]);
+                    }
+                }
                 WGPUTextureDataLayout_Compat l{};
                 l.bytesPerRow = z.width * 4;
                 l.rowsPerImage = z.height;
-                flushUploadStaging(state);
+                // No staging flush: the batch holds buffer copies only, and they read no texture.
                 if (state->profiling.frameOpStreamNativeCallObserver)
                     state->profiling.frameOpStreamNativeCallObserver("writeTexture");
                 wgpuQueueWriteTexture(state->queue, &d, cropped.data(), cropped.size(), &l, &z);
@@ -1036,8 +1055,11 @@ static bool replayFrameRecords(BindingsState* state, const uint8_t* data, size_t
             default: break;
         }
 #endif
-        opTiming[opcode].ns += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                   std::chrono::steady_clock::now() - opBegin).count());
+        // One clock read per record: the end of this record is the start of the next.
+        const auto opEnd = readClock();
+        opTiming[opcode].ns += static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(opEnd - opBegin).count());
+        opBegin = opEnd;
         opTiming[opcode].count += 1;
         if (!r.ok) break;
         if (r.cursor > r.recordEnd) { fail("record length mismatch"); break; }
@@ -1050,8 +1072,8 @@ static bool replayFrameRecords(BindingsState* state, const uint8_t* data, size_t
     flushUploadStaging(state);
     state->profiling.frameOpStreamLastOpCount = seen;
     const uint64_t replayNs = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - replayBegin)
-            .count());
+        std::chrono::duration_cast<std::chrono::nanoseconds>(readClock() - replayBegin).count());
+    state->profiling.frameOpStreamClockReads += clockReads;
     if (replayNs >= kSlowReplayNs)
         reportSlowReplay(replayNs, opTiming, kFrameOpNames, kFrameOpCount, seen);
     // Finished, unsubmitted buffers are valid discarded work; only recording objects remain open.

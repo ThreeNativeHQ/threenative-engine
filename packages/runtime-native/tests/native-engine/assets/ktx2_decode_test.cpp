@@ -33,10 +33,10 @@ bool solid(const Material& material, const char* slot, int r, int g, int b) {
     const auto found = material.maps.find(slot);
     if (found == material.maps.end() || !found->second) return std::printf("%s: no texture\n", slot), false;
     const Texture& texture = *found->second;
-    if (texture.width != 8 || texture.height != 8 || texture.data.size() != 8 * 8 * 4)
-        return std::printf("%s: %ux%u, %zu bytes\n", slot, texture.width, texture.height, texture.data.size()), false;
-    for (std::size_t i = 0; i < texture.data.size(); i += 4) {
-        const uint8_t* t = &texture.data[i];
+    if (texture.width() != 8 || texture.height() != 8 || texture.data().size() != 8 * 8 * 4)
+        return std::printf("%s: %ux%u, %zu bytes\n", slot, texture.width(), texture.height(), texture.data().size()), false;
+    for (std::size_t i = 0; i < texture.data().size(); i += 4) {
+        const uint8_t* t = &texture.data()[i];
         if (std::abs(t[0] - r) > 8 || std::abs(t[1] - g) > 8 || std::abs(t[2] - b) > 8 || t[3] != 255)
             return std::printf("%s texel %zu: %u %u %u %u\n", slot, i / 4, t[0], t[1], t[2], t[3]), false;
     }

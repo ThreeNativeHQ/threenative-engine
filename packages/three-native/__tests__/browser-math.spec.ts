@@ -441,6 +441,27 @@ describe("three's math values on the browser back end", () => {
     expect(calls.slice(before).filter((call) => /^(invoke|get|set) /u.test(call))).toEqual([]);
   });
 
+  it("keeps retained texture matrix elements live after a native UV update", () => {
+    const { runtime, heap } = memoryRuntime();
+    const { classes } = defineBrowserClasses(registry, {
+      ...runtime,
+      heapF64: () => heap,
+      get(self, key) {
+        return key === "matrix" ? runtime.construct("Matrix3", []) : runtime.get(self, key);
+      },
+    });
+    const texture = new (classes.Texture as new () => { matrix: { elements: number[] } })();
+    const held = texture.matrix.elements;
+    const [offset = 0] = registry.classes.Matrix3?.fields?.elements ?? [];
+    const at = (64 + offset) / 8 + 6;
+    heap[at] = 0.625;
+    expect(held[6]).toBe(0.625);
+    expect(Object.getOwnPropertyDescriptor(held, "6")?.value).toBe(0.625);
+    expect(held.map((v) => v * 2)[6]).toBe(1.25);
+    held[6] = -0.25;
+    expect(heap[at]).toBe(-0.25);
+  });
+
   it("reads an engine matrix's elements off the heap view, with no copy call (Lantern Vale reads ~700 a frame)", () => {
     const { runtime, heap } = memoryRuntime();
     let copies = 0;
@@ -469,6 +490,14 @@ describe("three's math values on the browser back end", () => {
     for (let i = 0; i < 100; i++) void matrix.elements;
     expect(copies).toBe(0);
     expect([...matrix.elements]).toEqual(values);
+    const held = matrix.elements;
+    for (let i = 0; i < 16; i++) {
+      heap[(64 + offset) / 8 + i] = i + 19;
+      expect(held[i]).toBe(i + 19);
+      expect(Object.getOwnPropertyDescriptor(held, String(i))?.value).toBe(i + 19);
+    }
+    expect(held).toBe(matrix.elements);
+    expect(copies).toBe(0);
     heap[(64 + offset) / 8 + 12] = 7; // the engine moved it: the next read sees it
     expect(matrix.elements[12]).toBe(7);
   });

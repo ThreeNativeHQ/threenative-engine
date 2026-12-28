@@ -271,8 +271,8 @@ describe("asset library server", () => {
       "api/catalog",
     );
     const vfx = body.elements.filter((e) => e.id.startsWith("vfx:"));
-    // 46 particle recipes (PRD-917) and 14 volumes (PRD-1028).
-    expect(vfx).toHaveLength(60);
+    // 46 particle recipes (PRD-917), 14 volumes (PRD-1028) and the distant smoke (#1016).
+    expect(vfx).toHaveLength(61);
     expect(vfx.every((e) => e.kind === "story")).toBe(true);
     expect(vfx.find((e) => e.id === "vfx:createHealingAura")?.name).toBe("Healing Aura");
     expect(vfx.find((e) => e.id === "vfx:createLavaFlow")?.name).toBe("Lava Flow");

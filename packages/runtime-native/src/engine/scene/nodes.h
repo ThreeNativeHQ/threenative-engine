@@ -7,6 +7,8 @@
 // expose them as three's single background property.
 
 #include <memory>
+#include <optional>
+#include <map>
 #include <vector>
 #include <string_view>
 
@@ -18,6 +20,7 @@
 
 namespace tn::engine {
 
+class Plane;
 class BufferGeometry;
 class Material;
 class Texture;
@@ -70,6 +73,25 @@ class Group : public Object3D {
     [[nodiscard]] std::string_view type() const override { return "Group"; }
 };
 
+/** r188 ClippingGroup inherits Group.copy. Existing settings survive copy and clones start fresh. */
+class ClippingGroup : public Group {
+  public:
+    [[nodiscard]] std::string_view type() const override { return "ClippingGroup"; }
+    bool enabled = true;
+    bool clipIntersection = false;
+    bool clipShadows = false;
+    std::vector<std::shared_ptr<Plane>> clippingPlanes;
+};
+
+/** three/webgpu's BundleGroup state. The renderer still traverses the group normally. */
+class BundleGroup : public Group {
+  public:
+    BundleGroup() { isStatic = true; }
+    [[nodiscard]] std::string_view type() const override { return "BundleGroup"; }
+    double version = 0;
+    void needsUpdate(bool dirty);
+};
+
 /** three's Mesh: an Object3D that also carries a geometry and a material. */
 class Mesh : public Object3D {
   public:
@@ -80,13 +102,12 @@ class Mesh : public Object3D {
     }
 
     /** three's updateMorphTargets: one zero influence per morph target the geometry carries. */
-    void updateMorphTargets() {
-        morphTargetInfluences.clear();
-        if (!geometry) return;
-        const std::size_t count = !geometry->morphPositions.empty() ? geometry->morphPositions.size()
-                                                                     : geometry->morphNormals.size();
-        morphTargetInfluences.assign(count, 0.0);
-    }
+    virtual void updateMorphTargets();
+    bool materialArray = false;
+    // A plain Object3D source lacks these fields. Preserve undefined separately from explicit null.
+    bool missingGeometry = false, missingMaterial = false, missingCount = false, hasInfluences = false;
+    std::optional<std::map<std::string, size_t>> morphTargetDictionary;
+    uint64_t dictionaryRevision = 0;
     /** three r185's Mesh.count: one draw for a plain mesh, overridden by InstancedMesh/Sprite instance counts. */
     double count = 1;
     std::vector<double> morphTargetInfluences;
@@ -136,6 +157,7 @@ public:
     [[nodiscard]] virtual bool segments() const { return false; }
     /** three's LineLoop closes the last vertex back to the first in raycast. */
     [[nodiscard]] virtual bool loop() const { return false; }
+    virtual Line& computeLineDistances();
     /** three's Line.raycast: each segment within the raycaster's line threshold of the ray. */
     bool raycast(const Raycaster& caster, std::vector<Intersection>& hits) override;
 };
@@ -146,6 +168,7 @@ public:
     using Line::Line;
     [[nodiscard]] std::string_view type() const override { return "LineSegments"; }
     [[nodiscard]] bool segments() const override { return true; }
+    LineSegments& computeLineDistances() override;
 };
 
 /**
@@ -180,6 +203,8 @@ class Sprite : public Mesh {
 public:
     explicit Sprite(std::shared_ptr<Material> material = {});
     [[nodiscard]] std::string_view type() const override { return "Sprite"; }
+    bool raycast(const Raycaster& caster, std::vector<Intersection>& hits) override;
+    Matrix4 modelViewMatrix;
     Vector2 center{0.5, 0.5};
     uint32_t count = 1;
 };
@@ -192,6 +217,8 @@ public:
  */
 class InstancedMesh : public Mesh {
   public:
+    void updateMorphTargets() override;
+    void dispose(bool (*listenerFailed)() = nullptr);
     InstancedMesh(std::shared_ptr<BufferGeometry> geometry, std::shared_ptr<Material> material, uint32_t count);
 
     [[nodiscard]] std::string_view type() const override { return "InstancedMesh"; }
@@ -235,16 +262,25 @@ class InstancedMesh : public Mesh {
  */
 class BatchedMesh : public Mesh {
   public:
-    BatchedMesh(uint32_t maxInstanceCount, uint32_t maxVertexCount, uint32_t maxIndexCount,
+    BatchedMesh(std::optional<uint32_t> maxInstanceCount, uint32_t maxVertexCount, uint32_t maxIndexCount,
                 std::shared_ptr<Material> material);
 
     [[nodiscard]] std::string_view type() const override { return "BatchedMesh"; }
+    bool raycast(const Raycaster& caster, std::vector<Intersection>& hits) override;
+
+    std::shared_ptr<Box3> boundingBox;
+    std::shared_ptr<Sphere> boundingSphere;
+    void computeBoundingBox();
+    void computeBoundingSphere();
 
     /** three's addGeometry: the geometry's id; refuses a geometry past the reserved buffer sizes. */
     uint32_t addGeometry(const BufferGeometry& geometry, int64_t reservedVertexCount = -1,
                          int64_t reservedIndexCount = -1);
     /** three's addInstance: an identity-matrix, white, visible instance of `geometryId`, a freed id first. */
     uint32_t addInstance(uint32_t geometryId);
+    [[nodiscard]] uint32_t getGeometryIdAt(uint32_t instanceId) const;
+    BatchedMesh& deleteGeometry(uint32_t geometryId);
+    BatchedMesh& optimize();
     void deleteInstance(uint32_t instanceId);
     BatchedMesh& setMatrixAt(uint32_t instanceId, const Matrix4& matrix);
     Matrix4& getMatrixAt(uint32_t instanceId, Matrix4& target) const;
@@ -255,13 +291,15 @@ class BatchedMesh : public Mesh {
     /** three's instanceCount: the active instances. */
     [[nodiscard]] uint32_t instanceCount() const;
 
-    /** three's BatchedMesh.copy: geometries, instances and flags of `source`, which must reserve the same buffer sizes. */
+    /** three's BatchedMesh.copy: adopt the source capacities, layout, geometries, instances and flags. */
     void copyBatch(const BatchedMesh& source);
+    bool dispose(bool (*listenerFailed)() = nullptr);
 
     /** The per-geometry instanced meshes the renderer draws, rebuilt after an instance changed. */
-    const std::vector<std::shared_ptr<InstancedMesh>>& drawBatches();
+    const std::vector<std::shared_ptr<InstancedMesh>>& drawBatches(bool prepareBounds = false);
 
-    const uint32_t maxInstanceCount, maxVertexCount, maxIndexCount;
+    std::optional<uint32_t> maxInstanceCount;
+    uint32_t maxVertexCount, maxIndexCount;
     bool perObjectFrustumCulled = true;
     bool sortObjects = true;
 
@@ -276,11 +314,28 @@ class BatchedMesh : public Mesh {
     Instance& instance(uint32_t instanceId);
     [[nodiscard]] const Instance& instance(uint32_t instanceId) const;
 
-    std::vector<std::shared_ptr<BufferGeometry>> geometries_;
+    struct GeometrySlot {
+        std::shared_ptr<BufferGeometry> data;
+        uint32_t reservedVertices, reservedIndices;
+        bool active = true;
+        uint64_t vertexStart = 0, indexStart = 0;
+    };
+    [[nodiscard]] BufferGeometry& checkedGeometry(uint32_t id) const;
+    std::vector<GeometrySlot> geometries_;
+    uint64_t packedId_ = 0, packedRevision_ = 0;
+    void refreshViews();
+    std::vector<uint32_t> freeGeometries_;
+    struct BatchAttribute {
+        std::string name;
+        int itemSize;
+        bool normalized;
+    };
+    std::vector<BatchAttribute> layout_;
+    bool indexed_ = false;
     std::vector<Instance> instances_;
     std::vector<uint32_t> freeInstances_;
     uint64_t nextVertex_ = 0, nextIndex_ = 0;
-    bool colored_ = false, dirty_ = true;
+    bool colored_ = false, dirty_ = true, disposed_ = false;
     std::vector<std::shared_ptr<InstancedMesh>> batches_;
 };
 

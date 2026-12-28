@@ -83,6 +83,12 @@ export function flashTexture(size = 128): Texture {
   const coreRadius = size * 0.17;
   const glowRadius = size * 0.36;
   const raySpan = size * 0.48;
+  const rays = FLASH_RAYS.map(({ angle, length, width }) => ({
+    cos: Math.cos(angle * Math.PI * 2),
+    reach: length * raySpan,
+    sin: Math.sin(angle * Math.PI * 2),
+    width: width * size,
+  }));
   for (let y = 0; y < size; y += 1) {
     for (let x = 0; x < size; x += 1) {
       const px = x - centre;
@@ -90,14 +96,12 @@ export function flashTexture(size = 128): Texture {
       const distance = Math.sqrt(px * px + py * py);
       let brightness = Math.max(0, 1 - distance / glowRadius) ** 2.2;
       brightness += Math.max(0, 1 - distance / coreRadius) ** 1.4 * 1.35;
-      for (const ray of FLASH_RAYS) {
-        const rayAngle = ray.angle * Math.PI * 2;
-        const along = px * Math.cos(rayAngle) + py * Math.sin(rayAngle);
-        const reach = ray.length * raySpan;
+      for (const { cos, reach, sin, width } of rays) {
+        const along = px * cos + py * sin;
         if (along <= 0 || along >= reach) continue;
-        const across = Math.abs(-px * Math.sin(rayAngle) + py * Math.cos(rayAngle));
+        const across = Math.abs(-px * sin + py * cos);
         const falloff = 1 - along / reach;
-        brightness += Math.exp(-((across / (ray.width * size)) ** 2)) * falloff ** 1.7 * 1.15;
+        brightness += Math.exp(-((across / width) ** 2)) * falloff ** 1.7 * 1.15;
       }
       const value = Math.min(1, brightness);
       const heat = Math.min(1, value * 1.6);

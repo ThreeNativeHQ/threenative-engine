@@ -84,6 +84,7 @@ export interface IShadowFilterBudgetOptions {
  * @situation soft shadow filter costs too much on a weak GPU
  * @situation step the shadow quality tier when the GPU frame goes over the frame period
  * @situation shadow quality tier that follows the hardware
+ * @situation shadows are too expensive on the GPU
  * @constraint the game rebuilds its filter with the tier's sample counts on each step; this class draws nothing
  * @constraint timestamp queries are needed: without them every window is unobserved and the tier holds
  * @constraint the rule reads the whole GPU frame and the `Shadow` stage, which the receiver filter inside the colour pass is not part of

@@ -9,7 +9,7 @@
 ## Context
 
 `examples/strata-terrain-preview` is the largest scene the engine ships: streamed world cells, scanned props,
-VSM shadows, water and a sky. Midway, Starlance, Omaha and all 37 kits already run on Scriptw (PR #924).
+VSM shadows, water and a sky. Midway, Starlance, a large outdoor game and all 37 kits already run on Scriptw (PR #924).
 Strata does not. The first packaging run (`run.mjs --player examples/strata-terrain-preview/src/game.ts
 --canvas --package`) stops in bindings generation.
 

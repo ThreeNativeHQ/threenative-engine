@@ -1,5 +1,11 @@
+import { CubeTexture, Object3D, PerspectiveCamera, Vector4 } from "three";
 import { describe, expect, it } from "vitest";
-import { defineRenderTargets, pixelsOfType, targetTexelBytes } from "../src/render-target.js";
+import {
+  defineLayeredTargets,
+  defineRenderTargets,
+  pixelsOfType,
+  targetTexelBytes,
+} from "../src/render-target.js";
 
 describe("pixelsOfType", () => {
   it("returns a FloatType target's float32 rows as stored, not rounded to half", () => {
@@ -104,6 +110,54 @@ describe("three's array render target and the impostor bake's seam (PRD-858)", (
       initRenderTarget(target: unknown): void;
     };
   }
+
+  it("uses the registered volume image and validates layers against the actual allocation", () => {
+    let uploaded: unknown;
+    let releases = 0;
+    class Volume {
+      readonly source = {};
+      #image?: { data: unknown };
+      set image(value: { data: unknown }) {
+        this.#image = value;
+      }
+      set needsUpdate(value: boolean) {
+        if (value) uploaded = this.#image?.data;
+      }
+    }
+    class Pass {
+      readonly width = 2;
+      readonly height = 2;
+      setSize() {
+        return false;
+      }
+      dispose() {
+        releases++;
+      }
+    }
+    const { RenderTarget3D } = defineLayeredTargets({
+      RenderTarget: Pass,
+      Data3DTexture: Volume,
+      CubeTexture,
+      Vector4,
+      Object3D,
+      PerspectiveCamera,
+    });
+    const target = new RenderTarget3D(2, 2, 1);
+    const image = target.texture.image as { data: Uint8Array; depth: number };
+    image.data = new Uint8Array(16);
+    (target.texture as unknown as Volume).needsUpdate = true;
+    expect(uploaded).toBe(image.data);
+    image.depth = 8;
+    target.dispose();
+    expect(target.depth).toBe(1);
+    expect(() => renderer([]).setRenderTarget(target, 7)).toThrow(/TN_NATIVE_RENDER_TARGET_LAYER/);
+    const empty = new RenderTarget3D(2, 2, 1);
+    empty.width = 3;
+    empty.setSize(2, 2);
+    expect(releases).toBe(2);
+    empty.setSize(2, 2);
+    expect(releases).toBe(2);
+  });
 
   it("draws the layer setRenderTarget names, and keeps it as the active face", () => {
     const draws: unknown[][] = [];

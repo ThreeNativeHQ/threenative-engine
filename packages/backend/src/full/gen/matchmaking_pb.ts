@@ -12,7 +12,7 @@ import { enumDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 export const file_matchmaking: GenFile =
   /*@__PURE__*/
   fileDesc(
-    "ChFtYXRjaG1ha2luZy5wcm90bxIPbW1vLm1hdGNobWFraW5nIm0KDExvYmJ5U2Vzc2lvbhIPCgd1c2VyX2lkGAEgASgJEhYKDmNsaWVudF9ydW50aW1lGAIgASgJEhMKC2dhdGV3YXlfcG9kGAMgASgJEg8KB3Nlc3Npb24YBCABKAkSDgoGb25saW5lGAUgASgIIlgKB0xvYmJ5SW4SLgoHc2Vzc2lvbhgBIAEoCzIdLm1tby5tYXRjaG1ha2luZy5Mb2JieVNlc3Npb24SDAoEdHlwZRgCIAEoCRIPCgdwYXlsb2FkGAMgASgMIh4KCk1hdGNoRW5kZWQSEAoIdXNlcl9pZHMYASADKAkiJQoLUGFydHlJbnZpdGUSFgoOdGFyZ2V0X3VzZXJfaWQYASABKAkiHwoLUGFydHlBY2NlcHQSEAoIcGFydHlfaWQYASABKAkiDAoKUGFydHlMZWF2ZSIjCglQYXJ0eUtpY2sSFgoOdGFyZ2V0X3VzZXJfaWQYASABKAkiJgoMUGFydHlQcm9tb3RlEhYKDnRhcmdldF91c2VyX2lkGAEgASgJIikKCVF1ZXVlSm9pbhIMCgRtb2RlGAEgASgJEg4KBnJlZ2lvbhgCIAEoCSIMCgpRdWV1ZUxlYXZlIi4KClJlYWR5UmVwbHkSEAoIbWF0Y2hfaWQYASABKAkSDgoGYWNjZXB0GAIgASgIIisKCURyYWZ0UGljaxIQCghtYXRjaF9pZBgBIAEoCRIMCgRoZXJvGAIgASgJIjUKDkRyYWZ0VXRpbGl0aWVzEhAKCG1hdGNoX2lkGAEgASgJEhEKCXV0aWxpdGllcxgCIAMoCSIoCglMb2JieUNoYXQSDQoFc2NvcGUYASABKAkSDAoEdGV4dBgCIAEoCSJRCg9QcmVzZW5jZUNoYW5nZWQSDwoHdXNlcl9pZBgBIAEoCRItCgVzdGF0ZRgCIAEoDjIeLm1tby5tYXRjaG1ha2luZy5QcmVzZW5jZVN0YXRlIjYKC1BhcnR5TWVtYmVyEg8KB3VzZXJfaWQYASABKAkSFgoOY2xpZW50X3J1bnRpbWUYAiABKAkiZQoKUGFydHlTdGF0ZRIQCghwYXJ0eV9pZBgBIAEoCRIWCg5sZWFkZXJfdXNlcl9pZBgCIAEoCRItCgdtZW1iZXJzGAMgAygLMhwubW1vLm1hdGNobWFraW5nLlBhcnR5TWVtYmVyIjYKDFBhcnR5SW52aXRlZBIQCghwYXJ0eV9pZBgBIAEoCRIUCgxmcm9tX3VzZXJfaWQYAiABKAkiTwoLUXVldWVTdGF0dXMSDgoGcXVldWVkGAEgASgIEgwKBG1vZGUYAiABKAkSDgoGcmVnaW9uGAMgASgJEhIKCmlucHV0X3Bvb2wYBCABKAkiOAoKUmVhZHlDaGVjaxIQCghtYXRjaF9pZBgBIAEoCRIYChBkZWFkbGluZV91bml4X21zGAIgASgDIkQKDk1hdGNoQ2FuY2VsbGVkEhAKCG1hdGNoX2lkGAEgASgJEg4KBnJlYXNvbhgCIAEoCRIQCghyZXF1ZXVlZBgDIAEoCCJLCglEcmFmdFNsb3QSDwoHdXNlcl9pZBgBIAEoCRIMCgR0ZWFtGAIgASgNEgwKBGhlcm8YAyABKAkSEQoJdXRpbGl0aWVzGAQgAygJIogBCgpEcmFmdFN0YXRlEhAKCG1hdGNoX2lkGAEgASgJEg0KBXBoYXNlGAIgASgJEhQKDHR1cm5fdXNlcl9pZBgDIAEoCRIYChBkZWFkbGluZV91bml4X21zGAQgASgDEikKBXNsb3RzGAUgAygLMhoubW1vLm1hdGNobWFraW5nLkRyYWZ0U2xvdCJFChBMb2JieUNoYXRNZXNzYWdlEg0KBXNjb3BlGAEgASgJEhQKDGZyb21fdXNlcl9pZBgCIAEoCRIMCgR0ZXh0GAMgASgJIjAKCk1hdGNoUmVhZHkSEAoIbWF0Y2hfaWQYASABKAkSEAoIbWFuaWZlc3QYAiABKAkiQAoLTWF0Y2hTZXJ2ZXISEAoIbWF0Y2hfaWQYASABKAkSEAoIZW5kcG9pbnQYAiABKAkSDQoFdG9rZW4YAyABKAkiMQoQTWF0Y2htYWtpbmdFcnJvchIPCgdyZXF1ZXN0GAEgASgJEgwKBGNvZGUYAiABKAkqYAoNUHJlc2VuY2VTdGF0ZRILCgdPRkZMSU5FEAASCgoGT05MSU5FEAESDAoISU5fTE9CQlkQAhIMCghJTl9RVUVVRRADEgwKCElOX0RSQUZUEAQSDAoISU5fTUFUQ0gQBWIGcHJvdG8z",
+    "ChFtYXRjaG1ha2luZy5wcm90bxIPbW1vLm1hdGNobWFraW5nIm0KDExvYmJ5U2Vzc2lvbhIPCgd1c2VyX2lkGAEgASgJEhYKDmNsaWVudF9ydW50aW1lGAIgASgJEhMKC2dhdGV3YXlfcG9kGAMgASgJEg8KB3Nlc3Npb24YBCABKAkSDgoGb25saW5lGAUgASgIIlgKB0xvYmJ5SW4SLgoHc2Vzc2lvbhgBIAEoCzIdLm1tby5tYXRjaG1ha2luZy5Mb2JieVNlc3Npb24SDAoEdHlwZRgCIAEoCRIPCgdwYXlsb2FkGAMgASgMImoKCk1hdGNoRW5kZWQSEAoIdXNlcl9pZHMYASADKAkSEAoIbWF0Y2hfaWQYAiABKAkSDgoGcmVhc29uGAMgASgJEhAKCHNlYXRfZW5kGAQgASgIEhYKDnJlc2VydmF0aW9uX2lkGAUgASgJIiUKC1BhcnR5SW52aXRlEhYKDnRhcmdldF91c2VyX2lkGAEgASgJIh8KC1BhcnR5QWNjZXB0EhAKCHBhcnR5X2lkGAEgASgJIgwKClBhcnR5TGVhdmUiIwoJUGFydHlLaWNrEhYKDnRhcmdldF91c2VyX2lkGAEgASgJIiYKDFBhcnR5UHJvbW90ZRIWCg50YXJnZXRfdXNlcl9pZBgBIAEoCSI6CglRdWV1ZUpvaW4SDAoEbW9kZRgBIAEoCRIOCgZyZWdpb24YAiABKAkSDwoHcGluZ19tcxgDIAEoBSIMCgpRdWV1ZUxlYXZlIikKCVF1aWNrUGxheRIMCgRtb2RlGAEgASgJEg4KBnJlZ2lvbhgCIAEoCSIdCglKb2luTWF0Y2gSEAoIbWF0Y2hfaWQYASABKAkiLgoKUmVhZHlSZXBseRIQCghtYXRjaF9pZBgBIAEoCRIOCgZhY2NlcHQYAiABKAgiKwoJRHJhZnRQaWNrEhAKCG1hdGNoX2lkGAEgASgJEgwKBGhlcm8YAiABKAkiNQoORHJhZnRVdGlsaXRpZXMSEAoIbWF0Y2hfaWQYASABKAkSEQoJdXRpbGl0aWVzGAIgAygJIjsKCFBpY2tMb2NrEhAKCG1hdGNoX2lkGAEgASgJEg0KBXBoYXNlGAIgASgJEg4KBnZhbHVlcxgDIAMoCSIqCgpSb29tQ3JlYXRlEgwKBG1vZGUYASABKAkSDgoGcmVnaW9uGAIgASgJIhgKCFJvb21Kb2luEgwKBGNvZGUYASABKAkiCwoJUm9vbUxlYXZlIjMKC1Jvb21TZXRUZWFtEgwKBHRlYW0YASABKA0SFgoOdGFyZ2V0X3VzZXJfaWQYAiABKAkiHwoPUm9vbVNldFNldHRpbmdzEgwKBGpzb24YASABKAkiGgoIUm9vbUtpY2sSDgoGdGFyZ2V0GAEgASgJIgsKCVJvb21TdGFydCIoCglMb2JieUNoYXQSDQoFc2NvcGUYASABKAkSDAoEdGV4dBgCIAEoCSJRCg9QcmVzZW5jZUNoYW5nZWQSDwoHdXNlcl9pZBgBIAEoCRItCgVzdGF0ZRgCIAEoDjIeLm1tby5tYXRjaG1ha2luZy5QcmVzZW5jZVN0YXRlIkQKC1BhcnR5TWVtYmVyEg8KB3VzZXJfaWQYASABKAkSFgoOY2xpZW50X3J1bnRpbWUYAiABKAkSDAoEbmFtZRgDIAEoCSJlCgpQYXJ0eVN0YXRlEhAKCHBhcnR5X2lkGAEgASgJEhYKDmxlYWRlcl91c2VyX2lkGAIgASgJEi0KB21lbWJlcnMYAyADKAsyHC5tbW8ubWF0Y2htYWtpbmcuUGFydHlNZW1iZXIiSQoMUGFydHlJbnZpdGVkEhAKCHBhcnR5X2lkGAEgASgJEhQKDGZyb21fdXNlcl9pZBgCIAEoCRIRCglmcm9tX25hbWUYAyABKAkibQoLUXVldWVTdGF0dXMSDgoGcXVldWVkGAEgASgIEgwKBG1vZGUYAiABKAkSDgoGcmVnaW9uGAMgASgJEhIKCmlucHV0X3Bvb2wYBCABKAkSDwoHcGluZ19tcxgFIAEoBRILCgNtbXIYBiABKAUiOAoKUmVhZHlDaGVjaxIQCghtYXRjaF9pZBgBIAEoCRIYChBkZWFkbGluZV91bml4X21zGAIgASgDIkQKDk1hdGNoQ2FuY2VsbGVkEhAKCG1hdGNoX2lkGAEgASgJEg4KBnJlYXNvbhgCIAEoCRIQCghyZXF1ZXVlZBgDIAEoCCJLCglEcmFmdFNsb3QSDwoHdXNlcl9pZBgBIAEoCRIMCgR0ZWFtGAIgASgNEgwKBGhlcm8YAyABKAkSEQoJdXRpbGl0aWVzGAQgAygJIogBCgpEcmFmdFN0YXRlEhAKCG1hdGNoX2lkGAEgASgJEg0KBXBoYXNlGAIgASgJEhQKDHR1cm5fdXNlcl9pZBgDIAEoCRIYChBkZWFkbGluZV91bml4X21zGAQgASgDEikKBXNsb3RzGAUgAygLMhoubW1vLm1hdGNobWFraW5nLkRyYWZ0U2xvdCIjCgRQaWNrEgsKA2tleRgBIAEoCRIOCgZ2YWx1ZXMYAiADKAkiTwoIUGlja1Nsb3QSDwoHdXNlcl9pZBgBIAEoCRIMCgR0ZWFtGAIgASgNEiQKBXBpY2tzGAMgAygLMhUubW1vLm1hdGNobWFraW5nLlBpY2sihgEKCVBpY2tTdGF0ZRIQCghtYXRjaF9pZBgBIAEoCRINCgVwaGFzZRgCIAEoCRIUCgx0dXJuX3VzZXJfaWQYAyABKAkSGAoQZGVhZGxpbmVfdW5peF9tcxgEIAEoAxIoCgVzbG90cxgFIAMoCzIZLm1tby5tYXRjaG1ha2luZy5QaWNrU2xvdCJhCgpSb29tTWVtYmVyEg8KB3VzZXJfaWQYASABKAkSDAoEbmFtZRgCIAEoCRIWCg5jbGllbnRfcnVudGltZRgDIAEoCRIMCgR0ZWFtGAQgASgNEg4KBm9ubGluZRgFIAEoCCKcAQoJUm9vbVN0YXRlEgwKBGNvZGUYASABKAkSDAoEaG9zdBgCIAEoCRIMCgRtb2RlGAMgASgJEg4KBnJlZ2lvbhgEIAEoCRIVCg1zZXR0aW5nc19qc29uGAUgASgJEiwKB21lbWJlcnMYBiADKAsyGy5tbW8ubWF0Y2htYWtpbmcuUm9vbU1lbWJlchIQCghpbl9tYXRjaBgHIAEoCCJYChBMb2JieUNoYXRNZXNzYWdlEg0KBXNjb3BlGAEgASgJEhQKDGZyb21fdXNlcl9pZBgCIAEoCRIMCgR0ZXh0GAMgASgJEhEKCWZyb21fbmFtZRgEIAEoCSIwCgpNYXRjaFJlYWR5EhAKCG1hdGNoX2lkGAEgASgJEhAKCG1hbmlmZXN0GAIgASgJInMKC01hdGNoU2VydmVyEhAKCG1hdGNoX2lkGAEgASgJEhAKCGVuZHBvaW50GAIgASgJEg0KBXRva2VuGAMgASgJEjEKCWVuZHBvaW50cxgEIAMoCzIeLm1tby5tYXRjaG1ha2luZy5NYXRjaEVuZHBvaW50Ii8KDU1hdGNoRW5kcG9pbnQSDAoEbGFuZRgBIAEoCRIQCghlbmRwb2ludBgCIAEoCSKnAQoPQmFsYW5jZXNDaGFuZ2VkEhAKCG1hdGNoX2lkGAEgASgJEg8KB3VzZXJfaWQYAiABKAkSQAoIYmFsYW5jZXMYAyADKAsyLi5tbW8ubWF0Y2htYWtpbmcuQmFsYW5jZXNDaGFuZ2VkLkJhbGFuY2VzRW50cnkaLwoNQmFsYW5jZXNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAM6AjgBIjEKEE1hdGNobWFraW5nRXJyb3ISDwoHcmVxdWVzdBgBIAEoCRIMCgRjb2RlGAIgASgJKmAKDVByZXNlbmNlU3RhdGUSCwoHT0ZGTElORRAAEgoKBk9OTElORRABEgwKCElOX0xPQkJZEAISDAoISU5fUVVFVUUQAxIMCghJTl9EUkFGVBAEEgwKCElOX01BVENIEAViBnByb3RvMw",
   );
 
 /**
@@ -101,6 +101,36 @@ export type MatchEnded = Message<"mmo.matchmaking.MatchEnded"> & {
    * @generated from field: repeated string user_ids = 1;
    */
   userIds: string[];
+
+  /**
+   * Empty from an allocator of the previous release.
+   *
+   * @generated from field: string match_id = 2;
+   */
+  matchId: string;
+
+  /**
+   * Why no result exists: `servers_full`, `start_failed` or `server_lost`.
+   * Empty after a result.
+   *
+   * @generated from field: string reason = 3;
+   */
+  reason: string;
+
+  /**
+   * True when only one player's open-match seat ended while the match
+   * continues (PRD-129); false when the whole match ended.
+   *
+   * @generated from field: bool seat_end = 4;
+   */
+  seatEnd: boolean;
+
+  /**
+   * Reservation id of the seat that ended, for `seat_end` (PRD-129).
+   *
+   * @generated from field: string reservation_id = 5;
+   */
+  reservationId: string;
 };
 
 /**
@@ -217,6 +247,13 @@ export type QueueJoin = Message<"mmo.matchmaking.QueueJoin"> & {
    * @generated from field: string region = 2;
    */
   region: string;
+
+  /**
+   * Client-measured regional round trip in ms (TR-4.1); 0 when unknown.
+   *
+   * @generated from field: int32 ping_ms = 3;
+   */
+  pingMs: number;
 };
 
 /**
@@ -241,6 +278,54 @@ export const QueueLeaveSchema: GenMessage<QueueLeave> =
   messageDesc(file_matchmaking, 9);
 
 /**
+ * Quick play (PRD-129): join the fullest running open match of `mode` in
+ * `region`, or start a new one with bots in the empty seats. Solo player or
+ * party leader.
+ *
+ * @generated from message mmo.matchmaking.QuickPlay
+ */
+export type QuickPlay = Message<"mmo.matchmaking.QuickPlay"> & {
+  /**
+   * @generated from field: string mode = 1;
+   */
+  mode: string;
+
+  /**
+   * @generated from field: string region = 2;
+   */
+  region: string;
+};
+
+/**
+ * Describes the message mmo.matchmaking.QuickPlay.
+ * Use `create(QuickPlaySchema)` to create a new message.
+ */
+export const QuickPlaySchema: GenMessage<QuickPlay> =
+  /*@__PURE__*/
+  messageDesc(file_matchmaking, 10);
+
+/**
+ * Join one running open match by id, for example from a join link (PRD-129).
+ * Solo player or party leader.
+ *
+ * @generated from message mmo.matchmaking.JoinMatch
+ */
+export type JoinMatch = Message<"mmo.matchmaking.JoinMatch"> & {
+  /**
+   * @generated from field: string match_id = 1;
+   */
+  matchId: string;
+};
+
+/**
+ * Describes the message mmo.matchmaking.JoinMatch.
+ * Use `create(JoinMatchSchema)` to create a new message.
+ */
+export const JoinMatchSchema: GenMessage<JoinMatch> =
+  /*@__PURE__*/
+  messageDesc(file_matchmaking, 11);
+
+/**
  * @generated from message mmo.matchmaking.ReadyReply
  */
 export type ReadyReply = Message<"mmo.matchmaking.ReadyReply"> & {
@@ -261,7 +346,7 @@ export type ReadyReply = Message<"mmo.matchmaking.ReadyReply"> & {
  */
 export const ReadyReplySchema: GenMessage<ReadyReply> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 10);
+  messageDesc(file_matchmaking, 12);
 
 /**
  * Lock a hero during the player's pick turn.
@@ -286,7 +371,7 @@ export type DraftPick = Message<"mmo.matchmaking.DraftPick"> & {
  */
 export const DraftPickSchema: GenMessage<DraftPick> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 11);
+  messageDesc(file_matchmaking, 13);
 
 /**
  * Lock the utility slots (`D`, then `F`) during the utility phase.
@@ -311,7 +396,164 @@ export type DraftUtilities = Message<"mmo.matchmaking.DraftUtilities"> & {
  */
 export const DraftUtilitiesSchema: GenMessage<DraftUtilities> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 12);
+  messageDesc(file_matchmaking, 14);
+
+/**
+ * Lock the values of `phase` in a picks flow (PRD-128). A together phase may
+ * be locked at any time of the flow.
+ *
+ * @generated from message mmo.matchmaking.PickLock
+ */
+export type PickLock = Message<"mmo.matchmaking.PickLock"> & {
+  /**
+   * @generated from field: string match_id = 1;
+   */
+  matchId: string;
+
+  /**
+   * @generated from field: string phase = 2;
+   */
+  phase: string;
+
+  /**
+   * @generated from field: repeated string values = 3;
+   */
+  values: string[];
+};
+
+/**
+ * Describes the message mmo.matchmaking.PickLock.
+ * Use `create(PickLockSchema)` to create a new message.
+ */
+export const PickLockSchema: GenMessage<PickLock> = /*@__PURE__*/ messageDesc(file_matchmaking, 15);
+
+/**
+ * Room requests (PRD-128): create, join by code, leave, set team, set
+ * settings, kick and start. Rematch is RoomStart again after the match.
+ *
+ * @generated from message mmo.matchmaking.RoomCreate
+ */
+export type RoomCreate = Message<"mmo.matchmaking.RoomCreate"> & {
+  /**
+   * @generated from field: string mode = 1;
+   */
+  mode: string;
+
+  /**
+   * @generated from field: string region = 2;
+   */
+  region: string;
+};
+
+/**
+ * Describes the message mmo.matchmaking.RoomCreate.
+ * Use `create(RoomCreateSchema)` to create a new message.
+ */
+export const RoomCreateSchema: GenMessage<RoomCreate> =
+  /*@__PURE__*/
+  messageDesc(file_matchmaking, 16);
+
+/**
+ * @generated from message mmo.matchmaking.RoomJoin
+ */
+export type RoomJoin = Message<"mmo.matchmaking.RoomJoin"> & {
+  /**
+   * @generated from field: string code = 1;
+   */
+  code: string;
+};
+
+/**
+ * Describes the message mmo.matchmaking.RoomJoin.
+ * Use `create(RoomJoinSchema)` to create a new message.
+ */
+export const RoomJoinSchema: GenMessage<RoomJoin> = /*@__PURE__*/ messageDesc(file_matchmaking, 17);
+
+/**
+ * @generated from message mmo.matchmaking.RoomLeave
+ */
+export type RoomLeave = Message<"mmo.matchmaking.RoomLeave"> & {};
+
+/**
+ * Describes the message mmo.matchmaking.RoomLeave.
+ * Use `create(RoomLeaveSchema)` to create a new message.
+ */
+export const RoomLeaveSchema: GenMessage<RoomLeave> =
+  /*@__PURE__*/
+  messageDesc(file_matchmaking, 18);
+
+/**
+ * Host sets any member's team; a member sets only the own team when
+ * `target_user_id` is empty.
+ *
+ * @generated from message mmo.matchmaking.RoomSetTeam
+ */
+export type RoomSetTeam = Message<"mmo.matchmaking.RoomSetTeam"> & {
+  /**
+   * @generated from field: uint32 team = 1;
+   */
+  team: number;
+
+  /**
+   * @generated from field: string target_user_id = 2;
+   */
+  targetUserId: string;
+};
+
+/**
+ * Describes the message mmo.matchmaking.RoomSetTeam.
+ * Use `create(RoomSetTeamSchema)` to create a new message.
+ */
+export const RoomSetTeamSchema: GenMessage<RoomSetTeam> =
+  /*@__PURE__*/
+  messageDesc(file_matchmaking, 19);
+
+/**
+ * @generated from message mmo.matchmaking.RoomSetSettings
+ */
+export type RoomSetSettings = Message<"mmo.matchmaking.RoomSetSettings"> & {
+  /**
+   * @generated from field: string json = 1;
+   */
+  json: string;
+};
+
+/**
+ * Describes the message mmo.matchmaking.RoomSetSettings.
+ * Use `create(RoomSetSettingsSchema)` to create a new message.
+ */
+export const RoomSetSettingsSchema: GenMessage<RoomSetSettings> =
+  /*@__PURE__*/
+  messageDesc(file_matchmaking, 20);
+
+/**
+ * @generated from message mmo.matchmaking.RoomKick
+ */
+export type RoomKick = Message<"mmo.matchmaking.RoomKick"> & {
+  /**
+   * @generated from field: string target = 1;
+   */
+  target: string;
+};
+
+/**
+ * Describes the message mmo.matchmaking.RoomKick.
+ * Use `create(RoomKickSchema)` to create a new message.
+ */
+export const RoomKickSchema: GenMessage<RoomKick> = /*@__PURE__*/ messageDesc(file_matchmaking, 21);
+
+/**
+ * @generated from message mmo.matchmaking.RoomStart
+ */
+export type RoomStart = Message<"mmo.matchmaking.RoomStart"> & {};
+
+/**
+ * Describes the message mmo.matchmaking.RoomStart.
+ * Use `create(RoomStartSchema)` to create a new message.
+ */
+export const RoomStartSchema: GenMessage<RoomStart> =
+  /*@__PURE__*/
+  messageDesc(file_matchmaking, 22);
 
 /**
  * Chat sent to the caller's party (`scope = "party"`) or the draft's team
@@ -338,7 +580,7 @@ export type LobbyChat = Message<"mmo.matchmaking.LobbyChat"> & {
  */
 export const LobbyChatSchema: GenMessage<LobbyChat> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 13);
+  messageDesc(file_matchmaking, 23);
 
 /**
  * A party member's or friend's lobby presence changed.
@@ -363,7 +605,7 @@ export type PresenceChanged = Message<"mmo.matchmaking.PresenceChanged"> & {
  */
 export const PresenceChangedSchema: GenMessage<PresenceChanged> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 14);
+  messageDesc(file_matchmaking, 24);
 
 /**
  * @generated from message mmo.matchmaking.PartyMember
@@ -378,6 +620,14 @@ export type PartyMember = Message<"mmo.matchmaking.PartyMember"> & {
    * @generated from field: string client_runtime = 2;
    */
   clientRuntime: string;
+
+  /**
+   * Display name (PRD-124). Empty until the lobby knows it: a new PartyState
+   * follows then.
+   *
+   * @generated from field: string name = 3;
+   */
+  name: string;
 };
 
 /**
@@ -386,7 +636,7 @@ export type PartyMember = Message<"mmo.matchmaking.PartyMember"> & {
  */
 export const PartyMemberSchema: GenMessage<PartyMember> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 15);
+  messageDesc(file_matchmaking, 25);
 
 /**
  * The caller's party after every change; `members` is empty when the caller
@@ -417,7 +667,7 @@ export type PartyState = Message<"mmo.matchmaking.PartyState"> & {
  */
 export const PartyStateSchema: GenMessage<PartyState> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 16);
+  messageDesc(file_matchmaking, 26);
 
 /**
  * @generated from message mmo.matchmaking.PartyInvited
@@ -432,6 +682,11 @@ export type PartyInvited = Message<"mmo.matchmaking.PartyInvited"> & {
    * @generated from field: string from_user_id = 2;
    */
   fromUserId: string;
+
+  /**
+   * @generated from field: string from_name = 3;
+   */
+  fromName: string;
 };
 
 /**
@@ -440,7 +695,7 @@ export type PartyInvited = Message<"mmo.matchmaking.PartyInvited"> & {
  */
 export const PartyInvitedSchema: GenMessage<PartyInvited> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 17);
+  messageDesc(file_matchmaking, 27);
 
 /**
  * @generated from message mmo.matchmaking.QueueStatus
@@ -467,6 +722,20 @@ export type QueueStatus = Message<"mmo.matchmaking.QueueStatus"> & {
    * @generated from field: string input_pool = 4;
    */
   inputPool: string;
+
+  /**
+   * The ticket's regional ping telemetry in ms (TR-4.1); 0 when unknown.
+   *
+   * @generated from field: int32 ping_ms = 5;
+   */
+  pingMs: number;
+
+  /**
+   * The ticket's MMR for this input pool (TR-4.1).
+   *
+   * @generated from field: int32 mmr = 6;
+   */
+  mmr: number;
 };
 
 /**
@@ -475,7 +744,7 @@ export type QueueStatus = Message<"mmo.matchmaking.QueueStatus"> & {
  */
 export const QueueStatusSchema: GenMessage<QueueStatus> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 18);
+  messageDesc(file_matchmaking, 28);
 
 /**
  * A match formed: every player accepts before `deadline_unix_ms`.
@@ -500,11 +769,12 @@ export type ReadyCheck = Message<"mmo.matchmaking.ReadyCheck"> & {
  */
 export const ReadyCheckSchema: GenMessage<ReadyCheck> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 19);
+  messageDesc(file_matchmaking, 29);
 
 /**
- * The ready check or draft ended without a match. `requeued` is true for the
- * players who went back to the front of the queue.
+ * The ready check or draft ended without a match, or the match ended without a
+ * result: `servers_full`, `start_failed` or `server_lost`. `requeued` is true for
+ * the players who went back to the front of the queue.
  *
  * @generated from message mmo.matchmaking.MatchCancelled
  */
@@ -531,7 +801,7 @@ export type MatchCancelled = Message<"mmo.matchmaking.MatchCancelled"> & {
  */
 export const MatchCancelledSchema: GenMessage<MatchCancelled> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 20);
+  messageDesc(file_matchmaking, 30);
 
 /**
  * @generated from message mmo.matchmaking.DraftSlot
@@ -564,7 +834,7 @@ export type DraftSlot = Message<"mmo.matchmaking.DraftSlot"> & {
  */
 export const DraftSlotSchema: GenMessage<DraftSlot> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 21);
+  messageDesc(file_matchmaking, 31);
 
 /**
  * The draft after every change. `turn_user_id` picks next in a pick phase.
@@ -604,7 +874,185 @@ export type DraftState = Message<"mmo.matchmaking.DraftState"> & {
  */
 export const DraftStateSchema: GenMessage<DraftState> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 22);
+  messageDesc(file_matchmaking, 32);
+
+/**
+ * @generated from message mmo.matchmaking.Pick
+ */
+export type Pick = Message<"mmo.matchmaking.Pick"> & {
+  /**
+   * @generated from field: string key = 1;
+   */
+  key: string;
+
+  /**
+   * @generated from field: repeated string values = 2;
+   */
+  values: string[];
+};
+
+/**
+ * Describes the message mmo.matchmaking.Pick.
+ * Use `create(PickSchema)` to create a new message.
+ */
+export const PickSchema: GenMessage<Pick> = /*@__PURE__*/ messageDesc(file_matchmaking, 33);
+
+/**
+ * @generated from message mmo.matchmaking.PickSlot
+ */
+export type PickSlot = Message<"mmo.matchmaking.PickSlot"> & {
+  /**
+   * @generated from field: string user_id = 1;
+   */
+  userId: string;
+
+  /**
+   * @generated from field: uint32 team = 2;
+   */
+  team: number;
+
+  /**
+   * @generated from field: repeated mmo.matchmaking.Pick picks = 3;
+   */
+  picks: Pick[];
+};
+
+/**
+ * Describes the message mmo.matchmaking.PickSlot.
+ * Use `create(PickSlotSchema)` to create a new message.
+ */
+export const PickSlotSchema: GenMessage<PickSlot> = /*@__PURE__*/ messageDesc(file_matchmaking, 34);
+
+/**
+ * The picks flow after every change (PRD-128). `turn_user_id` picks next in a
+ * turns phase. A flow from draft.yaml also sends DraftState.
+ *
+ * @generated from message mmo.matchmaking.PickState
+ */
+export type PickState = Message<"mmo.matchmaking.PickState"> & {
+  /**
+   * @generated from field: string match_id = 1;
+   */
+  matchId: string;
+
+  /**
+   * @generated from field: string phase = 2;
+   */
+  phase: string;
+
+  /**
+   * @generated from field: string turn_user_id = 3;
+   */
+  turnUserId: string;
+
+  /**
+   * @generated from field: int64 deadline_unix_ms = 4;
+   */
+  deadlineUnixMs: bigint;
+
+  /**
+   * @generated from field: repeated mmo.matchmaking.PickSlot slots = 5;
+   */
+  slots: PickSlot[];
+};
+
+/**
+ * Describes the message mmo.matchmaking.PickState.
+ * Use `create(PickStateSchema)` to create a new message.
+ */
+export const PickStateSchema: GenMessage<PickState> =
+  /*@__PURE__*/
+  messageDesc(file_matchmaking, 35);
+
+/**
+ * @generated from message mmo.matchmaking.RoomMember
+ */
+export type RoomMember = Message<"mmo.matchmaking.RoomMember"> & {
+  /**
+   * @generated from field: string user_id = 1;
+   */
+  userId: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string client_runtime = 3;
+   */
+  clientRuntime: string;
+
+  /**
+   * @generated from field: uint32 team = 4;
+   */
+  team: number;
+
+  /**
+   * @generated from field: bool online = 5;
+   */
+  online: boolean;
+};
+
+/**
+ * Describes the message mmo.matchmaking.RoomMember.
+ * Use `create(RoomMemberSchema)` to create a new message.
+ */
+export const RoomMemberSchema: GenMessage<RoomMember> =
+  /*@__PURE__*/
+  messageDesc(file_matchmaking, 36);
+
+/**
+ * The room after every change (PRD-128). `in_match` is true from RoomStart
+ * until the match ends or fails to start. `settings_json` is the room object
+ * that merges over the settings of the mode.
+ *
+ * @generated from message mmo.matchmaking.RoomState
+ */
+export type RoomState = Message<"mmo.matchmaking.RoomState"> & {
+  /**
+   * @generated from field: string code = 1;
+   */
+  code: string;
+
+  /**
+   * @generated from field: string host = 2;
+   */
+  host: string;
+
+  /**
+   * @generated from field: string mode = 3;
+   */
+  mode: string;
+
+  /**
+   * @generated from field: string region = 4;
+   */
+  region: string;
+
+  /**
+   * @generated from field: string settings_json = 5;
+   */
+  settingsJson: string;
+
+  /**
+   * @generated from field: repeated mmo.matchmaking.RoomMember members = 6;
+   */
+  members: RoomMember[];
+
+  /**
+   * @generated from field: bool in_match = 7;
+   */
+  inMatch: boolean;
+};
+
+/**
+ * Describes the message mmo.matchmaking.RoomState.
+ * Use `create(RoomStateSchema)` to create a new message.
+ */
+export const RoomStateSchema: GenMessage<RoomState> =
+  /*@__PURE__*/
+  messageDesc(file_matchmaking, 37);
 
 /**
  * A lobby chat line, fanned out to the party (`party`) or the draft's team
@@ -627,6 +1075,11 @@ export type LobbyChatMessage = Message<"mmo.matchmaking.LobbyChatMessage"> & {
    * @generated from field: string text = 3;
    */
   text: string;
+
+  /**
+   * @generated from field: string from_name = 4;
+   */
+  fromName: string;
 };
 
 /**
@@ -635,7 +1088,7 @@ export type LobbyChatMessage = Message<"mmo.matchmaking.LobbyChatMessage"> & {
  */
 export const LobbyChatMessageSchema: GenMessage<LobbyChatMessage> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 23);
+  messageDesc(file_matchmaking, 38);
 
 /**
  * The draft locked. `manifest` is the EdDSA-signed `match_manifest` JWT
@@ -662,11 +1115,12 @@ export type MatchReady = Message<"mmo.matchmaking.MatchReady"> & {
  */
 export const MatchReadySchema: GenMessage<MatchReady> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 24);
+  messageDesc(file_matchmaking, 39);
 
 /**
  * The match server is up (PRD-016): connect to `endpoint` with `token`, the
  * player's `account` match JWT. Sent again when the lobby session reopens.
+ * `endpoint` is the first entry of `endpoints`.
  *
  * @generated from message mmo.matchmaking.MatchServer
  */
@@ -685,6 +1139,13 @@ export type MatchServer = Message<"mmo.matchmaking.MatchServer"> & {
    * @generated from field: string token = 3;
    */
   token: string;
+
+  /**
+   * Every lane of the server. A client picks the one it can use.
+   *
+   * @generated from field: repeated mmo.matchmaking.MatchEndpoint endpoints = 4;
+   */
+  endpoints: MatchEndpoint[];
 };
 
 /**
@@ -693,7 +1154,66 @@ export type MatchServer = Message<"mmo.matchmaking.MatchServer"> & {
  */
 export const MatchServerSchema: GenMessage<MatchServer> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 25);
+  messageDesc(file_matchmaking, 40);
+
+/**
+ * @generated from message mmo.matchmaking.MatchEndpoint
+ */
+export type MatchEndpoint = Message<"mmo.matchmaking.MatchEndpoint"> & {
+  /**
+   * Name from `MATCH_PORTS`, for example `web`, or `default`.
+   *
+   * @generated from field: string lane = 1;
+   */
+  lane: string;
+
+  /**
+   * @generated from field: string endpoint = 2;
+   */
+  endpoint: string;
+};
+
+/**
+ * Describes the message mmo.matchmaking.MatchEndpoint.
+ * Use `create(MatchEndpointSchema)` to create a new message.
+ */
+export const MatchEndpointSchema: GenMessage<MatchEndpoint> =
+  /*@__PURE__*/
+  messageDesc(file_matchmaking, 41);
+
+/**
+ * A settled match changed balances of the player (PRD-127). The match
+ * allocator sends it on `matchmaking.lobby.balances`, and the lobby forwards it
+ * to the session of `user_id`. Best effort: `GET /profile` is the truth.
+ *
+ * @generated from message mmo.matchmaking.BalancesChanged
+ */
+export type BalancesChanged = Message<"mmo.matchmaking.BalancesChanged"> & {
+  /**
+   * @generated from field: string match_id = 1;
+   */
+  matchId: string;
+
+  /**
+   * @generated from field: string user_id = 2;
+   */
+  userId: string;
+
+  /**
+   * The new amounts of the changed balances.
+   *
+   * @generated from field: map<string, int64> balances = 3;
+   */
+  balances: { [key: string]: bigint };
+};
+
+/**
+ * Describes the message mmo.matchmaking.BalancesChanged.
+ * Use `create(BalancesChangedSchema)` to create a new message.
+ */
+export const BalancesChangedSchema: GenMessage<BalancesChanged> =
+  /*@__PURE__*/
+  messageDesc(file_matchmaking, 42);
 
 /**
  * A rejected request: `not_eligible`, `penalized`, `not_leader`, `not_found`,
@@ -720,7 +1240,7 @@ export type MatchmakingError = Message<"mmo.matchmaking.MatchmakingError"> & {
  */
 export const MatchmakingErrorSchema: GenMessage<MatchmakingError> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 26);
+  messageDesc(file_matchmaking, 43);
 
 /**
  * Lobby presence states. `OFFLINE` means no lobby session.

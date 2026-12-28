@@ -9,8 +9,8 @@
 //
 // Not ported, and why:
 //   - `clone`, `toJSON`: out of scope for the object model (PRD-508 phases 1-2).
-//   - `userData`, `animations`, `customDepthMaterial`, `customDistanceMaterial`, `static`:
-//     a bag, an animation list, renderer-only materials and a renderer fast-path flag.
+//   - `userData`, `animations`, `static`:
+//     a bag, an animation list and a renderer fast-path flag.
 //   - `onBeforeShadow`/`onAfterShadow`/`onBeforeRender`/`onAfterRender`: renderer callbacks that
 //     only a renderer calls (PRD-514).
 //   - `modelViewMatrix`, `normalMatrix`: the renderer's per-frame matrices (PRD-514).
@@ -34,6 +34,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #include "engine/scene/event.h"
@@ -295,17 +296,37 @@ public:
     [[nodiscard]] uint64_t id() const { return id_; }
     [[nodiscard]] static uint64_t hierarchyVersion();
     /** Bumps only on hierarchy mutations involving a Bone, SkinnedMesh, or direct child of one. */
+    /** What a subtree says about its rigs. A skeleton is named by its pose counter, which its bones share. */
+    struct RigProbe {
+        std::vector<const void*> held;                      // live skeletons with a bone here
+        std::vector<std::pair<const void*, uint32_t>> worn;  // per skinned mesh here: its skeleton, and every mesh that wears it
+    };
+    virtual void probeRig(RigProbe&) const {}
+    /** Moves whenever a mesh takes or drops a skeleton. */
+    static void markSkeletonWorn();
     [[nodiscard]] static uint64_t skinnedHierarchyVersion();
     /** Where `hierarchyVersion()` lives, so a back end (Wasm) reads it in place instead of asking. */
     [[nodiscard]] static const uint64_t* hierarchyVersionAddress();
     /** The `hierarchyVersion()` of the last add, remove, attach or destroy under this node (or at it), so a
      * walk kept for one subtree (a rig, the camera's parts) holds while another subtree changes. */
     [[nodiscard]] uint64_t subtreeVersion() const { return subtreeVersion_; }
+    /** The key of a walk kept for this subtree. An add moves the version of a node and its parents to one number, so
+     * the node is named too. */
+    using SubtreeKey = std::pair<uint64_t, uint64_t>;
+    static constexpr SubtreeKey kNoSubtree{~uint64_t{0}, ~uint64_t{0}};
+    [[nodiscard]] SubtreeKey subtreeKey() const { return {id_, subtreeVersion_}; }
     std::string name;  // not a renderer input, so a plain field: writes do not bump `revision()`
 
     Object3D* parent = nullptr;
     /** three's onBeforeRender: run before this object is drawn (RenderDatabase::render). */
     RenderCallback onBeforeRender;
+    // r188 Object3D.copy leaves these references on the destination. Clones start with both
+    // undefined. Keep the two optional slots off the common path until the first assignment.
+    struct ShadowMaterials {
+        using Slot = std::optional<std::shared_ptr<Material>>;  // empty = undefined, engaged null = null
+        Slot depth, distance;
+    };
+    std::unique_ptr<ShadowMaterials> shadowMaterials;
     std::vector<Object3D*> children;
 
     /** `Object3D.DEFAULT_UP`, the up direction a new object copies. */
@@ -353,6 +374,8 @@ public:
     void setVisible(bool value);
     [[nodiscard]] bool batchHidden() const { return batchHidden_; }
     void setBatchHidden(bool value);
+    /** Moves each time any object's `batchHidden` changes, and when an object that has it dies. */
+    [[nodiscard]] static uint64_t batchHiddenVersion();
     /** Where each flag sits from `flags()`, for a back end that reads it in place (Wasm). The
      *  offsets count from the first flag, not the object, so they hold for every pointer size. */
     struct FlagOffsets { uint32_t visible, castShadow, receiveShadow, matrixWorldNeedsUpdate; };
@@ -417,6 +440,8 @@ public:
     void billboardFace(Object3D& camera, int lockAxis = 0);
 
     // ---- hierarchy
+    /** Direct children-array edits keep each child's parent pointer and dispatch no events. */
+    [[nodiscard]] bool setChildList(const std::vector<Object3D*>& next);
     Object3D& add(Object3D& object);
     Object3D& add(const std::vector<Object3D*>& objects);
     Object3D& remove(Object3D& object);
@@ -458,8 +483,8 @@ public:
     /**
      * core's per-frame MatrixWorldPass (packages/core/src/matrix-world.ts), natively: three's walk, except that
      * with `prune` a hidden node composes only itself and its subtree waits for the first frame it shows
-     * (forced then if it was skipped dirty). A hidden node with a Bone under it is walked whole, since a visible
-     * SkinnedMesh draws with those matrices. A frozen root (`isStatic` with matrixWorldAutoUpdate off) is a leaf in
+     * (forced then if it was skipped dirty). A hidden node with a Bone under it is walked whole while a SkinnedMesh
+     * outside it wears that skeleton, since it draws with those matrices. A frozen root (`isStatic` with matrixWorldAutoUpdate off) is a leaf in
      * either mode: markStatic composed its subtree and a re-arm composes it again. Answers the nodes visited.
      */
     uint32_t updateMatrixWorldVisible(bool force, bool prune);
@@ -472,8 +497,17 @@ public:
      */
     uint32_t updateMatrixWorldVisibleJobs(bool force, bool prune);
     static constexpr uint32_t kParallelWalkComposes = 1024;
+    /**
+     * Runs `body(i)` for every `i` in [0, count) on the job pool, where each item composes only its own objects:
+     * no object of one item is an ancestor of an object of another. Keeps the evaluation stamps and the compose
+     * count what one thread would leave.
+     */
+    static void composeJobs(uint32_t count, void (*body)(void* context, uint32_t i), void* context);
     /** What a subclass derives from its world matrix (a camera's view, a skinned mesh's bind inverse), after a walk. */
     virtual void afterMatrixWorld() {}
+
+    /** Three's disposal notification leaves the object attached and reusable. */
+    void dispose();
 
     /** three's `copy` without its `recursive` branch: fields only, because `clone` is not ported. */
     Object3D& copy(const Object3D& source);
@@ -499,7 +533,8 @@ public:
     bool matrixWorldNeedsUpdate = false;
 private:
     bool worldStale_ = false;  // hidden and skipped by the pruned walk: recompose it and force its subtree when shown
-    int8_t holdsBones_ = -1;   // a Bone anywhere under this node: -1 not yet asked (a rig is built whole)
+    bool drawsElsewhere_ = false;  // a mesh outside this subtree wears a skeleton with a bone in it
+    uint64_t riggedAsOf_ = 0;      // the skinned-hierarchy and skeleton revisions `drawsElsewhere_` was asked at
     bool batchHidden_ = false;  // drawn inside core's AutoBatch merge; never copied, never seen by the game
     int renderOrder_ = 0;
     Layers layers_;
@@ -514,9 +549,15 @@ private:
     uint32_t directSkinnedChildren_ = 0;
     void adjustSkinnedSubtree(int32_t delta);
     static void markSkinnedHierarchy();
+    /** Whether the hidden subtree here must still compose: a mesh outside it can draw with a bone inside it. */
+    [[nodiscard]] bool posesMeshElsewhere();
     // The walk's step at this node: -1 when its subtree waits, else the force its children take.
     int visitMatrixWorldVisible(bool force, bool prune);
     void own(Object3D& child);
+    // A splice may restore these children. The links are borrowed until then.
+    std::unique_ptr<std::unordered_set<Object3D*>> detached_;
+    bool splicedOut() { return parent && parent->detached_ && parent->detached_->contains(this); }
+    void forgetSplice();
     void disown(Object3D& child);
 };
 

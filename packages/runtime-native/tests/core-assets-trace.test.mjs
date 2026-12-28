@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 
 // PRD-991: the native player's loader shim emits core's TN_ASSET records, same shape as the web.
@@ -55,4 +56,13 @@ it("leaves post-reveal loads off the startup path", async () => {
   vi.stubGlobal("__TN_STARTUP_READY__", true);
   await createAssetLoader().model("late.glb");
   for (const record of records(logged)) expect(record.parent).toBeUndefined();
+});
+
+it("accepts every option that core passes at the start of a game", () => {
+  const startup = readFileSync(new URL("../../core/src/game-startup.ts", import.meta.url), "utf8");
+  const [, passed] = /createAssetLoader\(\s*\{([^}]*)\}/u.exec(startup) ?? [];
+  const names = [...(passed ?? "").matchAll(/(?:^|,)\s*(\w+):/gu)].map(([, name]) => name);
+  expect(names).toContain("renderer");
+  for (const name of names) expect(() => createAssetLoader({ [name]: undefined }), name).not.toThrow();
+  expect(() => createAssetLoader({ unknown: true })).toThrow(/TN_NATIVE_ASSET_OPTIONS_UNSUPPORTED/u);
 });

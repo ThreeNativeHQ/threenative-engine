@@ -441,13 +441,6 @@ function takesEngineObject(name: string, index: number): boolean {
   );
 }
 
-/** The engine class `storage()` builds attributes from. */
-interface IBufferAttributeClass {
-  // quality-allow: three's class name, so a back end passes its class map.
-  // biome-ignore lint/style/useNamingConvention: three's class name, so a back end passes its class map.
-  readonly BufferAttribute: never;
-}
-
 /**
  * Defines the TSL exports over `runtime`. `sync` pushes edited Color/VectorN uniform values; the
  * renderer calls it before each frame. With `classes`, constants answer r185's ConstNode.value.
@@ -872,7 +865,12 @@ export function defineTsl(
     };
     return buffer;
   };
-  if (classes !== undefined && "BufferAttribute" in classes)
+  if (classes !== undefined && "BufferAttribute" in classes) {
+    // quality-allow: the back end's class map is untyped; storage narrows it to the classes it names.
+    const attributes = classes as unknown as Record<
+      "BufferAttribute" | "InstancedBufferAttribute",
+      Parameters<typeof defineStorage>[1]
+    >;
     Object.assign(
       exports,
       defineStorage(
@@ -886,10 +884,11 @@ export function defineTsl(
           },
           varying: (value) => (exports.varying as (value: unknown) => unknown)(value),
         },
-        // quality-allow: the engine's BufferAttribute class arrives untyped from the back end's class map.
-        (classes as unknown as IBufferAttributeClass).BufferAttribute,
+        attributes.BufferAttribute,
+        attributes.InstancedBufferAttribute,
       ),
     );
+  }
   for (const name of CONSTANTS) {
     let made: ITslNode | undefined;
     Object.defineProperty(exports, name, {

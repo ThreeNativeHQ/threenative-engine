@@ -334,10 +334,10 @@ export class FrameCounters {
  * Only Chromium publishes `performance.memory`, and only when its precise-memory flag is on; a
  * host without it answers `undefined` and the field stays absent rather than reading zero.
  */
-function readHeapBytes(): number | undefined {
+export function readHeapBytes(): number | undefined {
   // Blink answers from a cache refreshed at most every 50 ms (longer without the precise flag), and
   // each read builds a MemoryInfo object, so a read inside that interval only repeats the last one.
-  const now = performance.now();
+  const now = globalThis.performance?.now() ?? Date.now();
   if (now - heapReadAt < 50) return heapBytes;
   heapReadAt = now;
   const perf = globalThis.performance as { memory?: { usedJSHeapSize?: unknown } } | undefined;

@@ -69,14 +69,30 @@ struct Binding {
     bool array = false;    // a float texture's view is a 2D array
 };
 
+/** Which of a draw's own vertex buffers an attribute reads. Named: one of the geometry's, found by its name. */
+enum class VertexSource : uint8_t { Named, Position, Normal, Uv, Color, InstanceColor, SkinIndex, SkinWeight, InstanceMatrix };
+
+inline VertexSource vertexSourceNamed(const std::string& name, const Type& type) {
+    return name == "position"        ? VertexSource::Position
+           : name == "normal"        ? VertexSource::Normal
+           : name == "uv"            ? VertexSource::Uv
+           : name == "color"         ? VertexSource::Color
+           : name == "instanceColor" ? VertexSource::InstanceColor
+           : name == "skinIndex" && type.scalar == Type::Scalar::U32 ? VertexSource::SkinIndex
+           : name == "skinWeight"    ? VertexSource::SkinWeight
+           : name.rfind("instanceMatrix", 0) == 0 ? VertexSource::InstanceMatrix : VertexSource::Named;
+}
+
 struct VertexAttribute {
     std::string name;
     uint32_t location = 0;
     Type type;
+    /** Read from the name once, when the program is built: every draw asks for it. */
+    VertexSource source = vertexSourceNamed(name, type);
 };
 
 /** One of the four columns of an instanced mesh's mat4 (instanceMatrix0..3). */
-inline bool isMatrixColumn(const VertexAttribute& a) { return a.name.rfind("instanceMatrix", 0) == 0; }
+inline bool isMatrixColumn(const VertexAttribute& a) { return a.source == VertexSource::InstanceMatrix; }
 
 /**
  * Whether attribute i rides an earlier attribute's vertex buffer slot. The four instance-matrix columns

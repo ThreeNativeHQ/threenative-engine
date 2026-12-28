@@ -18,6 +18,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildAnimalData, clearBuildCache } from "procedural-animals";
 import wolf from "procedural-animals/species/wolf";
+import { uploadCooks } from "./lib/cook-model.js";
 import { type IModelPreview, openModelPreview } from "./lib/model-preview.js";
 import {
   CARGO_SCENE_SLUG,
@@ -435,6 +436,7 @@ async function processSeed(
     previewBase64: Buffer.from(png).toString("base64"),
     ...(guide ? { guide } : {}),
   };
+  await uploadCooks(seed.slug, seed.bytes, ctx.target, ctx.token);
   const { id, updated } = await upload(payload, ctx.target, ctx.token);
   console.info(
     `[${ctx.count}] ${updated ? "updated" : "created"}   ${seed.slug.padEnd(32)} ${kb} KB → ${id}`,

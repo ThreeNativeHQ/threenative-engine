@@ -273,6 +273,48 @@ function associate(json: IGltfJson, scene: object, into: IEngineParser["associat
   for (const [i, mesh] of meshes.entries()) into.set(mesh, expected[i] as never);
 }
 
+interface IExtrasNode {
+  readonly children?: readonly number[];
+  readonly extras?: object;
+  readonly mesh?: number;
+}
+
+/**
+ * Copies `extras` of nodes and meshes to `userData`, as three's GLTFLoader does. The engine scene
+ * holds a node's own primitives before its child nodes, so the last children match by place.
+ */
+function assignExtras(data: ArrayBuffer | string, scenes: readonly object[]): void {
+  // quality-allow: the file's JSON, read here for the extras that IGltfJson leaves out.
+  const json = readGltf(data).json as unknown as {
+    readonly meshes?: readonly { readonly extras?: object }[];
+    readonly nodes?: readonly IExtrasNode[];
+    readonly scenes?: readonly { readonly extras?: object; readonly nodes?: readonly number[] }[];
+  };
+  const { meshes = [], nodes = [] } = json;
+  if (![...meshes, ...nodes, ...(json.scenes ?? [])].some(({ extras }) => extras)) return;
+  type Target = { readonly children: readonly Target[]; readonly userData: object };
+  const visit = (object: Target, def?: IExtrasNode) => {
+    const { children = [] } = def ?? {};
+    const first = object.children.length - children.length;
+    if (first < 0) return;
+    // A mesh of several primitives is a group, and each primitive's mesh takes the mesh's extras.
+    const mesh = def?.mesh === undefined ? undefined : meshes[def.mesh]?.extras;
+    for (const target of first > 0 ? object.children.slice(0, first) : [object])
+      Object.assign(target.userData, mesh);
+    Object.assign(object.userData, def?.extras);
+    children.forEach((at, place) => {
+      const def = nodes[at];
+      const child = object.children[first + place];
+      if (def === undefined || child === undefined) return;
+      visit(child, def);
+    });
+  };
+  scenes.forEach((scene, at) => {
+    const def = json.scenes?.[at];
+    visit(scene as Target, { children: def?.nodes, extras: def?.extras });
+  });
+}
+
 /** Builds the registered plugins over the file's parser; any plugin but the one hosted is refused by name. */
 function hostPlugins(
   factories: readonly PluginFactory[],
@@ -421,6 +463,7 @@ export class GLTFLoader {
           nativeImageUris: indexedImages.map((uri) => (uri === undefined ? undefined : path + uri)),
           userData: {},
         };
+        assignExtras(data, model.scenes);
         if (hosted !== undefined) {
           associate(hosted.parser.json, model.scene, hosted.parser.associations);
           for (const plugin of hosted.plugins) await plugin.afterRoot?.(result);

@@ -80,8 +80,9 @@ const BYPASS_GLOBAL = "__TN_ASSET_MEMO_BYPASS__";
 const MEMO_CACHE = "threenative-memo";
 /** A host no request ever reaches: the Cache API only needs an absolute url to key on. */
 const MEMO_ORIGIN = "https://memo.threenative.invalid/";
-/** "TNM2": PRD-993 envelope with a checksum over the header and every array's bytes. */
-const MAGIC = 0x324d4e54;
+/** "TNM3": PRD-993 envelope with a checksum over the header and every array's bytes. */
+const MAGIC = 0x334d4e54;
+const HASH_SEED = 0x811c9dc5;
 /** magic + JSON header length + checksum = 12 bytes before the JSON header. */
 const PREFIX_BYTES = 12;
 
@@ -96,15 +97,32 @@ function kindOf(value: unknown): Kind | undefined {
 
 const align8 = (value: number): number => Math.ceil(value / 8) * 8;
 
-/** FNV-1a over everything except the checksum field at bytes 8..12. */
-function envelopeChecksum(bytes: Uint8Array): number {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < bytes.length; index += 1) {
-    if (index >= 8 && index < PREFIX_BYTES) continue;
-    hash ^= bytes[index] as number;
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash >>> 0;
+function hashWord(hash: number, word: number): number {
+  const mixed = Math.imul(hash ^ word, 0x5bd1e995);
+  // Carries the high bits down: without it two flipped sign bits cancel.
+  return mixed ^ (mixed >>> 15);
+}
+
+/**
+ * Continues `hash` over a byte range, by 32-bit word: a sky and its clouds are 12 MB, hashed on the
+ * main thread before the reveal, and by byte that took 170 ms.
+ */
+function hashBytes(hash: number, buffer: ArrayBufferLike, offset: number, length: number): number {
+  // A view that starts off a word boundary is copied to one: rare enough not to need a loop of its own.
+  if (offset % 4 !== 0) return hashBytes(hash, buffer.slice(offset, offset + length), 0, length);
+  let next = hash;
+  const words = new Uint32Array(buffer, offset, Math.floor(length / 4));
+  for (let index = 0; index < words.length; index += 1)
+    next = hashWord(next, words[index] as number);
+  for (const byte of new Uint8Array(buffer, offset + words.byteLength, length & 3))
+    next = hashWord(next, byte);
+  return next;
+}
+
+/** Hash of everything except the checksum field at bytes 8..12. */
+function envelopeChecksum(buffer: ArrayBuffer): number {
+  const magicAndLength = hashBytes(HASH_SEED, buffer, 0, 8);
+  return hashBytes(magicAndLength, buffer, PREFIX_BYTES, buffer.byteLength - PREFIX_BYTES) >>> 0;
 }
 
 /** Header (magic, JSON length, checksum, JSON) then each array's bytes at an 8-byte boundary. */
@@ -132,7 +150,7 @@ export function encodeMemo(value: MemoArrays): ArrayBuffer {
     new Uint8Array(buffer, at, array.byteLength).set(
       new Uint8Array(array.buffer, array.byteOffset, array.byteLength),
     );
-  view.setUint32(8, envelopeChecksum(new Uint8Array(buffer)), true);
+  view.setUint32(8, envelopeChecksum(buffer), true);
   return buffer;
 }
 
@@ -140,12 +158,12 @@ export function encodeMemo(value: MemoArrays): ArrayBuffer {
 export function decodeMemo(buffer: ArrayBuffer): Record<string, MemoArray> {
   if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < PREFIX_BYTES)
     throw invalid("stored entry is truncated.");
-  const bytes = new Uint8Array(buffer);
   const view = new DataView(buffer);
   if (view.getUint32(0, true) !== MAGIC) throw invalid("stored entry is not a memo.");
   const headerBytes = view.getUint32(4, true);
-  if (PREFIX_BYTES + headerBytes > buffer.byteLength) throw invalid("stored entry is truncated.");
-  if (envelopeChecksum(bytes) !== view.getUint32(8, true))
+  if (buffer.byteLength % 8 !== 0 || PREFIX_BYTES + headerBytes > buffer.byteLength)
+    throw invalid("stored entry is truncated.");
+  if (envelopeChecksum(buffer) !== view.getUint32(8, true))
     throw invalid("stored entry checksum does not match.");
   let header: unknown;
   try {
@@ -176,7 +194,13 @@ export function decodeMemo(buffer: ArrayBuffer): Record<string, MemoArray> {
     const byteLength = length * Ctor.BYTES_PER_ELEMENT;
     if (!Number.isSafeInteger(byteLength) || offset + byteLength > buffer.byteLength)
       throw invalid("stored entry is truncated.");
-    result[entry.name] = new Ctor(buffer, offset, length);
+    // A defined own key: an assignment to "__proto__" would set the prototype and drop the array.
+    Object.defineProperty(result, entry.name, {
+      configurable: true,
+      enumerable: true,
+      value: new Ctor(buffer, offset, length),
+      writable: true,
+    });
     offset = align8(offset + byteLength);
   }
   return result;
@@ -247,28 +271,14 @@ function arrayBytes(value: MemoArrays): number {
 
 /** Hash of the named arrays' values, so a hit and a rebuild can be compared across processes. */
 function valueHash(value: MemoArrays): string {
-  let hash = 0x811c9dc5;
-  const feedText = (text: string): void => {
-    for (let index = 0; index < text.length; index += 1) {
-      hash ^= text.charCodeAt(index) & 0xff;
-      hash = Math.imul(hash, 0x01000193) >>> 0;
-    }
-  };
+  let hash = HASH_SEED;
   for (const name of Object.keys(value).sort()) {
     const array = value[name] as MemoArray;
-    feedText(name);
-    feedText(kindOf(array) ?? "?");
-    feedText(String(array.length));
-    hash ^= 0;
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-    const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
-    // Inline the byte loop: a closure call per byte cost ~100 ms over 12 MB, ten times the whole check.
-    for (let index = 0; index < bytes.length; index += 1) {
-      hash ^= bytes[index] as number;
-      hash = Math.imul(hash, 0x01000193) >>> 0;
-    }
+    const label = new TextEncoder().encode(JSON.stringify([name, kindOf(array), array.length]));
+    hash = hashBytes(hash, label.buffer, label.byteOffset, label.byteLength);
+    hash = hashBytes(hash, array.buffer, array.byteOffset, array.byteLength);
   }
-  return hash.toString(16).padStart(8, "0");
+  return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
 type NativeReadResult = {

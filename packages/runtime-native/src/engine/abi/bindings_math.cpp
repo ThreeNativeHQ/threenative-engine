@@ -284,7 +284,10 @@ void toArray(ClassBinding& b, const char* name, std::array<double, N> (T::*metho
 template <typename T>
 void fromArray(ClassBinding& b, const char* name) {
     b.methods[name] = [](void* self, const Args& a, Store& d) {
-        const std::vector<double> values = d.numbers(a.at(0));
+        const Value& input = a.at(0);
+        std::vector<double> mixed;
+        if (input.kind != Value::Kind::Numbers) mixed = d.numbers(input);
+        const auto& values = input.kind == Value::Kind::Numbers ? input.numbers : mixed;
         constexpr size_t lanes = std::tuple_size_v<decltype(std::declval<const T&>().toArray())>;
         if constexpr (std::is_invocable_v<decltype(&T::fromArray), T&, const double*, int>) {
             // An absent or undefined offset is 0, as in three's `offset = 0`.
@@ -1507,6 +1510,73 @@ void registerTriangle(ClassBinding& b) {
     };
 }
 
+void registerSphericalHarmonics3(ClassBinding& b) {
+    using SH = SphericalHarmonics3;
+    b.ctor = ctor<SH>([](SH&, const Args&) {});
+    b.getters["isSphericalHarmonics3"] = [](void*) { return Value::of(true); };
+    fixedMember(b, "coefficients", [](void* self, const Args&, Store& store) {
+        std::vector<Value> vectors;
+        for (auto& c : as<SH>(self)->coefficients) vectors.push_back(store.adoptAlias("Vector3", &c, self));
+        return Value::array(std::move(vectors));
+    });
+    b.methods["set"] = [](void* self, const Args& a, Store& store) {
+        const auto& list = a.at(0);
+        std::vector<Value> refs;
+        if (list.kind != Value::Kind::Array) refs = refsOf(list);
+        const auto& items = list.kind == Value::Kind::Array ? list.items : refs;
+        // The public wrapper passes undefined lane bits for borrowed coefficient
+        // vectors. Their numeric storage alone cannot distinguish undefined from NaN.
+        const double mask = optional(a, 1, 0);
+        if (!(mask >= 0 && mask < (1u << 27) && std::floor(mask) == mask))
+            throw Unsupported{"invalid SphericalHarmonics3 coefficient mask"};
+        std::array<Vector3, 9> scratch{};
+        std::array<const Vector3*, 9> vectors{};
+        for (size_t i = 0; i < std::min(items.size(), vectors.size()); ++i) {
+            if (items[i].kind == Value::Kind::Undefined || items[i].kind == Value::Kind::Null) break;
+            vectors[i] = &store.in<Vector3>(items[i], "Vector3", scratch[i]);
+        }
+        try {
+            as<SH>(self)->set(vectors, static_cast<unsigned>(mask));
+        } catch (const std::invalid_argument& e) {
+            throw Unsupported{std::string("TN_TYPE_ERROR: ") + e.what()};
+        }
+        return chain();
+    };
+    for (const bool irradiance : {false, true}) {
+        b.methods[irradiance ? "getIrradianceAt" : "getAt"] = [irradiance](void* self, const Args& a, Store& store) {
+            Vector3 scratch;
+            const auto& normal = store.in<Vector3>(a.at(0), "Vector3", scratch);
+            auto& target = store.ref<Vector3>(a.at(1), "Vector3");
+            if (irradiance) as<SH>(self)->getIrradianceAt(normal, target);
+            else as<SH>(self)->getAt(normal, target);
+            return a.at(1);
+        };
+    }
+    b.methods["__getBasisAt"] = [](void*, const Args& a, Store& store) {
+        Vector3 scratch;
+        const auto basis = SH::getBasisAt(store.in<Vector3>(a.at(0), "Vector3", scratch));
+        return numbers(basis.data(), basis.size());
+    };
+    b.methods["equals"] = [](void* self, const Args& a, Store& store) {
+        return Value::of(as<SH>(self)->equals(store.ref<SH>(a.at(0), "SphericalHarmonics3")));
+    };
+    chainVoid<SH>(b, "zero", &SH::zero);
+    chainRef<SH, SH>(b, "add", "SphericalHarmonics3", &SH::add);
+    chainRefOne<SH, SH>(b, "addScaledSH", "SphericalHarmonics3", &SH::addScaledSH);
+    chainOne<SH>(b, "scale", &SH::scale);
+    chainRefOne<SH, SH>(b, "lerp", "SphericalHarmonics3", &SH::lerp);
+    chainRef<SH, SH>(b, "copy", "SphericalHarmonics3", &SH::copy);
+    b.methods["clone"] = cloneAs<SH>("SphericalHarmonics3");
+    b.getters["__missingLanes"] = [](void* self) { return Value::of(double(as<SH>(self)->missing)); };
+    b.methods["fromArray"] = [](void* self, const Args& a, Store& store) {
+        const auto values = store.numbers(a.at(0));
+        const double offset = a.size() > 1 && a[1].kind != Value::Kind::Undefined ? number(a[1]) : 0;
+        as<SH>(self)->fromArray(values.data(), values.size(), offset);
+        return chain();
+    };
+    toArray<SH>(b, "toArray", &SH::toArray);
+}
+
 void registerSpherical(ClassBinding& b) {
     b.ctor = [](const Args& a, Store&) {
         return std::static_pointer_cast<void>(std::make_shared<Spherical>(
@@ -1614,7 +1684,10 @@ void registerFrustum(ClassBinding& b) {
 
 bool frustumIntersectsObject(const Frustum& frustum, Object3D& object) {
     Sphere sphere;
-    if (auto* instanced = dynamic_cast<InstancedMesh*>(&object)) {
+    if (auto* batch = dynamic_cast<BatchedMesh*>(&object)) {
+        if (!batch->boundingSphere) batch->computeBoundingSphere();
+        sphere = *batch->boundingSphere;
+    } else if (auto* instanced = dynamic_cast<InstancedMesh*>(&object)) {
         if (instanced->boundingSphere == nullptr) instanced->computeBoundingSphere();
         sphere = *instanced->boundingSphere;
     } else if (auto* mesh = dynamic_cast<Mesh*>(&object); mesh != nullptr && mesh->geometry != nullptr) {
@@ -1651,7 +1724,7 @@ void registerMathBindings(Registry& classes) {
         {"Plane", registerPlane},       {"Ray", registerRay},
         {"Frustum", registerFrustum},   {"Line3", registerLine3},
         {"Triangle", registerTriangle}, {"Spherical", registerSpherical},
-        {"Cylindrical", registerCylindrical},
+        {"Cylindrical", registerCylindrical}, {"SphericalHarmonics3", registerSphericalHarmonics3},
     };
     for (const auto& [name, bind] : CLASSES) {
         ClassBinding binding;

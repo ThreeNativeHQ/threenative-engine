@@ -2,6 +2,7 @@
 #include "engine/foundation/flags.h"
 #include "engine/foundation/ThreeConstants.h"
 #include "engine/scene/raycaster.h"
+#include "engine/scene/light_walk.h"
 #include "engine/foundation/prefetch.h"
 #include "render_database.h"
 #include "engine/renderer/reflection_pass.h"
@@ -34,10 +35,12 @@ namespace {
 
 // three's geometry.setIndirect (PRD-857), read every frame: a GPU world scene points a geometry at its key's
 // record after the mesh is built, and points it at a grown buffer when the scene resizes.
-void indirectOf(const Mesh& mesh, DrawItem& d) {
+void indirectOf(const Mesh& mesh, DrawItem& d, std::shared_ptr<BufferStore>& keep) {
     const BufferGeometry* geometry = mesh.geometry.get();
-    d.indirect = geometry && geometry->indirect ? geometry->indirect->store.get() : nullptr;
-    d.indirectOffset = d.indirect ? static_cast<uint64_t>(geometry->indirectOffset) : 0;
+    if (geometry && geometry->indirect) keep = geometry->indirect->store;
+    else keep.reset();
+    d.indirect = keep.get();
+    d.indirectOffset = d.indirect ? geometry->indirectOffset : IndirectOffset{};
 }
 
 uint64_t matrixWorldHash(const std::array<double, 16>& m) {
@@ -50,8 +53,51 @@ uint64_t matrixWorldHash(const std::array<double, 16>& m) {
 // prefilters and the reflectors a reflector() node samples. One pmrem source per material: a second,
 // different one is refused rather than silently sharing the first one's. Reflectors are a list, as
 // three gives each ReflectorNode its own render target, so a material may sample two mirrors.
+/** The least and greatest size of the numbers in a constant, or zero least for anything else. */
+std::pair<double, double> constantSpan(const shader::graph::Node& node) {
+    using shader::graph::Kind;
+    if (!node) return {};
+    if (node->kind == Kind::Constant) {
+        const double value = node->type.scalar == shader::Type::Scalar::I32 ? double(int32_t(node->bits))
+                                                                             : double(std::bit_cast<float>(uint32_t(node->bits)));
+        return {std::abs(value), std::abs(value)};
+    }
+    if ((node->kind != Kind::Join && node->kind != Kind::Convert) || node->args.empty()) return {};
+    std::pair<double, double> span{INFINITY, 0};
+    for (const auto& part : node->args) {
+        const auto [least, most] = constantSpan(part);
+        span = {std::min(span.first, least), std::max(span.second, most)};
+    }
+    return span;
+}
+bool isConstant(const shader::graph::Node& node) {
+    using shader::graph::Kind;
+    return node && (node->kind == Kind::Constant || ((node->kind == Kind::Join || node->kind == Kind::Convert) && !node->args.empty() &&
+                                                     std::all_of(node->args.begin(), node->args.end(), isConstant)));
+}
+/** How fast a coordinate moves against the mesh's own uv: the least factor of its two lanes, and zero when unknown. */
+double uvRate(const shader::graph::Node& node) {
+    using shader::graph::BinOp;
+    using shader::graph::Kind;
+    if (!node) return 0;
+    if (node->kind == Kind::Attribute) return node->name == "uv" ? 1 : 0;
+    if (node->kind != Kind::Binary || node->args.size() != 2) return 0;
+    const auto& [a, b] = std::tie(node->args[0], node->args[1]);
+    const bool right = isConstant(b);
+    if (!right && !isConstant(a)) return 0;
+    const auto& moving = right ? a : b;
+    switch (node->binary) {
+        case BinOp::Add: case BinOp::Sub: return uvRate(moving);
+        case BinOp::Mul: return uvRate(moving) * constantSpan(right ? b : a).first;
+        case BinOp::Div: { const double most = constantSpan(b).second; return right && most > 0 ? uvRate(a) / most : 0; }
+        default: return 0;
+    }
+}
+
 struct GraphFind {
     const Texture* texture = nullptr;
+    std::vector<double> rates;  // uvRate of each texture's slowest sample; 0 keeps it whole
+    std::unordered_map<std::string, double> rateOf;
     std::vector<std::pair<std::string, std::shared_ptr<const void>>> reflectors;  // by binding name
     std::vector<shader::graph::Node> textureNodes;
     std::vector<std::pair<std::string, const Texture*>> textures;  // texture(object) samples, by binding
@@ -63,6 +109,18 @@ GraphFind findGraphSources(const Material& material) {
     std::unordered_set<const shader::graph::NodeData*> seen;
     const std::function<void(const shader::graph::Node&)> visit = [&](const shader::graph::Node& node) {
         if (!node || !seen.insert(node.get()).second) return;
+        // A filtered read at the uv may lose the levels it cannot show; a texel read, a size read, a shader of the
+        // author's own or an explicit level names the levels themselves.
+        const auto rate = [&](const std::string& name, double value) {
+            const auto [entry, fresh] = found.rateOf.try_emplace(name, value);
+            if (!fresh) entry->second = std::min(entry->second, value);
+        };
+        using shader::graph::Kind;
+        if (node->kind == Kind::Texture) rate(node->name, node->args.size() == 1 ? uvRate(node->args[0]) : 0);
+        else if (node->kind == Kind::TextureSize || node->kind == Kind::TextureLoad || node->kind == Kind::StorageTexture) rate(node->name, 0);
+        else if (node->kind == Kind::WgslCall)
+            for (const auto& arg : node->args)
+                if (arg && !arg->name.empty()) rate(arg->name, 0);
         if (node->kind == shader::graph::Kind::Pmrem) {
             const auto* texture = static_cast<const Texture*>(node->object.get());
             if (found.texture && found.texture != texture)
@@ -93,6 +151,7 @@ GraphFind findGraphSources(const Material& material) {
             for (const auto& child : *list) visit(child);
     };
     material.nodes.forEachGraph(visit);
+    for (const auto& [name, texture] : found.textures) found.rates.push_back(found.rateOf[name]);
     return found;
 }
 
@@ -309,7 +368,9 @@ shader::StandardMaterial paramsOf(const Material& m) {
     p.alphaTest = float(m.alphaTest);
     p.maxPositionOffset = m.maxPositionOffset;
     p.alphaHash = m.alphaHash;
+    p.lights = m.lights;
     p.alphaToCoverage = m.alphaToCoverage;
+    p.depthPrepass = m.depthPrepass;
     p.roughness = float(m.roughness);
     p.metalness = float(m.metalness);
     p.envMapIntensity = float(m.envMapIntensity);
@@ -317,6 +378,8 @@ shader::StandardMaterial paramsOf(const Material& m) {
     p.emissiveIntensity = float(m.emissiveIntensity);
     p.specular = {float(m.specular.r), float(m.specular.g), float(m.specular.b)};
     p.shininess = float(m.shininess);
+    p.combine = shader::litCombine(m.combine);
+    p.reflectivity = float(m.reflectivity);
     p.ior = float(m.ior);
     p.specularIntensity = float(m.specularIntensity);
     p.specularColor = {float(m.specularColor.r), float(m.specularColor.g), float(m.specularColor.b)};
@@ -430,9 +493,8 @@ void RenderDatabase::sortCenterOf(const BufferGeometry& geometry, DrawItem& d) {
     // edited every frame refreshes its draw every frame; the centre moves only with the vertices.
     if (geometry.sortCenterRevision_ != geometry.revision() || geometry.sortCenterVersion_ != position->version()) {
         Box3 box;
-        Vector3 point, center;
-        box.makeEmpty();
-        for (uint64_t i = 0, count = position->count(); i < count; ++i) box.expandByPoint(position->getXYZ(i, point));
+        Vector3 center;
+        box.setFromBufferAttribute(*position);
         box.getCenter(center);
         geometry.sortCenter_ = {center.x, center.y, center.z};
         geometry.sortCenterRevision_ = geometry.revision();
@@ -465,12 +527,8 @@ BufferStore* RenderDatabase::floatStore(const BufferAttribute& attribute) {
     Converted& copy = converted_[&attribute];
     const auto source = copy.source.lock();
     if (!copy.store || copy.version != attribute.version() || source != attribute.store) {
-        const uint64_t items = attribute.count() * static_cast<uint64_t>(attribute.itemSize);
-        std::vector<float> values;
-        values.reserve(items);
-        for (uint64_t i = 0; i < attribute.count(); ++i)
-            for (int c = 0; c < attribute.itemSize; ++c)
-                values.push_back(static_cast<float>(attribute.getComponent(i, c)));
+        const std::vector<float> values = attribute.toFloats();
+        const uint64_t items = values.size();
         // Written in place: records and draws hold this store's raw pointer until their geometry revision moves.
         if (!copy.store) copy.store = std::make_shared<BufferStore>(Scalar::F32, items);
         if (!copy.store->resize(items)) throw std::runtime_error("TN_NATIVE_CONVERTED_ATTRIBUTE_LEASED");
@@ -480,6 +538,11 @@ BufferStore* RenderDatabase::floatStore(const BufferAttribute& attribute) {
         copy.source = attribute.store;
     }
     return copy.store.get();
+}
+
+const std::shared_ptr<RenderDatabase::AutoShadowLods>& RenderDatabase::sharedShadowLods() {
+    static thread_local const auto lods = std::make_shared<AutoShadowLods>();
+    return lods;
 }
 
 const shadows::ShadowLodChain* RenderDatabase::autoShadowLodFor(
@@ -493,7 +556,7 @@ const shadows::ShadowLodChain* RenderDatabase::autoShadowLodFor(
     auto& [entries, sweepAt, builds] = *autoShadowLods_;
     if (entries.size() >= sweepAt) {
         for (auto it = entries.begin(); it != entries.end();)
-            it = it->second.owner.expired() ? entries.erase(it) : std::next(it);
+            it = it->second[0].owner.expired() && it->second[1].owner.expired() ? entries.erase(it) : std::next(it);
         sweepAt = std::max<std::size_t>(64, entries.size() * 2);
     }
     const auto posAttr = geometry->getAttribute("position");
@@ -504,19 +567,27 @@ const shadows::ShadowLodChain* RenderDatabase::autoShadowLodFor(
     const uint32_t skinIdxVer = skinIndex ? skinIndex->version() : 0;
     const uint32_t skinWtVer = skinWeight ? skinWeight->version() : 0;
 
-    AutoShadowLodEntry& entry = entries[geometry.get()];
+    AutoShadowLodEntry& entry = entries[geometry.get()][skinned];
     if (entry.owner.lock() != geometry || entry.revision != rev || entry.indexVersion != idxVer ||
-        entry.posVersion != posVer || entry.skinned != skinned ||
+        entry.posVersion != posVer ||
         (skinned && (entry.skinIndexVersion != skinIdxVer || entry.skinWeightVersion != skinWtVer))) {
+        entry.edits = entry.owner.lock() == geometry ? entry.edits + 1 : 0;
         entry.owner = geometry;
         entry.revision = rev;
         entry.indexVersion = idxVer;
         entry.posVersion = posVer;
-        entry.skinned = skinned;
         entry.skinIndexVersion = skinIdxVer;
         entry.skinWeightVersion = skinWtVer;
-        ++builds;
-        entry.chain = shadows::buildAutoShadowLodChain(*geometry, skinIndex, skinWeight);
+        // A chain simplifies the whole mesh, milliseconds of the frame. One edit after the first build is a mesh being
+        // set up; a second is one that deforms, and it casts with its full mesh from then on.
+        // ponytail: a mesh edited twice and then at rest keeps the full mesh; count still frames if a game shows it.
+        if (entry.edits > 1) {
+            entry.chain = {};
+        } else {
+            if (betweenBuilds) betweenBuilds();
+            ++builds;
+            entry.chain = shadows::buildAutoShadowLodChain(*geometry, skinIndex, skinWeight);
+        }
     }
     return entry.chain.rungs.empty() ? nullptr : &entry.chain;
 }
@@ -610,6 +681,11 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
         r.materialVersion = materialVersion;
         if (!effectiveGeom || !material)
             return r;
+        if (!material->unsupportedGraphs.empty()) {
+            diagnostics_.push_back("TN_NATIVE_MATERIAL_UNSUPPORTED " + std::string(material->typeName()) +
+                                   ": " + material->unsupportedGraphs.begin()->first);
+            return r;
+        }
         // An unported physical layer (sheen, transmission, iridescence, dispersion) is drawn as the plain PBR surface
         // under it, and named: the programs never read those fields. Skipping the mesh hid about 1 in 10
         // asset-library models, and a game whose subject was one showed only its background (2026-12-02).
@@ -652,10 +728,14 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
         // Flat shading instead derives its normals from position derivatives.
         if (!r.buffers[1] && r.buffers[0] && !material->flatShading && !material->nodes.fragmentNode &&
             kindOf(material->type) != MaterialKind::Basic) {
-            r.zeroNormals = std::make_shared<BufferStore>(Scalar::F32, r.buffers[0]->count());
-            std::vector<float> normals(r.buffers[0]->count(), 0);
-            for (uint64_t i = 1; i < normals.size(); i += 3) normals[i] = 1;
-            r.zeroNormals->write(0, normals.data(), normals.size() * sizeof(float));
+            r.zeroNormals = lastFallbackNormals_.lock();
+            if (!r.zeroNormals || r.zeroNormals->count() != r.buffers[0]->count()) {
+                r.zeroNormals = std::make_shared<BufferStore>(Scalar::F32, r.buffers[0]->count());
+                std::vector<float> normals(r.buffers[0]->count(), 0);
+                for (uint64_t i = 1; i < normals.size(); i += 3) normals[i] = 1;
+                r.zeroNormals->write(0, normals.data(), normals.size() * sizeof(float));
+                lastFallbackNormals_ = r.zeroNormals;
+            }
             r.buffers[1] = r.zeroNormals.get();
         }
         r.drawable = r.buffers[0] != nullptr;
@@ -667,7 +747,7 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
         r.draw->item.renderOrder = mesh.renderOrder();
         // A game moves an InstancedBufferGeometry's instanceCount every frame (Midway's particles).
         if (effectiveGeom && effectiveGeom->instanced) geometryInputsOf(*effectiveGeom, r.draw->item, mesh.type() == "SkinnedMesh");
-        indirectOf(mesh, r.draw->item);
+        indirectOf(mesh, r.draw->item, r.draw->indirectStore);
         return r;
     }
     r.draw = std::make_unique<Record::Draw>();
@@ -681,7 +761,7 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
     d.normals = r.buffers[1];
     d.uvs = r.buffers[2];
     d.indices = r.buffers[3];
-    indirectOf(mesh, d);
+    indirectOf(mesh, d, r.draw->indirectStore);
     // The diffuse map is sampled only when its image is decoded and the geometry carries uv; an
     // image-less glTF placeholder (source only) keeps drawing its flat colour as before.
     if (d.uvs != nullptr) {
@@ -859,6 +939,7 @@ DrawItem& RenderDatabase::refresh(const Mesh& mesh, Record& r) {
     if (!r.materialResolved || r.materialSignature != signature || r.refreshRevision != revision) {
         r.materialResolved = true;
         d.variantStamp = ++variantStamps_;
+        if (!compiling_) residencyTouched_.push_back(mesh.id());
         r.materialSignature = signature;
         r.refreshRevision = revision;
         ++projection::detail::materialRefreshCount();
@@ -963,11 +1044,12 @@ const RenderDatabase::GraphSources& RenderDatabase::graphSources(const Material&
         if (diagnostic.enabled) ++diagnostic.graphRebuilds;
         GraphFind found = findGraphSources(material);
         cached = GraphSources{material.version(), roots, found.texture, std::move(found.reflectors), {},
-                              std::move(found.textures), std::move(found.textureNodes), std::move(found.storages)};
+                              std::move(found.textures), std::move(found.textureNodes), std::move(found.storages), std::move(found.rates)};
         cached.reflectorViews.reserve(cached.reflectors.size());
         for (const auto& [name, mirror] : cached.reflectors)
             cached.reflectorViews.push_back(GraphReflector{name, mirror.get()});
     }
+    cached.seen = frame_;
     for (size_t i = 0; i < cached.textureNodes.size(); ++i)
         cached.textures[i].second = static_cast<const Texture*>(cached.textureNodes[i]->textureObject().get());
     return cached;
@@ -1080,8 +1162,9 @@ DirectLight::Shadow RenderDatabase::shadowOnPolicy(const Light& light, LightShad
     static std::atomic<uint64_t> requests{0};
     auto [held, first] = requestedShadows_.try_emplace(light.id());
     RequestedShadow& kept = held->second;
-    if (first || shadow.needsUpdate) {
+    if (first || kept.cameraId != shadow.camera->id() || shadow.needsUpdate) {
         kept.shadow = build(&kept.frustum);
+        kept.cameraId = shadow.camera->id();
         kept.shadow.request = ++requests;
         if (!compiling_) shadow.needsUpdate = false;  // a warm-up draws no map: the request is the frame's
     }
@@ -1099,6 +1182,17 @@ DirectLight::Shadow RenderDatabase::shadowOnPolicy(const Light& light, LightShad
     return out;
 }
 
+/** Every light under `root`, shown or not, in scene order; kept until something under `root` changes. */
+const std::vector<Object3D*>& RenderDatabase::lightsUnder(Object3D& root) {
+    const Object3D::SubtreeKey key = root.subtreeKey();
+    if (shadowLightsKey_ == key) return shadowLights_;
+    // A start compiles a scene part by part, each part in a database of its own: one walk serves them all.
+    static thread_local LightWalk last;
+    shadowLights_ = last.collect(root);
+    shadowLightsKey_ = key;
+    return shadowLights_;
+}
+
 void RenderDatabase::collectShadowFrustums(Object3D& root, const Camera& mainCamera) {
     shadowFrustums_.clear();
     virtualControls_.clear();
@@ -1108,19 +1202,7 @@ void RenderDatabase::collectShadowFrustums(Object3D& root, const Camera& mainCam
     shadowPointLightActive_ = false;
     if (!shadowMapEnabled) return;
 
-    if (shadowLightsRoot_ != &root || shadowLightsVersion_ != Object3D::hierarchyVersion()) {
-        shadowLightsRoot_ = &root;
-        shadowLightsVersion_ = Object3D::hierarchyVersion();
-        shadowLights_.clear();
-        auto collect = [&](auto& self, Object3D& obj) -> void {
-            const std::string_view type = obj.type();
-            if (type == "DirectionalLight" || type == "SpotLight" || type == "PointLight") shadowLights_.push_back(&obj);
-            for (Object3D* child : obj.children)
-                if (child) self(self, *child);
-        };
-        collect(collect, root);
-    }
-    for (Object3D* light : shadowLights_) {
+    for (Object3D* light : lightsUnder(root)) {
         // The walk skipped invisible subtrees: a light counts only if it and every ancestor are visible.
         const Object3D* node = light;
         while (node->visible() && node != &root) node = node->parent;
@@ -1149,14 +1231,14 @@ void RenderDatabase::collectShadowFrustums(Object3D& root, const Camera& mainCam
             auto& l = static_cast<SpotLight&>(obj);
             if (l.castShadow()) {
                 constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
-                auto& shadowCamera = static_cast<PerspectiveCamera&>(*l.shadow.camera);
-                shadowCamera.fov = kRadToDeg * 2 * l.angle * l.shadow.focus;
-                shadowCamera.aspect = (l.shadow.mapSize.x / l.shadow.mapSize.y) * l.shadow.aspect;
+                auto& shadowCamera = static_cast<PerspectiveCamera&>(*l.shadow->camera);
+                shadowCamera.fov = kRadToDeg * 2 * l.angle * l.shadow->focus;
+                shadowCamera.aspect = (l.shadow->mapSize.x / l.shadow->mapSize.y) * l.shadow->aspect;
                 shadowCamera.far = l.distance != 0 ? l.distance : shadowCamera.far;
                 const auto from = worldPosition(l), to = worldPosition(*l.target);
                 Frustum f;
                 const uint32_t mask = effectiveShadowLayersMask(shadowCamera, mainCamera);
-                shadowByLight_[&l] = shadowOnPolicy(l, l.shadow, mask, &f, [&](Frustum* out) { return shadowOf(l.shadow, from, to, mask, out); });
+                shadowByLight_[&l] = shadowOnPolicy(l, *l.shadow, mask, &f, [&](Frustum* out) { return shadowOf(*l.shadow, from, to, mask, out); });
                 shadowFrustums_.push_back({f, mask});
             }
         } else if (type == "PointLight") {
@@ -1183,7 +1265,8 @@ void RenderDatabase::projectGroups(const Mesh& mesh, const Camera& camera, std::
             continue;
         std::shared_ptr<Mesh>& part = mesh.groupMeshes[i];
         if (!part) part = std::make_shared<Mesh>();
-        part->geometry = views[i];
+        // Indirect records address the original vertex or index buffer, not the group slice.
+        part->geometry = mesh.geometry->indirect ? mesh.geometry : views[i];
         part->material = mesh.materials[static_cast<std::size_t>(slot)];
         part->matrixWorld.copy(mesh.matrixWorld);
         part->frustumCulled = mesh.frustumCulled;
@@ -1254,12 +1337,12 @@ void RenderDatabase::collectLight(Object3D& object, const Camera& camera, LightS
             } else {
                 // SpotLightShadow.updateMatrices: the camera's fov covers the cone (times focus), its
                 // aspect is the map's, and its far is the light's distance when it has one.
-                auto& shadowCamera = static_cast<PerspectiveCamera&>(*l.shadow.camera);
-                shadowCamera.fov = kRadToDeg * 2 * l.angle * l.shadow.focus;
-                shadowCamera.aspect = (l.shadow.mapSize.x / l.shadow.mapSize.y) * l.shadow.aspect;
+                auto& shadowCamera = static_cast<PerspectiveCamera&>(*l.shadow->camera);
+                shadowCamera.fov = kRadToDeg * 2 * l.angle * l.shadow->focus;
+                shadowCamera.aspect = (l.shadow->mapSize.x / l.shadow->mapSize.y) * l.shadow->aspect;
                 shadowCamera.far = l.distance != 0 ? l.distance : shadowCamera.far;
-                d.shadow = shadowOnPolicy(l, l.shadow, effectiveShadowLayersMask(*l.shadow.camera, camera), nullptr, [&](Frustum* out) {
-                    return shadowOf(l.shadow, d.position, to, effectiveShadowLayersMask(*l.shadow.camera, camera), out);
+                d.shadow = shadowOnPolicy(l, *l.shadow, effectiveShadowLayersMask(*l.shadow->camera, camera), nullptr, [&](Frustum* out) {
+                    return shadowOf(*l.shadow, d.position, to, effectiveShadowLayersMask(*l.shadow->camera, camera), out);
                 });
             }
         }
@@ -1333,7 +1416,17 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
                     mainPass = false;
                 }
             }
+            // A set that the last render drew empty (a LOD level or a world cell with no instance now) has nothing to
+            // cull, sort, track or plan until an instance returns. Its first empty render still reports the change.
             bool reflectorSkip = false;
+            if (skipEmptySets_ && type == "InstancedMesh" && !mesh.onBeforeRender &&
+                static_cast<const InstancedMesh&>(mesh).count == 0) {
+                Record* r = cached ? (cached->meshId == mesh.id() ? cached : nullptr) : findRecord(mesh, false);
+                if (r && r->drewEmpty) {
+                    markSeen(*r);
+                    reflectorSkip = true;
+                }
+            }
             if (reflecting_ && activeReflector_) {
                 if (activeReflector_->excludeInstancedAndSkinned &&
                     (type == "InstancedMesh" || type == "SkinnedMesh")) {
@@ -1402,7 +1495,7 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
                 const bool compact = batching && type == "Mesh" && mesh.geometry && mesh.material && !mesh.onBeforeRender &&
                                      !mesh.material->transparent && !mesh.material->vertexColors && !mesh.material->positionNode &&
                                      !mesh.material->nodes.positionNode && !mesh.material->nodes.vertexNode &&
-                                     !mesh.geometry->instanced && mesh.geometry->drawRange.full() &&
+                                     !mesh.geometry->indirect && !mesh.geometry->instanced && mesh.geometry->drawRange.full() &&
                                      (mesh.geometry->morphPositions.empty() || mesh.morphTargetInfluences.empty()) &&
                                      positiveDet;
                 // A virtual shadow culls and detects movers per caster: an unsettled caster keeps its own
@@ -1546,6 +1639,7 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
                             d.instanceColors = instanced.instanceColor ? instanced.instanceColor->store.get() : nullptr;
                             d.instanceCount = static_cast<uint32_t>(
                                 std::min<uint64_t>(instanced.count, instanced.instanceMatrix->count()));
+                            r.drewEmpty = d.instanceCount == 0;
                         }
                         if (type == "Line" || type == "LineSegments" || type == "LineLoop") {
                             DrawItem& d = items.back();
@@ -1596,8 +1690,9 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
             // three's BatchedMesh: each geometry's visible instances, drawn as one instanced mesh.
             // ponytail: never culled; three culls the whole batch and then each instance. Add when a
             // BatchedMesh scene draws mostly off screen.
+            const auto& draws = static_cast<BatchedMesh&>(object).drawBatches(true);
             cullExempt_ = true;
-            for (const auto& batch : static_cast<BatchedMesh&>(object).drawBatches())
+            for (const auto& batch : draws)
                 project(*batch, camera, items, lights, false, false, nullptr, false);
             cullExempt_ = false;
         } else if (mainPass) {
@@ -1609,8 +1704,10 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
         markSeen(*found); // in the scene, on another camera's layer: its record stays
     }
     const bool ordered = !updateChildren && &object == slotRoot_;
+    BatchHiddenChildren* merged = !updateChildren && !ordered && object.children.size() >= 64 ? &batchHiddenChildren_[&object] : nullptr;
     for (std::size_t i = 0; i < object.children.size(); ++i) {
         Object3D* child = object.children[i];
+        if (merged && merged->holds(i, child)) continue;
         Record* slot = updateChildren ? &flatRecords_[i] : nullptr;
         bool plainChild = updateChildren && flatPlainMeshes_[i];
         if (ordered && i < slotRecords_.size() && typeid(*child) == typeid(Mesh)) {
@@ -1676,7 +1773,7 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
 void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
                            const std::vector<std::pair<double, const DrawItem*>>& ordered) {
     // A decline writes no verdict, so a settled one holds no verdict until its rescan; an empty scene (still
-    // loading) is judged again next frame. A projecting one holds while the scene's structure does, re-judged on
+    // loading) is judged again next frame. A projecting one holds while the rigs it judged do, re-judged on
     // the same cadence (PRD-613: hostProjectionReport's rule; deciding every frame cost Midway ~1.5 ms).
     static const projection::Decision none;
     const projection::Decision* decision = &none;
@@ -1685,43 +1782,38 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
         Walks& walks = projection::walkCounters(projection::WalkCaller::RenderDatabase);
         uint64_t& nodes = projection::walkedNodes();
         const bool cadence = ++framesSinceDeclineScan_ >= kDeclineRescanFrames;
-        bool due = cadence || &scene != batchScene_;
+        // A drawn hook declines the scene, so a projecting decision has not seen it.
+        bool due = cadence || &scene != batchScene_ || (batchDecision_.projecting && ranCallbacks_);
         Walks::Trigger trigger = cadence ? Walks::Cadence : Walks::Scene;
-        if (!due && batchDecision_.projecting && Object3D::hierarchyVersion() != batchHierarchy_) {
-            batchHierarchy_ = Object3D::hierarchyVersion();
-            const uint64_t before = nodes;
-            due = projection::structureStamp(scene) != batchStamp_;
-            ++walks.stampWalks;
-            walks.stampNodes += nodes - before;
-            ++walks.stampBy[Walks::Hierarchy];
-            trigger = Walks::Structure;
-        }
-        // The structure held, so every rig is alive: a rig that scaled, mirrored or changed material leaves now.
-        for (std::size_t i = 0; !due && i < batchRigs_.size(); ++i) {
-            due = projection::detail::rigLaneKey(*batchRigs_[i].first) != batchRigs_[i].second;
-            trigger = Walks::Rig;
-        }
+        const auto judge = [](const SkinnedMesh& rig) {
+            return JudgedRig{rig.geometry.get(), rig.material.get(), projection::detail::batchFlags(rig), projection::detail::rigLaneKey(rig)};
+        };
+        // Only rigs read the decision, and the draws name them: one it did not judge, or judged otherwise, sends for a
+        // new one. Nothing else in the scene does, so a sound or a flash that comes and goes walks no scene.
+        if (!due && batchDecision_.projecting)
+            for (const DrawItem& item : items) {
+                if (!item.skinnedRig || item.gpuJoints) continue;
+                const auto judged = batchRigs_.find(item.skinnedRig);
+                if (judged != batchRigs_.end() && judged->second == judge(*item.skinnedRig)) continue;
+                due = true;
+                trigger = Walks::Rig;
+                break;
+            }
         if (due) {
-            uint64_t before = nodes;
+            const uint64_t before = nodes;
             batchDecision_ = projection::decide(scene, 200, true, true);
             ++walks.decideWalks;
             walks.decideNodes += nodes - before;
             ++walks.decideBy[trigger];
             ++batchDecisions_;
             batchScene_ = &scene;
-            batchHierarchy_ = Object3D::hierarchyVersion();
-            before = nodes;
-            batchStamp_ = batchDecision_.projecting ? projection::structureStamp(scene) : -1;
-            if (batchDecision_.projecting) {
-                ++walks.stampWalks;
-                walks.stampNodes += nodes - before;
-                ++walks.stampBy[trigger];
-            }
             batchRigs_.clear();
-            if (batchDecision_.projecting)
+            if (batchDecision_.projecting) {
                 for (const auto& [object, lane] : batchDecision_.verdict)
-                    if (const auto* rig = dynamic_cast<const SkinnedMesh*>(object))
-                        batchRigs_.emplace_back(rig, projection::detail::rigLaneKey(*rig));
+                    if (const auto* rig = dynamic_cast<const SkinnedMesh*>(object)) batchRigs_.emplace(rig, judge(*rig));
+                for (const DrawItem& item : items)  // a drawn rig that decide passed over is judged too: not again next frame
+                    if (item.skinnedRig && !item.gpuJoints) batchRigs_.emplace(item.skinnedRig, judge(*item.skinnedRig));
+            }
             // TN_BATCH_DECISION_CACHE=0 (diagnostic): a projecting decision is judged again next frame, as before PRD-613.
             static const bool held = [] { const char* flag = flags::once<flags::BatchDecisionCache>(); return !flag || std::strcmp(flag, "0") != 0; }();
             framesSinceDeclineScan_ = batchDecision_.sourceRenderables == 0 || (!held && batchDecision_.projecting) ? kDeclineRescanFrames : 0;
@@ -1731,9 +1823,9 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
     projection::countWalkCall(projection::WalkCaller::RenderDatabase);
     // Rebuild on resource/structure versions, never on matrix or palette values. Dense slots are written in
     // draw order below, so a camera turn or a hidden member needs no claim-map rebuild (and leaves no holes).
-    if (paletteHierarchy_ != Object3D::hierarchyVersion() || paletteRecords_ != rebuilds_ || paletteDecision_ != batchDecisions_) {
+    if (paletteHierarchy_ != scene.subtreeKey() || paletteRecords_ != rebuilds_ || paletteDecision_ != batchDecisions_) {
         skinnedPalettes_.clear();
-        paletteHierarchy_ = Object3D::hierarchyVersion();
+        paletteHierarchy_ = scene.subtreeKey();
         paletteRecords_ = rebuilds_;
         paletteDecision_ = batchDecisions_;
     }
@@ -2037,24 +2129,31 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
         const auto slot = batchSlot(identity);
         while (batchStores_.size() <= slot) batchStores_.push_back(std::make_shared<BufferStore>(Scalar::F32, 0));
         BufferStore& store = *batchStores_[slot];
-        if (store.count() != run.size() * 16)
-            store.resize(run.size() * 16);
+        // A run whose members, order and colours hold sends nothing to the GPU, as the opaque groups do.
+        bool matricesChanged = store.count() != run.size() * 16;
+        if (matricesChanged) store.resize(run.size() * 16);
         if (batchColors_.size() <= slot) batchColors_.resize(slot + 1);
         auto& colorStore = batchColors_[slot];
         if (uniform && !colorStore) colorStore = std::make_shared<BufferStore>(Scalar::F32, 0);
-        if (uniform && colorStore->count() != run.size() * 3) colorStore->resize(run.size() * 3);
+        bool colorsChanged = uniform && colorStore->count() != run.size() * 3;
+        if (colorsChanged) colorStore->resize(run.size() * 3);
+        const auto put = [](float& at, float value, bool& changed) {
+            if (at == value) return;
+            at = value;
+            changed = true;
+        };
         auto* matrices = reinterpret_cast<float*>(store.data());
         auto* colors = uniform ? reinterpret_cast<float*>(colorStore->data()) : nullptr;
         std::size_t matrixOffset = 0, colorOffset = 0;
         for (std::size_t k : run) {
             // The run's own order is the blend order: the farthest first, so the pixels composite as before.
             for (double e : items[k].matrixWorld)
-                matrices[matrixOffset++] = static_cast<float>(e);
+                put(matrices[matrixOffset++], static_cast<float>(e), matricesChanged);
             if (colors)
-                for (float c : items[k].material->color) colors[colorOffset++] = c;
+                for (float c : items[k].material->color) put(colors[colorOffset++], c, colorsChanged);
             absorbed_[k] = true;
         }
-        store.needsUpdate();
+        if (matricesChanged) store.needsUpdate();
         // Every member is absorbed; move the first (the farthest) directly into the output, as the opaque groups do.
         double runMaxScale = 0.0;
         for (std::size_t k : run) {
@@ -2085,7 +2184,7 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
         d.cache = &batchCaches_[slot];
         d.key = (uint64_t{2} << 62) | (identity & ((uint64_t{1} << 62) - 1));
         if (uniform) {
-            colorStore->needsUpdate();
+            if (colorsChanged) colorStore->needsUpdate();
             d.instanceColors = colorStore.get();
             while (batchParams_.size() <= slot) batchParams_.push_back(std::make_unique<shader::StandardMaterial>());
             auto& params = *batchParams_[slot];
@@ -2457,6 +2556,7 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
     const auto start = profiling ? Clock::now() : Clock::time_point{};
     if (targetScene && targetScene != &scene && targetScene->matrixWorldAutoUpdate) targetScene->updateMatrixWorld();
     ++frame_;
+    if (frame_ % 256 == 0) batchHiddenChildren_.clear();  // a removed parent leaves no entry behind
     mapSeen_ = 0;
     ++projection::detail::uniformEpoch();
     diagnostics_.clear();
@@ -2553,8 +2653,16 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
     slotRoot_ = flat ? nullptr : &scene;
     project(scene, camera, items, lights, flat, force);
     slotRoot_ = nullptr;
-    if (targetScene && targetScene != &scene)
-        project(*targetScene, camera, items, lights, false, false, nullptr, false, true, &scene);
+    if (targetScene && targetScene != &scene) {
+        // A compiled subtree is lit by its scene: the lights that a walk of the scene would reach, without the walk.
+        for (Object3D* light : lightsUnder(*targetScene)) {
+            const Object3D* node = light;
+            while (node && node != &scene && !node->batchHidden() && !node->skipsGpuJointSubtree() &&
+                   (compiling_ || node->visible()))
+                node = node == targetScene ? nullptr : node->parent;
+            if (!node && light->layers().test(camera.layers())) collectLight(*light, camera, lights, true);
+        }
+    }
     const auto projected = profiling ? Clock::now() : Clock::time_point{};
     // three's LightsNode sorts its lights by id; the direct terms are summed in that order.
     std::stable_sort(direct_.begin(), direct_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -2620,8 +2728,15 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
         // refreshes in full. The draw list's copies of the record were made before the callbacks ran, so they move
         // with it.
         const uint64_t stamp = p.record->draw->item.variantStamp = ++variantStamps_;
-        for (DrawItem& item : items)
-            if (item.cache == &p.record->cache) item.variantStamp = stamp;
+        residencyTouched_.push_back(p.mesh->id());
+        auto& draw = *p.record->draw;
+        indirectOf(*p.mesh, draw.item, draw.indirectStore);
+        for (DrawItem& item : items) {
+            if (item.cache != &p.record->cache) continue;
+            item.variantStamp = stamp;
+            item.indirect = draw.item.indirect;
+            item.indirectOffset = draw.item.indirectOffset;
+        }
         p.record->materialResolved = false;
     }
     ranCallbacks_ = !callbacks_.empty();
@@ -2636,7 +2751,11 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
         r = Record{};
     }
     // A chain unseen for 256 renders leaves the cache: its bone may be gone, and the entry never reads its pointer.
-    if (frame_ % 256 == 0) std::erase_if(boneChains_, [&](const auto& entry) { return frame_ - entry.second.seen > 256; });
+    if (frame_ % 256 == 0) {
+        const auto unseen = [&](const auto& entry) { return frame_ - entry.second.seen > 256; };
+        std::erase_if(boneChains_, unseen);
+        std::erase_if(graphSources_, unseen);  // every draw's material asks again below
+    }
     // Objects that left the scene leave the database.
     // When every record in the map was seen this render, there is nothing to sweep.
     bool erased = false;
@@ -2669,7 +2788,7 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
             state.matrixWorldInverse = toArray(camera.matrixWorldInverse);
             state.projectionMatrix = toArray(camera.projectionMatrix);
             const auto filter = virtualShadows_ ? Renderer::BatchFilter::Virtual : Renderer::BatchFilter::Standard;
-            batch(items, scene, Renderer::sortDraws(items, state, false, filter));
+            batch(items, scene, Renderer::sortDraws(items, state, filter));
         }
         batchMeshes(items);
     }
@@ -2838,7 +2957,7 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
 }
 
 std::vector<std::shared_ptr<PipelineCompilation>> RenderDatabase::compileAsync(Renderer& renderer,
-    Object3D& root, Camera& camera, Object3D* targetScene, WGPUTextureFormat outputFormat) {
+    Object3D& root, Camera& camera, Object3D* targetScene, WGPUTextureFormat outputFormat, bool sendGeometry) {
     LightState lights;
     gpuJoints_ = renderer.currentGpuJoints();
     gpuPreparing_ = true;
@@ -2852,12 +2971,15 @@ std::vector<std::shared_ptr<PipelineCompilation>> RenderDatabase::compileAsync(R
     state.matrixWorld = toArray(camera.matrixWorld);
     state.matrixWorldInverse = toArray(camera.matrixWorldInverse);
     state.projectionMatrix = toArray(camera.projectionMatrix);
-    auto compilations = renderer.compileAsync(items, state, lights, outputFormat, dirtyPrimitives_, true, topologyVersion_);
+    auto compilations = renderer.compileAsync(items, state, lights, outputFormat, dirtyPrimitives_, true, topologyVersion_, sendGeometry);
     if (!reflecting_) precacheReflections(renderer, root, camera, targetScene, compilations);
     return compilations;
 }
 
 bool RenderDatabase::prepareEnvironments(Renderer& renderer, Object3D& scene, Camera& camera) {
+    // The caller asks again until the bake ends, and only the GPU moves it on: a walk of the scene for each question
+    // cost a 15,000 object game half a second, 51 times.
+    if (renderer.bakingEnvironment()) return false;
     LightState lights;
     gpuJoints_ = renderer.currentGpuJoints();
     gpuPreparing_ = true;
@@ -2882,6 +3004,14 @@ std::size_t nodeCount(const Object3D& node, std::size_t cap) {
 }
 
 /**
+ * An emptied batch has no draw. Speculatively compiling it after reveal builds the zero-count variant without
+ * instance culling. Explicit and startup prewarm still compile it.
+ */
+bool emptiedSet(const Object3D& node) {
+    return node.children.empty() && typeid(node) == typeid(InstancedMesh) && static_cast<const InstancedMesh&>(node).count == 0;
+}
+
+/**
  * The hidden subtrees not compiled yet. A hidden group too big for one frame's budget gives its children instead, so
  * no unit is a whole ship; a mesh stays one unit with its children. An AutoBatch source is skipped, as its merge draws it.
  */
@@ -2889,10 +3019,7 @@ void hiddenRoots(Object3D& node, bool hidden, bool warming, const std::unordered
     if (node.batchHidden()) return;
     hidden = hidden || !node.visible();
     if (hidden) {
-        // An emptied batch has no draw. Speculatively compiling it after reveal builds the
-        // zero-count variant without instance culling. Keep explicit and startup prewarm intact.
-        if (!warming && node.children.empty() && typeid(node) == typeid(InstancedMesh) &&
-            static_cast<const InstancedMesh&>(node).count == 0) return;
+        if (!warming && emptiedSet(node)) return;
         if (done.contains(node.id())) return;
         constexpr std::size_t kUnitNodes = 48;
         const bool group = typeid(node) == typeid(Group) || typeid(node) == typeid(Object3D);
@@ -2906,34 +3033,371 @@ void hiddenRoots(Object3D& node, bool hidden, bool warming, const std::unordered
 }  // namespace
 
 void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera& camera) {
-    const uint64_t version = Object3D::hierarchyVersion();
-    if (!hiddenPending_ && version == hiddenScanVersion_) return;
-    hiddenScanVersion_ = version;
-    std::vector<Object3D*> roots;
-    hiddenRoots(scene, false, !renderer.precachesAfterReveal(), hiddenPrecached_, roots);
-    hiddenPending_ = false;
-    if (roots.empty()) return;
+    // An object removed from the scene or destroyed in it changes the key, so the queue holds live objects while it stands.
+    const Object3D::SubtreeKey key = scene.subtreeKey();
+    const bool warming = !renderer.precachesAfterReveal();
+    if (key != hiddenScanKey_) {
+        hiddenScanKey_ = key;
+        hiddenQueue_.clear();
+        ++hiddenScans_;
+        hiddenRoots(scene, false, warming, hiddenPrecached_, hiddenQueue_);
+        std::reverse(hiddenQueue_.begin(), hiddenQueue_.end());
+    }
+    if (hiddenQueue_.empty()) {
+        // It renders no frame that would sweep its materials and textures, so it goes after 256 idle ones; the programs stay.
+        if (hiddenPrecache_ && ++hiddenIdle_ > 256) hiddenPrecache_.reset();
+        return;
+    }
+    hiddenIdle_ = 0;
     if (!hiddenPrecache_) {
         hiddenPrecache_ = std::make_unique<RenderDatabase>(features_);
-        // A chain simplifies a whole mesh: built once, then the frame that first shows the object finds it.
-        hiddenPrecache_->autoShadowLods_ = autoShadowLods_;
     }
     hiddenPrecache_->batching = batching;
     hiddenPrecache_->shadowMapEnabled = shadowMapEnabled;
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();
-    for (std::size_t i = 0; i < roots.size(); ++i) {
-        // ponytail: 2 ms of unit compiles a frame; a unit already built costs a cache walk, a new one a program or two.
-        if (i > 0 && std::chrono::duration<double, std::milli>(Clock::now() - start).count() > 2.0) {
-            hiddenPending_ = true;
-            return;
+    // ponytail: 2 ms of unit compiles a frame; a unit already built costs a cache walk, a new one a program or two.
+    do {
+        Object3D& root = *hiddenQueue_.back();
+        hiddenQueue_.pop_back();
+        if (!warming && emptiedSet(root)) continue;
+        hiddenPrecached_.insert(root.id());
+        // Its pipelines only: an object that never shows must not hold graphics memory.
+        hiddenPrecache_->compileAsync(renderer, root, camera, &scene, WGPUTextureFormat_RGBA8Unorm, false);
+        if (scene.subtreeKey() != key) return;  // a callback edited the scene: scan again
+    } while (!hiddenQueue_.empty() && std::chrono::duration<double, std::milli>(Clock::now() - start).count() <= 2.0);
+}
+
+const std::array<double, 5>& RenderDatabase::uvDensity(BufferGeometry& g, uint32_t& budget) {
+    static const std::array<double, 5> none{};
+    const auto p = g.getAttribute("position"), uv = g.getAttribute("uv"), index = g.index;
+    if (!p || !uv || p->itemSize < 3 || uv->itemSize < 2) return none;
+    const std::array<uint64_t, 7> key{g.revision(), p->id, p->version(), uv->id, uv->version(),
+                                      index ? index->id : 0, index ? index->version() : 0};
+    if (g.densityKey_ == key) return g.uvDensity_;
+    const uint64_t count = (index ? index->count() : p->count()) / 3;
+    const auto samples = uint32_t(std::min<uint64_t>(count, 512));
+    if (!samples || samples > budget) return none;
+    budget -= samples;
+    g.densityKey_ = key;
+    g.uvDensity_ = {};
+    std::vector<std::array<double, 3>> areas;  // least and most stretched direction, area
+    areas.reserve(samples);
+    double total = 0;
+    for (uint32_t i = 0; i < samples; ++i) {
+        Vector3 v[3];
+        Vector2 t[3];
+        for (int j = 0; j < 3; ++j) {
+            const auto k = (i * count / samples) * 3 + j;
+            const double n = index ? index->getX(k) : double(k);
+            if (!(n >= 0 && n < p->count() && n < uv->count())) return none;
+            p->getXYZ(uint64_t(n), v[j]);
+            t[j].set(uv->getX(uint64_t(n)), uv->getY(uint64_t(n)));
         }
-        hiddenPrecached_.insert(roots[i]->id());
-        hiddenPrecache_->compileAsync(renderer, *roots[i], camera, &scene);
+        // The slowest and fastest direction of the map on the triangle.
+        const Vector3 a = v[1].sub(v[0]), b = v[2].sub(v[0]);
+        const double length = a.length(), along = length > 0 ? a.dot(b) / length : 0;
+        const double area = Vector3(a).cross(b).length();
+        if (!std::isfinite(area)) return none;
+        if (!area) continue;
+        const double s1 = t[1].x - t[0].x, t1 = t[1].y - t[0].y, s2 = t[2].x - t[0].x, t2 = t[2].y - t[0].y;
+        // A face on one texel of a 4096 picture has one flat color: a smaller level has no detail to lose there.
+        if (std::max({std::abs(s1), std::abs(t1), std::abs(s2), std::abs(t2)}) < 1. / 4096) continue;
+        const double sx = s1 / length, tx = t1 / length, across = area / length;
+        const double sy = (s2 - sx * along) / across, ty = (t2 - tx * along) / across;
+        const double sum = sx * sx + tx * tx + sy * sy + ty * ty, det = sx * ty - sy * tx;
+        const double root = std::sqrt(std::max(0., sum * sum - 4 * det * det));
+        const double least = std::sqrt(std::max(0., (sum - root) / 2)), most = std::sqrt((sum + root) / 2);
+        if (!std::isfinite(most)) return none;
+        areas.push_back({least, most, area});
+        total += area;
+    }
+    // The sampler takes its level from the fast direction, or from the slow one where its anisotropy reaches that far.
+    for (size_t k = 0; k < g.uvDensity_.size(); ++k) {
+        const auto rate = [&](const auto& a) { return std::max(a[0], a[1] / double(1u << k)); };
+        std::sort(areas.begin(), areas.end(), [&](const auto& a, const auto& b) { return rate(a) < rate(b); });
+        double remaining = total * 0.02;
+        for (const auto& a : areas)
+            if ((remaining -= a[2]) <= 0) { g.uvDensity_[k] = rate(a); break; }
+    }
+    return g.uvDensity_;
+}
+
+void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera& camera) {
+    auto& store = *renderer.textures_;
+    renderer.retireMap();
+    if (store.records.empty() || (!store.residencyEnabled && !store.reduced)) { residencyTouched_.clear(); return; }
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    const double now = std::chrono::duration<double>(start.time_since_epoch()).count();
+    Vector3 eye;
+    eye.setFromMatrixPosition(camera.matrixWorld);
+    const auto height = renderer.inputHeight();
+    const double projection = camera.type() == "PerspectiveCamera"
+        ? camera.projectionMatrix.elements[5] * height / std::exp2(renderer.viewMipBias()) : 0;
+    const bool changed = scene.subtreeKey() != residencyKey_;
+    std::vector<uint64_t> fresh;
+    if (changed) {
+        // As in precacheHidden, detaching or destroying a child invalidates every pointer. The order of the walk stays,
+        // so that a scene that changes on every frame still ends its pass; what is new joins the end.
+        residencyKey_ = scene.subtreeKey();
+        // Only the branches that changed are read again: a node's version moves with every change below it.
+        const auto forget = [&](auto& self, uint64_t id, uint64_t parent) -> void {
+            const auto node = residencyTree_.find(id);
+            if (node == residencyTree_.end() || node->second.parent != parent) return;  // it has a new parent
+            const auto children = std::move(node->second.children);
+            residencyTree_.erase(node);
+            residencyById_.erase(id);
+            // Bounds of a large set cost a pass over its instances: keep those of the sets that are still here.
+            instanceBounds_.erase(id);
+            for (const auto child : children) self(self, child, id);
+        };
+        const auto read = [&](auto& self, Object3D& object, uint64_t parent) -> void {
+            const auto id = object.id();
+            const auto [entry, added] = residencyTree_.try_emplace(id);
+            entry->second.parent = parent;
+            if (added)
+                if (auto* mesh = dynamic_cast<Mesh*>(&object)) {
+                    residencyById_[id].mesh = mesh;
+                    fresh.push_back(id);
+                }
+            if (!added && entry->second.version == object.subtreeVersion()) return;
+            entry->second.version = object.subtreeVersion();
+            auto before = std::move(entry->second.children);
+            std::vector<uint64_t> children;
+            children.reserve(object.children.size());
+            for (auto* child : object.children) {
+                children.push_back(child->id());
+                self(self, *child, id);
+            }
+            residencyTree_.at(id).children = children;
+            std::sort(children.begin(), children.end());
+            for (const auto child : before)
+                if (!std::binary_search(children.begin(), children.end(), child)) forget(forget, child, id);
+        };
+        if (residencyScene_ != scene.id()) {
+            residencyTree_.clear();
+            residencyById_.clear();
+            instanceBounds_.clear();
+            residencyScene_ = scene.id();
+        }
+        read(read, scene, 0);
+        size_t kept = 0, cursor = residencyCursor_;
+        for (size_t i = 0; i < residencyMeshes_.size(); ++i) {
+            const auto mesh = residencyById_.find(residencyMeshes_[i]);
+            if (mesh != residencyById_.end() && !mesh->second.fresh) residencyMeshes_[kept++] = residencyMeshes_[i];
+            else if (i < residencyCursor_) --cursor;
+        }
+        residencyMeshes_.resize(kept);
+        // A branch that got a new parent can be read twice in one scan.
+        std::erase_if(fresh, [&](uint64_t id) {
+            const auto mesh = residencyById_.find(id);
+            return mesh == residencyById_.end() || !std::exchange(mesh->second.fresh, false);
+        });
+        residencyMeshes_.insert(residencyMeshes_.end(), fresh.begin(), fresh.end());
+        residencyCursor_ = cursor;
+    }
+    // The spare level and the reach cover a walk and a slow zoom between two passes. A cut or a fast zoom does not wait.
+    const bool immediate = camera.id() != residencyCamera_ || (projection > 0) != (residencyProjection_ > 0) ||
+                           projection > residencyProjection_ * 1.3 ||
+                           eye.distanceTo(residencyEye_) > residency::reach / 2 || !store.residencyEnabled;
+    if (immediate || !residencyCursor_) {
+        demands_.clear();
+        for (const auto id : residencyLate_)
+            if (const auto found = residencyById_.find(id); found != residencyById_.end()) found->second.late = false;
+        residencyLate_.clear();
+        residencyCursor_ = 0;
+        residencyCamera_ = camera.id();
+        residencyProjection_ = projection;
+        residencyEye_ = eye;
+        residencyStart_ = now;
+    }
+    const size_t end = immediate || now - residencyStart_ >= 0.4 ? residencyMeshes_.size() :
+        std::min(residencyMeshes_.size(), residencyCursor_ + std::max<size_t>(32, (residencyMeshes_.size() + 29) / 30));
+    uint32_t budget = 3072;
+    const auto pin = [&](const Texture* texture) {
+        if (!texture) return;
+        const auto id = texture->ident.value();
+        demands_[id].add(0);
+        const auto it = store.records.find(id);
+        if (it == store.records.end()) return;
+        it->second.delay = {};
+        if (it->second.base) renderer.materialTexture(*texture);
+    };
+    if (auto* world = dynamic_cast<Scene*>(&scene)) {
+        pin(world->environment.get());
+        pin(world->backgroundTexture.get());
+    }
+    for (const auto& node : renderer.postTextureNodes_) pin(static_cast<const Texture*>(node->textureObject().get()));
+    std::vector<MapDemand*> grows;
+    const auto measure = [&](Mesh& mesh) {
+        if (!mesh.material && mesh.materials.empty()) return;
+        bool visible = true;
+        for (auto* node = static_cast<Object3D*>(&mesh); node; node = node->parent)
+            if (!node->visible()) { visible = false; break; }
+        // The normal matrix walk prunes a hidden subtree until the frame it shows.
+        if (!visible) mesh.updateWorldMatrix(true, false);
+        const auto visit = [&](const std::shared_ptr<Material>& material) {
+            if (!material) return;
+            const auto& sources = graphSources(*material);
+            pin(sources.texture);
+            if (material->maps.empty() && sources.textures.empty()) return;
+            Sphere sphere;
+            const std::array<double, 5>* densities = nullptr;
+            double scale = 0, distance = 0;
+            if (store.residencyEnabled && projection > 0 && mesh.geometry && mesh.geometry->morphPositions.empty() &&
+                (mesh.type() == "Mesh" || mesh.type() == "InstancedMesh") && !material->wireframe &&
+                !material->positionNode && !material->nodes.positionNode && !material->nodes.vertexNode &&
+                !mesh.geometry->instanced) {
+                scale = mesh.matrixWorld.getMaxScaleOnAxis();
+                if (auto* instances = dynamic_cast<InstancedMesh*>(&mesh)) {
+                    // setMatrixAt can move a hidden instance without refreshing the culling sphere.
+                    const auto& matrices = instances->instanceMatrix;
+                    auto& g = *mesh.geometry;
+                    if (!matrices || !matrices->store || instances->count > matrices->count()) scale = 0;
+                    else {
+                        auto& bounds = instanceBounds_[mesh.id()];
+                        const std::array<uint64_t, 7> key{matrices->id, matrices->store->writes(), matrices->store->epoch(),
+                                                          instances->count, g.id, g.revision(), matrices->version()};
+                        if (bounds.key != key) {
+                            bounds = {key, {}, 0};
+                            if (!g.boundingSphere) g.computeBoundingSphere();
+                            Matrix4 matrix;
+                            for (uint32_t i = 0; g.boundingSphere && i < instances->count; ++i) {
+                                instances->getMatrixAt(i, matrix);
+                                bounds.scale = std::max(bounds.scale, matrix.getMaxScaleOnAxis());
+                                bounds.sphere.unionWith(Sphere(*g.boundingSphere).applyMatrix4(matrix));
+                            }
+                        }
+                        sphere.copy(bounds.sphere).applyMatrix4(mesh.matrixWorld);
+                        scale *= bounds.scale;
+                    }
+                } else if (!boundingSphereOf(mesh, mesh.type(), sphere)) scale = 0;
+                distance = eye.distanceTo(sphere.center);
+                densities = &uvDensity(*mesh.geometry, budget);
+            }
+            const auto use = [&](const std::shared_ptr<const Texture>& map, double repeat) {
+                if (!map) return;
+                const auto id = map->ident.value();
+                const auto it = store.records.find(id);
+                if (it == store.records.end()) return;
+                auto& record = it->second;
+                auto& demand = demands_[id];
+                demand.source = map;
+                const bool revealed = visible && !demand.visible;
+                demand.visible |= visible;
+                const double density = !densities ? 0 : (*densities)[map->anisotropy <= 1 ? 0 : std::min(4, int(std::ceil(std::log2(map->anisotropy))))];
+                // A rectangular image can put its short axis along the steepest UV gradient.
+                const auto size = std::max(map->width(), map->height());
+                if (size) repeat *= double(std::min(map->width(), map->height())) / size;
+                auto level = residency::level(distance, sphere.radius, density, repeat, scale, size,
+                                              projection > 0 ? height / projection : 0, height);
+                // Rounding an odd dimension down changes the sampler's implicit LOD.
+                while (level && ((map->width() | map->height()) & ((1u << level) - 1))) --level;
+                if (level < demand.wanted || (level == demand.wanted && distance - sphere.radius < demand.distance))
+                    demand.distance = distance - sphere.radius;
+                if (level < record.base && (demand.wanted >= record.base || revealed) && record.version == map->version())
+                    grows.push_back(&demand);
+                demand.add(level);
+            };
+            // A shadow pass sees an alpha-tested caster from the light, not from the camera.
+            const bool cut = mesh.castShadow() && (material->alphaTest || material->alphaHash);
+            for (const auto& [name, map] : material->maps)
+                if (map) use(map, name == "envMap" || name == "alphaMap" || !map->matrixAutoUpdate || map->channel || (cut && name == "map")
+                                      ? 0 : std::min(std::abs(map->repeat.x), std::abs(map->repeat.y)));
+            for (size_t i = 0; i < sources.textureNodes.size(); ++i)
+                use(std::static_pointer_cast<const Texture>(sources.textureNodes[i]->textureObject()), cut ? 0 : sources.rates[i]);
+        };
+        visit(mesh.material);
+        for (const auto& material : mesh.materials) visit(material);
+    };
+    const auto measureId = [&](uint64_t id) {
+        const auto found = residencyById_.find(id);
+        if (found == residencyById_.end()) return;
+        found->second.late = false;
+        measure(*found->second.mesh);
+    };
+    if (!immediate) {
+        // What is new, moved or changed its material does not wait for its turn when one of its maps gave levels back.
+        // Whole maps can wait: the end of the pass asks again before it takes a level.
+        const auto reduced = [&](const Material& material) {
+            const auto partial = [&](const Texture* map) {
+                const auto record = map ? store.records.find(map->ident.value()) : store.records.end();
+                return record != store.records.end() && record->second.base;
+            };
+            for (const auto& [name, map] : material.maps) if (partial(map.get())) return true;
+            for (const auto& [name, map] : graphSources(material).textures) if (partial(map)) return true;
+            return false;
+        };
+        const auto changedMesh = [&](uint64_t id) {
+            const auto found = residencyById_.find(id);
+            if (found == residencyById_.end()) return;
+            const Mesh& mesh = *found->second.mesh;
+            if ((mesh.material && reduced(*mesh.material)) ||
+                std::any_of(mesh.materials.begin(), mesh.materials.end(), [&](const auto& m) { return m && reduced(*m); }))
+                measureId(id);
+            else if (!std::exchange(found->second.late, true)) residencyLate_.push_back(id);
+        };
+        for (const auto id : fresh) changedMesh(id);
+        for (const auto& dirty : dirtyPrimitives_) changedMesh(dirty.objectId);
+        for (const auto id : residencyTouched_) changedMesh(id);
+    }
+    residencyTouched_.clear();
+    for (; residencyCursor_ < end; ++residencyCursor_) measureId(residencyMeshes_[residencyCursor_]);
+
+    // A new fine demand is actionable immediately. Shrinking needs every user in the pass.
+    std::sort(grows.begin(), grows.end(), [](auto a, auto b) {
+        return a->visible != b->visible ? a->visible : a->distance < b->distance;
+    });
+    const auto uploadStart = Clock::now();
+    for (auto* demand : grows) {
+        if (!demand->visible && store.residencyEnabled && Clock::now() - uploadStart > std::chrono::milliseconds(2))
+            break;
+        if (auto map = demand->source.lock()) {
+            auto& record = store.records.at(map->ident.value());
+            if (record.base > demand->wanted) renderer.resizeMap(record, *map, demand->wanted);
+        }
+    }
+    if (end < residencyMeshes_.size()) return;
+    residencyCursor_ = 0;
+    using Record = Renderer::MaterialTexture;
+    // Each swap costs one record of the draw lists, so many go together.
+    const unsigned room = now - store.shrunk >= 0.5 ? 32 : 0;
+    std::vector<uint64_t> due;
+    for (auto& [id, demand] : demands_) {
+        const auto it = store.records.find(id);
+        if (it == store.records.end()) continue;
+        auto& record = it->second;
+        const auto map = demand.source.lock();
+        if (!map || !record.view || record.uploadPending || record.gpuWritten || record.version != map->version()) continue;
+        const auto& key = record.key;
+        if ((key.kind != Record::kImage && key.kind != Record::kExternal) || key.array || key.cube || key.volume ||
+            key.depth != 1 || key.levels < 2 || map->compressed() || !map->renderTarget.expired() ||
+            (key.format != WGPUTextureFormat_RGBA8Unorm && key.format != WGPUTextureFormat_RGBA8UnormSrgb) ||
+            !map->dataReady() || !map->hasImage() || !map->updateRanges().empty()) continue;
+        if (key.minFilter == uint16_t(TextureFilter::Nearest) || key.minFilter == uint16_t(TextureFilter::Linear))
+            demand.wanted = 0;
+
+        if (record.delay.ready(demand.wanted > record.base ? demand.wanted : 0, now) && due.size() < room) due.push_back(id);
+    }
+    if (!due.empty())
+        for (const auto id : residencyLate_)
+            if (const auto found = residencyById_.find(id); found != residencyById_.end() && found->second.late) measureId(id);
+    for (const auto id : due) {
+        auto& record = store.records.at(id);
+        const auto& demand = demands_.at(id);
+        const auto map = demand.source.lock();
+        if (!map || !record.delay.ready(demand.wanted > record.base ? demand.wanted : 0, now)) continue;
+        renderer.resizeMap(record, *map, record.delay.candidate);
+        store.shrunk = now;
     }
 }
 
 uint64_t RenderDatabase::render(Renderer& renderer, Object3D& scene, Camera& camera, std::array<double, 4> clear, std::array<double, 2>* cpuMs) {
+    struct Rendering {
+        Rendering() { ++rendering_; }
+        ~Rendering() { --rendering_; }
+    } rendering;
     // Planning rewrites the draws a pending encode reads, so a second frame in flight is refused first.
     if (renderer.framePending())
         throw std::logic_error("TN_RENDER_THREAD_BATON: a frame was planned before the previous one was encoded");
@@ -2955,6 +3419,9 @@ uint64_t RenderDatabase::render(Renderer& renderer, Object3D& scene, Camera& cam
     static const bool drawUse = [] { const auto* flag = flags::once<flags::GpuJointDrawUse>(); return flag && std::strcmp(flag, "1") == 0; }();
     if (drawUse && !reflecting_ && gpuJoints_) gpuJoints_->drawUse.assign(gpuJoints_->rigs.size(), 0);
     if (previousJoints && previousJoints != gpuJoints_) scene.updateMatrixWorld(true);
+    // Until the reveal an empty set is planned, so that its program is warm. ponytail: a virtual shadow atlas keys its
+    // caster cache on the draw list, so a scene with one keeps its empty draws; drop them there if that list gets long.
+    skipEmptySets_ = renderer.precachesAfterReveal() && !renderer.hasVirtualShadows();
     gpuPreparing_ = true;
     try { prepare(scene, camera, lights_, nullptr, renderer.hasVirtualShadows()); } catch (...) { gpuPreparing_ = false; throw; }
     gpuPreparing_ = false;
@@ -2969,6 +3436,7 @@ uint64_t RenderDatabase::render(Renderer& renderer, Object3D& scene, Camera& cam
         try { prepare(scene, camera, lights_, nullptr, true); } catch (...) { gpuPreparing_ = false; throw; }
         gpuPreparing_ = false;
     }
+    updateResidency(renderer, scene, camera);
     const auto preparedScene = profiling ? Clock::now() : Clock::time_point{};
     // Frame-pumped PMREM (PRD-573): until every environment this frame samples is fully baked,
     // advance one retained packet and skip the frame. No partial target is published and the covered

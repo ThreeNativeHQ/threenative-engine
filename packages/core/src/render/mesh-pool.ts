@@ -117,6 +117,7 @@ export function dropPooledFor(geometry: BufferGeometry, material: Material): voi
     meshPoolHeld -= 1;
   }
   forGeometry.delete(material);
+  if (forGeometry.size === 0) meshPool.delete(geometry);
 }
 
 /** The pool's meshes, disposed; what a world never gives back, `dispose` takes. */

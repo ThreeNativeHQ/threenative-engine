@@ -3,7 +3,7 @@ import { unsupportedExport } from "../../../../three-native/src/refused.ts";
 import { booleanUniforms, liveUniforms, withConstValues } from "../../../../three-native/src/tsl-uniforms.ts";
 import { defineReflector } from "../../../../three-native/src/reflector.ts";
 import { definePass, markNormalTarget } from "../../../../three-native/src/pass-node.ts";
-import { BufferAttribute, Color, Object3D, PerspectiveCamera, Vector2, Vector3, Vector4 } from "./core-three.mjs";
+import { BufferAttribute, Color, InstancedBufferAttribute, Object3D, PerspectiveCamera, Vector2, Vector3, Vector4 } from "./core-three.mjs";
 import { defineStorage, defineStorageTextures } from "../../../../three-native/src/storage.ts";
 import { defineStruct } from "../../../../three-native/src/tsl-struct.ts";
 import { defineTslExtras } from "../../../../three-native/src/tsl-extras.ts";
@@ -49,9 +49,9 @@ export const {
 } = globalThis.tsl;
 export const {
   oneMinus, screenCoordinate, normalGeometry, tangentGeometry, positionViewDirection, dFdx, dFdy, lengthSq,
-  normalLocal, tangentLocal, positionPrevious,
+  normalLocal, tangentLocal, positionPrevious, positionView, bumpMap, normalMap,
   atan, mod, fwidth, saturation, mat2, hash, time, deltaTime, transformDirection, normalWorldGeometry,
-  getViewPosition, frameGroup, renderGroup, objectGroup, transformNormalToView, property,
+  getViewPosition, frameGroup, renderGroup, objectGroup, transformNormalToView, property, varyingProperty, instanceMatrix,
 } = globalThis.tsl;
 // three's viewportCoordinate is screenCoordinate.sub(viewport.xy) (ScreenNode.js). Every native pass
 // draws the full target, so viewport.xy is (0, 0) and the two are equal.
@@ -62,7 +62,7 @@ export const { storageTexture, textureStore } = defineStorageTextures(globalThis
 // three's storage buffers over engine BufferAttributes (shared with the Wasm back end): `storage`,
 // `instancedArray` and `attributeArray` build the engine's storage node, whose kernels `renderer.compute` runs.
 export const { storage, instancedArray, attributeArray, StorageBufferAttribute, StorageInstancedBufferAttribute, IndirectStorageBufferAttribute } =
-  defineStorage(globalThis.tsl, BufferAttribute);
+  defineStorage(globalThis.tsl, BufferAttribute, InstancedBufferAttribute);
 
 // three's pass(), mrt() and MRT slots over the player's one scene pass (shared with the Wasm back
 // end); the player draws the scene and camera a pass is pointed at.
@@ -81,7 +81,7 @@ export const reflector = defineReflector(globalThis.tsl.reflector, { Object3D, P
 
 // saturate, densityFogFactor, fog, context, velocity and materialReference: plain JS over the engine's TSL functions,
 // shared with the Wasm back end.
-export const { saturate, densityFogFactor, fog, context, velocity, materialReference, mx_fractal_noise_float } = defineTslExtras({
+export const { saturate, densityFogFactor, fog, context, velocity, materialReference, mx_fractal_noise_float, rotateUV } = defineTslExtras({
   materialReferenceOpacity,
   get cameraNear() { return globalThis.tsl.cameraNear; },
   get cameraFar() { return globalThis.tsl.cameraFar; },
@@ -91,8 +91,12 @@ export const { saturate, densityFogFactor, fog, context, velocity, materialRefer
   mx_noise_float,
   vec3,
   vec4: (...args) => vec4(...args),
+  vec2,
+  sin,
+  cos,
 });
 
+export { NodeUpdateType } from "../../../../three-native/src/temp-node.ts";
 export const struct = defineStruct(globalThis.tsl.struct);
 
 import { defineRtt } from "../../../../three-native/src/rtt.ts";
@@ -128,7 +132,14 @@ export const {
   rand, mixElement, smoothstepElement, stepElement, faceforward, inversesqrt, notEqual,
   xor, bitAnd, bitNot, bitOr, bitXor, shiftLeft, shiftRight,
   incrementBefore, decrementBefore, increment, decrement, mat3, mat4,
+  bool, frontFacing, faceDirection, modelViewProjection,
 } = globalThis.tsl;
+
+// three's element(node, index) (ArrayElementNode) is the node method in function form.
+export const element = (node, index) => node.element(index);
+// three's transformNormal (accessors/Normal.js): the normal matrix of `matrix`, mat3(m)^-T, times the normal.
+export const transformNormal = (normal, matrix = globalThis.tsl.modelWorldMatrix) =>
+  globalThis.tsl.mat3(matrix).inverse().transpose().mul(normal).normalize();
 
 // Refused at use, as on Wasm: the engine draws a lamp's cube shadow taps (shadowFilterOptions) and the
 // virtual shadow map (virtualShadowOptions) in C++, so the three-only bodies of core's soft-shadow.ts
@@ -137,12 +148,8 @@ export const Stack = unsupportedExport("Stack");
 export const getShadowMaterial = unsupportedExport("getShadowMaterial");
 export const shadow = unsupportedExport("shadow");
 export const shadowPositionWorld = unsupportedExport("shadowPositionWorld");
-export const element = unsupportedExport("element");
 export const instancedBufferAttribute = unsupportedExport("instancedBufferAttribute");
 export const instancedDynamicBufferAttribute = unsupportedExport("instancedDynamicBufferAttribute");
-export const positionView = unsupportedExport("positionView");
-export const transformNormal = unsupportedExport("transformNormal");
-export const varyingProperty = unsupportedExport("varyingProperty");
 // Core's rough diffuse lighting model reads these on three's renderer only; the engine shades roughDiffuse in C++.
 // biome-ignore lint/style/useNamingConvention: the name is three/tsl's export, which core imports.
 export const F_Schlick = unsupportedExport("F_Schlick");

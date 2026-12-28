@@ -1,4 +1,5 @@
-import { type Mesh, Texture } from "three";
+import { type Mesh, type Object3D, Texture } from "three";
+import { yieldToHost } from "./warmup.js";
 
 /** The material texture slots a model's images reach (glTF's own, plus the physical extensions). */
 const TEXTURE_SLOTS = [
@@ -53,13 +54,26 @@ function carry(from: Record<string, unknown>, next: Record<string, unknown>): vo
 const materialsOf = (mesh: Mesh | undefined): SlottedMaterial[] =>
   ([] as unknown[]).concat(mesh?.material).filter(Boolean) as SlottedMaterial[];
 
-/** Visits each sampled texture of a mesh without rebuilding its material slots. */
-export function forEachMaterialTexture(mesh: Mesh, visit: (texture: Texture) => void): void {
-  for (const material of materialsOf(mesh))
-    for (const slot of TEXTURE_SLOTS) {
-      const texture = material[slot];
-      if (texture instanceof Texture) visit(texture);
+/**
+ * Visits each sampled texture of a mesh without rebuilding its material slots. A walk over many meshes
+ * passes one `read` map: a slot read crosses the bridge on the owned engine, so a material that meshes
+ * share is read once in the walk (`TN_BRIDGE_WARNING` named `clearcoatNormalMap`, 2 to 4 ms a scan).
+ */
+export function forEachMaterialTexture(
+  mesh: Mesh,
+  visit: (texture: Texture) => void,
+  read?: Map<object, readonly Texture[]>,
+): void {
+  for (const material of materialsOf(mesh)) {
+    let textures = read?.get(material);
+    if (textures === undefined) {
+      textures = TEXTURE_SLOTS.map((slot) => material[slot]).filter(
+        (texture): texture is Texture => texture instanceof Texture,
+      );
+      read?.set(material, textures);
     }
+    for (const texture of textures) visit(texture);
+  }
 }
 
 /**
@@ -126,5 +140,136 @@ export function streamedTextureUpgrade(
       if (!taken.has(texture)) texture.dispose?.();
     }
     return swapped;
+  };
+}
+
+/** How long one task may send pictures before the page gets its turn. One 2048x2048 picture takes 2 ms. */
+const UPLOAD_TASK_MS = 8;
+/** One line for each renderer: ten models that arrive together must not send their pictures in one task each. */
+const uploadLines = new WeakMap<object, Promise<void>>();
+
+/** A compressed file streams its levels by itself, and a texture without a picture has nothing to send. */
+function picturesOf(root: Object3D | Texture): Set<Texture> {
+  const found = new Set<Texture>();
+  const add = (texture: Texture): void => {
+    if (texture.image && !("isCompressedTexture" in texture)) found.add(texture);
+  };
+  if (root instanceof Texture) add(root);
+  else {
+    const read = new Map<object, readonly Texture[]>();
+    root.traverse((object) => forEachMaterialTexture(object as Mesh, add, read));
+  }
+  return found;
+}
+
+export async function uploadTextures(renderer: unknown, root: Object3D | Texture): Promise<void> {
+  return warmTextures(renderer, root);
+}
+
+async function warmTextures(
+  renderer: unknown,
+  root: Object3D | Texture,
+  stopped?: () => boolean,
+): Promise<void> {
+  const target = renderer as { initTexture?: (texture: Texture) => void } | null | undefined;
+  if (typeof target?.initTexture !== "function") return;
+  const send = async (): Promise<void> => {
+    if (stopped?.()) return;
+    let since = performance.now();
+    for (const texture of picturesOf(root)) {
+      if (performance.now() - since >= UPLOAD_TASK_MS) {
+        await yieldToHost();
+        since = performance.now();
+      }
+      if (stopped?.()) return;
+      target.initTexture?.(texture);
+    }
+  };
+  const turn = (uploadLines.get(target) ?? Promise.resolve()).then(send);
+  uploadLines.set(
+    target,
+    turn.catch(() => undefined),
+  );
+  return turn;
+}
+
+/** Stage externally decoded models for a single mutable consumer each. */
+export function createModelQueue<T extends { scene: Object3D }>(
+  loader: { loadAsync(path: string, progress?: (event: ProgressEvent) => void): Promise<T> },
+  renderer: unknown,
+  resources?: Pick<import("./scene.js").ISceneResources, "own">,
+): {
+  preload(paths: readonly string[], progress?: (event: ProgressEvent) => void): void;
+  loadAsync(path: string): Promise<T>;
+  dispose(): void;
+} {
+  const pending = new Map<string, Promise<T>>();
+  const waiting = new Set<(reason: Error) => void>();
+  let closed: Error | undefined;
+  const stopped = () => closed !== undefined;
+  function close(): void {
+    if (closed) return;
+    closed = Object.assign(new Error("Model queue disposed"), { name: "AbortError" });
+    pending.clear();
+    for (const reject of waiting) reject(closed);
+    waiting.clear();
+  }
+  const dispose = resources?.own("model queue", close) ?? close;
+
+  function load(
+    path: string,
+    stage: boolean,
+    progress?: (event: ProgressEvent) => void,
+  ): Promise<T> {
+    if (closed) return Promise.reject(closed);
+    let resolve!: (value: T) => void;
+    let reject!: (reason: unknown) => void;
+    const result = new Promise<T>((yes, no) => {
+      resolve = yes;
+      reject = no;
+    });
+    if (stage) {
+      // A loader may synchronously report progress and reenter this queue.
+      pending.set(path, result);
+      void result.catch(() => undefined);
+    }
+    waiting.add(reject);
+    // The external loader owns transport and decoded resources. Cancel the handoff,
+    // progress and uploads without aborting other users of its LoadingManager.
+    async function run(): Promise<void> {
+      try {
+        const model = await loader.loadAsync(
+          path,
+          progress &&
+            ((event) => {
+              if (!closed) progress(event);
+            }),
+        );
+        if (closed) return;
+        resolve(model);
+        void warmTextures(renderer, model.scene, stopped).catch(() => undefined);
+      } catch (error) {
+        reject(error);
+      } finally {
+        waiting.delete(reject);
+      }
+    }
+    void run();
+    return result;
+  }
+  return {
+    dispose,
+    preload(paths, progress) {
+      for (const path of paths) {
+        if (closed) break;
+        if (!pending.has(path)) void load(path, true, progress);
+      }
+    },
+    loadAsync(path) {
+      const file = pending.get(path);
+      if (!file) return load(path, false);
+      pending.delete(path);
+      return file;
+    },
   };
 }

@@ -122,7 +122,8 @@ g::Node tslCall(const std::string& name, const TslArg* receiver, const std::vect
     if (!method && name == "lightShadowMatrix") {
         arity(1);
         if (args[0].kind != TslArg::Kind::Object || !args[0].object ||
-            (args[0].cls != "DirectionalLight" && args[0].cls != "SpotLight" && args[0].cls != "PointLight"))
+            (args[0].cls != "DirectionalLight" && args[0].cls != "SpotLight" && args[0].cls != "IESSpotLight" &&
+             args[0].cls != "ProjectorLight" && args[0].cls != "PointLight"))
             throw std::runtime_error("lightShadowMatrix requires a shadow-casting light");
         const auto light = std::static_pointer_cast<const engine::Light>(args[0].object);
         auto node = std::make_shared<g::NodeData>(); node->kind = g::Kind::Uniform;
@@ -136,8 +137,8 @@ g::Node tslCall(const std::string& name, const TslArg* receiver, const std::vect
         node->kind = g::Kind::Struct; node->name = "lights";
         for (const TslArg& light : args) {
             if (light.kind != TslArg::Kind::Object || !light.object ||
-                (light.cls != "AmbientLight" && light.cls != "DirectionalLight" && light.cls != "HemisphereLight" &&
-                 light.cls != "PointLight" && light.cls != "SpotLight"))
+                (light.cls != "AmbientLight" && light.cls != "LightProbe" && light.cls != "DirectionalLight" && light.cls != "HemisphereLight" &&
+                 light.cls != "PointLight" && light.cls != "IESSpotLight" && light.cls != "ProjectorLight" && light.cls != "SpotLight"))
                 throw std::runtime_error("lights requires an array of lights");
             auto entry = std::make_shared<g::NodeData>();
             entry->object = light.object;
@@ -787,7 +788,7 @@ g::Node tslCall(const std::string& name, const TslArg* receiver, const std::vect
         const auto* texture = static_cast<const engine::Texture*>(args[0].object.get());
         auto node = std::make_shared<g::NodeData>();
         node->kind = g::Kind::StorageTexture; node->type = Type::vec(4);
-        node->object = args[0].object; node->name = "nodeMap" + std::to_string(texture->ident.value());
+        node->object = args[0].object; node->name = "nodeMap" + std::to_string(texture->ident.binding());
         node->lanes = texture->storageFormat();
         for (size_t i = 1; i < args.size(); ++i) node->args.push_back(arg(i));
         return node;
@@ -826,7 +827,7 @@ g::Node tslCall(const std::string& name, const TslArg* receiver, const std::vect
             // triplanar or bump read samples one map several times, and a binding per node passed the 48-texture
             // stage limit (Strata's forest, 83). The imageless placeholder keeps its own, as `.value` swaps it.
             if (source->sampleable())
-                return g::objectTexture(args[0].object, "nodeMapT" + std::to_string(source->ident.value()), uvInput());
+                return g::objectTexture(args[0].object, "nodeMapT" + std::to_string(source->ident.binding()), uvInput());
             if (source->name.empty())
                 return g::objectTexture(args[0].object, "nodeMap" + std::to_string(++serial), uvInput());
             return g::texture(source->name, uvInput());
@@ -849,7 +850,7 @@ g::Node tslCall(const std::string& name, const TslArg* receiver, const std::vect
         if (!source->sampleable()) throw std::runtime_error("texture3D needs a Data3DTexture with texels");
         const auto half = [] { return g::float_(0.5); };
         // One binding per volume, as for texture() above: a baked noise read 44 times a pixel took 212 bindings.
-        auto node = g::objectTexture(args[0].object, "nodeMapT" + std::to_string(source->ident.value()),
+        auto node = g::objectTexture(args[0].object, "nodeMapT" + std::to_string(source->ident.binding()),
                                      args.size() > 1 ? arg(1) : g::vec3({half(), half(), half()}));
         if (args.size() == 3) {
             auto level = std::make_shared<g::NodeData>(*node);
@@ -867,7 +868,7 @@ g::Node tslCall(const std::string& name, const TslArg* receiver, const std::vect
             !static_cast<const engine::Texture*>(args[0].object.get())->cube)
             throw std::runtime_error("cubeTexture needs an engine CubeTexture");
         const auto* source = static_cast<const engine::Texture*>(args[0].object.get());
-        auto node = g::objectTexture(args[0].object, "nodeMapT" + std::to_string(source->ident.value()),
+        auto node = g::objectTexture(args[0].object, "nodeMapT" + std::to_string(source->ident.binding()),
                                      args.size() > 1 ? arg(1) : g::uv());
         if (args.size() == 3) {
             auto level = std::make_shared<g::NodeData>(*node);
@@ -1727,15 +1728,17 @@ bool TslScopes::call(const std::string& name, const TslArg* receiver, const std:
             return true;
         }
         // varyingProperty.assign(value): the statement is varying(value, name), which the vertex stage
-        // computes and links to the fragment's read by name (linkNodeVaryings). The vertex stage
-        // recomputes `value` from the graph, so a value that reads a Fn variable (toVar) would see the
-        // variable's initial value, not its assignments: refused by name.
+        // computes and links to the fragment's read by name (linkNodeVaryings), which recomputes `value`
+        // from the graph. A value that reads a Fn variable (toVar) is written where the Fn assigns it
+        // instead: it sees the variable as it stands there, and one evaluation feeds every varying.
         if (target->kind == g::Kind::Varying && target->args.empty() && target->bits == kVaryingProperty) {
             const g::Node value = input(args[0]);
-            if (readsVariable(value))
-                throw std::runtime_error("TN_TSL_VARYING_PROPERTY_VARIABLE: " + target->name +
-                                         " is assigned a value that reads a Fn variable; assign an expression");
-            open().back().statements.push_back(g::varying(value, target->name));
+            auto carried = std::make_shared<g::NodeData>(*g::varying(value, target->name));
+            if (readsVariable(value)) {
+                carried->type = target->type;
+                carried->bits = g::kVaryingInPlace;
+            }
+            open().back().statements.push_back(carried);
             out = target;
             return true;
         }

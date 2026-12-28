@@ -129,6 +129,11 @@ describe("profile:wasm-page scorecard", () => {
     expect(worker.gameThread).toBe("worker");
     expect(worker.frame.p50).toBe(20);
   });
+  it("passes over a worker that sleeps in Wasm and answers no question", async () => {
+    state.workers = [{ evaluate: () => new Promise(() => {}) }];
+    const run = await measure("http://test", options(["--url", "http://test"]));
+    expect(run.gameThread).toBe("page");
+  });
   it("times presented frames by the game's getCurrentTexture calls, the same divisor in both arms (PRD-752)", async () => {
     // A worker's requestAnimationFrame does not follow what the game presents.
     const game = {

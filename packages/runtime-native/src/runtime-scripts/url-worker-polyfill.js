@@ -166,7 +166,7 @@ if (typeof Worker === "undefined") {
     return error;
   };
 
-  // The declared clone matrix. The wire is JSON, and JSON is lossy in ways structured clone is
+  // The declared clone matrix. The wire is JSON plus the bytes of the binary values, and JSON is lossy in ways structured clone is
   // not: a function disappears, NaN and Infinity become null, a typed
   // array arrives as a plain record of indices, a Date arrives as a string, and two references to
   // one object arrive as two objects. Every one of those is silent corruption of a game's data, so
@@ -203,7 +203,7 @@ if (typeof Worker === "undefined") {
     return depth;
   };
 
-  const encodeClone = (root) => {
+  const encodeClone = (root, buffers) => {
     const onPath = new Set();
     const visited = new Set();
     const walk = (value, path, depth) => {
@@ -227,7 +227,8 @@ if (typeof Worker === "undefined") {
         return {
           __tnNativeWorkerBinary:
             value instanceof ArrayBuffer ? "ArrayBuffer" : value.constructor.name,
-          bytes: Array.from(view),
+          buffer: buffers.push(view) - 1,
+          byteLength: view.byteLength,
         };
       }
 
@@ -266,7 +267,7 @@ if (typeof Worker === "undefined") {
     return root === undefined ? undefined : walk(root, "message", 0);
   };
 
-  const decodeClone = (value) => {
+  const decodeClone = (value, buffers) => {
     if (value === null || typeof value !== "object") return value;
     if (
       value.__tnNativeWorkerUndefined === true &&
@@ -274,21 +275,22 @@ if (typeof Worker === "undefined") {
     ) {
       return undefined;
     }
-    if (typeof value.__tnNativeWorkerBinary === "string" && Array.isArray(value.bytes)) {
-      const bytes = Uint8Array.from(value.bytes);
-      if (value.__tnNativeWorkerBinary === "ArrayBuffer") return bytes.buffer;
+    if (typeof value.__tnNativeWorkerBinary === "string" && typeof value.buffer === "number") {
+      const buffer = buffers?.[value.buffer];
+      if (!buffer || buffer.byteLength !== value.byteLength) {
+        throw new Error("TN_NATIVE_WORKER_CLONE_FAILED: the bytes of a binary value are missing");
+      }
+      if (value.__tnNativeWorkerBinary === "ArrayBuffer") return buffer;
       const Constructor = globalThis[value.__tnNativeWorkerBinary];
       if (typeof Constructor !== "function") {
         throw new Error(
           `TN_NATIVE_WORKER_CLONE_FAILED: unknown binary view ${value.__tnNativeWorkerBinary}`,
         );
       }
-      return value.__tnNativeWorkerBinary === "DataView"
-        ? new DataView(bytes.buffer)
-        : new Constructor(bytes.buffer);
+      return new Constructor(buffer);
     }
-    if (Array.isArray(value)) return value.map(decodeClone);
-    for (const key of Object.keys(value)) value[key] = decodeClone(value[key]);
+    if (Array.isArray(value)) return value.map((entry) => decodeClone(entry, buffers));
+    for (const key of Object.keys(value)) value[key] = decodeClone(value[key], buffers);
     return value;
   };
 
@@ -362,8 +364,9 @@ if (typeof Worker === "undefined") {
       }
       // Refuse before queueing, so an unsupported value can never reach a worker half-cloned.
       let payload;
+      const buffers = [];
       try {
-        const encoded = encodeClone(data);
+        const encoded = encodeClone(data, buffers);
         payload = encoded === undefined ? "" : JSON.stringify(encoded);
       } catch (error) {
         throw namedError("DataCloneError", `TN_NATIVE_WORKER_CLONE_FAILED: ${error}`);
@@ -374,7 +377,7 @@ if (typeof Worker === "undefined") {
           "TN_NATIVE_WORKER_CLONE_FAILED: value is not JSON-cloneable",
         );
       }
-      if (!__tnNativeWorkerPost(this._id, payload)) {
+      if (!__tnNativeWorkerPost(this._id, payload, buffers)) {
         throw namedError(
           "InvalidStateError",
           "TN_NATIVE_WORKER_POST_FAILED: worker is unavailable",
@@ -405,7 +408,7 @@ if (typeof Worker === "undefined") {
       if (index >= 0) listeners.splice(index, 1);
     }
 
-    _dispatch(type, payload) {
+    _dispatch(type, payload, buffers) {
       if (this._terminated) return;
       if (type === 1) {
         const event = new ErrorEvent("error", { message: payload });
@@ -415,7 +418,7 @@ if (typeof Worker === "undefined") {
       }
       let data;
       try {
-        data = payload.length === 0 ? undefined : decodeClone(JSON.parse(payload));
+        data = payload.length === 0 ? undefined : decodeClone(JSON.parse(payload), buffers);
       } catch (error) {
         const event = new ErrorEvent("error", {
           message: `TN_NATIVE_WORKER_CLONE_FAILED: ${error}`,
@@ -430,8 +433,8 @@ if (typeof Worker === "undefined") {
     }
   }
 
-  globalThis.__tnNativeWorkerDispatch = (id, type, payload) => {
-    workers.get(id)?._dispatch(type, payload);
+  globalThis.__tnNativeWorkerDispatch = (id, type, payload, buffers) => {
+    workers.get(id)?._dispatch(type, payload, buffers);
   };
   globalThis.Worker = Worker;
 }

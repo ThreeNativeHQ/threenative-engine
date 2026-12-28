@@ -29,6 +29,7 @@ import { WEB_FRAME_FIELD } from "../src/generated/web-frame-fields.js";
 import { defineQuadMesh } from "../src/quad-mesh.js";
 import { defineLayeredTargets } from "../src/render-target.js";
 import { defineRendererUtils } from "../src/renderer-utils.js";
+import { uploadRanges, withUpdateRanges } from "../src/update-ranges.js";
 
 const REPO = process.cwd();
 const registry = JSON.parse(
@@ -1119,6 +1120,67 @@ describe("the Wasm engine's frame gate", () => {
   });
 });
 
+/**
+ * A browser empties a canvas when its size changes. A change after a drawn frame, or before a frame that the gate
+ * declines, then showed one black picture (a game that lowered its resolution scale in play).
+ */
+describe("the Wasm engine's canvas size", () => {
+  it("keeps the picture on the canvas until the next frame that draws", async () => {
+    let behind = 0;
+    const drawnWidths: number[] = [];
+    const { Renderer, canvas, scene, camera } = host(
+      (field) => (field === 11 ? behind : 0),
+      () => {
+        drawnWidths.push((canvas as { width: number }).width);
+        return 0;
+      },
+    );
+    const renderer = new Renderer({ canvas }) as {
+      autoClear: boolean;
+      init(): Promise<unknown>;
+      render(scene: unknown, camera: unknown): void;
+      setSize(width: number, height: number, updateStyle?: boolean): void;
+    };
+    const size = canvas as { width: number; height: number };
+    await renderer.init();
+    renderer.setSize(1000, 500, false);
+    expect(size.width).toBe(1000);
+    renderer.render(scene, camera);
+    renderer.setSize(500, 250, false);
+    expect([size.width, size.height]).toEqual([1000, 500]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    behind = 1;
+    renderer.render(scene, camera);
+    expect(size.width).toBe(1000);
+    behind = 0;
+    renderer.render(scene, camera);
+    expect([size.width, size.height]).toEqual([500, 250]);
+    expect(drawnWidths).toEqual([1000, 500]);
+  });
+
+  it("draws at the new size at once when a caller resizes and draws again in one task", async () => {
+    const drawnWidths: number[] = [];
+    const { Renderer, canvas, scene, camera } = host(
+      () => 0,
+      () => {
+        drawnWidths.push((canvas as { width: number }).width);
+        return 0;
+      },
+    );
+    const renderer = new Renderer({ canvas }) as {
+      init(): Promise<unknown>;
+      render(scene: unknown, camera: unknown): void;
+      setSize(width: number, height: number, updateStyle?: boolean): void;
+    };
+    await renderer.init();
+    renderer.setSize(1000, 500, false);
+    renderer.render(scene, camera);
+    renderer.setSize(500, 250, false);
+    renderer.render(scene, camera);
+    expect(drawnWidths).toEqual([1000, 500]);
+  });
+});
+
 describe("the Wasm engine's startup presentation hold", () => {
   it("keeps an incomplete world out of the meter across an overlay draw", async () => {
     let ready = 0;
@@ -1249,6 +1311,36 @@ describe("the Wasm engine's environment preparation", () => {
     expect(prepare).toHaveBeenCalledTimes(3);
     expect(statuses).toEqual([0]); // the step after the baked answer is never asked for
     expect(render).not.toHaveBeenCalled();
+  });
+
+  it("gives the page a turn between the scene's parts while it builds their shaders", async () => {
+    // One compile of the whole scene held the page for 1.0 s, and a menu click waited for it.
+    const { Renderer, canvas, scene, camera, module, classes } = host(() => 0);
+    const engine = module as unknown as Record<string, unknown>;
+    const parts = Array.from({ length: 6 }, () => new (classes.Scene as new () => object)());
+    Object.defineProperty(scene, "children", { value: parts });
+    let compiles = 0;
+    let turnAt = 0;
+    engine._tnw_web_prepare_environment = () => 1;
+    engine._tnw_web_compile_status = () => 1;
+    engine._tnw_web_compile_async = () => {
+      if (compiles++ === 0)
+        setTimeout(() => {
+          turnAt = compiles;
+        }, 0);
+      const until = performance.now() + 12;
+      while (performance.now() < until);
+      return 7;
+    };
+    const renderer = new Renderer({ canvas }) as {
+      init(): Promise<unknown>;
+      prepareEnvironmentAsync(scene: unknown, camera: unknown): Promise<boolean>;
+    };
+    await renderer.init();
+    expect(await renderer.prepareEnvironmentAsync(scene, camera)).toBe(true);
+    expect(compiles).toBe(parts.length + 1); // each part, then the scene for what no part holds
+    expect(turnAt).toBeGreaterThan(0);
+    expect(turnAt).toBeLessThan(compiles); // the page's timer ran while parts were still waiting
   });
 
   it("never presents its final bake frame", async () => {
@@ -1615,6 +1707,37 @@ describe("the Wasm engine's cover repaint under the frame gate", () => {
     expect(drawn).toBe(2);
     expect(renderer.info.engine.frameGateSkips).toBe(1);
   });
+
+  // Core's GpuScatter asks for this method by name before it culls. Without it the culling of every
+  // declined frame waits in the queue for the next draw.
+  it("answers frameGated as render() decides, and asking counts no skip", async () => {
+    let onGpu = 0;
+    const { Renderer, canvas, scene, camera } = host(
+      (field) => (field === 11 ? (onGpu >= 1 ? 1 : 0) : 0),
+      () => {
+        onGpu += 1;
+        return 0;
+      },
+    );
+    const renderer = new Renderer({ canvas }) as {
+      frameGated(): boolean;
+      info: { engine: { frameGateSkips: number } };
+      init(): Promise<unknown>;
+      render(scene: unknown, camera: unknown): void;
+    };
+    await renderer.init();
+    expect(renderer.frameGated()).toBe(false);
+    renderer.render(scene, camera);
+    // The same task: a second draw belongs to the frame that got through.
+    expect(renderer.frameGated()).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(renderer.frameGated()).toBe(true);
+    expect(renderer.info.engine.frameGateSkips).toBe(0);
+    renderer.render(scene, camera);
+    expect(renderer.info.engine.frameGateSkips).toBe(1);
+    onGpu = 0;
+    expect(renderer.frameGated()).toBe(false);
+  });
 });
 
 describe("the Wasm engine's environment preparation deadline", () => {
@@ -1686,6 +1809,44 @@ describe("Wasm render target read failures", () => {
       });
     },
   );
+
+  it("ends the kept upload ranges when a named attachment is read", async () => {
+    const { Renderer, canvas, module } = host();
+    const engine = { ranges: "[]" };
+    class Attribute {
+      get updateRanges(): unknown {
+        return engine.ranges;
+      }
+      addUpdateRange(start: number, count: number): void {
+        engine.ranges = JSON.stringify([{ start, count }]);
+      }
+      clearUpdateRanges(): void {
+        engine.ranges = "[]";
+      }
+    }
+    withUpdateRanges(Attribute.prototype);
+    const attribute = new Attribute();
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(0, 1);
+    Object.assign(module, {
+      _tnw_web_read_mrt: () => {
+        engine.ranges = "[]"; // a queued kernel's upload sent them
+        return 7;
+      },
+      _tnw_web_read_target_take: () => 1,
+    });
+    const renderer = new Renderer({ canvas }) as {
+      init(): Promise<unknown>;
+      readRenderTargetPixelsAsync(...args: unknown[]): Promise<unknown>;
+    };
+    await renderer.init();
+    const target = {
+      texture: { type: 1009 },
+      [Symbol.for("threenative.passAttachmentNames")]: ["output", "velocity"],
+    };
+    await renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1, 1);
+    expect(uploadRanges(attribute)).toEqual([]);
+  });
 });
 
 describe("the Wasm engine's WebGPURenderer across a hot update", () => {

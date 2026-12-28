@@ -1061,7 +1061,7 @@ export function createCast(`)
     }
     if (file.fileName.endsWith('/main.ts')) {
       // The native page shell has no markup, so #atlas has no map pins: an absent pin is the
-      // atlas itself, a no-op element, where the web reads the pin index.html authored (Omaha).
+      // atlas itself, a no-op element, where the web reads the pin index.html authored (a large outdoor game).
       code = code.replace(/(get\('#atlas'\)|\batlas)\.children\[([^\]]+)\]/g, "($1.children[$2] ?? $1)")
         .replace("\n      (get('#atlas').children", "\n      ;(get('#atlas').children");
       code = code.replace("type ICtx } from '@threenative/core'", "type ICtx, type SceneFrame } from '@threenative/core'")

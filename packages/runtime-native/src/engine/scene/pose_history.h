@@ -64,6 +64,7 @@ private:
         Pose previous;
         Pose current;
         Pose saved;
+        Euler savedRotation;  // the Euler that went with `saved`, so a restore derives no angles
     };
 
     static void writePose(Object3D& object, const Pose& pose);

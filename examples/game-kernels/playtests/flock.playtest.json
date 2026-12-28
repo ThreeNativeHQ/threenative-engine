@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "name": "game-kernels-flock",
+  "target": "web",
+  "viewport": { "width": 1280, "height": 720 },
+  "warmupFrames": 10,
+  "artifacts": { "screenshots": true },
+  "steps": [{ "kind": "wait", "label": "flying", "waitTicks": 60 }],
+  "assert": {
+    "diagnostics": { "noConsoleErrors": true, "runtimeReady": true },
+    "resources": [{ "id": "state", "path": "firstX.cpp", "changed": true }],
+    "visual": [
+      {
+        "region": { "x": 320, "y": 180, "width": 640, "height": 360, "minNonblankPixelRatio": 0.02 }
+      }
+    ]
+  }
+}

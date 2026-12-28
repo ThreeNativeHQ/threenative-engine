@@ -6,10 +6,10 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include "engine/foundation/job_pool.h"
 #include "engine/scene/geometry.h"
 
 namespace tn::engine::shadows {
@@ -26,19 +26,28 @@ struct CellKey {
     int32_t z = 0;
     uint16_t bone = 0;
 
-    bool operator<(const CellKey& other) const {
-        if (x != other.x) return x < other.x;
-        if (y != other.y) return y < other.y;
-        if (z != other.z) return z < other.z;
-        return bone < other.bone;
-    }
-
     bool operator==(const CellKey& other) const = default;
 };
 
-struct ClusterVert {
-    CellKey key{};
-    uint32_t vert = 0;
+struct CellKeyHash {
+    std::size_t operator()(const CellKey& k) const noexcept {
+        uint64_t h = (uint64_t(uint32_t(k.x)) << 32 | uint32_t(k.y)) * 0x9e3779b97f4a7c15ull;
+        h ^= (uint64_t(uint32_t(k.z)) << 16 | k.bone) * 0xbf58476d1ce4e5b9ull + (h << 6) + (h >> 2);
+        return static_cast<std::size_t>(h ^ (h >> 32));
+    }
+};
+
+struct Cluster {
+    double x = 0.0, y = 0.0, z = 0.0;  // the sum of its vertices, then their mean
+    double bestDistSq = std::numeric_limits<double>::infinity();
+    uint32_t count = 0;
+    uint32_t best = 0;
+};
+
+/** One grid size: the triangles left when one vertex stands for its cell, and the farthest any vertex moves. */
+struct Clustering {
+    std::vector<uint32_t> indices;
+    double maxErr = 0.0;
 };
 
 struct TriKey {
@@ -56,6 +65,39 @@ struct TriKeyHash {
         h ^= uint64_t(t.c) * 0x94d049bb133111ebull + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
         return static_cast<std::size_t>(h);
     }
+};
+
+/**
+ * Keys in the order they were first added, found through one flat table. Every vertex and triangle of a caster
+ * asks once per grid on the load's own thread, where a node per key of std::unordered_map was most of the cost.
+ */
+template <class Key, class Hash>
+class FirstSeen {
+public:
+    /** The key's place in that order, and whether this call added it. */
+    std::pair<uint32_t, bool> add(const Key& key) {
+        if (keys_.size() * 2 >= slots_.size()) grow();
+        uint32_t& slot = find(key);
+        if (slot != 0) return {slot - 1, false};
+        keys_.push_back(key);
+        slot = uint32_t(keys_.size());
+        return {slot - 1, true};
+    }
+
+private:
+    uint32_t& find(const Key& key) {
+        const std::size_t mask = slots_.size() - 1;
+        const uint64_t hash = Hash{}(key);
+        std::size_t at = std::size_t(hash ^ (hash >> 29)) & mask;
+        while (slots_[at] != 0 && !(keys_[slots_[at] - 1] == key)) at = (at + 1) & mask;
+        return slots_[at];
+    }
+    void grow() {
+        slots_.assign(std::max<std::size_t>(1024, slots_.size() * 4), 0);
+        for (std::size_t i = 0; i < keys_.size(); ++i) find(keys_[i]) = uint32_t(i + 1);
+    }
+    std::vector<Key> keys_;
+    std::vector<uint32_t> slots_;  // 0 is free, else the key's place + 1
 };
 
 TriKey canonicalTri(uint32_t a, uint32_t b, uint32_t c) {
@@ -164,101 +206,86 @@ ShadowLodChain buildAutoShadowLodChain(const BufferGeometry& geometry,
         }
     }
 
-    ShadowLodChain chain;
-    std::vector<ClusterVert> clusterVerts;
-    std::vector<uint32_t> rep(posCount, 0);
-    std::vector<uint32_t> newIndices;
-    std::unordered_set<TriKey, TriKeyHash> seenTris;
-    std::size_t prevCount = srcIndices.size();
-    double prevErr = 0.0;
-
-    for (const double frac : kGridFractions) {
-        const double h = frac * diag;
-        if (!(h > 0.0)) continue;
-        const double invH = 1.0 / h;
-        clusterVerts.clear();
-        clusterVerts.reserve(posCount);
+    // Each grid size reads only the source, so the pool runs them side by side. Vertices join their cell in
+    // vertex order, which keeps every sum and every tie the same on any thread.
+    std::array<Clustering, kGridFractions.size()> grids;
+    JobPool::shared().forEach(uint32_t(grids.size()), [&](uint32_t g) {
+        const double invH = 1.0 / (kGridFractions[g] * diag);
+        FirstSeen<CellKey, CellKeyHash> cells;
+        std::vector<Cluster> clusters;
+        std::vector<uint32_t> clusterOf(posCount, 0);
         for (uint32_t v = 0; v < posCount; ++v) {
             if (!used[v]) continue;
             const float* p = posData + std::size_t(v) * posStride;
-            const int32_t cx = static_cast<int32_t>(std::floor((double(p[0]) - minX) * invH));
-            const int32_t cy = static_cast<int32_t>(std::floor((double(p[1]) - minY) * invH));
-            const int32_t cz = static_cast<int32_t>(std::floor((double(p[2]) - minZ) * invH));
-            const uint16_t bone = dominantBone.empty() ? 0 : dominantBone[v];
-            clusterVerts.push_back({{cx, cy, cz, bone}, v});
+            const CellKey key{static_cast<int32_t>(std::floor((double(p[0]) - minX) * invH)),
+                              static_cast<int32_t>(std::floor((double(p[1]) - minY) * invH)),
+                              static_cast<int32_t>(std::floor((double(p[2]) - minZ) * invH)),
+                              dominantBone.empty() ? uint16_t(0) : dominantBone[v]};
+            const auto [cell, added] = cells.add(key);
+            if (added) clusters.emplace_back();
+            Cluster& cluster = clusters[clusterOf[v] = cell];
+            cluster.x += p[0];
+            cluster.y += p[1];
+            cluster.z += p[2];
+            ++cluster.count;
         }
-        std::sort(clusterVerts.begin(), clusterVerts.end(),
-                  [](const ClusterVert& a, const ClusterVert& b) {
-                      if (a.key < b.key) return true;
-                      if (b.key < a.key) return false;
-                      return a.vert < b.vert;
-                  });
-
-        for (std::size_t start = 0; start < clusterVerts.size();) {
-            std::size_t end = start + 1;
-            while (end < clusterVerts.size() && clusterVerts[end].key == clusterVerts[start].key) ++end;
-            double sx = 0.0, sy = 0.0, sz = 0.0;
-            for (std::size_t k = start; k < end; ++k) {
-                const float* p = posData + std::size_t(clusterVerts[k].vert) * posStride;
-                sx += p[0];
-                sy += p[1];
-                sz += p[2];
-            }
-            const double invCount = 1.0 / double(end - start);
-            const double cx = sx * invCount, cy = sy * invCount, cz = sz * invCount;
-            uint32_t bestVert = clusterVerts[start].vert;
-            double bestDistSq = std::numeric_limits<double>::infinity();
-            for (std::size_t k = start; k < end; ++k) {
-                const uint32_t v = clusterVerts[k].vert;
-                const float* p = posData + std::size_t(v) * posStride;
-                const double ux = double(p[0]) - cx;
-                const double uy = double(p[1]) - cy;
-                const double uz = double(p[2]) - cz;
-                const double d2 = ux * ux + uy * uy + uz * uz;
-                if (d2 < bestDistSq) {
-                    bestDistSq = d2;
-                    bestVert = v;
-                }
-            }
-            for (std::size_t k = start; k < end; ++k) rep[clusterVerts[k].vert] = bestVert;
-            start = end;
+        for (Cluster& cluster : clusters) {
+            const double invCount = 1.0 / double(cluster.count);
+            cluster.x *= invCount;
+            cluster.y *= invCount;
+            cluster.z *= invCount;
         }
-
+        const auto distSq = [&](uint32_t v, double x, double y, double z) {
+            const float* p = posData + std::size_t(v) * posStride;
+            const double ux = double(p[0]) - x, uy = double(p[1]) - y, uz = double(p[2]) - z;
+            return ux * ux + uy * uy + uz * uz;
+        };
+        for (uint32_t v = 0; v < posCount; ++v) {
+            if (!used[v]) continue;
+            Cluster& cluster = clusters[clusterOf[v]];
+            const double d2 = distSq(v, cluster.x, cluster.y, cluster.z);
+            if (d2 < cluster.bestDistSq) {
+                cluster.bestDistSq = d2;
+                cluster.best = v;
+            }
+        }
+        std::vector<uint32_t> rep(posCount, 0);
         double maxErrSq = 0.0;
-        for (const auto& cv : clusterVerts) {
-            const uint32_t v = cv.vert;
-            const uint32_t r = rep[v];
-            if (r == v) continue;
-            const float* pv = posData + std::size_t(v) * posStride;
-            const float* pr = posData + std::size_t(r) * posStride;
-            const double ux = double(pv[0]) - double(pr[0]);
-            const double uy = double(pv[1]) - double(pr[1]);
-            const double uz = double(pv[2]) - double(pr[2]);
-            const double d2 = ux * ux + uy * uy + uz * uz;
-            if (d2 > maxErrSq) maxErrSq = d2;
+        for (uint32_t v = 0; v < posCount; ++v) {
+            if (!used[v]) continue;
+            rep[v] = clusters[clusterOf[v]].best;
+            const float* r = posData + std::size_t(rep[v]) * posStride;
+            maxErrSq = std::max(maxErrSq, distSq(v, r[0], r[1], r[2]));
         }
-        const double maxErr = std::sqrt(maxErrSq);
-        if (!(maxErr > prevErr)) continue;
-
-        newIndices.clear();
-        newIndices.reserve(prevCount / 2);
-        seenTris.clear();
+        grids[g].maxErr = std::sqrt(maxErrSq);
+        std::vector<uint32_t>& newIndices = grids[g].indices;
+        FirstSeen<TriKey, TriKeyHash> seenTris;
         for (std::size_t i = 0; i < srcIndices.size(); i += 3) {
             const uint32_t r0 = rep[srcIndices[i]];
             const uint32_t r1 = rep[srcIndices[i + 1]];
             const uint32_t r2 = rep[srcIndices[i + 2]];
             if (r0 == r1 || r1 == r2 || r2 == r0) continue;
-            if (seenTris.insert(canonicalTri(r0, r1, r2)).second) {
+            if (seenTris.add(canonicalTri(r0, r1, r2)).second) {
                 newIndices.push_back(r0);
                 newIndices.push_back(r1);
                 newIndices.push_back(r2);
             }
         }
+    });
+
+    ShadowLodChain chain;
+    std::size_t prevCount = srcIndices.size();
+    double prevErr = 0.0;
+
+    for (const auto& [newIndices, maxErr] : grids) {
+        if (!(maxErr > prevErr)) continue;
+
         const std::size_t maxAllowed = static_cast<std::size_t>(std::floor(double(prevCount) * kMinReductionRatio));
         if (newIndices.size() < kMinRungIndices || newIndices.size() > maxAllowed) continue;
 
         auto rung = std::make_shared<BufferGeometry>();
         rung->attributes = geometry.attributes;
+        rung->attributeOrder = geometry.attributeOrder;
         rung->morphTargetsRelative = geometry.morphTargetsRelative;
         rung->boundingBox = geometry.boundingBox;
         rung->boundingSphere = geometry.boundingSphere;

@@ -14,6 +14,7 @@
 #pragma once
 
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <memory>
 #include <cstdint>
@@ -86,6 +87,8 @@ public:
     size_t createLinearGradient(float x0, float y0, float x1, float y1);
     size_t createRadialGradient(float x0, float y0, float r0, float x1, float y1, float r1);
     std::shared_ptr<CanvasGradient> getGradient(size_t index) const;
+    // Drops the handle's reference. A style that was already set keeps the gradient.
+    void releaseGradient(size_t index) { gradients_.erase(index); }
     void setLineWidth(float width);
     void setLineCap(const std::string& cap);
     void setLineJoin(const std::string& join);
@@ -204,7 +207,8 @@ private:
     int width_;
     int height_;
     bool dirtyPixels_ = true;
-    std::vector<std::shared_ptr<CanvasGradient>> gradients_;
+    std::unordered_map<size_t, std::shared_ptr<CanvasGradient>> gradients_;
+    size_t nextGradientIndex_ = 0;
 
     // Rasterizing operations call this; not exposed so callers cannot force uploads.
     void markDirty() { dirtyPixels_ = true; }

@@ -45,6 +45,7 @@ function allowed(
   const needs = Object.fromEntries(
     [
       "validate-tag",
+      "pack-workspace",
       "gates",
       "build",
       "build-android",
@@ -70,6 +71,7 @@ function allowed(
   if (results["validate-tag"] === "skipped") validation.outputs.candidate_sha = "";
   const evaluate = new Function(
     "github",
+    "vars",
     "needs",
     "cancelled",
     "always",
@@ -91,6 +93,7 @@ function allowed(
       ref: refType === "tag" ? "refs/tags/runtime-native-v0.3.1" : "refs/heads/main",
       sha,
     },
+    { TN_RUNNER_GPU: "gpu" },
     needs,
     () => false,
     () => true,
@@ -308,6 +311,26 @@ test("a pull request reaches the proof through an event that can carry its label
     /\n\x20{4}paths:/u,
     "a paths filter re-runs the proof on ordinary pushes to the files it names",
   );
+});
+
+test("only a successful workspace pack supplies the platform builds and GPU receipts", () => {
+  const pr = { base: "main", labels: ["release-proof"] };
+  for (const name of ["build", "build-android", "build-ios-simulator", "gate-receipts"]) {
+    for (const result of ["success", "failure", "skipped", "cancelled"]) {
+      const pack = { "pack-workspace": result };
+      assert.equal(
+        allowed(name, "pull_request", "branch", { ...pack, "validate-tag": "skipped" }, "push", pr),
+        result === "success",
+        `${name} after pack ${result}`,
+      );
+      const tag = { ...pack, gates: "skipped" };
+      assert.equal(
+        allowed(name, "workflow_dispatch", "tag", tag),
+        name !== "gate-receipts" && result === "success",
+      );
+      assert.equal(allowed(name, "workflow_dispatch", "tag", { ...tag, proofRun: "7" }), false);
+    }
+  }
 });
 
 test("native builds and consumers refuse failed dependencies rather than treating always as success", () => {
@@ -884,6 +907,17 @@ test("the Linux lane runs a packed default-engine kit's own native proof (PRD-78
     /TN_PLAYTEST_ALLOW_SOFTWARE=1 sh scripts\/xvfb\.sh pnpm --dir "\$RACING_TARGET" test:native/u,
   );
   assert.match(run, /prebuilt\/linux-x64\/tn-native-engine-player-v8/u);
+});
+
+test("Linux uploads the GStreamer tree the desktop packager extracts beside the player", () => {
+  const build = job("build");
+  const archive = "release/threenative-gstreamer-linux-x64.tar.gz";
+  const stage = script("Stage Linux media plugins");
+  assert.match(build, /Stage Linux media plugins\n +if: matrix\.key == 'linux-x64'/u);
+  assert.match(stage, /node packages\/runtime-native\/scripts\/collect-gstreamer\.mjs/u);
+  assert.match(stage, /libvpx libmpg123 LGPL-2\.1/u);
+  assert.ok(stage.includes(`tar -czf ${archive} -C "$media" gstreamer-1.0`));
+  assert.ok(build.includes(`release/\${{ matrix.player_asset }}\n            ${archive}\n`));
 });
 
 test("the same-run proof serves the published cohort, not every non-iOS key", () => {

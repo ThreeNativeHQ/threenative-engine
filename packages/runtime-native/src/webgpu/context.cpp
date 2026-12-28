@@ -7,6 +7,7 @@
 
 #include "mystral/webgpu/context.h"
 #include "mystral/webgpu/presentation.h"
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <SDL3/SDL.h>
@@ -14,6 +15,7 @@
 #include <iterator>
 #include <cstring>
 #include <memory>
+#include <algorithm>
 #include <vector>
 #include <thread>
 #include <chrono>
@@ -248,9 +250,10 @@ struct DeviceRequestData {
 /// and the process exits 0 — a hung black window that reports success. A game that dies must say
 /// it died. One fatal line for the log, the platform's own dialog for the player (SDL needs no
 /// GPU, which is the entire point here), and a non-zero status for whatever launched it.
-static void reportFatalDeviceLoss(const std::string& detail) {
-    std::cerr << "[FATAL] The GPU device was lost: " << detail << std::endl;
-    TN_CONTEXT_LOGE("The GPU device was lost: %s", detail.c_str());
+static void reportFatalDeviceLoss(const std::string& detail, bool outOfMemory = false) {
+    const char* what = outOfMemory ? "The graphics card is out of memory" : "The GPU device was lost";
+    std::cerr << "[FATAL] " << what << ": " << detail << std::endl;
+    TN_CONTEXT_LOGE("%s: %s", what, detail.c_str());
 #if !defined(__ANDROID__)
     // Modal, and that is the point for a player — but a playtest, a headless run or a CI lane has
     // nobody to click it, and a dialog nobody dismisses turns a crash into a hang that reads as a
@@ -259,12 +262,18 @@ static void reportFatalDeviceLoss(const std::string& detail) {
                             std::getenv("TN_PLAYTEST_MAILBOX_ROOT") != nullptr ||
                             std::getenv("CI") != nullptr;
     if (!unattended) {
-        const std::string body =
-            "The GPU device was lost and the game cannot keep rendering.\n\n" + detail;
+        const std::string body = std::string(what) + (outOfMemory
+            ? ". Close other games and programs, then start the game again.\n\n"
+            : " and the game cannot keep rendering.\n\n") + detail;
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ThreeNative", body.c_str(), nullptr);
     }
 #endif
-    std::exit(1);
+    // Not std::exit: this runs inside Dawn's callback while render and worker threads still use the globals that
+    // exit would destroy. After a real driver reset that crashed the player or left it hanging for good.
+    // Only stdout is flushed: fflush(nullptr) waits for a stream another thread blocks on. A telemetry event
+    // still in the queue is lost.
+    std::fflush(stdout);
+    std::_Exit(1);
 }
 
 #if WGPU_USES_CALLBACK_INFO_PATTERN
@@ -309,6 +318,9 @@ static void onDeviceError(WGPUDevice const* device, WGPUErrorType type, WGPUStri
     // std::cerr goes nowhere on Android. Without this the next wgpuQueueSubmit aborts the
     // process on a validation error and logcat shows nothing at all.
     TN_CONTEXT_LOGE("Device error (%s): %s", typeStr, WGPU_PRINT_STRING_VIEW(message).c_str());
+    // The texture or buffer does not exist, so each later use of it fails too: broken pictures and a frozen game,
+    // with some 100,000 lines of follow-up errors. An allocation that may fail runs in an error scope, not here.
+    if (type == WGPUErrorType_OutOfMemory) reportFatalDeviceLoss(WGPU_PRINT_STRING_VIEW(message), true);
 }
 
 /// `Destroyed` is this runtime shutting its own device down, not a fault.
@@ -573,6 +585,14 @@ static RequiredFeatures buildRequiredFeatures(WGPUAdapter adapter,
     appendIfSupported(WGPUFeatureName_SharedTextureMemoryOpaqueFD, "shared-texture-memory-opaque-fd");
     appendIfSupported(WGPUFeatureName_SharedFenceVkSemaphoreOpaqueFD, "shared-fence-vk-semaphore-opaque-fd");
 #endif
+#if defined(MYSTRAL_WEBGPU_DAWN) && defined(__linux__) && !defined(__ANDROID__) && !defined(MYSTRAL_HAS_VULKAN_RT)
+    // The web UI's pictures come from WPE WebKit's process as DMA-BUFs with a sync file (PRD-1034).
+    // Dawn allows one kind of shared fence on a device, so a ray tracing host keeps its own.
+    if (const char* wpe = std::getenv("TN_UI_WPE"); !wpe || std::strcmp(wpe, "0") != 0) {
+        appendIfSupported(WGPUFeatureName_SharedTextureMemoryDmaBuf, "shared-texture-memory-dma-buf");
+        appendIfSupported(WGPUFeatureName_SharedFenceSyncFD, "shared-fence-sync-fd");
+    }
+#endif
     appendIfSupported(WGPUFeatureName_RG11B10UfloatRenderable, "rg11b10ufloat-renderable");
     // Float LUTs need linear filtering for continuous color grading.
     appendIfSupported(WGPUFeatureName_Float32Filterable, "float32-filterable");
@@ -588,6 +608,27 @@ static RequiredFeatures buildRequiredFeatures(WGPUAdapter adapter,
     appendIfSupported(WGPUFeatureName_CoreFeaturesAndLimits, "core-features-and-limits");
 #endif
     return result;
+}
+
+std::vector<uint64_t> Context::sharedPictureLayouts() const {
+    std::vector<uint64_t> layouts;
+#if defined(MYSTRAL_WEBGPU_DAWN) && defined(__linux__) && !defined(__ANDROID__)
+    if (!device_ || !wgpuDeviceHasFeature(device_, WGPUFeatureName_SharedTextureMemoryDmaBuf) ||
+        !wgpuDeviceHasFeature(device_, WGPUFeatureName_SharedFenceSyncFD) ||
+        !wgpuAdapterHasFeature(adapter_, WGPUFeatureName_DawnDrmFormatCapabilities))
+        return layouts;
+    WGPUDawnDrmFormatCapabilities drm = WGPU_DAWN_DRM_FORMAT_CAPABILITIES_INIT;
+    WGPUDawnFormatCapabilities capabilities = WGPU_DAWN_FORMAT_CAPABILITIES_INIT;
+    capabilities.nextInChain = &drm.chain;
+    if (wgpuAdapterGetFormatCapabilities(adapter_, WGPUTextureFormat_BGRA8Unorm, &capabilities) != WGPUStatus_Success)
+        return layouts;
+    for (size_t i = 0; i < drm.propertiesCount; ++i)
+        if (drm.properties[i].modifierPlaneCount == 1) layouts.push_back(drm.properties[i].modifier);
+    wgpuDawnDrmFormatCapabilitiesFreeMembers(drm);
+    // Every vendor numbers its larger tiles higher, and 0 is linear.
+    std::sort(layouts.rbegin(), layouts.rend());
+#endif
+    return layouts;
 }
 
 Context::Context() = default;

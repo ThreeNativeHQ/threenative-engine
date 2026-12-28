@@ -333,7 +333,7 @@ describe("createWebEnginePlugin", () => {
       expect(entries).toContain(name);
   });
 
-  it("ships only the web engine module and Wasm sidecar from the native build directory", async () => {
+  it("ships only the web engine module, Wasm sidecar and symbol map from the native build directory", async () => {
     const manifest = JSON.parse(
       await readFile(new URL("../../runtime-native/package.json", import.meta.url), "utf8"),
     );
@@ -341,8 +341,10 @@ describe("createWebEnginePlugin", () => {
     expect(manifest.files).toContain("build/web/tn-native-engine-web.wasm");
     expect(manifest.files.filter((file: string) => file.startsWith("build"))).toEqual([
       WASM_ENGINE_ENTRY,
+      `${WASM_ENGINE_ENTRY}.symbols`,
       "build/web/tn-native-engine-web.wasm",
       WASM_THREADS_ENTRY,
+      `${WASM_THREADS_ENTRY}.symbols`,
       "build/web/tn-native-engine-web-threads.wasm",
     ]);
   });
@@ -612,6 +614,32 @@ describe("createWebEnginePlugin", () => {
     } finally {
       boot.restore();
       vi.useRealTimers();
+    }
+  });
+
+  // A CI runner that stalled past 10 s ran one playtest on the WebGL fallback, where it timed out.
+  it("waits longer for the adapter only when a playtest on a software adapter asks for it", async () => {
+    const root = await project(true);
+    const page = globalThis as Record<string, unknown>;
+    page.__THREENATIVE_ADAPTER_ANSWER_MS__ = 40_000;
+    vi.useFakeTimers();
+    const late = () =>
+      new Promise((resolve) => {
+        setTimeout(() => resolve({}), 20_000);
+      });
+    const bind = vi.fn(async () => {
+      page.__tnWebThreads = "on (4 workers)";
+      return {};
+    });
+    const boot = await bootGenerated(root, { bind, requestAdapter: late });
+    try {
+      await vi.advanceTimersByTimeAsync(20_000);
+      await boot.done;
+      expect(bind).toHaveBeenCalledOnce();
+    } finally {
+      boot.restore();
+      vi.useRealTimers();
+      page.__THREENATIVE_ADAPTER_ANSWER_MS__ = undefined;
     }
   });
 

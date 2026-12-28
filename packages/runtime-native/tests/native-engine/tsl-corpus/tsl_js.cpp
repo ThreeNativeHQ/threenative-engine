@@ -1,13 +1,16 @@
 // The corpus is JS authoring, not a C++ reconstruction: lower the wrappers returned by corpus.js.
 #include "adapters/v8/adapter.h"
+#include "../sweep_trace.h"
 #include "adapters/v8/tsl.h"
 #include "engine/shader/tsl/tsl.h"
+#include "engine/scene/geometry.h"
 
 #include <libplatform/libplatform.h>
 
 #include <cstdio>
 #include <fstream>
 #include <memory>
+#include <iostream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -43,17 +46,36 @@ struct Runtime {
 };
 
 int corpus(Runtime& rt, const char* path) {
-    std::ifstream file(path);
-    if (!file)
-        throw std::runtime_error(std::string("cannot read corpus: ") + path);
+    const bool sweep = std::string(path) == "--sweep";
     std::stringstream source;
-    source << file.rdbuf();
+    if (sweep) {
+        source << std::cin.rdbuf();
+    } else {
+        std::ifstream file(path);
+        if (!file) throw std::runtime_error(std::string("cannot read corpus: ") + path);
+        source << file.rdbuf();
+    }
     v8::Isolate::Scope isolateScope(rt.isolate);
     v8::HandleScope handles(rt.isolate);
     const auto context = v8::Context::New(rt.isolate);
     v8::Context::Scope contextScope(context);
     tn::adapters::v8adapter::Adapter adapter(rt.isolate, rt.engine);
+    if (sweep) adapter.setJsMath(true);  // Match the desktop player default.
     adapter.install(context, context->Global());
+    if (sweep) {
+        // The same geometry cache invalidation counter the player shares with core-three.mjs.
+        auto host = v8::Object::New(rt.isolate);
+        auto changes = v8::ArrayBuffer::NewBackingStore(&tn::engine::BufferGeometry::changes,
+            sizeof(uint32_t), [](void*, size_t, void*) {}, nullptr);
+        host->Set(context, v8::String::NewFromUtf8Literal(rt.isolate, "geometryChanges"),
+            v8::Uint32Array::New(v8::ArrayBuffer::New(rt.isolate, std::move(changes)), 0, 1)).Check();
+        context->Global()->Set(context, v8::String::NewFromUtf8Literal(rt.isolate, "tn"), host).Check();
+        auto trace = v8::Function::New(context, [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+            const char* names = sweepTrace(info[0]->IsTrue());
+            info.GetReturnValue().Set(v8::String::NewFromUtf8(info.GetIsolate(), names).ToLocalChecked());
+        }).ToLocalChecked();
+        context->Global()->Set(context, v8::String::NewFromUtf8Literal(rt.isolate, "__tnSweepTrace"), trace).Check();
+    }
     v8::TryCatch caught(rt.isolate);
     v8::Local<v8::Script> script;
     v8::Local<v8::Value> value;
@@ -62,6 +84,12 @@ int corpus(Runtime& rt, const char* path) {
         !script->Run(context).ToLocal(&value)) {
         v8::String::Utf8Value error(rt.isolate, caught.Exception());
         throw std::runtime_error(*error ? *error : "corpus failed");
+    }
+    if (sweep) {
+        if (!value->IsString()) throw std::runtime_error("missing differential report");
+        v8::String::Utf8Value report(rt.isolate, value);
+        std::puts(*report);
+        return 0;
     }
     if (!value->IsArray() || value.As<v8::Array>()->Length() != 52)
         throw std::runtime_error("corpus must return 52 graphs");

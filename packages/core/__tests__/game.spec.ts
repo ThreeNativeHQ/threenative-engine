@@ -29,6 +29,7 @@ import { VirtualShadowNode } from "../src/render/virtual-shadow.js";
 import { type ICtx, Scene } from "../src/scene.js";
 import { SoftBody3D } from "../src/softbody.js";
 import { StartupReadiness } from "../src/startup-readiness.js";
+import { markStatic, staticRoots } from "../src/static-transform.js";
 import { UI_INTENT_MESSAGE, UI_READY_INTENT, connectUiBridge } from "../src/ui-bridge.js";
 import { subscribeUiState } from "../src/ui-state.js";
 
@@ -2783,6 +2784,29 @@ describe("IGame", () => {
       start: "test",
     });
     await expect(invalid.start()).rejects.toThrow("frame function");
+  });
+
+  it("lets go of what a scene froze, on a change of scene and on stop", async () => {
+    class Town extends Scene {
+      static override readonly initialState = {};
+      override enter(ctx: ICtx): void {
+        markStatic(ctx.add(new Group()));
+      }
+      override exit(ctx: ICtx): void {
+        ctx.scene.clear();
+      }
+    }
+    const game = defineGame({
+      renderer: renderer(testCanvas()),
+      scenes: { other: class extends Town {}, town: Town },
+      start: "town",
+    });
+    await game.start();
+    expect(staticRoots()).toHaveLength(1);
+    await game.goto("other");
+    expect(staticRoots()).toHaveLength(1);
+    game.stop();
+    expect(staticRoots()).toEqual([]);
   });
 
   it("keeps a replacement alive when the initial load rejects after supersession", async () => {

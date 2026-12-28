@@ -2,11 +2,13 @@
 // Desktop package for a game with `engine: "threenative"`: the V8 engine player, the game bundled on the
 // engine's own three, its cooked assets and its built UI, in one directory with a launcher. The
 // player reads `native/assets.tnpk` and `ui/index.html` beside the bundle, so the layout is the contract.
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { readFileSync, readdirSync, chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { carriedWebkit } from "./carry-wpe.mjs";
 import { bundleNativeEngine, cookNativeEngineAssets } from "./bundle-native-engine.mjs";
 
 // A Windows build has to contain a runnable image: the same bytes under the `.exe` name the
@@ -84,9 +86,36 @@ function samePath(left, right) {
   return resolvedPath(left) === resolvedPath(right);
 }
 
+const MEDIA_FILE = /\.(?:aac|flac|m4a|m4s|mov|mp3|mp4|oga|ogg|ogv|opus|wav|webm)$/iu;
+
+/**
+ * The directory of GStreamer plugins a Linux package carries, so that a page's video and audio play on
+ * a system without them: `THREENATIVE_GSTREAMER_PLUGINS`, an engine checkout's `build/gstreamer-1.0`
+ * (`collect-gstreamer.mjs`), the release asset, checksum-verified like the player, or, for a version
+ * that no release has published, the same files from Ubuntu's archive.
+ */
+async function releasedPlugins() {
+  const local = process.env.THREENATIVE_GSTREAMER_PLUGINS
+    || fileURLToPath(new URL("../build/gstreamer-1.0", import.meta.url));
+  if (existsSync(local)) return local;
+  const { ensureNativeBinary } = await import("./install-prebuilt.mjs");
+  const staging = mkdtempSync(join(tmpdir(), "tn-gstreamer-"));
+  let archive;
+  try {
+    archive = await ensureNativeBinary({ gstreamer: true });
+  } catch (unpublished) {
+    // ponytail: 4 MB for each build of an unpublished version, a cache if that matters.
+    console.warn(`The release has no media plugins for this version, so Ubuntu's files are taken: ${unpublished.message}`);
+    const { downloadGstreamer } = await import("./collect-gstreamer.mjs");
+    return downloadGstreamer(staging).catch((error) => { throw new Error(`${unpublished.message}; ${error.message}`); });
+  }
+  execFileSync("tar", ["-xzf", archive, "-C", staging]);
+  return join(staging, "gstreamer-1.0");
+}
+
 export async function packageEngineDesktop(
   { project, entry, player, ui, output, buildReceipt, width = 1280, height = 720, title, priority = "game", fullscreen = true, maximized = false, resizable = true, gpu = "discrete", gameName, engine },
-  { bundle = bundleNativeEngine, cook = cookNativeEngineAssets } = {},
+  { bundle = bundleNativeEngine, cook = cookNativeEngineAssets, plugins = releasedPlugins, webkit = carriedWebkit, platform = process.platform } = {},
 ) {
   // An older CLI passes the canonical cache path without ever downloading it: this packager can
   // fill that cache itself, through the same locked entry point a build uses, instead of sending
@@ -129,6 +158,16 @@ export async function packageEngineDesktop(
       `TN_ENGINE_PLAYER_MISSING: engine "threenative" on desktop needs the engine player (${PLAYER}) at ${player ?? "(not set)"}. The first \`threenative build --target desktop\` downloads it (about 118 MiB, checksum-verified) unless THREENATIVE_ENGINE_PLAYER names a local file; build one from an engine checkout: run \`node scripts/download-deps.mjs\` and \`node scripts/build-native-physics.mjs --desktop\` first (every desktop preset enables native physics), and for a Linux or Windows web HUD \`node scripts/build-native-ui-overlay.mjs\` (CMake needs that library before it accepts the flag), then \`cmake --preset <platform> -B build/tn-engine-ui -DTN_ENGINE_ONLY=ON -DTN_ENGINE_PLAYER=ON -DTN_ENGINE_PLAYER_UI_OVERLAY=ON\`; on macOS or with a \"native\" HUD use the same command without the overlay flag (a web HUD on macOS needs engine: \"threejs\"), then \`cmake --build build/tn-engine-ui --target tn-native-engine-player-v8\` (the legacy host's \`native:build\` does not produce it), or set engine: "threejs" in threenative.config.ts to package with the legacy host.`,
     );
   }
+  // Before the build, so that a failed download costs nothing.
+  let carried;
+  if (ui && platform === "linux" && process.env.THREENATIVE_WPE_WEBKIT !== "none") {
+    try {
+      carried = await webkit();
+    } catch (error) {
+      throw new Error(`TN_WPE_MISSING: the package needs WPE WebKit for its web HUD: ${error.message}. Build again online, set THREENATIVE_WPE_WEBKIT to a directory that holds it, or to "none" for a package without it: its HUD then costs each frame more, and does not show on a system without WebKitGTK 4.1.`, { cause: error });
+    }
+    if (!carried) console.warn(`TN_WPE_MISSING: no WPE WebKit is built for Linux ${process.arch}, so the web HUD of this package needs the player's system to have WebKitGTK 4.1.`);
+  }
   rmSync(output, { force: true, recursive: true });
   mkdirSync(output, { recursive: true });
   const outfile = join(output, "game.js");
@@ -140,6 +179,17 @@ export async function packageEngineDesktop(
     if (!existsSync(join(ui, "index.html")))
       throw new Error(`TN_UI_BUNDLE_MISSING: ${ui} has no index.html, which is the page the overlay loads.`);
     cpSync(ui, join(output, "ui"), { recursive: true });
+    if (carried) cpSync(carried, join(output, "wpe"), { recursive: true, dereference: true });
+    // WebKit plays a page's media with GStreamer, and not every Linux system has the plugins.
+    if (platform === "linux" && readdirSync(ui, { recursive: true }).some((file) => MEDIA_FILE.test(String(file)))) {
+      try {
+        cpSync(await plugins(), join(output, "gstreamer-1.0"), { recursive: true, dereference: true });
+      } catch (error) {
+        console.warn(
+          `TN_GSTREAMER_PLUGINS_MISSING: the package carries no GStreamer plugins, so its video and audio play only where the player's system has them. Set THREENATIVE_GSTREAMER_PLUGINS to a directory from collect-gstreamer.mjs. (${error instanceof Error ? error.message : error})`,
+        );
+      }
+    }
   }
   // Windows cannot run the POSIX launcher, and the raw player exits without its bundle: a `.cmd`
   // beside the player is what a person double-clicking the folder can actually start.

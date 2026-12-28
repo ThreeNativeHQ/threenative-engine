@@ -102,7 +102,7 @@ export interface IAssetPass {
 
 export interface IAssetSourceConfig {
   readonly budget?: Partial<IAssetBudget> | number | "none";
-  /** Source-relative globs omitted from the build; excluded bytes are always reported. */
+  /** Globs omitted from the build, also from the web-root files of a native package; excluded source bytes are always reported. */
   readonly exclude?: readonly string[];
   /**
    * Audio conditioning: an object of options, or the string `"none"` to ship every clip exactly

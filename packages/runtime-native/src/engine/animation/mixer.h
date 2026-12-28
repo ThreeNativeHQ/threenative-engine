@@ -18,7 +18,15 @@ namespace tn::engine::animation {
 
 // three's constants, by meaning: LoopOnce/LoopRepeat/LoopPingPong and the two blend modes.
 enum class Loop { Once, Repeat, PingPong };
-enum class BlendMode { Normal, Additive };
+// r188 preserves the supplied number for action identity and serialization.
+// Only Additive changes accumulation. Every other value uses the normal path.
+struct BlendMode {
+    enum Known { Normal = 2500, Additive = 2501 };
+    constexpr BlendMode(Known mode = Normal) : value(mode) {}
+    explicit constexpr BlendMode(double mode) : value(mode) {}
+    bool operator==(const BlendMode&) const = default;
+    double value;
+};
 /** A track's ValueTypeName. String tracks are not carried yet. */
 enum class TrackType { Number, Vector, Quaternion, Color, Bool };
 
@@ -234,6 +242,8 @@ class AnimationMixer {
     AnimationMixer& update(double deltaTime);
     AnimationMixer& setTime(double time);
     [[nodiscard]] Object3D& getRoot() const { return *root_; }
+    /** True when every active action poses this mixer's own root, none a root passed to `clipAction`. */
+    [[nodiscard]] bool posesOnlyRoot() const;
     /** Every `update` so far, explicit or scheduled (`setTime` is one): what the schedule reads. */
     [[nodiscard]] std::uint64_t updateCount() const { return updateCount_; }
     void uncacheClip(const AnimationClip& clip);

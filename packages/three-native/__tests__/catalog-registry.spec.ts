@@ -40,7 +40,10 @@ function registryMembers(binding: IRegistryClass): string[] {
   return [
     ...binding.methods.filter(published),
     ...binding.getters.filter((name) => !name.includes(".") && published(name)),
-    ...binding.setters.filter((name) => name === "needsUpdate" && !binding.getters.includes(name)),
+    ...binding.setters.filter(
+      (name) =>
+        (name === "needsUpdate" || name === "needsPMREMUpdate") && !binding.getters.includes(name),
+    ),
     ...binding.members.filter((name) => !name.includes(".") && published(name)),
     ...binding.callbacks,
   ];
@@ -107,6 +110,16 @@ describe("the catalog and the binding registry", () => {
     }
     const names = [...table.matchAll(/TN_CATALOG_TYPE\("([^"]+)"/gu)].map((match) => match[1]);
     expect(new Set(names).size).toBe(names.length);
+    for (const [name, id] of Object.entries({
+      MeshLambertNodeMaterial: 66,
+      SphericalHarmonics3: 165,
+      HTMLCanvasElement: 166,
+      OffscreenCanvas: 167,
+      CanvasRenderingContext2D: 168,
+      MeshPhongNodeMaterial: 169,
+    })) {
+      expect(table).toContain(`TN_CATALOG_TYPE("${name}", ${id})`);
+    }
   });
 
   it("the supported constants are the registry's constants", () => {

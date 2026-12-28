@@ -12,6 +12,7 @@
 #include "check.h"
 #include "engine/scene/pose_history.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -123,6 +124,16 @@ void blendingThreeBodiesOverTwoTicks() {
     CHECK(PoseHistory::poseOf(*a) == solvedA);
     CHECK(PoseHistory::poseOf(*b) == solvedB);
     CHECK(PoseHistory::poseOf(*c) == solvedC);
+
+    // The angles come back as the game wrote them, not as angles derived from the quaternion.
+    a->rotation.set(0, 2.5, 0);
+    history.tick(1.0);
+    history.blend(0.5);
+    CHECK(a->rotation.y != 2.5);
+    history.restore();
+    CHECK(a->rotation.x == 0 && a->rotation.y == 2.5 && a->rotation.z == 0);
+    a->quaternion.set(solvedA.quaternion[0], solvedA.quaternion[1], solvedA.quaternion[2], solvedA.quaternion[3]);
+    history.tick(1.0);
 
     // A second frame keeps working after a restore.
     history.tick(0.0);
@@ -269,6 +280,33 @@ void aSettledBodyIsNotWritten() {
     CHECK(near(moving->position.x, 2, 0));
 }
 
+void changingALargeSetIsNotQuadratic() {
+    // Core sends the whole tracked list after each spawn. A search per body took 3.2 ms at 1,000 bodies
+    // and grows with the square: about 0.2 s here, on the frame that spawns.
+    std::vector<std::shared_ptr<Object3D>> bodies;
+    std::vector<Object3D*> watched;
+    for (int i = 0; i < 8000; ++i) {
+        bodies.push_back(body(i, 0, 0));
+        watched.push_back(bodies.back().get());
+    }
+    PoseHistory history;
+    history.watch(watched);
+    history.tick(0.0);
+    for (auto& object : bodies) object->position.x += 2;
+    history.tick(1.0);
+    bodies.push_back(body(-1, 0, 0));
+    watched.insert(watched.begin(), bodies.back().get());
+    const auto from = std::chrono::steady_clock::now();
+    CHECK(history.watch(watched) == 8001);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+    std::printf("pose history: %.2f ms to add one body to 8000\n", ms);
+    CHECK(ms < 50);
+    history.blend(0.5);
+    CHECK(near(bodies[0]->position.x, 1, 0));
+    CHECK(near(bodies[7999]->position.x, 8000, 0));
+    CHECK(near(bodies[8000]->position.x, -1, 0));
+}
+
 } // namespace
 
 TN_TEST_MAIN({"pose_history", [] {
@@ -279,5 +317,6 @@ TN_TEST_MAIN({"pose_history", [] {
                   blendRejectsAnAlphaItCannotUse();
                   resetForgetsTheDiscontinuity();
                   aSettledBodyIsNotWritten();
-                  std::printf("pose history: 7 cases\n");
+                  changingALargeSetIsNotQuadratic();
+                  std::printf("pose history: 8 cases\n");
               }})

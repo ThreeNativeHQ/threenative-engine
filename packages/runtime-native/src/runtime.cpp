@@ -174,29 +174,6 @@ static std::string resolveFetchFilePath(std::string path) {
 }
 
 #if defined(__ANDROID__)
-/** `[offset, offset + length)` of an APK asset, clamped to its end: one bounded `fetch` body read. */
-static bool readAndroidAssetRange(const std::string& path, uint64_t offset, uint64_t length,
-                                  std::vector<uint8_t>& data, std::string& error) {
-    SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
-    if (!io) {
-        error = "Failed to open Android asset: " + path + " - " + SDL_GetError();
-        return false;
-    }
-    const Sint64 size = SDL_GetIOSize(io);
-    const uint64_t total = size < 0 ? 0 : static_cast<uint64_t>(size);
-    const uint64_t start = offset < total ? offset : total;
-    const uint64_t count = length < total - start ? length : total - start;
-    data.resize(static_cast<size_t>(count));
-    const bool ok = SDL_SeekIO(io, static_cast<Sint64>(start), SDL_IO_SEEK_SET) >= 0 &&
-                    SDL_ReadIO(io, data.data(), data.size()) == data.size();
-    SDL_CloseIO(io);
-    if (!ok) {
-        error = "Failed to read Android asset: " + path;
-        data.clear();
-    }
-    return ok;
-}
-
 static bool readAndroidAsset(const std::string& path, std::vector<uint8_t>& data,
                              std::string& error) {
     SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
@@ -1028,6 +1005,12 @@ public:
         // onTimerClose removes contexts only after libuv has finished with their handles.
         uvTimers_.clear();
 #endif
+
+        // The file reader outlives this runtime, so its reads end here and not in the next one.
+        fs::getAsyncFileReader().shutdown();
+        for (; !pendingFileCallbacks_.empty(); pendingFileCallbacks_.pop()) {
+            if (jsEngine_) jsEngine_->freeHandle(pendingFileCallbacks_.front().callback);
+        }
 
         // Unprotect all RAF callbacks before clearing
         if (jsEngine_) {
@@ -2650,16 +2633,6 @@ private:
                     return jsEngine_->newUndefined();
                 }
 
-#if defined(__ANDROID__)
-                std::string error;
-                if (readAndroidAsset(path, embeddedData, error)) {
-                    pendingFileCallbacks_.push({callback, std::move(embeddedData), ""});
-                } else {
-                    pendingFileCallbacks_.push({callback, {}, std::move(error)});
-                }
-                return jsEngine_->newUndefined();
-#endif
-
                 // Use the async file reader with libuv thread pool
                 // The callback will be queued and invoked during processCompletedReads()
                 fs::getAsyncFileReader().readFile(path, [this, callback](std::vector<uint8_t> data, std::string error) {
@@ -2693,14 +2666,6 @@ private:
                     pendingFileCallbacks_.push({callback, std::move(data), ""});
                     return jsEngine_->newUndefined();
                 }
-#if defined(__ANDROID__)
-                std::string error;
-                if (readAndroidAssetRange(path, offset, length, data, error))
-                    pendingFileCallbacks_.push({callback, std::move(data), ""});
-                else
-                    pendingFileCallbacks_.push({callback, {}, std::move(error)});
-                return jsEngine_->newUndefined();
-#endif
                 fs::getAsyncFileReader().readFile(path, [this, callback](std::vector<uint8_t> bytes, std::string error) {
                     pendingFileCallbacks_.push({callback, std::move(bytes), std::move(error)});
                 }, offset, length);
@@ -2990,7 +2955,7 @@ private:
                     }
                     activeWorkerIds_.insert(workerId);
                     workerRegistry->registerCallback(workerId,
-                        [this](int id, const workers::WorkerMessage& message) {
+                        [this](int id, workers::WorkerMessage& message) {
                             // processWorkerMessages may already have collected more than one
                             // completion. terminate() removes the id before joining, so a later
                             // collected completion cannot callback after termination.
@@ -3002,6 +2967,7 @@ private:
                                 jsEngine_->newNumber(id),
                                 jsEngine_->newNumber(static_cast<int>(message.type)),
                                 jsEngine_->newString(payload.c_str()),
+                                workers::giveBuffers(*jsEngine_, std::move(message.buffers)),
                             });
                         });
                     const std::string workerCreatedMarker =
@@ -3023,6 +2989,7 @@ private:
                     workers::WorkerMessage message;
                     message.type = workers::WorkerMessage::Type::MESSAGE;
                     message.payload.assign(payload.begin(), payload.end());
+                    if (args.size() > 2) message.buffers = workers::takeBuffers(*jsEngine_, args[2]);
                     workerRegistry->postToWorker(workerId, std::move(message));
                     return jsEngine_->newBoolean(true);
                 }));
@@ -3503,12 +3470,39 @@ private:
     // Event listeners: target -> eventType -> list of listeners
     // Targets: "document", "window", "canvas"
     std::map<std::string, std::map<std::string, std::vector<EventListener>>> eventListeners_;
+    js::JSValueHandle ignoredPreventDefault_{};
+    js::JSValueHandle ignoredStopPropagation_{};
+    // The pad object a slot last handed out. A game keeps last tick's object to find presses, so a
+    // changed pad is a new object; an unchanged one is the same object, at no cost.
+    struct GamepadSlot {
+        platform::GamepadState state{};
+        js::JSValueHandle snapshot{};
+        js::JSValueHandle actuator{};
+    };
+    GamepadSlot gamepadSlots_[4];
 
     // Cached canvas element (created once, returned by getElementById)
     js::JSValueHandle canvasElement_;
     double playtestPointerX_ = 0;
     double playtestPointerY_ = 0;
     bool playtestPointerInitialized_ = false;
+
+    // A listener goes on once per (callback, capture), as removal finds it.
+    void addEventListenerToTarget(const std::string& target,
+                                  const std::vector<js::JSValueHandle>& args) {
+        if (args.size() < 2) return;
+
+        const std::string eventType = jsEngine_->toString(args[0]);
+        const bool useCapture = eventListenerCaptureFromArgs(args);
+        auto& listeners = eventListeners_[target][eventType];
+        for (const auto& listener : listeners) {
+            if (listener.useCapture == useCapture &&
+                jsEngine_->isSameValue(listener.callback, args[1])) {
+                return;
+            }
+        }
+        listeners.push_back({jsEngine_->retainHandle(args[1]), useCapture});
+    }
 
     bool eventListenerCaptureFromArgs(const std::vector<js::JSValueHandle>& args) {
         if (args.size() < 3) return false;
@@ -3551,24 +3545,7 @@ private:
         // canvas.addEventListener - SAME PATTERN AS document and window
         jsEngine_->setProperty(canvas, "addEventListener",
             jsEngine_->newFunction("addEventListener", [this](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                if (args.size() < 2) return jsEngine_->newUndefined();
-
-                std::string eventType = jsEngine_->toString(args[0]);
-                js::JSValueHandle callback = args[1];
-                const bool useCapture = eventListenerCaptureFromArgs(args);
-
-                auto& listeners = eventListeners_["canvas"][eventType];
-                for (const auto& listener : listeners) {
-                    if (listener.useCapture == useCapture &&
-                        jsEngine_->isSameValue(listener.callback, callback)) {
-                        return jsEngine_->newUndefined();
-                    }
-                }
-
-                callback = jsEngine_->retainHandle(callback);
-                listeners.push_back({callback, useCapture});
-
-                // std::cout << "[DOM] canvas.addEventListener('" << eventType << "')" << std::endl;
+                addEventListenerToTarget("canvas", args);
 
                 return jsEngine_->newUndefined();
             })
@@ -3706,13 +3683,7 @@ private:
         // document.addEventListener
         jsEngine_->setProperty(document, "addEventListener",
             jsEngine_->newFunction("addEventListener", [this](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                if (args.size() < 2) return jsEngine_->newUndefined();
-
-                std::string eventType = jsEngine_->toString(args[0]);
-                js::JSValueHandle callback = jsEngine_->retainHandle(args[1]);
-                bool useCapture = args.size() > 2 ? jsEngine_->toBoolean(args[2]) : false;
-
-                eventListeners_["document"][eventType].push_back({callback, useCapture});
+                addEventListenerToTarget("document", args);
 
                 return jsEngine_->newUndefined();
             })
@@ -3884,13 +3855,7 @@ private:
         // window.addEventListener
         jsEngine_->setProperty(window, "addEventListener",
             jsEngine_->newFunction("addEventListener", [this](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                if (args.size() < 2) return jsEngine_->newUndefined();
-
-                std::string eventType = jsEngine_->toString(args[0]);
-                js::JSValueHandle callback = jsEngine_->retainHandle(args[1]);
-                bool useCapture = args.size() > 2 ? jsEngine_->toBoolean(args[2]) : false;
-
-                eventListeners_["window"][eventType].push_back({callback, useCapture});
+                addEventListenerToTarget("window", args);
 
                 return jsEngine_->newUndefined();
             })
@@ -4277,58 +4242,13 @@ private:
 
         jsEngine_->setProperty(navigator, "getGamepads",
             jsEngine_->newFunction("getGamepads", [this](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                int count = platform::getGamepadCount();
                 auto gamepads = jsEngine_->newArray(4);  // Standard says 4 slots
-
                 for (int i = 0; i < 4; i++) {
-                    platform::GamepadState state;
-                    if (platform::getGamepadState(i, &state)) {
-                        auto gamepad = jsEngine_->newObject();
-                        jsEngine_->setProperty(gamepad, "index", jsEngine_->newNumber(state.index));
-                        jsEngine_->setProperty(gamepad, "id", jsEngine_->newString(state.id.c_str()));
-                        jsEngine_->setProperty(gamepad, "connected", jsEngine_->newBoolean(state.connected));
-                        // Gamepad.vibrationActuator.playEffect("dual-rumble", {duration, weakMagnitude,
-                        // strongMagnitude}) -> SDL_RumbleGamepad. Returns the web result string.
-                        auto actuator = jsEngine_->newObject();
-                        const int padIndex = state.index;
-                        jsEngine_->setProperty(actuator, "playEffect",
-                            jsEngine_->newFunction("playEffect", [this, padIndex](void*, const std::vector<js::JSValueHandle>& args) {
-                                if (args.size() < 2) return jsEngine_->newString("invalid-parameter");
-                                const auto num = [this, &args](const char* key) {
-                                    auto v = jsEngine_->getProperty(args[1], key);
-                                    return jsEngine_->isUndefined(v) ? 0.0 : jsEngine_->toNumber(v);
-                                };
-                                const bool ok = platform::rumbleGamepad(padIndex,
-                                    static_cast<float>(num("weakMagnitude")), static_cast<float>(num("strongMagnitude")),
-                                    static_cast<uint32_t>(std::max(0.0, num("duration"))));
-                                return jsEngine_->newString(ok ? "complete" : "not-supported");
-                            })
-                        );
-                        jsEngine_->setProperty(gamepad, "vibrationActuator", actuator);
-
-                        // Axes
-                        auto axes = jsEngine_->newArray(state.numAxes);
-                        for (int a = 0; a < state.numAxes; a++) {
-                            jsEngine_->setPropertyIndex(axes, a, jsEngine_->newNumber(state.axes[a]));
-                        }
-                        jsEngine_->setProperty(gamepad, "axes", axes);
-
-                        // Buttons
-                        auto buttons = jsEngine_->newArray(state.numButtons);
-                        for (int b = 0; b < state.numButtons; b++) {
-                            auto btn = jsEngine_->newObject();
-                            jsEngine_->setProperty(btn, "pressed", jsEngine_->newBoolean(state.buttons[b]));
-                            jsEngine_->setProperty(btn, "value", jsEngine_->newNumber(state.buttonValues[b]));
-                            jsEngine_->setPropertyIndex(buttons, b, btn);
-                        }
-                        jsEngine_->setProperty(gamepad, "buttons", buttons);
-
-                        jsEngine_->setPropertyIndex(gamepads, i, gamepad);
-                    } else {
-                        jsEngine_->setPropertyIndex(gamepads, i, jsEngine_->newNull());
-                    }
+                    platform::GamepadState state{};
+                    jsEngine_->setPropertyIndex(gamepads, i,
+                        platform::getGamepadState(i, &state) ? gamepadSnapshot(i, state)
+                                                             : jsEngine_->newNull());
                 }
-
                 return gamepads;
             })
         );
@@ -4341,7 +4261,94 @@ private:
         return true;
     }
 
+    static bool sameGamepadState(const platform::GamepadState& a, const platform::GamepadState& b) {
+        if (a.index != b.index || a.connected != b.connected || a.numAxes != b.numAxes ||
+            a.numButtons != b.numButtons || a.id != b.id) return false;
+        for (int i = 0; i < a.numAxes; i++) {
+            if (a.axes[i] != b.axes[i]) return false;
+        }
+        for (int i = 0; i < a.numButtons; i++) {
+            if (a.buttons[i] != b.buttons[i] || a.buttonValues[i] != b.buttonValues[i]) return false;
+        }
+        return true;
+    }
+
+    js::JSValueHandle gamepadSnapshot(int slotIndex, const platform::GamepadState& state) {
+        GamepadSlot& slot = gamepadSlots_[slotIndex];
+        if (slot.snapshot.ptr && sameGamepadState(slot.state, state)) return slot.snapshot;
+        // Gamepad.vibrationActuator.playEffect("dual-rumble", {duration, weakMagnitude,
+        // strongMagnitude}) -> SDL_RumbleGamepad. Returns the web result string. One per slot.
+        if (!slot.actuator.ptr) {
+            slot.actuator = jsEngine_->newObject();
+            jsEngine_->setProperty(slot.actuator, "playEffect",
+                jsEngine_->newFunction("playEffect", [this, slotIndex](void*, const std::vector<js::JSValueHandle>& args) {
+                    if (args.size() < 2) return jsEngine_->newString("invalid-parameter");
+                    const auto num = [this, &args](const char* key) {
+                        auto v = jsEngine_->getProperty(args[1], key);
+                        return jsEngine_->isUndefined(v) ? 0.0 : jsEngine_->toNumber(v);
+                    };
+                    const bool ok = platform::rumbleGamepad(slotIndex,
+                        static_cast<float>(num("weakMagnitude")), static_cast<float>(num("strongMagnitude")),
+                        static_cast<uint32_t>(std::max(0.0, num("duration"))));
+                    return jsEngine_->newString(ok ? "complete" : "not-supported");
+                })
+            );
+            jsEngine_->freezeHandle(slot.actuator);
+        }
+
+        auto gamepad = jsEngine_->newObject();
+        jsEngine_->setProperty(gamepad, "index", jsEngine_->newNumber(state.index));
+        jsEngine_->setProperty(gamepad, "id", jsEngine_->newString(state.id.c_str()));
+        jsEngine_->setProperty(gamepad, "connected", jsEngine_->newBoolean(state.connected));
+        jsEngine_->setProperty(gamepad, "vibrationActuator", slot.actuator);
+
+        auto axes = jsEngine_->newArray(state.numAxes);
+        for (int a = 0; a < state.numAxes; a++) {
+            jsEngine_->setPropertyIndex(axes, a, jsEngine_->newNumber(state.axes[a]));
+        }
+        jsEngine_->setProperty(gamepad, "axes", axes);
+
+        auto buttons = jsEngine_->newArray(state.numButtons);
+        for (int b = 0; b < state.numButtons; b++) {
+            auto btn = jsEngine_->newObject();
+            jsEngine_->setProperty(btn, "pressed", jsEngine_->newBoolean(state.buttons[b]));
+            jsEngine_->setProperty(btn, "value", jsEngine_->newNumber(state.buttonValues[b]));
+            jsEngine_->setPropertyIndex(buttons, b, btn);
+        }
+        jsEngine_->setProperty(gamepad, "buttons", buttons);
+
+        if (slot.snapshot.ptr) jsEngine_->unprotect(slot.snapshot);
+        jsEngine_->freezeHandle(gamepad);
+        slot.state = state;
+        slot.snapshot = gamepad;
+        return gamepad;
+    }
+
+    bool hasDomListeners(const std::string& eventType) const {
+        for (const char* target : {"document", "window", "canvas"}) {
+            const auto targetIt = eventListeners_.find(target);
+            if (targetIt == eventListeners_.end()) continue;
+            const auto typeIt = targetIt->second.find(eventType);
+            if (typeIt != targetIt->second.end() && !typeIt->second.empty()) return true;
+        }
+        return false;
+    }
+
+    // preventDefault and stopPropagation do nothing on this host: one function each for every event.
+    js::JSValueHandle ignoredEventMethod(const char* name) {
+        js::JSValueHandle& method =
+            name[0] == 'p' ? ignoredPreventDefault_ : ignoredStopPropagation_;
+        if (!method.ptr) {
+            method = jsEngine_->newFunction(name, [](void*, const std::vector<js::JSValueHandle>&) {
+                return js::JSValueHandle{nullptr, nullptr};
+            });
+            jsEngine_->freezeHandle(method);
+        }
+        return method;
+    }
+
     void dispatchKeyboardEvent(const platform::KeyboardEventData& e) {
+        if (!hasDomListeners(e.type)) return;
         auto event = jsEngine_->newObject();
         jsEngine_->setProperty(event, "type", jsEngine_->newString(e.type.c_str()));
         jsEngine_->setProperty(event, "key", jsEngine_->newString(e.key.c_str()));
@@ -4353,17 +4360,8 @@ private:
         jsEngine_->setProperty(event, "altKey", jsEngine_->newBoolean(e.altKey));
         jsEngine_->setProperty(event, "metaKey", jsEngine_->newBoolean(e.metaKey));
 
-        // preventDefault and stopPropagation (stubs)
-        jsEngine_->setProperty(event, "preventDefault",
-            jsEngine_->newFunction("preventDefault", [](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                return js::JSValueHandle{nullptr, nullptr};
-            })
-        );
-        jsEngine_->setProperty(event, "stopPropagation",
-            jsEngine_->newFunction("stopPropagation", [](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                return js::JSValueHandle{nullptr, nullptr};
-            })
-        );
+        jsEngine_->setProperty(event, "preventDefault", ignoredEventMethod("preventDefault"));
+        jsEngine_->setProperty(event, "stopPropagation", ignoredEventMethod("stopPropagation"));
 
         // Dispatch to document, window, and canvas listeners
         dispatchToListeners("document", e.type, event);
@@ -4372,6 +4370,7 @@ private:
     }
 
     void dispatchMouseEvent(const platform::MouseEventData& e) {
+        if (!hasDomListeners(e.type)) return;
         auto event = jsEngine_->newObject();
         jsEngine_->setProperty(event, "type", jsEngine_->newString(e.type.c_str()));
         jsEngine_->setProperty(event, "clientX", jsEngine_->newNumber(e.clientX));
@@ -4389,16 +4388,8 @@ private:
         jsEngine_->setProperty(event, "altKey", jsEngine_->newBoolean(e.altKey));
         jsEngine_->setProperty(event, "metaKey", jsEngine_->newBoolean(e.metaKey));
 
-        jsEngine_->setProperty(event, "preventDefault",
-            jsEngine_->newFunction("preventDefault", [](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                return js::JSValueHandle{nullptr, nullptr};
-            })
-        );
-        jsEngine_->setProperty(event, "stopPropagation",
-            jsEngine_->newFunction("stopPropagation", [](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                return js::JSValueHandle{nullptr, nullptr};
-            })
-        );
+        jsEngine_->setProperty(event, "preventDefault", ignoredEventMethod("preventDefault"));
+        jsEngine_->setProperty(event, "stopPropagation", ignoredEventMethod("stopPropagation"));
 
         dispatchToListeners("document", e.type, event);
         dispatchToListeners("window", e.type, event);
@@ -4406,6 +4397,7 @@ private:
     }
 
     void dispatchPointerEvent(const platform::PointerEventData& e) {
+        if (!hasDomListeners(e.type)) return;
         auto event = jsEngine_->newObject();
         jsEngine_->setProperty(event, "type", jsEngine_->newString(e.type.c_str()));
         jsEngine_->setProperty(event, "clientX", jsEngine_->newNumber(e.clientX));
@@ -4430,16 +4422,8 @@ private:
         jsEngine_->setProperty(event, "height", jsEngine_->newNumber(e.height));
         jsEngine_->setProperty(event, "pressure", jsEngine_->newNumber(e.pressure));
 
-        jsEngine_->setProperty(event, "preventDefault",
-            jsEngine_->newFunction("preventDefault", [](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                return js::JSValueHandle{nullptr, nullptr};
-            })
-        );
-        jsEngine_->setProperty(event, "stopPropagation",
-            jsEngine_->newFunction("stopPropagation", [](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                return js::JSValueHandle{nullptr, nullptr};
-            })
-        );
+        jsEngine_->setProperty(event, "preventDefault", ignoredEventMethod("preventDefault"));
+        jsEngine_->setProperty(event, "stopPropagation", ignoredEventMethod("stopPropagation"));
 
         dispatchToListeners("document", e.type, event);
         dispatchToListeners("window", e.type, event);
@@ -4447,6 +4431,7 @@ private:
     }
 
     void dispatchWheelEvent(const platform::WheelEventData& e) {
+        if (!hasDomListeners(e.type)) return;
         auto event = jsEngine_->newObject();
         jsEngine_->setProperty(event, "type", jsEngine_->newString(e.type.c_str()));
         jsEngine_->setProperty(event, "clientX", jsEngine_->newNumber(e.clientX));
@@ -4460,11 +4445,7 @@ private:
         jsEngine_->setProperty(event, "altKey", jsEngine_->newBoolean(e.altKey));
         jsEngine_->setProperty(event, "metaKey", jsEngine_->newBoolean(e.metaKey));
 
-        jsEngine_->setProperty(event, "preventDefault",
-            jsEngine_->newFunction("preventDefault", [](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                return js::JSValueHandle{nullptr, nullptr};
-            })
-        );
+        jsEngine_->setProperty(event, "preventDefault", ignoredEventMethod("preventDefault"));
 
         dispatchToListeners("document", e.type, event);
         dispatchToListeners("window", e.type, event);

@@ -1,10 +1,10 @@
 # Agent instructions
 
 The rules a coding agent follows to build with ThreeNative: search the engine before you write
-code, run the MCP servers with or without a generated project, and reuse the built-ins.
+code, start each game from a generated project, run the MCP servers, and reuse the built-ins.
 
 A generated project already carries these rules in its `AGENTS.md` and `CLAUDE.md`. This page is for
-an agent that works anywhere else: an existing npm project, a [Zero Build page](zero-build.md) or a [no-build page](no-build.md), or a chat
+an agent that works anywhere else: a [Zero Build page](zero-build.md) or a [no-build page](no-build.md), or a chat
 that only reads the docs. The rules that generated projects get are published word for word in the
 [authoring flow](../../packages/create-threenative/agent-docs/kit-router.md) and the
 [authoring route skill](../../packages/create-threenative/agent-files/.agents/skills/threenative-capabilities/SKILL.md).
@@ -50,7 +50,7 @@ To show an object in diagnostics and playtest observations, register it with
 
 ## Run the tools
 
-The same server answers in three setups. Each command below was run on 2026-12-06.
+The same server answers in two setups. Each command below was run on 2026-12-06.
 
 ### In a generated project
 
@@ -67,16 +67,11 @@ node node_modules/@threenative/core/mcp/call.mjs threenative-engine engine_searc
 
 ### In an npm project without the scaffold
 
-The install script of `@threenative/core` writes the same MCP configs into the project root.
-`THREENATIVE_SKIP_MCP_SETUP=1` turns that off. Two cases need one more step:
-
-- pnpm 10 skips dependency install scripts. Add
-  `"pnpm": { "onlyBuiltDependencies": ["@threenative/core"] }` to `package.json` before the install.
-  Without it, the configs are not written and `three` is not patched.
-- The first install into a project whose `package.json` does not list `@threenative/core` yet writes
-  no configs. Run `npm rebuild @threenative/core` or `pnpm rebuild @threenative/core` once after it.
-
-Then start the agent session from the project root.
+This setup is not supported. `@threenative/core` does not install on its own: npm stops with
+`TN_SCAFFOLD_REQUIRED`. pnpm 10 skips dependency install scripts, so there the game stops at
+`game.start()` with `TN_CONFIG_MISSING`. Run `npx create-threenative my-game`, then move existing
+game code into its `src/`. Do not wire the engine by hand: the scaffold also brings the build, the
+asset cook, the agent instructions and the playtests.
 
 ### With nothing installed
 

@@ -588,4 +588,64 @@ describe("telemetry", () => {
     console.error(`TN_START_FAILED: The game failed to start: ${reason}`);
     expect(sent().map((event) => event.code)).toEqual(["TN_SCENE_LOAD_FAILED"]);
   });
+
+  it("names the shader fault, not the program key that came before it", () => {
+    installTelemetry(undefined);
+    beacon.mockClear();
+    const key = `1|0a2c|alphaTest|double|00vc000m0t|nodes:${"#77;5:null;".repeat(20)}`.slice(
+      0,
+      120,
+    );
+    const why = "TN_TSL_TYPE: mul: operands vec4<f32> and vec3<f32> do not match";
+    console.error(`Loading failed: TN_NATIVE_SHADER_INVALID: material program ${key}...: ${why}`);
+    expect(sent()[0]?.message).toBe(
+      `Loading failed: TN_NATIVE_SHADER_INVALID: material program ${why}`,
+    );
+  });
+
+  it("keeps both ends of a long message, because the cause is usually last", () => {
+    installTelemetry(undefined);
+    beacon.mockClear();
+    console.error(`TN_STARTUP_FAILED: ${"wrapped by a loader ".repeat(20)}: no such clip 'run'`);
+    const message = String(sent()[0]?.message);
+    expect(message).toHaveLength(200);
+    expect(message).toMatch(/^TN_STARTUP_FAILED: wrapped by .*…/u);
+    expect(message.endsWith(": no such clip 'run'")).toBe(true);
+  });
+
+  it("still sends two long messages that differ only past the cap once", () => {
+    installTelemetry(undefined);
+    beacon.mockClear();
+    for (const at of [1, 2]) console.warn(`TN_LONG: ${"x ".repeat(120)} frame ${at}`);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it.each([
+    ["Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0", "firefox 146"],
+    [
+      "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+      "chrome 143",
+    ],
+    ["Mozilla/5.0 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0", "edge 143"],
+    ["Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/26.1 Safari/605.1.15", "safari 26"],
+  ])(
+    "names the browser inside the message, which the ingest route already takes",
+    (ua, browser) => {
+      vi.stubGlobal("navigator", { sendBeacon: beacon, userAgent: ua });
+      installTelemetry(undefined);
+      console.error(`TN_FAULT: ${"y ".repeat(200)}`);
+      const events = sent();
+      expect(events[0]?.message).toBe(`TN_SESSION_START [${browser}]`);
+      expect(String(events[1]?.message).endsWith(` [${browser}]`)).toBe(true);
+      // threenative-site refuses a message over 200 characters and any tenth field.
+      expect(String(events[1]?.message).length).toBeLessThanOrEqual(200);
+      expect(Object.keys(events[1] ?? {})).toHaveLength(9);
+    },
+  );
+
+  it("names a standalone page's game from its init record", () => {
+    vi.stubGlobal("__TN_INIT__", { route: "standalone", game: "one-file-game" });
+    installTelemetry(undefined);
+    expect(sent()[0]?.game).toBe("one-file-game");
+  });
 });

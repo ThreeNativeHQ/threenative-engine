@@ -9,6 +9,7 @@
 #endif
 
 #include "engine/foundation/json.h"
+#include "engine/foundation/math/Vector.h"
 
 #include <algorithm>
 #include <bit>
@@ -28,13 +29,17 @@ namespace {
  * A `json` observation of an object: games read `geometry.parameters` as an object, as in three, and the
  * wire carries its JSON text in the engine's own member order and ECMAScript number form.
  */
-engine::json::Value jsonOf(const Value& v) {
+engine::json::Value jsonOf(const Value& v, Store& store) {
     using J = engine::json::Value;
     switch (v.kind) {
         case Value::Kind::Null: return J::makeNull();
         case Value::Kind::Bool: return J::makeBool(v.flag);
         case Value::Kind::Number: return J::makeNumber(v.number);
         case Value::Kind::String: return J::makeString(v.text);
+        case Value::Kind::Ref: {
+            const auto& point = store.ref<engine::Vector2>(v, "Vector2");
+            return J::makeObject({{"x", J::makeNumber(point.x)}, {"y", J::makeNumber(point.y)}});
+        }
         case Value::Kind::Numbers: {
             std::vector<J> items;
             for (const double n : v.numbers) items.push_back(J::makeNumber(n));
@@ -42,12 +47,12 @@ engine::json::Value jsonOf(const Value& v) {
         }
         case Value::Kind::Array: {
             std::vector<J> items;
-            for (const Value& item : v.items) items.push_back(jsonOf(item));
+            for (const Value& item : v.items) items.push_back(jsonOf(item, store));
             return J::makeArray(std::move(items));
         }
         case Value::Kind::Record: {
             std::vector<std::pair<std::string, J>> members;
-            for (const auto& [name, field] : v.fields) members.emplace_back(name, jsonOf(field));
+            for (const auto& [name, field] : v.fields) members.emplace_back(name, jsonOf(field, store));
             return J::makeObject(std::move(members));
         }
         default: throw Unsupported{"observation kind json does not match the native value"};
@@ -381,7 +386,7 @@ int Driver::run(std::istream& in, std::ostream& out) {
                 } else if ((kind == "string" || kind == "json") && value.kind == Value::Kind::String) {
                     out << "s:" << encode(value.text);
                 } else if (kind == "json" && (value.kind == Value::Kind::Record || value.kind == Value::Kind::Array)) {
-                    out << "s:" << encode(engine::json::stringify(jsonOf(value)));
+                    out << "s:" << encode(engine::json::stringify(jsonOf(value, *this)));
                 } else {
                     out << "\n";
                     throw Unsupported{"observation kind " + kind + " does not match the native value"};

@@ -31,6 +31,10 @@
       "types": "./dist/stylized.d.ts",
       "import": "./dist/stylized.js"
     },
+    "./meadow": {
+      "types": "./dist/meadow.d.ts",
+      "import": "./dist/meadow.js"
+    },
     "./asset-library": {
       "types": "./dist/asset-library.d.ts",
       "import": "./dist/asset-library.js"

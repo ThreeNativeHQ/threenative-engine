@@ -29,6 +29,7 @@ export const PREBUILT_ASSET_NAMES = Object.freeze({
   'darwin-arm64-tools': 'threenative-tools-darwin-arm64',
   'ios-simulator-arm64': 'threenative-ios-simulator-arm64.zip',
   'linux-x64-engine-player': 'threenative-engine-player-linux-x64',
+  'linux-x64-gstreamer': 'threenative-gstreamer-linux-x64.tar.gz',
   'linux-x64': 'threenative-runtime-linux-x64',
   'linux-x64-tools': 'threenative-tools-linux-x64',
   'win32-x64-engine-player': 'threenative-engine-player-win32-x64.exe',
@@ -321,14 +322,19 @@ export function writeInstallStatus(status, statusPath = join(packageRoot, 'prebu
 function createInstallPlan(options) {
   const platform = options.platform ?? process.platform;
   const platformId = `${platform}-${options.arch ?? process.arch}`;
-  const key = options.enginePlayer ? `${platformId}-engine-player` : platformId;
+  // The single-asset payloads beside the runtime: the engine player, and the GStreamer plugins a
+  // Linux package carries for its page's video and audio.
+  const extra = options.enginePlayer ? 'engine-player' : options.gstreamer ? 'gstreamer' : undefined;
+  const key = extra ? `${platformId}-${extra}` : platformId;
   const filename = options.enginePlayer
     ? `tn-native-engine-player-v8${platform === 'win32' ? '.exe' : ''}`
+    : options.gstreamer ? 'gstreamer-plugins.tar.gz'
     : platform === 'win32' ? 'threenative-runtime.exe' : 'threenative-runtime';
+  const statusName = extra ? `${extra}-install-status.json` : 'install-status.json';
   const output = resolve(options.output ?? join(packageRoot, 'prebuilt', platformId, filename));
   const statusPath = resolve(options.statusPath ?? (options.output
-    ? join(dirname(output), options.enginePlayer ? 'engine-player-install-status.json' : 'install-status.json')
-    : join(packageRoot, 'prebuilt', options.enginePlayer ? 'engine-player-install-status.json' : 'install-status.json')));
+    ? join(dirname(output), statusName)
+    : join(packageRoot, 'prebuilt', statusName)));
   if (output === statusPath) throw new Error('Prebuilt output and install status paths must differ.');
   const toolsOutput = join(dirname(output), toolsFilename(platform));
   if (toolsOutput === output) throw new Error('Prebuilt runtime and build tool helper paths must differ.');
@@ -795,7 +801,7 @@ export async function installPrebuilt(options = {}) {
     const contents = await downloadReleaseArtifact(plan.key, options);
     const toolsContents = plan.toolsKey ? await downloadReleaseArtifact(plan.toolsKey, options) : undefined;
     publishInstall(plan, contents, toolsContents);
-    console.log(`Installed verified ThreeNative ${plan.toolsKey ? 'runtime and build tool helper' : 'engine player'} for '${plan.key}'.`);
+    console.log(`Installed verified ThreeNative ${plan.toolsKey ? 'runtime and build tool helper' : plan.key.endsWith('-gstreamer') ? 'GStreamer plugins' : 'engine player'} for '${plan.key}'.`);
     return plan.output;
   } catch (error) {
     recordInstallFailure(plan, error);

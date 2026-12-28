@@ -23,6 +23,7 @@ import {
 } from "three/webgpu";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IRendererLike } from "../src/renderer.js";
+import { staticRoots } from "../src/static-transform.js";
 import { bundleSafeMaterial } from "../src/world-cells.js";
 import { type IWorldPackage, WorldCells } from "../src/world.js";
 
@@ -533,6 +534,37 @@ describe("the main pass's draw bundles", () => {
     cells.dispose();
   });
 
+  it("reads nothing back from the engine for a dressed mesh on a settled frame", async () => {
+    const { renderer, world: cells } = await world({ bundles: true });
+    cells.update(renderer, playerCamera());
+    await flushed(cells, renderer, playerCamera());
+    let reads = 0;
+    // On the owned engine each of these fields is a call into Wasm or C++.
+    const counted = (target: object, name: string) => {
+      let value: unknown = Reflect.get(target, name);
+      Object.defineProperty(target, name, {
+        configurable: true,
+        get: () => {
+          reads += 1;
+          return value;
+        },
+        set: (next: unknown) => {
+          value = next;
+        },
+      });
+    };
+    const dressed = mainKeys(cells);
+    expect(dressed.length).toBeGreaterThan(0);
+    for (const mesh of dressed) {
+      counted(mesh, "instanceMatrix");
+      counted(mesh.geometry, "indirect");
+      counted(mesh.geometry, "indirectOffset");
+    }
+    for (let frame = 0; frame < 10; frame += 1) cells.update(renderer, playerCamera());
+    expect(reads).toBe(0);
+    cells.dispose();
+  });
+
   it("re-records a streaming walk only where a key is minted or retired", async () => {
     // The follow point walks two cells east and back, which carries `rock`'s keys out of the ring and
     // into it while the ring itself stays full. Five crossings is what the counter is allowed to move
@@ -783,6 +815,7 @@ describe("the main pass's draw bundles", () => {
         painted,
       ]);
       expect(values.mock.calls.filter(([value]) => ArrayBuffer.isView(value))).toEqual([]);
+      cells.dispose();
     } finally {
       values.mockRestore();
     }
@@ -871,6 +904,23 @@ describe("the main pass's draw bundles", () => {
     for (const held of watched.values()) expect(held.count).toBeGreaterThan(0);
     expect(cells.stats().failures).toBe(0);
     cells.dispose();
+  });
+
+  it("lets go of every frozen draw of a chunk the record split", async () => {
+    // Two recorded draws beside the glass: handing one back to its root must not skip the next.
+    const materials = [new MeshStandardNodeMaterial(), ...mixedMainMaterials()];
+    const { renderer, world: cells } = await world({
+      bundles: true,
+      chunkModel: (url) => standAtCellOf(url, chunkOf(materials)),
+      gpuScene: false,
+    });
+    cells.update(renderer, playerCamera());
+    await flushed(cells, renderer, playerCamera());
+    expect(
+      staticRoots().filter((root) => root.parent instanceof BundleGroup).length,
+    ).toBeGreaterThan(1);
+    cells.dispose();
+    expect(staticRoots()).toEqual([]);
   });
 
   it("records a main batch the GPU scene does not own, so its window costs no traversal", async () => {

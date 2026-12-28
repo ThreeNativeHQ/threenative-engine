@@ -782,7 +782,13 @@ export async function ensureGradleWrapper(options = {}) {
   if (url.protocol !== 'https:' && process.env.THREENATIVE_ALLOW_INSECURE_PREBUILT !== '1') {
     throw new Error('Gradle wrapper URL must use HTTPS.');
   }
-  const response = await fetch(url);
+  let response = await fetch(url);
+  for (const delay of [1000, 2000]) {
+    if (![502, 503, 504].includes(response.status)) break;
+    await response.body?.cancel();
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    response = await fetch(url);
+  }
   if (!response.ok) throw new Error(`Gradle wrapper fetch failed: HTTP ${response.status}.`);
   const contents = Buffer.from(await response.arrayBuffer());
   verifyChecksum(contents, expected, 'gradle-wrapper');

@@ -332,6 +332,16 @@ void events() {
     CHECK(observed.events == expected);
 }
 
+/** One 100 ms frame adds at most 1/20 s of physics, as loop.ts does: 3 updates, not the 5 that maxSteps allows. */
+void slowFrame() {
+    PhysicsSync sync(Vector3(0.0, -9.81, 0.0), 1.0 / 60, 5);
+    CHECK(sync.ok());
+    sync.start(0.0);
+    CHECK(sync.advance(100.0) == 3);
+    CHECK(sync.tick() == 3);
+    CHECK(sync.ok());
+}
+
 } // namespace
 
-TN_TEST_MAIN({"sync", rapierSync}, {"events", events})
+TN_TEST_MAIN({"sync", rapierSync}, {"events", events}, {"slow_frame", slowFrame})

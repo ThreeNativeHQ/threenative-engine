@@ -6,12 +6,54 @@ import type { TypedArray } from "./browser-marshal.js";
  */
 import type { ITslRuntime, TslArgValue } from "./browser-tsl.js";
 import type { DebugTelemetry } from "./debug-telemetry.js";
+import { decodePicture } from "./decode-picture.js";
+import { noteUpload } from "./update-ranges.js";
 
 /** A ref with its handle words kept (see `createWasmRuntime`): type | context << 16, index, generation. */
 export interface IPackedRef extends IEngineRef {
   w0: number;
   w1: number;
   w2: number;
+}
+
+/**
+ * A handle as the engine hands it out. The engine answers the same objects again and again (`children`, `parent`),
+ * so the text key is built only for a caller that reads it.
+ */
+export class HandleRef implements IPackedRef {
+  readonly type: number;
+  #key: string | undefined;
+
+  constructor(
+    public w0: number,
+    public w1: number,
+    public w2: number,
+  ) {
+    this.type = w0 & 0xffff;
+  }
+
+  get key(): string {
+    this.#key ??= `${this.type}:${this.w0 >>> 16}:${this.w1}:${this.w2}`;
+    return this.#key;
+  }
+}
+
+/**
+ * What a map of engine objects keys on: the slot, its generation and its context as one exact number, which hashes
+ * without a text. A plain ref with the same key gets the same number. A handle too large for that, or a key that
+ * is no handle's, stays a text.
+ */
+export function refId(ref: IEngineRef): number | string {
+  let handle = ref as HandleRef;
+  if (!(ref instanceof HandleRef)) {
+    const [type = 0, context = 0, index = 0, generation = 0] = ref.key.split(":").map(Number);
+    handle = new HandleRef((type | (context << 16)) >>> 0, index >>> 0, generation >>> 0);
+    if (handle.key !== ref.key) return ref.key;
+  }
+  const { w0, w1, w2 } = handle;
+  return w1 < 2 ** 24 && w2 < 2 ** 20 && w0 < 2 ** 25
+    ? ((w0 >>> 16) * 2 ** 20 + w2) * 2 ** 24 + w1
+    : ref.key;
 }
 
 /**
@@ -30,6 +72,13 @@ export function packedRef(ref: IEngineRef): IPackedRef {
 export interface IEngineRef {
   readonly key: string;
   readonly type: number;
+  /**
+   * On a wrapper's own ref: the wrapper that keeps this one, so it is no root of its own (browser-backend.ts `keep`).
+   * Null for a part (`mesh.position`), which its owner keeps as a property for life.
+   */
+  holder?: WeakRef<object> | null;
+  /** On a geometry's, a material's or a mixer root's own ref: the wrapper of who last took it. */
+  taker?: WeakRef<object>;
 }
 
 export function isRef(value: unknown): value is IEngineRef {
@@ -73,6 +122,17 @@ export interface IBrowserRuntime {
   release(self: IEngineRef): void;
   /** For each ref, how many references other engine objects hold to its object; one call a batch. */
   engineReferences?(refs: readonly IEngineRef[]): ArrayLike<number>;
+  /**
+   * For each ref whose object one engine object alone holds, that holder: its parent, or the candidate given for it
+   * when that is its mesh, its mixer or the object it is a part of (`tn_object_sole_holders`). Null for any other;
+   * one call a batch.
+   */
+  soleHolders?(
+    refs: readonly IEngineRef[],
+    candidates: readonly (IEngineRef | undefined)[],
+  ): (IEngineRef | null)[];
+  /** The geometries and materials that a clone or a copy of a scene object shares (`tn_object_drawn_under`). */
+  drawnUnder?(root: IEngineRef): IEngineRef[];
   /** PRD-898 J5: moves whenever an `engineReferences` count may have changed (`tn_ownership_epoch`). */
   ownershipEpoch?(): number;
   /**
@@ -85,10 +145,20 @@ export interface IBrowserRuntime {
    * one mixer step each. A backend that cannot batch leaves it out and the JS loop keeps running.
    */
   animTick?(batch: IAnimationTickBatch): void;
+  /**
+   * `mixer.update(delta); mixer.getRoot().updateMatrixWorld(true)` for every mixer, in one crossing and on
+   * the engine's job pool (`tn_anim_pose`). A backend that leaves it out keeps core's loop.
+   */
+  animPose?(mixers: readonly IEngineRef[], delta: number): void;
   /** A numeric typed array argument crosses as is, no boxed copy; Wasm only. */
   readonly typedArrays?: boolean;
   /** Doubles at `address` in the engine's memory (one as a number, more as an array); Wasm only. */
   readDoubles?(address: number, count: number): number | number[];
+  /**
+   * Gives the texture a decoded bitmap as its image: the browser copies it to the GPU at the upload, with
+   * no read back of its pixels. The engine holds the bitmap as long as the texture. Web only.
+   */
+  textureImage?(self: IEngineRef, bitmap: ImageBitmap): void;
   /**
    * The engine's memory as doubles, current and reaching at least byte `end`: the view is replaced
    * when the memory grows, so a caller reads it per operation and never keeps it. Wasm only.
@@ -174,14 +244,19 @@ type AbiCall =
   | "_tn_set"
   | "_tn_set_callback"
   | "_tn_diagnostic_release"
-  | "_tn_anim_tick";
+  | "_tn_anim_tick"
+  | "_tn_anim_pose";
 export type TnAbiModule = Record<AbiCall, (...args: number[]) => number> &
   Partial<
     Record<
       | "_tnw_attribute_view"
       | "_tnw_attribute_view_release"
       | "_tn_ownership_epoch"
-      | "_tn_update_matrix",
+      | "_tn_object_sole_holders"
+      | "_tn_object_drawn_under"
+      | "_tn_update_matrix"
+      | "_tnw_web_texture_image"
+      | "_tnw_web_error",
       (...args: number[]) => number
     >
   > &
@@ -194,6 +269,8 @@ export type TnAbiModule = Record<AbiCall, (...args: number[]) => number> &
   > & {
     stringToUTF8(text: string, pointer: number, maxBytes: number): void;
     lengthBytesUTF8(text: string): number;
+    /** The pictures the web host copies to the GPU, by the id their texture carries (`tnw_web_texture_image`). */
+    tnImages?: Map<number, ImageBitmap>;
   };
 
 /**
@@ -269,7 +346,7 @@ type TslCall =
 
 export interface IAbiHelpers {
   scoped<T>(work: () => T): T;
-  alloc(size: number): number;
+  alloc(size: number, clear?: boolean): number;
   string(text: string): { pointer: number; bytes: number };
   diagnostic(): number;
   check(status: number, diag: number, what: string): void;
@@ -289,6 +366,51 @@ function splitModel(refs: IEngineRef[], scenes: number) {
   };
 }
 
+let lastImage = 0;
+
+/** Keeps `bitmap` where the web host finds it by id; the engine drops it with the last texture that shares it. */
+export function holdImage(abi: TnAbiModule, bitmap: ImageBitmap): { id: number; drop(): void } {
+  abi.tnImages ??= new Map();
+  const images = abi.tnImages;
+  const id = ++lastImage;
+  images.set(id, bitmap);
+  return { id, drop: () => void images.delete(id) };
+}
+
+/** The PNG, JPEG and WebP pictures stored inside a GLB, by glTF image index. */
+export function embeddedPictures(
+  bytes: Uint8Array,
+): { index: number; type: string; content: Uint8Array<ArrayBuffer> }[] {
+  if (bytes.byteLength < 20) return [];
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint32(0, true) !== 0x46546c67 || view.getUint32(16, true) !== 0x4e4f534a) return [];
+  const json = 20 + view.getUint32(12, true);
+  if (json + 8 > bytes.byteLength) return [];
+  let file: {
+    images?: { bufferView?: number; mimeType?: string }[];
+    bufferViews?: {
+      buffer?: number;
+      byteOffset?: number;
+      byteLength: number;
+      extensions?: object;
+    }[];
+  };
+  try {
+    file = JSON.parse(new TextDecoder().decode(bytes.subarray(20, json))) as typeof file;
+  } catch {
+    return []; // the engine's loader names what is wrong with the file
+  }
+  return (file.images ?? []).flatMap(({ bufferView, mimeType }, index) => {
+    const part = bufferView === undefined ? undefined : file.bufferViews?.[bufferView];
+    if (part === undefined || part.buffer !== 0 || part.extensions !== undefined) return [];
+    if (mimeType === undefined || !/^image\/(?:png|jpeg|webp)$/u.test(mimeType)) return [];
+    const from = json + 8 + (part.byteOffset ?? 0);
+    // A model file is fetched into a plain ArrayBuffer, which is what the decoder takes.
+    const content = bytes.subarray(from, from + part.byteLength) as Uint8Array<ArrayBuffer>;
+    return [{ index, type: mimeType, content }];
+  });
+}
+
 /** The engine glTF loader over the product web host's `tnw_web_load_gltf`, when the module has it. */
 export function gltfOf(
   abi: TnAbiModule,
@@ -306,6 +428,7 @@ export function gltfOf(
       | "_tnw_web_load_error"
       | "_tnw_web_has_decoded_image"
       | "_tnw_web_gltf_file"
+      | "_tnw_web_gltf_image"
       | "_tnw_web_gltf_files_clear",
       (...args: number[]) => number
     >
@@ -318,6 +441,7 @@ export function gltfOf(
     _tnw_web_load_gltf_finish: finish,
     _tnw_web_load_error: error,
     _tnw_web_gltf_file: file,
+    _tnw_web_gltf_image: image,
     _tnw_web_has_decoded_image: imageResident,
     _tnw_web_gltf_files_clear: clearFiles,
   } = host;
@@ -347,8 +471,8 @@ export function gltfOf(
       withName(uri, (name) => {
         let copy = 0;
         if (content.byteLength !== 0) {
-          copy = h.alloc(content.byteLength);
-          abi.HEAPU8.set(content, copy);
+          copy = h.alloc(content.byteLength, false);
+          heapFor(abi, copy + content.byteLength).set(content, copy);
         }
         const status = file(name, copy, content.byteLength, immutableFiles?.has(uri) ? 1 : 0);
         if (status === 2) throw new Error("TN_WASM_GLTF_IMAGE_EVICTED");
@@ -369,11 +493,11 @@ export function gltfOf(
       for (let capacity = 64; ; ) {
         const out = h.alloc(HANDLE * capacity);
         const status = share(out, capacity, count, sceneCount);
-        const needed = new DataView(abi.HEAPU8.buffer).getUint32(count, true);
+        const needed = new DataView(heapFor(abi, count + 4).buffer).getUint32(count, true);
         if (status === 0)
           return splitModel(
             Array.from({ length: needed }, (_, i) => h.keyOf(out + i * HANDLE)),
-            new DataView(abi.HEAPU8.buffer).getUint32(sceneCount, true),
+            new DataView(heapFor(abi, sceneCount + 4).buffer).getUint32(sceneCount, true),
           );
         const reason = abi.UTF8ToString(error());
         if (reason !== "TN_WASM_GLTF_CAPACITY" || needed <= capacity) throw new Error(reason);
@@ -384,8 +508,8 @@ export function gltfOf(
     h.scoped(() => {
       try {
         stageFiles(files, immutableFiles);
-        const data = h.alloc(Math.max(1, bytes.byteLength));
-        abi.HEAPU8.set(bytes, data);
+        const data = h.alloc(Math.max(1, bytes.byteLength), false);
+        heapFor(abi, data + bytes.byteLength).set(bytes, data);
         return handles((out, capacity, count, scenes) =>
           load(context, data, bytes.byteLength, out, capacity, count, scenes),
         );
@@ -407,11 +531,30 @@ export function gltfOf(
     hasDecodedImage,
     // A ticket's atomic word wakes the owning browser thread when the engine finishes parsing.
     loadGltfAsync: async (bytes, files, immutableFiles) => {
+      // The browser decodes the pictures on its own threads and copies them to the GPU, so none of their pixels
+      // passes through the engine's memory. One it cannot decode stays with the engine's decoder, which names it.
+      const pictures =
+        image === undefined || typeof createImageBitmap === "undefined"
+          ? []
+          : embeddedPictures(bytes);
+      const bitmaps =
+        pictures.length === 0
+          ? []
+          : await Promise.all(
+              pictures.map(({ content, type }) =>
+                decodePicture(content, type, { premultiplyAlpha: "none" }).catch(() => undefined),
+              ),
+            );
       const ticket = h.scoped(() => {
         try {
+          bitmaps.forEach((bitmap, i) => {
+            if (bitmap === undefined) return;
+            const { id, drop } = holdImage(abi, bitmap);
+            if (image?.(pictures[i]?.index ?? 0, id, bitmap.width, bitmap.height) !== 0) drop();
+          });
           stageFiles(files, immutableFiles);
-          const data = h.alloc(Math.max(1, bytes.byteLength));
-          abi.HEAPU8.set(bytes, data);
+          const data = h.alloc(Math.max(1, bytes.byteLength), false);
+          heapFor(abi, data + bytes.byteLength).set(bytes, data);
           // begin copies the bytes and takes the staged files with it.
           return begin(data, bytes.byteLength);
         } finally {
@@ -424,8 +567,10 @@ export function gltfOf(
           // No Atomics.waitAsync (Firefox): poll the ticket; the parse still stays off this thread.
           while (done(ticket) === 0) await new Promise((resolve) => setTimeout(resolve, 4));
         } else {
-          const address = completion(ticket);
-          const words = new Int32Array(abi.HEAPU8.buffer);
+          // Wasm returns a pointer as a signed i32: past 2 GB of memory it reads negative.
+          const address = completion(ticket) >>> 0;
+          // The parse grows the memory from its own thread, so the word can lie past this thread's view.
+          const words = new Int32Array(heapFor(abi, address + 4).buffer);
           await waitAsync(words, address / Int32Array.BYTES_PER_ELEMENT, 0).value;
           if (done(ticket) === 0)
             throw new Error("TN_WASM_GLTF: premature completion notification");
@@ -588,6 +733,7 @@ export function tslOf(
           return readStorage(pointer);
         });
         if (id === 0) throw new Error(abi.UTF8ToString(webError()));
+        noteUpload();
         computeFlush();
         for (;;) {
           poll();

@@ -260,6 +260,8 @@ std::vector<Value> replay(const Value& scene, std::span<const std::byte> placeme
     terrainOptions.createCollider = boolean(tc, "createCollider");
     terrainOptions.residentTileBudget = (2 * terrainOptions.streamRadius + 1) * (2 * terrainOptions.streamRadius + 1);
     terrainOptions.residentByteBudget = 9007199254740991ull;
+    const double minX = member(extent, "minX").number(), minZ = member(extent, "minZ").number();
+    terrainOptions.extent = {minX, minZ, minX + member(extent, "sizeX").number(), minZ + member(extent, "sizeZ").number()};
     PackageHeights grid(std::move(*sampler), terrainOptions.tileSize, terrainOptions.tileResolution);
     auto terrain = TerrainTiles::create(terrainOptions, grid, error);
     CHECK(terrain.has_value());
@@ -380,14 +382,21 @@ void worldCells(bool admission = false) {
     CHECK(!member(table, "chunks").items().empty());
     const std::vector<std::string> expectedAdmissionScenes{
         "boundedAdmission", "boundedColliders", "jump1", "jump2", "queuedEviction",
-        "refusals", "replacement", "tinyTerrainAdmission", "unboundedAdmission"};
+        "refilterCap", "refusals", "replacement", "tinyTerrainAdmission", "unboundedAdmission"};
     const std::vector<std::string> expectedExclusions{
         "admits more fresh batches per update behind the startup cover",
         "admits up to one 60 Hz frame per update behind the startup cover, and 2 ms after it",
+        "counts completed admission units but not queued or idle work",
+        "flushes each covered publication to shadows while uncovered notifications remain throttled",
         "keeps a failed spawn pending and reports its model failure by region",
         "keeps a named covered budget behind the startup cover",
+        "observes drawable runs before cell readiness, but excludes outside-view publications",
+        "preserves bounded baseline residency after movement: $name",
         "reports completed spawn coverage separately from reserved cells and distant work",
-        "scales a game's own budget behind the startup cover"};
+        "requires visible distant placements within their draw reach, while preserving circle queries",
+        "reuses exact view membership while readiness, projection and mutable reach stay live",
+        "scales a game's own budget behind the startup cover",
+        "spends the time a slow covered frame leaves idle, and keeps a named covered budget"};
     std::vector<std::string> admissionScenes, exclusions, titles;
     std::size_t cases = 0;
     if (admission) {
@@ -414,7 +423,7 @@ void worldCells(bool admission = false) {
         }
         std::sort(admissionScenes.begin(), admissionScenes.end());
         std::sort(exclusions.begin(), exclusions.end());
-        CHECK(titles.size() == 15 && cases == 9);
+        CHECK(titles.size() == 23 && cases == 10);
         CHECK(exclusions == expectedExclusions);
         CHECK(admissionScenes == expectedAdmissionScenes);
     }
@@ -426,7 +435,7 @@ void worldCells(bool admission = false) {
         if (admission) traces.emplace(name, std::move(frames));
     }
     if (admission) {
-        CHECK(traces.size() == 9);
+        CHECK(traces.size() == 10);
         for (const auto& name : expectedAdmissionScenes)
             if (name != "refusals") CHECK(traces.contains(name));
         CHECK(traces.contains("sharedTerrainAdmission"));

@@ -1259,7 +1259,7 @@ class HTMLCanvasElement {
   clientWidth = 0;
   clientHeight = 0;
   // Like querySelector on the native shell, a page element's last child is present: a page shell
-  // writes through it (Omaha's subtitles.lastChild!.textContent).
+  // writes through it (a game's subtitles.lastChild!.textContent).
   private _lastChild: HTMLCanvasElement | null = null;
   get lastChild(): HTMLCanvasElement | null {
     if (this._lastChild === null) this._lastChild = new HTMLCanvasElement();

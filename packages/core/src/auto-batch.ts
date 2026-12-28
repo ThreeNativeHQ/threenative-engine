@@ -9,7 +9,7 @@ import {
 
 import { isEngineRenderHook } from "./engine-render-hook.js";
 import type { Registry } from "./entities.js";
-import { mergeByMaterial } from "./merge-parts.js";
+import { mergeMeshesByMaterial } from "./merge-parts.js";
 import { isStreamedGeometry } from "./model-lod.js";
 import { noteFrameEvent } from "./profiling/frame-events.js";
 import { displacesVertices, hasMorphAttributes } from "./projection-plan.js";
@@ -121,7 +121,7 @@ const MAX_GROUP_VERTICES = (4 * 1024 * 1024) / 32;
 
 const SNAPSHOT_LENGTH = 32;
 
-const ALLOWED_ATTRIBUTES = new Set(["position", "normal", "uv"]);
+const ALLOWED_ATTRIBUTES = new Set<string | symbol>(["position", "normal", "uv"]);
 const bakeableCache = new WeakMap<BufferGeometry, boolean>();
 
 /**
@@ -178,7 +178,7 @@ interface IRecord {
   readonly parent: Object3D | null;
   readonly material: Material;
   readonly geometry: BufferGeometry;
-  readonly stamp: Float64Array;
+  readonly stamp: Float64Array | undefined;
   readonly group: IGroup;
   /** The source's vertices in the merged position buffer: [vertexStart, vertexStart + vertexCount). */
   readonly vertexStart: number;
@@ -186,9 +186,12 @@ interface IRecord {
   out: boolean;
 }
 
+/** The place of a source that came back: the list keeps its order, and nothing of the source is held. */
+const HOLE = { out: true } as IRecord;
+
 interface IAncestor {
   readonly parent: Object3D | null;
-  readonly stamp: Float64Array;
+  readonly stamp: Float64Array | undefined;
   readonly records: IRecord[];
 }
 
@@ -286,7 +289,14 @@ function writeStamp(object: Object3D, into: Float64Array): void {
   for (let element = 0; element < 16; element += 1) into[16 + element] = elements[element] ?? 0;
 }
 
-function stampMatches(object: Object3D, stamp: Float64Array): boolean {
+function stampOf(object: Object3D): Float64Array {
+  const stamp = new Float64Array(SNAPSHOT_LENGTH);
+  writeStamp(object, stamp);
+  return stamp;
+}
+
+function stampMatches(object: Object3D, stamp: Float64Array | undefined): boolean {
+  if (stamp === undefined) return true; // the engine's guard compares it
   writeStamp(object, scratch);
   for (let at = 0; at < SNAPSHOT_LENGTH; at += 1) if (scratch[at] !== stamp[at]) return false;
   return true;
@@ -398,13 +408,8 @@ function bakeable(geometry: BufferGeometry): boolean {
   if (range.start !== 0 || Number.isFinite(range.count)) return false;
   const cached = bakeableCache.get(geometry);
   if (cached !== undefined) return cached;
-  let ok = true;
-  for (const name in geometry.attributes) {
-    if (!ALLOWED_ATTRIBUTES.has(name)) {
-      ok = false;
-      break;
-    }
-  }
+  // The names alone: `for in` and `Object.keys` also ask the owned engine about each one.
+  const ok = Reflect.ownKeys(geometry.attributes).every((name) => ALLOWED_ATTRIBUTES.has(name));
   bakeableCache.set(geometry, ok);
   return ok;
 }
@@ -468,7 +473,7 @@ export class AutoBatch {
   #records: IRecord[] = [];
   readonly #ancestors = new Map<Object3D, IAncestor>();
   /** The ancestors in the order the engine's guard watches them, so its indices name them. */
-  #watchedAncestors: Object3D[] = [];
+  #watchedAncestors: (Object3D | undefined)[] = [];
   #watched = new Map<Mesh, Float64Array>();
   #state: State = "idle";
   #lastTick: number | undefined;
@@ -490,6 +495,8 @@ export class AutoBatch {
   #guardFrames = 0;
   #held = 0;
   #cursor = 0;
+  /** Records that are out and still in the list. */
+  #holes = 0;
   #staleFrames = 1;
   readonly #entities: Registry | undefined;
   readonly #everyFrame: boolean;
@@ -633,6 +640,7 @@ export class AutoBatch {
     this.#staged = [];
     this.#lastTick = undefined;
     this.#records = [];
+    this.#holes = 0;
     // The lap the guard was walking went with them, so its cursor names no record of the next scene.
     this.#cursor = 0;
     this.#ancestors.clear();
@@ -789,25 +797,32 @@ export class AutoBatch {
       else list.push(mesh);
     }
     const before = this.#draws;
+    const kindOf = new Map<Mesh, Mesh[]>();
+    const merges: Mesh[][] = [];
     for (const byMaterial of kinds.values()) {
-      const members = new Set<Mesh>();
+      const members: Mesh[] = [];
       for (const list of byMaterial.values())
-        if (list.length > 1) for (const mesh of list) members.add(mesh);
-      if (members.size > 0) this.#mergeKind(members);
+        if (list.length > 1) for (const mesh of list) kindOf.set(mesh, members);
+      merges.push(members);
     }
+    if (kindOf.size > 0) {
+      // One update and one walk for every kind: the parts join in scene order, where they stand now.
+      this.#scene.updateMatrixWorld(true);
+      this.#scene.traverse((object) => kindOf.get(object as Mesh)?.push(object as Mesh));
+    }
+    for (const members of merges) if (members.length > 0) this.#mergeKind(members);
     if (this.#draws === before && this.#refused === 0) return;
     noteFrameEvent("autoBatch.merge", performance.now() - started, meshes.length);
     this.#report(`${AUTO_BATCH_MARKER}:${JSON.stringify({ event: "merged", ...this.census })}`);
   }
 
-  #mergeKind(members: Set<Mesh>): void {
-    const first = members.values().next().value as Mesh;
+  #mergeKind(members: readonly Mesh[]): void {
+    const first = members[0] as Mesh;
     const groups: Array<{ merged: Mesh; sources: readonly Mesh[] }> = [];
     try {
-      mergeByMaterial(this.#scene, {
+      mergeMeshesByMaterial(this.#scene, members, {
         label: "autobatch",
         maxGroupVertices: MAX_GROUP_VERTICES,
-        skip: (mesh) => !members.has(mesh),
         onGroup: (merged, sources) => groups.push({ merged, sources }),
       });
     } catch (error) {
@@ -833,6 +848,8 @@ export class AutoBatch {
     mergedMeshes.add(merged);
     const deindexed = merged.geometry.index === null;
     const group: IGroup = { merged, sources: [], live: sources.length };
+    // The engine's guard keeps its own copy of what it watches, so JavaScript reads no pose for it.
+    const watched = this.#engine?.__tnGuardCheckAncestors !== undefined;
     let vertexStart = 0;
     for (const mesh of sources) {
       const { geometry } = mesh;
@@ -843,7 +860,7 @@ export class AutoBatch {
         parent: mesh.parent,
         material: mesh.material as Material,
         geometry,
-        stamp: new Float64Array(SNAPSHOT_LENGTH),
+        stamp: this.#engine === undefined ? stampOf(mesh) : undefined,
         group,
         vertexStart,
         vertexCount,
@@ -853,15 +870,13 @@ export class AutoBatch {
       // The source stays where the game put it, so rays, `userData` and world matrices keep working.
       // Only the renderer is told not to draw it; `visible` stays the game's.
       setBatchHidden(mesh, true);
-      writeStamp(mesh, record.stamp);
       group.sources.push(record);
       sourceGroups.set(mesh, group);
       this.#records.push(record);
       for (let node = mesh.parent; node !== null && node !== this.#scene; node = node.parent) {
         let entry = this.#ancestors.get(node);
         if (entry === undefined) {
-          entry = { parent: node.parent, stamp: new Float64Array(SNAPSHOT_LENGTH), records: [] };
-          writeStamp(node, entry.stamp);
+          entry = { parent: node.parent, stamp: watched ? undefined : stampOf(node), records: [] };
           this.#ancestors.set(node, entry);
         }
         entry.records.push(record);
@@ -887,11 +902,23 @@ export class AutoBatch {
     }
     if (given === 0) return;
     this.#flushCollapses();
-    this.#records = this.#records.filter((record) => !record.out);
     for (const [node, entry] of this.#ancestors)
       if (entry.records.every((record) => record.out)) this.#ancestors.delete(node);
-    this.#cursor = 0;
-    this.#watchEngine();
+    // A record that is out is skipped on both sides, so the list is sent to the engine again only
+    // when a quarter of it is holes, not for each source that comes back.
+    this.#holes += given;
+    if (this.#holes * 4 >= this.#records.length) {
+      this.#closeHoles();
+      this.#watchEngine();
+    } else {
+      this.#records.forEach((record, at) => {
+        if (record.out) this.#records[at] = HOLE;
+      });
+      this.#watchedAncestors.forEach((node, at) => {
+        if (node !== undefined && !this.#ancestors.has(node))
+          this.#watchedAncestors[at] = undefined;
+      });
+    }
     const ms = performance.now() - started;
     noteFrameEvent("autoBatch.giveBack", ms, given);
     this.#report(
@@ -976,16 +1003,24 @@ export class AutoBatch {
     return given;
   }
 
+  #closeHoles(): void {
+    this.#records = this.#records.filter((record) => !record.out);
+    this.#holes = 0;
+    this.#cursor = 0;
+  }
+
   /**
    * Hands the engine's guard the sources as they are now. It runs in the same frame as each merge
    * and each give-back, so no game code runs between the state merged and the state watched.
    */
   #watchEngine(): void {
     if (this.#engine === undefined) return;
-    this.#watchedAncestors = [...this.#ancestors.keys()];
+    if (this.#holes > 0) this.#closeHoles();
+    const ancestors = [...this.#ancestors.keys()];
+    this.#watchedAncestors = ancestors;
     this.#engine.__tnGuardWatch(
       this.#records.map((record) => record.mesh),
-      this.#watchedAncestors,
+      ancestors,
     );
   }
 
@@ -999,13 +1034,13 @@ export class AutoBatch {
       const record = records[this.#cursor] as IRecord;
       this.#cursor = (this.#cursor + 1) % records.length;
       checked += 1;
-      if (record.out) continue;
       const { mesh } = record;
       if (
-        mesh.parent !== record.parent ||
-        mesh.material !== record.material ||
-        mesh.geometry !== record.geometry ||
-        !stampMatches(mesh, record.stamp)
+        !record.out &&
+        (mesh.parent !== record.parent ||
+          mesh.material !== record.material ||
+          mesh.geometry !== record.geometry ||
+          !stampMatches(mesh, record.stamp))
       ) {
         this.#giveBack(record);
         given += 1;

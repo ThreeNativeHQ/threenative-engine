@@ -27,16 +27,27 @@ export function defineQuadMesh(classes: EngineClasses) {
     }
     return shared;
   };
-  const Mesh = classes.Mesh as new (geometry: object, material?: unknown) => object;
+  const Mesh = classes.Mesh as new (
+    geometry: object,
+    material?: unknown,
+  ) => {
+    clone(recursive?: boolean): object;
+  };
 
   return class QuadMesh extends Mesh {
     readonly isQuadMesh = true;
     readonly camera: object;
 
-    constructor(material: unknown = null) {
-      // three passes `null`; the engine Mesh takes its default material until one is assigned.
-      super(quad().geometry, material ?? undefined);
+    constructor(material?: unknown) {
+      super(quad().geometry, material);
       this.camera = quad().camera;
+    }
+
+    override clone(recursive = true): this {
+      // The shared engine clones the underlying Mesh. Restore the fullscreen wrapper and camera.
+      const copy = super.clone(recursive);
+      Object.setPrototypeOf(copy, Object.getPrototypeOf(this));
+      return Object.assign(copy, { isQuadMesh: true, camera: quad().camera }) as this;
     }
 
     render(renderer: { render(scene: unknown, camera: unknown): void }): void {

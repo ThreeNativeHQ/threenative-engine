@@ -379,6 +379,32 @@ if(SDL3_SOURCE_DIRS)
             set_target_properties(SDL_uclibc PROPERTIES POSITION_INDEPENDENT_CODE ON)
         endif()
 
+        # SDL waits without end, with the lock of the device held, for a PipeWire output that never starts,
+        # such as a headset that dropped. Upstream bounds that wait since f1f4d0d229. The build compiles a
+        # patched copy: the downloaded source, which checkouts share, stays as it is.
+        if(TARGET SDL3-static)
+            set(SDL_PIPEWIRE_SOURCE "${SDL3_SOURCE_DIR}/src/audio/pipewire/SDL_pipewire.c")
+            get_target_property(SDL_SOURCES SDL3-static SOURCES)
+            if(SDL_PIPEWIRE_SOURCE IN_LIST SDL_SOURCES)
+                find_program(PATCH_PROGRAM patch)
+                if(NOT PATCH_PROGRAM)
+                    message(FATAL_ERROR "The build needs the program 'patch' for patches/sdl3-pipewire-open.patch. Install the package 'patch'.")
+                endif()
+                set(SDL_PIPEWIRE_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/patches/sdl3-pipewire-open.patch")
+                set(SDL_PIPEWIRE_PATCHED "${CMAKE_BINARY_DIR}/sdl3-build/patched/SDL_pipewire.c")
+                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SDL_PIPEWIRE_PATCH}")
+                file(COPY "${SDL_PIPEWIRE_SOURCE}" DESTINATION "${CMAKE_BINARY_DIR}/sdl3-build/patched")
+                execute_process(COMMAND "${PATCH_PROGRAM}" --batch --forward "${SDL_PIPEWIRE_PATCHED}" "${SDL_PIPEWIRE_PATCH}"
+                    RESULT_VARIABLE SDL_PIPEWIRE_RESULT OUTPUT_VARIABLE SDL_PIPEWIRE_OUTPUT ERROR_VARIABLE SDL_PIPEWIRE_OUTPUT)
+                if(NOT SDL_PIPEWIRE_RESULT EQUAL 0)
+                    message(FATAL_ERROR "patches/sdl3-pipewire-open.patch does not apply to ${SDL_PIPEWIRE_SOURCE}: ${SDL_PIPEWIRE_OUTPUT}")
+                endif()
+                list(REMOVE_ITEM SDL_SOURCES "${SDL_PIPEWIRE_SOURCE}")
+                set_property(TARGET SDL3-static PROPERTY SOURCES ${SDL_SOURCES} "${SDL_PIPEWIRE_PATCHED}")
+                target_include_directories(SDL3-static PRIVATE "${SDL3_SOURCE_DIR}/src/audio/pipewire")
+            endif()
+        endif()
+
         # SDL3 creates SDL3::SDL3-static target
         if(TARGET SDL3::SDL3-static)
             set(SDL3_FOUND ON)
@@ -2370,6 +2396,12 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
 
     add_executable(threenative-audio-graph-test EXCLUDE_FROM_ALL tests/audio_graph_test.cpp)
     target_link_libraries(threenative-audio-graph-test PRIVATE mystral-runtime)
+    # The test holds a sound device of its own.
+    if(SDL3_STATIC_TARGET)
+        target_link_libraries(threenative-audio-graph-test PRIVATE ${SDL3_STATIC_TARGET})
+    elseif(SDL3_INCLUDE_DIR)
+        target_include_directories(threenative-audio-graph-test PRIVATE ${SDL3_INCLUDE_DIR})
+    endif()
 
     # PRD-979: the Android streamed-fetch hand-over (backpressure, cancel). Plain C++, so it runs here.
     add_executable(threenative-http-stream-queue-test EXCLUDE_FROM_ALL tests/http_stream_queue_test.cpp)
@@ -2640,6 +2672,29 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     add_executable(threenative-js-engine-contract-test EXCLUDE_FROM_ALL
         tests/js_engine_contract_test.cpp)
     target_link_libraries(threenative-js-engine-contract-test PRIVATE mystral-runtime)
+    if(V8_INCLUDE_DIR)  # it starts a V8 heap marking through the isolate
+        target_include_directories(threenative-js-engine-contract-test SYSTEM PRIVATE ${V8_INCLUDE_DIR})
+        if(MSVC)  # v8config.h refuses the build when MSVC reports the old __cplusplus value
+            target_compile_options(threenative-js-engine-contract-test PRIVATE /Zc:__cplusplus)
+        endif()
+    endif()
+    # The JSC engine ships on iOS only, but javascriptcoregtk-4.1 has the same C API, so on Linux
+    # the contract test also compiles the real jsc_engine.mm as C++ and runs every check on it.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        find_package(PkgConfig QUIET)
+        if(PkgConfig_FOUND)
+            pkg_check_modules(TN_JSC_GTK QUIET IMPORTED_TARGET javascriptcoregtk-4.1)
+        endif()
+        if(TN_JSC_GTK_FOUND)
+            target_sources(threenative-js-engine-contract-test PRIVATE src/js/jsc_engine.mm)
+            set_source_files_properties(src/js/jsc_engine.mm PROPERTIES LANGUAGE CXX)
+            target_compile_definitions(threenative-js-engine-contract-test PRIVATE
+                MYSTRAL_JS_JSC=1 TN_TEST_JSC_ON_LINUX=1)
+            target_link_libraries(threenative-js-engine-contract-test PRIVATE PkgConfig::TN_JSC_GTK)
+        else()
+            message(STATUS "javascriptcoregtk-4.1 not found: the JS engine contract test skips JSC")
+        endif()
+    endif()
     add_executable(threenative-command-encoder-class-table-test EXCLUDE_FROM_ALL
         tests/command_encoder_class_table_test.cpp)
     target_link_libraries(threenative-command-encoder-class-table-test PRIVATE mystral-runtime)
@@ -2649,6 +2704,13 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     add_executable(threenative-frame-op-stream-replay-test EXCLUDE_FROM_ALL
         tests/frame_op_stream_replay_test.cpp)
     target_link_libraries(threenative-frame-op-stream-replay-test PRIVATE mystral-runtime)
+    # The canvas reuse contract fails one encoder finish, which no valid input does.
+    if(MYSTRAL_USE_WGPU AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_options(threenative-frame-op-stream-replay-test PRIVATE
+            "LINKER:--wrap=wgpuCommandEncoderFinish")
+        target_compile_definitions(threenative-frame-op-stream-replay-test PRIVATE
+            TN_TEST_WRAP_ENCODER_FINISH=1)
+    endif()
     # The capture gate is self-contained on purpose: the ordering contract needs no display,
     # no GPU and no runtime to prove, so the test compiles the gate alone.
     add_executable(threenative-screenshot-capture-gate-test EXCLUDE_FROM_ALL
@@ -2675,6 +2737,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
             ${DAWN_INCLUDE_DIR})
         target_include_directories(threenative-frame-op-stream-replay-test PRIVATE
             ${DAWN_INCLUDE_DIR})
+        target_include_directories(threenative-dom-dispatch-lifetime-test PRIVATE
+            ${DAWN_INCLUDE_DIR})
     elseif(MYSTRAL_USE_WGPU AND TARGET wgpu::wgpu)
         get_target_property(WGPU_TEST_INCLUDES wgpu::wgpu INTERFACE_INCLUDE_DIRECTORIES)
         target_include_directories(threenative-webgpu-bindings-reentrancy-test PRIVATE
@@ -2686,6 +2750,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         target_include_directories(threenative-render-pass-class-table-test PRIVATE
             ${WGPU_TEST_INCLUDES})
         target_include_directories(threenative-frame-op-stream-replay-test PRIVATE
+            ${WGPU_TEST_INCLUDES})
+        target_include_directories(threenative-dom-dispatch-lifetime-test PRIVATE
             ${WGPU_TEST_INCLUDES})
     endif()
 
@@ -2872,6 +2938,12 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     elseif(TARGET SDL3::SDL3-static)
         target_link_libraries(threenative-lifecycle-policy-test PRIVATE SDL3::SDL3-static)
     endif()
+    # Same direct include, same reason.
+    if(SDL3_STATIC_TARGET)
+        target_link_libraries(threenative-dom-dispatch-lifetime-test PRIVATE ${SDL3_STATIC_TARGET})
+    elseif(TARGET SDL3::SDL3-static)
+        target_link_libraries(threenative-dom-dispatch-lifetime-test PRIVATE SDL3::SDL3-static)
+    endif()
     if(MYSTRAL_USE_DAWN)
         target_include_directories(threenative-lifecycle-policy-test PRIVATE
             ${DAWN_INCLUDE_DIR})
@@ -3008,6 +3080,11 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
             -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer)
         set(TN_SANITIZER_LINK_OPTIONS -fsanitize=address,undefined -fno-sanitize=vptr)
         target_compile_options(mystral-runtime PRIVATE ${TN_SANITIZER_COMPILE_OPTIONS})
+        # A source-built libuv walks our handles, so it must be instrumented too: without this a
+        # use-after-free on its handle queues is invisible (PRD-184).
+        if(TARGET uv_a)
+            target_compile_options(uv_a PRIVATE ${TN_SANITIZER_COMPILE_OPTIONS})
+        endif()
         foreach(target IN LISTS TN_NATIVE_SANITIZER_TARGETS)
             target_compile_options(${target} PRIVATE ${TN_SANITIZER_COMPILE_OPTIONS})
             target_link_options(${target} PRIVATE ${TN_SANITIZER_LINK_OPTIONS})

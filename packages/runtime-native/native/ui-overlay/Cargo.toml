@@ -31,6 +31,8 @@ webkit2gtk = { version = "2.0", features = ["v2_40"] }
 # To read the string out of a script message. Already in the graph through `webkit2gtk`, so this
 # names an existing crate rather than adding one.
 javascriptcore-rs = "1.1"
+# The headers of a scheme request and its answer, for byte ranges. Also already in the graph.
+soup = { package = "soup3", version = "0.5" }
 
 # Windows hosts WebView2 as a DirectComposition visual over the game's swapchain (`src/windows.rs`)
 # and routes the pointer in the game's window procedure. Versions match wry 0.48's own, so the

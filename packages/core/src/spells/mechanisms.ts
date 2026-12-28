@@ -23,6 +23,7 @@ import {
   vec4,
 } from "three/tsl";
 import {
+  type BufferGeometry,
   Color,
   DoubleSide,
   Mesh,
@@ -34,8 +35,6 @@ import {
   SpriteNodeMaterial,
   Vector3,
 } from "three/webgpu";
-
-const TAU = Math.PI * 2;
 
 const finite = (label: string, value: number): number => {
   if (!Number.isFinite(value)) throw new TypeError(`${label} must be finite`);
@@ -102,7 +101,7 @@ export class ShockShell {
   readonly #strength = uniform(0);
   readonly #material: MeshBasicNodeMaterial;
 
-  constructor(parent: Object3D) {
+  constructor(parent: Object3D, geometry: BufferGeometry) {
     this.#material = new MeshBasicNodeMaterial({
       depthWrite: false,
       side: DoubleSide,
@@ -112,7 +111,7 @@ export class ShockShell {
     // Rim-bright: the silhouette carries the wave, the middle stays clear.
     const rim = pow(oneMinus(abs(uv().sub(0.5).length().mul(2).sub(1))), 3);
     this.#material.colorNode = vec4(this.#colour, rim.mul(this.#strength));
-    this.mesh = new Mesh(new SphereGeometry(1, 24, 16), this.#material);
+    this.mesh = new Mesh(geometry, this.#material);
     this.mesh.frustumCulled = false;
     this.mesh.visible = false;
     parent.add(this.mesh);
@@ -153,7 +152,7 @@ export class BoltColumn {
   readonly #material: MeshBasicNodeMaterial;
   readonly #up = new Vector3(0, 1, 0);
 
-  constructor(parent: Object3D, segments = 28) {
+  constructor(parent: Object3D, geometry: BufferGeometry) {
     this.#material = new MeshBasicNodeMaterial({
       depthWrite: false,
       side: DoubleSide,
@@ -178,7 +177,7 @@ export class BoltColumn {
       glowWidth.mul(this.#strength).mul(oneMinus(along.mul(0.25))),
     );
     this.#material.positionNode = vec3(across.add(jag), along, 0);
-    this.mesh = new Mesh(new PlaneGeometry(1, 1, 1, segments), this.#material);
+    this.mesh = new Mesh(geometry, this.#material);
     this.mesh.frustumCulled = false;
     this.mesh.visible = false;
     parent.add(this.mesh);
@@ -228,68 +227,29 @@ export class BoltColumn {
   }
 }
 
-/** A shield: a bubble whose rim brightens as it takes a hit. */
-export class ShieldBubble {
-  readonly mesh: Mesh;
-  readonly #colour = uniform(new Color(1, 0.4, 0.9));
-  readonly #strength = uniform(0);
-  readonly #pulse = uniform(0);
-  readonly #material: MeshBasicNodeMaterial;
-
-  constructor(parent: Object3D) {
-    this.#material = new MeshBasicNodeMaterial({
-      depthWrite: false,
-      side: DoubleSide,
-      toneMapped: false,
-      transparent: true,
-    });
-    // A six-fold cell pattern on the sphere reads as a faceted ward, not a soap bubble.
-    const cells = uv().mul(TAU * 6);
-    const facet = abs(cells.x.sin().mul(cells.y.sin())).mul(0.5).add(0.5);
-    const rim = pow(oneMinus(abs(uv().x.mul(2).sub(1)).mul(0.6)), 1.6);
-    this.#material.colorNode = vec4(
-      this.#colour,
-      facet.mul(0.85).add(rim.mul(0.9)).mul(this.#strength).mul(this.#pulse.add(0.75)),
-    );
-    this.mesh = new Mesh(new SphereGeometry(1, 32, 24), this.#material);
-    this.mesh.frustumCulled = false;
-    this.mesh.visible = false;
-    parent.add(this.mesh);
-  }
-
-  show(centre: Vector3, radius: number, colour: Color, strength: number, pulse: number): void {
-    this.mesh.position.copy(centre);
-    this.mesh.scale.setScalar(Math.max(0.001, finite("shield.radius", radius)));
-    this.#colour.value.copy(colour);
-    this.#strength.value = Math.max(0, finite("shield.strength", strength));
-    this.#pulse.value = Math.min(1, Math.max(0, pulse));
-    this.mesh.visible = this.#strength.value > 0.001;
-  }
-
-  hide(): void {
-    this.mesh.visible = false;
-  }
-}
-
-/** The pool of drawables one spell owns. */
+/** The drawables one cast slot owns: only those its recipe shows. */
 export interface ISpellDrawables {
-  readonly core: SpellCore;
-  readonly shell: ShockShell;
-  readonly bolt: BoltColumn;
-  readonly shield: ShieldBubble;
+  readonly core?: SpellCore;
+  readonly shell?: ShockShell;
+  readonly bolt?: BoltColumn;
 }
 
 /**
- * Build a spell's drawables and add them to the world's scene.
+ * Build one spell's drawables, a set for each cast slot, and add them to the world's scene.
  *
  * A spell builds these at `create`; a cast only shows and hides them. That is the whole reason the
  * first cast of a spell is not slower than its hundredth.
  */
-export function createDrawables(parent: Object3D): ISpellDrawables {
-  return {
-    bolt: new BoltColumn(parent),
-    core: new SpellCore(parent),
-    shell: new ShockShell(parent),
-    shield: new ShieldBubble(parent),
-  };
+export function createDrawables(
+  parent: Object3D,
+  slots: number,
+  uses: { readonly core: boolean; readonly shell: boolean; readonly bolt: boolean },
+): ISpellDrawables[] {
+  const shell = uses.shell ? new SphereGeometry(1, 24, 16) : undefined;
+  const bolt = uses.bolt ? new PlaneGeometry(1, 1, 1, 28) : undefined;
+  return Array.from({ length: slots }, () => ({
+    ...(uses.core && { core: new SpellCore(parent) }),
+    ...(shell && { shell: new ShockShell(parent, shell) }),
+    ...(bolt && { bolt: new BoltColumn(parent, bolt) }),
+  }));
 }

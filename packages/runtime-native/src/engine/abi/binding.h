@@ -5,6 +5,10 @@
 // fixture driver by string ids, the C ABI (and the VMs above it: V8, browser JS over Wasm) by
 // handles. A caller implements Store; a binding never knows which caller it serves.
 
+#ifdef TN_TEST_BINDING_SITES
+#include <source_location>
+#include <tuple>
+#endif
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -22,6 +26,11 @@
 #include "engine/shader/graph/graph.h"
 
 namespace tn::binding {
+
+#ifdef TN_TEST_BINDING_SITES
+// Isolated differential builds only. Record the binding that actually ran, not the ABI lookup.
+inline thread_local void (*bindingSite)(std::source_location, const void*, bool) = nullptr;
+#endif
 
 struct Value {
     enum class Kind : uint8_t { Null, Number, String, Bool, Ref, Numbers, Refs, Array, Record, Undefined, ShaderNode };
@@ -88,6 +97,8 @@ struct Object {
     mutable const void* ownEntry = nullptr;
     /** Whether a call on this class can make the engine keep or drop another object (-1 unknown, found once). */
     mutable int8_t holdsObjects = -1;
+    /** What this object can keep alive or be kept by, for soleHolder (abi.cpp HolderKind; -1 unknown, found once). */
+    mutable int8_t holderKind = -1;
 };
 
 /** Only registered classes backed by engine::Material may unwrap as that base type. */
@@ -97,16 +108,16 @@ inline bool isMaterialClass(std::string_view cls) {
            cls == "MeshBasicMaterial" || cls == "MeshLambertMaterial" ||
            cls == "MeshPhongMaterial" || cls == "MeshStandardMaterial" || cls == "MeshPhysicalMaterial" ||
            cls == "NodeMaterial" || cls == "MeshBasicNodeMaterial" || cls == "MeshStandardNodeMaterial" ||
-           cls == "MeshPhysicalNodeMaterial";
+           cls == "MeshLambertNodeMaterial" || cls == "MeshPhongNodeMaterial" || cls == "MeshPhysicalNodeMaterial";
 }
 
 /** The engine's scene-graph classes: an Object3D argument (add, a render root) may be any of them. */
 inline bool isObject3DClass(std::string_view cls) {
     static constexpr std::string_view kClasses[] = {
         "Object3D",   "Group",       "Mesh",          "Scene",      "Camera",       "PerspectiveCamera",
-        "OrthographicCamera", "AmbientLight", "DirectionalLight", "HemisphereLight", "InstancedMesh",
-        "PointLight", "Sprite",      "SpotLight",     "Bone",       "SkinnedMesh",  "LOD",
-        "Line",       "LineSegments", "LineLoop",    "BatchedMesh",   "Points"};
+        "OrthographicCamera", "AmbientLight", "LightProbe", "RectAreaLight", "DirectionalLight", "HemisphereLight", "InstancedMesh",
+        "PointLight", "Sprite",      "SpotLight",     "IESSpotLight", "ProjectorLight", "Bone",       "SkinnedMesh",  "LOD",
+        "Line",       "LineSegments", "LineLoop",    "BatchedMesh",   "Points", "BundleGroup", "ClippingGroup"};
     for (const std::string_view known : kClasses)
         if (cls == known) return true;
     return false;
@@ -153,8 +164,23 @@ public:
     Fn() = default;
     Fn(std::nullptr_t) {}
     template <typename F, typename = std::enable_if_t<!std::is_same_v<std::decay_t<F>, Fn> && std::is_invocable_r_v<R, std::decay_t<F>&, A...>>>
+#ifdef TN_TEST_BINDING_SITES
+    Fn(F original, std::source_location at = std::source_location::current()) {
+        auto f = [fn = std::move(original), at](A... args) mutable -> R {
+            if (bindingSite) {
+                const void* self = nullptr;
+                constexpr bool setter = std::is_same_v<std::tuple<A...>, std::tuple<void*, const Value&, Store&>>;
+                if constexpr (setter || std::is_same_v<std::tuple<A...>, std::tuple<void*>> ||
+                              std::is_same_v<std::tuple<A...>, std::tuple<void*, const Args&, Store&>>)
+                    self = std::get<0>(std::forward_as_tuple(args...));
+                bindingSite(at, self, setter);
+            }
+            return fn(std::forward<A>(args)...);
+        };
+#else
     Fn(F f) {
-        using D = std::decay_t<F>;
+#endif
+        using D = std::decay_t<decltype(f)>;
         if constexpr (sizeof(D) <= kInline && alignof(D) <= alignof(void*) && std::is_trivially_copyable_v<D>) {
             ::new (static_cast<void*>(buf_)) D(std::move(f));
             call_ = [](void* self, A&&... a) -> R { return (*static_cast<D*>(self))(std::forward<A>(a)...); };
@@ -220,7 +246,11 @@ public:
     template <typename F,
               typename = std::enable_if_t<std::is_invocable_v<F&, void*, const Value&> ||
                                           std::is_invocable_v<F&, void*, const Value&, Store&>>>
+#ifdef TN_TEST_BINDING_SITES
+    Setter(F fn, std::source_location at = std::source_location::current()) : fn_(wrap(std::move(fn)), at) {}
+#else
     Setter(F fn) : fn_(wrap(std::move(fn))) {}
+#endif
 
     void operator()(void* self, const Value& value, Store& store) const { fn_(self, value, store); }
     explicit operator bool() const { return static_cast<bool>(fn_); }
@@ -228,9 +258,9 @@ public:
 private:
     /** A three-argument callable is kept as-is; a two-argument one ignores the store it is handed. */
     template <typename F>
-    static Fn<void(void*, const Value&, Store&)> wrap(F fn) {
+    static auto wrap(F fn) {
         if constexpr (std::is_invocable_v<F&, void*, const Value&, Store&>) {
-            return Fn<void(void*, const Value&, Store&)>(std::move(fn));
+            return fn;
         } else {
             return [fn = std::move(fn)](void* self, const Value& value, Store&) { fn(self, value); };
         }
@@ -244,13 +274,14 @@ struct ClassBinding {
     // The constructor reads a typed array argument as Value::bytes, so it is not widened to doubles.
     bool ctorTakesBytes = false;
     // The setters that read a typed array value as Value::bytes in the same way.
-    std::set<std::string> settersTakeBytes;
-    std::map<std::string, Method> methods;
-    std::map<std::string, Getter> getters;  // keyed by full path: "x", "position.x", "matrixWorld.elements"
-    std::map<std::string, Setter> setters;
+    std::set<std::string, std::less<>> settersTakeBytes;
+    // std::less<>: a name from the caller is compared as it is, no string is built to look it up.
+    std::map<std::string, Method, std::less<>> methods;
+    std::map<std::string, Getter, std::less<>> getters;  // keyed by full path: "x", "position.x", "matrixWorld.elements"
+    std::map<std::string, Setter, std::less<>> setters;
     // Member objects (`position`, `matrixWorld`): read as properties, answered with the one alias Ref
     // of that member (memberAlias), so they need the Store a plain getter does not get.
-    std::map<std::string, Method> members;
+    std::map<std::string, Method, std::less<>> members;
     // The members that name a field of the object itself (`position`, `material.color`): the same
     // object for the owner's whole life, so a caller may keep the Ref it got the first time. A member
     // that can be reassigned (`mesh.material`, `geometry.attributes.position`) is never listed.

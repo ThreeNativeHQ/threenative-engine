@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { defineDecalGeometry } from "../src/addons/decal.js";
 
@@ -63,6 +63,59 @@ describe("DecalGeometry port", () => {
     expect(out.normal).toBeNull();
     expect(out.position?.length).toBeGreaterThan(0);
     expect(out).toEqual(arrays(new upstream.DecalGeometry(bare, ...onPlane)));
+  });
+
+  it("matches three from every side of a mesh, on the box limits and with a scale", () => {
+    const mesh = wall(new T.SphereGeometry(1, 24, 16));
+    mesh.scale.set(1.5, 0.7, 1);
+    mesh.updateMatrixWorld(true);
+    const box = wall(new T.BoxGeometry(2, 2, 2, 4, 4, 4));
+    box.position.set(0, 0, 0);
+    box.rotation.set(0, 0, 0);
+    box.updateMatrixWorld(true);
+    let kept = 0;
+    for (let i = 0; i < 40; i += 1) {
+      const at = new T.Vector3(Math.sin(i * 1.7), Math.cos(i * 2.3) * 0.8, Math.sin(i * 0.9 + 1));
+      const turn = new T.Euler(i * 0.37, i * 0.61, i * 0.13);
+      const args = [at, turn, new T.Vector3(0.4, 0.3 + (i % 3), 0.5)];
+      const expected = arrays(new upstream.DecalGeometry(mesh, ...args));
+      kept += expected.position?.length ?? 0;
+      expect(arrays(new Port(mesh, ...args))).toEqual(expected);
+      // Whole and half units put faces exactly on the limits of the projector box.
+      const snapped = [
+        new T.Vector3((i % 5) / 2 - 1, (i % 3) / 2 - 0.5, 1),
+        new T.Euler(),
+        new T.Vector3(1, 1, i % 2 ? 1 : 2),
+      ];
+      expect(arrays(new Port(box, ...snapped))).toEqual(
+        arrays(new upstream.DecalGeometry(box, ...snapped)),
+      );
+    }
+    expect(kept).toBeGreaterThan(0);
+  });
+
+  it("makes no vertex for a face outside the projector box", () => {
+    const mesh = wall(new T.PlaneGeometry(40, 40, 100, 100));
+    const clone = vi.spyOn(T.Vector3.prototype, "clone");
+    const hole = new Port(
+      mesh,
+      new T.Vector3(0.3, 0, 0),
+      new T.Euler(0.1, 0.4, 0),
+      new T.Vector3(0.3, 0.3, 0.3),
+    );
+    const clones = clone.mock.calls.length;
+    clone.mockRestore();
+    expect(arrays(hole).position?.length).toBeGreaterThan(0);
+    // 20,000 faces: two clones for each of the 60,000 corners before this check.
+    expect(clones).toBeLessThan(500);
+  });
+
+  it("refuses a mesh with a part of a triangle, as upstream does", () => {
+    const mesh = wall(new T.PlaneGeometry(1, 1, 1, 1));
+    mesh.geometry.setIndex(null);
+    const args = [new T.Vector3(), new T.Euler(), new T.Vector3(1, 1, 1)];
+    expect(() => new upstream.DecalGeometry(mesh, ...args)).toThrow();
+    expect(() => new Port(mesh, ...args)).toThrow("whole triangles");
   });
 
   it("is empty when the projector misses the mesh", () => {

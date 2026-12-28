@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 import { tsImport } from "tsx/esm/api";
@@ -1567,7 +1567,7 @@ function auditLayer5(cppReg, layer2, layer4, patchedEntries = [], threeDts = "")
   const templatesDir = join(repo, "packages/create-threenative/templates");
   const sandboxRoot = resolve(repo, "../../threenative-sandbox");
   const examplesDir = join(repo, "examples");
-  const omahaDir = "/home/joao/projects/omaha-beach-game";
+  const gameDir = process.env.TN_AUDIT_GAME; // one more game, outside the sandbox
 
   const projects = [];
   if (existsSync(templatesDir)) {
@@ -1587,7 +1587,7 @@ function auditLayer5(cppReg, layer2, layer4, patchedEntries = [], threeDts = "")
       }
     }
   }
-  if (existsSync(omahaDir)) projects.push({ group: "sandbox", name: "omaha-beach-game", root: omahaDir });
+  if (gameDir && existsSync(gameDir)) projects.push({ group: "sandbox", name: basename(gameDir), root: gameDir });
   if (existsSync(examplesDir)) {
     for (const ent of readdirSync(examplesDir, { withFileTypes: true })) {
       if (!ent.isDirectory() || ent.name === "abyss-vanilla" || ent.name === "integrations") continue;

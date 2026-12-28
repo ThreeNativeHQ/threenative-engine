@@ -1,5 +1,5 @@
 // Ported from FireyJS src/ash-flow.js @93a4c30 (MIT, Copyright (c) 2026 Max Liebscher and FireyJS contributors).
-import { DoubleSide, Mesh, Vector2, Vector3 } from "three";
+import { DoubleSide, Mesh, Sphere, Vector2, Vector3 } from "three";
 import { Continue, Fn, If, Loop, float, mix, uniform, varying, vec3, vec4 } from "three/tsl";
 import { MeshBasicNodeMaterial, type Node } from "three/webgpu";
 import { AshField, ashRelief } from "./ash-field.js";
@@ -128,6 +128,8 @@ export class PyroclasticEffect extends VolumeEffect {
   #stopped = Number.POSITIVE_INFINITY;
   #relit = 0;
   #clock = 0;
+  #travel = 0;
+  #stale = false;
 
   constructor(name: string, overrides: IPyroclasticOverrides) {
     super(name, overrides);
@@ -167,6 +169,9 @@ export class PyroclasticEffect extends VolumeEffect {
     this.#mesh.scale.copy(this.#field.size);
     this.#uniforms.span.value.copy(this.#field.size).divideScalar(this.#width);
     this.add(this.#mesh);
+    // The density window of a long path reaches less than 5 widths from the path.
+    this.drawBounds = new Sphere().setFromPoints([...this.#route.nodes]);
+    this.drawBounds.radius += 5 * this.#width;
     this.update(0);
   }
 
@@ -184,6 +189,7 @@ export class PyroclasticEffect extends VolumeEffect {
 
   /** Shade that the cloud throws on a point of the ground, 0 to 1. */
   shadowAt(x: number, y: number, z: number): number {
+    this.paint();
     return this.power > 0 ? clamp(this.power, 0, 1) * this.#field.shadowAt(x, y, z) : 0;
   }
 
@@ -195,16 +201,24 @@ export class PyroclasticEffect extends VolumeEffect {
     const t = this.#clock / this.#duration;
     const travel = this.#route.length * clamp(0.426 * t + 0.631 * smooth(-0.02, 1.145, t), 0, 1);
     this.#route.at(travel, this.front);
+    this.#travel = travel;
     this.progress = travel / this.#route.length;
     const fade = 1 - smooth(0, 2.4, Math.max(0, seconds - this.#stopped));
     this.power = this.#amount * fade * (1 - smooth(0.91, 1.66, t));
     this.#mesh.visible = this.power > 0;
-    if (!this.#mesh.visible) return;
+    this.#uniforms.clock.value = seconds;
+    this.#stale = this.#mesh.visible;
+  }
+
+  protected override paint(): void {
+    if (!this.#stale) return;
+    this.#stale = false;
+    const t = this.#clock / this.#duration;
+    const travel = this.#travel;
     const pressure = clamp(this.#amount * 0.84, 0.04, 1.18);
     this.#field.begin(this.#route.at(Math.max(0, travel - this.#width * 1.0902), this.#point));
     this.#turn(travel);
-    const { clock, power, head, offset, heading } = this.#uniforms;
-    clock.value = seconds;
+    const { power, head, offset, heading } = this.#uniforms;
     power.value = this.power;
     head.value.copy(this.front).sub(this.#field.origin).divideScalar(this.#width);
     offset.value.copy(this.#field.origin).divideScalar(this.#width);

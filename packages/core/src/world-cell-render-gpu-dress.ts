@@ -420,18 +420,13 @@ export class CellGpuDress {
     // indirect record can point at two different generations. The fast path used to watch only
     // `drawn`, and a mesh left holding an old args record was one the dispatch no longer wrote —
     // a forest that drew nothing while the readback said the counts were correct.
-    const geometry = shared.currentGeometry;
     const liveArgs = scene.args;
-    const bound =
-      liveArgs !== undefined &&
-      geometry.indirect === liveArgs &&
-      geometry.indirectOffset === (held?.argsIndex ?? -1) * DRAW_ARGS_BYTES;
     if (
       settled !== undefined &&
-      shared.mesh.instanceMatrix === settled &&
+      liveArgs !== undefined &&
       shared.publishedFrustumCulled === false &&
       (held?.capacity ?? 0) >= capacity &&
-      bound &&
+      shared.drawsFrom(settled, liveArgs, (held?.argsIndex ?? -1) * DRAW_ARGS_BYTES) &&
       // Where the mesh hangs is part of what this pass owns: a batch that was retired and handed back
       // by a rebind is a child of the world again, and the bundle that last recorded it no longer
       // draws it. Without this the walk would re-mint a key into a bundle that is missing it.

@@ -270,6 +270,8 @@ dispatch and lifetime, and takes `material`, `start` and `process` from the game
 
 Admitted under this rule, each for the same reason: **`TracerPool3D`** (pooling, travel, fade and
 orientation for hitscan streaks; surface cloned per slot, geometry and colour from the game);
+**`reflectionSkyTexture`** (PRD-1047: a C++ kernel that paints a half-float reflection environment once
+at load; the game supplies the sun and every colour, and every shape number is a named override);
 **`softCircleDataTexture`** (radial-alpha sprite pixels written straight into a `DataTexture`,
 because canvas-painted images sample black under `WebGPURenderer` — the framework owns the trap,
 never what the sprite shows); **`InstancedBatch`** (transforms gathered before a count exists, one
@@ -300,7 +302,11 @@ the geometry, its detail ladder and every material come from the cook and the ga
 around the camera under a per-frame build budget, seeded scatter, slope and altitude limits, the
 priority trim that matches the material's distance thinning, blade LOD by draw range and up to four
 pushers; the blade geometry, the TSL material and every colour come from the game's
-`src/render/grass.ts`); **`FireSpread`, `ThermalBody` and `ThermalStrip`** (PRD-1028: a ground grid of
+`src/render/grass.ts`); **`MeadowGrass3D` and `LeafFoliage3D`** (PRD-1031: grass blades and leaves
+grown, culled, thinned and drawn on the GPU each frame through indirect draws, up to four pushers,
+and the plants' shade on the ground; the geometry, the materials, the wind and every colour come from
+the look the game passes, of which `@threenative/procedural-environment/meadow` has a ready one);
+**`FireSpread`, `ThermalBody` and `ThermalStrip`** (PRD-1028: a ground grid of
 heat, fuel, moisture and char, and the heat state of one prop. They draw nothing. The game supplies
 the fuel, the weather and the heat input. `sampleThermalColor` returns the donor's colour for a state,
 under the stock VFX exception of root rule 3).
@@ -320,6 +326,13 @@ on by default and `collision: false` is the named override, reported once as `TN
 second eases a heading, damps the lens, leads the look point and surges the FOV with all state on
 the instance. Every offset, distance, rate, FOV, pitch limit and probe comes from the game's
 `src/render/camera.ts`; the rig picks no framing of its own.
+
+**`PhysicalBoneSimulator3D` is mechanism** (PRD-1046). It takes a humanoid skeleton out of its clip and
+moves it as a limp body: joints with flesh and weight, the limits of a human body, contact with the
+ground height and the walls that the game gives it. It draws nothing and picks no clip, blood, sound
+or weapon. Its defaults are the falls that the owner approved in a game (2026-12-26: "leave it
+flexible so people can adjust. but defaults should be what we just did"), and every one is a named
+option on the constructor. This replaces the refusal of a humanoid default in the withdrawn PRD-144.
 
 **Optional portable message transport is also mechanism.** The proposed `core/net`
 (`@threenative/core/net`) subpath may own the browser/native transport seam: connection lifecycle,

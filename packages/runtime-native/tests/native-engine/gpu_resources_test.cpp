@@ -4,6 +4,7 @@
 #include "engine/renderer/gpu_resources.h"
 #include "mystral/webgpu/context.h"
 
+#include <atomic>
 #include <chrono>
 #include <thread>
 
@@ -23,13 +24,22 @@ struct Device {
 
 #ifdef TN_TEST_BUFFER_WRAP
 extern "C" WGPUBuffer __real_wgpuDeviceCreateBuffer(WGPUDevice, const WGPUBufferDescriptor*);
-int stagingAllocations = 0;
+int stagingAllocations = 0, mappedCreations = 0;
 extern "C" WGPUBuffer __wrap_wgpuDeviceCreateBuffer(WGPUDevice device, const WGPUBufferDescriptor* desc) {
     if ((desc->usage & (WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst)) ==
         (WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst)) {
         ++stagingAllocations;
     }
+    if (desc->mappedAtCreation) ++mappedCreations;
     return __real_wgpuDeviceCreateBuffer(device, desc);
+}
+extern "C" void __real_wgpuQueueWriteTexture(WGPUQueue, const WGPUTexelCopyTextureInfo*, const void*, size_t,
+                                             const WGPUTexelCopyBufferLayout*, const WGPUExtent3D*);
+std::atomic<int> queueTextureWrites = 0;
+extern "C" void __wrap_wgpuQueueWriteTexture(WGPUQueue queue, const WGPUTexelCopyTextureInfo* to, const void* data, size_t size,
+                                             const WGPUTexelCopyBufferLayout* layout, const WGPUExtent3D* extent) {
+    ++queueTextureWrites;
+    __real_wgpuQueueWriteTexture(queue, to, data, size, layout, extent);
 }
 #endif
 #ifdef TN_TEST_MAP_WRAP
@@ -101,6 +111,41 @@ void debugCounters() {
     CHECK(gpu.destroy(buffer) == GpuStatus::Ok);
     CHECK(counters.bufferFreedBytes.load() == freed + 16);
     waste::setDebugEnabled(false);
+}
+
+// The first frame of a large world makes 1500 filled buffers. Each mapped one costs a browser its own staging memory:
+// 200 MB took 850 ms of its graphics process, and 55 ms when the same bytes went through the queue in small writes.
+void filledBuffersNeedNoMapping() {
+    Device device;
+    CHECK(device.ok);
+    if (!device.ok) return;
+    GpuResources gpu(device.context.getInstance(), device.context.getDevice(), device.context.getQueue(),
+                     device.events, 1);
+    // More than two writes, an end inside a word, and a rest that no byte is given for.
+    std::vector<uint8_t> bytes((300u << 10) + 5);
+    for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<uint8_t>(i * 7 + i / 251 + 3);
+    const uint64_t size = bytes.size() + 11;
+#ifdef TN_TEST_BUFFER_WRAP
+    const int before = mappedCreations;
+#endif
+    const Handle buffer = gpu.createBuffer(size, WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc, bytes.data(), bytes.size());
+#ifdef TN_TEST_BUFFER_WRAP
+    CHECK(mappedCreations == before);
+    // Without CopyDst the queue may not write it, so it still starts mapped.
+    gpu.createBuffer(16, WGPUBufferUsage_CopySrc, bytes.data(), 16);
+    CHECK(mappedCreations == before + 1);
+#endif
+    std::vector<uint8_t> read;
+    bool done = false;
+    CHECK(gpu.readBuffer(buffer, 0, size, [&](GpuStatus s, std::vector<uint8_t> out) {
+        CHECK(s == GpuStatus::Ok);
+        read = std::move(out);
+        done = true;
+    }) == GpuStatus::Ok);
+    CHECK(pump(gpu, device.events, [&] { return done; }));
+    std::vector<uint8_t> expected = bytes;
+    expected.resize(size);
+    CHECK(read == expected);
 }
 
 void uploadReadback() {
@@ -258,6 +303,58 @@ void gpuThreadOrdering() {
     CHECK(readSecond == second);
     gpu.sync();
     CHECK(thread->ran() >= 5);  // the busy job, two submits, two maps, and the polls
+}
+
+// A borrowed texture write (the web UI's page, up to 60 a second) goes through mapped buffers that are used again:
+// a queue write holds the device lock while it copies the page, and the game thread waited for it in its next
+// WebGPU call, 0.9 s of one game's load. The width is not a whole 256-byte row, and the size changes on the way.
+void borrowedTextureWrites() {
+    Device device;
+    CHECK(device.ok);
+    if (!device.ok) return;
+    GpuResources gpu(device.context.getInstance(), device.context.getDevice(), device.context.getQueue(),
+                     device.events, 1);
+    auto thread = std::make_shared<tn::engine::GpuThread>();
+    gpu.setThread(thread);
+    const auto usage = WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc;
+#ifdef TN_TEST_BUFFER_WRAP
+    const int writes = queueTextureWrites, made = mappedCreations;
+#endif
+    for (const uint32_t width : {100u, 70u}) {
+        const uint32_t height = 30;
+        const Handle texture = gpu.createTexture(width, height, WGPUTextureFormat_BGRA8Unorm, usage);
+        std::vector<uint8_t> page(size_t(width) * height * 4);
+        for (int picture = 0; picture < 40; ++picture) {
+            for (size_t i = 0; i < page.size(); ++i) page[i] = uint8_t(i * 7 + i / 400 + size_t(picture));
+            CHECK(gpu.writeTextureParts(texture, page.data(), width * 4) == GpuStatus::Ok);
+            WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device.context.getDevice(), nullptr);
+            const uint64_t serial = gpu.submit(wgpuCommandEncoderFinish(encoder, nullptr));
+            wgpuCommandEncoderRelease(encoder);
+            CHECK(pump(gpu, device.events, [&] { return gpu.completedSerial() >= serial; }));
+            thread->wait();  // the page may change again
+        }
+        // Two far parts of the next picture: they arrive, and nothing around them does.
+        const std::vector<uint8_t> next(page.size(), 9);
+        const uint64_t sent = gpu.texturePartBytes();
+        CHECK(gpu.writeTextureParts(texture, next.data(), width * 4, {{1, 2, 3, 4}, {width - 5, height - 1, 5, 1}}) == GpuStatus::Ok);
+        CHECK(gpu.texturePartBytes() == sent + (3 * 4 + 5) * 4);
+        for (uint32_t y = 2; y < 6; ++y) std::fill_n(page.begin() + (y * width + 1) * 4, 3 * 4, uint8_t(9));
+        std::fill_n(page.end() - 5 * 4, 5 * 4, uint8_t(9));
+        CHECK(gpu.writeTextureParts(texture, next.data(), width * 4, {{width - 4, 0, 5, 1}}) == GpuStatus::OutOfRange);
+        std::vector<uint8_t> read;
+        bool done = false;
+        CHECK(gpu.readTexture(texture, [&](GpuStatus s, std::vector<uint8_t> out) {
+            CHECK(s == GpuStatus::Ok);
+            read = std::move(out);
+            done = true;
+        }) == GpuStatus::Ok);
+        CHECK(pump(gpu, device.events, [&] { return done; }));
+        CHECK(read == page);
+    }
+#ifdef TN_TEST_BUFFER_WRAP
+    CHECK(queueTextureWrites == writes);
+    CHECK(mappedCreations - made <= 6);  // three for each size
+#endif
 }
 
 // Render target tables batch their submits: two target draws and the frame's submit reach the queue as one
@@ -513,6 +610,6 @@ void readbackReusesStaging() {
     CHECK(lateCalls == 0);
 }
 
-TN_TEST_MAIN({"uncaptured_validation", uncapturedValidation}, {"debug_counters", debugCounters}, {"upload_readback", uploadReadback}, {"deferred_destroy", deferredDestroy}, {"async_only", asyncOnly}, {"gpu_thread_ordering", gpuThreadOrdering},
+TN_TEST_MAIN({"uncaptured_validation", uncapturedValidation}, {"debug_counters", debugCounters}, {"upload_readback", uploadReadback}, {"filled_buffers", filledBuffersNeedNoMapping}, {"deferred_destroy", deferredDestroy}, {"async_only", asyncOnly}, {"gpu_thread_ordering", gpuThreadOrdering}, {"borrowed_texture_writes", borrowedTextureWrites},
              {"lifetime_deferred_gpu", lifetimeDeferredGpu}, {"batched_submits", batchedSubmits},
              {"readback_reuses_staging", readbackReusesStaging})

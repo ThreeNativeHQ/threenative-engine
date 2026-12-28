@@ -278,7 +278,15 @@ private:
 
     Stage stage_;
     std::vector<Expr> exprs_;
-    std::unordered_map<std::string, ExprId> pureIndex_;
+    using PureKey = std::array<uint64_t, 4>;
+    struct PureHash {
+        std::size_t operator()(const PureKey& key) const {
+            uint64_t hash = 0;
+            for (const uint64_t word : key) hash = (hash ^ word) * 0x9E3779B97F4A7C15ull, hash ^= hash >> 32;
+            return std::size_t(hash);
+        }
+    };
+    std::unordered_map<PureKey, ExprId, PureHash> pureIndex_;
     std::vector<std::string> names_;
     std::unordered_map<std::string, uint64_t> nameIndex_;
     std::vector<Var> vars_;

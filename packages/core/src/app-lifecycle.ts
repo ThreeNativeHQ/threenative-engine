@@ -58,6 +58,30 @@ export function installApplicationLifecycle(hooks: IApplicationLifecycleHooks): 
   return () => source.removeEventListener("visibilitychange", onChange);
 }
 
+/**
+ * `setTimeout` for a wait that only frames can end: a hidden tab runs none, so the time it spends
+ * hidden does not count, and it gets the whole `ms` again when it is shown. Returns the cancel.
+ */
+export function visibleTimeout(run: () => void, ms: number): () => void {
+  const source = visibilitySource();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cancel = (): void => {
+    clearTimeout(timer);
+    source?.removeEventListener("visibilitychange", arm);
+  };
+  const arm = (): void => {
+    clearTimeout(timer);
+    if (source?.visibilityState === "hidden") return;
+    timer = setTimeout(() => {
+      cancel();
+      run();
+    }, ms);
+  };
+  source?.addEventListener("visibilitychange", arm);
+  arm();
+  return cancel;
+}
+
 /** The host's ability to end the process: bound before any game module evaluates, on native only. */
 function nativeExit(): (() => void) | undefined {
   const host = globalThis as {

@@ -18,6 +18,12 @@ export const NOT_OWNED_CAPABILITIES: readonly INotOwnedCapability[] = [
   },
   {
     guidance:
+      "The engine does no occlusion culling: an object behind a wall is still drawn. It does cull each camera's frustum and skip objects under renderer.minimumProjectedPixels, by default. In your project's src/, set visible = false on rooms the player cannot see, or stream a large world with WorldCells from @threenative/core/world, whose ?tnOcclusion=measure flag counts what occlusion would save. Confirm the cost first with TN_FRAME_BUDGET.",
+    id: "occlusion-culling",
+    situations: ["occlusion culling"],
+  },
+  {
+    guidance:
       "The framework owns no dialogue system. Write the conversation data and state in your project's src/; render it with the template UI (starter uses src/ui/), and read node_modules/create-threenative/agent-docs/references/gameplay-recipes.md.",
     id: "dialogue",
     situations: ["NPC dialogue system", "write conversation choices for an NPC"],

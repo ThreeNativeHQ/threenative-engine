@@ -2,6 +2,7 @@
 // (packages/three-native/src/browser-backend.ts). The module is the ABI and nothing else: no
 // entry point, no WebGPU. Its exports are listed in cmake/NativeEngineCore.cmake.
 #include "engine/abi/abi_internal.h"
+#include "../sweep_trace.h"
 #include "engine/scene/nodes.h"
 #include "engine/shader/tsl/tsl.h"
 #include "threenative/abi/tn_abi.h"
@@ -49,4 +50,8 @@ extern "C" char* tnw_tsl_dump(tn_context_t* context, uint64_t id, const char* st
     char* copy = static_cast<char*>(std::malloc(text.size() + 1));
     std::memcpy(copy, text.c_str(), text.size() + 1);
     return copy;
+}
+
+extern "C" const char* tnw_sweep_trace(int start) {
+    return sweepTrace(start != 0);
 }

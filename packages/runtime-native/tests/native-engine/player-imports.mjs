@@ -74,8 +74,8 @@ await writeFile(entry, `
 import ${JSON.stringify(resolve(native, "src/engine/player/core-host.mjs"))};
 import { ${names.join(", ")} } from "three";
 const THREE = { ${names.join(", ")} };
-import { MeshStandardNodeMaterial, MeshBasicNodeMaterial, Vector3, NodeUpdateType, WebGPURenderer, StorageBufferAttribute, BlendMode } from "three/webgpu";
-import { screenCoordinate, positionGeometry, normalGeometry, tangentGeometry, positionViewDirection } from "three/tsl";
+import { NodeMaterial, MeshStandardNodeMaterial, MeshBasicNodeMaterial, MeshLambertNodeMaterial, MeshPhongNodeMaterial, Vector3, NodeUpdateType, WebGPURenderer, StorageBufferAttribute, BlendMode } from "three/webgpu";
+import { mrt, screenCoordinate, positionGeometry, normalGeometry, tangentGeometry, positionViewDirection } from "three/tsl";
 import { atan, mod, fwidth, saturation, mat2, hash, time } from "three/tsl";
 import { AudioBus } from "@threenative/core";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
@@ -85,7 +85,7 @@ import { DecalGeometry } from "three/addons/geometries/DecalGeometry.js";
 import { Material } from "three";
 // PRD-854: names core's world modules import (prd493 bundles them) and never call on the engine: each refuses by name.
 import { CompressedArrayTexture, InstancedInterleavedBuffer, TextureUtils } from "three";
-import { BundleGroup, EventNode, IndirectStorageBufferAttribute } from "three/webgpu";
+import { BundleGroup, EventNode, IndirectStorageBufferAttribute, StorageInstancedBufferAttribute } from "three/webgpu";
 import { element, instancedBufferAttribute, instancedDynamicBufferAttribute, positionView, transformNormal, varyingProperty } from "three/tsl";
 import { vec3, float, clamp, texture, uv, Fn, color, nodeObject, ivec2, reflect, textureLoad, cameraViewMatrix, mx_noise_float, mx_worley_noise_float, mx_worley_noise_vec2, pmremTexture, reflector, screenUV, storage, instanceIndex, normalLocal, Loop, int } from "three/tsl";
 function check(condition, name) { if (!condition) throw Error("IMPORT_CHECK: " + name); }
@@ -110,7 +110,7 @@ check(JSON.stringify(Array.from(copiedAttribute.array)) === "[1,2,3,4]" && copie
 check(JSON.stringify(Array.from(new THREE.Int8BufferAttribute([-1, 300], 1).array)) === "[-1,44]" &&
   JSON.stringify(Array.from(new THREE.Uint8ClampedBufferAttribute([300, -5], 1).array)) === "[255,0]" &&
   new THREE.Int16BufferAttribute([-32768], 1, true).getX(0) === -1 && new THREE.Int32BufferAttribute([-5], 1).getX(0) === -5 &&
-  new THREE.Float16BufferAttribute([15872, 17024], 1).getX(1) === 3.25, "typed attributes");
+  new THREE.Float16BufferAttribute([1.5, 3.25], 1).getX(1) === 3.25, "typed attributes");
 check(new THREE.TetrahedronGeometry(1, 0).getAttribute("position").count === 12 &&
   new THREE.PolyhedronGeometry([1, 0, 0, -1, 0, 0, 0, 1, 0, 0, 0, 1], [0, 2, 3, 1, 2, 3]).getAttribute("position").count === 6 &&
   new THREE.WireframeGeometry(new THREE.TetrahedronGeometry(1, 0)).getAttribute("position").count === 12, "polyhedra and wireframe");
@@ -194,8 +194,28 @@ const answers = (geometries) => JSON.stringify(geometries.slice(0, 3).map((g) =>
 const panels = panel(THREE);
 check(panels[0] instanceof THREE.BufferGeometry && answers(panels) === ${JSON.stringify(answers(panel(three)))}, "Shape, holes and ExtrudeGeometry as three");
 const refuses = (make, pattern) => { try { make(); return false; } catch (error) { return pattern.test(String(error.message)); } };
-for (const [name, value] of Object.entries({ CompressedArrayTexture, InstancedInterleavedBuffer, TextureUtils, BundleGroup, EventNode,
-  element, instancedBufferAttribute, instancedDynamicBufferAttribute, positionView, transformNormal, varyingProperty }))
+{
+  const bundle = new BundleGroup();
+  check(bundle instanceof THREE.Group && bundle.isBundleGroup && bundle.static && bundle.version === 0, "BundleGroup defaults");
+  bundle.needsUpdate = true;
+  bundle.needsUpdate = 1;
+  bundle.static = false;
+  const child = new BundleGroup();
+  child.userData.nested = { marker: 19 };
+  const clip = new THREE.AnimationClip("marker", 1, []);
+  child.animations = [clip];
+  bundle.add(child);
+  for (const result of [bundle.clone(), clone(bundle)]) {
+    const nested = result.children[0];
+    check(result.version === 0 && nested instanceof BundleGroup && nested !== child, "cloned bundle child");
+    check(nested.userData.nested !== child.userData.nested && nested.userData.nested.marker === 19, "cloned child metadata");
+    check(nested.animations !== child.animations && nested.animations[0] === clip, "cloned child animations");
+  }
+  const copy = bundle.clone();
+  check(bundle.version === 1 && copy instanceof BundleGroup && copy.version === 0 && !copy.static, "BundleGroup revision and clone");
+}
+for (const [name, value] of Object.entries({ CompressedArrayTexture, InstancedInterleavedBuffer, TextureUtils, EventNode,
+  instancedBufferAttribute, instancedDynamicBufferAttribute }))
   check(refuses(() => (typeof value === "function" ? new value() : value.x), new RegExp("TN_NATIVE_UNSUPPORTED_" + name.toUpperCase())), name + " refused at use");
 check(refuses(() => new THREE.ExtrudeGeometry(new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(1, 0), new THREE.Vector2(0, 1)]),
   { extrudePath: curve }), /extrudePath is not supported/), "extrudePath refused");
@@ -338,6 +358,23 @@ check(material instanceof THREE.MeshStandardMaterial && material.isNodeMaterial,
 material.colorNode = vec3(1, 0.5, 0).normalize().mul(0.5).clamp(0, 1).rgb;
 const basic = new MeshBasicNodeMaterial();
 check(basic instanceof THREE.MeshBasicMaterial, "basic node material inheritance");
+for (const Type of [MeshLambertNodeMaterial, MeshPhongNodeMaterial]) {
+  const lit = new Type({ opacity: 0.5 });
+  check(lit.isNodeMaterial && lit["is" + Type.name] && lit.opacity === 0.5, Type.name + " constructor");
+  check(lit instanceof NodeMaterial && !(lit instanceof THREE[Type.name.replace("Node", "")]), Type.name + " prototype");
+  const diffuse = vec3(1, 0, 0);
+  lit.colorNode = diffuse;
+  check(lit.colorNode === diffuse, Type.name + " color node identity");
+  const outputs = mrt({ accum: diffuse });
+  lit.mrtNode = outputs;
+  const classic = new THREE.MeshBasicMaterial({ opacity: 0.75 });
+  check(lit.copy(classic) === lit && lit.opacity === 0.75, Type.name + " classic copy");
+  check(lit.colorNode === diffuse && lit.mrtNode === outputs, Type.name + " classic copy retains nodes");
+  const duplicate = lit.clone();
+  check(duplicate !== lit && duplicate.mrtNode === outputs, Type.name + " cloned MRT");
+  lit.copy(new Type());
+  check(lit.colorNode === null && lit.mrtNode === null && duplicate.mrtNode === outputs, Type.name + " node copy clears slots");
+}
 const source = new THREE.Texture(); source.name = "testTexture";
 basic.colorNode = texture(source, uv()).rgb;
 check(nodeObject(basic.colorNode) === basic.colorNode, "nodeObject identity");
@@ -397,8 +434,16 @@ const lit = new THREE.MeshStandardMaterial({ normalMap: grid, normalScale: new T
 check(lit.normalMap === grid && lit.normalScale.y === 0.25 && lit.normalScale === lit.normalScale, "normalMap and normalScale");
 const before = grid.version; grid.needsUpdate = true;
 check(grid.version === before + 1 && !Object.hasOwn(grid, "needsUpdate"), "needsUpdate reaches the engine");
-grid.dispose();
-check(grid.version === before + 2, "Texture.dispose frees the GPU copy and the texture uploads again");
+const gridSource = grid.source;
+const gridSourceVersion = gridSource.version;
+let gridDisposals = 0;
+grid.addEventListener("dispose", event => { if (event.target === grid) ++gridDisposals; });
+check(grid.dispose() === undefined && gridDisposals === 1, "Texture.dispose dispatches once");
+check(grid.version === before + 1 && grid.source === gridSource && gridSource.version === gridSourceVersion,
+  "Texture.dispose leaves texture and source versions intact");
+grid.needsUpdate = true;
+check(grid.version === before + 2 && gridSource.version === gridSourceVersion + 1,
+  "a disposed texture accepts another upload");
 // three's material array: one material per geometry group, kept as an array until a single one replaces it.
 const flat = new THREE.MeshBasicMaterial({ color: 0x00ff00 });
 const slotted = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), [lit, flat]);
@@ -459,8 +504,36 @@ check(lanes.xz && lanes.zxy && lanes.st && lanes.bgr && lanes.xxxx && lanes.xyzw
 // core's projection-skinned: a bone palette read with storage(); a write to normalLocal is refused by name.
 const bones = new StorageBufferAttribute(8, 16);
 check(bones instanceof THREE.BufferAttribute && bones.isStorageBufferAttribute && bones.count === 8, "StorageBufferAttribute");
+for (const [Storage, Type] of [[StorageBufferAttribute, Float32Array], [StorageInstancedBufferAttribute, Float64Array],
+    [IndirectStorageBufferAttribute, Uint32Array]]) {
+  const held = new Type([0, 1, 2, 3]);
+  const attr = new Storage(held, 2);
+  check(attr.array === held, "storage retains input " + Type.name);
+  attr.setX(0, 9);
+  held[0] = 0;
+  attr.needsUpdate = true;
+  check(attr.__view[0] === 0 && held[0] === 0, "storage publishes a reverted item " + Type.name);
+  held[0] = 7;
+  attr.set([4, 5], 1);
+  check(held.join() === "7,4,5,3", "storage bulk set " + Type.name);
+  attr.copyArray([3, 2, 1, 0]);
+  attr.setComponent(0, 1, 6);
+  check(held.join() === "3,6,1,0", "storage copyArray and component " + Type.name);
+  const other = new Storage(new Type([7, 8, 9, 10]), 2);
+  other.array[0] = 11;
+  attr.copyAt(1, other, 0);
+  check(held.join() === "3,6,11,8", "storage copyAt reads retained source " + Type.name);
+  other.array[0] = 12;
+  check(other.clone().getX(0) === 12, "storage clone reads retained source " + Type.name);
+  other.array[0] = 13;
+  attr.copy(other);
+  check(attr.getX(0) === 13 && attr.array !== held && held[0] === 3, "storage replaces detached source " + Type.name);
+}
 const bone = storage(bones, "mat4", 8).toReadOnly().element(instanceIndex);
 check(bone && typeof bone.mul === "function", "storage element");
+check(typeof element(storage(bones, "mat4", 8).toReadOnly(), instanceIndex).mul === "function", "element in function form");
+check([transformNormal, varyingProperty].every((fn) => typeof fn === "function") && typeof positionView.mul === "function",
+  "TSL names that the engine now binds");
 let refusedWrite = false;
 try { Fn(() => { normalLocal.assign(vec3(0, 1, 0)); })(); } catch (error) { refusedWrite = /normalLocal/.test(error.message); }
 check(refusedWrite, "normalLocal write refused by name");
@@ -497,9 +570,11 @@ bus.unlock().then(() => {
   check(bus.play(buffer) instanceof THREE.Audio, "flat voice");
   mesh.position.set(-4, 0, 1);
   globalThis.tn.__update(1 / 60);
+  check(heard.length === 0, "poses wait for the drawn frame, so a catch-up tick costs none");
+  globalThis.tn.__frame(16);
   check(pose("voice0") === "3,0,-2", "fixed voice position " + pose("voice0"));
-  check(pose("voice1") === "-4,0,1", "voice follows its mesh on the tick " + pose("voice1"));
-  check(pose("listener") === "0,1,5", "listener follows the camera on the tick " + pose("listener"));
+  check(pose("voice1") === "-4,0,1", "voice follows its mesh on the frame " + pose("voice1"));
+  check(pose("listener") === "0,1,5", "listener follows the camera on the frame " + pose("listener"));
   globalThis.tn.scene = scene; globalThis.tn.camera = camera; globalThis.tn.onUpdate(() => {});
 }).catch((error) => { globalThis.tn.__startupError = String(error.stack ?? error); });
 `);
@@ -1018,9 +1093,11 @@ await writeFile(emissivePackage, writeNativePackage([
 ]));
 await writeFile(entry, `
 import { Scene, PerspectiveCamera } from "three";
+globalThis.tn.__booting = true;
+(async () => {
 try {
   for (const [name, expected] of [["emissive.glb", 2], ["default.glb", 1]]) {
-    const model = globalThis.tn.loadAsset("model", name).value;
+    const model = (await globalThis.tn.loadAsset("model", name)).value;
     let checked = 0;
     model.scene.traverse((object) => {
       if (!object.isMesh) return;
@@ -1032,17 +1109,17 @@ try {
     if (checked !== 1) throw Error("emissive fixture has no mesh");
   }
   let refused = "";
-  try { globalThis.tn.loadAsset("model", "unknown.glb"); } catch (error) { refused = error.message; }
+  try { await globalThis.tn.loadAsset("model", "unknown.glb"); } catch (error) { refused = error.message; }
   if (!refused.includes("TN_NATIVE_GLTF_EXTENSION_UNSUPPORTED UNKNOWN_required_extension"))
     throw Error("unknown required extension did not fail by name: " + refused);
   for (const path of ["external/model.gltf", "external/nested/model.gltf"]) {
-    const external = globalThis.tn.loadAsset("model", path).value;
+    const external = (await globalThis.tn.loadAsset("model", path)).value;
     const mesh = external.scene.getObjectByName("ExternalGltfMesh");
     if (mesh?.geometry.getAttribute("position").count !== 3 || mesh.material.map?.isTexture !== true)
       throw Error("packaged glTF did not load its external geometry and texture: " + path);
   }
   refused = "";
-  try { globalThis.tn.loadAsset("model", "/external/escaping.gltf"); } catch (error) { refused = error.message; }
+  try { await globalThis.tn.loadAsset("model", "/external/escaping.gltf"); } catch (error) { refused = error.message; }
   if (!refused.includes("TN_NATIVE_GLTF_IMAGE_UNSUPPORTED"))
     throw Error("package traversal beyond the root was not refused: " + refused);
   globalThis.tn.log("PACKAGED_EXTERNAL_GLTF_OK");
@@ -1052,7 +1129,7 @@ try {
   try { globalThis.tn.loadGltf(new Uint8Array(new SharedArrayBuffer(16)), files); }
   catch (error) { refused = error.message; }
   if (!refused.includes("non-shared Uint8Array")) throw Error("shared glTF bytes were not refused: " + refused);
-  const raw = globalThis.tn.loadGltf(bytes, files);
+  const raw = await globalThis.tn.loadGltf(bytes, files);
   if (raw.scene !== raw.scenes[0] || !raw.scene.getObjectByName("ExternalGltfMesh")?.material.map?.isTexture)
     throw Error("raw glTF lost its default scene identity or its staged texture");
   globalThis.tn.log("RAW_EXTERNAL_GLTF_OK");
@@ -1060,8 +1137,10 @@ try {
 } catch (error) {
   if (${process.argv.includes("--imports-only")} && /TN_NATIVE_GLTF_UNAVAILABLE/.test(error.message))
     globalThis.tn.log("EMISSIVE_STRENGTH_UNAVAILABLE: built without cgltf");
-  else throw error;
+  else globalThis.tn.__startupError = String(error?.message ?? error);
 }
+globalThis.tn.__booting = false;
+})();
 globalThis.tn.scene = new Scene(); globalThis.tn.camera = new PerspectiveCamera(); globalThis.tn.onUpdate(() => {});
 `);
 await bundleNativeEngine({ entry, outfile, boot: false });

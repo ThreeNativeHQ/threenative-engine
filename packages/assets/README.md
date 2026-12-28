@@ -93,7 +93,7 @@ codec override rejects an unaligned image, while `codec: "none"` remains availab
 The images inside a `.glb` go through the pipeline too, on by default. A prop carrying three
 2048x2048 JPEGs is a small file and about 64 MiB of VRAM once the driver decodes it, so each
 embedded image is transcoded to KTX2/Basis (UASTC for normal maps, ETC1S for colour and
-metallic-roughness) and capped to a maximum resolution. The compiled model declares
+metallic-roughness) at its authored size. The compiled model declares
 `KHR_texture_basisu`; `ctx.assets.model()` wires three's shared, support-detected `KTX2Loader`
 for exactly those files, and the Basis transcoder is copied next to the compiled assets even in
 a project that has no standalone texture at all.
@@ -101,7 +101,7 @@ a project that has no standalone texture at all.
 ```ts
 assets: {
   models: {
-    // Defaults: every image compressed, longest edge capped at 2048.
+    // Defaults: every image compressed, at its authored size (8192 at most). `maxSize` makes it smaller.
     textures: { maxSize: 1024, quality: 150, overrides: [{ slot: "normalTexture", codec: "uastc" }] },
     // Off unless declared: the one stage that removes triangles on purpose.
     simplify: { ratio: 0.5, error: 0.001 },
@@ -115,28 +115,17 @@ sandbox prop with three 2048x2048 JPEGs:
 | Setting | File | Embedded images | Estimated GPU bytes |
 | --- | --- | --- | --- |
 | geometry only (`textures: "none"`) | 10.74 -> 7.74 MiB | untouched | 64.00 MiB |
-| default (`maxSize: 2048`) | 10.74 -> 6.13 MiB | 6.93 -> 5.33 MiB | 10.67 MiB |
+| default | 10.74 -> 6.13 MiB | 6.93 -> 5.33 MiB | 10.67 MiB |
 | `maxSize: 1024` | 10.74 -> 2.30 MiB | 6.93 -> 1.49 MiB | 2.67 MiB |
 
 The pass verifies its own output: every embedded image is re-read from the written `.glb` and
 compared against what went in for the material slot and UV set it is bound to, so a texture the
 encoder or the writer dropped fails the build instead of shipping.
 
-**A model over twelve textures is a background prop, and is capped at 1024 px.** The cap is
-`EMBEDDED_TEXTURE_BUDGET` in `src/passes/model-textures.ts`: past twelve embedded textures the
-cook downsamples every image to the budget's 1024 px longest edge and prints one
-`TN_ASSET_TEXTURE_BUDGET` line per model, naming it, its count and the cap. A city pack of nine
-GLBs carrying 148 textures at 2048 px is what this exists for — it spent 55 s in a software
-preview's texture compiles and no report said a word. A hero asset that needs the authored
-resolution sets `models.textures.maxSize`, and the budget then reports the count without capping:
-a declared cap is the project's decision, and an automatic one never lowers it. A per-slot record
-(`{ baseColorTexture: 4096 }`) keeps that size for the slot it names and lets the budget cap the
-rest, so naming one slot cannot switch the budget off for a whole model.
-
-**Folder names carry no budget.** `props/`, `scenery/` or any other directory is not a
-classification the engine publishes: a model is a background prop when it is over the count, or
-when the project says so with `models.textures.maxSize`. A small prop in a folder called `props`
-keeps its authored resolution until its project declares otherwise.
+**The cook makes no picture smaller on its own.** Only a project knows how close the player comes, so a smaller picture is
+always a named decision: `models.textures.maxSize` for every model, a per-slot record (`{ occlusionTexture: 1024 }`), or a
+`profiles.<name>.assets` profile for one platform. A model with more than twelve embedded textures prints one
+`TN_ASSET_TEXTURE_BUDGET` line with its name and count, because many textures cost load time. The line changes no image.
 
 ## LOD simplification
 

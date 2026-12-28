@@ -26,14 +26,16 @@
 
   if (bundle.type) {
     const node = bundle.type;
+    let type = 'lowpass';
     Object.defineProperty(node, 'type', {
-      // Only `lowpass` is implemented. Accepting the other five names and passing the signal
-      // through unfiltered is the silent failure this node exists to remove.
-      get: () => 'lowpass',
+      // Accepting a name and passing the signal through unfiltered is the silent failure this node
+      // exists to remove.
+      get: () => type,
       set: (next) => {
         if (!node._setType(next)) {
-          throw new RangeError(`BiquadFilterNode.type: only "lowpass" is implemented on this runtime, not ${next}.`);
+          throw new RangeError(`BiquadFilterNode.type: only "lowpass", "lowshelf" and "highshelf" are implemented on this runtime, not ${next}.`);
         }
+        type = next;
       },
       configurable: true,
     });

@@ -6,13 +6,14 @@
 #include <unordered_map>
 #include <vector>
 
+#include "engine/scene/object3d.h"
+
 namespace tn::engine {
 
 class BufferAttribute;
 class BufferGeometry;
 class Camera;
 class Mesh;
-class Object3D;
 class Sphere;
 
 /**
@@ -58,7 +59,7 @@ public:
     /** Shows every object a held restoreAfterDraw() deferred. */
     static void releaseHeld();
 
-    /** Times apply() rebuilt its flat walk (a hierarchy change, another root or camera); for the ctest. */
+    /** Times a flat walk was rebuilt, the tree's or a rig's (a change under its root, another root or camera); for the ctest. */
     [[nodiscard]] uint64_t rebuilds() const { return rebuilds_; }
 
     /**
@@ -90,7 +91,7 @@ public:
 
 private:
     /**
-     * The tree under the root in three's traverse order, built once per hierarchy version: a node, where its
+     * The tree under the root in three's traverse order, built once per change under it: a node, where its
      * subtree ends (so a hidden node skips it whole, as traverseVisible does) and, for a renderable, its mesh and
      * whether it hangs under the camera. A frame then reads no type string and casts nothing (PRD-610 AC-4).
      */
@@ -100,6 +101,7 @@ private:
         uint32_t end;            // index past this node's subtree
         bool cameraAttached;
         bool instanced;          // an InstancedMesh: its own bound comes first
+        bool batched;            // a BatchedMesh requires an instance-aware bound
         // The mesh's geometry and its position attribute at that geometry's revision, so a frame does not
         // look "position" up in the attribute map (most of the cull's time in Midway flight).
         const BufferGeometry* geometry = nullptr;
@@ -107,11 +109,21 @@ private:
         const BufferAttribute* position = nullptr;
     };
     std::vector<Node> nodes_;
-    uint64_t nodesVersion_ = 0;
-    const Object3D* nodesRoot_ = nullptr;
-    const Camera* nodesCamera_ = nullptr;
+    /** What a flat walk was built for: the subtree, the camera, and whether the root hangs under that camera. */
+    struct WalkKey {
+        Object3D::SubtreeKey root = Object3D::kNoSubtree;
+        uint64_t camera = 0;
+        bool underCamera = false;
+        bool operator==(const WalkKey&) const = default;
+    };
+    static WalkKey walkKey(const Object3D& root, const Camera& camera);
+    WalkKey nodesKey_;
+    struct ChildSpan {
+        Object3D::SubtreeKey key;
+        uint32_t start, count;
+    };
+    std::vector<ChildSpan> childSpans_;
     uint64_t rebuilds_ = 0;
-    void rebuild(Object3D& root, const Camera& camera);
 
     struct Version {
         std::weak_ptr<const BufferGeometry> geometry;
@@ -125,11 +137,12 @@ private:
 
     enum class Bound { Sphere, Dynamic, None };
     Bound boundsOf(Node& node, const Sphere*& sphere, std::unordered_map<const BufferGeometry*, Version>& versions);
-    /** A rig's flat walk, kept while the hierarchy holds still, like nodes_. */
+    /** A rig's flat walk, kept while the rig's own subtree holds still, like nodes_. */
     struct RigWalk {
         std::weak_ptr<const Object3D> rig;
         std::vector<Node> nodes;
-        uint64_t version = 0;
+        WalkKey key;
+        std::vector<ChildSpan> childSpans;
         uint64_t root = 0;
         uint64_t frame = 0;  // the bandAnimation() frame that last measured or held this rig, and its rate then
         double rate = 0;
@@ -141,7 +154,8 @@ private:
     };
     std::unordered_map<uint64_t, RateView> rateViews_;
     RateView& rateView(const Camera& camera);
-    static void walk(std::vector<Node>& nodes, Object3D& root, const Camera& camera);
+    /** Builds `nodes` again when `key` is not the walk's any more. */
+    void walk(std::vector<Node>& nodes, WalkKey& key, std::vector<ChildSpan>& spans, Object3D& root, const Camera& camera);
 };
 
 }  // namespace tn::engine

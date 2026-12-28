@@ -498,7 +498,7 @@ async function importConfig(
         loadingContext(
           cwd,
           sourcePath,
-          `create '${sourcePath}' with: import type { IThreeNativeConfig } from "@threenative/core"; const config: IThreeNativeConfig = {}; export default config; (or scaffold a project with 'npx create-threenative'); put threenative() from "create-threenative" in the plugins of vite.config.ts; then rerun ${CONFIG_BUILD_COMMAND}`,
+          `scaffold a project with 'npx create-threenative' and move the game code into its src/. A generated project that lost the file restores '${sourcePath}' from Git, or creates it with: import type { IThreeNativeConfig } from "@threenative/core"; const config: IThreeNativeConfig = {}; export default config; and puts threenative() from "create-threenative" in the plugins of vite.config.ts. Then rerun ${CONFIG_BUILD_COMMAND}`,
         ),
         "threenative.config.ts is missing, and a game does not start or build without it.",
       );

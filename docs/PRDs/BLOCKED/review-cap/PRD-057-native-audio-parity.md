@@ -113,6 +113,8 @@ captured audible signal.
 strict consumer path. No public class, renderer, physics path, input path, HUD path, CLI, or
 distribution implementation is replaced.
 
+**Secondary reference: ThreeRT** (MIT, `meshy-dev/ThreeRT@0526676`, checked 2026-12-23). Its Web Audio [engine](https://github.com/meshy-dev/ThreeRT/blob/05266768a57a6e2f4016d973b5c5a2ae23f755b3/runtime/crates/audio/src/engine.rs) and [JavaScript side](https://github.com/meshy-dev/ThreeRT/blob/05266768a57a6e2f4016d973b5c5a2ae23f755b3/runtime/js/audio.ts) show convolver, delay and oscillator nodes on a native runtime. The SDL output of this PRD stays.
+
 ## 2. Project Structure
 
 ```mermaid

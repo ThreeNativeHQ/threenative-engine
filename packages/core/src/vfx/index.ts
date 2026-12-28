@@ -726,3 +726,9 @@ export type {
   ISpreadingFireSettings,
 } from "./volumes/spreading-fire.js";
 export { SpreadingFireEffect, createSpreadingFire } from "./volumes/spreading-fire.js";
+export type {
+  IDistantSmokeOverrides,
+  IDistantSmokeSettings,
+  ISmokePalette,
+} from "./volumes/distant-smoke.js";
+export { DistantSmokeEffect, createDistantSmoke } from "./volumes/distant-smoke.js";

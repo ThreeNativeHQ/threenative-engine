@@ -187,6 +187,25 @@ public:
         bindingDestinationPrototype_ = JS_GetPrototype(context_, ordinaryObject);
         JS_FreeValue(context_, ordinaryObject);
 
+        // Host objects keep their private data in their own opaque slot. Any other receiver
+        // (an array, a function, a game object) keeps it in a WeakMap that only this engine can
+        // reach, so the entry dies with its object and a new object at the same address starts
+        // clean (X086).
+        JS_NewClassID(runtime_, &privateDataHolderClassId_);
+        JSClassDef privateDataHolderDefinition = {};
+        privateDataHolderDefinition.class_name = "ThreeNativePrivateData";
+        if (JS_NewClass(runtime_, privateDataHolderClassId_, &privateDataHolderDefinition) < 0) {
+            std::cerr << "[QuickJS] Failed to register private data class" << std::endl;
+            return;
+        }
+        JSValue global = JS_GetGlobalObject(context_);
+        JSValue weakMapConstructor = JS_GetPropertyStr(context_, global, "WeakMap");
+        privateDataWeakMap_ = JS_CallConstructor(context_, weakMapConstructor, 0, nullptr);
+        JS_FreeValue(context_, weakMapConstructor);
+        JS_FreeValue(context_, global);
+        privateDataGet_ = JS_GetPropertyStr(context_, privateDataWeakMap_, "get");
+        privateDataSet_ = JS_GetPropertyStr(context_, privateDataWeakMap_, "set");
+
         JS_SetModuleLoaderFunc(runtime_, quickjsModuleNormalize, quickjsModuleLoader, nullptr);
 
         // Set up standard globals
@@ -221,8 +240,10 @@ public:
             }
             frameHandles_.clear();
 
-            // Clear private data map
-            privateDataMap_.clear();
+            JS_FreeValue(context_, privateDataSet_);
+            JS_FreeValue(context_, privateDataGet_);
+            JS_FreeValue(context_, privateDataWeakMap_);
+            privateDataSet_ = privateDataGet_ = privateDataWeakMap_ = JS_UNDEFINED;
 
             JS_FreeValue(context_, bindingDestinationPrototype_);
             bindingDestinationPrototype_ = JS_UNDEFINED;
@@ -930,17 +951,38 @@ public:
     // ========================================================================
 
     void setPrivateData(JSValueHandle obj, void* data) override {
-        JSValue* val = (JSValue*)obj.ptr;
-        // Use JS_VALUE_GET_PTR to get the actual object pointer as a unique key
-        void* objPtr = JS_VALUE_GET_PTR(*val);
-        privateDataMap_[objPtr] = data;
+        if (!obj.ptr) return;
+        JSValue object = *static_cast<JSValue*>(obj.ptr);
+        if (!JS_IsObject(object)) return;
+        if (JS_GetClassID(object) == bindingDestinationClassId_) {
+            JS_SetOpaque(object, data);
+            return;
+        }
+        JSValue holder = JS_NewObjectClass(context_, privateDataHolderClassId_);
+        if (JS_IsException(holder)) {
+            JS_FreeValue(context_, JS_GetException(context_));
+            return;
+        }
+        JS_SetOpaque(holder, data);
+        JSValueConst args[2] = {object, holder};
+        JSValue result = JS_Call(context_, privateDataSet_, privateDataWeakMap_, 2, args);
+        JS_FreeValue(context_, holder);
+        JS_FreeValue(context_, JS_IsException(result) ? JS_GetException(context_) : result);
     }
 
     void* getPrivateData(JSValueHandle obj) override {
-        JSValue* val = (JSValue*)obj.ptr;
-        void* objPtr = JS_VALUE_GET_PTR(*val);
-        auto it = privateDataMap_.find(objPtr);
-        return it != privateDataMap_.end() ? it->second : nullptr;
+        return obj.ptr ? privateDataOf(*static_cast<JSValue*>(obj.ptr)) : nullptr;
+    }
+
+    void* privateDataOf(JSValueConst object) {
+        if (!JS_IsObject(object)) return nullptr;
+        if (JS_GetClassID(object) == bindingDestinationClassId_) {
+            return JS_GetOpaque(object, bindingDestinationClassId_);
+        }
+        JSValue holder = JS_Call(context_, privateDataGet_, privateDataWeakMap_, 1, &object);
+        void* data = JS_GetOpaque(holder, privateDataHolderClassId_);
+        JS_FreeValue(context_, JS_IsException(holder) ? JS_GetException(context_) : holder);
+        return data;
     }
 
     bool setPrototypeOf(JSValueHandle object, JSValueHandle prototype) override {
@@ -1143,13 +1185,8 @@ private:
             : nullptr;
         if (!callbackData || !callbackData->method) return JS_UNDEFINED;
 
-        void* receiverPrivate = nullptr;
-        if (!JS_IsObject(this_val)) {
-            // Detached call: keep going so the callee can report the missing receiver.
-        } else {
-            const auto it = engine->privateDataMap_.find(JS_VALUE_GET_PTR(this_val));
-            if (it != engine->privateDataMap_.end()) receiverPrivate = it->second;
-        }
+        // A detached call (no object receiver) passes nullptr so the callee can report it.
+        void* receiverPrivate = engine->privateDataOf(this_val);
 
         NativeMethod* fn = callbackData->method;
 
@@ -1279,7 +1316,10 @@ private:
     JSClassID nativeCallbackDataClassId_ = JS_INVALID_CLASS_ID;
     JSClassID bindingDestinationClassId_ = JS_INVALID_CLASS_ID;
     JSValue bindingDestinationPrototype_ = JS_UNDEFINED;
-    std::unordered_map<void*, void*> privateDataMap_;  // Map JS object ptr to native data
+    JSClassID privateDataHolderClassId_ = JS_INVALID_CLASS_ID;
+    JSValue privateDataWeakMap_ = JS_UNDEFINED;
+    JSValue privateDataGet_ = JS_UNDEFINED;
+    JSValue privateDataSet_ = JS_UNDEFINED;
     std::unordered_set<void*> frameHandles_;
     std::unordered_set<void*> protectedHandles_;
     int nativeCallbackDepth_ = 0;

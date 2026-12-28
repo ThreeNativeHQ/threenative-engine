@@ -13,9 +13,12 @@
  * `tnTelemetry=1`. The one boot line names the seam that turned it off.
  *
  * What leaves is the event the PRD's schema spells: code, level, scrubbed message, game name, engine
- * version, platform, renderer engine, mode and a per-session id. Never a stack, a URL, a path or a
+ * version, platform, renderer engine, mode and a per-session id. On the web the message ends with the
+ * browser's name and major version (` [firefox 146]`): the ingest route takes these nine fields and 200
+ * characters of message and refuses anything else, so a tenth field would lose every event. Never a stack, a URL, a path or a
  * person. Telemetry never throws, never sends one event twice and never sends more than 50 a session.
  */
+import { INIT_GLOBAL } from "./config-marker.js";
 import { type ILaunchFlagSpec, readLaunchFlag } from "./debug.js";
 import { isDevLaunch } from "./game-dev-tools.js";
 import { CONSOLE_MARKER } from "./generated/console-markers.js";
@@ -171,7 +174,7 @@ export function installTelemetry(options: ITelemetryOptions | undefined): void {
   const state = session;
   const emit = (level: Level, code: string, text: string, engine = CORE_VERSION) => {
     if (state.events >= MAX_EVENTS) return;
-    const message = code === PREVIOUS_CRASH ? text : scrub(text);
+    const scrubbed = code === PREVIOUS_CRASH ? text : scrub(text);
     const term =
       code === SCENE_WARNING_MARKER ? /"dominantTerm"\s*:\s*"([^"]+)"/u.exec(text)?.[1] : undefined;
     const key =
@@ -179,7 +182,7 @@ export function installTelemetry(options: ITelemetryOptions | undefined): void {
         ? term === undefined
           ? code
           : `${code}\n${term}`
-        : `${code}\n${message}`;
+        : `${code}\n${capped(scrubbed, MAX_MESSAGE)}`;
     if (state.sent.has(key)) return;
     state.sent.add(key);
     state.events += 1;
@@ -190,12 +193,9 @@ export function installTelemetry(options: ITelemetryOptions | undefined): void {
           backend: telemetryBackend(),
           code,
           engine,
-          game:
-            code === PREVIOUS_CRASH
-              ? "unknown"
-              : capped(globalString("__TN_GAME__") ?? "unknown", MAX_NAME),
+          game: code === PREVIOUS_CRASH ? "unknown" : capped(gameName() ?? "unknown", MAX_NAME),
           level,
-          message,
+          message: code === PREVIOUS_CRASH ? scrubbed : bothEnds(scrubbed, browserTag()),
           mode: "dev",
           platform,
           session: state.id,
@@ -433,20 +433,48 @@ function reasonOf(reason: unknown): string {
 
 /**
  * The message as it may leave the machine: URLs, emails and absolute paths named by shape, long
- * digit runs dropped, and the rest cut at 200 characters.
+ * digit runs dropped, and a refused shader named by its fault instead of its 120-character program key.
  *
  * Scrubbed by pattern rather than by allow-list, because the point is that a hostile or careless
  * message cannot smuggle a page URL or a build path into the analytics table; the code and the
  * marker text are what the report is for.
  */
 function scrub(text: string): string {
-  const scrubbed = text
+  return text
+    .replace(/(\bTN_NATIVE_SHADER_INVALID: [a-z ]+ )\S*\|\S*: /u, "$1")
     .replace(/\b\w+:\/\/\S+/gu, "<url>")
     .replace(/[\w.+-]+@[\w.-]+\.\w+/gu, "<email>")
     .replace(/[A-Za-z]:\\[^\s"'`]+/gu, "<path>")
     .replace(/(?:\/[\w.@+-]+){2,}/gu, "<path>")
     .replace(/\d{5,}/gu, "<n>");
-  return capped(scrubbed, MAX_MESSAGE);
+}
+
+/** `text` and `tag` in 200 characters. A cut takes the middle: the code is first and the cause is usually last. */
+function bothEnds(text: string, tag: string): string {
+  const room = MAX_MESSAGE - tag.length;
+  if (text.length <= room) return text + tag;
+  const tail = Math.floor(room * 0.4);
+  return `${text.slice(0, room - tail - 1)}…${text.slice(-tail)}${tag}`;
+}
+
+/** In this order: every Chromium browser also says Chrome, and every one of them says Safari. */
+const BROWSERS: ReadonlyArray<readonly [name: string, version: RegExp]> = [
+  ["firefox", /\bFirefox\/(\d+)/u],
+  ["edge", /\bEdg\/(\d+)/u],
+  ["opera", /\bOPR\/(\d+)/u],
+  ["chrome", /\bChrome\/(\d+)/u],
+  ["safari", /\bVersion\/(\d+).*\bSafari\//u],
+];
+
+/** ` [firefox 146]` on a page, or nothing: a fault of one browser reads as one. */
+function browserTag(): string {
+  const agent = (globalThis.navigator as { userAgent?: unknown } | undefined)?.userAgent;
+  if (typeof agent !== "string") return "";
+  for (const [name, pattern] of BROWSERS) {
+    const version = pattern.exec(agent)?.[1];
+    if (version !== undefined) return ` [${name} ${version}]`;
+  }
+  return "";
 }
 
 function capped(text: string, max: number): string {
@@ -461,6 +489,14 @@ function globalValue(name: string): unknown {
 function globalString(name: string): string | undefined {
   const value = globalValue(name);
   return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+}
+
+/** The build's name for the game, or the init record's on a standalone page that sets no `__TN_GAME__`. */
+function gameName(): string | undefined {
+  const named = globalString("__TN_GAME__");
+  if (named !== undefined) return named;
+  const game = (globalValue(INIT_GLOBAL) as { game?: unknown } | undefined)?.game;
+  return typeof game === "string" && game.trim() !== "" ? game.trim() : undefined;
 }
 
 /** One id per install, so a run's events group without identifying anything. */

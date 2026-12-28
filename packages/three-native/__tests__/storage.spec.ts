@@ -51,14 +51,22 @@ function engine() {
       sizes.set(key, Number(args[1]));
       return { key, type: 1 };
     },
-    invoke: (): EngineValue => null,
+    invoke(self, method): EngineValue {
+      if (method !== "clone") return null;
+      const key = `clone:${++next}`;
+      const array = arrays.get(self.key);
+      if (!array) throw Error("missing attribute backing");
+      arrays.set(key, array.slice());
+      sizes.set(key, sizes.get(self.key) as number);
+      return { key, type: self.type };
+    },
     get(self: IEngineRef, property: string): EngineValue {
       const array = arrays.get(self.key);
       if (property === "itemSize") return sizes.get(self.key) ?? 0;
       // The engine answers its declared ranges as canonical JSON; this stub declares none.
       if (property === "updateRanges") return "[]";
       if (property === "count")
-        return array === undefined ? 0 : array.length / (sizes.get(self.key) || 1);
+        return array === undefined ? 0 : array.length / (sizes.get(self.key) ?? 1);
       return 0;
     },
     set() {},
@@ -70,8 +78,7 @@ function engine() {
   return { runtime, arrays };
 }
 
-function tslOver(calls: ICall[], extras: Partial<ITslRuntime> = {}) {
-  const { runtime } = engine();
+function tslOver(calls: ICall[], extras: Partial<ITslRuntime> = {}, runtime = engine().runtime) {
   const { classes } = defineBrowserClasses(registry, runtime, catalog);
   let serial = 0;
   const tslRuntime: ITslRuntime = {
@@ -93,6 +100,44 @@ function tslOver(calls: ICall[], extras: Partial<ITslRuntime> = {}) {
 }
 
 describe("storage buffers on the Wasm facade", () => {
+  it("forwards an omitted storage width without inventing a stride or coercing it to null", () => {
+    const { runtime } = engine();
+    const construct = vi.spyOn(runtime, "construct");
+    const tsl = tslOver([], {}, runtime);
+    for (const name of [
+      "StorageBufferAttribute",
+      "StorageInstancedBufferAttribute",
+      "IndirectStorageBufferAttribute",
+    ]) {
+      const Attribute = tsl[name] as new (
+        input?: number | Uint32Array,
+        width?: number,
+      ) => {
+        array: ArrayLike<number>;
+        count: number;
+        itemSize?: number;
+        getX(i: number): number;
+        setX(i: number, v: number): unknown;
+      };
+      const held = new Uint32Array([3, 5, 7]);
+      for (const [value, input] of [
+        [new Attribute(), null],
+        [new Attribute(2), null],
+        [new Attribute(held), held],
+        [new Attribute(held, undefined), held],
+      ] as const) {
+        expect(value.itemSize).toBeUndefined();
+        expect(value.count).toBeNaN();
+        expect(value.getX(0)).toBeUndefined();
+        value.setX(0, 11);
+        if (input) expect(value.array).toBe(input);
+        else expect(value.array).toHaveLength(0);
+      }
+      expect(held[0]).toBe(3);
+      expect(construct.mock.calls.slice(-4).map(([, args]) => args.length)).toEqual([1, 1, 1, 1]);
+    }
+  });
+
   it("builds storage over an engine attribute of the type's own array and item size", () => {
     const tsl = tslOver([]);
     const make = tsl.instancedArray as (
@@ -117,6 +162,7 @@ describe("storage buffers on the Wasm facade", () => {
   it("sends the contents to the engine at construction so no later write-back covers a kernel's result", () => {
     const writes: string[] = [];
     const { runtime } = engine();
+    const updates = vi.spyOn(runtime, "set");
     const write = runtime.attributeWrite;
     runtime.attributeWrite = (self, array) => {
       writes.push(self.key);
@@ -142,6 +188,8 @@ describe("storage buffers on the Wasm facade", () => {
       "float",
     );
     expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatch(/^InstancedBufferAttribute:/u);
+    expect(updates).not.toHaveBeenCalledWith(expect.anything(), "needsUpdate", true);
     // Any later engine call finds nothing pending: the array is not written over the GPU copy again.
     (buffer.value as unknown as { clone(): unknown }).clone();
     expect(writes).toHaveLength(1);
@@ -154,6 +202,7 @@ describe("storage buffers on the Wasm facade", () => {
     // An edit followed by needsUpdate still reaches the engine.
     attribute.array[0] = 9;
     buffer.value.needsUpdate = true;
+    expect(updates).toHaveBeenCalledWith(expect.anything(), "needsUpdate", true);
     expect(writes).toHaveLength(2);
   });
 

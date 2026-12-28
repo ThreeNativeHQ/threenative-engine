@@ -27,6 +27,17 @@ export default defineConfig({
   external: ["react", "react-reconciler", "react-reconciler/constants.js"],
   format: ["esm"],
   target: "es2022",
+  // Keep runtime names without injecting name-setting calls that retain dev-only code
+  // in production games. Preserve pure annotations so consumers can drop unused features.
+  minify: "terser",
+  terserOptions: {
+    // tsup enables top-level mangling in module mode, including anonymous class bindings.
+    module: false,
+    compress: false,
+    keep_classnames: true,
+    keep_fnames: true,
+    format: { comments: "some", preserve_annotations: true },
+  },
   dts: true,
   sourcemap: false,
   clean: true,

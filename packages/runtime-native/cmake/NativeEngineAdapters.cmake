@@ -69,8 +69,10 @@ endfunction()
 add_executable(tn-native-engine-v8-test EXCLUDE_FROM_ALL tests/native-engine/v8_adapter_test.cpp)
 target_link_libraries(tn-native-engine-v8-test PRIVATE tn_adapter_v8)
 target_include_directories(tn-native-engine-v8-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine)
+target_compile_definitions(tn-native-engine-v8-test PRIVATE
+    TN_RING_FUZZ_JS="${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/ring_fuzz.js")
 tn_adapter_v8_executable(tn-native-engine-v8-test)
-foreach(case animation_tick gc_telemetry template_material template_bounds template_ranges handles fast_paths structure_stamp crossing_histogram collect_visits native_matrix_world native_projection_report unsupported gc_release runtime_churn crossing_bench scene raycaster_lod object_raycast pose_history catalog_coverage callback_cycle wrapper_lifetime tsl_api uniform_value mrt_node fog_node node_material_fragment node_materials skeletal attribute_arrays geometry_lifecycle material_slots js_math js_math_views js_math_members)
+foreach(case animation_tick animation_pose gc_telemetry template_material template_bounds template_ranges handles fast_paths structure_stamp crossing_histogram collect_visits native_matrix_world native_projection_report unsupported gc_release runtime_churn crossing_bench scene raycaster_lod object_raycast pose_history catalog_coverage callback_cycle wrapper_lifetime object_rings object_ring_fuzz tsl_api uniform_value mrt_node fog_node node_material_fragment node_materials skeletal attribute_arrays geometry_lifecycle material_slots js_math js_math_views js_math_members)
     add_test(NAME native_engine_v8_${case} COMMAND tn-native-engine-v8-test ${case})
     set_tests_properties(native_engine_v8_${case} PROPERTIES LABELS "native-engine")
 endforeach()
@@ -174,6 +176,15 @@ if(TN_ENABLE_NATIVE_PHYSICS AND TARGET threenative-native-physics)
     target_compile_definitions(tn-native-engine-player-v8 PRIVATE TN_PLAYER_NATIVE_PHYSICS=1)
 endif()
 tn_adapter_v8_executable(tn-native-engine-player-v8)
+# The player's own V8 handle table, on the contract test the legacy host runs.
+if(NOT TN_PS4)
+    add_executable(tn-native-engine-player-handle-test EXCLUDE_FROM_ALL tests/handle_lifetime_test.cpp src/js/engine_factory.cpp)
+    target_compile_definitions(tn-native-engine-player-handle-test PRIVATE MYSTRAL_JS_V8=1)
+    target_link_libraries(tn-native-engine-player-handle-test PRIVATE tn_player_v8_services)
+    tn_adapter_v8_executable(tn-native-engine-player-handle-test)
+    add_test(NAME native_engine_player_handle_lifetime COMMAND tn-native-engine-player-handle-test v8)
+    set_tests_properties(native_engine_player_handle_lifetime PROPERTIES LABELS "native-engine")
+endif()
 # Both tests run the host's node against the player binary; on PS4 the target is a cross-compiled
 # archive, so there is nothing here to run.
 if(TN_NODE_EXECUTABLE AND NOT TN_PS4)
@@ -193,6 +204,24 @@ if(TN_NODE_EXECUTABLE AND NOT TN_PS4)
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-attribute-source.mjs
             $<TARGET_FILE:tn-native-engine-player-v8>)
     set_tests_properties(native_engine_player_attribute_source PROPERTIES LABELS "native-engine")
+    # setMatrixAt, `attribute.array` and the source array in one frame: the partial upload loses none of them.
+    add_test(NAME native_engine_player_item_writes
+        COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-item-writes.mjs
+            $<TARGET_FILE:tn-native-engine-player-v8>)
+    set_tests_properties(native_engine_player_item_writes PROPERTIES LABELS "native-engine")
+    # onFrameUpdate once in a frame, onRenderUpdate with its own camera, and the main camera last.
+    add_test(NAME native_engine_player_uniform_hooks
+        COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-uniform-hooks.mjs
+            $<TARGET_FILE:tn-native-engine-player-v8>)
+    set_tests_properties(native_engine_player_uniform_hooks PROPERTIES LABELS "native-engine")
+    add_test(NAME native_engine_player_exports
+        COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-exports.mjs
+            $<TARGET_FILE:tn-native-engine-player-v8>)
+    set_tests_properties(native_engine_player_exports PROPERTIES LABELS "native-engine")
+    add_test(NAME native_engine_player_attribute_reads
+        COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-attribute-reads.mjs
+            $<TARGET_FILE:tn-native-engine-player-v8>)
+    set_tests_properties(native_engine_player_attribute_reads PROPERTIES LABELS "native-engine")
     add_test(NAME native_engine_player_surface_size
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-surface-size.mjs
             $<TARGET_FILE:tn-native-engine-player-v8>)
@@ -251,16 +280,11 @@ if(TN_PNPM_EXECUTABLE)
         COMMAND ${TN_PNPM_EXECUTABLE} --filter @threenative/three-native exec tsx tests/compatibility/run-native.ts
             --driver $<TARGET_FILE:tn-native-engine-v8-fixture-driver> --only "scene-*"
             --out ${CMAKE_CURRENT_BINARY_DIR}/v8_scene.json)
-    # Math through JS: two rows stay blocked by the C ABI's Frustum.planes, an array of member
-    # objects the binding Value cannot carry yet. Every other math row passes through V8; a new
-    # blocked row changes the line and any FAIL row fails the test.
+    # Math through JS: every row passes through V8, and a blocked or failed row fails the test.
     add_test(NAME native_engine_v8_math_fixtures
         COMMAND ${TN_PNPM_EXECUTABLE} --filter @threenative/three-native exec tsx tests/compatibility/run-native.ts
-            --driver $<TARGET_FILE:tn-native-engine-v8-fixture-driver> --only "math-*" --allow-blocked
+            --driver $<TARGET_FILE:tn-native-engine-v8-fixture-driver> --only "math-*"
             --out ${CMAKE_CURRENT_BINARY_DIR}/v8_math.json)
-    set_tests_properties(native_engine_v8_math_fixtures PROPERTIES
-        PASS_REGULAR_EXPRESSION "ALLOWED_BLOCKED math-core-constructors, math-primitives-frustum\n"
-        FAIL_REGULAR_EXPRESSION "(^|\n)FAIL ")
     set_tests_properties(native_engine_v8_scene_fixtures native_engine_v8_math_fixtures PROPERTIES LABELS "native-engine")
     # The native Shape, ShapeGeometry and ExtrudeGeometry through JS, options objects included.
     add_test(NAME native_engine_v8_shape_fixtures
@@ -285,6 +309,11 @@ if(TN_NODE_EXECUTABLE)
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-textures.mjs
             $<TARGET_FILE:tn-native-engine-player-v8>)
     set_tests_properties(native_engine_player_textures PROPERTIES LABELS "native-engine")
+    # A web game's own loading code: fetch and models over the package, scene lookups, class statics.
+    add_test(NAME native_engine_player_web_loading
+        COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-web-loading.mjs
+            $<TARGET_FILE:tn-native-engine-player-v8>)
+    set_tests_properties(native_engine_player_web_loading PROPERTIES LABELS "native-engine")
     # Without a playtest runner the player's clock follows real time (headless GPU, no window).
     add_test(NAME native_engine_player_free_run
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-free-run.mjs
@@ -313,6 +342,29 @@ if(TN_NODE_EXECUTABLE)
             COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-overlay.mjs
                 $<TARGET_FILE:tn-native-engine-player-v8>)
         set_tests_properties(native_engine_player_ui_overlay PROPERTIES LABELS "native-engine" TIMEOUT 300)
+        # Where WPE WebKit is installed, the default is its page, with its pictures on the graphics card.
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            pkg_check_modules(TN_WPE_WEBKIT QUIET "wpe-webkit-2.0>=2.54")
+        endif()
+        if(TN_WPE_WEBKIT_FOUND)
+            add_test(NAME native_engine_player_ui_overlay_shared
+                COMMAND ${CMAKE_COMMAND} -E env TN_UI_PAGE_ENGINE=wpe TN_UI_PICTURES=shared
+                    ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-overlay.mjs
+                    $<TARGET_FILE:tn-native-engine-player-v8>)
+            set_tests_properties(native_engine_player_ui_overlay_shared PROPERTIES LABELS "native-engine" TIMEOUT 300)
+        endif()
+        add_test(NAME native_engine_player_ui_video
+            COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-video.mjs
+                $<TARGET_FILE:tn-native-engine-player-v8>)
+        set_tests_properties(native_engine_player_ui_video PROPERTIES LABELS "native-engine" TIMEOUT 300)
+        add_test(NAME native_engine_player_ui_upload
+            COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-upload.mjs
+                $<TARGET_FILE:tn-native-engine-player-v8>)
+        set_tests_properties(native_engine_player_ui_upload PROPERTIES LABELS "native-engine" TIMEOUT 300)
+        add_test(NAME native_engine_player_start_screen
+            COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-start-screen.mjs
+                $<TARGET_FILE:tn-native-engine-player-v8>)
+        set_tests_properties(native_engine_player_start_screen PROPERTIES LABELS "native-engine" TIMEOUT 300)
     endif()
     # A person's keys, mouse and wheel reach the game: real X11 events (xdotool, XTEST) on the player's window under
     # its own Xvfb, not the playtest mailbox. The second run has the web HUD overlay attached.
@@ -322,11 +374,49 @@ if(TN_NODE_EXECUTABLE)
             COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-real-input.mjs
                 $<TARGET_FILE:tn-native-engine-player-v8>)
         set_tests_properties(native_engine_player_real_input PROPERTIES LABELS "native-engine" TIMEOUT 300)
+        # Switching to another window and back keeps mouse look, and ends the game's pointer capture on the way.
+        add_test(NAME native_engine_player_focus_input
+            COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-focus-input.mjs
+                $<TARGET_FILE:tn-native-engine-player-v8>)
+        set_tests_properties(native_engine_player_focus_input PROPERTIES LABELS "native-engine" TIMEOUT 300)
         if(TN_ENGINE_PLAYER_UI_OVERLAY)
+            add_test(NAME native_engine_player_ui_keyboard
+                COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-keyboard.mjs
+                    $<TARGET_FILE:tn-native-engine-player-v8>)
+            set_tests_properties(native_engine_player_ui_keyboard PROPERTIES LABELS "native-engine" TIMEOUT 300)
+            add_test(NAME native_engine_player_ui_latency
+                COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-latency.mjs
+                    $<TARGET_FILE:tn-native-engine-player-v8>)
+            # It measures CPU and answer times, so nothing else runs beside it.
+            set_tests_properties(native_engine_player_ui_latency PROPERTIES LABELS "native-engine" TIMEOUT 300 RUN_SERIAL TRUE)
+            # The page follows the window's size.
+            add_test(NAME native_engine_player_ui_resize
+                COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-resize.mjs
+                    $<TARGET_FILE:tn-native-engine-player-v8>)
+            set_tests_properties(native_engine_player_ui_resize PROPERTIES LABELS "native-engine" TIMEOUT 300)
+            # A select list opens in the page, and the game outlives its page.
+            add_test(NAME native_engine_player_ui_select
+                COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-select.mjs
+                    $<TARGET_FILE:tn-native-engine-player-v8>)
+            set_tests_properties(native_engine_player_ui_select PROPERTIES LABELS "native-engine" TIMEOUT 300)
+            # A stop of the whole process group is no page that died.
+            add_test(NAME native_engine_player_ui_quit
+                COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-quit.mjs
+                    $<TARGET_FILE:tn-native-engine-player-v8>)
+            set_tests_properties(native_engine_player_ui_quit PROPERTIES LABELS "native-engine" TIMEOUT 300)
+            # The game does not wait for the page while GStreamer reads its plugins for the first time.
+            add_test(NAME native_engine_player_ui_start
+                COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-start.mjs
+                    $<TARGET_FILE:tn-native-engine-player-v8>)
+            set_tests_properties(native_engine_player_ui_start PROPERTIES LABELS "native-engine" TIMEOUT 300)
             add_test(NAME native_engine_player_real_input_ui
                 COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-real-input.mjs
                     $<TARGET_FILE:tn-native-engine-player-v8> --ui)
             set_tests_properties(native_engine_player_real_input_ui PROPERTIES LABELS "native-engine" TIMEOUT 300)
+            add_test(NAME native_engine_player_focus_input_ui
+                COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-focus-input.mjs
+                    $<TARGET_FILE:tn-native-engine-player-v8> --ui)
+            set_tests_properties(native_engine_player_focus_input_ui PROPERTIES LABELS "native-engine" TIMEOUT 300)
         endif()
     endif()
     add_test(NAME native_engine_player_async_bridge
@@ -338,6 +428,11 @@ if(TN_NODE_EXECUTABLE)
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-compile-reentry.mjs
             $<TARGET_FILE:tn-native-engine-player-v8>)
     set_tests_properties(native_engine_player_compile_reentry PROPERTIES LABELS "native-engine")
+    # A warm-up before the first render() compiles the pipelines that the game's RenderPipeline draws.
+    add_test(NAME native_engine_player_warm_post_pipelines
+        COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-warm-post-pipelines.mjs
+            $<TARGET_FILE:tn-native-engine-player-v8>)
+    set_tests_properties(native_engine_player_warm_post_pipelines PROPERTIES LABELS "native-engine")
     # Canvas2D exists only when Skia is staged (download-deps --only skia); without it the player answers null by design.
     if(TARGET skia::skia)
         # A game's 2D canvas draws into a CanvasTexture (Midway's gun steel was flat near-white without it).
@@ -360,6 +455,16 @@ if(TN_NODE_EXECUTABLE)
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-target-draw-present.mjs
             $<TARGET_FILE:tn-native-engine-player-v8>)
     set_tests_properties(native_engine_player_target_draw_present PROPERTIES LABELS "native-engine")
+    # The poll of an open compile does not wait for the render thread in each frame (Xvfb, real window).
+    add_test(NAME native_engine_player_compile_overlap
+        COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-compile-overlap.mjs
+            $<TARGET_FILE:tn-native-engine-player-v8>)
+    set_tests_properties(native_engine_player_compile_overlap PROPERTIES LABELS "native-engine")
+    # A material and a shadow caster added after the loading cover compile beside the frame, not in it (Xvfb, real window).
+    add_test(NAME native_engine_player_late_pipelines
+        COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-late-pipelines.mjs
+            $<TARGET_FILE:tn-native-engine-player-v8>)
+    set_tests_properties(native_engine_player_late_pipelines PROPERTIES LABELS "native-engine")
     # PRD-551: QuadMesh into RenderTargets and readRenderTargetPixelsAsync on the real player (headless GPU).
     add_test(NAME native_engine_player_render_target
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-render-target.mjs
@@ -424,6 +529,13 @@ if(TN_NODE_EXECUTABLE)
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-crossing-budget.mjs
             $<TARGET_FILE:tn-native-engine-player-v8>)
     set_tests_properties(native_engine_player_crossing_budget PROPERTIES LABELS "native-engine" TIMEOUT 300)
+    # The JS handles host bindings make end with the frame: none is a garbage collection root after it.
+    if(TN_ENABLE_NATIVE_PHYSICS)
+        add_test(NAME native_engine_player_handles
+            COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-handles.mjs
+                $<TARGET_FILE:tn-native-engine-player-v8>)
+        set_tests_properties(native_engine_player_handles PROPERTIES LABELS "native-engine" TIMEOUT 180)
+    endif()
     # PRD-573 v1.11 step 3: core's projection with the host seam against core's JS mirror (`renderer.projection: "js"`),
     # both drawn by the player into a render target and compared pixel by pixel, and their draw lists on the player's frame.
     add_test(NAME native_engine_player_host_projection

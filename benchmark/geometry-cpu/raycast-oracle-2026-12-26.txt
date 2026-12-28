@@ -1,0 +1,34 @@
+raycaster: 107 rays, 37 hits, 0 differ
+BVH oracle: 2048 rays, 950 hit rays, 1098 miss rays, 0 differ
+Direct vertex reads: 44 hits
+Direct vertex reads: 0 differ
+BVH invalidation and morph fallback: 0 differ
+Subtree BVH tie: 4 hits, tie meshes 4
+Subtree BVH cost: 6 / 155 meshes, 2 / 2 triangles (1 hits)
+Subtree BVH oracle: 0 differ
+BVH cost: 4 / 20000 triangles (0.0200%)
+BVH benchmark brute: 1000 rays, 5406.975 ms, 19120000 triangles, 840 hits
+BVH benchmark cached: 1000 rays, 3.975 ms, 7384 triangles, 840 hits
+lod: 72 cases, 0 differ
+nextUp/nextDown: 526 patterns, 523 oracle comparisons
+Edge ray bounds: 28 rays, 65 hits
+nextUp/nextDown and edge ray bounds: 0 differ
+Subtree BVH invalidation: 20 leaves, 3 moves, 1 free
+Subtree BVH invalidation: 0 differ
+raycaster: 107 rays, 37 hits, 0 differ
+BVH oracle: 2048 rays, 950 hit rays, 1098 miss rays, 0 differ
+Direct vertex reads: 44 hits
+Direct vertex reads: 0 differ
+BVH invalidation and morph fallback: 0 differ
+Subtree BVH tie: 4 hits, tie meshes 4
+Subtree BVH cost: 6 / 155 meshes, 2 / 2 triangles (1 hits)
+Subtree BVH oracle: 0 differ
+BVH cost: 4 / 20000 triangles (0.0200%)
+BVH benchmark brute: 1000 rays, 5227.610 ms, 19120000 triangles, 840 hits
+BVH benchmark cached: 1000 rays, 2.133 ms, 7384 triangles, 840 hits
+lod: 72 cases, 0 differ
+nextUp/nextDown: 526 patterns, 523 oracle comparisons
+Edge ray bounds: 28 rays, 65 hits
+nextUp/nextDown and edge ray bounds: 0 differ
+Subtree BVH invalidation: 20 leaves, 3 moves, 1 free
+Subtree BVH invalidation: 0 differ

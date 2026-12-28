@@ -47,6 +47,7 @@ import {
 import { BUILD_REPORT_SUFFIX, measureTreeBytes, writeBuildReport } from "./buildReport.js";
 import { writeCompressionSidecars } from "./compress.js";
 import { type IResolvedThreeNativeConfig, loadConfig } from "./config.js";
+import { KERNEL_FORM_VARIABLE } from "./kernels.js";
 import {
   type INativeCssFinding,
   describeNativeCssFindings,
@@ -91,9 +92,14 @@ function packageRoot(cwd: string, packageName: string): string {
   }
 }
 
-async function run(command: string, args: readonly string[], cwd: string): Promise<void> {
+async function run(
+  command: string,
+  args: readonly string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(command, [...args], { cwd, stdio: "inherit" });
+    const child = spawn(command, [...args], { cwd, env, stdio: "inherit" });
     child.once("error", reject);
     child.once("exit", (code) => {
       if (code === 0) resolve();
@@ -565,6 +571,23 @@ function announceProfile(config: IResolvedThreeNativeConfig): void {
 
 /** The one UI entry every target mounts. Convention, not configuration. */
 const UI_ENTRY = path.join("src", "ui", "main.tsx");
+
+/** What a project with no UI entry loses. One text for `threenative()`, the native build and doctor. */
+export const UI_ENTRY_MISSING =
+  "TN_UI_ENTRY_MISSING: src/ui/main.tsx does not exist, so its menu and HUD would show on web only: a native build has no page to load for them.";
+export const UI_ENTRY_FIX =
+  'Move the UI to src/ui/ and mount it from src/ui/main.tsx, as every kit does (agent-docs/references/webview-ui.md), or set ui.renderer to "native" for a UI drawn in the scene.';
+
+/**
+ * Names on every `vite` run the mistake a native build finds last: a menu and HUD that live in
+ * `index.html` or DOM calls. It warns, because a scaffolded game that ships on web only works; the
+ * native build refuses it (`buildUi`).
+ */
+export function warnUiEntry(cwd: string, renderer: string): void {
+  if (renderer !== "native" && !existsSync(path.join(cwd, UI_ENTRY)))
+    console.warn(`${UI_ENTRY_MISSING} ui.renderer is "${renderer}". ${UI_ENTRY_FIX}`);
+}
+
 /**
  * The generated entry page, written into the Vite root rather than under `.threenative/build/`.
  *
@@ -597,9 +620,7 @@ export async function buildUi(cwd: string, config: IResolvedThreeNativeConfig): 
   try {
     if (!(await stat(entry)).isFile()) throw new Error("not a file");
   } catch {
-    throw new Error(
-      `TN_UI_ENTRY_MISSING: ui.renderer is "${config.ui.renderer}" but ${UI_ENTRY} does not exist. It is the entry every platform's web view loads, and the file the native-css renderer imports its stylesheet from; create it, or set ui.renderer to "native".`,
-    );
+    throw new Error(`${UI_ENTRY_MISSING} ui.renderer is "${config.ui.renderer}". ${UI_ENTRY_FIX}`);
   }
   const buildRoot = path.join(cwd, ".threenative", "build");
   await mkdir(buildRoot, { recursive: true });
@@ -633,7 +654,57 @@ export async function buildUi(cwd: string, config: IResolvedThreeNativeConfig): 
   const generatedPage = path.join(output, path.basename(page));
   const index = path.join(output, "index.html");
   await rename(generatedPage, index);
+  // The native-css renderer takes the stylesheets alone and resolves their files itself.
+  if (config.ui.renderer === "web") await shipNamedPublicFiles(output, assetRoot(cwd, config));
   return output;
+}
+
+/**
+ * Copy the `public/` files the built UI names, and point the UI at the copies.
+ *
+ * The UI build leaves `publicDir` out, because a HUD page must not carry the game's models a second
+ * time. A start screen still shows its picture, plays its music and opens its film from there, and
+ * the web view serves this directory alone. So a quoted address (`"/title/logo.webp"`) ships that
+ * file, and the fixed part of a computed one (`"/title/film-" + i`) ships every file it can begin.
+ * The address becomes relative, because Android serves this page from `/ui/`.
+ */
+async function shipNamedPublicFiles(output: string, publicRoot: string): Promise<void> {
+  if (!existsSync(publicRoot)) return;
+  const files = (await readdir(publicRoot, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      path.relative(publicRoot, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"),
+    );
+  const shipped = new Set<string>();
+  for (const entry of await readdir(output, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !/\.(?:css|html|js)$/u.test(entry.name)) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    // A stylesheet resolves an address from its own place, and a script from the page's.
+    const base = entry.name.endsWith(".css")
+      ? `${path.relative(entry.parentPath, output).split(path.sep).join("/") || "."}/`
+      : "./";
+    const text = await readFile(file, "utf8");
+    // At least one folder or a full file name: "/" alone begins every file. An address inside a Tailwind
+    // class (`bg-[url(/title/bar.webp)]`) is part of a name, and its style rule carries the real one.
+    const named = text.replace(
+      /(?<=["'`(])(?<!\[[^\s\]"'`]*url\(["']?)\/([\w@.-][\w@./-]*)/gu,
+      (address, name: string) => {
+        const matches = files.includes(name)
+          ? [name]
+          : name.includes("/")
+            ? files.filter((candidate) => candidate.startsWith(name))
+            : [];
+        for (const match of matches) shipped.add(match);
+        return matches.length === 0 ? address : `${base}${name}`;
+      },
+    );
+    if (named !== text) await writeFile(file, named);
+  }
+  for (const name of shipped) {
+    const target = path.join(output, name);
+    await mkdir(path.dirname(target), { recursive: true });
+    await copyFile(path.join(publicRoot, name), target);
+  }
 }
 
 /**
@@ -1086,8 +1157,7 @@ function uiBuildDriver(cwd: string, page: string, output: string, cssSourcemaps 
     // `publicDir` into every build it runs, and this output is packaged *beside* the game's own
     // assets — so every model, texture and sound shipped twice. One game's APK came to 361 MB, of
     // which 97.6 MB was a second copy of its own 97.3 MB asset directory, six copies of one 11 MB
-    // weapon among them. Nothing in `src/ui/` reads those files; it reaches the game through
-    // published state and intents.
+    // weapon among them. `shipNamedPublicFiles` adds the few that the UI itself names.
     "    publicDir: false,",
     // One React, one ReactDOM, whatever the import graph looks like. The UI entry resolves its
     // peers beside the game while a linked package — `@threenative/ui`, or anything else pnpm
@@ -1519,6 +1589,8 @@ async function bundleNative(
         : []),
     ],
     cwd,
+    // An engine without WebAssembly gets the game's C++ kernels as JavaScript (PRD-1029).
+    { ...process.env, [KERNEL_FORM_VARIABLE]: nativeBackend ? "js" : "wasm" },
   );
   return output;
 }

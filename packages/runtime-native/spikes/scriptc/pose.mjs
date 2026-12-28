@@ -17,6 +17,7 @@ export function stagePose(out, source) {
     "staticSphereRadius",
     "rawBounds",
     "createEnvelope",
+    "emptyResult",
     "addSkinnedMesh",
     "dominantSkinIndex",
   ];
@@ -28,10 +29,8 @@ export function stagePose(out, source) {
     .replaceAll('ReturnType<Mesh["geometry"]["getAttribute"]>', "BufferAttribute")
     .replace(
       "const skinned = asSkinnedMesh(mesh);",
-      'if (!(mesh instanceof SkinnedMesh) || !mesh.geometry.hasAttribute("skinIndex") || !mesh.geometry.hasAttribute("skinWeight")) return false;',
+      'if (!(mesh instanceof SkinnedMesh) || !mesh.geometry.hasAttribute("skinIndex") || !mesh.geometry.hasAttribute("skinWeight")) return undefined;',
     )
-    .replace("addSkinnedMesh(mesh: Mesh,", "addSkinnedMesh(mesh: Object3D,")
-    .replace("addSkinnedMesh(mesh, radii,", "addSkinnedMesh(object, radii,")
     .replaceAll(/\bskinned\b/gu, "mesh");
   const boneMethods = ["IBoneContactReport","boneContact","bonesIn", "requireBone", "preserveScale", "skeletonBones", "attachToBone"];
   const skeleton = source("skeleton")
@@ -55,6 +54,9 @@ export function stagePose(out, source) {
     .filter((s) => !s.getText().startsWith("import "))
     .map((s) => s.getText())
     .join("\n")
+    // ScriptW has per-model grounding. Use the core fallback after validating the whole batch.
+    .replace(/const clearances = groundSnapApplyAllNative\([\s\S]*?\n {4}\}\);/u,
+      "for (const { snap, group, surfaceY, dt } of requests) snap.apply(group, surfaceY, dt);")
     .replace(
       /const nativeClearance =[\s\S]*?const lowest = posedBounds\(this.model, this.meshes\).min\[1\];/u,
       "const nativeClearance = this.applyNative(group, surfaceY, dt);\n    if (nativeClearance !== undefined) {\n      this.clearance = nativeClearance;\n      return;\n    }\n    const lowest = this.minimum();",
@@ -117,10 +119,10 @@ export function stagePose(out, source) {
  function syncSkinBindings(root:Object3D):void{
  root.traverse((mesh)=>{if(mesh instanceof SkinnedMesh && mesh.bindMode==="attached")mesh.updateMatrixWorld(true)});
  }
- function preciseMinimumY(meshes:readonly Object3D[]):number {
+ function preciseMinimumY(meshes:readonly Object3D[],skinnedMinimum=Number.POSITIVE_INFINITY):number {
    const box=new Box3();
    for(const mesh of meshes) {syncSkinBindings(mesh);box.expandByObject(mesh,true)}
-   const y=box.min.y;
+   const y=Math.min(box.min.y,skinnedMinimum);
    if(!Number.isFinite(y))throw new Error("posedBounds could not measure any mesh geometry.");
    return y;
  }

@@ -163,6 +163,8 @@ interface IBatched {
 /** What the mirror last knew about a source, so an unchanged source costs a compare and no work. */
 interface ISourceState {
   readonly matrixWorld: Matrix4;
+  /** The batch's previous matrix of this source equals its current one, so it needs no write. */
+  settled?: boolean;
   visible: boolean;
   geometry: BufferGeometry | undefined;
   material: Material | Material[] | undefined;
@@ -1297,12 +1299,13 @@ export class ProjectionMirror {
         setBatchedMeshMatrixWithVelocity(target.mesh, slot, mesh.matrixWorld, previousMatrix);
       } else target.mesh.setMatrixAt(slot, mesh.matrixWorld);
       state.matrixWorld.copy(mesh.matrixWorld);
+      state.settled = false;
       state.visible = visible;
       target.mesh.setVisibleAt(slot, visible);
-    } else if (this.#velocityEnabled) {
-      const previousMatrix =
-        newSlot || (!state.visible && visible) ? mesh.matrixWorld : state.matrixWorld;
-      setBatchedMeshPreviousMatrix(target.mesh, slot, previousMatrix);
+    } else if (this.#velocityEnabled && state.settled !== true) {
+      // Once after a move: a batch at rest is not written, and so not uploaded, in each frame.
+      setBatchedMeshPreviousMatrix(target.mesh, slot, state.matrixWorld);
+      state.settled = true;
     }
     state.geometry = mesh.geometry;
     state.material = mesh.material;

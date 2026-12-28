@@ -76,6 +76,8 @@ bool Mailbox::poll(inspect::Endpoint& endpoint) {
         if (requestPath_.empty() || !fs::exists(requestPath_, ignored))
             return false;
         // The request is consumed by deleting it, so the runner's next write is never read twice.
+        // An empty file is one the runner has opened and not filled yet: it stays for the next poll.
+        if (fs::file_size(requestPath_, ignored) == 0) return false;
         frame = readFile(requestPath_, inspect::Endpoint::kMaxPayloadBytes);
         fs::remove(requestPath_, ignored);
         if (frame.empty())

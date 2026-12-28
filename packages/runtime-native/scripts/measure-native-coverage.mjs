@@ -601,6 +601,81 @@ ${sanitizerGeneratedEnd}
 `;
 }
 
+export function sanitizerJobs(requested = process.env.CMAKE_BUILD_PARALLEL_LEVEL) {
+  if (requested === undefined) return "6";
+  if (!/^[1-9]\d*$/u.test(requested) || !Number.isSafeInteger(Number(requested))) {
+    throw new Error("CMAKE_BUILD_PARALLEL_LEVEL must be a positive integer");
+  }
+  return requested;
+}
+
+export function requireSanitizedTests(inventory, lane) {
+  const count = inventory.filter(({ properties }) =>
+    properties?.some(({ name, value }) => name === "LABELS" && value.includes("native-engine")),
+  ).length;
+  if (count === 0) throw new Error(`${lane} lane registered zero native-engine tests`);
+  return count;
+}
+
+export const engineSanitizerLanes = [
+  { name: "asan", option: "-DTN_ENGINE_SANITIZE=ON" },
+  { name: "tsan", option: "-DTN_ENGINE_TSAN=ON" },
+];
+
+// The owned engine (src/engine) under ASan+UBSan, then TSan: two trees, one bounded job count.
+export function runEngineSanitizers({ execute = run, listTests = ctestInventory } = {}) {
+  if (process.platform === "win32") {
+    throw new Error("native engine sanitizer lane requires a Clang or GCC desktop host");
+  }
+  const cmake = resolveCmake();
+  const ctest = resolveCtest(cmake);
+  const jobs = sanitizerJobs();
+  const env = {
+    ...process.env,
+    ASAN_OPTIONS: "abort_on_error=1:halt_on_error=1",
+    UBSAN_OPTIONS: "halt_on_error=1:print_stacktrace=1",
+    TSAN_OPTIONS: "halt_on_error=1:second_deadlock_stack=1",
+  };
+  return engineSanitizerLanes.map(({ name, option }) => {
+    const buildDirectory = join(runtimeRoot, "build", `native-engine-${name}`);
+    execute(
+      cmake,
+      [
+        "-S",
+        runtimeRoot,
+        "-B",
+        buildDirectory,
+        "-G",
+        "Ninja",
+        "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
+        "-DTN_ENGINE_CORE_ONLY=ON",
+        option,
+      ],
+      { timeout: 900_000 },
+    );
+    execute(
+      cmake,
+      ["--build", buildDirectory, "--target", "all", "tn-native-engine-core-tests", "--parallel", jobs],
+      { timeout: 3_600_000 },
+    );
+    const tests = requireSanitizedTests(listTests(buildDirectory, ctest), name);
+    const output = execute(
+      ctest,
+      [
+        "--test-dir",
+        buildDirectory,
+        "--label-regex",
+        "native-engine",
+        "--no-tests=error",
+        "--output-on-failure",
+      ],
+      { env, timeout: 1_800_000 },
+    );
+    console.info(output);
+    return { lane: name, tests };
+  });
+}
+
 export function runNativeSanitizers({ recordPath } = {}) {
   if (process.platform === "win32") {
     throw new Error("native sanitizer lane currently requires a Clang or GCC desktop host");
@@ -633,6 +708,7 @@ export function runNativeSanitizers({ recordPath } = {}) {
       "--target",
       "threenative-native-sanitizer-tests",
       "--parallel",
+      sanitizerJobs(),
       "--",
       "-s",
     ],
@@ -960,7 +1036,8 @@ export function measureNativeCoverage({ recordPath = defaultRecord } = {}) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv.includes("--sanitizers")) runNativeSanitizers();
+  if (process.argv.includes("--engine-sanitizers")) runEngineSanitizers();
+  else if (process.argv.includes("--sanitizers")) runNativeSanitizers();
   else if (process.argv.includes("--ctest")) runNativeCtest();
   else measureNativeCoverage();
 }

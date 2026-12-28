@@ -99,6 +99,27 @@ binary.onmessage = (event) => {
 const binaryInput = new Uint8Array([3, 1, 4, 1]).buffer;
 binary.postMessage({ buffer: binaryInput }, [binaryInput]);
 
+// --- largeBinaryRoundTrip -------------------------------------------------------------------
+// A decoded texture is some megabytes. Each view keeps its type and its own range of the buffer.
+const large = new Worker(blobUrl(`
+  self.onmessage = (event) => { postMessage(event.data); };
+`));
+globalThis.__largeResult = null;
+globalThis.__largeMs = 0;
+const largeBytes = new Uint8Array(8 << 20);
+for (let i = 0; i < largeBytes.length; i += 1) largeBytes[i] = (i * 31) & 255;
+large.onmessage = (event) => {
+  const { bytes, floats, view, none } = event.data;
+  let same = bytes.length === largeBytes.length;
+  for (let i = 0; same && i < bytes.length; i += 1) same = bytes[i] === largeBytes[i];
+  __largeResult = same && floats instanceof Float32Array && floats.join() === "2.5,-3" &&
+    view instanceof DataView && view.byteLength === 3 && view.getUint8(0) === largeBytes[5] && none.byteLength === 0;
+};
+const largeStart = performance.now();
+large.postMessage({ bytes: largeBytes, floats: new Float32Array([1, 2.5, -3]).subarray(1),
+  view: new DataView(largeBytes.buffer, 5, 3), none: new ArrayBuffer(0) });
+__largeMs = performance.now() - largeStart;
+
 // --- wasmPromiseTasksAfterMessage -----------------------------------------------------------
 const promised = new Worker(blobUrl(`
   self.addEventListener("message", (event) => {
@@ -189,6 +210,9 @@ globalThis.__settle = () => {
     __binaryResult.typed === true;
   record("binaryCloneAndWorkerEventListener", binaryOk, binaryOk ? "" : JSON.stringify(__binaryResult));
 
+  record("largeBinaryRoundTrip", __largeResult === true, "value=" + String(__largeResult));
+  console.log("WORKER_POST_8MB_MS " + __largeMs.toFixed(2));
+
   record(
     "wasmPromiseTasksAfterMessage",
     __promiseResult === true,
@@ -224,6 +248,7 @@ globalThis.__ready = () =>
   __fifoSeen.length === 6 &&
   __echoed !== null &&
   __binaryResult !== null &&
+  __largeResult !== null &&
   __promiseResult !== null &&
   __topLevelError !== null &&
   __handlerError !== null &&
@@ -347,6 +372,43 @@ int main() {
         return 1;
     }
     std::cout << "WORKER_CONTRACT registryReopensForASecondRuntime PASS" << std::endl;
+
+    second.reset();
+
+    // Every message a worker receives makes engine handles (the object, its type, its JSON text).
+    // The loop must release them each turn, or the worker keeps the text of every message.
+    {
+        mystral::workers::WorkerThread worker(
+            900, "self.onmessage = (event) => { postMessage({ n: event.data.length }); };");
+        worker.start();
+        const std::string json = "\"" + std::string(64 * 1024, 'x') + "\"";
+        const auto roundTrips = [&](int count) {
+            for (int i = 0; i < count; ++i) {
+                worker.postMessage(std::vector<uint8_t>(json.begin(), json.end()));
+            }
+            const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+            int replies = 0;
+            while (replies < count && std::chrono::steady_clock::now() < limit) {
+                if (worker.hasMessages()) {
+                    worker.popMessage();
+                    ++replies;
+                } else {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+            }
+            // The reply is posted inside the turn; give the turn time to end.
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            return replies == count;
+        };
+        const bool warm = roundTrips(1);
+        const auto before = worker.waitStats().outstandingHandles;
+        const bool all = roundTrips(200);
+        const auto after = worker.waitStats().outstandingHandles;
+        const bool flat = warm && all && after <= before;
+        std::cout << "[worker-handles] before=" << before << " after=" << after << std::endl;
+        std::cout << "WORKER_CONTRACT handleCountStaysFlat " << (flat ? "PASS" : "FAIL") << std::endl;
+        if (!flat) return 1;
+    }
 
     std::cout << "[worker-production] every worker contract held" << std::endl;
     return 0;

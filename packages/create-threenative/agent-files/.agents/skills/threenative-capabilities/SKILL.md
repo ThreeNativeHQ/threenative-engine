@@ -57,7 +57,8 @@ prompt (`TN_DISCOVERY_GATE=off` opts out).
    Record installed capabilities and binding constraints. Do not reinvent an applicable built-in
    returned by lookup (`WorldEnvironment` SSR/bloom, `createSpringArm`, `InstancedBatch`,
    `GroundSnap`): use it instead of hand-rolling reflection quads or custom camera springs. A
-   `verdict: "none"` means game-owned behavior in `src/`; do not rephrase until something matches.
+   `verdict: "none"` means game-owned behavior in `src/`; do not rephrase until something matches. A measured
+   hot loop over hundreds of items can be C++: `node_modules/create-threenative/agent-docs/references/cpp-kernels.md`.
    Its `nearMatches` are under-floor suggestions only, never binding capabilities.
    These role names add no servers.
 4. **Plan** — hand **Kit**, **Mechanics** and **References** to `prd-creator`. Plan the core loop

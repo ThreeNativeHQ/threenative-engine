@@ -107,6 +107,9 @@ const EMPTY_SAMPLE: ISnowFootprintSample = Object.freeze({
   shape: 0,
 });
 
+/** Cells on a side of the blocks `recover` groups its active cells by. */
+const RECOVERY_BLOCK = 16;
+
 /** The single-cell window a grid index covers. */
 function cellBounds(index: number, columns: number): IHeightfieldRegionBounds {
   const row = Math.floor(index / columns);
@@ -677,13 +680,19 @@ export class SnowField {
     const raise = depositionRate * dt;
     const erosion = Math.exp(-windRate * dt * WIND_EROSION);
     const burial = Math.exp(-raise * DEPOSITION_BURIAL);
-    let dirty: IHeightfieldRegionBounds | undefined;
+    // One box per block of cells, so two distant tracks do not rewrite the ground between them.
+    const blocks = new Map<number, IHeightfieldRegionBounds>();
     for (const index of this.#active) {
       this.#recoverCell(index, raise, erosion, burial);
-      dirty = unionBounds(dirty, cellBounds(index, this.columns));
+      const cell = cellBounds(index, this.columns);
+      const block =
+        Math.floor(cell.row / RECOVERY_BLOCK) * this.columns +
+        Math.floor(cell.column / RECOVERY_BLOCK);
+      blocks.set(block, unionBounds(blocks.get(block), cell) as IHeightfieldRegionBounds);
     }
-    if (dirty === undefined) return;
-    this.#flush(dirty);
+    let windows: IHeightfieldRegionBounds[] = [];
+    for (const block of blocks.values()) windows = addWindow(windows, block);
+    this.#flush(...windows);
   }
 
   /**
@@ -740,25 +749,31 @@ export class SnowField {
   }
 
   /** Combine one window of channels with the base terrain and hand it to the canonical field. */
-  #flush(bounds: IHeightfieldRegionBounds): void {
-    const samples = bounds.columns * bounds.rows;
-    if (this.#scratch.length < samples) this.#scratch = new Float32Array(samples);
-    const heights = this.#scratch.subarray(0, samples);
-    for (let row = 0; row < bounds.rows; row += 1) {
-      for (let column = 0; column < bounds.columns; column += 1) {
-        const source = (bounds.row + row) * this.columns + (bounds.column + column);
-        heights[row * bounds.columns + column] =
-          (this.#base[source] as number) +
-          this.#depth +
-          (this.#bank[source] as number) -
-          (this.#indent[source] as number);
+  /** Write each window to the field. One call is one version, whatever the window count. */
+  #flush(...windows: readonly IHeightfieldRegionBounds[]): void {
+    let dirty: IHeightfieldRegionBounds | undefined;
+    for (const bounds of windows) {
+      const samples = bounds.columns * bounds.rows;
+      if (this.#scratch.length < samples) this.#scratch = new Float32Array(samples);
+      const heights = this.#scratch.subarray(0, samples);
+      for (let row = 0; row < bounds.rows; row += 1) {
+        for (let column = 0; column < bounds.columns; column += 1) {
+          const source = (bounds.row + row) * this.columns + (bounds.column + column);
+          heights[row * bounds.columns + column] =
+            (this.#base[source] as number) +
+            this.#depth +
+            (this.#bank[source] as number) -
+            (this.#indent[source] as number);
+        }
       }
+      // The scratch buffer is written straight through: updateHeights copies before it returns.
+      this.field.updateHeights({ ...bounds, heights });
+      dirty = unionBounds(dirty, bounds);
+      this.#untakenWindows = addWindow(this.#untakenWindows, bounds);
     }
-    // The scratch buffer is written straight through: updateHeights copies before it returns.
-    this.field.updateHeights({ ...bounds, heights });
-    this.#dirty = { ...bounds };
-    this.#untaken = unionBounds(this.#untaken, bounds);
-    this.#untakenWindows = addWindow(this.#untakenWindows, bounds);
+    if (dirty === undefined) return;
+    this.#dirty = { ...dirty };
+    this.#untaken = unionBounds(this.#untaken, dirty);
     this.#version += 1;
   }
 }

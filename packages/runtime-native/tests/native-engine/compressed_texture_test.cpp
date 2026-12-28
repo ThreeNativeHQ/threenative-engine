@@ -121,15 +121,15 @@ void bc7Draws() {
     const auto map = loadedMap();
     CHECK(map && map->compressed());
     if (!map || !map->compressed()) return;
-    std::printf("bc7 map: %ux%u, %zu levels, level 0 %zu bytes\n", map->width, map->height, map->mipmaps.size(),
-                map->mipmaps[0].data.size());
+    std::printf("bc7 map: %ux%u, %zu levels, level 0 %zu bytes\n", map->width(), map->height(), map->mipmaps().size(),
+                map->mipmaps()[0].data.size());
     CHECK(map->imageSource->mipmapFormat == kTextureBC7Format);
-    CHECK(map->mipmaps[0].data.size() == 2 * 2 * 16);  // 8x8: 2x2 blocks of 16 bytes
-    CHECK(map->data.empty());
+    CHECK(map->mipmaps()[0].data.size() == 2 * 2 * 16);  // 8x8: 2x2 blocks of 16 bytes
+    CHECK(map->data().empty());
     // The control: the same plane under an RGBA red texture, so a blank draw is told from a blank texture.
     auto control = std::make_shared<Texture>();
-    control->width = control->height = 8;
-    for (int i = 0; i < 64; ++i) control->data.insert(control->data.end(), {255, 0, 0, 255});
+    control->width() = control->height() = 8;
+    for (int i = 0; i < 64; ++i) control->data().insert(control->data().end(), {255, 0, 0, 255});
     control->flipY = false;
     control->needsUpdate();
     const auto rgba = drawn(renderer, events, control);
@@ -144,11 +144,11 @@ void bc7Draws() {
 
     // A panorama samples BC7 but writes its six cube faces to a renderable format.
     auto sky = std::make_shared<Texture>();
-    sky->width = map->width;
-    sky->height = map->height;
+    sky->width() = map->width();
+    sky->height() = map->height();
     sky->mapping = 303;  // EquirectangularReflectionMapping
     sky->colorSpace = TextureColorSpace::SRGB;
-    sky->mipmaps = map->mipmaps;
+    sky->mipmaps() = map->mipmaps();
     sky->imageSource->mipmapFormat = kTextureBC7Format;
     sky->needsUpdate();
     Scene scene;
@@ -193,13 +193,13 @@ void finerLevelWritesInPlace() {
     CHECK(red && red->compressed());
     if (!red || !red->compressed()) return;
     auto map = std::make_shared<Texture>();
-    map->width = map->height = 8;
+    map->width() = map->height() = 8;
     map->flipY = false;
     map->allocateMipmaps(kTextureBC7Format, 2);
     CHECK(!map->compressed());  // no level holds blocks yet: nothing to sample
     std::string early;
     try {
-        map->writeMipLevel(0, red->mipmaps[0].data);
+        map->writeMipLevel(0, red->mipmaps()[0].data);
     } catch (const std::invalid_argument& refused) {
         early = refused.what();
     }
@@ -208,7 +208,7 @@ void finerLevelWritesInPlace() {
     CHECK(map->compressed() && map->residentLevel() == 1);
     // Model textures start with a decoded tail; expand it without replacing the shared source.
     map = std::make_shared<Texture>();
-    map->width = map->height = 4;
+    map->width() = map->height() = 4;
     map->flipY = false;
     map->allocateMipmaps(kTextureBC7Format, 1);
     map->writeMipLevel(0, std::vector<uint8_t>(16, 0));
@@ -221,8 +221,8 @@ void finerLevelWritesInPlace() {
     const auto coarse = drawn(renderer, events, map);
     CHECK(coarse.size() == 8 * 8 * 4);
     if (coarse.size() != 8 * 8 * 4) return;
-    const uint64_t before = renderer.textureUploadBytes();
-    map->writeMipLevel(0, red->mipmaps[0].data);
+    const uint64_t before = renderer.textureUploadBytes(), groups = renderer.currentGroupEpoch();
+    map->writeMipLevel(0, red->mipmaps()[0].data);
     CHECK(map->residentLevel() == 0);
     CHECK(alias->version() != beforeVersion && alias->residentLevel() == 0);
     const auto fine = drawn(renderer, events, map);
@@ -236,6 +236,7 @@ void finerLevelWritesInPlace() {
     CHECK(a[0] < 25);                  // the black coarse level, not the red one
     CHECK(b[0] > 230 && b[1] < 25);    // the finer red level is sampled
     CHECK(uploaded == 2 * 2 * 16);     // level 0 alone: no re-create, no rewrite of level 1
+    CHECK(renderer.currentGroupEpoch() == groups);  // the other draws keep their groups and bundles
 
     const uint64_t fullId = map->ident.value();
     const uint64_t aliasId = alias->ident.value();
@@ -251,7 +252,7 @@ void finerLevelWritesInPlace() {
     const uint64_t trimmedBytes = renderer.textureUploadBytes() - beforeTrim;
     CHECK(trimmedBytes == 16);
     const uint64_t beforeRestore = renderer.textureUploadBytes();
-    map->writeMipLevel(0, red->mipmaps[0].data);
+    map->writeMipLevel(0, red->mipmaps()[0].data);
     const auto restored = drawn(renderer, events, alias);
     CHECK(restored == fine);
     std::printf("TN_TEST_TEXTURE_POOL {\"promotedBytes\":%llu,\"trimmedBytes\":%llu,\"restoredBytes\":%llu,\"restoredMatches\":%s}\n",
@@ -260,7 +261,7 @@ void finerLevelWritesInPlace() {
                 restored == fine ? "true" : "false");
 
     Texture tinyTail;
-    tinyTail.width = tinyTail.height = 64;
+    tinyTail.width() = tinyTail.height() = 64;
     tinyTail.allocateMipmaps(kTextureBC7Format, 7);
     tinyTail.writeMipLevel(6, std::vector<uint8_t>(16, 0));
     CHECK(tinyTail.trimStreamedMipTail(1));
@@ -270,8 +271,8 @@ void finerLevelWritesInPlace() {
     constexpr uint32_t width = 4096, height = 2048;
     constexpr uint64_t fullBytes = uint64_t(width) * height;
     auto large = std::make_shared<Texture>();
-    large->width = width;
-    large->height = height;
+    large->width() = width;
+    large->height() = height;
     large->flipY = false;
     large->allocateMipmaps(kTextureBC7Format, 2);
     large->writeMipLevel(1, std::vector<uint8_t>(fullBytes / 4, 0));
@@ -291,14 +292,14 @@ void finerLevelWritesInPlace() {
 
     // A new full-resolution asset has the same budget. Its first complete coarse mip is drawable.
     auto arriving = std::make_shared<Texture>();
-    arriving->width = width;
-    arriving->height = height;
+    arriving->width() = width;
+    arriving->height() = height;
     arriving->flipY = false;
     arriving->repeat.set(8.0 / width, 8.0 / height);
     arriving->allocateMipmaps(kTextureBC7Format, 2);
     std::vector<uint8_t> redFine(fullBytes);
     for (size_t offset = 0; offset < redFine.size(); offset += 16)
-        std::copy_n(red->mipmaps[0].data.begin(), 16, redFine.begin() + offset);
+        std::copy_n(red->mipmaps()[0].data.begin(), 16, redFine.begin() + offset);
     arriving->writeMipLevel(1, std::vector<uint8_t>(fullBytes / 4, 0));
     arriving->writeMipLevel(0, std::move(redFine));
     const uint64_t beforeArrival = renderer.textureUploadBytes();
@@ -344,7 +345,7 @@ void finerLevelWritesInPlace() {
     CHECK(rewritten.size() == fine.size() && rewritten[(4 * 8 + 4) * 4] < 25);
     if (const char* capture = std::getenv("TN_COMPRESSED_REWRITE_CAPTURE")) {
         std::printf("TN_TEST_RED_BC7 ");
-        for (size_t i = 0; i < 16; ++i) std::printf("%02x", red->mipmaps[0].data[i]);
+        for (size_t i = 0; i < 16; ++i) std::printf("%02x", red->mipmaps()[0].data[i]);
         std::puts("");
         const auto save = [&](const char* name, const std::vector<uint8_t>& pixels) {
             const auto path = std::string(capture) + "-" + name + ".png";
@@ -358,30 +359,30 @@ void finerLevelWritesInPlace() {
     // A late RGBA texture has no coarser level to show, so its first frame uploads it whole: it draws its own
     // pixels at once, never a placeholder, even when its rows have to be flipped.
     auto rgba = std::make_shared<Texture>();
-    rgba->width = rgba->height = 2048;
+    rgba->width() = rgba->height() = 2048;
     rgba->generateMipmaps = false;
     rgba->flipY = true;
-    rgba->repeat.set(8.0 / rgba->width, 8.0 / rgba->height);
-    rgba->data.resize(size_t(rgba->width) * rgba->height * 4, 255);
-    for (size_t pixel = 0; pixel < rgba->data.size(); pixel += 4) {
-        rgba->data[pixel + 1] = 0;
-        rgba->data[pixel + 2] = 0;
+    rgba->repeat.set(8.0 / rgba->width(), 8.0 / rgba->height());
+    rgba->data().resize(size_t(rgba->width()) * rgba->height() * 4, 255);
+    for (size_t pixel = 0; pixel < rgba->data().size(); pixel += 4) {
+        rgba->data()[pixel + 1] = 0;
+        rgba->data()[pixel + 2] = 0;
     }
     rgba->needsUpdate();
     renderer.setPresentationRevealed(true);
     const uint64_t beforeRgba = renderer.textureUploadBytes();
     const auto beforeCommit = drawn(renderer, events, rgba);
     const uint64_t rgbaFirst = renderer.textureUploadBytes() - beforeRgba;
-    CHECK(rgbaFirst == rgba->data.size() && renderer.uploadQueueDepth() == 0);
+    CHECK(rgbaFirst == rgba->data().size() && renderer.uploadQueueDepth() == 0);
     CHECK(beforeCommit.size() == fine.size() && beforeCommit[(4 * 8 + 4) * 4] > 230 &&
           beforeCommit[(4 * 8 + 4) * 4 + 1] < 25);
 
     // An alpha-tested material's first frame draws its own map too: a card never vanishes waiting for it.
     auto masked = std::make_shared<Texture>();
-    masked->width = masked->height = 2048;
+    masked->width() = masked->height() = 2048;
     masked->generateMipmaps = false;
-    masked->repeat.set(8.0 / masked->width, 8.0 / masked->height);
-    masked->data.resize(size_t(masked->width) * masked->height * 4, 255);
+    masked->repeat.set(8.0 / masked->width(), 8.0 / masked->height());
+    masked->data().resize(size_t(masked->width()) * masked->height() * 4, 255);
     masked->needsUpdate();
     renderer.setPresentationRevealed(true);
     const auto maskedFirst = drawn(renderer, events, masked, 0.5f);
@@ -390,14 +391,14 @@ void finerLevelWritesInPlace() {
 
     // A first appearance with a padded row pitch, larger than one frame's budget, still lands whole in its first frame.
     auto padded = std::make_shared<Texture>();
-    padded->width = 2050;
-    padded->height = 1024;
+    padded->width() = 2050;
+    padded->height() = 1024;
     padded->generateMipmaps = false;
     padded->flipY = false;
-    padded->data.resize(size_t(padded->width) * padded->height * 4, 255);
-    for (size_t byte = 0; byte < padded->data.size(); byte += 4) {
-        padded->data[byte + 1] = 0;
-        padded->data[byte + 2] = 0;
+    padded->data().resize(size_t(padded->width()) * padded->height() * 4, 255);
+    for (size_t byte = 0; byte < padded->data().size(); byte += 4) {
+        padded->data()[byte + 1] = 0;
+        padded->data()[byte + 2] = 0;
     }
     padded->needsUpdate();
     renderer.setPresentationRevealed(true);
@@ -405,12 +406,12 @@ void finerLevelWritesInPlace() {
     std::vector<uint8_t> paddedFrame;
     paddedFrame = drawn(renderer, events, padded);
     CHECK(renderer.uploadQueueDepth() == 0);
-    CHECK(renderer.textureUploadBytes() - beforePadded == padded->data.size());
+    CHECK(renderer.textureUploadBytes() - beforePadded == padded->data().size());
     CHECK(paddedFrame.size() == fine.size() && paddedFrame[(4 * 8 + 4) * 4] > 230 &&
           paddedFrame[(4 * 8 + 4) * 4 + 1] < 25);
     std::printf("TN_TEST_LATE_TEXTURE_UPLOAD {\"compressedFirstBytes\":%llu,\"rgbaFirstBytes\":%llu,"
                 "\"rgbaTotalBytes\":%zu}\n",
-                static_cast<unsigned long long>(first), static_cast<unsigned long long>(rgbaFirst), rgba->data.size());
+                static_cast<unsigned long long>(first), static_cast<unsigned long long>(rgbaFirst), rgba->data().size());
 }
 
 // A device created without texture-compression-bc: the same BC7 texture is refused by name.
@@ -427,10 +428,10 @@ void unannouncedRendererUploadsWhole() {
     EventQueue events;
     Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
     auto map = std::make_shared<Texture>();
-    map->width = map->height = 2048;  // 16 MiB: past the revealed game's 4 MiB a frame
+    map->width() = map->height() = 2048;  // 16 MiB: past the revealed game's 4 MiB a frame
     map->generateMipmaps = false;
-    map->repeat.set(8.0 / map->width, 8.0 / map->height);
-    map->data.resize(size_t(map->width) * map->height * 4, 255);
+    map->repeat.set(8.0 / map->width(), 8.0 / map->height());
+    map->data().resize(size_t(map->width()) * map->height() * 4, 255);
     map->needsUpdate();
     const auto pixels = drawn(renderer, events, map);
     CHECK(renderer.uploadQueueDepth() == 0);
@@ -465,8 +466,8 @@ void bc7RefusedWithoutFeature() {
     if (!device) return static_cast<void>(wgpuAdapterRelease(adapter));
     CHECK(!wgpuDeviceHasFeature(device, WGPUFeatureName_TextureCompressionBC));
     auto map = std::make_shared<Texture>();
-    map->width = map->height = 8;
-    map->mipmaps.push_back({std::vector<uint8_t>(2 * 2 * 16, 0), 8, 8});
+    map->width() = map->height() = 8;
+    map->mipmaps().push_back({std::vector<uint8_t>(2 * 2 * 16, 0), 8, 8});
     map->imageSource->mipmapFormat = kTextureBC7Format;
     map->needsUpdate();
     std::string error;
@@ -494,7 +495,7 @@ void bc7RefusedWithoutFeature() {
 void etc2RgbDrawsOnEtc2OnlyDevice() {
     for (const auto& [format, blockBytes] : {std::pair{kTextureETC2RGBFormat, 8u}, std::pair{kTextureETC2RGBAFormat, 16u}}) {
         Texture texture;
-        texture.width = texture.height = 8;
+        texture.width() = texture.height() = 8;
         texture.allocateMipmaps(format, 1);
         const uint32_t other = blockBytes == 8 ? 16 : 8;
         std::string refused;
@@ -506,7 +507,7 @@ void etc2RgbDrawsOnEtc2OnlyDevice() {
         CHECK(refused == "TN_NATIVE_TEXTURE_INVALID: compressed level 0 (8x8) takes " + std::to_string(4 * blockBytes) +
                              " bytes, not " + std::to_string(4 * other));
         texture.writeMipLevel(0, std::vector<uint8_t>(4 * blockBytes));
-        CHECK(texture.mipmaps[0].data.size() == 4 * blockBytes);
+        CHECK(texture.mipmaps()[0].data.size() == 4 * blockBytes);
     }
     // three's CompressedTexture through the ABI keeps the format it was built with.
     struct EmptyStore : tn::binding::Store {
@@ -568,7 +569,7 @@ void etc2RgbDrawsOnEtc2OnlyDevice() {
     // (modifier -2, so green and blue clamp to 0 and red reads 253).
     const uint8_t red[8] = {0xF8, 0x00, 0x00, 0x02, 0xFF, 0xFF, 0x00, 0x00};
     auto map = std::make_shared<Texture>();
-    map->width = map->height = 8;
+    map->width() = map->height() = 8;
     map->allocateMipmaps(kTextureETC2RGBFormat, 1);
     std::vector<uint8_t> blocks;
     for (int block = 0; block < 4; ++block) blocks.insert(blocks.end(), red, red + 8);
@@ -620,14 +621,14 @@ void streamedKtx2UsesResidentFormat() {
     input.bytes = packet;
     for (const uint16_t format : {kTextureBC7Format, kTextureETC2RGBAFormat}) {
         Texture texture;
-        texture.width = texture.height = 4;
+        texture.width() = texture.height() = 4;
         texture.allocateMipmaps(format, 1);
         texture.writeMipLevel(0, std::vector<uint8_t>(16));
         CHECK(texture.prepareStreamedMipLayout(8, 8, 2));
         commit(&texture, input, store);
         CHECK(texture.residentLevel() == 0);
         CHECK(texture.imageSource->mipmapFormat == format);
-        CHECK(texture.mipmaps[0].data.size() == 64);
+        CHECK(texture.mipmaps()[0].data.size() == 64);
         const auto version = texture.version();
         commit(&texture, input, store);  // a material alias may submit the same blocks
         CHECK(texture.version() == version);
@@ -649,15 +650,15 @@ void invalidDescriptorsAreRefusedBeforeGpuUse() {
         }
     };
 
-    map->width = renderer.deviceLimits().maxTextureDimension2D + 1;
-    map->height = 1;
-    map->dataReady = false;
+    map->width() = renderer.deviceLimits().maxTextureDimension2D + 1;
+    map->height() = 1;
+    map->dataReady() = false;
     CHECK(refused());
 
-    map->width = map->height = 8;
+    map->width() = map->height() = 8;
     map->allocateMipmaps(kTextureBC7Format, 3);
-    map->mipmaps[0].data.resize(64);
-    map->mipmaps[2].data.resize(16);
+    map->mipmaps()[0].data.resize(64);
+    map->mipmaps()[2].data.resize(16);
     map->needsUpdate();
     CHECK(refused());
 }

@@ -194,6 +194,17 @@ describe("the interactive-rect registry", () => {
     expect(posted).toEqual([{ type: HIT_REGIONS_MESSAGE, regions: [] }]);
   });
 
+  test("should leave a layer that lets the pointer through to the game", () => {
+    scope = fakeScope([[{ left: 0, top: 0, width: 400, height: 800 }]]);
+    let pointerEvents = "none";
+    Object.assign(scope, { getComputedStyle: () => ({ pointerEvents }) });
+    const registry = publishHitRegions({ bridge: bridge(), scope });
+    expect(posted).toEqual([{ type: HIT_REGIONS_MESSAGE, regions: [] }]);
+    pointerEvents = "auto";
+    registry.refresh();
+    expect(registry.regions()).toEqual([{ x: 0, y: 0, width: 1, height: 1 }]);
+  });
+
   test("should republish every frame while a transition is live, and stop when it ends", () => {
     scope = fakeScope([[{ left: 0, top: 0, width: 40, height: 40 }]]);
     const registry = publishHitRegions({ bridge: bridge(), scope });

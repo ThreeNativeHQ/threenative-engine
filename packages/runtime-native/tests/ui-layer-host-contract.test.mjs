@@ -38,6 +38,14 @@ function globalName(key) {
   return found;
 }
 
+test('the Linux compositor settles pending GTK layout before sizing and drawing the frame', () => {
+  const read = desktop.split('fn read_view(')[1]?.split('\n    }')[0];
+  assert.ok(read);
+  const resize = read.indexOf('self.window.check_resize()');
+  const size = read.indexOf('self.view.allocated_width()');
+  assert.ok(resize >= 0 && resize < size && size < read.indexOf('self.view.draw('));
+});
+
 test('every host injects the page-facing object under the one declared name', () => {
   const host = globalName('uiHost');
   assert.equal(host, 'tnHost');
@@ -199,12 +207,18 @@ bool uiOverlayInjectPointer(const char* type, float, float, int, int) { delivere
 void traceUiLatency(const char*, unsigned long long, const char*) {}
 size_t uiOverlayHitRegionCount() { return 0; }
 bool uiOverlayTakesOsPointer() { return false; }  // Linux: the offscreen view sees the pointer only through the host
-${extract(overlay, /struct UiPointerGesture \{[\s\S]*?\n\};\nUiPointerGesture g_uiGesture;/u)}
+${extract(overlay, /static bool g_pageClicked = false;[\s\S]*?struct UiPointerGesture \{[\s\S]*?\n\};\nUiPointerGesture g_uiGesture;/u)}
 ${extract(overlay, /bool uiOverlayRoutePointer\([\s\S]*?\n\}/u)}
 ${extract(overlay, /void detachDesktopUiOverlay\(\) \{[\s\S]*?\n\}/u)}
 ${extract(window, /bool uiViewportPoint\([\s\S]*?\n\}/u)}
 ${extract(window, /bool routePointerToUi\([\s\S]*?\n\}/u)}
 int main() {
+  assert(!g_pageClicked);
+  assert(uiOverlayRoutePointer("pointerdown", 0.2f, 0.2f, 1, 1));
+  assert(!g_pageClicked);
+  assert(uiOverlayRoutePointer("pointerup", 0.2f, 0.2f, 0, 1));
+  assert(g_pageClicked);
+  g_pageClicked = false;
   SDL_Event event{};
   event.type = SDL_EVENT_MOUSE_BUTTON_DOWN; event.button = {20, 20}; g_domButtons = 1;
   assert(routePointerToUi(event));
@@ -236,7 +250,7 @@ int main() {
 });
 
 test.skipIf(process.platform !== 'linux')('keyboard ownership survives focus changes until the matching release', () => {
-  const source = readFileSync(new URL('../src/platform/window.cpp', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/platform/ui_overlay.cpp', import.meta.url), 'utf8');
   const structure = /struct UiKeyOwnership \{[\s\S]*?\n\};/u.exec(source)?.[0];
   const reset = /void resetUiOverlayKeyboard\(\) \{[\s\S]*?\n\}/u.exec(source)?.[0];
   assert.ok(structure, 'a key needs one ownership decision shared by repeats and release');

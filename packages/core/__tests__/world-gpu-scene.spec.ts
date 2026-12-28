@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import {
   Box3,
   BoxGeometry,
+  BufferAttribute,
   type BufferGeometry,
   DepthTexture,
   Frustum,
@@ -5106,6 +5107,39 @@ describe("the shadow twins of a registered provider", () => {
     expect(received).toHaveLength(1);
     expect(Array.isArray(received[0])).toBe(true);
     expect(received[0]).toHaveLength(2);
+    scene.dispose();
+  });
+
+  /**
+   * On the owned engine each `needsUpdate` copies every pending range into Wasm, so a streamed cell
+   * that marked its buffer per placement sent the first one again with each placement after it.
+   */
+  it("sends the placements of a streamed block once, neighbours as one range", () => {
+    const scene = wired([{ name: "a", levels: [...DISTANCES] }], 1, 4096);
+    const renderer = {
+      kind: "webgpu",
+      raw: { backend: { hasFeature: () => true } },
+      compute: () => undefined,
+    } as never;
+    const { camera } = cameraAt(0, 0);
+    placed(scene, 0, 300, 1);
+    scene.dispatch(renderer, camera);
+    const ranges = vi.spyOn(BufferAttribute.prototype, "addUpdateRange");
+    const marks = vi.spyOn(BufferAttribute.prototype, "needsUpdate", "set");
+    placed(scene, 0, 200, 1);
+    for (const index of [4, 5, 90, 6]) scene.release(index);
+    expect(marks).not.toHaveBeenCalled();
+    scene.dispatch(renderer, camera);
+    expect(ranges.mock.calls).toEqual([
+      [4 * 24, 3 * 24],
+      [90 * 24, 24],
+      [300 * 24, 200 * 24],
+    ]);
+    expect(marks).toHaveBeenCalledTimes(1);
+    scene.dispatch(renderer, camera);
+    expect(marks, "a settled frame sends nothing").toHaveBeenCalledTimes(1);
+    ranges.mockRestore();
+    marks.mockRestore();
     scene.dispose();
   });
 

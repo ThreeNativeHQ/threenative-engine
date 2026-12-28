@@ -42,6 +42,12 @@ struct DiscreteLod {
     std::string def;                              // the extension object's JSON
 };
 
+/** One object's `extras` as the file declares them: the host assigns the JSON to its `userData`. */
+struct Extras {
+    std::shared_ptr<Object3D> object;
+    std::string json;
+};
+
 struct LoadResult {
     std::shared_ptr<Group> scene;                 // the default scene (json.scene, else the first)
     std::vector<std::shared_ptr<Group>> scenes;   // every scene, in file order
@@ -49,6 +55,7 @@ struct LoadResult {
     std::vector<std::shared_ptr<Camera>> cameras;  // definitions, like GLTFLoader result.cameras
     std::vector<DiscreteLod> lods;                // in mesh order; empty for a file without baked chains
     std::map<std::size_t, std::shared_ptr<BufferAttribute>> lodIndices; // the chains' index accessors, by glTF index
+    std::vector<Extras> extras;                   // a mesh's before its node's, as GLTFLoader assigns them
     std::string error;                            // empty on success
 };
 

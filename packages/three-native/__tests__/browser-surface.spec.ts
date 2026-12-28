@@ -32,6 +32,7 @@ const registry = JSON.parse(
 /** A scene graph held by the fake engine: `children` answers each object's child refs. */
 function sceneRuntime(children: Map<string, IEngineRef[]>, visible: Set<string>): IBrowserRuntime {
   const types = new Map<string, number>();
+  const dispose = new Map<string, (args: readonly EngineValue[]) => void>();
   let next = 0;
   return {
     typeId(name) {
@@ -43,6 +44,10 @@ function sceneRuntime(children: Map<string, IEngineRef[]>, visible: Set<string>)
     },
     // `__walk`: the engine's preorder walk of this graph, only visible subtrees when asked.
     invoke(self, method, args): EngineValue {
+      if (method === "dispose") {
+        dispose.get(self.key)?.([{ type: "dispose" }]);
+        return undefined;
+      }
       if (method !== "__walk") return null;
       const walked: IEngineRef[] = [];
       const visit = (ref: IEngineRef) => {
@@ -61,7 +66,11 @@ function sceneRuntime(children: Map<string, IEngineRef[]>, visible: Set<string>)
     },
     set() {},
     release() {},
-    setCallback() {},
+    setCallback(self, type, handler) {
+      if (type !== "dispose") return;
+      if (handler) dispose.set(self.key, handler);
+      else dispose.delete(self.key);
+    },
   };
 }
 
@@ -107,6 +116,29 @@ describe("browser back end object surface", () => {
       expect(catalog.entries.find((entry) => entry.name === name)?.status.kind, name).toBe(
         "supported",
       );
+  });
+
+  it("re-arms native graph events once and leaves unknown event payloads untouched", () => {
+    const runtime = sceneRuntime(new Map(), new Set());
+    const callback = vi.spyOn(runtime, "setCallback");
+    const { classes } = defineBrowserClasses(registry, runtime, catalog);
+    const node = new (classes.Group as Constructor)() as unknown as import("three").Group;
+    const listener = vi.fn();
+    const event = { type: "added" } as const;
+    node.dispatchEvent(event);
+    expect(event).not.toHaveProperty("target");
+    node.addEventListener("added", listener);
+    node.removeEventListener("added", listener);
+    node.dispatchEvent(event);
+    expect(event).toHaveProperty("target", null);
+    node.addEventListener("added", listener);
+    node.addEventListener("added", listener);
+    expect(callback.mock.calls.map(([, name, fn]) => [name, fn !== null])).toEqual([
+      ["added", true],
+      ["added", false],
+      ["added", true],
+    ]);
+    expect(listener).not.toHaveBeenCalled();
   });
 
   it("fires three's dispose event from Object3D.dispose(), so a subclass's super.dispose() works", () => {

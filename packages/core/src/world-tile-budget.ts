@@ -204,7 +204,7 @@ export function validateTopologyObservation(
     );
 }
 
-export function edgeSamplesFor(values: readonly number[], resolution: number): IEdgeSamples {
+export function edgeSamplesFor(values: ArrayLike<number>, resolution: number): IEdgeSamples {
   const north = new Float32Array(resolution);
   const south = new Float32Array(resolution);
   const west = new Float32Array(resolution);

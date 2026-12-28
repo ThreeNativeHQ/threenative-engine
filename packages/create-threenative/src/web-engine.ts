@@ -117,7 +117,10 @@ function browserModule(built: string, source: string): string {
 /** The binding runtime every upstream three import resolves through. */
 const runtimeModule = () => browserModule("web-engine-runtime.js", "browser-entry.ts");
 
-/** How long the browser may take to answer `requestAdapter` before the page counts as one without WebGPU. */
+/**
+ * How long the browser may take to answer `requestAdapter` before the page counts as one without
+ * WebGPU. A playtest that declared a software adapter raises it with `__THREENATIVE_ADAPTER_ANSWER_MS__`.
+ */
 const ADAPTER_ANSWER_MS = 10_000;
 
 /** Core's `STARTUP_STALL_MS`: how long the Wasm engine's start may stand still before it fails over. */
@@ -507,8 +510,9 @@ export function createWebEnginePlugin(options: IWebEngineOptions = {}): IWebEngi
         "  try {",
         // A hung GPU process answers neither way, and the boot deadline starts only after this probe.
         "    let __tnTimer;",
+        `    const __tnAnswerMs = globalThis.__THREENATIVE_ADAPTER_ANSWER_MS__ ?? ${ADAPTER_ANSWER_MS};`,
         "    const adapter = await Promise.race([gpu.requestAdapter(), new Promise((resolve, reject) => {",
-        `      __tnTimer = setTimeout(() => reject(new Error("WebGPU not available on this browser (requestAdapter did not answer within ${ADAPTER_ANSWER_MS / 1000} s)")), ${ADAPTER_ANSWER_MS});`,
+        '      __tnTimer = setTimeout(() => reject(new Error("WebGPU not available on this browser (requestAdapter did not answer within " + __tnAnswerMs / 1000 + " s)")), __tnAnswerMs);',
         "    })]).finally(() => clearTimeout(__tnTimer));",
         "    if (!adapter)",
         '      return { ok: false, reason: "WebGPU not available on this browser (requestAdapter returned null)" };',

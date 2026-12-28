@@ -1,11 +1,14 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import {
+  Box3,
   BoxGeometry,
   Group,
   InstancedMesh,
   Layers,
   Mesh,
   MeshStandardMaterial,
-  type Object3D,
+  Object3D,
   PerspectiveCamera,
   Scene,
   Vector2,
@@ -129,6 +132,85 @@ describe("AutoBatch", () => {
     expect(draws(scene)).toBe(2);
     expect(lines.some((line) => line.startsWith(`${AUTO_BATCH_MARKER}:`))).toBe(true);
     expect(batch.census).toMatchObject({ meshes: 40, draws: 2, optedOut: 0, restored: 0 });
+  });
+
+  it("walks the scene once for any number of flag kinds, and bakes where each mesh stands now", () => {
+    const scene = new Scene();
+    const street = new Group();
+    scene.add(street);
+    const meshes = town(12, street);
+    // Three kinds of draw: each merges on its own.
+    meshes.forEach((mesh, at) => {
+      mesh.castShadow = at % 3 === 0;
+      mesh.receiveShadow = at % 3 === 1;
+    });
+    scene.position.x = 7; // the merge is placed in the scene's own space
+    street.position.set(0, 0, 100); // moved since the last world update
+    const walks = vi.spyOn(Object3D.prototype, "traverse");
+    const batch = new AutoBatch(scene, { report: () => undefined });
+    walks.mockClear();
+    batch.settleNow();
+    const walked = walks.mock.contexts.filter((root) => root === scene).length;
+    walks.mockRestore();
+    expect(walked).toBe(1);
+    expect(batch.census).toMatchObject({ meshes: 12, draws: 6 });
+    const merged = scene.children.filter(isAutoBatchMerged) as Mesh[];
+    const box = new Box3();
+    for (const { geometry } of merged)
+      box.union(new Box3().setFromBufferAttribute(geometry.getAttribute("position") as never));
+    expect([...box.min.toArray(), ...box.max.toArray()]).toEqual([-0.5, 0, 99.5, 22.5, 1, 100.5]);
+  });
+
+  it("bakes meshes with fixed matrices where a moved scene puts them, and in the scene's present order", () => {
+    const scene = new Scene();
+    const meshes = town(4, scene);
+    for (const node of [scene, ...meshes]) {
+      node.updateMatrix();
+      node.matrixAutoUpdate = false;
+    }
+    scene.updateMatrixWorld(true);
+    scene.position.x = 10;
+    scene.updateMatrix();
+    const batch = new AutoBatch(scene, { report: () => undefined });
+    // Out and back in: it is the scene's last child now.
+    const [moved] = meshes as [Mesh];
+    scene.remove(moved);
+    scene.add(moved);
+    const order = [...new Set(scene.children.map((child) => (child as Mesh).material))];
+    batch.settleNow();
+    const merged = scene.children.filter(isAutoBatchMerged) as Mesh[];
+    expect(merged.map((mesh) => mesh.material)).toEqual(order);
+    const box = new Box3();
+    for (const { geometry } of merged)
+      box.union(new Box3().setFromBufferAttribute(geometry.getAttribute("position") as never));
+    expect([box.min.x, box.max.x]).toEqual([-0.5, 6.5]);
+  });
+
+  it("asks each geometry once for its attribute names, and leaves out one with a channel it would lose", () => {
+    const scene = new Scene();
+    const meshes = town(5, scene);
+    (meshes[4] as Mesh).geometry.setAttribute(
+      "color",
+      (meshes[4] as Mesh).geometry.getAttribute("normal"),
+    );
+    let asked = 0;
+    for (const { geometry } of meshes) {
+      const count = <T>(answer: T): T => {
+        asked += 1;
+        return answer;
+      };
+      geometry.attributes = new Proxy(geometry.attributes, {
+        getOwnPropertyDescriptor: (names, name) =>
+          count(Reflect.getOwnPropertyDescriptor(names, name)),
+        ownKeys: (names) => count(Reflect.ownKeys(names)),
+      });
+    }
+    const batch = new AutoBatch(scene, { report: () => undefined });
+    asked = 0;
+    batch.settleNow();
+    expect(meshes.map(isAutoBatchSource)).toEqual([true, true, true, true, false]);
+    // One listing for each geometry, and the merge's own listing of the first part of each group, twice.
+    expect(asked).toBeLessThanOrEqual(5 + 2 * 2 * 4);
   });
 
   it("walks the scene under the observer mark, so the bridge census never bills the pass to the game", () => {
@@ -456,11 +538,49 @@ describe("AutoBatch", () => {
     expect(drawn(plate as Mesh)).toBe(true);
     expect(batch.census.restored).toBe(1);
     expect(draws(scene)).toBe(3);
-    // Rewatched in the frame it gave back, without that source.
-    expect(watches).toEqual([10, 9]);
+    // One hole in ten stays in the engine's list, and the check goes past it.
+    expect(watches).toEqual([10]);
     run(batch, 3);
     expect(batch.census.restored).toBe(1);
+    // With a quarter of the list back the engine gets it again, without those sources.
+    for (const at of [1, 7]) (meshes[at] as Mesh).position.y = -3;
+    run(batch, 3);
+    expect(batch.census.restored).toBe(3);
+    expect(watches.at(-1)).toBeLessThan(10);
     expect(cost.autoBatchJsSourceChecks).toBeUndefined();
+  });
+
+  it("on the native engine reads no source's pose at the merge, which on plain three it keeps itself", () => {
+    const poseReads = (guarded: boolean): number => {
+      const scene = new Scene();
+      const group = new Group();
+      scene.add(group);
+      let reads = 0;
+      for (const object of [group, ...town(10, group)]) {
+        // With its own matrix, three's world update reads no pose either.
+        object.updateMatrix();
+        object.matrixAutoUpdate = false;
+        const { quaternion } = object;
+        Object.defineProperty(object, "quaternion", {
+          get: () => {
+            reads += 1;
+            return quaternion;
+          },
+        });
+      }
+      if (guarded)
+        Object.assign(scene, {
+          __tnGuardCheck: () => [],
+          __tnGuardCheckAncestors: () => [],
+          __tnGuardWatch: (sources: readonly Mesh[]) => sources.length,
+        });
+      const batch = new AutoBatch(scene, { report: () => undefined });
+      batch.settleNow();
+      expect(batch.census.meshes).toBe(10);
+      return reads;
+    };
+    expect(poseReads(true)).toBe(0);
+    expect(poseReads(false)).toBe(11);
   });
 
   // PRD-828: the ancestors' stamps are the engine's to compare, not a JS read per ancestor per frame.
@@ -492,6 +612,91 @@ describe("AutoBatch", () => {
     run(batch, 1);
     expect(batch.census.restored).toBe(10);
     expect(ancestors).toEqual([]);
+  });
+
+  it("does not send every source to the engine again for each one that comes back", () => {
+    const scene = new Scene();
+    town(100, scene);
+    let watches = 0;
+    let changed: number[] = [];
+    let watched: readonly Mesh[] = [];
+    Object.assign(scene, {
+      __tnGuardCheck: () => changed.splice(0),
+      __tnGuardCheckAncestors: () => [],
+      __tnGuardWatch: (sources: readonly Mesh[]) => {
+        watches += 1;
+        watched = sources;
+        return sources.length;
+      },
+    });
+    const batch = new AutoBatch(scene, { report: () => undefined, settleFrames: 3 });
+    run(batch, 8);
+    const settled = watches;
+    // The index is the source's place in the list that the engine holds, holes included.
+    for (let frame = 0; frame < 10; frame += 1) {
+      changed = [frame * 2];
+      run(batch, 1);
+    }
+    expect(batch.census.restored).toBe(10);
+    expect(watches).toBe(settled);
+    // A second merge sends the list again, with the sources that are still in it and no empty place.
+    town(4, scene);
+    run(batch, 8);
+    expect(watches).toBe(settled + 1);
+    expect(watched.map((mesh) => mesh?.isMesh)).toEqual(Array(94).fill(true));
+    changed = Array.from({ length: 40 }, (_, at) => 20 + at);
+    run(batch, 1);
+    expect(batch.census.restored).toBe(50);
+    expect(watches).toBe(settled + 2);
+  });
+
+  it("stops a lap at its time budget also where sources came back", () => {
+    const scene = new Scene();
+    const meshes = town(1600, scene);
+    for (const mesh of meshes) mesh.material = grey;
+    const cost: Record<string, number> = {};
+    (globalThis as { __tnEngineCost?: Record<string, number> }).__tnEngineCost = cost;
+    const batch = new AutoBatch(scene, { report: () => undefined, settleFrames: 3 });
+    run(batch, 8);
+    expect(batch.census.meshes).toBe(1600);
+    // Every 16th place in the list is empty, and that is where the guard reads the clock.
+    for (let at = 15; at < 1600; at += 16) (meshes[at] as Mesh).position.y = -3;
+    run(batch, 200);
+    expect(batch.census.restored).toBe(100);
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => {
+      now += 1;
+      return now;
+    });
+    const before = cost.autoBatchJsSourceChecks ?? 0;
+    run(batch, 1);
+    clock.mockRestore();
+    expect((cost.autoBatchJsSourceChecks ?? 0) - before).toBe(16);
+  });
+
+  it("holds nothing of a source that came back", async () => {
+    const scene = new Scene();
+    town(98, scene);
+    const batch = new AutoBatch(scene, { report: () => undefined, settleFrames: 3 });
+    const mergedThenRemoved = () => {
+      const group = new Group();
+      scene.add(group);
+      const green = new MeshStandardMaterial({ color: 0x123456 });
+      const pair = town(2, group);
+      for (const mesh of pair) mesh.material = green;
+      run(batch, 8);
+      expect(batch.census.meshes).toBe(100);
+      scene.remove(group);
+      run(batch, 20);
+      expect(batch.census.restored).toBe(2);
+      return [group, ...pair].map((object) => new WeakRef(object));
+    };
+    const gone = mergedThenRemoved();
+    setFlagsFromString("--expose_gc");
+    const collect = runInNewContext("gc") as () => void;
+    await new Promise((resolve) => setTimeout(resolve));
+    collect();
+    expect(gone.map((object) => object.deref())).toEqual([undefined, undefined, undefined]);
   });
 
   it("checks every source each frame on request", () => {

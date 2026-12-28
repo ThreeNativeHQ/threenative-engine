@@ -1,4 +1,7 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import {
+  BatchedMesh,
   BufferAttribute,
   BufferGeometry,
   Frustum,
@@ -6,7 +9,7 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
-  type Object3D,
+  Object3D,
   OrthographicCamera,
   PerspectiveCamera,
   Ray,
@@ -219,6 +222,22 @@ function dynamicMesh(
 }
 
 describe("render camera cull", () => {
+  it("keeps translated batch instances without an instance-aware sphere", () => {
+    const shape = sphere(0.1);
+    const batch = new BatchedMesh(1, 128, 512, new MeshBasicMaterial());
+    const id = batch.addInstance(batch.addGeometry(shape));
+    batch.setMatrixAt(id, new Matrix4().makeTranslation(0, 0, 999));
+    batch.position.z = -1000;
+    const scene = sceneWith(batch);
+    const cull = new RenderCameraCull();
+    cull.apply(scene, camera(), 720);
+    expect(batch.visible).toBe(true);
+    batch.setMatrixAt(id, new Matrix4());
+    batch.computeBoundingSphere();
+    cull.apply(scene, camera(), 720);
+    expect(batch.visible).toBe(false);
+  });
+
   it("does not submit an object below the threshold and submits one above it", () => {
     const tiny = ball(0.1, -1_000);
     const large = ball(1, -100);
@@ -480,6 +499,32 @@ describe("render camera cull", () => {
     expect(cull.report.exemptCameraAttached).toBe(1);
   });
 
+  it("leaves what hangs from the camera to the engine's matrix pass, and walks it in three's", () => {
+    const view = camera();
+    const weapon = new Object3D();
+    view.add(weapon);
+    const scene = sceneWith(view, ball(1, -10));
+    const walks = vi.spyOn(weapon, "updateMatrixWorld");
+    const cull = new RenderCameraCull();
+
+    view.position.x = 4;
+    const root = {
+      traverseVisible: vi.fn(),
+      __cullProjected: () => new Array(8).fill(0),
+      __restoreCull: vi.fn(),
+    };
+    cull.apply(root, view, 720);
+    expect(walks).not.toHaveBeenCalled();
+    expect(view.matrixWorldInverse.elements[12]).toBe(-4);
+
+    // A controller that the walk reaches after the camera moved it: the weapon must not lag a frame.
+    view.position.x = 7;
+    cull.apply(scene, view, 720);
+    expect(view.matrixWorldInverse.elements[12]).toBe(-7);
+    expect(weapon.matrixWorld.elements[12]).toBe(7);
+    cull.restore();
+  });
+
   it("honours a game-supplied threshold over the default", () => {
     const mesh = ball(1, -100);
     const scene = sceneWith(mesh);
@@ -673,6 +718,23 @@ describe("render camera cull", () => {
     cull.prepareAnimation(scene, view, 720);
     expect([respawned.rate, states[1]?.rate]).toEqual([4, 8]);
     expect(third).toBeGreaterThanOrEqual(0);
+  });
+
+  // PRD-1032 S-8: open-world drops a pedestrian without disposing its player. The engine's table then held every
+  // pedestrian ever spawned, bones included.
+  it("lets a dropped character go while its player was never disposed", async () => {
+    setFlagsFromString("--expose_gc");
+    const collect = runInNewContext("gc") as () => void;
+    const spawn = (): WeakRef<Group> => {
+      // A plain function: a vi.fn() remembers its `this`, the rig.
+      const rig = Object.assign(new Group(), { __trackAnimationRate: () => {} });
+      trackAnimationRate(rig, { ...rateState(), syncBones: () => rig.updateMatrixWorld() });
+      return new WeakRef(rig);
+    };
+    const dropped = spawn();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    collect();
+    expect(dropped.deref() === undefined).toBe(true);
   });
 
   // The kit contract bounds cullRigRebuilds in every TN_FRAME_BUDGET window and fails a window that

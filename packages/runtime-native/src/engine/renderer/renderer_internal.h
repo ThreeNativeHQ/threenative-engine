@@ -224,6 +224,24 @@ static inline bool shadowMasked(const shader::StandardMaterial& material, const 
 // resolution itself is material_uniforms.h, which resolves a field by the name hash the stage was laid
 // out with instead of comparing every field's name against every value: those string compares were 59%
 // of the shooter's frame memcmp time (#574).
+inline void putBoundNodes(std::vector<uint8_t>& block, size_t base,
+              std::span<const shader::UniformField* const> fields,
+              std::span<const shader::BoundUniform> values, const LightState& lights) {
+    for (const shader::UniformField* fieldPtr : fields) {
+        const auto& field = *fieldPtr;
+        if (field.shadowLightId != shader::kNoShadowLight) {
+            put(block, base, &field, lights.shadowMatrix(field.shadowLightId));
+            continue;
+        }
+        const shader::BoundUniform* found = shader::findBoundUniform(values, field);
+        if (found == nullptr) continue;
+        if (field.type.scalar == shader::Type::Scalar::Bool ||
+            found->values.size() != size_t(field.type.rows) * field.type.cols)
+            throw std::runtime_error("TN_TSL_UNIFORM_TYPE: " + field.name);
+        shader::writeUniform(std::span(block).subspan(base), field, found->values);
+    }
+}
+
 inline void putNodes(std::vector<uint8_t>& block, size_t base,
               std::span<const shader::UniformField* const> fields,
               const shader::MaterialNodes& nodes, float time, float delta, const LightState& lights) {
@@ -244,6 +262,27 @@ inline void putNodes(std::vector<uint8_t>& block, size_t base,
             throw std::runtime_error("TN_TSL_UNIFORM_TYPE: " + field.name);
         shader::writeUniform(std::span(block).subspan(base), field, found->values);
     }
+}
+
+// Both stages see the same live material and frame clock. Resolve that graph once per draw,
+// then write each stage's own layout. Keep the single-stage path for draws with only one stage.
+inline void putNodesPair(std::vector<uint8_t>& block,
+              size_t firstBase, std::span<const shader::UniformField* const> first,
+              size_t secondBase, std::span<const shader::UniformField* const> second,
+              const shader::MaterialNodes& nodes, float time, float delta, const LightState& lights) {
+    if (first.empty()) {
+        putNodes(block, secondBase, second, nodes, time, delta, lights);
+        return;
+    }
+    if (second.empty()) {
+        putNodes(block, firstBase, first, nodes, time, delta, lights);
+        return;
+    }
+    thread_local std::vector<shader::BoundUniform> values;
+    const std::array<double, 2> clock{time, delta};
+    shader::bindMaterialUniforms(values, nodes, clock);
+    putBoundNodes(block, firstBase, first, values, lights);
+    putBoundNodes(block, secondBase, second, values, lights);
 }
 
 inline void putNodes(std::vector<uint8_t>& block, size_t base, const shader::StageModule& stage,
@@ -276,7 +315,7 @@ constexpr const char* kSlotNames[] = {
     "specularIntensityMapUvTransform", "clearcoatMapUvTransform", "clearcoatRoughnessMapUvTransform",
     "clearcoatNormalMapUvTransform", "anisotropyMapUvTransform", "aoMapIntensity", "clearcoat", "clearcoatRoughness", "clearcoatNormalScale", "bumpScale",
     "pmremMaxMip", "pmremRotation", "screenSize", "cameraNear", "cameraFar",
-    "modelNormalMatrix", "subsurfaceColor", "shadowNoiseFrame", "viewMipBias", "anisotropyVector", "gpuCullIdBase", "vsmRecordBase"};
+    "modelNormalMatrix", "subsurfaceColor", "shadowNoiseFrame", "viewMipBias", "anisotropyVector", "gpuCullIdBase", "vsmRecordBase", "tnLitReflectivity"};
 constexpr const char* kLightFieldNames[] = {"Color",       "Direction",        "Position",     "Distance",
                                             "Decay",       "Axis",             "ConeCos",      "PenumbraCos",
                                             "ShadowMatrix", "ShadowBias",      "ShadowNormalBias", "ShadowRadius",
@@ -356,27 +395,36 @@ inline bool postTextureBinding(std::string_view name) {
 // The store a vertex attribute reads for a draw, by the attribute's name; null for a name the draw lacks.
 // Shared by the plan, which syncs it, and the encode half, which binds it.
 inline BufferStore* vertexSourceOf(const DrawItem& item, const shader::VertexAttribute& a) {
-    const bool column = a.name.rfind("instanceMatrix", 0) == 0;
-    BufferStore* source = a.name == "position"        ? item.positions
-                          : a.name == "normal"        ? item.normals
-                          : a.name == "uv"            ? item.uvs
-                          : a.name == "color"         ? item.colors
-                          : a.name == "instanceColor" ? item.instanceColors
-                          : a.name == "skinIndex" && a.type.scalar == shader::Type::Scalar::U32 ? item.skinIndices
-                          : a.name == "skinWeight"    ? item.skinWeights
-                          : column                   ? item.instanceMatrices : nullptr;
+    using From = shader::VertexSource;
+    BufferStore* source = nullptr;
+    switch (a.source) {
+        case From::Position: source = item.positions; break;
+        case From::Normal: source = item.normals; break;
+        case From::Uv: source = item.uvs; break;
+        case From::Color: source = item.colors; break;
+        case From::InstanceColor: source = item.instanceColors; break;
+        case From::SkinIndex: source = item.skinIndices; break;
+        case From::SkinWeight: source = item.skinWeights; break;
+        case From::InstanceMatrix: source = item.instanceMatrices; break;
+        case From::Named: break;
+    }
+    if (source) return source;
     // Any other name is one of the geometry's own attributes (TSL attribute(name)).
     for (const DrawItem::CustomAttribute& custom : *item.attributes)
-        if (!source && custom.name == a.name) source = custom.store;
-    return source;
+        if (custom.store && custom.name == a.name) return custom.store;
+    return nullptr;
 }
 
 // Bit i set: the vertex stage's attribute i is one of the draw's InstancedBufferAttributes.
 inline uint64_t instanceStepMask(const shader::StageModule& vertex, const DrawItem& item) {
     uint64_t mask = 0;
-    for (std::size_t i = 0; i < vertex.attributes.size() && i < 64; ++i)
-        for (const DrawItem::CustomAttribute& custom : *item.attributes)
-            if (custom.perInstance && custom.name == vertex.attributes[i].name) mask |= uint64_t(1) << i;
+    // Regular (per-vertex) attributes cannot set a bit. Visit the usually sparse
+    // instanced attributes first instead of scanning every regular attribute for each slot.
+    for (const DrawItem::CustomAttribute& custom : *item.attributes) {
+        if (!custom.perInstance) continue;
+        for (std::size_t i = 0; i < vertex.attributes.size() && i < 64; ++i)
+            if (custom.name == vertex.attributes[i].name) mask |= uint64_t(1) << i;
+    }
     return mask;
 }
 
@@ -535,6 +583,7 @@ struct Renderer::Planned {
     /** PRD-775: a batched VSM draw's base in `vsmPageRecords` and its five-word indirect record's slot. */
     uint32_t vsmRecordBase = 0;
     uint32_t vsmArgsSlot = 0;
+    uint32_t drawCount = 1; // ordered authored records, validated before handing off to encode
 };
 
 /**
@@ -545,13 +594,12 @@ struct Renderer::Planned {
  * bundle keeps every row's objects alive, and the rows out of view go when any GPU resource is destroyed.
  */
 struct Renderer::MainRow {
-    bool background = false, transparent = false;
+    bool background = false;
     int renderOrder = 0;
-    MaterialKind kind = MaterialKind::Standard;
-    uint8_t side = 0;
-    uintptr_t material = 0, positions = 0, indices = 0;
-    uint64_t id = 0, slot = 0;
+    uint64_t slot = 0;
     WGPURenderPipeline pipeline = nullptr;
+    WGPURenderPipeline prepass = nullptr;  // PRD-888: Planned::prepass, drawn before every row's `pipeline`
+    bool prepassSolid = false;
     WGPUBindGroup vertexGroup = nullptr, mapGroup = nullptr, viewGroup = nullptr;
     uint32_t vertexOffset = 0, fragmentOffset = 0, viewOffset = 0;
     bool vertexBlock = true, fragmentBlock = false;
@@ -564,10 +612,13 @@ struct Renderer::MainRow {
     uint32_t instances = 0;  // this frame's; 0 while out of view
     WGPUBuffer indirect = nullptr;  // the geometry's own GPU-filled record (PRD-857), drawn in place of the pass's
     uint64_t indirectOffset = 0;
+    std::shared_ptr<const std::vector<double>> indirectOffsets;
+    uint32_t drawCount = 1;
+    bool authored = false;          // `indirect` is the game's to fill, so nothing zeroes it while the draw is out of view
     uint64_t seen = 0;
     std::vector<uint64_t> words;  // the draw's row of the per-draw bundle key: unchanged, the commands are too
-    // sortDraws' state order: the background first, then renderOrder, then state.
-    auto order() const { return std::make_tuple(!background, renderOrder, kind, side, material, positions, indices, id, slot); }
+    // What a held depth order must still respect: the background first, then renderOrder.
+    auto order() const { return std::make_pair(!background, renderOrder); }
 };
 
 /** PRD-754: one pass's retained rows for this frame's encode, and three's Info for its visible draws. */
@@ -576,17 +627,21 @@ struct Renderer::PassRows {
     std::shared_ptr<const std::vector<Renderer::MainRow>> rows;
     Renderer::RecordCause cause = Renderer::RecordNone;
     WGPUBuffer indirect = nullptr;
-    std::size_t sorted = 0;              // rows [0, sorted) record in state order; the rest, first seen since, after them
+    std::size_t sorted = 0;              // rows [0, sorted) record in the held order; the rest, first seen since, after them
     std::array<uint64_t, 3> deltaKey{};  // the rows after `sorted`
     std::size_t tail = 0;                 // aux and velocity: the first transparent draw, recorded after the rows
     std::vector<uint64_t> tailKey;        // its draws' rows of the per-draw key
     double ms = 0;  // building the rows, in the plan stage
-    uint32_t draws = 0;
+    uint32_t draws = 0, prepassDraws = 0;
     uint64_t triangles = 0;
     Renderer::FrameStats::SkinnedPass skinned{};
 };
 
 struct Renderer::MainRows {
+    // The rows keep the depth order of their last sort: a camera turn moves each frame's order and no command. An older
+    // order only shades more hidden pixels.
+    // ponytail: a sort records every row in one frame. Record in blocks if that frame shows.
+    static constexpr uint32_t kHeldFrames = 240;
     std::vector<MainRow> rows;                     // opaque draws with a uniform slot, kept while out of view
     std::unordered_map<uint64_t, uint32_t> index;  // slot -> rows position
     std::vector<MainRow> loose;                    // transparent draws and draws with no slot, last frame's, plan order
@@ -599,6 +654,9 @@ struct Renderer::MainRows {
     std::vector<uint32_t> lastSource;              // last frame's planSource: a draw in the same place finds its row there
     uint64_t frame = 0, destroys = 0, generation = 0;
     std::size_t sorted = 0;  // the ordered rows the last full record sorted; rows first seen since follow them
+    std::vector<uint32_t> place;  // rows index -> ordered position
+    uint32_t age = 0;             // frames since the last sort
+    bool drifted = false;         // the plan's depth order is no longer the held one
     PassRows last;           // the last frame's result, for a frame whose key matches it word for word
     Handle indirect{};
     uint64_t capacity = 0;
@@ -607,8 +665,8 @@ struct Renderer::MainRows {
         return code & kLoose ? loose[code & ~kLoose] : code & kAfter ? after[code & ~kAfter] : rows[code];
     }
     void clear() {
-        rows.clear(); index.clear(); loose.clear(); after.clear(); ordered.reset(); source.clear(); planKey.clear();
-        sorted = 0;
+        rows.clear(); index.clear(); loose.clear(); after.clear(); ordered.reset(); source.clear(); planKey.clear(); place.clear();
+        sorted = 0; age = 0; drifted = false;
     }
 };
 
@@ -683,6 +741,8 @@ struct Renderer::FrameJob {
     std::vector<std::string> unifiedAuxMrt;
     uint64_t mainAuxKey = 0;  // the aux layout the main bundles were recorded for
     bool translucentActive = false;  // the post graph reads "translucent": the transparent draws have their own pass
+    bool readsColor = true;  // a render target samples this frame's scene colour
+    bool readsDepth = true;  // a 4x frame resolves its depth into depth_ (Renderer::drawsCanvas)
     uint64_t source = 0;  // the caller frame id this frame's timed sample is reported under
     // The main, aux and velocity bundles' inputs, built while the draws' stores were live; and each shadow pass's.
     std::vector<uint64_t> bundleKey, auxKey, velocityKey;

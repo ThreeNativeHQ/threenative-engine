@@ -499,33 +499,52 @@ export class ShallowWaterField {
    * Each face accelerates down the surface slope across it (`Grid2D_SW_UpdateVelocity`: `dt/dx ·
    * Gravity` times the height difference), loses `friction` and `bedDrag`, and clamps at `maxVelocity`. A face whose upwind
    * cell is dry carries nothing, so water never flows out of a cell that has none.
+   *
+   * This and `#updateDepth` walk every face in place, x faces then z faces: one callback for each
+   * face was most of the step.
    */
   #updateVelocity(dt: number): void {
+    const n = this.resolution;
     const h = this.depth;
     const b = this.bottom;
     const o = this.occupied;
-    const scale = (this.gravity * dt) / this.dx;
+    const gravity = this.gravity;
+    const scale = (gravity * dt) / this.dx;
     const friction = this.friction * dt;
     const bed = this.bedDrag * dt;
     const cap = this.maxVelocity;
-    const surface = (k: number): number => (b[k] as number) + (h[k] as number) + (o[k] as number);
     let fastest = 0;
-    const face = (velocity: Float32Array, k: number, low: number, high: number): void => {
-      const hl = h[low] as number;
-      const hh = h[high] as number;
-      if (hl <= DRY && hh <= DRY) {
-        velocity[k] = 0;
-        return;
-      }
-      const damp = 1 + friction + bed / Math.max(DRY, 0.5 * (hl + hh));
-      let next = ((velocity[k] as number) - scale * (surface(high) - surface(low))) / damp;
-      if ((next > 0 && hl <= DRY) || (next < 0 && hh <= DRY)) next = 0;
-      next = Math.max(-cap, Math.min(cap, next));
-      velocity[k] = next;
-      const speed = Math.abs(next) + Math.sqrt(this.gravity * Math.max(hl, hh));
-      if (speed > fastest) fastest = speed;
-    };
-    this.#eachFace(face);
+    for (let axis = 0; axis < 2; axis++) {
+      const x = axis === 0;
+      const velocity = x ? this.velocityX : this.velocityZ;
+      // A face's - side cell is one back along x, or one row back along z.
+      const back = x ? 1 : n;
+      const stride = x ? n + 1 : n;
+      for (let j = x ? 0 : 1; j < n; j++)
+        for (let i = x ? 1 : 0; i < n; i++) {
+          const k = j * stride + i;
+          const high = j * n + i;
+          const low = high - back;
+          const hl = h[low] as number;
+          const hh = h[high] as number;
+          if (hl <= DRY && hh <= DRY) {
+            velocity[k] = 0;
+            continue;
+          }
+          const damp = 1 + friction + bed / Math.max(DRY, 0.5 * (hl + hh));
+          const slope =
+            (b[high] as number) +
+            hh +
+            (o[high] as number) -
+            ((b[low] as number) + hl + (o[low] as number));
+          let next = ((velocity[k] as number) - scale * slope) / damp;
+          if ((next > 0 && hl <= DRY) || (next < 0 && hh <= DRY)) next = 0;
+          next = Math.max(-cap, Math.min(cap, next));
+          velocity[k] = next;
+          const speed = Math.abs(next) + Math.sqrt(gravity * Math.max(hl, hh));
+          if (speed > fastest) fastest = speed;
+        }
+    }
     this.#wave = fastest;
   }
 
@@ -536,17 +555,26 @@ export class ShallowWaterField {
    * rounding and no depth goes negative.
    */
   #updateDepth(dt: number): void {
+    const n = this.resolution;
     const h = this.depth;
     const out = this.#outflow;
     const scale = this.#scratch;
     const c = dt / this.dx;
     // Pass 1: what each face would carry, charged to the cell it leaves.
     out.fill(0);
-    this.#eachFace((velocity, k, low, high) => {
-      const flow = (velocity[k] as number) * c;
-      const from = flow > 0 ? low : high;
-      out[from] = (out[from] as number) + Math.abs(flow) * (h[from] as number);
-    });
+    for (let axis = 0; axis < 2; axis++) {
+      const x = axis === 0;
+      const velocity = x ? this.velocityX : this.velocityZ;
+      const back = x ? 1 : n;
+      const stride = x ? n + 1 : n;
+      for (let j = x ? 0 : 1; j < n; j++)
+        for (let i = x ? 1 : 0; i < n; i++) {
+          const high = j * n + i;
+          const flow = (velocity[j * stride + i] as number) * c;
+          const from = flow > 0 ? high - back : high;
+          out[from] = (out[from] as number) + Math.abs(flow) * (h[from] as number);
+        }
+    }
     for (let k = 0; k < h.length; k++) {
       const leaving = out[k] as number;
       const held = h[k] as number;
@@ -555,24 +583,23 @@ export class ShallowWaterField {
     // Pass 2: move the limited amounts. Each face reads the depths before this pass began, held in
     // `out` once pass 1 is done with it.
     out.set(h);
-    this.#eachFace((velocity, k, low, high) => {
-      const flow = (velocity[k] as number) * c;
-      if (flow === 0) return;
-      const from = flow > 0 ? low : high;
-      const to = flow > 0 ? high : low;
-      const moved = Math.abs(flow) * (out[from] as number) * (scale[from] as number);
-      h[from] = Math.max(0, (h[from] as number) - moved);
-      h[to] = (h[to] as number) + moved;
-    });
-  }
-
-  /** Visit every interior face with its velocity array, index, and the cells on its - and + side. */
-  #eachFace(visit: (velocity: Float32Array, k: number, low: number, high: number) => void): void {
-    const n = this.resolution;
-    for (let j = 0; j < n; j++)
-      for (let i = 1; i < n; i++) visit(this.velocityX, j * (n + 1) + i, j * n + i - 1, j * n + i);
-    for (let j = 1; j < n; j++)
-      for (let i = 0; i < n; i++) visit(this.velocityZ, j * n + i, (j - 1) * n + i, j * n + i);
+    for (let axis = 0; axis < 2; axis++) {
+      const x = axis === 0;
+      const velocity = x ? this.velocityX : this.velocityZ;
+      const back = x ? 1 : n;
+      const stride = x ? n + 1 : n;
+      for (let j = x ? 0 : 1; j < n; j++)
+        for (let i = x ? 1 : 0; i < n; i++) {
+          const flow = (velocity[j * stride + i] as number) * c;
+          if (flow === 0) continue;
+          const high = j * n + i;
+          const from = flow > 0 ? high - back : high;
+          const to = flow > 0 ? high : high - back;
+          const moved = Math.abs(flow) * (out[from] as number) * (scale[from] as number);
+          h[from] = Math.max(0, (h[from] as number) - moved);
+          h[to] = (h[to] as number) + moved;
+        }
+    }
   }
 
   /** The domain edge is a wall: its faces carry nothing. */

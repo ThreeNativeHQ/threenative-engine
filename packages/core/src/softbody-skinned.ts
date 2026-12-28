@@ -546,17 +546,43 @@ export function buildTethers(
       anchor[v] = v;
       distance[v] = 0;
     }
-  // ponytail: O(V²) selection, fine for cloth of a few thousand vertices; a heap if capes grow.
-  for (;;) {
-    let best = -1;
-    for (let v = 0; v < count; v++)
-      if (
-        !done[v] &&
-        Number.isFinite(distance[v] as number) &&
-        (best < 0 || (distance[v] as number) < (distance[best] as number))
-      )
-        best = v;
-    if (best < 0) break;
+  // A binary heap ordered by distance, then by vertex. An improved vertex is pushed again, and its
+  // older entry is skipped because the vertex is done by then.
+  const heap: number[] = [];
+  const keys: number[] = [];
+  const before = (a: number, b: number) =>
+    (keys[a] as number) < (keys[b] as number) ||
+    (keys[a] === keys[b] && (heap[a] as number) < (heap[b] as number));
+  const swap = (a: number, b: number) => {
+    [heap[a], heap[b]] = [heap[b] as number, heap[a] as number];
+    [keys[a], keys[b]] = [keys[b] as number, keys[a] as number];
+  };
+  const push = (vertex: number) => {
+    let at = heap.push(vertex) - 1;
+    keys.push(distance[vertex] as number);
+    for (let up = (at - 1) >> 1; at > 0 && before(at, up); up = (at - 1) >> 1) {
+      swap(at, up);
+      at = up;
+    }
+  };
+  const pop = (): number => {
+    const top = heap[0] as number;
+    swap(0, heap.length - 1);
+    heap.pop();
+    keys.pop();
+    for (let at = 0; ; ) {
+      let least = at;
+      for (const child of [2 * at + 1, 2 * at + 2])
+        if (child < heap.length && before(child, least)) least = child;
+      if (least === at) return top;
+      swap(at, least);
+      at = least;
+    }
+  };
+  for (let v = 0; v < count; v++) if (anchor[v] === v) push(v);
+  while (heap.length > 0) {
+    const best = pop();
+    if (done[best]) continue;
     done[best] = 1;
     for (const n of edges.get(best) ?? []) {
       const step = Math.hypot(
@@ -568,6 +594,7 @@ export function buildTethers(
       if (through < (distance[n] as number)) {
         distance[n] = through;
         anchor[n] = anchor[best] as number;
+        push(n);
       }
     }
   }

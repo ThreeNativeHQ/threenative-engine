@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "name": "game-kernels-flock-native",
+  "target": "desktop",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 30,
+  "artifacts": {
+    "screenshots": false,
+    "console": true
+  },
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "flying",
+      "waitTicks": 300
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "firstX.cpp",
+        "changed": true
+      }
+    ]
+  }
+}

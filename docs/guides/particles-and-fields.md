@@ -59,6 +59,7 @@ depth from each side, it ignites and dies down, and it carries its own light.
 | `createLavaFlow`, `createMagmaPool` | Lava stream, bubbling magma pool |
 | `createPyroclasticFlow` | Ash avalanche down a path |
 | `createSpreadingFire` | Fire that spreads over a `FireSpread` grid |
+| `createDistantSmoke` | Tall smoke column on the horizon |
 
 Each factory returns one `Group`. `ctx.add` drives its clock, and the scene releases it.
 

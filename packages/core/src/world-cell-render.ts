@@ -265,6 +265,7 @@ export class CellRender {
 
   /** Every main key this world has minted a shadow twin for, which is what a level's dispatch asks for. */
   readonly #shadowKeyNames = new Set<string>();
+  #shadowKeysOffered = false;
 
   /** Resident placements per canonical asset, which is the capacity a key of that asset needs. */
   readonly #gpuResident = new Map<string, number>();
@@ -665,7 +666,11 @@ export class CellRender {
     // a level's dispatch asks the provider for the keys a map draws, and the answer is this world's.
     // Without a provider the scene registers nothing, which is what keeps the flag from minting
     // anything at all; see `shadowGpuKeysRequested`.
-    this.#gpuScene.shadowKeysFrom(() => this.#shadowKeyNames);
+    // Once: a registration reads the launch flag, and this runs for every key of every frame.
+    if (!this.#shadowKeysOffered) {
+      this.#shadowKeysOffered = true;
+      this.#gpuScene.shadowKeysFrom(() => this.#shadowKeyNames);
+    }
     if (this.keysForShadow() === false || this.casts(key.level) === false) return;
     const name = `${key.key}${GPU_KEY_SUFFIX}`;
     this.#shadowKeyNames.add(key.key);
@@ -726,23 +731,19 @@ export class CellRender {
     const region = scene.shadowRegionOf(key);
     const drawn = scene.shadowDrawn;
     const args = scene.shadowArgs;
-    const geometry = shared.currentGeometry;
+    if (region === undefined || drawn === undefined || args === undefined) return;
     if (
-      drawn !== undefined &&
-      shared.mesh.instanceMatrix === drawn &&
       shared.publishedFrustumCulled === false &&
-      shared.gpuCount === region?.capacity &&
-      geometry.indirect === args &&
-      geometry.indirectOffset === (region?.argsIndex ?? -1) * DRAW_ARGS_BYTES
+      shared.gpuCount === region.capacity &&
+      shared.drawsFrom(drawn, args, region.argsIndex * DRAW_ARGS_BYTES)
     )
       return;
-    if (region === undefined || drawn === undefined || args === undefined) return;
     // The submission bound: three skips an `InstancedMesh` at count 0 before the GPU reads the
     // record, so a key with no instances of its own is submitted at its region's capacity and the
     // record decides. See `gpuCount`.
     shared.gpuCount = region.capacity;
     const mesh = shared.mesh;
-    const view = indirectView(geometry, args, region.argsIndex * DRAW_ARGS_BYTES);
+    const view = indirectView(shared.currentGeometry, args, region.argsIndex * DRAW_ARGS_BYTES);
     // A fresh object for the same reason the main pass needs one: three binds the `instanceMatrix`
     // an object held when its node was built and keeps that binding for the object's whole life.
     if (mesh.instanceMatrix !== drawn) {

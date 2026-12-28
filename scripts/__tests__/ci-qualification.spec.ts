@@ -339,6 +339,18 @@ describe("PRD-731 the review lane", () => {
     expect(validatePlan(plan)).toEqual(plan);
   });
 
+  it("splits review changes that trigger the entire Vitest suite and rejects a missing shard", () => {
+    expect(review("examples/game-kernels/vite.config.ts").unitMatrix.shard).toEqual(["1/1"]);
+    for (const file of ["packages/core/package.json", "examples/game-kernels/package.json"]) {
+      const plan = review(file);
+      expect(plan.selection).toBe("review");
+      expect(plan.unitMatrix.shard).toEqual(["1/4", "2/4", "3/4", "4/4"]);
+      expect(validatePlan(plan)).toEqual(plan);
+      plan.unitMatrix.shard.pop();
+      expect(() => validatePlan(plan)).toThrow(/unitMatrix/);
+    }
+  });
+
   it("runs the test job only when a package changed, and the touched template's smoke", () => {
     const outsidePackages = review("scripts/lib/shared.ts");
     expect(outsidePackages.jobs.test.required).toBe(false);

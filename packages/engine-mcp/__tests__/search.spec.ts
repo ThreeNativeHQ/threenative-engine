@@ -869,6 +869,16 @@ describe("threenative-engine-mcp", () => {
     },
   );
 
+  // PRD-1046: a brief says ragdoll or limp body, never the Godot class name.
+  it.each(["ragdoll", "shot enemy goes limp and falls", "explosion throws a soldier's body"])(
+    "leads '%s' with PhysicalBoneSimulator3D (PRD-1046)",
+    (query) => {
+      expect(searchResults(query, workspaceManifest)[0]?.symbol, query).toBe(
+        "PhysicalBoneSimulator3D",
+      );
+    },
+  );
+
   // PRD-912: a ponytail is the chain case; the row must come first for the words a brief uses.
   it.each(["ponytail", "hair that moves"])(
     "leads '%s' with SpringBoneChain3D (PRD-912)",
@@ -1251,6 +1261,13 @@ describe("threenative-engine-mcp", () => {
     expect(attachment?.importPath).toBe("@threenative/core");
     expect(attachment?.example).toContain('import { attachToBone } from "@threenative/core"');
     expect(attachment?.example).toContain('attachToBone(character, "RightHand", rifle);');
+  });
+
+  it("finds GroundSnap for a crowd that floats or is slow to ground", () => {
+    const first = (query: string) =>
+      searchCapabilities(query, workspaceManifest).results[0]?.symbol;
+    expect(first("ground a horde of zombies")).toBe("GroundSnap");
+    expect(first("keep an army of soldiers on the ground without a slow frame")).toBe("GroundSnap");
   });
 
   it("surfaces GroundSnap's enabled override in detail", () => {

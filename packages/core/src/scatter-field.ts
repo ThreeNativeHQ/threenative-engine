@@ -91,6 +91,12 @@ export interface IScatterField3DOptions {
   readonly alignToGround?: boolean;
   readonly receiveShadow?: boolean;
   readonly castShadow?: boolean;
+  /**
+   * A tile with fewer instances than this shares one draw per part and level with the other small
+   * tiles; the default is 128, and 0 gives every tile its own draws. A transparent part keeps them,
+   * as those sort by tile.
+   */
+  readonly mergeBelow?: number;
   /** Scales every density at once, as Unreal's `grass.densityScale`. */
   readonly densityScale?: number;
   /** Scales every distance at once, as Unreal's `grass.CullDistanceScale`. */
@@ -107,13 +113,22 @@ export interface IScatterFieldStats {
 }
 
 interface IScatterTile {
-  /** One mesh per part, then per level; parts need not have the same number of levels. */
+  /** One mesh per part, then per level; parts need not have the same number of levels. Empty for a merged tile. */
   readonly meshes: InstancedMesh[][];
+  /** A merged tile's instances, field-local and in buffer order; `null` when the tile draws itself. */
+  readonly merged: Float32Array | null;
   /** Per instance, in buffer order: the shuffled prefix the thinning rule walks. */
   readonly priority: Float32Array;
   readonly count: number;
   /** What its meshes were last told: the level each part shows (-1 for none), the count (-1 while hidden) and the shadow flags. */
   readonly plan: { count: number; levels: number[]; shadows: number };
+}
+
+/** What the merged tiles draw for one part at one level. */
+interface IScatterBatch {
+  mesh: InstancedMesh;
+  /** A tile it draws came, went, thinned or changed level: its instances are gathered again. */
+  stale: boolean;
 }
 
 const scratchPosition = new Vector3();
@@ -134,7 +149,9 @@ const normal = new Vector3();
  * Engine/Source/Runtime/Landscape/Private/LandscapeGrass.cpp:88, :94). Each part draws one
  * `InstancedMesh` per level, so swapping detail is a visibility toggle on a baked level the game
  * loaded. Thinning is a plain instance count: the ring's tiles hold instances in the seeded shuffle
- * order, so any prefix covers the tile evenly and the far edge keeps a share of them.
+ * order, so any prefix covers the tile evenly and the far edge keeps a share of them. Tiles under
+ * `mergeBelow` instances share one mesh per part and level, gathered again only when one of them
+ * changes, so a sparse field costs a few draws and not a few per tile.
  *
  * The field creates no colour, shading or shape: `parts` and `place` come from the game, and so does
  * every appearance constant.
@@ -178,8 +195,12 @@ export class ScatterField3D extends Group {
   farDensity: number;
   buildBudgetMs: number;
   alignToGround: boolean;
+  mergeBelow: number;
   densityScale: number;
   cullDistanceScale: number;
+  /** The merged tiles, and their batches by part and level. */
+  readonly #merged = new Set<IScatterTile>();
+  readonly #batches: IScatterBatch[][] = [];
   readonly #ring: TileRing<IScatterTile>;
   readonly #shown = { instances: 0, visibleTiles: 0 };
   #version = 0;
@@ -222,6 +243,7 @@ export class ScatterField3D extends Group {
     this.alignToGround = options.alignToGround ?? true;
     this.receiveShadow = options.receiveShadow ?? true;
     this.castShadow = options.castShadow ?? true;
+    this.mergeBelow = options.mergeBelow ?? 128;
     this.densityScale = options.densityScale ?? 1;
     this.cullDistanceScale = options.cullDistanceScale ?? 1;
     this.#validate();
@@ -264,10 +286,16 @@ export class ScatterField3D extends Group {
     this.worldToLocal(scratchPosition);
     this.#shown.visibleTiles = this.#shown.instances = 0;
     this.#ring.update(scratchPosition.x, scratchPosition.z);
+    this.#gather();
   }
 
   override dispose(): void {
     this.#ring.clear();
+    for (const { mesh } of this.#batches.flat()) {
+      this.remove(mesh);
+      mesh.dispose();
+    }
+    this.#batches.length = 0;
   }
 
   #hooks(): ITileRingField<IScatterTile> {
@@ -287,6 +315,7 @@ export class ScatterField3D extends Group {
       hide: (tile) => {
         if (tile.plan.count < 0) return;
         tile.plan.count = -1;
+        if (tile.merged !== null) this.#leaveBatches(tile);
         for (const part of tile.meshes) for (const mesh of part) mesh.visible = false;
       },
       inBounds: (ix, iz) => this.#inBounds(ix, iz),
@@ -303,6 +332,8 @@ export class ScatterField3D extends Group {
       throw new Error(`ScatterField3D.drawDistance must be > 0, got ${this.drawDistance}.`);
     if (!(this.buildBudgetMs >= 0))
       throw new Error(`ScatterField3D.buildBudgetMs must be >= 0, got ${this.buildBudgetMs}.`);
+    if (!(this.mergeBelow >= 0))
+      throw new Error(`ScatterField3D.mergeBelow must be >= 0, got ${this.mergeBelow}.`);
     if (!(this.densityScale >= 0) || !(this.cullDistanceScale > 0))
       throw new Error("ScatterField3D.densityScale must be >= 0 and cullDistanceScale > 0.");
     const b = this.bounds;
@@ -325,6 +356,7 @@ export class ScatterField3D extends Group {
       this.minAltitude,
       this.maxAltitude,
       this.alignToGround,
+      this.mergeBelow,
       this.parts.length,
     ].join("|");
   }
@@ -383,16 +415,20 @@ export class ScatterField3D extends Group {
     plan.count = n;
     plan.shadows = shadows;
     for (let part = 0; part < this.parts.length; part++) {
-      const meshes = tile.meshes[part] as InstancedMesh[];
+      const last = (this.parts[part] as IScatterPart).lods.length - 1;
       let level = 0;
-      while (
-        level < meshes.length - 1 &&
-        distance >= (this.lodDistances[level] ?? Number.POSITIVE_INFINITY) * k
-      )
+      while (level < last && distance >= (this.lodDistances[level] ?? Number.POSITIVE_INFINITY) * k)
         level++;
       if (!inRange) level = -1;
       if (held && plan.levels[part] === level) continue;
+      if (tile.merged !== null) {
+        this.#touch(part, plan.levels[part]);
+        this.#touch(part, level);
+        plan.levels[part] = level;
+        continue;
+      }
       plan.levels[part] = level;
+      const meshes = tile.meshes[part] as InstancedMesh[];
       for (let l = 0; l < meshes.length; l++) {
         const mesh = meshes[l] as InstancedMesh;
         const visible = l === level;
@@ -402,6 +438,80 @@ export class ScatterField3D extends Group {
         if (mesh.castShadow !== this.castShadow) mesh.castShadow = this.castShadow;
       }
     }
+  }
+
+  #touch(part: number, level = -1): void {
+    const batch = this.#batches[part]?.[level];
+    if (batch !== undefined) batch.stale = true;
+  }
+
+  #leaveBatches(tile: IScatterTile): void {
+    tile.plan.levels.forEach((level, part) => this.#touch(part, level));
+    tile.plan.levels.fill(-1);
+  }
+
+  #batchMesh(part: number, level: number, capacity: number): InstancedMesh {
+    const { lods, material } = this.parts[part] as IScatterPart;
+    const mesh = new InstancedMesh(lods[level] as BufferGeometry, material, capacity);
+    mesh.name = `scatter part${part} lod${level} merged`;
+    mesh.count = 0;
+    mesh.visible = false;
+    mesh.matrixAutoUpdate = false;
+    mesh.raycast = () => {};
+    this.add(mesh);
+    return mesh;
+  }
+
+  /** Writes the stale batches: each holds the kept prefix of every merged tile at its level. */
+  #gather(): void {
+    for (let part = 0; part < this.#batches.length; part++)
+      for (let level = 0; level < (this.#batches[part] as IScatterBatch[]).length; level++) {
+        const batch = (this.#batches[part] as IScatterBatch[])[level] as IScatterBatch;
+        if (!batch.stale) continue;
+        batch.stale = false;
+        const tiles = [...this.#merged].filter(
+          ({ plan }) => plan.count > 0 && plan.levels[part] === level,
+        );
+        const count = tiles.reduce((sum, { plan }) => sum + plan.count, 0);
+        if (batch.mesh.instanceMatrix.count < count) {
+          this.remove(batch.mesh);
+          batch.mesh.dispose();
+          batch.mesh = this.#batchMesh(part, level, count * 2);
+        }
+        const mesh = batch.mesh;
+        mesh.count = count;
+        mesh.visible = count > 0;
+        if (count === 0) continue;
+        const { array } = mesh.instanceMatrix;
+        let at = 0;
+        for (const { merged, plan } of tiles) {
+          array.set((merged as Float32Array).subarray(0, plan.count * 16), at);
+          at += plan.count * 16;
+        }
+        mesh.instanceMatrix.clearUpdateRanges();
+        mesh.instanceMatrix.addUpdateRange(0, at);
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.receiveShadow = this.receiveShadow;
+        mesh.castShadow = this.castShadow;
+        mesh.computeBoundingSphere();
+      }
+  }
+
+  /** A small tile's instances in field space; the first one makes a batch for each part and level. */
+  #merge(matrices: readonly Matrix4[], ox: number, oz: number): Float32Array {
+    if (this.#batches.length === 0)
+      this.parts.forEach(({ lods }, part) =>
+        this.#batches.push(
+          lods.map((_, level) => ({ mesh: this.#batchMesh(part, level, 256), stale: false })),
+        ),
+      );
+    const merged = new Float32Array(matrices.length * 16);
+    matrices.forEach(({ elements }, i) => {
+      merged.set(elements, i * 16);
+      merged[i * 16 + 12] = elements[12] + ox;
+      merged[i * 16 + 14] = elements[14] + oz;
+    });
+    return merged;
   }
 
   #build(ix: number, iz: number): IScatterTile | null {
@@ -470,6 +580,20 @@ export class ScatterField3D extends Group {
     }
     // Remembered as empty by the ring, so it is not rebuilt every frame.
     if (k === 0) return null;
+    if (k < this.mergeBelow && !this.parts.some(({ material }) => material.transparent)) {
+      const tile: IScatterTile = {
+        count: k,
+        merged: this.#merge(matrices, ox, oz),
+        meshes: [],
+        plan: { count: -1, levels: [], shadows: 0 },
+        priority: priority.slice(0, k),
+      };
+      this.#merged.add(tile);
+      return tile;
+    }
+    // Packed once and copied as one array: `setMatrixAt` is an engine call per instance, part and level.
+    const packed = new Float32Array(k * 16);
+    matrices.forEach(({ elements }, i) => packed.set(elements, i * 16));
     const meshes: InstancedMesh[][] = [];
     for (let part = 0; part < this.parts.length; part++) {
       const source = this.parts[part] as IScatterPart;
@@ -478,7 +602,7 @@ export class ScatterField3D extends Group {
         const geometry = source.lods[l] as BufferGeometry;
         const mesh = new InstancedMesh(geometry, source.material, k);
         mesh.name = `scatter part${part} lod${l} ${ix},${iz}`;
-        for (let i = 0; i < k; i++) mesh.setMatrixAt(i, matrices[i] as Matrix4);
+        mesh.instanceMatrix.array.set(packed);
         mesh.instanceMatrix.needsUpdate = true;
         mesh.position.set(ox, 0, oz);
         mesh.matrixAutoUpdate = false;
@@ -494,6 +618,7 @@ export class ScatterField3D extends Group {
     }
     return {
       count: k,
+      merged: null,
       meshes,
       plan: { count: -1, levels: [], shadows: 0 },
       priority: priority.slice(0, k),
@@ -501,6 +626,10 @@ export class ScatterField3D extends Group {
   }
 
   #disposeTile(tile: IScatterTile): void {
+    if (tile.merged !== null) {
+      this.#leaveBatches(tile);
+      this.#merged.delete(tile);
+    }
     for (const part of tile.meshes)
       for (const mesh of part) {
         this.remove(mesh);

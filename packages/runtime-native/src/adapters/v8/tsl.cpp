@@ -205,10 +205,17 @@ abi::TslArg Tsl::argument(const std::string& name, int index, int count, v8::Loc
     return abi::TslArg::other();
 }
 
+void Tsl::setNode(Wrapper* w, g::Node node) {
+    if (const auto it = byNode_.find(w->node.get()); it != byNode_.end() && it->second == w) byNode_.erase(it);
+    w->node = std::move(node);
+    if (w->node) byNode_.try_emplace(w->node.get(), w);
+}
+
 v8::Local<v8::Object> Tsl::wrap(g::Node node) {
-    if (node) for (const auto* w : wrappers_) if (w->node == node) return w->object.Get(isolate_);
-    const auto object = nodeTemplate_.Get(isolate_)->NewInstance(isolate_->GetCurrentContext()).ToLocalChecked();
-    auto* w = new Wrapper{this, std::move(node), {}, {}};
+    if (const auto it = byNode_.find(node.get()); it != byNode_.end()) return it->second->object.Get(isolate_);
+    const auto object = nodeTemplate_.Get(isolate_)->InstanceTemplate()->NewInstance(isolate_->GetCurrentContext()).ToLocalChecked();
+    auto* w = new Wrapper{this, {}, {}, {}};
+    setNode(w, std::move(node));
     object->SetInternalField(0, v8::External::New(isolate_, this));
     object->SetInternalField(1, v8::External::New(isolate_, w));
     w->object.Reset(isolate_, object);
@@ -220,6 +227,7 @@ v8::Local<v8::Object> Tsl::wrap(g::Node node) {
         w,
         [](const v8::WeakCallbackInfo<Wrapper>& info) {
             Wrapper* w = info.GetParameter();
+            w->owner->setNode(w, {});
             w->owner->wrappers_.erase(w);
             w->object.Reset();
             delete w;
@@ -288,9 +296,9 @@ void Tsl::call(const Call& call, const v8::FunctionCallbackInfo<v8::Value>& info
         if (!self->node)
             self->storage.name = label;
         else if (self->node->kind == g::Kind::Uniform)
-            self->node = g::uniform(label, self->node->type, self->node->values);
+            setNode(self, g::uniform(label, self->node->type, self->node->values));
         else if (self->node->kind == g::Kind::Compute)  // a compute node's label names it in a refusal
-            self->node = g::computeNode(self->node->args[0], self->node->bits, self->node->width, label);
+            setNode(self, g::computeNode(self->node->args[0], self->node->bits, self->node->width, label));
         else
             throw std::runtime_error("setName requires a uniform, a compute node or a storage buffer");
         info.GetReturnValue().Set(info.This());
@@ -384,7 +392,7 @@ void Tsl::call(const Call& call, const v8::FunctionCallbackInfo<v8::Value>& info
     if (name == "Else") {
         arity(1);
         statement();
-        self->node = scoped("Else", &receiver, {abi::TslArg::of(capture(callback(info[0])))});
+        setNode(self, scoped("Else", &receiver, {abi::TslArg::of(capture(callback(info[0])))}));
         info.GetReturnValue().Set(info.This());
         return;
     }
@@ -392,7 +400,7 @@ void Tsl::call(const Call& call, const v8::FunctionCallbackInfo<v8::Value>& info
         arity(2);
         statement();
         const auto condition = arg(0);
-        self->node = scoped("ElseIf", &receiver, {abi::TslArg::of(condition), abi::TslArg::of(capture(callback(info[1])))});
+        setNode(self, scoped("ElseIf", &receiver, {abi::TslArg::of(condition), abi::TslArg::of(capture(callback(info[1])))}));
         info.GetReturnValue().Set(info.This());
         return;
     }
@@ -569,7 +577,7 @@ void Tsl::call(const Call& call, const v8::FunctionCallbackInfo<v8::Value>& info
         else {
             auto target = std::make_shared<g::NodeData>(*source);
             target->scale = scale;
-            self->node = target;
+            setNode(self, target);
         }
         info.GetReturnValue().Set(info.This());
         return;
@@ -626,8 +634,11 @@ void Tsl::call(const Call& call, const v8::FunctionCallbackInfo<v8::Value>& info
 }
 
 void Tsl::install(v8::Local<v8::Context> context, v8::Local<v8::Object> target) {
-    const auto node = v8::ObjectTemplate::New(isolate_);
-    node->SetInternalFieldCount(2);
+    // Every node shares one prototype. As own properties the methods and the thousand swizzles cost each node 24 KB
+    // and 0.1 ms.
+    const auto nodeClass = v8::FunctionTemplate::New(isolate_);
+    nodeClass->InstanceTemplate()->SetInternalFieldCount(2);
+    const auto node = nodeClass->PrototypeTemplate();
     // three marks every node with `isNode`; framework code (Atmosphere.radiance) branches on it.
     node->Set(v8::String::NewFromUtf8Literal(isolate_, "isNode"), v8::True(isolate_), v8::ReadOnly);
     for (const char* name : {"add",
@@ -726,7 +737,7 @@ void Tsl::install(v8::Local<v8::Context> context, v8::Local<v8::Object> target) 
                 for (int i = 0; i < 4; ++i) swizzles(set, alias + set[i], lanes + "xyzw"[i]);
         };
     for (const char* set : {"xyzw", "rgba", "stpq"}) swizzles(set, "", "");
-    nodeTemplate_.Reset(isolate_, node);
+    nodeTemplate_.Reset(isolate_, nodeClass);
     const auto module = v8::Object::New(isolate_);
     for (const char* name : {"float",      "int",   "uint",    "vec2",      "vec3",   "vec4",     "uniform",
                              "attribute",  "uv",    "texture", "Fn",        "If",     "Loop",   "Break", "Continue", "Return", "Discard", "log",     "instancedArray", "storage",

@@ -46,4 +46,17 @@ describe('V8 engine player host globals', () => {
     vm.runInContext(shim, context);
     expect(vm.runInContext('document.getElementById("app")', context)).toBeNull();
   });
+
+  // A game that saved its settings with localStorage lost them on the V8 player: only the legacy host connected the
+  // file-backed store. This runs the player's own functions' names against a store in memory.
+  it('gives the game the localStorage that lives in a file', () => {
+    const names = [...(/kPlayerRuntimeScripts\[\] = \{([^}]*)\}/.exec(player)?.[1] ?? '').matchAll(/"([\w-]+)"/g)].map(m => m[1]);
+    expect(names).toContain('storage-polyfill');
+    const script = readFileSync(path.join(pkg, 'src', 'runtime-scripts', 'storage-polyfill.js'), 'utf8');
+    const asked = [...new Set(script.match(/__storage\w+/g))];
+    expect(asked.length).toBeGreaterThan(0);
+    for (const name of asked) expect(player, `v8_main.cpp installs ${name}`).toContain(`"${name}"`);
+    const safePoint = /void V8Game::safePoint\(\) \{([\s\S]*?)\n\}/.exec(player)?.[1];
+    expect(safePoint, 'a killed player keeps what the last frame saved').toContain('localStorage_.flushIfDirty()');
+  });
 });

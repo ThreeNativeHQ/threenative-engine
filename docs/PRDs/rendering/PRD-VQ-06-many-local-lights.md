@@ -15,6 +15,8 @@ The reviewed render surface does not expose a qualified many-light route. Curren
 
 **Outcome:** A corridor/city-night fixture with 256 unshadowed point lights renders the same intended lighting at a lower measured cost than the ordinary per-light baseline on a workload where light-list culling helps.
 
+**Secondary reference: ThreeRT** (MIT, `meshy-dev/ThreeRT@0526676`, checked 2026-12-23). The owned engine emits its lighting code once per light (`packages/runtime-native/src/engine/shader/standard.cpp`), so shader size grows with the light count. ThreeRT replaced that shape with [one light loop](https://github.com/meshy-dev/ThreeRT/blob/05266768a57a6e2f4016d973b5c5a2ae23f755b3/packages/three/src/hybrid-light-loop.ts). It reports a 90 KB shader and 8 of 13 ms for 20 lamps on an Adreno 740 before the change. Its [world light grid](https://github.com/meshy-dev/ThreeRT/blob/05266768a57a6e2f4016d973b5c5a2ae23f755b3/packages/three/src/hybrid-light-grid.ts) holds 256 lights, and its [screen tiles](https://github.com/meshy-dev/ThreeRT/blob/05266768a57a6e2f4016d973b5c5a2ae23f755b3/packages/three/src/hybrid-light-tiles.ts) hold 32.
+
 ## Design and ownership
 
 Inspect the installed Three pin and patches before selecting a donor. Prefer its supported tiled/clustered or dynamic-light implementation. Use an upstream-compatible upgrade only with regression qualification; do not write a parallel Forward+ renderer from the audit wording. Unsupported light types, cookies and shadowed lights retain an explicit stock route. Cluster overflow must preserve illumination through a correct fallback rather than dropping lights. Game source owns light intensities, colors and geometry.

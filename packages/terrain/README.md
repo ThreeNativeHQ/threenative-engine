@@ -5,6 +5,8 @@ arrays, resolved placements, baked LOD chunks and world packages. It is authorin
 and authoring jobs, and let the game load the baked result. The game owns appearance, collision
 registration and disposal.
 
+In a project from `npx create-threenative`:
+
 ```sh
 npm install --save-dev @threenative/terrain three
 ```

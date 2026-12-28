@@ -4,8 +4,10 @@
 #include "engine/foundation/math/Matrix.h"
 #include "engine/foundation/math/Vector.h"
 #include "engine/foundation/math/ieee754.h"
+#include "engine/foundation/operation_trace.h"
 
 #include <cmath>
+#include <stdexcept>
 
 namespace tn::engine {
 
@@ -225,18 +227,23 @@ Box3& Box3::unionWith(const Box3& box) {
 Box3& Box3::applyMatrix4(const Matrix4& matrix) {
     // the transform of an empty box is an empty box
     if (isEmpty()) return *this;
-    // every one of the 2^3 corner combinations, in the binary pattern of three's comment
-    Vector3 points[8];
-    points[0].set(min.x, min.y, min.z).applyMatrix4(matrix);  // 000
-    points[1].set(min.x, min.y, max.z).applyMatrix4(matrix);  // 001
-    points[2].set(min.x, max.y, min.z).applyMatrix4(matrix);  // 010
-    points[3].set(min.x, max.y, max.z).applyMatrix4(matrix);  // 011
-    points[4].set(max.x, min.y, min.z).applyMatrix4(matrix);  // 100
-    points[5].set(max.x, min.y, max.z).applyMatrix4(matrix);  // 101
-    points[6].set(max.x, max.y, min.z).applyMatrix4(matrix);  // 110
-    points[7].set(max.x, max.y, max.z).applyMatrix4(matrix);  // 111
-    return setFromPoints({points[0], points[1], points[2], points[3], points[4], points[5],
-                          points[6], points[7]});
+    // Preserve all eight corners, the perspective divide, and the exact Math.min/max order.
+    // The old initializer-list vector allocated for every transformed box.
+    const Vector3 lo = min, hi = max;
+    const auto& e = matrix.elements;
+    makeEmpty();
+    for (unsigned i = 0; i < 8; ++i) {
+        const double x = (i & 4) ? hi.x : lo.x;
+        const double y = (i & 2) ? hi.y : lo.y;
+        const double z = (i & 1) ? hi.z : lo.z;
+        const double w = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15]);
+        const double px = (e[0] * x + e[4] * y + e[8] * z + e[12]) * w;
+        const double py = (e[1] * x + e[5] * y + e[9] * z + e[13]) * w;
+        const double pz = (e[2] * x + e[6] * y + e[10] * z + e[14]) * w;
+        min.x = jsMin(min.x, px); min.y = jsMin(min.y, py); min.z = jsMin(min.z, pz);
+        max.x = jsMax(max.x, px); max.y = jsMax(max.y, py); max.z = jsMax(max.z, pz);
+    }
+    return *this;
 }
 
 Box3& Box3::translate(const Vector3& offset) {
@@ -419,7 +426,10 @@ Plane& Plane::negate() {
     return *this;
 }
 
-double Plane::distanceToPoint(const Vector3& point) const { return normal.dot(point) + constant; }
+double Plane::distanceToPoint(const Vector3& point) const {
+    TN_TRACE_OPERATION();
+    return normal.x * point.x + normal.y * point.y + normal.z * point.z + constant;
+}
 
 double Plane::distanceToSphere(const Sphere& sphere) const {
     return distanceToPoint(sphere.center) - sphere.radius;
@@ -452,6 +462,7 @@ bool Plane::intersectLine(const Line3& line, Vector3& target, bool clampToLine) 
 }
 
 bool Plane::intersectsLine(const Line3& line) const {
+    TN_TRACE_OPERATION();
     const double startSign = distanceToPoint(line.start);
     const double endSign = distanceToPoint(line.end);
     return (startSign < 0 && endSign > 0) || (endSign < 0 && startSign > 0);
@@ -477,6 +488,7 @@ Plane& Plane::translate(const Vector3& offset) {
 }
 
 bool Plane::equals(const Plane& plane) const {
+    TN_TRACE_OPERATION();
     return plane.normal.equals(normal) && (plane.constant == constant);
 }
 
@@ -529,6 +541,7 @@ double Ray::distanceSqToPoint(const Vector3& point) const {
 
 double Ray::distanceSqToSegment(const Vector3& v0, const Vector3& v1, Vector3* pointOnRay,
                                 Vector3* pointOnSegment) const {
+    TN_TRACE_OPERATION();
     // from https://github.com/pmjoniak/GeometricTools GteDistRaySegment.h
     static Vector3 segCenter, segDir, diff;
     segCenter.copy(v0).add(v1).multiplyScalar(0.5);
@@ -623,6 +636,7 @@ bool Ray::intersectsSphere(const Sphere& sphere) const {
 }
 
 bool Ray::distanceToPlane(const Plane& plane, double& distance) const {
+    TN_TRACE_OPERATION();
     const double denominator = plane.normal.dot(direction);
     if (denominator == 0) {
         // the ray is coplanar, so the origin is the answer
@@ -647,6 +661,7 @@ bool Ray::intersectPlane(const Plane& plane, Vector3& target) const {
 }
 
 bool Ray::intersectsPlane(const Plane& plane) const {
+    TN_TRACE_OPERATION();
     // check whether the ray lies on the plane first
     const double distToPoint = plane.distanceToPoint(origin);
     if (distToPoint == 0) return true;
@@ -702,6 +717,7 @@ bool Ray::intersectsBox(const Box3& box) const {
 
 bool Ray::intersectTriangle(const Vector3& a, const Vector3& b, const Vector3& c, bool backfaceCulling,
                             Vector3& target) const {
+    TN_TRACE_OPERATION();
     // Watertight ray/triangle intersection, three r187 src/math/Ray.js:538-662: Woop, Benthin, Wald,
     // "Watertight Ray/Triangle Intersection", JCGT vol. 2 no. 1 (2013), Appendix A. A shared edge
     // evaluates identically for both adjacent triangles, so a ray cannot fall between them.
@@ -779,6 +795,7 @@ Ray& Ray::applyMatrix4(const Matrix4& matrix4) {
 }
 
 bool Ray::equals(const Ray& ray) const {
+    TN_TRACE_OPERATION();
     return ray.origin.equals(origin) && ray.direction.equals(direction);
 }
 
@@ -849,13 +866,20 @@ Vector3& Line3::getCenter(Vector3& target) const { return target.addVectors(star
 
 Vector3& Line3::delta(Vector3& target) const { return target.subVectors(end, start); }
 
-double Line3::distanceSq() const { return start.distanceToSquared(end); }
+double Line3::distanceSq() const {
+    TN_TRACE_OPERATION();
+    return start.distanceToSquared(end);
+}
 
-double Line3::distance() const { return start.distanceTo(end); }
+double Line3::distance() const {
+    TN_TRACE_OPERATION();
+    return start.distanceTo(end);
+}
 
 Vector3& Line3::at(double t, Vector3& target) const { return delta(target).multiplyScalar(t).add(start); }
 
 double Line3::closestPointToPointParameter(const Vector3& point, bool clampToLine) const {
+    TN_TRACE_OPERATION();
     Vector3 startP, startEnd;
     startP.subVectors(point, start);
     startEnd.subVectors(end, start);
@@ -872,6 +896,7 @@ Vector3& Line3::closestPointToPoint(const Vector3& point, bool clampToLine, Vect
 }
 
 double Line3::distanceSqToLine3(const Line3& line, Vector3& c1, Vector3& c2) const {
+    TN_TRACE_OPERATION();
     // from Real-Time Collision Detection by Christer Ericson, chapter 5.1.9, as three ports it
     const double epsilon = 1e-8 * 1e-8;  // squared, because it is compared with squared lengths
     double s = 0, t = 0;
@@ -924,7 +949,10 @@ Line3& Line3::applyMatrix4(const Matrix4& matrix) {
     return *this;
 }
 
-bool Line3::equals(const Line3& line) const { return line.start.equals(start) && line.end.equals(end); }
+bool Line3::equals(const Line3& line) const {
+    TN_TRACE_OPERATION();
+    return line.start.equals(start) && line.end.equals(end);
+}
 
 // -------------------------------------------------------------------------------- Triangle
 
@@ -989,6 +1017,7 @@ Triangle& Triangle::copy(const Triangle& triangle) {
 }
 
 double Triangle::getArea() const {
+    TN_TRACE_OPERATION();
     Vector3 v0, v1;
     v0.subVectors(c, b);
     v1.subVectors(a, b);
@@ -1004,12 +1033,19 @@ Vector3& Triangle::getNormal(Vector3& target) const { return getNormal(a, b, c, 
 Plane& Triangle::getPlane(Plane& target) const { return target.setFromCoplanarPoints(a, b, c); }
 
 bool Triangle::getBarycoord(const Vector3& point, Vector3& target) const {
+    TN_TRACE_OPERATION();
     return getBarycoord(point, a, b, c, target);
 }
 
-bool Triangle::containsPoint(const Vector3& point) const { return containsPoint(point, a, b, c); }
+bool Triangle::containsPoint(const Vector3& point) const {
+    TN_TRACE_OPERATION();
+    return containsPoint(point, a, b, c);
+}
 
-bool Triangle::isFrontFacing(const Vector3& direction) const { return isFrontFacing(a, b, c, direction); }
+bool Triangle::isFrontFacing(const Vector3& direction) const {
+    TN_TRACE_OPERATION();
+    return isFrontFacing(a, b, c, direction);
+}
 
 bool Triangle::intersectsBox(const Box3& box) const { return box.intersectsTriangle(*this); }
 
@@ -1053,27 +1089,181 @@ Vector3& Triangle::closestPointToPoint(const Vector3& p, Vector3& target) const 
 }
 
 bool Triangle::equals(const Triangle& triangle) const {
+    TN_TRACE_OPERATION();
     return triangle.a.equals(a) && triangle.b.equals(b) && triangle.c.equals(c);
+}
+
+SphericalHarmonics3& SphericalHarmonics3::set(const std::array<const Vector3*, 9>& vectors, unsigned sourceMissing) {
+    TN_TRACE_OPERATION();
+    for (size_t i = 0; i < coefficients.size(); ++i) {
+        if (!vectors[i]) throw std::invalid_argument("SphericalHarmonics3.set requires nine Vector3 coefficients");
+        const auto shift = 3 * i;
+        unsigned lanes = (sourceMissing >> shift) & 7u;
+        // A reordered list can read a coefficient that an earlier copy just changed.
+        for (size_t j = 0; j < coefficients.size(); ++j) {
+            if (vectors[i] == &coefficients[j]) {
+                lanes = (missing >> (3 * j)) & 7u;
+                break;
+            }
+        }
+        coefficients[i].copy(*vectors[i]);
+        missing = (missing & ~(7u << shift)) | (lanes << shift);
+    }
+    return *this;
+}
+
+SphericalHarmonics3& SphericalHarmonics3::zero() {
+    TN_TRACE_OPERATION();
+    missing = 0;
+    for (auto& c : coefficients) c.set(0, 0, 0);
+    return *this;
+}
+
+std::array<double, 9> SphericalHarmonics3::getBasisAt(const Vector3& n) {
+    const double x = n.x, y = n.y, z = n.z;
+    return {0.282095, 0.488603 * y, 0.488603 * z, 0.488603 * x, 1.092548 * x * y,
+            1.092548 * y * z, 0.315392 * (3 * z * z - 1), 1.092548 * x * z, 0.546274 * (x * x - y * y)};
+}
+
+namespace {
+Vector3& evaluateSH(const SphericalHarmonics3& sh, const std::array<double, 9>& weights, Vector3& target) {
+    target.copy(sh.coefficients[0]).multiplyScalar(weights[0]);
+    for (size_t i = 1; i < weights.size(); ++i) target.addScaledVector(sh.coefficients[i], weights[i]);
+    return target;
+}
+}  // namespace
+
+Vector3& SphericalHarmonics3::getAt(const Vector3& n, Vector3& target) const {
+    TN_TRACE_OPERATION();
+    const double x = n.x, y = n.y, z = n.z;
+    // r188 getAt groups the quadratic products differently from the static basis helper.
+    return evaluateSH(*this, {0.282095, 0.488603 * y, 0.488603 * z, 0.488603 * x,
+                              1.092548 * (x * y), 1.092548 * (y * z), 0.315392 * (3 * z * z - 1),
+                              1.092548 * (x * z), 0.546274 * (x * x - y * y)}, target);
+}
+
+Vector3& SphericalHarmonics3::getIrradianceAt(const Vector3& n, Vector3& target) const {
+    TN_TRACE_OPERATION();
+    const double x = n.x, y = n.y, z = n.z;
+    return evaluateSH(*this, {0.886227, 1.023328 * y, 1.023328 * z, 1.023328 * x,
+                              0.858086 * x * y, 0.858086 * y * z, 0.743125 * z * z - 0.247708,
+                              0.858086 * x * z, 0.429043 * (x * x - y * y)}, target);
+}
+
+SphericalHarmonics3& SphericalHarmonics3::add(const SphericalHarmonics3& other) {
+    TN_TRACE_OPERATION();
+    missing = 0;
+    for (size_t i = 0; i < coefficients.size(); ++i) coefficients[i].add(other.coefficients[i]);
+    return *this;
+}
+
+SphericalHarmonics3& SphericalHarmonics3::addScaledSH(const SphericalHarmonics3& other, double factor) {
+    TN_TRACE_OPERATION();
+    missing = 0;
+    for (size_t i = 0; i < coefficients.size(); ++i) coefficients[i].addScaledVector(other.coefficients[i], factor);
+    return *this;
+}
+
+SphericalHarmonics3& SphericalHarmonics3::scale(double factor) {
+    TN_TRACE_OPERATION();
+    missing = 0;
+    for (auto& c : coefficients) c.multiplyScalar(factor);
+    return *this;
+}
+
+SphericalHarmonics3& SphericalHarmonics3::lerp(const SphericalHarmonics3& other, double alpha) {
+    TN_TRACE_OPERATION();
+    missing = 0;
+    for (size_t i = 0; i < coefficients.size(); ++i) coefficients[i].lerp(other.coefficients[i], alpha);
+    return *this;
+}
+
+bool SphericalHarmonics3::equals(const SphericalHarmonics3& other) const {
+    TN_TRACE_OPERATION();
+    const auto a = toArray(), b = other.toArray();
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (a[i] == b[i]) continue;
+        if (!(missing & other.missing & (1u << i)) || !std::isnan(a[i]) || !std::isnan(b[i])) return false;
+    }
+    return true;
+}
+
+SphericalHarmonics3& SphericalHarmonics3::copy(const SphericalHarmonics3& other) {
+    TN_TRACE_OPERATION();
+    missing = other.missing;
+    coefficients = other.coefficients;
+    return *this;
+}
+
+SphericalHarmonics3 SphericalHarmonics3::clone() const {
+    TN_TRACE_OPERATION();
+    return *this;
+}
+
+SphericalHarmonics3& SphericalHarmonics3::fromArray(const double* values, size_t count, double offset) {
+    TN_TRACE_OPERATION();
+    missing = 0;
+    for (size_t i = 0; i < coefficients.size(); ++i) {
+        double lanes[3];
+        for (unsigned j = 0; j < 3; ++j) {
+            const double index = offset + i * 3 + j;
+            if (index >= 0 && index < static_cast<double>(count) && std::floor(index) == index)
+                lanes[j] = values[static_cast<size_t>(index)];
+            else {
+                missing |= 1u << (i * 3 + j);
+                lanes[j] = std::numeric_limits<double>::quiet_NaN();
+            }
+        }
+        coefficients[i].fromArray(lanes);
+    }
+    return *this;
+}
+
+std::array<double, 27> SphericalHarmonics3::toArray() const {
+    TN_TRACE_OPERATION();
+    std::array<double, 27> out{};
+    for (size_t i = 0; i < coefficients.size(); ++i) {
+        out[3 * i] = coefficients[i].x;
+        out[3 * i + 1] = coefficients[i].y;
+        out[3 * i + 2] = coefficients[i].z;
+    }
+    return out;
 }
 
 // ------------------------------------------------------------------ Spherical, Cylindrical
 
+Spherical Spherical::clone() const {
+    TN_TRACE_OPERATION();
+    return *this;
+}
+
+Spherical& Spherical::setFromVector3(const Vector3& v) {
+    TN_TRACE_OPERATION();
+    return setFromCartesianCoords(v.x, v.y, v.z);
+}
+
 Spherical& Spherical::set(double radius, double phi, double theta) {
+    TN_TRACE_OPERATION();
     this->radius = radius;
     this->phi = phi;
     this->theta = theta;
     return *this;
 }
 
-Spherical& Spherical::copy(const Spherical& other) { return set(other.radius, other.phi, other.theta); }
+Spherical& Spherical::copy(const Spherical& other) {
+    TN_TRACE_OPERATION();
+    return set(other.radius, other.phi, other.theta);
+}
 
 Spherical& Spherical::makeSafe() {
+    TN_TRACE_OPERATION();
     const double eps = 0.000001;
     phi = clamp(phi, eps, PI - eps);
     return *this;
 }
 
 Spherical& Spherical::setFromCartesianCoords(double x, double y, double z) {
+    TN_TRACE_OPERATION();
     radius = std::sqrt(x * x + y * y + z * z);
     if (radius == 0) {
         theta = 0;
@@ -1085,16 +1275,31 @@ Spherical& Spherical::setFromCartesianCoords(double x, double y, double z) {
     return *this;
 }
 
+Cylindrical Cylindrical::clone() const {
+    TN_TRACE_OPERATION();
+    return *this;
+}
+
+Cylindrical& Cylindrical::setFromVector3(const Vector3& v) {
+    TN_TRACE_OPERATION();
+    return setFromCartesianCoords(v.x, v.y, v.z);
+}
+
 Cylindrical& Cylindrical::set(double radius, double theta, double y) {
+    TN_TRACE_OPERATION();
     this->radius = radius;
     this->theta = theta;
     this->y = y;
     return *this;
 }
 
-Cylindrical& Cylindrical::copy(const Cylindrical& other) { return set(other.radius, other.theta, other.y); }
+Cylindrical& Cylindrical::copy(const Cylindrical& other) {
+    TN_TRACE_OPERATION();
+    return set(other.radius, other.theta, other.y);
+}
 
 Cylindrical& Cylindrical::setFromCartesianCoords(double x, double y, double z) {
+    TN_TRACE_OPERATION();
     radius = std::sqrt(x * x + z * z);
     theta = ieee754::atan2(x, z);
     this->y = y;
@@ -1102,7 +1307,7 @@ Cylindrical& Cylindrical::setFromCartesianCoords(double x, double y, double z) {
 }
 
 bool Frustum::intersectsBox(const Box3& box) const {
-    static Vector3 corner;
+    Vector3 corner;
     for (const Plane& plane : planes) {
         // the corner at the maximum distance from this plane
         corner.x = plane.normal.x > 0 ? box.max.x : box.min.x;
@@ -1114,6 +1319,7 @@ bool Frustum::intersectsBox(const Box3& box) const {
 }
 
 bool Frustum::containsPoint(const Vector3& point) const {
+    TN_TRACE_OPERATION();
     for (const Plane& plane : planes)
         if (plane.distanceToPoint(point) < 0) return false;
     return true;

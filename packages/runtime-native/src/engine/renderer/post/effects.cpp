@@ -211,7 +211,7 @@ void PostEffects::clearTargets() {
     for (auto& [name, target] : targets_) {
         if (target.sampler) wgpuSamplerRelease(target.sampler);
         wgpuTextureViewRelease(target.view);
-        wgpuTextureRelease(target.texture);
+        destroyTexture(target.texture);
     }
     targets_.clear();
     for (auto& pass : passes_) {

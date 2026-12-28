@@ -60,7 +60,7 @@ export interface IEmbeddedTextureRow {
   readonly formats?: Readonly<Record<string, string>>;
   /**
    * Texture-projection images and the atlas edge their marker declared, keyed like `formats`.
-   * Printed per image so a cook that skipped ETC1S and the 2048 cap says why.
+   * Printed per image so a cook that skipped ETC1S says why.
    */
   readonly projected?: Readonly<Record<string, number>>;
   readonly gpuBytesAfter: number;
@@ -72,7 +72,6 @@ export interface IEmbeddedTextureRow {
   readonly transcoderRequired?: true;
   /** The texture budget this model exceeded, and how the cook answered it. */
   readonly budget?: {
-    readonly cappedSize?: number;
     readonly maxTextures: number;
     readonly textures: number;
   };
@@ -597,11 +596,10 @@ function deltaLabel(before: number, after: number): string {
 }
 
 /**
- * The models that carry more textures than a background prop should, and what the cook did.
+ * The models that carry more textures than a background prop should.
  *
- * Reported, never fatal: a model past the budget still cooks, it just cooks smaller. The line is
- * what turns an invisible 55 s software-preview stall — nine city GLBs, 148 textures at 2048 px —
- * into one named row per prop, with the size its images were cut to.
+ * Reported, never fatal, and no image is made smaller for it. The line is what turns an invisible
+ * 55 s software-preview stall — nine city GLBs, 148 textures at 2048 px — into one named row per prop.
  */
 export function formatTextureBudget(
   rows: readonly {
@@ -612,12 +610,8 @@ export function formatTextureBudget(
   return rows.flatMap(({ logicalPath, embeddedTextures }) => {
     const budget = embeddedTextures?.budget;
     if (budget === undefined) return [];
-    const action =
-      budget.cappedSize === undefined
-        ? "left at the project's own assets.models.textures.maxSize"
-        : `its images capped to ${String(budget.cappedSize)} px`;
     return [
-      `TN_ASSET_TEXTURE_BUDGET: '${logicalPath}' carries ${String(budget.textures)} embedded texture(s), over the ${String(budget.maxTextures)} a background prop is allowed; ${action}. A hero asset that needs the resolution sets assets.models.textures.maxSize.`,
+      `TN_ASSET_TEXTURE_BUDGET: '${logicalPath}' carries ${String(budget.textures)} embedded texture(s), over ${String(budget.maxTextures)}. They keep their size. For a background prop, set a smaller assets.models.textures.maxSize.`,
     ];
   });
 }

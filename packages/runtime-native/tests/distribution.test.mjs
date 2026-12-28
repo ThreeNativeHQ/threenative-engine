@@ -563,7 +563,13 @@ test('a packed Android build reconstructs only a checksum-verified Gradle wrappe
   const root = makeTempDirSync('threenative-gradle-wrapper-');
   roots.push(root);
   const wrapper = Buffer.from('verified Gradle wrapper');
-  const server = createServer((_request, response) => response.end(wrapper));
+  let requests = 0;
+  const server = createServer((request, response) => {
+    requests += 1;
+    if (request.url === '/missing') return response.writeHead(404).end();
+    if (requests === 1) return response.writeHead(503).end();
+    response.end(wrapper);
+  });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const address = server.address();
@@ -573,6 +579,13 @@ test('a packed Android build reconstructs only a checksum-verified Gradle wrappe
     process.env.THREENATIVE_ALLOW_INSECURE_PREBUILT = '1';
     await ensureGradleWrapper({ output, sha256: sha256(wrapper), url });
     assert.deepEqual(readFileSync(output), wrapper);
+    await ensureGradleWrapper({ output, sha256: sha256(wrapper), url });
+    assert.equal(requests, 2);
+    await assert.rejects(
+      ensureGradleWrapper({ output: join(root, 'missing.jar'), url: new URL('/missing', url) }),
+      /HTTP 404/u,
+    );
+    assert.equal(requests, 3);
     await assert.rejects(
       ensureGradleWrapper({
         output: join(root, 'rejected.jar'),

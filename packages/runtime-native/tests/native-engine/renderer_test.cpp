@@ -502,11 +502,11 @@ void traaValidation() {
         PerspectiveCamera camera(55, 4.0 / 3, 0.1, 100);
         camera.position.set(0.7, 0, 6); camera.lookAt(0, 0, 0);
         auto sky = std::make_shared<DataTexture>();
-        sky->width = 128; sky->height = 64; sky->mapping = 303;
+        sky->width() = 128; sky->height() = 64; sky->mapping = 303;
         sky->colorSpace = TextureColorSpace::SRGB;
         sky->minFilter = static_cast<uint16_t>(TextureFilter::LinearMipmapLinear);
         sky->magFilter = static_cast<uint16_t>(TextureFilter::Linear);
-        sky->data.resize(128 * 64 * 4, 255); sky->needsUpdate();
+        sky->data().resize(128 * 64 * 4, 255); sky->needsUpdate();
         scene.backgroundTexture = scene.environment = sky;
         scene.backgroundIntensity = scene.environmentIntensity = 2.5;
         scene.backgroundRotation.set(0.1, 0.4, 0); scene.environmentRotation.set(0.1, 0.4, 0);
@@ -546,8 +546,8 @@ void traaValidation() {
         // A sky narrower than 64 texels bakes and draws, as in three (PMREMGenerator floors the cube size).
         // The engine used to refuse it with TN_NATIVE_ENVIRONMENT_INVALID, which stopped the whole renderer.
         auto small = std::make_shared<DataTexture>();
-        small->width = 32; small->height = 16; small->mapping = 303;
-        small->data.resize(32 * 16 * 4, 200); small->needsUpdate();
+        small->width() = 32; small->height() = 16; small->mapping = 303;
+        small->data().resize(32 * 16 * 4, 200); small->needsUpdate();
         scene.backgroundTexture = scene.environment = small;
         CHECK(pumpUntilDrawn());
         CHECK(database.diagnostics().empty());
@@ -2190,7 +2190,7 @@ void siblingReadsTheLiveScene() {
     const auto sceneRead = [&](float scene) {
         paint.color = {scene, scene, scene};
         main.render({&wall, 1}, flat, LightState{}, {0, 0, 0, 1});
-        target->setSourceAttachments(main.sceneColorView(), main.sceneDepthView());
+        target->setSourceAttachments(main);
         target->render({&mirror, 1}, flat, LightState{}, {0, 0, 0, 1});
         const auto pixels = read(*target, events);
         CHECK(pixels.size() == 8 * 8 * 4);
@@ -2202,6 +2202,99 @@ void siblingReadsTheLiveScene() {
     std::fprintf(stderr, "TN_DEBUG scene read by the target: %d (0.2), %d (0.6)\n", before, after);
     CHECK(std::abs(before - 51) <= 2);
     CHECK(std::abs(after - 153) <= 2);
+}
+
+// PRD-1031: the renderer that draws the game's canvas skips what a frame does not use. An output step that changes nothing
+// costs no 16-bit target and no pass, an unread depth is not resolved, and every picture equals the plain renderer's.
+void canvasFrame() {
+    namespace g = shader::graph;
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    CHECK(rendersPixels(context));
+    if (!rendersPixels(context)) return;
+    EventQueue events;
+    const auto board = plane(1.2f, 1.2f);
+    shader::StandardMaterial paint, copy;
+    paint.color = {0.2f, 0.5f, 0.9f};
+    shader::MaterialNodes wallNodes, mirrorNodes;
+    DrawItem wall;
+    wall.key = wall.id = 1; wall.kind = MaterialKind::Basic; wall.nodes = &wallNodes;
+    wall.positions = &board->positions; wall.indices = &board->indices; wall.material = &paint;
+    const double c = std::cos(0.3), s = std::sin(0.3);  // turned, so its edges need the resolve
+    wall.matrixWorld = {c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0.25, 1};
+    CameraState flat;
+    flat.projectionMatrix = flat.matrixWorld = flat.matrixWorldInverse = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const auto make = [&](bool canvas) {
+        auto r = std::make_unique<Renderer>(context.getInstance(), context.getDevice(), context.getQueue(), events);
+        r->setSize(32, 32);
+        r->setSampleCount(4);
+        if (canvas) r->drawsCanvas();
+        return r;
+    };
+    const auto present = [&](Renderer& r, WGPUTextureFormat format) {
+        const Handle target = r.gpu().createTexture(32, 32, format, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc);
+        WGPUTextureView view = wgpuTextureCreateView(r.gpu().texture(target), nullptr);
+        r.presentNext(view, format);
+        r.render({&wall, 1}, flat, LightState{}, {0.1, 0.1, 0.1, 1});
+        std::vector<uint8_t> out;
+        bool done = false;
+        r.gpu().readTexture(target, [&](GpuStatus, std::vector<uint8_t> px) { out = std::move(px); done = true; });
+        for (int i = 0; i < 4000 && !done; ++i) {
+            r.poll();
+            events.drain();
+            if (!done) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        wgpuTextureViewRelease(view);
+        r.gpu().destroy(target);
+        return out;
+    };
+    const auto near = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+        if (a.size() != 32 * 32 * 4 || a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i)
+            if (std::abs(int(a[i]) - int(b[i])) > 1) return false;
+        return true;
+    };
+    struct Look { OutputState output; WGPUTextureFormat surface; bool eightBit; uint64_t outputPasses; };
+    const OutputState plain{std::nullopt, 1, false}, filmic{shader::ToneMapping::ACESFilmic, 1, true};
+    const auto canvas = make(true), whole = make(false);
+    // The last row returns to the first: a game may switch tone mapping on and off while it runs.
+    for (const Look& look : {Look{plain, WGPUTextureFormat_RGBA8Unorm, true, 0}, Look{plain, WGPUTextureFormat_BGRA8Unorm, true, 1},
+                             Look{filmic, WGPUTextureFormat_RGBA8Unorm, false, 1}, Look{plain, WGPUTextureFormat_RGBA8Unorm, true, 0}}) {
+        canvas->setOutput(look.output);
+        whole->setOutput(look.output);
+        const auto expected = present(*whole, look.surface);
+        const uint64_t passes = outputPassesRecorded();
+        const auto actual = present(*canvas, look.surface);
+        CHECK(outputPassesRecorded() - passes == look.outputPasses);
+        CHECK((canvas->sceneFormat() == WGPUTextureFormat_RGBA8Unorm) == look.eightBit);
+        CHECK(whole->sceneFormat() == WGPUTextureFormat_RGBA16Float);
+        CHECK(near(actual, expected));
+        // Unpresented, the readable frame is whole too.
+        canvas->render({&wall, 1}, flat, LightState{}, {0.1, 0.1, 0.1, 1});
+        whole->render({&wall, 1}, flat, LightState{}, {0.1, 0.1, 0.1, 1});
+        CHECK(near(read(*canvas, events), read(*whole, events)));
+    }
+    // A target that samples the canvas depth gets this frame's, on the first ask and after the scene moves.
+    DrawItem mirror = wall;
+    mirror.key = mirror.id = 2; mirror.material = &copy; mirror.nodes = &mirrorNodes;
+    const auto depth = g::texture("depth", g::screenUV());
+    mirrorNodes.fragmentNode = g::vec4({g::swizzle(depth, "x"), g::swizzle(depth, "x"), g::swizzle(depth, "x"), g::float_(1)});
+    const auto target = canvas->sibling();
+    target->setSize(8, 8);
+    target->setOutput(plain);
+    target->setPostSource(canvas.get());
+    const auto depthRead = [&](double z) {
+        wall.matrixWorld[14] = z;
+        present(*canvas, WGPUTextureFormat_RGBA8Unorm);
+        target->setSourceAttachments(*canvas);
+        target->render({&mirror, 1}, flat, LightState{}, {0, 0, 0, 1});
+        const auto pixels = read(*target, events);
+        return pixels.size() == 8 * 8 * 4 ? int(pixels[(4 * 8 + 4) * 4]) : -1;
+    };
+    const int first = depthRead(0.25), second = depthRead(0.75);
+    std::fprintf(stderr, "TN_DEBUG canvas depth read: %d (0.25), %d (0.75)\n", first, second);
+    CHECK(std::abs(first - 64) <= 2);
+    CHECK(std::abs(second - 191) <= 2);
 }
 
 // Bars across the view at z = -1, 2 px of white in each 4 px. A busy neighbourhood is where a stale colour hides from the
@@ -2348,6 +2441,98 @@ void traaGhostingAt(float inputScale) {
 
 void traaGhosting() { traaGhostingAt(1); traaGhostingAt(0.72f); }
 
+// A mover that crosses a thin line leaves none of its colour on the line. The line is a depth edge at every pixel, and the
+// resolve keeps an edge's history through the disocclusion test, so only the previous frame's motion mask shows that a
+// mover stood there (UE 5.8.3 TemporalAA.usf:2175-2190). Full resolution did not read the mask: a red windmill blade
+// left red dashes on the wires behind it. Nothing but the bar is red here, so red away from the bar is its stale colour.
+// The wire it uncovers has no history, and one raw sample of it is far darker than the accumulated wire beside it: black
+// dashes replaced the red ones. The same wires resolved with no bar in front are the settled wire it must not exceed.
+void traaMoverOverThinLine() {
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    CHECK(rendersPixels(context));
+    if (!rendersPixels(context)) return;
+    constexpr uint32_t width = 96, height = 64;
+    constexpr int settle = 40, moved = 12;
+    const auto wire = plane(8, 0.08), bar = plane(0.35, 3);
+    shader::StandardMaterial dark, red;
+    dark.color = {0.01f, 0.01f, 0.01f};
+    red.color = {0.21f, 0.03f, 0.02f};
+    const std::array<double, 4> sky = {0.4, 0.62, 0.82, 1};
+    const auto view = camera(double(width) / height);
+    std::array<DrawItem, 6> items;
+    for (size_t i = 0; i < items.size(); ++i) {
+        const auto& shape = i ? wire : bar;
+        items[i].key = items[i].id = i + 1; items[i].kind = MaterialKind::Basic;
+        items[i].positions = &shape->positions; items[i].indices = &shape->indices; items[i].material = i ? &dark : &red;
+        items[i].matrixWorld = {1, 0.06, 0, 0, -0.06, 1, 0, 0, 0, 0, 1, 0, 0, double(i) * 0.5 - 1.5, -2, 1};
+    }
+    for (const float scale : {1.f, 0.72f, 0.5f}) {
+        EventQueue events, settledEvents, plainEvents;
+        const auto make = [&](EventQueue& queue) {
+            auto renderer = std::make_unique<Renderer>(context.getInstance(), context.getDevice(), context.getQueue(), queue);
+            renderer->setSize(width, height);
+            renderer->setOutput(OutputState{std::nullopt, 1, false});
+            return renderer;
+        };
+        auto temporal = make(events), still = make(settledEvents), plain = make(plainEvents);
+        for (auto* renderer : {temporal.get(), still.get()}) {
+            renderer->setPostGraph(temporalColour());
+            renderer->setRenderScale(scale);
+        }
+        for (int frame = 0; frame < settle + moved; ++frame) {
+            items[0].matrixWorld = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -1 + 0.16 * std::max(0, frame - settle + 1), 0, 0, 1};
+            temporal->render({items.data(), items.size()}, view, LightState{}, sky);
+            still->render({items.data() + 1, items.size() - 1}, view, LightState{}, sky);
+        }
+        plain->render({items.data(), items.size()}, view, LightState{}, sky);
+        const auto resolved = read(*temporal, events), settled = read(*still, settledEvents), hard = read(*plain, plainEvents);
+        CHECK(resolved.size() == size_t{width} * height * 4 && settled.size() == resolved.size() && hard.size() == resolved.size());
+        if (resolved.size() != size_t{width} * height * 4 || settled.size() != resolved.size() || hard.size() != resolved.size()) return;
+        const auto redness = [&](const std::vector<uint8_t>& image, int x, int y) {
+            const size_t at = (size_t(y) * width + x) * 4;
+            return int(image[at]) - std::max(int(image[at + 1]), int(image[at + 2]));
+        };
+        const auto brightest = [&](const std::vector<uint8_t>& image, int x, int y) {
+            const size_t at = (size_t(y) * width + x) * 4;
+            return std::max({int(image[at]), int(image[at + 1]), int(image[at + 2])});
+        };
+        int body = 0, wires = 0, stale = 0, worst = 0;
+        std::vector<int> uncovered, untouched;  // the same pixels of the wires the bar left, with and without the bar
+        double ink = 0, settledInk = 0;  // how much darker than the sky the uncovered wires are, summed
+        for (int y = 0; y < int(height); ++y)
+            for (int x = 0; x < int(width); ++x) {
+                bool near = false;
+                for (int dx = -4; dx <= 4; ++dx) near |= x + dx >= 0 && x + dx < int(width) && redness(hard, x + dx, y) > 20;
+                body += redness(hard, x, y) > 20;
+                wires += hard[(size_t(y) * width + x) * 4 + 2] < 60 && redness(hard, x, y) <= 20;
+                if (near) continue;
+                stale += redness(resolved, x, y) > 4;
+                worst = std::max(worst, redness(resolved, x, y));
+                if (resolved[(size_t(y) * width + x) * 4] == settled[(size_t(y) * width + x) * 4]) continue;  // never covered
+                uncovered.push_back(brightest(resolved, x, y));
+                untouched.push_back(brightest(settled, x, y));
+                ink += brightest(settled, 0, 0) - brightest(resolved, x, y);
+                settledInk += brightest(settled, 0, 0) - brightest(settled, x, y);
+            }
+        CHECK(scale != 1 || uncovered.size() > 50);
+        if (uncovered.empty()) continue;
+        // The dark end, not the darkest: one pixel a frame at the bar's own rim keeps a dark clipped history.
+        const auto darkEnd = [](std::vector<int>& values) {
+            std::sort(values.begin(), values.end());
+            return values[values.size() / 20];
+        };
+        const int dark = darkEnd(uncovered), settledDark = darkEnd(untouched);
+        std::fprintf(stderr, "TN_TRAA_THIN_LINE scale %.2f: %d stale red pixels, worst %d (bar %d, wires %d pixels); uncovered wire dark end %d, "
+                     "settled %d, ink %.2f of settled\n", scale, stale, worst, body, wires, dark, settledDark, ink / settledInk);
+        CHECK(body > 100 && wires > 100);  // the bar and the wires are in the frame
+        CHECK(stale == 0);
+        CHECK(settledInk > 0);
+        // Upsampled, the settled wire itself beads between input samples, so only full resolution holds this bound.
+        if (scale == 1) CHECK(dark >= settledDark && ink > settledInk / 2);
+    }
+}
+
 // The resolve counts the pixels whose history it discarded and the pixels whose history it pulled into the colour
 // neighbourhood, on one frame in sixteen, and the count reaches `temporalStatus()` without stalling a frame. A still camera
 // discards nothing here. A camera that slides four pixels a frame discards the strip at the edge it moves toward, where the
@@ -2457,9 +2642,9 @@ void traaResponsiveTransparent() {
     BufferStore uvs(Scalar::F32, ball->positions.count() / 3 * 2);
     overlay.uvs = &uvs;
     auto map = std::make_shared<DataTexture>();
-    map->width = map->height = 1;
+    map->width() = map->height() = 1;
     map->generateMipmaps = false;
-    map->data = {255, 255, 255, 255};
+    map->data() = {255, 255, 255, 255};
     map->needsUpdate();
     overlay.map = map.get();
     const std::array<DrawItem, 2> items{bars, overlay};
@@ -3032,12 +3217,12 @@ void alphaToCoveragePrepass() {
     const float uvData[8] = {0, 1, 1, 1, 0, 0, 1, 0};
     uvs.write(0, uvData, sizeof uvData);
     auto map = std::make_shared<Texture>();
-    map->width = 4;
-    map->height = 1;
+    map->width() = 4;
+    map->height() = 1;
     map->generateMipmaps = false;
     map->minFilter = static_cast<uint16_t>(TextureFilter::Linear);
     map->magFilter = static_cast<uint16_t>(TextureFilter::Linear);
-    map->data = {
+    map->data() = {
         255, 255, 255, 20,
         255, 255, 255, 90,
         255, 255, 255, 130,
@@ -3162,10 +3347,10 @@ void alphaHashCoverage() {
     materials[1].opacity = 1;
     for (const auto [alpha, expected] : {std::pair{uint8_t(0), 0}, std::pair{uint8_t(128), 1}, std::pair{uint8_t(255), 2}}) {
         auto map = std::make_shared<DataTexture>();
-        map->width = map->height = 1;
+        map->width() = map->height() = 1;
         map->generateMipmaps = false;
         map->minFilter = map->magFilter = static_cast<uint16_t>(TextureFilter::Nearest);
-        map->data = {255, 255, 255, alpha};
+        map->data() = {255, 255, 255, alpha};
         map->needsUpdate();
         items[1].map = map.get();
         renderer.render(items, wideOrtho(), LightState{}, {0, 0, 0, 1});
@@ -3191,6 +3376,75 @@ void alphaHashCoverage() {
         else if (expected == 1) CHECK(cyan > pixels / 10 && cyan < pixels * 9 / 10 && red > 0);
         else CHECK(cyan == pixels && red == 0);
     }
+}
+
+// A masked caster behind the camera casts into the view but has no main draw, so only the shadow pass loads its texture.
+// That upload drops every bind group. It came after the visible draws chose theirs, so they drew with released handles:
+// a web page lost its device when streamed trees arrived (TN_WASM_RENDERER_LOST).
+void lateShadowTextureKeepsGroups() {
+    mystral::webgpu::Context context;
+    const bool initialized = context.initializeHeadless();
+    CHECK(initialized);
+    if (!initialized) return;
+    EventQueue events;
+    Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+    renderer.setSize(64, 64);
+    renderer.setPresentationRevealed(true);  // a revealed scene spreads its uploads, and publishes each one late
+    const auto texel = [](std::vector<uint8_t> rgba) {
+        auto map = std::make_shared<DataTexture>();
+        map->width() = map->height() = 1;
+        map->generateMipmaps = false;
+        map->minFilter = map->magFilter = static_cast<uint16_t>(TextureFilter::Nearest);
+        map->data() = std::move(rgba);
+        map->needsUpdate();
+        return map;
+    };
+    Scene scene;
+    PerspectiveCamera camera(50, 1, 0.1, 100);
+    camera.position.set(0, 1, 6);
+    camera.updateProjectionMatrix();
+    auto groundMaterial = std::make_shared<Material>(MaterialType::Standard);
+    groundMaterial->maps["map"] = texel({200, 60, 30, 255});
+    auto ground = std::make_shared<Mesh>(makePlaneGeometry(20, 20), groundMaterial);
+    ground->rotation.x = -kPi / 2;
+    ground->setReceiveShadow(true);
+    auto leaves = std::make_shared<Material>(MaterialType::Standard);
+    leaves->alphaTest = 0.5;
+    leaves->maps["map"] = texel({40, 90, 30, 255});
+    auto tree = std::make_shared<Mesh>(makeBoxGeometry(1, 1, 1), leaves);
+    tree->position.set(0, 2, 8);
+    tree->setCastShadow(true);
+    tree->setVisible(false);
+    DirectionalLight light(Color(1, 1, 1), 3);
+    light.position.set(0, 10, 12);
+    light.setCastShadow(true);
+    light.shadow.mapSize.set(256, 256);
+    scene.add(*ground);
+    scene.add(*tree);
+    scene.add(light);
+    scene.add(*light.target);
+    RenderDatabase database;
+    database.shadowMapEnabled = true;
+    for (int frame = 0; frame < 3; ++frame) database.render(renderer, scene, camera, {0, 0, 0, 1});
+    const uint64_t before = renderer.currentGroupEpoch(), views = renderer.texturesSeenGeneration();
+    uint32_t shadowDraws = 0;  // a still caster is drawn once, then its map is kept
+    tree->setVisible(true);
+    bool refused = false;
+    try {
+        for (int frame = 0; frame < 3; ++frame) {
+            database.render(renderer, scene, camera, {0, 0, 0, 1});
+            shadowDraws += renderer.lastFrame().shadowDraws;
+            std::fprintf(stderr, "late shadow texture frame %d: %u shadow draws\n", frame, renderer.lastFrame().shadowDraws);
+        }
+    } catch (const std::logic_error& error) {
+        std::fprintf(stderr, "%s\n", error.what());
+        refused = true;
+    }
+    CHECK(!refused);
+    CHECK(renderer.texturesSeenGeneration() != views);          // the caster's texture did arrive late
+    CHECK(renderer.currentGroupEpoch() == before);              // and its first view dropped no group
+    CHECK(refused || shadowDraws > 0);                          // and the caster is in the shadow pass
+    CHECK(read(renderer, events).size() == 64 * 64 * 4);
 }
 
 void alphaHashShadowCoverage() {
@@ -3261,10 +3515,10 @@ void alphaHashShadowCoverage() {
     std::vector<uint8_t> mapNone, mapHalf, mapFull;
     for (const auto [alpha, slot] : {std::pair{uint8_t(0), 0}, std::pair{uint8_t(128), 1}, std::pair{uint8_t(255), 2}}) {
         auto map = std::make_shared<DataTexture>();
-        map->width = map->height = 1;
+        map->width() = map->height() = 1;
         map->generateMipmaps = false;
         map->minFilter = map->magFilter = static_cast<uint16_t>(TextureFilter::Nearest);
-        map->data = {255, 255, 255, alpha};
+        map->data() = {255, 255, 255, alpha};
         map->needsUpdate();
         casterMaterial->maps["map"] = map;
         casterMaterial->opacity = 1;
@@ -3345,10 +3599,10 @@ void mipmapsShareOneSubmit() {
         std::vector<DrawItem> items(textureCount);
         for (int k = 0; k < textureCount; ++k) {
             auto texture = std::make_shared<DataTexture>();
-            texture->width = texture->height = 32;
+            texture->width() = texture->height() = 32;
             texture->generateMipmaps = true;
             texture->minFilter = static_cast<uint16_t>(TextureFilter::LinearMipmapLinear);
-            texture->data.assign(32 * 32 * 4, static_cast<uint8_t>(40 * k + 20));
+            texture->data().assign(32 * 32 * 4, static_cast<uint8_t>(40 * k + 20));
             texture->needsUpdate();
             textures.push_back(texture);
             DrawItem& d = items[k];
@@ -3580,6 +3834,74 @@ void cameraTurnRecords() {
         else CHECK(renderer.lastFrame().mainRecorded == 2 && renderer.lastFrame().recordCause == R::RecordOrder);
         frame(30 * kPi / 180);
         CHECK(renderer.lastFrame().mainRecorded == 0 && renderer.lastFrame().recordCause == R::RecordNone);
+        if (!stable) continue;
+        // The rows hold the old depth order for a while, then take the new one in one record.
+        int sorts = 0;
+        for (int i = 0; i < 500; ++i) {
+            frame(30 * kPi / 180);
+            if (renderer.lastFrame().mainRecorded == 0) continue;
+            CHECK(renderer.lastFrame().mainRecorded == 2 && renderer.lastFrame().recordCause == R::RecordOrder);
+            ++sorts;
+        }
+        CHECK(sorts == 1);
+    }
+}
+
+// An opaque draw that writes no depth, writes no colour or tests no depth covers what was drawn before it, so its place
+// in the draw order shows. The rows end at the first one, and it and the draws after it are drawn in their own order:
+// a sky dome (renderOrder 10) leaves the rows on, and one between two boxes gives the pixels of a renderer without rows.
+void orderBoundDrawEndsRows() {
+    mystral::webgpu::Context context;
+    const bool initialized = context.initializeHeadless();
+    CHECK(initialized);
+    if (!initialized || !rendersPixels(context)) return;
+    const std::array geometries = {plane(1.5, 1.5), plane(1.5, 1.4), plane(1.5, 1.3), plane(40, 40)};
+    std::array<shader::StandardMaterial, 4> materials;
+    materials[0].color = {1, 0, 0}; materials[1].color = {0, 1, 0}; materials[2].color = {0, 0, 1}; materials[3].color = {1, 1, 0};
+    std::array<DrawItem, 4> items;
+    const double x[4] = {-0.6, 0, 0.6, 0}, z[4] = {0, -0.3, -0.6, -9};
+    for (int i = 0; i < 4; ++i) {
+        items[i].key = items[i].id = uint64_t(i + 1);
+        items[i].kind = MaterialKind::Basic;
+        items[i].positions = &geometries[i]->positions; items[i].indices = &geometries[i]->indices;
+        items[i].material = &materials[i];
+        items[i].matrixWorld = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x[i], 0, z[i], 1};
+    }
+    items[3].renderOrder = 10; items[3].depthWrite = false;
+    materials[2].alphaTest = 0.5f;  // a draw with a depth prepass
+    struct Seen { std::vector<uint8_t> pixels; uint32_t recorded, draws, prepass; };
+    const auto run = [&](bool rows) {
+        EventQueue events;
+        Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+        renderer.setSize(48, 48);
+        renderer.setOutput(OutputState{shader::ToneMapping::Linear, 1, false});
+        renderer.setStablePasses(rows);
+        renderer.setStableRows(rows);
+        std::vector<Seen> seen;
+        for (int f = 0; f < 24; ++f) {
+            const double yaw = (f % 8 - 4) * 10 * kPi / 180, cs = std::cos(yaw), sn = std::sin(yaw);
+            CameraState c = camera(1);
+            c.matrixWorld = {cs, 0, -sn, 0, 0, 1, 0, 0, sn, 0, cs, 0, 0, 0, 4, 1};
+            c.matrixWorldInverse = {cs, 0, sn, 0, 0, 1, 0, 0, -sn, 0, cs, 0, 4 * sn, 0, -4 * cs, 1};
+            renderer.render(std::span<const DrawItem>(items), c, LightState{}, {0, 0, 0, 1});
+            const auto stats = renderer.lastFrame();
+            seen.push_back({read(renderer, events), stats.mainRecorded, stats.draws, stats.prepassDraws});
+        }
+        return seen;
+    };
+    for (const bool between : {false, true}) {
+        items[1].depthWrite = !between;
+        const auto direct = run(false), rows = run(true);
+        uint32_t recorded = 0;
+        for (std::size_t f = 0; f < rows.size(); ++f) {
+            CHECK(!direct[f].pixels.empty() && rows[f].pixels == direct[f].pixels);
+            CHECK(rows[f].draws == direct[f].draws && rows[f].prepass == direct[f].prepass);
+            if (f >= 8) recorded += rows[f].recorded;
+        }
+        std::printf("order-bound draw %s: %u draws recorded in 16 turns, %u depth draws\n",
+                    between ? "between two boxes" : "behind the rest", recorded, rows.back().prepass);
+        CHECK(rows.back().prepass == 1);
+        if (!between) CHECK(recorded == 0);
     }
 }
 
@@ -3605,7 +3927,7 @@ void mainPassRecordsChangedBlocks() {
     std::vector<DrawItem> changed = items;
     changed[70].positions = &wide->positions; changed[70].indices = &wide->indices;
     const std::vector<DrawItem> fewer(items.begin(), items.begin() + 40);
-    struct Seen { std::vector<uint8_t> pixels; uint32_t recorded, draws; uint64_t triangles; };
+    struct Seen { std::vector<uint8_t> pixels; uint32_t recorded, draws; uint64_t triangles; uint32_t bundles; };
     const auto run = [&](const std::vector<const std::vector<DrawItem>*>& frames) {
         EventQueue events;
         Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
@@ -3619,7 +3941,8 @@ void mainPassRecordsChangedBlocks() {
             const auto& f = renderer.lastFrame();
             const uint32_t recorded = f.mainRecorded, draws = f.draws;
             const uint64_t triangles = f.triangles;
-            seen.push_back({read(renderer, events), recorded, draws, triangles});
+            const uint32_t bundles = f.mainBundles;
+            seen.push_back({read(renderer, events), recorded, draws, triangles, bundles});
         }
         return seen;
     };
@@ -3637,6 +3960,47 @@ void mainPassRecordsChangedBlocks() {
     CHECK(seen[3].pixels != seen[2].pixels);  // the changed draw reached the screen
     CHECK(seen[2].recorded == 0 && seen[4].recorded == 0);
     CHECK(seen[3].recorded == 16);  // rows 64 to 79, not all 80
+    // A block that changes frame after frame goes straight into the pass: one bundle at its first change, none while it
+    // keeps changing, one when it settles, and every frame's picture and counters stay those of a fresh renderer.
+    const std::vector<const std::vector<DrawItem>*> turning = {&items, &changed, &items, &changed, &items, &items, &items};
+    const auto moved = run(turning);
+    const uint32_t bundles[] = {3, 1, 0, 0, 0, 1, 0}, recorded[] = {80, 16, 16, 16, 16, 16, 0};
+    for (std::size_t f = 0; f < turning.size(); ++f) {
+        const Seen whole = run({turning[f]}).back();
+        std::printf("moving block frame %zu: bundles %u, recorded %u, draws %u/%u\n", f, moved[f].bundles, moved[f].recorded,
+                    moved[f].draws, whole.draws);
+        CHECK(moved[f].bundles == bundles[f] && moved[f].recorded == recorded[f]);
+        CHECK(!whole.pixels.empty() && moved[f].pixels == whole.pixels);
+        CHECK(moved[f].draws == whole.draws && moved[f].triangles == whole.triangles);
+    }
+    // The draws after the viewport copy (from the first one that samples the frame behind it) follow the same rule, and a
+    // change before the copy leaves them alone.
+    std::vector<DrawItem> soft = items;
+    shader::MaterialNodes behind;
+    behind.colorNode = shader::graph::vec4({shader::graph::viewportDepth(shader::graph::screenUV()), shader::graph::float_(0.5),
+                                            shader::graph::float_(0.25), shader::graph::float_(0.5)});
+    std::array<shader::StandardMaterial, 80> softMaterials = materials;
+    for (std::size_t i = 0; i < soft.size(); ++i) {
+        soft[i].material = &softMaterials[i];
+        if (i < 40) continue;
+        soft[i].transparent = true;
+        soft[i].nodes = &behind;
+    }
+    std::vector<DrawItem> softChanged = soft, solidChanged = soft;
+    softChanged[75].positions = &wide->positions; softChanged[75].indices = &wide->indices;
+    solidChanged[5].positions = &wide->positions; solidChanged[5].indices = &wide->indices;
+    const std::vector<const std::vector<DrawItem>*> drifting = {&soft, &softChanged, &soft, &softChanged, &soft, &soft, &soft, &solidChanged};
+    const auto drifted = run(drifting);
+    const uint32_t softBundles[] = {4, 1, 0, 0, 0, 1, 0, 1}, softRecorded[] = {80, 8, 8, 8, 8, 8, 0, 32};
+    for (std::size_t f = 0; f < drifting.size(); ++f) {
+        const Seen whole = run({drifting[f]}).back();
+        std::printf("after the copy, frame %zu: bundles %u, recorded %u, draws %u/%u\n", f, drifted[f].bundles, drifted[f].recorded,
+                    drifted[f].draws, whole.draws);
+        CHECK(drifted[f].bundles == softBundles[f] && drifted[f].recorded == softRecorded[f]);
+        CHECK(!whole.pixels.empty() && drifted[f].pixels == whole.pixels);
+        CHECK(drifted[f].draws == whole.draws && drifted[f].triangles == whole.triangles);
+    }
+    CHECK(drifted[1].pixels != drifted[0].pixels && drifted[0].pixels != seen[0].pixels);
 }
 
 // PRD-754: two exactly coplanar quads, where three's order (equal depth, then id) and a state order (material first)
@@ -3683,10 +4047,13 @@ void indirectRecord() {
         renderer.setSize(width, height);
         renderer.setOutput(OutputState{shader::ToneMapping::Linear, 1, false});
         renderer.setStablePasses(stable);
+        renderer.setStableRows(stable);
+        uint32_t recorded = 0;
         const auto frame = [&]() {
             std::vector<uint8_t> px;
             for (int i = 0; i < 3; ++i) {  // a stable pass retains its rows from the second frame on
                 renderer.render({&item, 1}, camera(double(width) / height), LightState{}, {0, 0, 0, 1});
+                if (!i) recorded = renderer.lastFrame().mainRecorded;
                 px = read(renderer, events);
             }
             return halves(px);
@@ -3696,6 +4063,37 @@ void indirectRecord() {
         const auto one = frame();
         setInstances(2);
         const auto two = frame();
+        // Only the second record draws. Reuse the bundle and then change just its offsets.
+        const auto scalarDraws = renderer.lastFrame().draws;
+        CHECK(scalarDraws >= 1);
+        const auto multi = [&](std::vector<double> offsets, uint32_t draws, const auto& expected) {
+            item.indirectOffset = IndirectOffset(std::move(offsets));
+            CHECK(frame() == expected);
+            CHECK(renderer.lastFrame().draws + 1 == scalarDraws + draws);
+        };
+        const std::array<int, 2> dark{};
+        multi({0, 20, 0}, 3, two);
+        CHECK(recorded == 3);
+        multi({0, 0, 0}, 3, dark);
+        multi({20, 20}, 2, two);
+        multi({}, 0, dark);
+        multi({20, 24}, 0, dark); // indexed record past the end invalidates the entire list
+        multi({20, 2}, 0, dark);  // unaligned
+        multi({-4}, 0, dark);
+        multi({std::numeric_limits<double>::quiet_NaN()}, 0, dark);
+        item.indirectOffset = 24;
+        CHECK(frame() == dark);
+        CHECK(renderer.lastFrame().draws + 1 == scalarDraws);
+        item.indices = nullptr;
+        // Four words fit at byte 24. Zero vertices in these non-indexed records.
+        const uint32_t cleared[10]{};
+        records.write(0, cleared, sizeof cleared);
+        records.needsUpdate();
+        multi({0, 24}, 2, dark);
+        multi({0, 28}, 0, dark);
+        item.indices = &ball->indices;
+        item.indirectOffset = 20;
+        setInstances(2);
         // The GPU copy is what an indirect draw reads (PRD-857): core's cull kernel writes the instance buffer on the
         // GPU and the CPU bytes never change. A CPU write with no needsUpdate leaves the GPU copy as it was, so the
         // GPU copy and the CPU bytes now disagree the same way: both instances on the right in the CPU bytes only.
@@ -3703,6 +4101,10 @@ void indirectRecord() {
                                  0.6f, 0, 0, 0, 0, 0.6f, 0, 0, 0, 0, 0.6f, 0, 1.25f, 0, 0, 1};
         matrices.write(0, right, sizeof right);
         const auto gpuCopy = frame();
+        // The draw leaves the frame while its record still holds two instances: a kept row must not draw them.
+        renderer.render(std::span<const DrawItem>{}, camera(double(width) / height), LightState{}, {0, 0, 0, 1});
+        const auto gone = halves(read(renderer, events));
+        CHECK(gone[0] == 0 && gone[1] == 0);
         matrices.write(0, placed, sizeof placed);
         matrices.needsUpdate();
         item.indirect = nullptr; item.indirectOffset = 0;
@@ -3713,6 +4115,23 @@ void indirectRecord() {
         CHECK(two[0] > 20 && two[1] > 20);  // a rewritten record draws what it now says
         CHECK(gpuCopy[0] > 20 && gpuCopy[1] > 20);  // the GPU's instances, not the CPU bytes
         CHECK(direct[0] > 20 && direct[1] > 20);
+
+        // The translucent pass has a separate plan, drawn without a bundle.
+        namespace g = shader::graph;
+        item.transparent = true;
+        item.indirect = &records;
+        // A graph without a pass bypasses postEffects_ and cannot exercise the sheet.
+        const auto contact = g::gtaoEffect(g::texture("depth", g::uv()), g::texture("normal", g::uv()));
+        renderer.setPostGraph(g::add(g::texture("translucent", g::uv()),
+                                     g::mul(g::swizzle(g::effectNode(contact), "x"), g::float_(0))));
+        item.indirectOffset = 20;
+        const auto sheet = frame();
+        CHECK(sheet[0] > 20 && sheet[1] > 20);
+        item.indirectOffset = IndirectOffset(std::vector<double>{0, 20});
+        CHECK(frame() == sheet);
+        item.indirectOffset = IndirectOffset(std::vector<double>{});
+        CHECK(frame() == dark);
+        item.transparent = false;
     }
 }
 
@@ -3738,6 +4157,7 @@ void coplanarKeepsWinner() {
         renderer.setSize(16, 16);
         renderer.setOutput(OutputState{shader::ToneMapping::Linear, 1, false});
         renderer.setStablePasses(stable);
+        renderer.setStableRows(stable);  // the kept rows hold the depth order, so its winner too
         std::vector<std::vector<uint8_t>> frames;
         for (const double yaw : {0.0, 0.2, 0.4}) {
             CameraState c = camera(1);
@@ -3898,9 +4318,60 @@ void transparentKeepsVelocityRows() {
     }
 }
 
+// Transparent draws that change frame after frame are encoded into the pass beside the kept rows, with no bundle for one
+// frame. Each frame's pixels match the path without rows, and the draws are recorded again once they hold still.
+void changingTransparentMakesNoBundle() {
+    mystral::webgpu::Context context;
+    const bool initialized = context.initializeHeadless();
+    CHECK(initialized);
+    if (!initialized) return;
+    const std::array geometries = {plane(1, 1), plane(1, 2), plane(2, 1), plane(2, 2)};
+    std::array<shader::StandardMaterial, 4> materials;
+    materials[0].color = {1, 0, 0}; materials[1].color = {0, 1, 0}; materials[2].color = {0, 0, 1}; materials[3].color = {1, 1, 0};
+    std::vector<DrawItem> items(4);
+    const double x[4] = {-1, 1, 0, 0.5};
+    for (int i = 0; i < 4; ++i) {
+        items[i].key = items[i].id = uint64_t(i + 1);
+        items[i].kind = MaterialKind::Basic;
+        items[i].positions = &geometries[i]->positions; items[i].indices = &geometries[i]->indices;
+        items[i].material = &materials[i];
+        items[i].matrixWorld = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x[i], 0, 0, 1};
+        items[i].transparent = i >= 2;
+    }
+    struct Seen { std::vector<uint8_t> pixels; uint32_t bundles, draws; };
+    const auto run = [&](bool stable) {
+        EventQueue events;
+        Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+        renderer.setSize(32, 16);
+        renderer.setOutput(OutputState{shader::ToneMapping::Linear, 1, false});
+        renderer.setStablePasses(stable);
+        renderer.setStableRows(stable);
+        std::vector<Seen> seen;
+        for (int frame = 0; frame < 10; ++frame) {  // the two transparent draws swap their depth order, then hold it
+            const double near = frame % 2 || frame > 6 ? 0.5 : -0.5;
+            items[2].matrixWorld[14] = near;
+            items[3].matrixWorld[14] = -near;
+            renderer.render(std::span<const DrawItem>(items), camera(1), LightState{}, {0, 0, 0, 1});
+            const uint32_t bundles = renderer.lastFrame().mainBundles, draws = renderer.lastFrame().draws;
+            seen.push_back({read(renderer, events), bundles, draws});
+        }
+        return seen;
+    };
+    const auto direct = run(false), stable = run(true);
+    for (std::size_t k = 0; k < direct.size(); ++k) {
+        std::printf("changing transparent frame %zu: pixels %s; draws %u/%u; bundles %u direct, %u stable\n", k,
+                    direct[k].pixels == stable[k].pixels ? "match" : "differ", direct[k].draws, stable[k].draws,
+                    direct[k].bundles, stable[k].bundles);
+        CHECK(!direct[k].pixels.empty() && direct[k].pixels == stable[k].pixels && direct[k].draws == stable[k].draws);
+        if (k >= 2 && k <= 6) CHECK(stable[k].bundles == 0);
+    }
+    CHECK(stable[8].bundles == 1 && stable[9].bundles == 0);
+}
+
 void cullKeepsMainBundle() {
     cullKeepsMain(false); cullKeepsMain(true); cullKeepsMain(false, true);
     transparentKeepsVelocityRows();
+    changingTransparentMakesNoBundle();
 }
 
 void emissiveTarget() { emissivePass(true); }
@@ -4176,6 +4647,81 @@ void auxRoutesWrittenNormals() {
 }
 
 void auxTargetsOnePass() { auxTargets(false, 0, 1); }
+// Dawn's render pass route (no dynamic rendering: Dawn forces it off on Intel Gen9 and older) keeps 9 clear values for a
+// pass, and a 4x pass with five resolved colours writes 11: it overwrote its own attachment count and the driver crashed.
+// On such a device the scene pass holds four colours at most at 4x, and the post targets take their own pass.
+void auxTargetsWithoutDynamicRendering() {
+#if defined(MYSTRAL_WEBGPU_DAWN)
+    mystral::webgpu::Context context;
+    const bool initialized = context.initializeHeadless();
+    CHECK(initialized);
+    if (!initialized) return;
+    WGPUAdapter adapter = nullptr;  // an adapter gives one device, and the context took it
+    WGPURequestAdapterCallbackInfo adapterCallback{};
+    adapterCallback.mode = WGPUCallbackMode_AllowProcessEvents;
+    adapterCallback.userdata1 = &adapter;
+    adapterCallback.callback = [](WGPURequestAdapterStatus, WGPUAdapter a, WGPUStringView, void* user, void*) {
+        *static_cast<WGPUAdapter*>(user) = a;
+    };
+    wgpuInstanceRequestAdapter(context.getInstance(), nullptr, adapterCallback);
+    wgpuInstanceProcessEvents(context.getInstance());
+    CHECK(adapter != nullptr);
+    if (!adapter) return;
+    WGPULimits limits{};
+    wgpuAdapterGetLimits(adapter, &limits);
+    const char* const off = "vulkan_use_dynamic_rendering";
+    WGPUDawnTogglesDescriptor toggles{};
+    toggles.chain.sType = WGPUSType_DawnTogglesDescriptor;
+    toggles.disabledToggleCount = 1;
+    toggles.disabledToggles = &off;
+    WGPUDeviceDescriptor descriptor{};
+    descriptor.nextInChain = &toggles.chain;
+    descriptor.requiredLimits = &limits;
+    WGPUDevice device = nullptr;
+    WGPURequestDeviceCallbackInfo callback{};
+    callback.mode = WGPUCallbackMode_AllowProcessEvents;
+    callback.userdata1 = &device;
+    callback.callback = [](WGPURequestDeviceStatus, WGPUDevice d, WGPUStringView, void* user, void*) {
+        *static_cast<WGPUDevice*>(user) = d;
+    };
+    wgpuAdapterRequestDevice(adapter, &descriptor, callback);
+    wgpuInstanceProcessEvents(context.getInstance());
+    CHECK(device != nullptr);
+    if (!device) return;
+    WGPUQueue queue = wgpuDeviceGetQueue(device);
+    const auto auxPasses = [&](uint32_t samples) {
+        EventQueue events;
+        Renderer renderer(context.getInstance(), device, queue, events);
+        renderer.setSize(16, 16);
+        renderer.setSampleCount(samples);
+        namespace g = shader::graph;
+        const auto lane = [](const char* name) { return g::swizzle(g::texture(name, g::uv()), "x"); };
+        renderer.setPostGraph(g::bloom(g::vec4({lane("normal"), lane("metalness"), lane("albedo"), lane("emissive")}), 0, 0, 0));
+        const auto geometry = plane(4, 4);
+        const float facing[12] = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+        geometry->normals.resize(12);
+        geometry->normals.write(0, facing, sizeof facing);
+        shader::StandardMaterial material;
+        DrawItem item;
+        item.key = item.id = 1;
+        item.kind = MaterialKind::Standard;
+        item.positions = &geometry->positions; item.normals = &geometry->normals; item.indices = &geometry->indices;
+        item.material = &material;
+        item.matrixWorld = {1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+        for (int frame = 0; frame < 3; ++frame)
+            renderer.render(std::span<const DrawItem>(&item, 1), camera(1), LightState{}, {0,0,0,0});
+        CHECK(renderer.deviceLimits().maxColorAttachmentBytesPerSample >= 34);  // else the bytes limit answers, not Dawn's
+        return renderer.lastFrame().auxPasses;
+    };
+    const uint32_t single = auxPasses(1), multisampled = auxPasses(4);
+    std::printf("without dynamic rendering: %u aux pass(es) at 1x, %u at 4x\n", single, multisampled);
+    CHECK(single == 0);
+    CHECK(multisampled == 1);
+    wgpuQueueRelease(queue);
+    wgpuDeviceRelease(device);
+    wgpuAdapterRelease(adapter);
+#endif
+}
 void auxTargetsAlphaTested() {
     auxTargets(false, 0.5f, 1);
     auxTargets(false, 0.5f, 0.4f);
@@ -5023,8 +5569,12 @@ void unifiedBasepassMrt() {
         renderer.setSampleCount(samples);
         // The final frame keeps the scene colour and adds the aux reads, so the Basic patch's colour is visible.
         renderer.setPostGraph(g::add(g::texture("scene", g::uv()), g::bloom(sources, 0, 0, 0)));
-        for (int frame = 0; frame < 3; ++frame)
+        uint64_t keys = 0;
+        for (int frame = 0; frame < 3; ++frame) {
             renderer.render(std::span<const DrawItem>(items.data(), items.size()), camera(1), LightState{}, {0.1, 0.1, 0.1, 1});
+            if (frame == 0) keys = renderer.baseAuxKeys();
+        }
+        CHECK(renderer.baseAuxKeys() == keys);  // a still frame finds its fragments without building a text key
         Arm arm;
         arm.auxPasses = renderer.lastFrame().auxPasses;
         arm.diagnostics = renderer.diagnostics();
@@ -5549,7 +6099,7 @@ void velocityAndShadowGroupCaches() {
 
 }  // namespace
 
-TN_TEST_MAIN({"history_depth_rows", historyDepthRows}, {"raw_target_scene_only", rawTargetOmitsUnusedOutput}, {"resize_readback", resizeReadback}, {"camera_turn_records", cameraTurnRecords}, {"main_pass_records_changed_blocks", mainPassRecordsChangedBlocks}, {"coplanar_keeps_winner", coplanarKeepsWinner}, {"cull_keeps_main_bundle", cullKeepsMainBundle}, {"emissive_target", emissiveTarget}, {"indirect_target", indirectTarget}, {"aux_targets_one_pass", auxTargetsOnePass}, {"aux_targets_alpha_tested", auxTargetsAlphaTested}, {"aux_targets_normal_node", auxTargetsNormalNode}, {"aux_routes_written_normals", auxRoutesWrittenNormals}, {"unified_basepass_mrt", unifiedBasepassMrt}, {"denoise_face_normal", denoiseFaceNormal}, {"emissive_validation", emissiveValidation}, {"output_ramp", outputRamp},
+TN_TEST_MAIN({"history_depth_rows", historyDepthRows}, {"aux_targets_without_dynamic_rendering", auxTargetsWithoutDynamicRendering}, {"raw_target_scene_only", rawTargetOmitsUnusedOutput}, {"resize_readback", resizeReadback}, {"camera_turn_records", cameraTurnRecords}, {"order_bound_draw_ends_rows", orderBoundDrawEndsRows}, {"main_pass_records_changed_blocks", mainPassRecordsChangedBlocks}, {"coplanar_keeps_winner", coplanarKeepsWinner}, {"cull_keeps_main_bundle", cullKeepsMainBundle}, {"emissive_target", emissiveTarget}, {"indirect_target", indirectTarget}, {"aux_targets_one_pass", auxTargetsOnePass}, {"aux_targets_alpha_tested", auxTargetsAlphaTested}, {"aux_targets_normal_node", auxTargetsNormalNode}, {"aux_routes_written_normals", auxRoutesWrittenNormals}, {"unified_basepass_mrt", unifiedBasepassMrt}, {"denoise_face_normal", denoiseFaceNormal}, {"emissive_validation", emissiveValidation}, {"output_ramp", outputRamp},
              {"traa_alpha", traaAlpha},
              {"traa_reset_seed", traaResetSeed},
              {"traa_resolve_blend", traaResolveBlend},
@@ -5569,7 +6119,8 @@ TN_TEST_MAIN({"history_depth_rows", historyDepthRows}, {"raw_target_scene_only",
              {"traa_history_swap", traaHistorySwap},
              {"traa_history_swap_is_bit_identical", traaHistorySwapIsBitIdentical},
              {"sibling_reads_the_live_scene", siblingReadsTheLiveScene},
-             {"traa_ghosting", traaGhosting},
+             {"canvas_frame", canvasFrame},
+             {"traa_ghosting", traaGhosting}, {"traa_mover_over_thin_line", traaMoverOverThinLine},
              {"traa_camera_pan", traaCameraPan},
              {"traa_rejection", traaRejection},
              {"traa_receding_mover", traaRecedingMover},
@@ -5594,6 +6145,7 @@ TN_TEST_MAIN({"history_depth_rows", historyDepthRows}, {"raw_target_scene_only",
              {"alpha_to_coverage_prepass", alphaToCoveragePrepass},
              {"alpha_hash_coverage", alphaHashCoverage},
              {"alpha_hash_shadow_coverage", alphaHashShadowCoverage},
+             {"late_shadow_texture_keeps_groups", lateShadowTextureKeepsGroups},
              {"mipmaps_share_one_submit", mipmapsShareOneSubmit},
              {"indirect_record", indirectRecord},
              {"draw_range_updates_pixels", drawRangeUpdatesPixels},

@@ -154,6 +154,37 @@ describe("three's audio classes over an engine Object3D", () => {
     expect(calls.some(([name]) => name === "panner.x")).toBe(false);
   });
 
+  it("read nothing from an idle attached voice, and still push it on the frame it plays", () => {
+    const { audio, calls } = setup();
+    const voice = new audio.PositionalAudio(new audio.AudioListener());
+    voice.setBuffer({ duration: 1 } as AudioBuffer);
+    let parent: object | null = {};
+    let reads = 0;
+    Object.defineProperty(voice, "parent", {
+      get: () => {
+        reads += 1;
+        return parent;
+      },
+    });
+    audio.updateAudio();
+    reads = 0;
+    for (let frame = 0; frame < 50; frame += 1) audio.updateAudio();
+    expect(reads).toBe(0);
+
+    engineSide(voice).world.set(7, 0, -4);
+    voice.play();
+    audio.updateAudio();
+    expect(calls).toContainEqual(["panner.x", 7]);
+
+    // A removed idle voice is let go within 60 frames: from then on it reads as detached.
+    voice.stop();
+    parent = null;
+    for (let frame = 0; frame < 60; frame += 1) audio.updateAudio();
+    reads = 0;
+    audio.updateAudio();
+    expect(reads).toBe(1);
+  });
+
   it("fall back to the legacy setPosition surface when AudioParams are absent", () => {
     const { audio, calls } = setup(true);
     const listener = new audio.AudioListener();

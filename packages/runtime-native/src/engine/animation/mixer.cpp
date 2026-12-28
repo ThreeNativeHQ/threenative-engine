@@ -900,6 +900,12 @@ AnimationMixer& AnimationMixer::evaluate(double deltaTime) {
     return *this;
 }
 
+bool AnimationMixer::posesOnlyRoot() const {
+    for (std::size_t i = 0; i != nActiveActions_; ++i)
+        if (&actions_[i]->getRoot() != root_.get()) return false;
+    return true;
+}
+
 void AnimationMixer::flushEvents() {
     std::vector<MixerEvent> pending;
     pending.swap(pendingEvents_);

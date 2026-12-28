@@ -51,6 +51,7 @@ private:
         Matrix current{};
         uint32_t skeleton = 0;
         uint32_t lod = 0;
+        uint64_t seen = 0;  // the frame that last drew it
     };
     std::unordered_map<ViewId, View> views_;
     std::unordered_map<ObjectId, Object> objects_;

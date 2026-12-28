@@ -219,8 +219,8 @@ void spell_port() {
     }
     {
         auto texture = std::make_shared<tn::engine::Texture>();
-        texture->width = texture->height = 4;
-        texture->data.assign(4 * 4 * 4, 255);
+        texture->width() = texture->height() = 4;
+        texture->data().assign(4 * 4 * 4, 255);
         g::Node loaded;
         try {
             loaded = tn::abi::tslCall("textureLoad", nullptr, {TslArg::objectOf("DataTexture", texture), TslArg::of(tn::abi::tslCall("ivec2", nullptr, {TslArg::of(1.0), TslArg::of(2.0)}, serial)), TslArg::of(g::int_(0))}, serial);

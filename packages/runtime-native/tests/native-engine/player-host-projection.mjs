@@ -286,7 +286,9 @@ globalThis.tn.onUpdate(() => {
 });
 `);
 await bundleNativeEngine({ entry, outfile, boot: false });
-const env = { ...process.env, SDL_VIDEODRIVER: "dummy", SDL_AUDIO_DRIVER: "dummy" };
+// One render thread makes a software GPU slower than the ticks: frames then piled up without a limit, and each
+// readback waited about three times as long as the one before it.
+const env = { ...process.env, SDL_VIDEODRIVER: "dummy", SDL_AUDIO_DRIVER: "dummy", LP_NUM_THREADS: "1" };
 delete env.TN_PLAYTEST_MAILBOX_ROOT;
 const child = spawn(resolve(executable), [outfile], { env });
 let output = "";
@@ -309,6 +311,9 @@ const verdict = await new Promise((done) => {
 });
 child.kill();
 assert(verdict.startsWith("HOST_PROJECTION_RESULT "), `${verdict}\n${output.slice(-3000)}`);
+const waits = [...output.matchAll(/"phase":"readback-complete".*?"elapsedMs":(\d+)/gu)].map((match) => Number(match[1]));
+console.log(`readbacks: ${waits.join(", ")} ms`);
+assert(waits.length > 4 && Math.max(...waits) < 5_000, `frames pile up in front of a readback: ${waits.join(", ")} ms`);
 const [mixed, batched, hook] = JSON.parse(verdict.slice("HOST_PROJECTION_RESULT ".length));
 for (const scene of [mixed, batched, hook]) {
   for (const result of scene.results)

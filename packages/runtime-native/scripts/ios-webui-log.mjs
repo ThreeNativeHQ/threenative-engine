@@ -66,3 +66,8 @@ export function judgeWebUiLaunch(log) {
   }
   return failures;
 }
+
+/** Simulation ticks can reach 300 before WebKit has finished the first navigation. */
+export function webUiCaptureComplete(log) {
+  return log.includes('TN_NATIVE_SMOKE_300_FRAMES:300') && judgeWebUiLaunch(log).length === 0;
+}

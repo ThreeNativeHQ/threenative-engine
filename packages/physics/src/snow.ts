@@ -374,7 +374,7 @@ export function attachSnowPhysics(options: ISnowPhysicsOptions): ISnowPhysicsBin
     throw new Error("attachSnowPhysics colliderTolerance must be non-negative.");
 
   const watched = new Map<number, IWatchedBody>();
-  let colliderHeights = field.toColliderHeights();
+  const colliderHeights = field.toColliderHeights();
   // The window that may differ from the installed collider: everything written since the last
   // rebuild. Comparing only it is what keeps a resting body from costing a whole-field scan per
   // step (measured: 1.0 of 1.3 ms per step on a 401-sample field).
@@ -448,7 +448,11 @@ export function attachSnowPhysics(options: ISnowPhysicsOptions): ISnowPhysicsBin
     const changed = changes.take();
     if (changed !== undefined) unsynced = unionBounds(unsynced, changed);
     if (unsynced !== undefined && windowGap(unsynced) > colliderTolerance) {
-      colliderHeights = field.toColliderHeights();
+      // Every other sample is installed already, and the backend copies the array during the call.
+      const { column, columns, row, rows } = unsynced;
+      for (let c = column; c < column + columns; c += 1)
+        for (let r = row; r < row + rows; r += 1)
+          colliderHeights[c * field.rows + r] = field.colliderHeight(r, c);
       setColliderShape(surface, surfaceDescriptor());
       unsynced = undefined;
     }

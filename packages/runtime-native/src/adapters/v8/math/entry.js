@@ -136,7 +136,25 @@ globalThis.__tnMathInstall = function install(target, layoutText) {
   accessors(ColorView.prototype, colorInfo.fields, "_a");
   const MakeColor = function (a) { this.isColor = true; this._a = a; };
   MakeColor.prototype = ColorView.prototype;
-  views.Color = (buffer, offset) => new MakeColor(doubles(buffer, offset, colorInfo.bytes));
+  views.Color = (buffer, offset, _, target) => {
+    const lanes = doubles(buffer, offset, colorInfo.bytes);
+    if (!target) return new MakeColor(lanes);
+    // Check every channel before replacing any of them. Existing accessors may
+    // have custom behaviour that a live native view cannot preserve.
+    const descriptors = Object.create(null);
+    for (const [name, byte] of Object.entries(colorInfo.fields)) {
+      const field = Object.getOwnPropertyDescriptor(target, name);
+      if (!field?.configurable || !("value" in field))
+        throw new TypeError("Cannot retain Color channel " + name);
+      const index = byte / Float64Array.BYTES_PER_ELEMENT;
+      descriptors[name] = {
+        configurable: true, enumerable: field.enumerable,
+        get() { return lanes[index]; },
+        set: field.writable ? (value) => { lanes[index] = value; } : undefined,
+      };
+    }
+    return Object.defineProperties(target, descriptors);
+  };
 
   for (const name of ["Matrix3", "Matrix4"]) {
     const info = layout[name];

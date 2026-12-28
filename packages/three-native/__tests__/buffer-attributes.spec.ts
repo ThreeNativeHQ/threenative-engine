@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  defineBulkWrites,
   defineFloat16BufferAttribute,
   defineTypedBufferAttribute,
   defineUploadCallbacks,
@@ -20,6 +21,36 @@ class StrictAttribute {
 }
 
 describe("typed BufferAttributes", () => {
+  it("rejects a bulk span before reading the source or changing the destination", () => {
+    class Target {
+      array = new Uint8Array([42, 43]);
+      calls = 0;
+      set(values: ArrayLike<number>, offset = 0) {
+        this.calls++;
+        this.array.set(values, offset);
+        return this;
+      }
+      copyArray(values: ArrayLike<number>) {
+        return this.set(values);
+      }
+    }
+    defineBulkWrites(Target.prototype, (target) => (target as Target).array.length);
+    const value = new Target();
+    const oversized = {
+      get 0(): number {
+        throw new Error("read before length check");
+      },
+      length: 3,
+    };
+    expect(() => value.copyArray(oversized)).toThrow(RangeError);
+    expect(() => value.set([3, 4], 1)).toThrow(RangeError);
+    expect(() => value.set([], -1)).toThrow(RangeError);
+    expect(value.calls).toBe(0);
+    expect(Array.from(value.array)).toEqual([42, 43]);
+    expect(value.set({ 0: 7, length: 1 }, 1.75)).toBe(value);
+    expect(Array.from(value.array)).toEqual([42, 7]);
+  });
+
   it("convert the array and pass three's normalized default", () => {
     for (const storage of [Uint8Array, Uint16Array, Uint32Array]) {
       const Typed = defineTypedBufferAttribute(StrictAttribute, storage);

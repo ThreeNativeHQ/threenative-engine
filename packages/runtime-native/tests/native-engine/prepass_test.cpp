@@ -60,6 +60,10 @@ void eligibleDraws() {
     basicSolid.material.alphaTest = 0;
     CHECK(!prepassSolidEligible(basicSolid.item));
     CHECK(!prepassEligible(basicSolid.item));
+    basicSolid.material.depthPrepass = true;  // asked for: dense near grass covers itself (PRD-1031)
+    CHECK(prepassSolidEligible(basicSolid.item));
+    basicSolid.item.transparent = true;
+    CHECK(!prepassEligible(basicSolid.item));
     Leaf customFragment;
     customFragment.item.kind = MaterialKind::Standard;
     customFragment.material.alphaTest = 0;

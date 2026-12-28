@@ -168,6 +168,44 @@ describe("bundleNativeEngine (engine player bundle of a project)", () => {
     expect(realm.__TN_GAME__).toBe("Named Fox");
   }, 60_000);
 
+  test("the game reads the define values of its own Vite config, as its web build does", async () => {
+    const root = await project('export default { app: { name: "Named Fox" } };\n');
+    await writeFile(
+      path.join(root, "vite.config.js"),
+      `export default ({ command, mode }) => ({ define: {
+        "import.meta.env.HAS_VOICES": JSON.stringify(command === "build" && mode === "production"),
+        "import.meta.env.STAGE": '"file"',
+        "import.meta.env.FLAG": "globalThis.flag",
+        __BUILD__: { number: 7 },
+        "import.meta.env.COUNT": "(globalThis.count += 1)",
+        __SUM__: "[1, 2].length + 1",
+      } });\n`,
+    );
+    const entry = await entryOf(root);
+    await writeFile(
+      entry,
+      `const env = import.meta.env;
+      globalThis.seen = JSON.stringify([
+        [import.meta.env.HAS_VOICES, import.meta.env.STAGE, import.meta.env.FLAG, import.meta.env.COUNT],
+        [env.HAS_VOICES, env.STAGE, env.FLAG, env.COUNT], env.OTHER ?? "none", __BUILD__, __SUM__,
+      ]);
+      export default { start: async () => {} };`,
+    );
+    const outfile = path.join(root, "game.js");
+    await bundleNativeEngine({
+      entry,
+      boot: false,
+      // A caller's own value wins, however the game reads it.
+      define: { "import.meta.env.STAGE": '"caller"' },
+      outfile,
+      project: root,
+    });
+    const realm: Record<string, unknown> = { flag: "on", count: 0 };
+    runInNewContext(await readFile(outfile, "utf8"), realm);
+    const env = [true, "caller", "on", 1];
+    expect(JSON.parse(String(realm.seen))).toEqual([env, env, "none", { number: 7 }, 3]);
+  }, 60_000);
+
   test.each(invalidConfigs)(
     "the CLI (--assets) refuses %s",
     async (_name, config, code) => {

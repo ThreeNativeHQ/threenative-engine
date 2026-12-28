@@ -126,6 +126,9 @@ export function selectionPlan(
   const template = selection === "template";
   const engine = selection === "native-engine";
   const review = selection === "review";
+  // A package.json change makes Vitest related select every spec.
+  const allUnits =
+    review && files.some((file) => file === "package.json" || file.endsWith("/package.json"));
   const representative = full && !qualification && representativeTemplates(files, target);
   const checks = {
     docs: !reused,
@@ -282,7 +285,9 @@ export function selectionPlan(
     // How exhaustive the gate behind this plan is: the author's thin push, the queue's selected
     // board, or a whole qualification. Derived, so `validatePlan` can recompute it.
     lane: review ? "review" : full && (qualification || target !== "develop") ? "full" : "queue",
-    unitMatrix: { shard: ciLane || template || review ? ["1/1"] : ["1/4", "2/4", "3/4", "4/4"] },
+    unitMatrix: {
+      shard: ciLane || template || (review && !allUnits) ? ["1/1"] : ["1/4", "2/4", "3/4", "4/4"],
+    },
     templateMatrix: { template: templateTemplates },
     // PRD-987: the `template-nonvisual` matrix is buckets of kits, not one job per kit.
     templateBuckets: templateBucketsFor(templateTemplates),

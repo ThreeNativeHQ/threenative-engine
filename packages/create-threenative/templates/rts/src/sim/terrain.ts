@@ -100,13 +100,13 @@ export const ROCK_FIELDS: readonly (readonly [number, number, number])[] = [
   [18, 43, 3.5],
 ];
 
-const smooth01 = (t: number): number => {
+export const smooth01 = (t: number): number => {
   const c = Math.max(0, Math.min(1, t));
   // eslint-disable-next-line no-restricted-syntax -- a sim module must not import three (rts-runtime-cost.spec), so the inline form stays here.
   return c * c * (3 - 2 * c);
 };
 
-const noiseHash = (x: number, z: number): number => {
+export const noiseHash = (x: number, z: number): number => {
   let n = Math.imul(x, 374761393) + Math.imul(z, 668265263);
   n = Math.imul(n ^ (n >>> 13), 1274126177);
   return ((n ^ (n >>> 16)) >>> 0) / 4294967295;

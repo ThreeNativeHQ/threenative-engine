@@ -38,6 +38,8 @@ const PINNED: Record<number, string> = {
   14: "b58e604212cf12dd",
   // 15 = staged main pass draw receipt.
   15: "a5a5ff8afa8a0dd1",
+  // 16 = tnw_web_texture_image and tnw_web_gltf_image: a decoded ImageBitmap goes to the GPU without a read back.
+  16: "edaba76222c70043",
 };
 
 function signatures(): string[] {

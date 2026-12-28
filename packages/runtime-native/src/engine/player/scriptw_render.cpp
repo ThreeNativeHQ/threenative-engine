@@ -74,7 +74,7 @@ extern "C" uint32_t playerDecodeImage(double textureId, const uint8_t* bytes, si
     if (!object || object->cls != "Texture" || !bytes || !size ||
         gltf::imageFormat(bytes, size) == gltf::ImageFormat::Unknown) return 0;
     auto& texture = *static_cast<Texture*>(object->ptr.get());
-    if (!gltf::decodeImage(bytes, size, texture.width, texture.height, texture.data)) return 0;
+    if (!gltf::decodeImage(bytes, size, texture.width(), texture.height(), texture.data())) return 0;
     texture.needsUpdate();
     return 1;
 } catch (const std::exception& error) {

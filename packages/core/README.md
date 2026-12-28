@@ -9,19 +9,20 @@ lights, camera framing, and the look in its generated source.
 
 ## Install
 
-Install the runtime with the Three.js version it patches:
+Start from `create-threenative`. It installs this package and wires the engine, the build, the asset
+cook, the MCP servers, the agent instructions and the playtests:
 
 ```sh
-pnpm add @threenative/core three@0.188.0
+pnpm create threenative my-game
 ```
 
-The install script of `@threenative/core` patches `three` and writes the MCP configs of the coding-agent
-hosts into the project. pnpm 10 skips dependency install scripts: add
-`"pnpm": { "onlyBuiltDependencies": ["@threenative/core"] }` to `package.json` before the install. The
-first install into a project whose `package.json` does not list `@threenative/core` yet writes no MCP
-configs: run `pnpm rebuild @threenative/core` (or `npm rebuild @threenative/core`) once after it. A
-project from `npx create-threenative` has both already. To load the engine with no install, see
-[Zero Build](https://threenative.com/docs/zero-build/) (one file, the npm package
+`@threenative/core` does not install on its own. In a project that `create-threenative` did not make,
+the install stops with `TN_SCAFFOLD_REQUIRED`. When the package manager skips install scripts, as
+pnpm 10 does, `game.start()` stops with `TN_CONFIG_MISSING`. For existing game code, scaffold a
+project first, then move the code into its `src/`.
+
+The one route with no scaffold is a one-file HTML page with no npm install:
+[Zero Build](https://threenative.com/docs/zero-build/) (the npm package
 [`threenative`](https://www.npmjs.com/package/threenative)) or
 [No build step](https://threenative.com/docs/no-build/) (an import map).
 

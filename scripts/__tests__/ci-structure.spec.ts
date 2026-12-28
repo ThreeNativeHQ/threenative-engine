@@ -1186,6 +1186,17 @@ describe("CI pipeline structure", () => {
       }
     });
 
+    it("checks fresh Three bindings against the frozen base registry", () => {
+      const step = workflow("ci.yml")
+        .job("native-engine")
+        .step("Compare fresh Three bindings with the base revision");
+      expect(step.env.TN_CI_BASE_SHA).toBe("${{ needs.scope.outputs.base_sha }}");
+      expect(step.run).toContain('"$dump" --check "$registry"');
+      expect(step.run).toContain('git show "$TN_CI_BASE_SHA:$registry"');
+      expect(step.run).toContain('--registry "$reports/base.json" --out "$reports/before.json"');
+      expect(step.run).toContain('--registry "$reports/fresh.json" --check "$reports/before.json"');
+    });
+
     it("wires one native-engine job: own ccache key, cached emsdk, guarded ctest, reported in the verdict", () => {
       const ci = workflow("ci.yml");
       const job = ci.job("native-engine");
@@ -3771,6 +3782,8 @@ describe("CI pipeline structure", () => {
     // and every one died on a missing Chromium, because the install step ran for `full` only.
     const ci = await readFile(path.join(repo, ".github/workflows/ci.yml"), "utf8");
     const job = requiredJob(ci, "test-unit");
+    expect(job).toContain('pnpm exec vitest run --shard "$TN_SUITE_UNIT_SHARD"');
+    expect(job).toContain('if [ "$TN_SUITE_UNIT_SHARD" = "1/1" ]');
     const prepare =
       "if: needs.scope.outputs.selection == 'full' || needs.scope.outputs.selection == 'review'";
     expect(job).toContain(`uses: ./.github/actions/playwright-chromium\n        ${prepare}`);

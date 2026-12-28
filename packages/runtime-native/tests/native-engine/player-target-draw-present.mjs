@@ -33,6 +33,7 @@ let renderer;
 let target;
 let ticks = 0;
 let last = 0;
+let every = 1;
 const draws = [];
 const frames = [];
 const frame = () => {
@@ -45,15 +46,17 @@ const frame = () => {
     renderer = new WebGPURenderer({ canvas: { width: 8, height: 8 } });
     target = new RenderTarget(64, 64);
   }
-  if (ticks <= 40) return;
+  // First a draw in each frame, then one in every sixth, as a game that refreshes a target now and then.
+  if (ticks <= 40 || every === 6 && ticks % 6) return;
   renderer.setRenderTarget(target);
   renderer.render(scene, camera);
   renderer.setRenderTarget(null);
   draws.push(now() - begin);
   if (draws.length < 60) return;
   const median = (list) => [...list].sort((a, b) => a - b)[list.length >> 1];
-  globalThis.tn.log("TARGET_DRAW " + JSON.stringify({ draw: median(draws), frame: median(frames.slice(40)) }));
+  globalThis.tn.log((every === 1 ? "TARGET_DRAW " : "TARGET_DRAW_SOMETIMES ") + JSON.stringify({ draw: median(draws), frame: median(frames.slice(40)) }));
   draws.length = 0;
+  every = 6;
 };
 requestAnimationFrame(frame);
 `);
@@ -61,7 +64,7 @@ await bundleNativeEngine({ entry, outfile, boot: false, host: true });
 const script = `
 "$PLAYER" "$GAME" > "$LOG" 2>&1 &
 P=$!
-for i in $(seq 1 300); do grep -q TARGET_DRAW "$LOG" 2>/dev/null && break; sleep 0.2; done
+for i in $(seq 1 300); do grep -q TARGET_DRAW_SOMETIMES "$LOG" 2>/dev/null && break; sleep 0.2; done
 kill $P
 `;
 const log = resolve(work, "player.log");
@@ -73,9 +76,12 @@ const run = spawnSync("sh", [resolve(native, "scripts/xvfb.sh"), "sh", "-c", scr
 const output = existsSync(log) ? readFileSync(log, "utf8") : "";
 const line = output.match(/TARGET_DRAW (\{[^\n]*\})/u);
 assert(line, `no TARGET_DRAW line (exit ${run.status})\n${output.slice(-2000)}${run.stderr ?? ""}`);
-const { draw, frame } = JSON.parse(line[1]);
-console.log(`target draw median ${draw.toFixed(2)} ms, frame median ${frame.toFixed(2)} ms`);
+for (const [name, found] of [["each frame", line], ["every sixth frame", output.match(/TARGET_DRAW_SOMETIMES (\{[^\n]*\})/u)]]) {
+assert(found, `no draw time for ${name}\n${output.slice(-2000)}`);
+const { draw, frame } = JSON.parse(found[1]);
+console.log(`${name}: target draw median ${draw.toFixed(2)} ms, frame median ${frame.toFixed(2)} ms`);
 // The claim needs a slow present: on a frame of 12 ms or less the two cases cannot be told apart.
 assert(frame > 12, `the present is too fast to tell a wait from none (frame median ${frame.toFixed(2)} ms)`);
-assert(draw < frame / 4, `a target draw waited for the present: ${draw.toFixed(2)} ms of a ${frame.toFixed(2)} ms frame`);
+assert(draw < frame / 4, `a target draw waited for the present: ${draw.toFixed(2)} ms of a ${frame.toFixed(2)} ms frame (${name})`);
+}
 console.log("PASS a synchronous target draw does not wait for the previous frame's present");

@@ -68,12 +68,20 @@ public:
     bool kindOf(v8::Local<v8::Value> value, MathKind& kind);
     /** A stand-in for a JS math argument, as a handle value for the ABI. False when the value cannot be read. */
     bool standIn(v8::Local<v8::Value> value, Stand& stand, tn_value_t& out);
+    /** Promote a retained JS Color in place, or reuse its live view. Caller releases the transient handle. */
+    bool retainColor(v8::Local<v8::Value> value, tn_value_t& out);
 
     /**
      * The JS view of a handle that names a math class (one view per object, while it lives), or empty
      * when it names anything else. The handle is dropped: a view needs the object, not the handle.
      */
-    v8::MaybeLocal<v8::Value> view(tn_handle_t handle);
+    v8::MaybeLocal<v8::Value> view(tn_handle_t handle, v8::Local<v8::Value> target = {});
+
+    /**
+     * A new three vector of `count` numbers (2 or 3): JS's own object, for a value the engine computed and
+     * keeps nothing of. Empty before install, for another count, or when the constructor throws.
+     */
+    v8::MaybeLocal<v8::Value> vector(const double* numbers, uint64_t count);
 
     /** Gives back the claims of views JS has collected. The collector may free a view on any thread, so this is the one place. */
     void drain();
@@ -96,7 +104,7 @@ private:
         long baseline = 0;             // object.use_count() while only the pool and the context hold it
     };
 
-    v8::Local<v8::Value> build(MathKind kind, const void* address, tn::abi::ViewClaim* claim);
+    v8::Local<v8::Value> build(MathKind kind, const void* address, tn::abi::ViewClaim* claim, v8::Local<v8::Value> target = {});
     v8::Local<v8::Value> cached(MathKind kind, const void* address);
     void remember(MathKind kind, const void* address, v8::Local<v8::Value> view);
     void pair(v8::Local<v8::Value> view, int column, const void* address);
@@ -113,6 +121,7 @@ private:
     v8::Global<v8::Context> jsContext_;
     std::array<v8::Global<v8::Function>, kMathKinds> makers_;
     v8::Global<v8::Function> link_;
+    std::array<v8::Global<v8::Function>, 2> vectors_;  // three's own Vector2 and Vector3
     std::vector<v8::Global<v8::String>> keys_;
     std::array<int, 16> tags_{};  // JS tag -> MathKind, as the script numbers its kinds
     std::array<std::vector<Slot>, kMathKinds> pools_;
@@ -120,6 +129,7 @@ private:
     std::array<uint32_t, kMathKinds> bytes_{};
     std::array<uint16_t, kMathKinds> types_{};
     std::unordered_map<Key, Entry*, KeyHash> cache_;
+    std::unordered_map<const void*, std::weak_ptr<void>> colorViews_;
     bool installed_ = false;
 };
 

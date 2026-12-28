@@ -94,6 +94,13 @@ enum class TerrainTileBudgetReason : uint32_t {
     kStitch = 3,
 };
 
+struct TerrainTileExtent {
+    double minX = 0.0;
+    double minZ = 0.0;
+    double maxX = 0.0;
+    double maxZ = 0.0;
+};
+
 /** One residency owner's options, with the core module's own defaults spelled out. */
 struct ITerrainTilesOptions {
     double tileSize = 0.0;
@@ -114,6 +121,8 @@ struct ITerrainTilesOptions {
     bool mergeTiles = true;
     bool validate = false;
     std::optional<TerrainTileTopologyObservation> topologyObservation;
+    /** The ground's footprint in metres: a tile wholly outside it only repeats the edge sample, so it is not built. */
+    std::optional<TerrainTileExtent> extent;
 };
 
 /**

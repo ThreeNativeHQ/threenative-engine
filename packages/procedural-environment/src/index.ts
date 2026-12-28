@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createCanvas } from "@napi-rs/canvas";
-import { Box3, type BufferGeometry, type Group, type Mesh } from "three";
+import { Box3, type BufferGeometry, type Group, type Mesh, type MeshStandardMaterial } from "three";
 import Arbor, { type IArborPart, type IArborPreset, type IArborTree } from "../vendor/arbor.js";
 import ForestKit, {
   type IForestKitMesh,
@@ -42,6 +42,7 @@ import {
   logisticsModules,
   logisticsShelfCount,
 } from "./logistics.js";
+import { buildMeadowPlant, meadowFullness, meadowLeafTint, meadowPlants } from "./meadow-plants.js";
 import {
   type IBakeMechanismOptions,
   buildMechanism,
@@ -63,11 +64,13 @@ import { type IBakeRailOptions, buildRail, railAccent, railModules } from "./rai
 import { type IScan, barkScan, coverScan, detailScan, foliageHook } from "./scans.js";
 import { type IBakeSportsOptions, buildSports, sportsDimensions, sportsModules } from "./sports.js";
 import {
+  type IStaticKitMaterialOptions,
   applyMaterialOverrides,
   prepareMaterialOverrides,
   resolveWoodFinish,
+  staticKitTexture,
 } from "./static-kit-materials.js";
-import { staticKitMaterials } from "./static-kit-mesh.js";
+import { setKitMaterialSlot, staticKitMaterials } from "./static-kit-mesh.js";
 import {
   type IBakeStationOptions,
   buildStation,
@@ -793,6 +796,7 @@ export type EnvironmentKind =
   | "logistics"
   | "workshop"
   | "tavern"
+  | "meadow"
   | typeof narvaKind
   | "desert-courtyard"
   | typeof cargoShipKind;
@@ -833,6 +837,7 @@ const KINDS: readonly EnvironmentKind[] = [
   "logistics",
   "workshop",
   "tavern",
+  "meadow",
   courtyardId,
   cargoShipKind,
   narvaKind,
@@ -988,6 +993,14 @@ export function environmentElements(filter: IEnvironmentFilter = {}): IEnvironme
     category,
     bake: `bakeTavern({ module: "tavern-${id}", out: "assets/environment" })`,
   }));
+  const meadow = meadowPlants.map(({ id, name, category }) => ({
+    id: `meadow-${id}`,
+    name,
+    kind: "meadow" as const,
+    biomes: ["hills", "forest", "garden"],
+    category,
+    bake: `bakeMeadowPlant({ module: "meadow-${id}", out: "assets/environment" })`,
+  }));
   const courtyard = courtyardModules.map(
     ({ id, name, category }): IEnvironmentElement => ({
       id: `${courtyardId}-${id}`,
@@ -1031,6 +1044,7 @@ export function environmentElements(filter: IEnvironmentFilter = {}): IEnvironme
     ...logistics,
     ...workshop,
     ...tavern,
+    ...meadow,
     ...courtyard,
     ...cargoShip,
     ...narva,
@@ -1603,6 +1617,64 @@ export async function bakeTavern(options: IBakeTavernOptions): Promise<IEnvironm
   );
   const group = buildTavern(kit.id, { ...kit, width, open }, finish.maps);
   return writeStaticKit(group, options.out, filename, options.materials, true);
+}
+
+export interface IBakeMeadowPlantOptions extends IStaticKitMaterialOptions<"leaf" | "bark"> {
+  /** `meadow-` and a plant id, such as "meadow-field-oak". */
+  readonly module: string;
+  readonly out: string;
+  /** Another seed is another plant of the same kind. */
+  readonly seed?: number;
+  /** Uniform scale from 0.5 to 2. */
+  readonly scale?: number;
+  /** Six-digit CSS hex that multiplies every leaf colour. */
+  readonly accent?: string;
+  /** Share of the leaves kept, 0.2 to 1; the ones left grow larger so the crown stays closed. */
+  readonly fullness?: number;
+  /** Stems and twigs only, as in winter. */
+  readonly bare?: boolean;
+}
+
+/**
+ * Bake a bush or tree whose every leaf is geometry: two shrubs, a bramble, a field oak and a tall ash.
+ * @situation bake a realistic bush, shrub, thicket, bramble or hedge plant as a GLB with no leaf cards
+ * @situation bake a field oak or tall ash for a meadow, a hedgerow or a tree line
+ * @situation fill a meadow with GPU-drawn bushes: load the GLB and give it to `meadowFoliage` for `LeafFoliage3D`
+ * @constraint metres, +Y up, the root at the origin; a plant is 45,000 to 105,000 triangles, so lower `fullness` or draw it with `LeafFoliage3D` when many stand
+ * @constraint a `bare` plant has no leaf slot and `meadowFoliage` refuses it
+ * @constraint keep the vertex order: `reorder`, `weld` and `simplify` break the leaf list `LeafFoliage3D` reads
+ * @override seed, scale, fullness, bare, accent, materials.leaf, materials.bark
+ * @requires npm i -D @threenative/procedural-environment
+ * @example await bakeMeadowPlant({ module: "meadow-field-oak", fullness: 0.6, out: "assets/meadow" });
+ */
+export async function bakeMeadowPlant(
+  options: IBakeMeadowPlantOptions,
+): Promise<IEnvironmentBake[]> {
+  const caller = "bakeMeadowPlant";
+  const { bare = false, fullness = meadowFullness.default } = options;
+  const kit = resolvePaintedKit(options, caller, "meadow", meadowPlants, meadowLeafTint);
+  const { max, min } = meadowFullness;
+  if (!Number.isFinite(fullness) || fullness < min || fullness > max)
+    throw new Error(`${caller}: fullness must be between ${min} and ${max}`);
+  if (typeof bare !== "boolean") throw new Error(`${caller}: bare is a boolean`);
+  const bark = async (kind: "color" | "normal") =>
+    staticKitTexture(
+      await readFile(new URL(`../scans/jolcham_oak_bark_01-${kind}.webp`, import.meta.url)),
+      kind === "color",
+      `Meadow bark ${kind}`,
+    );
+  const [map, normalMap] = await Promise.all([bark("color"), bark("normal")]);
+  const suffix = `${fullness === max ? "" : `-f${fullness}`}${bare ? "-bare" : ""}`;
+  const plant = buildMeadowPlant(kit.id, { ...kit, bare, bark: { map, normalMap }, fullness });
+  for (const { material, name } of plant.children as Mesh<BufferGeometry, MeshStandardMaterial>[])
+    setKitMaterialSlot(material, name);
+  return writeStaticKit(
+    plant,
+    options.out,
+    kit.filename.replace(/\.glb$/u, `${suffix}.glb`),
+    options.materials,
+    true,
+  );
 }
 
 /**

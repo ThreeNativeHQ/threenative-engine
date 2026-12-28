@@ -14,6 +14,7 @@ interface IAttribute {
 }
 
 interface IGeometry {
+  copy(source: IGeometry): this;
   getIndex(): IAttribute | null;
   getAttribute(name: string): IAttribute;
   setAttribute(name: string, attribute: object): void;
@@ -96,7 +97,17 @@ export function defineEdgesGeometry(
   ) => object;
   return class EdgesGeometry extends BufferGeometry {
     readonly type = "EdgesGeometry";
-    readonly parameters: { geometry: IGeometry | null; thresholdAngle: number };
+    parameters: { geometry: IGeometry | null; thresholdAngle: number };
+
+    clone() {
+      return new EdgesGeometry().copy(this);
+    }
+
+    override copy(source: IGeometry) {
+      super.copy(source);
+      this.parameters = { ...(source as EdgesGeometry).parameters };
+      return this;
+    }
 
     constructor(geometry: IGeometry | null = null, thresholdAngle = 1) {
       super();

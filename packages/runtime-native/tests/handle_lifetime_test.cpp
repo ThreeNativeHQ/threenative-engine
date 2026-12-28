@@ -95,6 +95,51 @@ int main(int argc, char** argv) {
     if (retainedCallbackArgument.ptr) engine->freeHandle(retainedCallbackArgument);
     engine->freeHandle(retainingCallback);
 
+    // One typed read makes no handle that outlives it, and tells a missing number from a wrong one.
+    {
+        using Read = mystral::js::Engine::NumberRead;
+        if (!engine->evalScript("globalThis.__tnRead = { x: 2.5, word: 'a', get bad() { throw new Error('no'); } }", "read.js"))
+            return EXIT_FAILURE;
+        mystral::js::JSValueGuard object(*engine, engine->getGlobalProperty("__tnRead"));
+        const size_t before = engine->outstandingHandleCount();
+        double x = 0, untouched = 7;
+        if (engine->readNumber(object.get(), "x", x) != Read::Number || x != 2.5 ||
+            engine->readNumber(object.get(), "missing", untouched) != Read::Undefined ||
+            engine->readNumber(object.get(), "word", untouched) != Read::Other ||
+            engine->readNumber(object.get(), "bad", untouched) == Read::Number || untouched != 7) return EXIT_FAILURE;
+        if (engine->outstandingHandleCount() != before) return EXIT_FAILURE;
+        (void)engine->getException();
+    }
+
+    // The frame end frees what a binding left, and keeps what one protected, whatever order they were made in.
+    {
+        const auto kept = engine->newNumber(41);
+        engine->protect(kept);
+        for (size_t i = 0; i < kChurn; ++i) (void)engine->newNumber(double(i));
+        const auto alsoKept = engine->newNumber(42);
+        engine->protect(alsoKept);
+        engine->clearFrameHandles();
+        if (engine->outstandingHandleCount() != 2 || engine->toNumber(kept) != 41 || engine->toNumber(alsoKept) != 42)
+            return EXIT_FAILURE;
+        engine->unprotect(kept);
+        engine->unprotect(alsoKept);
+    }
+
+    if (engineType == mystral::js::EngineType::V8) {
+        // The shared `undefined` outlives a protect and unprotect, and a second free of one handle frees nothing else.
+        const auto undefined = engine->newUndefined();
+        engine->protect(undefined);
+        engine->unprotect(undefined);
+        const auto first = engine->newNumber(1);
+        engine->freeHandle(first);
+        engine->freeHandle(first);
+        const auto second = engine->newNumber(2), third = engine->newNumber(3);
+        if (second.ptr == third.ptr || engine->toNumber(second) != 2 || engine->toNumber(third) != 3 ||
+            !engine->isUndefined(engine->newUndefined())) return EXIT_FAILURE;
+        engine->freeHandle(second);
+        engine->freeHandle(third);
+    }
+
     const size_t outstanding = engine->outstandingHandleCount();
     std::cout << "engine=" << engineName << " handles-created=" << kChurn
               << " handles-freed=" << kChurn << " outstanding=" << outstanding << std::endl;

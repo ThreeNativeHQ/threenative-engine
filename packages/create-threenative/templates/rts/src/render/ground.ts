@@ -6,7 +6,7 @@
 // wheel ruts, damp shorelines, a tiled apron under every base, an expansion ring on every free ore
 // site and a scatter of fissures. Change a colour, a width or a road here; nothing else reads it.
 import { DataTexture, LinearMipmapLinearFilter, RepeatWrapping, SRGBColorSpace } from "three";
-import { HALF, POOLS, RESOURCE_SITES, STARTS, WORLD, terrainNoise } from "../sim/terrain.js";
+import { HALF, POOLS, RESOURCE_SITES, STARTS, WORLD, noiseHash, smooth01 } from "../sim/terrain.js";
 import { seeded } from "../sim/types.js";
 
 /** Dirt roads between the bases, as world `[x, z]` polylines. Art only: units do not prefer them. */
@@ -72,7 +72,10 @@ export function segmentDistance(
   const dx = b[0] - a[0];
   const dz = b[1] - a[1];
   const q = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz)));
-  return Math.hypot(x - a[0] - dx * q, z - a[1] - dz * q);
+  // `Math.hypot` guards against overflow and costs several times more than the plain root.
+  const ox = x - a[0] - dx * q;
+  const oz = z - a[1] - dz * q;
+  return Math.sqrt(ox * ox + oz * oz);
 }
 
 /** RGBA, straight alpha, 0-255 colour and 0-1 alpha. */
@@ -115,6 +118,30 @@ class Canvas {
       for (let x = ax; x <= bx; x++) visit(x + 0.5, y + 0.5, y * SIZE + x);
   }
 
+  /** Visit the texels that can be within `reach` pixels of the segment: on each row, its own span. */
+  along(
+    a: readonly [number, number],
+    b: readonly [number, number],
+    reach: number,
+    visit: (x: number, y: number, i: number) => void,
+  ): void {
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    // One texel of slack on each side, so rounding cannot drop a texel at the edge.
+    const spread =
+      dy === 0 ? Number.POSITIVE_INFINITY : (reach * Math.hypot(dx, dy)) / Math.abs(dy);
+    const x0 = Math.min(a[0], b[0]) - reach;
+    const x1 = Math.max(a[0], b[0]) + reach;
+    const ay = Math.max(0, Math.floor(Math.min(a[1], b[1]) - reach));
+    const by = Math.min(SIZE - 1, Math.ceil(Math.max(a[1], b[1]) + reach));
+    for (let y = ay; y <= by; y++) {
+      const middle = dy === 0 ? a[0] : a[0] + ((y + 0.5 - a[1]) * dx) / dy;
+      const ax = Math.max(0, Math.floor(Math.max(x0, middle - spread - 1)));
+      const bx = Math.min(SIZE - 1, Math.ceil(Math.min(x1, middle + spread + 1)));
+      for (let x = ax; x <= bx; x++) visit(x + 0.5, y + 0.5, y * SIZE + x);
+    }
+  }
+
   /**
    * One road: each stroke `[width, paint]` drawn over the whole polyline as one path, with round
    * joins and caps. Distances are measured once, only near each segment, then every stroke reads them.
@@ -130,19 +157,13 @@ class Canvas {
       const a = points[s - 1];
       const b = points[s];
       if (a === undefined || b === undefined) continue;
-      this.each(
-        Math.min(a[0], b[0]) - reach,
-        Math.min(a[1], b[1]) - reach,
-        Math.max(a[0], b[0]) + reach,
-        Math.max(a[1], b[1]) + reach,
-        (x, y, i) => {
-          const d = segmentDistance(x, y, a, b);
-          if (d >= reach) return;
-          const was = distance[i] ?? Number.POSITIVE_INFINITY;
-          if (was === Number.POSITIVE_INFINITY) touched.push(i);
-          if (d < was) distance[i] = d;
-        },
-      );
+      this.along(a, b, reach, (x, y, i) => {
+        const d = segmentDistance(x, y, a, b);
+        if (d >= reach) return;
+        const was = distance[i] ?? Number.POSITIVE_INFINITY;
+        if (was === Number.POSITIVE_INFINITY) touched.push(i);
+        if (d < was) distance[i] = d;
+      });
     }
     for (const [width, paint] of strokes)
       for (const i of touched)
@@ -168,17 +189,11 @@ class Canvas {
     const dx = b[0] - a[0];
     const dy = b[1] - a[1];
     const length = Math.hypot(dx, dy);
-    this.each(
-      Math.min(a[0], b[0]) - half - 1,
-      Math.min(a[1], b[1]) - half - 1,
-      Math.max(a[0], b[0]) + half + 1,
-      Math.max(a[1], b[1]) + half + 1,
-      (x, y, i) => {
-        const t = ((x - a[0]) * dx + (y - a[1]) * dy) / length;
-        if (t < 0 || t > length || t % (on + off) > on) return;
-        this.blend(i, c, Math.max(0, Math.min(1, half - segmentDistance(x, y, a, b) + 0.5)));
-      },
-    );
+    this.along(a, b, half + 1, (x, y, i) => {
+      const t = ((x - a[0]) * dx + (y - a[1]) * dy) / length;
+      if (t < 0 || t > length || t % (on + off) > on) return;
+      this.blend(i, c, Math.max(0, Math.min(1, half - segmentDistance(x, y, a, b) + 0.5)));
+    });
   }
 
   /** A dashed ring of `radius` pixels: the dash follows the arc length. */
@@ -235,44 +250,95 @@ function gradient(
   return [previous[1], previous[2], previous[3], previous[4]];
 }
 
+/**
+ * `terrainNoise(x * scale + shift, z * scale + shift)` along one row of texels. The four
+ * lattice corners change every few texels, so they are read again only when the cell changes.
+ */
+function noiseRow(out: Float64Array, wz: number, scale: number, sx: number, sz: number): void {
+  const z = wz * scale + sz;
+  const iz = Math.floor(z);
+  const fz = smooth01(z - iz);
+  let cell = Number.NaN;
+  let a0 = 0;
+  let a1 = 0;
+  let b0 = 0;
+  let b1 = 0;
+  for (let i = 0; i < out.length; i++) {
+    const x = ((i / out.length) * WORLD - HALF) * scale + sx;
+    const ix = Math.floor(x);
+    if (ix !== cell) {
+      cell = ix;
+      a0 = noiseHash(ix, iz);
+      a1 = noiseHash(ix + 1, iz);
+      b0 = noiseHash(ix, iz + 1);
+      b1 = noiseHash(ix + 1, iz + 1);
+    }
+    const fx = smooth01(x - ix);
+    out[i] = (a0 * (1 - fx) + a1 * fx) * (1 - fz) + (b0 * (1 - fx) + b1 * fx) * fz;
+  }
+}
+
 function baseNoise(canvas: Canvas): void {
   // The noise is painted at half resolution and stretched, as a 2D canvas `drawImage` would.
   const half = SIZE / 2;
   const small = new Float32Array(half * half * 3);
   const rng = seeded(951);
-  for (let y = 0; y < half; y++)
+  const broad = new Float64Array(half);
+  const grain = new Float64Array(half);
+  const cool = new Float64Array(half);
+  for (let y = 0; y < half; y++) {
+    const wz = (y / half) * WORLD - HALF;
+    noiseRow(broad, wz, 0.032, 0, 0);
+    noiseRow(grain, wz, 0.6, 0, 0);
+    noiseRow(cool, wz, 0.08, 17, 13);
     for (let x = 0; x < half; x++) {
-      const wx = (x / half) * WORLD - HALF;
-      const wz = (y / half) * WORLD - HALF;
-      const broad = terrainNoise(wx * 0.032, wz * 0.032);
-      const grain = terrainNoise(wx * 0.6, wz * 0.6);
-      const cool = terrainNoise(wx * 0.08 + 17, wz * 0.08 + 13);
-      const v = broad * 27 + grain * 10 + rng() * 5;
+      const v = (broad[x] as number) * 27 + (grain[x] as number) * 10 + rng() * 5;
+      const c = cool[x] as number;
       const k = (y * half + x) * 3;
-      small[k] = 82 + v - cool * 7;
-      small[k + 1] = 78 + v - cool * 3;
-      small[k + 2] = 62 + v + cool * 5;
+      small[k] = 82 + v - c * 7;
+      small[k + 1] = 78 + v - c * 3;
+      small[k + 2] = 62 + v + c * 5;
     }
+  }
+  // Two rows of the small picture, stretched across. Each serves the output rows on both sides of it.
+  const stretch = (out: Float64Array, row: number): void => {
+    for (let x = 0; x < SIZE; x++) {
+      const sx = Math.min(half - 1, Math.max(0, (x + 0.5) / 2 - 0.5));
+      const x0 = Math.floor(sx);
+      const fx = sx - x0;
+      const left = (row * half + x0) * 3;
+      const right = (row * half + Math.min(half - 1, x0 + 1)) * 3;
+      for (let c = 0; c < 3; c++)
+        out[x * 3 + c] = (small[left + c] as number) * (1 - fx) + (small[right + c] as number) * fx;
+    }
+  };
+  let upper = new Float64Array(SIZE * 3);
+  let lower = new Float64Array(SIZE * 3);
+  let upperRow = -1;
+  let lowerRow = -1;
+  const { rgba } = canvas;
   for (let y = 0; y < SIZE; y++) {
     const sy = Math.min(half - 1, Math.max(0, (y + 0.5) / 2 - 0.5));
     const y0 = Math.floor(sy);
     const y1 = Math.min(half - 1, y0 + 1);
     const fy = sy - y0;
-    for (let x = 0; x < SIZE; x++) {
-      const sx = Math.min(half - 1, Math.max(0, (x + 0.5) / 2 - 0.5));
-      const x0 = Math.floor(sx);
-      const x1 = Math.min(half - 1, x0 + 1);
-      const fx = sx - x0;
-      for (let c = 0; c < 3; c++) {
-        const a =
-          (small[(y0 * half + x0) * 3 + c] ?? 0) * (1 - fx) +
-          (small[(y0 * half + x1) * 3 + c] ?? 0) * fx;
-        const b =
-          (small[(y1 * half + x0) * 3 + c] ?? 0) * (1 - fx) +
-          (small[(y1 * half + x1) * 3 + c] ?? 0) * fx;
-        canvas.rgba[(y * SIZE + x) * 4 + c] = a * (1 - fy) + b * fy;
-      }
-      canvas.rgba[(y * SIZE + x) * 4 + 3] = 255;
+    if (y0 === lowerRow) {
+      const spare = upper;
+      upper = lower;
+      lower = spare;
+      upperRow = lowerRow;
+      lowerRow = -1;
+    }
+    if (y0 !== upperRow) stretch(upper, y0);
+    if (y1 !== lowerRow) stretch(lower, y1);
+    upperRow = y0;
+    lowerRow = y1;
+    let k = y * SIZE * 4;
+    for (let i = 0; i < SIZE * 3; i += 3, k += 4) {
+      rgba[k] = (upper[i] as number) * (1 - fy) + (lower[i] as number) * fy;
+      rgba[k + 1] = (upper[i + 1] as number) * (1 - fy) + (lower[i + 1] as number) * fy;
+      rgba[k + 2] = (upper[i + 2] as number) * (1 - fy) + (lower[i + 2] as number) * fy;
+      rgba[k + 3] = 255;
     }
   }
 }
@@ -327,6 +393,8 @@ function shorelines(canvas: Canvas): void {
 
 function aprons(canvas: Canvas, rng: () => number): void {
   const tile = 4.4 * SCALE;
+  const rivet = (at: number): boolean =>
+    (at >= 3 && at < 4.6) || (at >= tile - 3 && at < tile - 3 + 1.6);
   for (const s of STARTS) {
     const x0 = px(s.x - 23);
     const y0 = px(s.z - 22);
@@ -350,18 +418,21 @@ function aprons(canvas: Canvas, rng: () => number): void {
     for (let ty = y0; ty < y0 + h; ty += tile)
       for (let tx = x0; tx < x0 + w; tx += tile) {
         const shade: Paint = [210, 223, 217, rng() * 0.045];
+        // The octagon is convex, so a tile with its four corners inside needs no test per texel.
+        const whole =
+          inside(tx, ty) &&
+          inside(tx + tile, ty) &&
+          inside(tx, ty + tile) &&
+          inside(tx + tile, ty + tile);
         canvas.each(tx, ty, tx + tile, ty + tile, (x, y, i) => {
-          if (!inside(x, y)) return;
+          if (!whole && !inside(x, y)) return;
           const lx = x - tx;
           const ly = y - ty;
           if (lx < 0 || ly < 0 || lx >= tile || ly >= tile) return;
           if (lx > 1 && ly > 1 && lx < tile - 1 && ly < tile - 1) canvas.blend(i, shade);
           if (lx < 0.7 || ly < 0.7 || lx > tile - 0.7 || ly > tile - 0.7)
             canvas.blend(i, [18, 32, 36, 0.34]);
-          for (const rx of [3, tile - 3])
-            for (const ry of [3, tile - 3])
-              if (lx >= rx && lx < rx + 1.6 && ly >= ry && ly < ry + 1.6)
-                canvas.blend(i, [12, 22, 26, 0.34]);
+          if (rivet(lx) && rivet(ly)) canvas.blend(i, [12, 22, 26, 0.34]);
         });
       }
     for (let i = 0; i < 450; i++) {
@@ -370,7 +441,12 @@ function aprons(canvas: Canvas, rng: () => number): void {
       const r = 2 + rng() * 16;
       canvas.each(cx - r, cy - r, cx + r, cy + r, (x, y, k) => {
         if (inside(x, y))
-          canvas.blend(k, [17, 27, 26, 0.1 * Math.max(0, 1 - Math.hypot(x - cx, y - cy) / r)]);
+          canvas.blend(k, [
+            17,
+            27,
+            26,
+            0.1 * Math.max(0, 1 - Math.sqrt((x - cx) ** 2 + (y - cy) ** 2) / r),
+          ]);
       });
     }
     const border: Paint = [212, 210, 173, 0.6];

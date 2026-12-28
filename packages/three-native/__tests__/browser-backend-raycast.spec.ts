@@ -189,6 +189,7 @@ describe("Object3D per-frame hooks", () => {
   const setup = () => {
     const { runtime, calls, typeId } = recordingRuntime(({ self, method }) => {
       if (method === "__tnGroundSnapApply") return 0.25;
+      if (method === "__tnGroundSnapApplyAll") return [0.25, 0.5];
       if (method === "__tnBillboardFace") return self; // chain(): the receiver
       return null;
     });
@@ -210,6 +211,21 @@ describe("Object3D per-frame hooks", () => {
         method: "__tnGroundSnapApply",
         args: [engineRef(group), 1, 0.016, -1, true, 0.1],
       },
+    ]);
+  });
+
+  it("grounds a crowd in one crossing, whatever its size", () => {
+    const { model, group, camera, calls } = setup();
+    const values = [1, 0.016, -1, 1, 0.1, 2, 0.016, -1, 0, 0.2];
+    expect(model.__tnGroundSnapApplyAll?.([model, group], [group, camera], values)).toEqual([
+      0.25, 0.5,
+    ]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ self: engineRef(model), method: "__tnGroundSnapApplyAll" });
+    expect(calls[0]?.args).toEqual([
+      [engineRef(model), engineRef(group)],
+      [engineRef(group), engineRef(camera)],
+      values,
     ]);
   });
 

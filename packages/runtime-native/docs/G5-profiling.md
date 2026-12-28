@@ -179,3 +179,39 @@ The Strata terrain diagnostic now records the main game bundle instead of only w
 instrumented run after 15 screenshots. The final CLI diagnostic is `Invalid string length`;
 its origin and timing are unproven, and the failed report does not retain the game's adapter
 identity. Full scenario acceptance, matched timing and physical Android attribution remain open.
+
+## Hermes against V8 on StressLab — Linux x64, 2026-12-25
+
+**Interim result: keep V8.** Hermes hosts the unchanged engine, player and StressLab bundle and renders the same
+frames, but every Hermes run used more CPU per frame than every V8 run. The bar PRD-312 fixed before measuring is at
+least 2 ms per frame in favor of Hermes. This continues closed PR #274, which stopped at compilation. The shipped VM
+does not change.
+
+Subject: the frozen StressLab bundle at 1280x720 with all extended layers, on an Intel i7-1360P with Iris Xe. The
+playtest mailbox drives one fixed tick per rendered frame. Each run warms up for 300 ticks and then measures 900, and
+all runs made 1.107 million bridge calls. CPU is thread time of the main thread, as the median of each run.
+Hermes is `hermes-v260318099.0.9` (`68272abc6b`), a Release build. V8 is the shipped 13.1.201.22.
+
+| Arm | Runs | CPU per frame (ms) | p95 (ms) | Game JS (ms) | First frame (s) | Peak memory (MiB) | Stripped player (MB) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| V8 | 3 | 14.9, 15.0, 16.6 | 17.1 to 20.0 | 7.8 to 8.7 | 3.6 to 4.2 | 852 to 866 | 93.2 |
+| Hermes, ahead-of-time native | 2 | 17.4, 19.6 | 21.7 to 24.7 | 10.5 to 11.8 | 7.2 to 7.5 | 885 to 887 | 63.4 |
+| Hermes, precompiled bytecode | 3 | 18.4, 20.2, 21.3 | 23.9 to 31.2 | 11.5 to 13.3 | 7.8 to 9.3 | 877 to 899 | 46.4 |
+| V8 with `--jitless` | 1 | 19.2 | 22.7 | 12.1 | 9.5 | 824 | 93.2 |
+
+- **Rendering.** At four fixed poses in a separate 180-tick run, at most 0.002% of pixels differed from V8 by more
+  than 8 of 255. No independent visual review has run.
+- **Semantics.** Hermes passes 35 of the engine's 37 V8 adapter cases and V8 passes 36. `catalog_coverage` fails on
+  both. `template_ranges` fails only on Hermes, which does not share a top-level `const` between scripts. StressLab
+  does not need that.
+- **Where the time goes.** In samples of the main thread, engine C++ is about 65% of the V8 frame, so a faster VM has
+  little to win. The spike's V8-compatible layer is about 2% of the Hermes samples and does not explain the gap.
+- **Why.** The Hermes JIT in this release supports arm64 only, so x64 runs its interpreter or ahead-of-time code.
+- **Size.** Hermes was built without Intl and with its reduced Unicode tables, so part of the size gain is missing
+  features.
+
+**Limits.** These are 9 runs from the start of a longer series. The CPU package was at 81 to 100 °C at the start of
+the runs and other jobs shared the host. The Hermes bytecode and native arms each span two builds of the spike, and
+six of the nine runs carried a main-thread sampler. Not measured here: a discrete GPU, presented FPS, GC pauses,
+arm64, Android and iOS. iOS allows no JIT and runs JavaScriptCore today, so this result does not decide that platform.
+The spike code and raw rows are not in this repository.

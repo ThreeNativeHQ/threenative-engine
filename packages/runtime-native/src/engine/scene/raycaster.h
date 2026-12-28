@@ -22,6 +22,8 @@ struct Intersection {
     Vector3 barycoord;
     Object3D* object = nullptr;
     std::optional<uint32_t> instanceId;
+    /** BatchedMesh uses the original instance slot, independent of its packed geometry offset. */
+    std::optional<uint32_t> batchId;
     /** A Line or Points hit: the segment or point index; its face, faceIndex and barycoord are null. */
     std::optional<uint64_t> index;
     /** A Points hit: local distance from the ray to the hit point (three's Points.raycast). */
@@ -57,14 +59,17 @@ public:
     struct Level { Object3D* object; double distance, hysteresis; std::shared_ptr<Object3D> owner; };
     std::string_view type() const override { return "LOD"; }
     bool autoUpdate = true;
+    bool transition = false;
     std::vector<Level> levels;
     LOD& addLevel(Object3D& object, double distance = 0, double hysteresis = 0);
     bool removeLevel(double distance);
     Object3D* getObjectForDistance(double distance) const;
+    double getTransitionProgress() const;
     int getCurrentLevel() const { return currentLevel_; }
     void update(const Camera& camera);
     bool raycast(const Raycaster& raycaster, std::vector<Intersection>& intersects) override;
 private:
     int currentLevel_ = 0;
+    double transitionProgress_ = 0;
 };
 } // namespace tn::engine

@@ -325,7 +325,8 @@ export async function buildZeroBuild({ outdir = ZERO_BUILD_DIR } = {}) {
     metafile: true,
     logLevel: "warning",
     // A no-build page has no bundler to define these; zustand reads `import.meta.env` defensively.
-    define: { "process.env.NODE_ENV": '"production"' },
+    // `undefined` also keeps this file on the one-file route when a Vite server happens to serve it.
+    define: { "import.meta.env": "undefined", "process.env.NODE_ENV": '"production"' },
   });
   const violations = graphViolations(result.metafile.inputs);
   if (violations.length > 0) {

@@ -141,6 +141,8 @@ export interface IFrameSurfaceState {
   readonly atFloor: boolean;
   /** Compilation overlapped the measured window; automatic scaling waits for a clean window. */
   readonly compiling?: boolean;
+  /** The developer menu recorded during the window. That costs time, so nothing lowers the quality for it. */
+  readonly recording?: boolean;
 }
 
 const SCALE_SOURCES: readonly IFrameSurfaceState["scaleSource"][] = [
@@ -156,6 +158,7 @@ function requireSurface(surface: IFrameSurfaceState): IFrameSurfaceState {
     compiling,
     drawingBufferHeight,
     drawingBufferWidth,
+    recording,
     resolutionSubrect,
     resolutionScale,
     sampleCount,
@@ -195,6 +198,7 @@ function requireSurface(surface: IFrameSurfaceState): IFrameSurfaceState {
     ...(compiling === undefined ? {} : { compiling }),
     drawingBufferHeight,
     drawingBufferWidth,
+    ...(recording === true ? { recording } : {}),
     ...(resolutionSubrect === undefined ? {} : { resolutionSubrect }),
     resolutionScale,
     sampleCount,
@@ -1814,3 +1818,39 @@ export class FrameBudget {
 }
 
 let debugSessions = 0;
+
+type DrawWindow = {
+  readonly drawn: Pick<IFrameBudgetSummary, "samples" | "mean" | "max">;
+  readonly surface?: { readonly compiling?: boolean; readonly recording?: boolean };
+  readonly targetFps?: number;
+};
+
+/** Flag sustained misses without changing the game's settings. */
+export function createSlowdownMonitor(): {
+  ignore(): void;
+  observe(report: DrawWindow, targetFps?: number): boolean;
+} {
+  let slow = 0;
+  let excluded = false;
+  return {
+    ignore() {
+      excluded = true;
+    },
+    observe(report, targetFps = report.targetFps ?? 60) {
+      const { samples, mean, max } = report.drawn;
+      const skip =
+        excluded ||
+        report.surface?.compiling ||
+        report.surface?.recording ||
+        samples < 5 ||
+        !(targetFps > 0);
+      excluded = false;
+      if (skip) return false;
+      const trimmedMean = (mean * samples - max) / (samples - 1);
+      slow = trimmedMean > 1000 / (0.95 * targetFps) ? slow + 1 : 0;
+      if (slow < 2) return false;
+      slow = 0;
+      return true;
+    },
+  };
+}

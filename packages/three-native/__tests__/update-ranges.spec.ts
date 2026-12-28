@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { withUpdateRanges } from "../src/update-ranges.js";
+import { tslOf } from "../src/browser-abi-types.js";
+import {
+  forgetUploadRanges,
+  noteUpload,
+  uploadRanges,
+  withUpdateRanges,
+} from "../src/update-ranges.js";
 
 /** An attribute stand-in with the engine's shape: a JSON getter plus add and clear. */
 class FakeAttribute {
@@ -24,9 +30,11 @@ class FakeAttribute {
   }
   version = 0;
   set needsUpdate(value: boolean) {
-    if (value) this.version += 1;
+    if (value === true) this.version += 1;
   }
 }
+/** The engine's own members, before the facade wraps them. */
+const raw = Object.defineProperties({}, Object.getOwnPropertyDescriptors(FakeAttribute.prototype));
 withUpdateRanges(FakeAttribute.prototype);
 const ranges = (attribute: FakeAttribute) =>
   attribute.updateRanges as unknown as { start: number; count: number }[];
@@ -69,6 +77,9 @@ describe("updateRanges on the web facade", () => {
     const last = ranges(attribute)[0] as { start: number; count: number };
     last.count = 12;
     last.start = 0;
+    Reflect.set(attribute, "needsUpdate", 1);
+    expect(attribute.ranges).toEqual([{ start: 0, count: 4 }]);
+    expect(attribute.version).toBe(0);
     attribute.needsUpdate = true;
     expect(attribute.ranges).toEqual([{ start: 0, count: 12 }]);
     expect(attribute.version).toBe(1);
@@ -131,4 +142,76 @@ it("preserves native add and clear return values", () => {
   const attribute = new FakeAttribute();
   expect(attribute.clearUpdateRanges()).toBe(attribute);
   expect(attribute.addUpdateRange(0, 4)).toBe(attribute);
+});
+
+it("publishes what the frame cleared and added with no JSON read, and asks the engine after a draw", () => {
+  class Drawn extends FakeAttribute {}
+  for (const name of ["updateRanges", "addUpdateRange", "clearUpdateRanges", "needsUpdate"])
+    Object.defineProperty(
+      Drawn.prototype,
+      name,
+      Object.getOwnPropertyDescriptor(raw, name) as PropertyDescriptor,
+    );
+  withUpdateRanges(Drawn.prototype);
+  const attribute = new Drawn();
+  for (let draws = 0; draws < 3; draws += 1) {
+    attribute.clearUpdateRanges();
+    if (draws === 1) attribute.addUpdateRange(draws, 16);
+    else ranges(attribute).push({ start: draws, count: 16 });
+    expect(uploadRanges(attribute)).toEqual([{ start: draws, count: 16 }]);
+    noteUpload();
+  }
+  expect(attribute.reads).toBe(0);
+  attribute.ranges = []; // the draw uploaded them
+  expect(uploadRanges(attribute)).toEqual([]);
+  expect(attribute.reads).toBe(1);
+  // An engine record stream declares its own ranges in C++, with no call through the facade.
+  attribute.clearUpdateRanges();
+  attribute.addUpdateRange(0, 4);
+  attribute.ranges = [{ start: 32, count: 16 }];
+  forgetUploadRanges(attribute);
+  expect(uploadRanges(attribute)).toEqual([{ start: 32, count: 16 }]);
+});
+
+it("asks the engine again after a storage read ran the queued kernels, and keeps no list that ended", async () => {
+  class Stored extends FakeAttribute {}
+  for (const name of ["updateRanges", "addUpdateRange", "clearUpdateRanges", "needsUpdate"])
+    Object.defineProperty(
+      Stored.prototype,
+      name,
+      Object.getOwnPropertyDescriptor(raw, name) as PropertyDescriptor,
+    );
+  withUpdateRanges(Stored.prototype);
+  const attribute = new Stored();
+  attribute.clearUpdateRanges();
+  attribute.addUpdateRange(0, 1);
+  const ended = uploadRanges(attribute);
+  const none = () => 0;
+  const host = tslOf(
+    {
+      _tn_tsl_call: none,
+      _tn_tsl_release: none,
+      _tn_tsl_set: none,
+      _tn_tsl_set_uniform: none,
+      _tn_tsl_effect_parameter: none,
+      _tnw_web_read_storage: () => 1,
+      _tnw_web_read_storage_size: () => 4,
+      _tnw_web_read_storage_take: () => 1,
+      _tnw_web_compute_flush: () => {
+        attribute.ranges = []; // the kernels' upload sent them
+      },
+      _tnw_web_poll: none,
+      _tnw_web_error: none,
+      _malloc: none,
+      _free: none,
+      HEAPU8: new Uint8Array(8),
+    } as unknown as Parameters<typeof tslOf>[0],
+    0,
+    { scoped: (work: () => unknown) => work(), alloc: none, writeHandle: none } as never,
+  );
+  await host?.tsl.readStorage({ key: 1 } as never);
+  expect(uploadRanges(attribute)).toEqual([]);
+  attribute.addUpdateRange(8, 1);
+  expect(uploadRanges(attribute)).toEqual([{ start: 8, count: 1 }]);
+  expect(ended).toHaveLength(1);
 });

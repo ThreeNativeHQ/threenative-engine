@@ -638,17 +638,18 @@ void Canvas2DContext::setGradient(bool stroke, std::shared_ptr<CanvasGradient> g
 }
 
 size_t Canvas2DContext::createLinearGradient(float x0, float y0, float x1, float y1) {
-    gradients_.push_back(std::make_shared<CanvasGradient>(CanvasGradient{x0, y0, x1, y1, 0.0f, 0.0f, false, {}}));
-    return gradients_.size() - 1;
+    gradients_.emplace(nextGradientIndex_, std::make_shared<CanvasGradient>(CanvasGradient{x0, y0, x1, y1, 0.0f, 0.0f, false, {}}));
+    return nextGradientIndex_++;
 }
 
 size_t Canvas2DContext::createRadialGradient(float x0, float y0, float r0, float x1, float y1, float r1) {
-    gradients_.push_back(std::make_shared<CanvasGradient>(CanvasGradient{x0, y0, x1, y1, r0, r1, true, {}}));
-    return gradients_.size() - 1;
+    gradients_.emplace(nextGradientIndex_, std::make_shared<CanvasGradient>(CanvasGradient{x0, y0, x1, y1, r0, r1, true, {}}));
+    return nextGradientIndex_++;
 }
 
 std::shared_ptr<CanvasGradient> Canvas2DContext::getGradient(size_t index) const {
-    return index < gradients_.size() ? gradients_[index] : nullptr;
+    const auto it = gradients_.find(index);
+    return it == gradients_.end() ? nullptr : it->second;
 }
 
 void Canvas2DContext::setLineWidth(float width) {

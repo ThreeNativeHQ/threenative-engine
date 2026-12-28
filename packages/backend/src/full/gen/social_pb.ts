@@ -12,7 +12,7 @@ import { enumDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 export const file_social: GenFile =
   /*@__PURE__*/
   fileDesc(
-    "Cgxzb2NpYWwucHJvdG8SCm1tby5zb2NpYWwiUgoIQ2hhdFNlbmQSKAoHY2hhbm5lbBgBIAEoDjIXLm1tby5zb2NpYWwuQ2hhdENoYW5uZWwSDAoEdGV4dBgCIAEoCRIOCgZ0YXJnZXQYAyABKAkiXwoLQ2hhdE1lc3NhZ2USKAoHY2hhbm5lbBgBIAEoDjIXLm1tby5zb2NpYWwuQ2hhdENoYW5uZWwSDAoEZnJvbRgCIAEoCRIMCgR0ZXh0GAMgASgJEgoKAnRvGAQgASgJIkMKCUNoYXRFcnJvchIoCgdjaGFubmVsGAEgASgOMhcubW1vLnNvY2lhbC5DaGF0Q2hhbm5lbBIMCgRjb2RlGAIgASgJImwKBkNoYXRJbhIMCgRmcm9tGAEgASgJEigKB2NoYW5uZWwYAiABKA4yFy5tbW8uc29jaWFsLkNoYXRDaGFubmVsEgwKBHRleHQYAyABKAkSDgoGdGFyZ2V0GAQgASgJEgwKBHpvbmUYBSABKAkiCQoHQ2hhdEFjayJbCgtNdXRlUmVxdWVzdBIUCgxjaGFyYWN0ZXJfaWQYASABKAkSEgoKdW50aWxfdW5peBgCIAEoAxIOCgZyZWFzb24YAyABKAkSEgoKYnlfdXNlcl9pZBgEIAEoCSILCglNdXRlUmVwbHkiNgoKTXV0ZU5vdGljZRIUCgxjaGFyYWN0ZXJfaWQYASABKAkSEgoKdW50aWxfdW5peBgCIAEoAyImCg5HZXRNdXRlUmVxdWVzdBIUCgxjaGFyYWN0ZXJfaWQYASABKAkiMQoMR2V0TXV0ZVJlcGx5Eg0KBW11dGVkGAEgASgIEhIKCnVudGlsX3VuaXgYAiABKAMiQgoNRnJpZW5kUmVxdWVzdBIUCgxjaGFyYWN0ZXJfaWQYASABKAkSGwoTZnJpZW5kX2NoYXJhY3Rlcl9pZBgCIAEoCSJIChNGcmllbmRBY2NlcHRSZXF1ZXN0EhQKDGNoYXJhY3Rlcl9pZBgBIAEoCRIbChNmcmllbmRfY2hhcmFjdGVyX2lkGAIgASgJIlUKEUZyaWVuZFBhaXJSZXF1ZXN0EhQKDGNoYXJhY3Rlcl9pZBgBIAEoCRIbChNmcmllbmRfY2hhcmFjdGVyX2lkGAIgASgJEg0KBWJsb2NrGAMgASgIIg0KC0ZyaWVuZFJlcGx5IkMKC0ZyaWVuZEVudHJ5EhQKDGNoYXJhY3Rlcl9pZBgBIAEoCRIOCgZzdGF0dXMYAiABKAkSDgoGb25saW5lGAMgASgIIjAKCFByZXNlbmNlEhQKDGNoYXJhY3Rlcl9pZBgBIAEoCRIOCgZvbmxpbmUYAiABKAgiKgoSTGlzdEZyaWVuZHNSZXF1ZXN0EhQKDGNoYXJhY3Rlcl9pZBgBIAEoCSI8ChBMaXN0RnJpZW5kc1JlcGx5EigKB2ZyaWVuZHMYASADKAsyFy5tbW8uc29jaWFsLkZyaWVuZEVudHJ5IkgKEkZyaWVuZFJlcXVlc3RFdmVudBIZChFmcm9tX2NoYXJhY3Rlcl9pZBgBIAEoCRIXCg90b19jaGFyYWN0ZXJfaWQYAiABKAkilQEKCVBhcnR5VmlldxIQCghwYXJ0eV9pZBgBIAEoCRIQCghyZXZpc2lvbhgCIAEoAxIbChNsZWFkZXJfY2hhcmFjdGVyX2lkGAMgASgJEhEKCWxvb3RfcnVsZRgEIAEoCRIQCghjYXBhY2l0eRgFIAEoBRIPCgdtZW1iZXJzGAYgAygJEhEKCWRpc2JhbmRlZBgHIAEoCCJPChJQYXJ0eUNyZWF0ZVJlcXVlc3QSFAoMY2hhcmFjdGVyX2lkGAEgASgJEhEKCWxvb3RfcnVsZRgCIAEoCRIQCghjYXBhY2l0eRgDIAEoBSI6ChBQYXJ0eUpvaW5SZXF1ZXN0EhQKDGNoYXJhY3Rlcl9pZBgBIAEoCRIQCghwYXJ0eV9pZBgCIAEoCSIpChFQYXJ0eUxlYXZlUmVxdWVzdBIUCgxjaGFyYWN0ZXJfaWQYASABKAkiRQoQUGFydHlLaWNrUmVxdWVzdBIUCgxjaGFyYWN0ZXJfaWQYASABKAkSGwoTdGFyZ2V0X2NoYXJhY3Rlcl9pZBgCIAEoCSJHChJQYXJ0eUxlYWRlclJlcXVlc3QSFAoMY2hhcmFjdGVyX2lkGAEgASgJEhsKE3RhcmdldF9jaGFyYWN0ZXJfaWQYAiABKAkiKwoTUGFydHlEaXNiYW5kUmVxdWVzdBIUCgxjaGFyYWN0ZXJfaWQYASABKAkiOQoPUGFydHlHZXRSZXF1ZXN0EhAKCHBhcnR5X2lkGAEgASgJEhQKDGNoYXJhY3Rlcl9pZBgCIAEoCSI8CglHdWlsZFJhbmsSDAoEcmFuaxgBIAEoBRIMCgRuYW1lGAIgASgJEhMKC3Blcm1pc3Npb25zGAMgASgFIkEKC0d1aWxkTWVtYmVyEhQKDGNoYXJhY3Rlcl9pZBgBIAEoCRIMCgRyYW5rGAIgASgFEg4KBm9ubGluZRgDIAEoCCKvAQoJR3VpbGRWaWV3EgoKAmlkGAEgASgJEg0KBXJlYWxtGAIgASgJEgwKBG5hbWUYAyABKAkSGwoTbGVhZGVyX2NoYXJhY3Rlcl9pZBgEIAEoCRIMCgRtb3RkGAUgASgJEiQKBXJhbmtzGAYgAygLMhUubW1vLnNvY2lhbC5HdWlsZFJhbmsSKAoHbWVtYmVycxgHIAMoCzIXLm1tby5zb2NpYWwuR3VpbGRNZW1iZXIiXAoSR3VpbGRDcmVhdGVSZXF1ZXN0EhsKE2xlYWRlcl9jaGFyYWN0ZXJfaWQYASABKAkSDAoEbmFtZRgCIAEoCRINCgVyZWFsbRgDIAEoCRIMCgRtb3RkGAQgASgJIl8KEkd1aWxkSW52aXRlUmVxdWVzdBIQCghndWlsZF9pZBgBIAEoCRIaChJhY3Rvcl9jaGFyYWN0ZXJfaWQYAiABKAkSGwoTdGFyZ2V0X2NoYXJhY3Rlcl9pZBgDIAEoCSJdChBHdWlsZEtpY2tSZXF1ZXN0EhAKCGd1aWxkX2lkGAEgASgJEhoKEmFjdG9yX2NoYXJhY3Rlcl9pZBgCIAEoCRIbChN0YXJnZXRfY2hhcmFjdGVyX2lkGAMgASgJImMKFkd1aWxkUmFua0NoYW5nZVJlcXVlc3QSEAoIZ3VpbGRfaWQYASABKAkSGgoSYWN0b3JfY2hhcmFjdGVyX2lkGAIgASgJEhsKE3RhcmdldF9jaGFyYWN0ZXJfaWQYAyABKAkiOwoRR3VpbGRMZWF2ZVJlcXVlc3QSEAoIZ3VpbGRfaWQYASABKAkSFAoMY2hhcmFjdGVyX2lkGAIgASgJIkMKE0d1aWxkRGlzYmFuZFJlcXVlc3QSEAoIZ3VpbGRfaWQYASABKAkSGgoSYWN0b3JfY2hhcmFjdGVyX2lkGAIgASgJIjkKD0d1aWxkR2V0UmVxdWVzdBIQCghndWlsZF9pZBgBIAEoCRIUCgxjaGFyYWN0ZXJfaWQYAiABKAkiCgoIR3VpbGRBY2sqTwoLQ2hhdENoYW5uZWwSBwoDU0FZEAASCAoEWk9ORRABEgoKBkdMT0JBTBACEgsKB1dISVNQRVIQAxIJCgVQQVJUWRAEEgkKBUdVSUxEEAViBnByb3RvMw",
+    "Cgxzb2NpYWwucHJvdG8SCm1tby5zb2NpYWwiUgoIQ2hhdFNlbmQSKAoHY2hhbm5lbBgBIAEoDjIXLm1tby5zb2NpYWwuQ2hhdENoYW5uZWwSDAoEdGV4dBgCIAEoCRIOCgZ0YXJnZXQYAyABKAkiXwoLQ2hhdE1lc3NhZ2USKAoHY2hhbm5lbBgBIAEoDjIXLm1tby5zb2NpYWwuQ2hhdENoYW5uZWwSDAoEZnJvbRgCIAEoCRIMCgR0ZXh0GAMgASgJEgoKAnRvGAQgASgJIkMKCUNoYXRFcnJvchIoCgdjaGFubmVsGAEgASgOMhcubW1vLnNvY2lhbC5DaGF0Q2hhbm5lbBIMCgRjb2RlGAIgASgJImwKBkNoYXRJbhIMCgRmcm9tGAEgASgJEigKB2NoYW5uZWwYAiABKA4yFy5tbW8uc29jaWFsLkNoYXRDaGFubmVsEgwKBHRleHQYAyABKAkSDgoGdGFyZ2V0GAQgASgJEgwKBHpvbmUYBSABKAkiCQoHQ2hhdEFjayJbCgtNdXRlUmVxdWVzdBIUCgxjaGFyYWN0ZXJfaWQYASABKAkSEgoKdW50aWxfdW5peBgCIAEoAxIOCgZyZWFzb24YAyABKAkSEgoKYnlfdXNlcl9pZBgEIAEoCSILCglNdXRlUmVwbHkiNgoKTXV0ZU5vdGljZRIUCgxjaGFyYWN0ZXJfaWQYASABKAkSEgoKdW50aWxfdW5peBgCIAEoAyImCg5HZXRNdXRlUmVxdWVzdBIUCgxjaGFyYWN0ZXJfaWQYASABKAkiMQoMR2V0TXV0ZVJlcGx5Eg0KBW11dGVkGAEgASgIEhIKCnVudGlsX3VuaXgYAiABKAMiQgoNRnJpZW5kUmVxdWVzdBIUCgxjaGFyYWN0ZXJfaWQYASABKAkSGwoTZnJpZW5kX2NoYXJhY3Rlcl9pZBgCIAEoCSJIChNGcmllbmRBY2NlcHRSZXF1ZXN0EhQKDGNoYXJhY3Rlcl9pZBgBIAEoCRIbChNmcmllbmRfY2hhcmFjdGVyX2lkGAIgASgJIlUKEUZyaWVuZFBhaXJSZXF1ZXN0EhQKDGNoYXJhY3Rlcl9pZBgBIAEoCRIbChNmcmllbmRfY2hhcmFjdGVyX2lkGAIgASgJEg0KBWJsb2NrGAMgASgIIg0KC0ZyaWVuZFJlcGx5IlEKC0ZyaWVuZEVudHJ5EhQKDGNoYXJhY3Rlcl9pZBgBIAEoCRIOCgZzdGF0dXMYAiABKAkSDgoGb25saW5lGAMgASgIEgwKBG5hbWUYBCABKAkiMAoIUHJlc2VuY2USFAoMY2hhcmFjdGVyX2lkGAEgASgJEg4KBm9ubGluZRgCIAEoCCIqChJMaXN0RnJpZW5kc1JlcXVlc3QSFAoMY2hhcmFjdGVyX2lkGAEgASgJIjwKEExpc3RGcmllbmRzUmVwbHkSKAoHZnJpZW5kcxgBIAMoCzIXLm1tby5zb2NpYWwuRnJpZW5kRW50cnkiJQoSRnJpZW5kQmxvY2tlZFJlcGx5Eg8KB2Jsb2NrZWQYASABKAgiSAoSRnJpZW5kUmVxdWVzdEV2ZW50EhkKEWZyb21fY2hhcmFjdGVyX2lkGAEgASgJEhcKD3RvX2NoYXJhY3Rlcl9pZBgCIAEoCSKVAQoJUGFydHlWaWV3EhAKCHBhcnR5X2lkGAEgASgJEhAKCHJldmlzaW9uGAIgASgDEhsKE2xlYWRlcl9jaGFyYWN0ZXJfaWQYAyABKAkSEQoJbG9vdF9ydWxlGAQgASgJEhAKCGNhcGFjaXR5GAUgASgFEg8KB21lbWJlcnMYBiADKAkSEQoJZGlzYmFuZGVkGAcgASgIIk8KElBhcnR5Q3JlYXRlUmVxdWVzdBIUCgxjaGFyYWN0ZXJfaWQYASABKAkSEQoJbG9vdF9ydWxlGAIgASgJEhAKCGNhcGFjaXR5GAMgASgFIjoKEFBhcnR5Sm9pblJlcXVlc3QSFAoMY2hhcmFjdGVyX2lkGAEgASgJEhAKCHBhcnR5X2lkGAIgASgJIikKEVBhcnR5TGVhdmVSZXF1ZXN0EhQKDGNoYXJhY3Rlcl9pZBgBIAEoCSJFChBQYXJ0eUtpY2tSZXF1ZXN0EhQKDGNoYXJhY3Rlcl9pZBgBIAEoCRIbChN0YXJnZXRfY2hhcmFjdGVyX2lkGAIgASgJIkcKElBhcnR5TGVhZGVyUmVxdWVzdBIUCgxjaGFyYWN0ZXJfaWQYASABKAkSGwoTdGFyZ2V0X2NoYXJhY3Rlcl9pZBgCIAEoCSIrChNQYXJ0eURpc2JhbmRSZXF1ZXN0EhQKDGNoYXJhY3Rlcl9pZBgBIAEoCSI5Cg9QYXJ0eUdldFJlcXVlc3QSEAoIcGFydHlfaWQYASABKAkSFAoMY2hhcmFjdGVyX2lkGAIgASgJIjwKCUd1aWxkUmFuaxIMCgRyYW5rGAEgASgFEgwKBG5hbWUYAiABKAkSEwoLcGVybWlzc2lvbnMYAyABKAUiQQoLR3VpbGRNZW1iZXISFAoMY2hhcmFjdGVyX2lkGAEgASgJEgwKBHJhbmsYAiABKAUSDgoGb25saW5lGAMgASgIIq8BCglHdWlsZFZpZXcSCgoCaWQYASABKAkSDQoFcmVhbG0YAiABKAkSDAoEbmFtZRgDIAEoCRIbChNsZWFkZXJfY2hhcmFjdGVyX2lkGAQgASgJEgwKBG1vdGQYBSABKAkSJAoFcmFua3MYBiADKAsyFS5tbW8uc29jaWFsLkd1aWxkUmFuaxIoCgdtZW1iZXJzGAcgAygLMhcubW1vLnNvY2lhbC5HdWlsZE1lbWJlciJcChJHdWlsZENyZWF0ZVJlcXVlc3QSGwoTbGVhZGVyX2NoYXJhY3Rlcl9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBXJlYWxtGAMgASgJEgwKBG1vdGQYBCABKAkiXwoSR3VpbGRJbnZpdGVSZXF1ZXN0EhAKCGd1aWxkX2lkGAEgASgJEhoKEmFjdG9yX2NoYXJhY3Rlcl9pZBgCIAEoCRIbChN0YXJnZXRfY2hhcmFjdGVyX2lkGAMgASgJIl0KEEd1aWxkS2lja1JlcXVlc3QSEAoIZ3VpbGRfaWQYASABKAkSGgoSYWN0b3JfY2hhcmFjdGVyX2lkGAIgASgJEhsKE3RhcmdldF9jaGFyYWN0ZXJfaWQYAyABKAkiYwoWR3VpbGRSYW5rQ2hhbmdlUmVxdWVzdBIQCghndWlsZF9pZBgBIAEoCRIaChJhY3Rvcl9jaGFyYWN0ZXJfaWQYAiABKAkSGwoTdGFyZ2V0X2NoYXJhY3Rlcl9pZBgDIAEoCSI7ChFHdWlsZExlYXZlUmVxdWVzdBIQCghndWlsZF9pZBgBIAEoCRIUCgxjaGFyYWN0ZXJfaWQYAiABKAkiQwoTR3VpbGREaXNiYW5kUmVxdWVzdBIQCghndWlsZF9pZBgBIAEoCRIaChJhY3Rvcl9jaGFyYWN0ZXJfaWQYAiABKAkiOQoPR3VpbGRHZXRSZXF1ZXN0EhAKCGd1aWxkX2lkGAEgASgJEhQKDGNoYXJhY3Rlcl9pZBgCIAEoCSIKCghHdWlsZEFjaypPCgtDaGF0Q2hhbm5lbBIHCgNTQVkQABIICgRaT05FEAESCgoGR0xPQkFMEAISCwoHV0hJU1BFUhADEgkKBVBBUlRZEAQSCQoFR1VJTEQQBWIGcHJvdG8z",
   );
 
 /**
@@ -400,6 +400,13 @@ export type FriendEntry = Message<"mmo.social.FriendEntry"> & {
    * @generated from field: bool online = 3;
    */
   online: boolean;
+
+  /**
+   * Display name (PRD-124). Empty when `player.names` does not answer.
+   *
+   * @generated from field: string name = 4;
+   */
+  name: string;
 };
 
 /**
@@ -471,7 +478,26 @@ export const ListFriendsReplySchema: GenMessage<ListFriendsReply> =
 
 /**
  * Published on `social.friend_request` for push/email alerts (PRD-062).
+ * `social.friend.blocked` (FriendPairRequest): a block in either direction.
  *
+ * @generated from message mmo.social.FriendBlockedReply
+ */
+export type FriendBlockedReply = Message<"mmo.social.FriendBlockedReply"> & {
+  /**
+   * @generated from field: bool blocked = 1;
+   */
+  blocked: boolean;
+};
+
+/**
+ * Describes the message mmo.social.FriendBlockedReply.
+ * Use `create(FriendBlockedReplySchema)` to create a new message.
+ */
+export const FriendBlockedReplySchema: GenMessage<FriendBlockedReply> =
+  /*@__PURE__*/
+  messageDesc(file_social, 18);
+
+/**
  * @generated from message mmo.social.FriendRequestEvent
  */
 export type FriendRequestEvent = Message<"mmo.social.FriendRequestEvent"> & {
@@ -492,7 +518,7 @@ export type FriendRequestEvent = Message<"mmo.social.FriendRequestEvent"> & {
  */
 export const FriendRequestEventSchema: GenMessage<FriendRequestEvent> =
   /*@__PURE__*/
-  messageDesc(file_social, 18);
+  messageDesc(file_social, 19);
 
 /**
  * Confirmed party revision: returned by every party call, by
@@ -543,7 +569,7 @@ export type PartyView = Message<"mmo.social.PartyView"> & {
  * Describes the message mmo.social.PartyView.
  * Use `create(PartyViewSchema)` to create a new message.
  */
-export const PartyViewSchema: GenMessage<PartyView> = /*@__PURE__*/ messageDesc(file_social, 19);
+export const PartyViewSchema: GenMessage<PartyView> = /*@__PURE__*/ messageDesc(file_social, 20);
 
 /**
  * @generated from message mmo.social.PartyCreateRequest
@@ -575,7 +601,7 @@ export type PartyCreateRequest = Message<"mmo.social.PartyCreateRequest"> & {
  */
 export const PartyCreateRequestSchema: GenMessage<PartyCreateRequest> =
   /*@__PURE__*/
-  messageDesc(file_social, 20);
+  messageDesc(file_social, 21);
 
 /**
  * @generated from message mmo.social.PartyJoinRequest
@@ -598,7 +624,7 @@ export type PartyJoinRequest = Message<"mmo.social.PartyJoinRequest"> & {
  */
 export const PartyJoinRequestSchema: GenMessage<PartyJoinRequest> =
   /*@__PURE__*/
-  messageDesc(file_social, 21);
+  messageDesc(file_social, 22);
 
 /**
  * @generated from message mmo.social.PartyLeaveRequest
@@ -616,7 +642,7 @@ export type PartyLeaveRequest = Message<"mmo.social.PartyLeaveRequest"> & {
  */
 export const PartyLeaveRequestSchema: GenMessage<PartyLeaveRequest> =
   /*@__PURE__*/
-  messageDesc(file_social, 22);
+  messageDesc(file_social, 23);
 
 /**
  * @generated from message mmo.social.PartyKickRequest
@@ -641,7 +667,7 @@ export type PartyKickRequest = Message<"mmo.social.PartyKickRequest"> & {
  */
 export const PartyKickRequestSchema: GenMessage<PartyKickRequest> =
   /*@__PURE__*/
-  messageDesc(file_social, 23);
+  messageDesc(file_social, 24);
 
 /**
  * @generated from message mmo.social.PartyLeaderRequest
@@ -666,7 +692,7 @@ export type PartyLeaderRequest = Message<"mmo.social.PartyLeaderRequest"> & {
  */
 export const PartyLeaderRequestSchema: GenMessage<PartyLeaderRequest> =
   /*@__PURE__*/
-  messageDesc(file_social, 24);
+  messageDesc(file_social, 25);
 
 /**
  * @generated from message mmo.social.PartyDisbandRequest
@@ -686,7 +712,7 @@ export type PartyDisbandRequest = Message<"mmo.social.PartyDisbandRequest"> & {
  */
 export const PartyDisbandRequestSchema: GenMessage<PartyDisbandRequest> =
   /*@__PURE__*/
-  messageDesc(file_social, 25);
+  messageDesc(file_social, 26);
 
 /**
  * One of `party_id` or `character_id` selects the party to read.
@@ -711,7 +737,7 @@ export type PartyGetRequest = Message<"mmo.social.PartyGetRequest"> & {
  */
 export const PartyGetRequestSchema: GenMessage<PartyGetRequest> =
   /*@__PURE__*/
-  messageDesc(file_social, 26);
+  messageDesc(file_social, 27);
 
 /**
  * social.guild_ranks.permissions bitmask.
@@ -739,7 +765,7 @@ export type GuildRank = Message<"mmo.social.GuildRank"> & {
  * Describes the message mmo.social.GuildRank.
  * Use `create(GuildRankSchema)` to create a new message.
  */
-export const GuildRankSchema: GenMessage<GuildRank> = /*@__PURE__*/ messageDesc(file_social, 27);
+export const GuildRankSchema: GenMessage<GuildRank> = /*@__PURE__*/ messageDesc(file_social, 28);
 
 /**
  * @generated from message mmo.social.GuildMember
@@ -767,7 +793,7 @@ export type GuildMember = Message<"mmo.social.GuildMember"> & {
  */
 export const GuildMemberSchema: GenMessage<GuildMember> =
   /*@__PURE__*/
-  messageDesc(file_social, 28);
+  messageDesc(file_social, 29);
 
 /**
  * @generated from message mmo.social.GuildView
@@ -813,7 +839,7 @@ export type GuildView = Message<"mmo.social.GuildView"> & {
  * Describes the message mmo.social.GuildView.
  * Use `create(GuildViewSchema)` to create a new message.
  */
-export const GuildViewSchema: GenMessage<GuildView> = /*@__PURE__*/ messageDesc(file_social, 29);
+export const GuildViewSchema: GenMessage<GuildView> = /*@__PURE__*/ messageDesc(file_social, 30);
 
 /**
  * @generated from message mmo.social.GuildCreateRequest
@@ -846,7 +872,7 @@ export type GuildCreateRequest = Message<"mmo.social.GuildCreateRequest"> & {
  */
 export const GuildCreateRequestSchema: GenMessage<GuildCreateRequest> =
   /*@__PURE__*/
-  messageDesc(file_social, 30);
+  messageDesc(file_social, 31);
 
 /**
  * @generated from message mmo.social.GuildInviteRequest
@@ -874,7 +900,7 @@ export type GuildInviteRequest = Message<"mmo.social.GuildInviteRequest"> & {
  */
 export const GuildInviteRequestSchema: GenMessage<GuildInviteRequest> =
   /*@__PURE__*/
-  messageDesc(file_social, 31);
+  messageDesc(file_social, 32);
 
 /**
  * @generated from message mmo.social.GuildKickRequest
@@ -902,7 +928,7 @@ export type GuildKickRequest = Message<"mmo.social.GuildKickRequest"> & {
  */
 export const GuildKickRequestSchema: GenMessage<GuildKickRequest> =
   /*@__PURE__*/
-  messageDesc(file_social, 32);
+  messageDesc(file_social, 33);
 
 /**
  * @generated from message mmo.social.GuildRankChangeRequest
@@ -930,7 +956,7 @@ export type GuildRankChangeRequest = Message<"mmo.social.GuildRankChangeRequest"
  */
 export const GuildRankChangeRequestSchema: GenMessage<GuildRankChangeRequest> =
   /*@__PURE__*/
-  messageDesc(file_social, 33);
+  messageDesc(file_social, 34);
 
 /**
  * @generated from message mmo.social.GuildLeaveRequest
@@ -953,7 +979,7 @@ export type GuildLeaveRequest = Message<"mmo.social.GuildLeaveRequest"> & {
  */
 export const GuildLeaveRequestSchema: GenMessage<GuildLeaveRequest> =
   /*@__PURE__*/
-  messageDesc(file_social, 34);
+  messageDesc(file_social, 35);
 
 /**
  * @generated from message mmo.social.GuildDisbandRequest
@@ -976,7 +1002,7 @@ export type GuildDisbandRequest = Message<"mmo.social.GuildDisbandRequest"> & {
  */
 export const GuildDisbandRequestSchema: GenMessage<GuildDisbandRequest> =
   /*@__PURE__*/
-  messageDesc(file_social, 35);
+  messageDesc(file_social, 36);
 
 /**
  * One of `guild_id` or `character_id` selects the guild to read.
@@ -1001,7 +1027,7 @@ export type GuildGetRequest = Message<"mmo.social.GuildGetRequest"> & {
  */
 export const GuildGetRequestSchema: GenMessage<GuildGetRequest> =
   /*@__PURE__*/
-  messageDesc(file_social, 36);
+  messageDesc(file_social, 37);
 
 /**
  * @generated from message mmo.social.GuildAck
@@ -1012,7 +1038,7 @@ export type GuildAck = Message<"mmo.social.GuildAck"> & {};
  * Describes the message mmo.social.GuildAck.
  * Use `create(GuildAckSchema)` to create a new message.
  */
-export const GuildAckSchema: GenMessage<GuildAck> = /*@__PURE__*/ messageDesc(file_social, 37);
+export const GuildAckSchema: GenMessage<GuildAck> = /*@__PURE__*/ messageDesc(file_social, 38);
 
 /**
  * Chat channels (PRD-060). Reliable wire channel 4 carries ChatSend from a client

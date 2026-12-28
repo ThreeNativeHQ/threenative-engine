@@ -242,3 +242,23 @@ describe("traceScene", () => {
     expect(inside?.front).toBe(false);
   });
 });
+
+describe("material groups", () => {
+  it("reads the groups of a mesh once, because the engine builds a new array at each read", () => {
+    const geometry = new BoxGeometry(1, 1, 1);
+    const { groups } = geometry;
+    let reads = 0;
+    Object.defineProperty(geometry, "groups", {
+      get: () => {
+        reads++;
+        return groups;
+      },
+    });
+    const materials = Array.from({ length: 6 }, () => new MeshStandardMaterial());
+    const mesh = new Mesh(geometry, materials);
+    mesh.updateMatrixWorld(true);
+    const scene = packTraceScene(mesh);
+    expect(reads).toBe(1);
+    expect(scene.materials).toEqual(materials);
+  });
+});

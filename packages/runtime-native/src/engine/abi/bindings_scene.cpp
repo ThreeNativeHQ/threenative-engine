@@ -36,6 +36,7 @@
 #include "engine/scene/nodes.h"
 #include "engine/scene/texture.h"
 #include "engine/foundation/job_pool.h"
+#include "engine/scene/lights.h"
 #include "engine/scene/object3d.h"
 #include "engine/scene/pose_history.h"
 
@@ -168,7 +169,7 @@ Value foundObject(Store& store, Object3D* found) {
     if (found == nullptr) return Value{};
     std::shared_ptr<Object3D> shared = found->weak_from_this().lock();
     if (!shared) throw Unsupported{"the object found is not shared-owned"};
-    return store.share(std::string(found->type()), std::static_pointer_cast<void>(shared));
+    return store.share(std::string(bindingType(*found)), std::static_pointer_cast<void>(shared));
 }
 
 // The projected-size cull's state for a root, kept while the root lives (a freed root's slot is
@@ -195,6 +196,7 @@ struct SourceGuard {
         const Object3D* parent = nullptr;
         const void* geometry = nullptr;
         const void* material = nullptr;
+        std::size_t index = 0;          // where the caller listed it
         std::array<double, 15> lanes{};
         bool manual = false;
         std::array<double, 16> matrix{};
@@ -353,6 +355,378 @@ SphereSet& sphereSetOf(Object3D& root) {
     return entry.second;
 }
 
+// One GroundSnap: `model`'s lowest posed point meets `surfaceY` by moving `group`.
+struct GroundSnapJob {
+    Object3D& model;
+    Object3D& group;
+    double surfaceY, dt, maxRate;
+    bool enabled;
+    double biasY;
+    SphereSet& set;
+};
+
+// The lowest point from the set's compiled chain, or false when the rig needs the full matrix walk. `model`'s own
+// world matrix must be current. Writes nothing but the job's own set, so jobs over distinct models run in parallel.
+bool groundSnapFastLowest(GroundSnapJob& snap, double& lowest) {
+    SphereSet& set = snap.set;
+    const Object3D& model = snap.model;
+    const double biasY = snap.biasY;
+    // Only descendants enter a compiled chain. Spawning a sibling leaves it intact, while
+    // removing or destroying a link stamps the model. The group above still needs the global version.
+    const uint64_t subtree = model.subtreeVersion();
+    const auto compiled = [&] { return set.compiledValid && set.compiledSubtree == subtree && set.compiledModel == &model; };
+    if (!(compiled() && set.compiledCanFast && !set.nodes.empty())) {
+        for (const auto& weakObj : set.objects) {
+            if (weakObj.expired())
+                throw Unsupported{"__tnGroundSnapApply: an attached object is gone; attach again"};
+        }
+    }
+    if (!compiled()) {
+        set.nodes.clear();
+        set.sphereNodeIndices.clear();
+        set.compiledModel = &model;
+        set.compiledSubtree = subtree;
+        // Only a finished build is valid: a set that throws on a dead object above is rebuilt next call.
+        set.compiledValid = false;
+        set.compiledCanFast = true;
+        set.cachedPoseValid = false;
+        set.cachedNodeTrs.clear();
+        set.cachedHeightRows.clear();
+        set.nonBoneIndices.clear();
+        set.cachedSkeletonVersions.resize(0);
+        set.cachedBoneVersions.clear();
+        set.allBonesDeferred = false;
+        set.skeletonVersionsBuilt = false;
+        static thread_local std::vector<const Object3D*> buildChain;
+        for (size_t i = 0; i < set.objects.size(); ++i) {
+            const std::shared_ptr<Object3D> held = set.objects[i].lock();
+            if (!held) throw Unsupported{"__tnGroundSnapApply: an attached object is gone; attach again"};
+            buildChain.clear();
+            const Object3D* cur = held.get();
+            bool reached = false;
+            while (cur != nullptr) {
+                if (cur == &model) {
+                    reached = true;
+                    break;
+                }
+                buildChain.push_back(cur);
+                cur = cur->parent;
+            }
+            if (!reached) {
+                set.compiledCanFast = false;
+                break;
+            }
+            int32_t parentIdx = -1;
+            for (std::size_t idx = buildChain.size(); idx-- > 0;) {
+                const Object3D* n = buildChain[idx];
+                int32_t foundIdx = -1;
+                for (std::size_t ni = 0; ni < set.nodes.size(); ++ni) {
+                    if (set.nodes[ni].raw == n) {
+                        foundIdx = static_cast<int32_t>(ni);
+                        break;
+                    }
+                }
+                if (foundIdx < 0) {
+                    foundIdx = static_cast<int32_t>(set.nodes.size());
+                    set.nodes.push_back({const_cast<Object3D*>(n)->weak_from_this(), n, parentIdx,
+                                         n->type() == "Bone"});
+                }
+                // A parent is pushed before its children, so linking a child marks its parent.
+                if (parentIdx >= 0) set.nodes[static_cast<std::size_t>(parentIdx)].hasChild = true;
+                parentIdx = foundIdx;
+            }
+            set.sphereNodeIndices.emplace_back(parentIdx, set.radii[i]);
+        }
+        for (std::size_t ni = 0; ni < set.nodes.size(); ++ni)
+            if (!set.nodes[ni].isBone) set.nonBoneIndices.push_back(static_cast<uint32_t>(ni));
+        set.compiledValid = true;
+    }
+
+    if (set.compiledCanFast && !set.nodes.empty()) {
+        const std::size_t nCount = set.nodes.size();
+        if (set.cachedNodeTrs.size() != nCount || set.cachedHeightRows.size() != nCount) {
+            set.cachedPoseValid = false;
+            set.cachedNodeTrs.resize(nCount);
+            set.cachedHeightRows.resize(nCount);
+        }
+        // Only world Y reaches the minimum. Factor out the model translation so walking
+        // a held pose can reuse the same rows and minimum, even under a tilted parent.
+        const auto& mw = model.matrixWorld.elements;
+        const std::array<double, 4> heightRow{mw[1], mw[5], mw[9], 0.0};
+        if (set.modelHeightRow != heightRow) {
+            set.modelHeightRow = heightRow;
+            set.cachedPoseValid = false;
+        }
+        if (set.nodeChangedScratch.size() != nCount) set.nodeChangedScratch.resize(nCount);
+        if (set.cachedBoneVersions.size() != nCount) set.cachedBoneVersions.assign(nCount, 0);
+        bool fastOk = true;
+        bool anyNodeChanged = !set.cachedPoseValid;
+        // The set compiled at this hierarchy version, so every node still hangs under `model` and is
+        // alive: a linked node's death moves the version. No per-node weak check is needed here.
+        bool rigHeld = set.cachedPoseValid && set.allBonesDeferred && !set.cachedSkeletonVersions.empty();
+        for (std::size_t k = 0; rigHeld && k < set.cachedSkeletonVersions.size(); ++k) {
+            const auto& [version, seen] = set.cachedSkeletonVersions[k];
+            rigHeld = version->load(std::memory_order_relaxed) == seen;
+        }
+        for (std::size_t k = 0; rigHeld && k < set.nonBoneIndices.size(); ++k) {
+            const uint32_t ni = set.nonBoneIndices[k];
+            const Object3D& n = *set.nodes[ni].raw;
+            const auto& t = set.cachedNodeTrs[ni];
+            rigHeld = n.matrixAutoUpdate && n.matrixWorldAutoUpdate && !n.pivot.has_value() &&
+                t[0] == n.position.x && t[1] == n.position.y && t[2] == n.position.z &&
+                t[3] == n.quaternion.x && t[4] == n.quaternion.y && t[5] == n.quaternion.z &&
+                t[6] == n.quaternion.w && t[7] == n.scale.x && t[8] == n.scale.y && t[9] == n.scale.z;
+        }
+        bool allDeferred = true, sawBone = false;
+        for (std::size_t ni = 0; !rigHeld && ni < nCount; ++ni) {
+            const auto& node = set.nodes[ni];
+            const Object3D& n = *node.raw;
+            if (!n.matrixAutoUpdate || !n.matrixWorldAutoUpdate || n.pivot.has_value()) {
+                fastOk = false;
+                break;
+            }
+            const Bone* const bone = node.isBone ? static_cast<const Bone*>(&n) : nullptr;
+            const bool deferredBone = bone != nullptr && bone->hasDeferredTransform();
+            if (bone != nullptr) {
+                sawBone = true;
+                if (!deferredBone || bone->poseVersions().empty()) allDeferred = false;
+            }
+            const uint64_t bv = deferredBone ? bone->deferredVersion() : 0;
+            auto& prevTrs = set.cachedNodeTrs[ni];
+            // An unchanged deferred version means the deferred TRS is the one cached: no compare.
+            const bool versionHeld = set.cachedPoseValid && bv != 0 && set.cachedBoneVersions[ni] == bv;
+            double px, py, pz, x, y, z, w, sx, sy, sz;
+            bool trsChanged = false;
+            if (!versionHeld) {
+                if (deferredBone) {
+                    const auto& trs = bone->deferredTRSInternal();
+                    px = trs[0]; py = trs[1]; pz = trs[2];
+                    x = trs[3]; y = trs[4]; z = trs[5]; w = trs[6];
+                    sx = trs[7]; sy = trs[8]; sz = trs[9];
+                } else {
+                    px = n.position.x; py = n.position.y; pz = n.position.z;
+                    x = n.quaternion.x; y = n.quaternion.y; z = n.quaternion.z; w = n.quaternion.w;
+                    sx = n.scale.x; sy = n.scale.y; sz = n.scale.z;
+                }
+                trsChanged = !set.cachedPoseValid ||
+                    prevTrs[0] != px || prevTrs[1] != py || prevTrs[2] != pz ||
+                    prevTrs[3] != x  || prevTrs[4] != y  || prevTrs[5] != z  || prevTrs[6] != w ||
+                    prevTrs[7] != sx || prevTrs[8] != sy || prevTrs[9] != sz;
+                set.cachedBoneVersions[ni] = bv;
+            }
+            const bool parentChanged = node.parentIdx >= 0 &&
+                set.nodeChangedScratch[static_cast<std::size_t>(node.parentIdx)] != 0;
+            const bool changed = trsChanged || parentChanged;
+            set.nodeChangedScratch[ni] = changed ? 1 : 0;
+            if (!changed) continue;
+            anyNodeChanged = true;
+            if (trsChanged) prevTrs = {px, py, pz, x, y, z, w, sx, sy, sz};
+            // A held version still composes against a moved parent, from the TRS it cached.
+            if (versionHeld) {
+                px = prevTrs[0]; py = prevTrs[1]; pz = prevTrs[2];
+                x = prevTrs[3]; y = prevTrs[4]; z = prevTrs[5]; w = prevTrs[6];
+                sx = prevTrs[7]; sy = prevTrs[8]; sz = prevTrs[9];
+            }
+
+            auto& out = set.cachedHeightRows[ni];
+            const auto& p = node.parentIdx >= 0
+                ? set.cachedHeightRows[static_cast<std::size_t>(node.parentIdx)]
+                : set.modelHeightRow;
+            out[3] = p[0] * px + p[1] * py + p[2] * pz + p[3];
+            if (!node.hasChild) continue;
+            if (x == 0.0 && y == 0.0 && z == 0.0 && w == 1.0 && sx == 1.0 && sy == 1.0 && sz == 1.0) {
+                out[0] = p[0]; out[1] = p[1]; out[2] = p[2];
+                continue;
+            }
+            const double x2 = x + x, y2 = y + y, z2 = z + z;
+            const double xx = x * x2, xy = x * y2, xz = x * z2;
+            const double yy = y * y2, yz = y * z2, zz = z * z2;
+            const double wx = w * x2, wy = w * y2, wz = w * z2;
+            if (sx == 1.0 && sy == 1.0 && sz == 1.0) {
+                const double l0 = 1.0 - (yy + zz), l1 = xy + wz, l2 = xz - wy;
+                const double l3 = xy - wz, l4 = 1.0 - (xx + zz), l5 = yz + wx;
+                const double l6 = xz + wy, l7 = yz - wx, l8 = 1.0 - (xx + yy);
+                out[0] = p[0] * l0 + p[1] * l1 + p[2] * l2;
+                out[1] = p[0] * l3 + p[1] * l4 + p[2] * l5;
+                out[2] = p[0] * l6 + p[1] * l7 + p[2] * l8;
+            } else {
+                const double l0 = (1.0 - (yy + zz)) * sx, l1 = (xy + wz) * sx, l2 = (xz - wy) * sx;
+                const double l3 = (xy - wz) * sy, l4 = (1.0 - (xx + zz)) * sy, l5 = (yz + wx) * sy;
+                const double l6 = (xz + wy) * sz, l7 = (yz - wx) * sz, l8 = (1.0 - (xx + yy)) * sz;
+                out[0] = p[0] * l0 + p[1] * l1 + p[2] * l2;
+                out[1] = p[0] * l3 + p[1] * l4 + p[2] * l5;
+                out[2] = p[0] * l6 + p[1] * l7 + p[2] * l8;
+            }
+        }
+        if (!fastOk) {
+            set.cachedPoseValid = false;
+            set.allBonesDeferred = false;
+        } else {
+            if (!rigHeld) {
+                set.allBonesDeferred = sawBone && allDeferred;
+                if (set.allBonesDeferred) {
+                    if (!set.skeletonVersionsBuilt) {
+                        set.cachedSkeletonVersions.clear();
+                        for (const auto& node : set.nodes) {
+                            if (!node.isBone) continue;
+                            for (const auto& version : static_cast<const Bone*>(node.raw)->poseVersions()) {
+                                bool known = false;
+                                for (const auto& held : set.cachedSkeletonVersions) known = known || held.first == version;
+                                if (!known)
+                                    set.cachedSkeletonVersions.emplace_back(version,
+                                                                            version->load(std::memory_order_relaxed));
+                            }
+                        }
+                        set.skeletonVersionsBuilt = true;
+                    } else {
+                        for (auto& [version, seen] : set.cachedSkeletonVersions)
+                            seen = version->load(std::memory_order_relaxed);
+                    }
+                } else {
+                    set.cachedSkeletonVersions.clear();
+                    set.skeletonVersionsBuilt = false;
+                }
+            }
+            if (anyNodeChanged) {
+                double best = std::numeric_limits<double>::infinity();
+                for (const auto& [index, radius] : set.sphereNodeIndices) {
+                    // A sphere attached to the model itself has no local chain.
+                    const double y = index < 0 ? 0.0 : set.cachedHeightRows[static_cast<std::size_t>(index)][3];
+                    best = std::min(best, y - radius);
+                }
+                set.cachedMinY = best;
+                set.cachedPoseValid = true;
+            }
+            lowest = mw[13] + set.cachedMinY + biasY;
+                return true;
+        }
+    }
+    return false;
+}
+
+double groundSnapLowest(GroundSnapJob& snap) {
+    snap.model.updateWorldMatrix(true, false, false);
+    double lowest = 0;
+    if (groundSnapFastLowest(snap, lowest)) return lowest;
+    SphereSet& set = snap.set;
+    Object3D& model = snap.model;
+    const double biasY = snap.biasY;
+    model.updateWorldMatrix(true, true, false);
+    double minY = std::numeric_limits<double>::infinity();
+    for (size_t i = 0; i < set.objects.size(); ++i) {
+        const std::shared_ptr<Object3D> held = set.objects[i].lock();
+        if (!held) throw Unsupported{"__tnGroundSnapApply: an attached object is gone; attach again"};
+        const double cy = held->matrixWorld.elements[13];
+        const double r = set.radii[i];
+        if (cy - r < minY) minY = cy - r;
+    }
+    return minY + biasY;
+}
+
+// Moves the group by what `lowest` asks for and answers the clearance left.
+double groundSnapCorrect(GroundSnapJob& snap, double lowest) {
+    auto& [model, group, surfaceY, dt, maxRate, enabled, biasY, set] = snap;
+    const uint64_t hv = Object3D::hierarchyVersion();
+    if (!std::isfinite(lowest)) return (std::numeric_limits<double>::quiet_NaN());
+
+    // `model`'s chain to the group it hangs under holds still unless the hierarchy or the group changes.
+    if (!set.cachedCarriesValid || set.cachedCarriesHierarchy != hv || set.cachedCarriesGroup != &group) {
+        bool carries = false;
+        for (const Object3D* node = &model; node != nullptr; node = node->parent) {
+            if (node == &group) {
+                carries = true;
+                break;
+            }
+        }
+        set.cachedCarriesGroup = &group;
+        set.cachedCarriesHierarchy = hv;
+        set.cachedCarriesValue = carries;
+        set.cachedCarriesValid = true;
+    }
+    const bool carries = set.cachedCarriesValue;
+
+    const double desired = surfaceY - lowest;
+    const bool hasRate = std::isfinite(maxRate) && maxRate >= 0.0;
+    const double correction = (!hasRate || desired > 0.0) ? desired : std::max(desired, -maxRate * dt);
+    const bool moved = enabled && correction != 0.0;
+    if (!moved) return (lowest - surfaceY);
+
+    auto applyPositionCorrection = [&]() {
+        group.prepareLocalTransformWrite();
+        if (group.parent == nullptr) {
+            group.position.y += correction;
+        } else {
+            group.parent->updateWorldMatrix(true, false, false);
+            const auto& pm = group.parent->matrixWorld.elements;
+            // Upright parent: one divide, as shiftWorldYInPlace takes it. A rotated one needs the inverse.
+            if (std::abs(pm[1]) < 1e-12 && std::abs(pm[9]) < 1e-12 && std::abs(pm[5]) > 1e-12) {
+                group.position.y += correction / pm[5];
+            } else {
+                Matrix4 parentInverse;
+                parentInverse.copy(group.parent->matrixWorld).invert();
+                Vector3 origin(0.0, 0.0, 0.0);
+                Vector3 target(0.0, correction, 0.0);
+                origin.applyMatrix4(parentInverse);
+                target.applyMatrix4(parentInverse);
+                group.position.add(target.sub(origin));
+            }
+        }
+        group.markLocalTransformDirty();
+    };
+
+    if (carries) {
+        if (!group.shiftWorldYInPlace(correction, &model)) applyPositionCorrection();
+        return (lowest + correction - surfaceY);
+    }
+
+    applyPositionCorrection();
+    const double lowestAfter = groundSnapLowest(snap);
+    return (std::isfinite(lowestAfter) ? (lowestAfter - surfaceY)
+                                                : std::numeric_limits<double>::quiet_NaN());
+}
+
+GroundSnapJob groundSnapJob(Object3D& model, Object3D& group, double surfaceY, double dt, double maxRate, bool enabled, double biasY) {
+    SphereSet& set = sphereSetOf(model);
+    if (set.radii.empty()) throw Unsupported{"__tnGroundSnapApply before __tnSphereBoundsAttach"};
+    return {model, group, surfaceY, dt, maxRate, enabled, biasY, set};
+}
+
+// Whether one job's correction can reach what another measures: a model used twice, or a group and another job's
+// model on one spine (a rider on a mount). Those keep the order the caller gave.
+bool groundSnapsDepend(const std::vector<GroundSnapJob>& jobs) {
+    std::unordered_map<const Object3D*, const GroundSnapJob*> models, groups;
+    for (const GroundSnapJob& job : jobs)
+        if (!models.emplace(&job.model, &job).second || !groups.emplace(&job.group, &job).second) return true;
+    for (const GroundSnapJob& job : jobs) {
+        for (const Object3D* node = &job.model; node != nullptr; node = node->parent)
+            if (const auto it = groups.find(node); it != groups.end() && it->second != &job) return true;
+        for (const Object3D* node = &job.group; node != nullptr; node = node->parent)
+            if (const auto it = models.find(node); it != models.end() && it->second != &job) return true;
+    }
+    return false;
+}
+
+// Every job, with the answers one call per job in the same order gives. The matrix updates and the corrections touch
+// shared parents, so they stay on this thread; the pose measurement between them is each rig's own.
+std::vector<double> groundSnapApplyAll(std::vector<GroundSnapJob>& jobs) {
+    std::vector<double> out(jobs.size());
+    constexpr uint32_t kGrain = 8;
+    if (jobs.size() < 2 * kGrain || JobPool::inJob() || groundSnapsDepend(jobs)) {
+        for (size_t i = 0; i < jobs.size(); ++i) out[i] = groundSnapCorrect(jobs[i], groundSnapLowest(jobs[i]));
+        return out;
+    }
+    for (GroundSnapJob& job : jobs) job.model.updateWorldMatrix(true, false, false);
+    std::vector<uint8_t> measured(jobs.size());
+    const uint32_t count = uint32_t(jobs.size());
+    JobPool::shared().forEach((count + kGrain - 1) / kGrain, [&](uint32_t block) {
+        for (uint32_t i = block * kGrain; i < std::min(count, (block + 1) * kGrain); ++i)
+            measured[i] = groundSnapFastLowest(jobs[i], out[i]) ? 1 : 0;
+    });
+    for (size_t i = 0; i < jobs.size(); ++i)
+        out[i] = groundSnapCorrect(jobs[i], measured[i] ? out[i] : groundSnapLowest(jobs[i]));
+    return out;
+}
+
 // PRD-898 J2: one ModelLod's selection inputs and kept level, as model-lod.ts `ModelLod` holds them.
 struct ModelLodState {
     std::vector<double> errors;
@@ -481,6 +855,8 @@ struct ObjectListeners {
         } catch (const Unsupported& refused) {
             failure = refused.reason;
         }
+        // Abort before attaching a clone with invalid game data. A later callback can re-enter the ABI.
+        if (event.type == "__tnCopyChild" && !failure.empty()) throw Unsupported{std::move(failure)};
         if (auto& pending = pendingListenerError(); !failure.empty() && pending.empty()) pending = std::move(failure);
     }
 };
@@ -520,7 +896,7 @@ void registerEvents(ClassBinding& b, EventDispatcher* (*dispatcher)(void*), std:
 // mirrored or non-uniform rig leaves its batch). The renderer batches the root itself; this only reports it.
 struct HostProjection {
     double stamp = -1;
-    uint64_t hierarchy = ~uint64_t(0);
+    uint64_t hierarchy = ~uint64_t(0);  // the root's subtreeVersion()
     int minMeshes = -1;
     int sinceDecide = 0;
     projection::Decision decision;
@@ -538,9 +914,9 @@ HostProjection& hostProjectionOf(Object3D& root) {
 Value hostProjectionReport(Object3D& root, int minMeshes) {
     constexpr int kDeclineRescanFrames = 60;  // core's DECLINE_RESCAN_FRAMES
     HostProjection& host = hostProjectionOf(root);
-    // Walking 4,096 cubes to hash them costs more than the rest of the call: skip it while nothing in the
-    // process was added, removed or attached, and let the cadence catch a geometry or material swap.
-    const uint64_t hierarchy = Object3D::hierarchyVersion();
+    // Walking 4,096 cubes to hash them costs more than the rest of the call: skip it while nothing
+    // under the root was added, removed or attached, and let the cadence catch a geometry or material swap.
+    const uint64_t hierarchy = root.subtreeVersion();
     const bool settled = hierarchy == host.hierarchy && minMeshes == host.minMeshes && host.sinceDecide + 1 < kDeclineRescanFrames;
     using Walks = projection::WalkCounters;
     Walks& walks = projection::walkCounters(projection::WalkCaller::HostReport);
@@ -727,12 +1103,25 @@ std::vector<double> staleEntries(const std::vector<double>& slab, const std::vec
 
 }  // namespace
 
+// The engine discriminator still selects the specialized wrapper. Three exposes Mesh on both.
+std::string_view publicObjectType(const Object3D& object) {
+    const auto type = object.type();
+    if (type == "ClippingGroup") return "Group";
+    return type == "BatchedMesh" || type == "InstancedMesh" ? "Mesh" : type;
+}
+
 void registerObject3D(ClassBinding& b) {
     b.members["parent"] = [](void* self, const Args&, Store& store) {
         return foundObject(store, as<Object3D>(self)->parent);
     };
-    // three's `children`, as a fresh array of the attached objects in order (PRD-540). It is read
-    // only: add, remove and attach change the graph, as three's own code does.
+    // Direct edits reorder or splice existing children without dispatching add/remove events.
+    b.methods["__tnSetChildren"] = [](void* self, const Args& a, Store& store) {
+        std::vector<Object3D*> next;
+        for (const auto& ref : refsOf(a.at(0))) next.push_back(&objectArg(store, ref));
+        if (!as<Object3D>(self)->setChildList(next))
+            throw Unsupported{"children requires distinct children of this parent; attach new objects with add()"};
+        return Value{};
+    };
     b.members["children"] = [](void* self, const Args&, Store& store) {
         Args children;
         for (Object3D* child : as<Object3D>(self)->children) children.push_back(foundObject(store, child));
@@ -818,8 +1207,8 @@ void registerObject3D(ClassBinding& b) {
         return Value::of(frustum.intersectsBox(world));
     };
     // Engine-internal: core's AutoBatch guard. `__tnGuardWatch(sources)` replaces the watched list with
-    // each source's state now; `__tnGuardCheck(limit)` compares up to `limit` sources from where the last
-    // check stopped and answers the indices that changed, which it stops watching. An optional second list
+    // each source's state now; `__tnGuardCheck(limit)` compares up to `limit` sources, in the order they were
+    // created, from where the last check stopped and answers the indices that changed, which it stops watching. An optional second list
     // watches the sources' ancestors, checked whole by `__tnGuardCheckAncestors()`.
     b.methods["__tnGuardWatch"] = [](void* self, const Args& a, Store& store) {
         SourceGuard& guard = sourceGuardOf(*as<Object3D>(self));
@@ -828,8 +1217,14 @@ void registerObject3D(ClassBinding& b) {
         for (const Value& ref : refsOf(a.at(0))) {
             SourceGuard::Entry entry;
             SourceGuard::watch(objectArg(store, ref), entry);
+            entry.index = guard.entries.size();
             guard.entries.push_back(std::move(entry));
         }
+        // Creation order, which is near memory order: core lists sources by material, and a lap in that
+        // order missed the cache on each of thousands of sources.
+        std::stable_sort(guard.entries.begin(), guard.entries.end(), [](const SourceGuard::Entry& a, const SourceGuard::Entry& b) {
+            return a.object->id() < b.object->id();
+        });
         guard.ancestors.clear();
         if (a.size() > 1)
             for (const Value& ref : refsOf(a.at(1))) {
@@ -859,11 +1254,10 @@ void registerObject3D(ClassBinding& b) {
         const std::size_t checks = count == 0 ? 0 : limit >= double(count) ? count : limit > 0 ? std::size_t(limit) : 0;
         for (std::size_t checked = 0; checked < checks; ++checked) {
             SourceGuard::Entry& entry = guard.entries[guard.cursor];
-            const std::size_t index = guard.cursor;
             guard.cursor = (guard.cursor + 1) % count;
             if (entry.out || SourceGuard::same(entry)) continue;
             entry.out = true;
-            changed.push_back(double(index));
+            changed.push_back(double(entry.index));
         }
         return Value::list(std::move(changed));
     };
@@ -972,7 +1366,7 @@ void registerObject3D(ClassBinding& b) {
                 const Value& v = *c.target;
                 bool matched = false;
                 if (c.prop == "name" && v.kind == Value::Kind::String) matched = (obj.name == v.text);
-                else if (c.prop == "type" && v.kind == Value::Kind::String) matched = (obj.type() == v.text);
+                else if (c.prop == "type" && v.kind == Value::Kind::String) matched = (publicObjectType(obj) == v.text);
                 else if (c.prop == "visible" && v.kind == Value::Kind::Bool) matched = (obj.authoredVisible() == v.flag);
                 else if (c.prop == "castShadow" && v.kind == Value::Kind::Bool) matched = (obj.castShadow() == v.flag);
                 else if (c.prop == "receiveShadow" && v.kind == Value::Kind::Bool) matched = (obj.receiveShadow() == v.flag);
@@ -1108,7 +1502,7 @@ void registerObject3D(ClassBinding& b) {
         return Value{Value::Kind::String, 0, text};
     };
     b.getters["type"] = [](void* self) {
-        return Value{Value::Kind::String, 0, std::string(as<Object3D>(self)->type())};
+        return Value{Value::Kind::String, 0, std::string(publicObjectType(*as<Object3D>(self)))};
     };
     b.getters["name"] = [](void* self) { return Value{Value::Kind::String, 0, as<Object3D>(self)->name}; };
     b.setters["name"] = [](void* self, const Value& v) { as<Object3D>(self)->name = v.text; };
@@ -1130,6 +1524,28 @@ void registerObject3D(ClassBinding& b) {
             rotation.notify();
         };
     }
+    using ShadowMaterials = Object3D::ShadowMaterials;
+    const auto bindShadowMaterial = [&](const char* name, ShadowMaterials::Slot ShadowMaterials::*slot) {
+        b.members[name] = [slot](void* self, const Args&, Store& store) {
+            const auto& materials = as<Object3D>(self)->shadowMaterials;
+            if (!materials) return Value::undefined();
+            const auto& field = materials.get()->*slot;
+            if (!field) return Value::undefined();
+            return *field ? store.share(std::string((*field)->typeName()), *field) : Value{};
+        };
+        b.setters[name] = [slot](void* self, const Value& value, Store& store) {
+            auto& materials = as<Object3D>(self)->shadowMaterials;
+            if (value.kind == Value::Kind::Undefined) {
+                if (materials) (materials.get()->*slot).reset();
+                return;
+            }
+            auto material = value.kind == Value::Kind::Null ? nullptr : materialArg(store, value);
+            if (!materials) materials = std::make_unique<ShadowMaterials>();
+            materials.get()->*slot = std::move(material);
+        };
+    };
+    bindShadowMaterial("customDepthMaterial", &ShadowMaterials::depth);
+    bindShadowMaterial("customDistanceMaterial", &ShadowMaterials::distance);
     // `pivot` is `null` in three until something sets it: the member answers null, or the pivot's own
     // Vector3, and the setter takes a Vector3 (copied in) or null. A read marks the transform dirty,
     // because a caller that holds the answer may write its lanes, which no setter sees. The dotted
@@ -1217,7 +1633,7 @@ void registerObject3D(ClassBinding& b) {
         std::string error;
         std::shared_ptr<Object3D> copy = cloneObject(*as<Object3D>(self), boolean(a, 0, true), error);
         if (!copy) throw Unsupported{error};
-        const std::string type(copy->type());
+        const std::string type(bindingType(*copy));
         return store.adopt(type, std::static_pointer_cast<void>(copy));
     };
     b.methods["removeFromParent"] = [](void* self, const Args&, Store&) {
@@ -1495,324 +1911,29 @@ void registerObject3D(ClassBinding& b) {
         sphereSetOf(model) = std::move(set);
         return Value::of(biasY);
     };
-    // PRD- stress-perf Lever 2: single-call GroundSnap (`__tnGroundSnapApply(group, surfaceY, dt, maxRate, enabled, biasY)`).
+    // Single-call GroundSnap (`__tnGroundSnapApply(group, surfaceY, dt, maxRate, enabled, biasY)`).
     // Measures the attached sphere set once, computes clamped vertical correction, and shifts `group` + descendants
     // in place when `group` carries the model so the renderer's MatrixWorldPass skips recomposing the rig.
     b.methods["__tnGroundSnapApply"] = [](void* self, const Args& a, Store& store) {
-        Object3D& model = *as<Object3D>(self);
-        Object3D& group = objectArg(store, a.at(0));
-        const double surfaceY = number(a.at(1));
-        const double dt = number(a.at(2));
-        const double maxRate = number(a.at(3));
-        const bool enabled = flag(a.at(4));
-        const double biasY = number(a.at(5));
-
-        SphereSet& set = sphereSetOf(model);
-        if (set.radii.empty()) throw Unsupported{"__tnGroundSnapApply before __tnSphereBoundsAttach"};
-        const uint64_t hv = Object3D::hierarchyVersion();
-        // Only descendants enter a compiled chain. Spawning a sibling leaves it intact, while
-        // removing or destroying a link stamps the model. The group above still needs the global version.
-        const uint64_t subtree = model.subtreeVersion();
-        const auto compiled = [&] { return set.compiledValid && set.compiledSubtree == subtree && set.compiledModel == &model; };
-        const bool compiledFast = compiled() && set.compiledCanFast && !set.nodes.empty();
-        if (!compiledFast) {
-            for (const auto& weakObj : set.objects) {
-                if (weakObj.expired())
-                    throw Unsupported{"__tnGroundSnapApply: an attached object is gone; attach again"};
-            }
+        GroundSnapJob snap = groundSnapJob(*as<Object3D>(self), objectArg(store, a.at(0)), number(a.at(1)), number(a.at(2)),
+                                           number(a.at(3)), flag(a.at(4)), number(a.at(5)));
+        return Value::of(groundSnapCorrect(snap, groundSnapLowest(snap)));
+    };
+    // The same for every grounded character of a frame in one call, whichever object it is called on:
+    // `__tnGroundSnapApplyAll(models, groups, values)` with [surfaceY, dt, maxRate, enabled, biasY] per model.
+    // Answers one clearance per model.
+    b.methods["__tnGroundSnapApplyAll"] = [](void*, const Args& a, Store& store) {
+        const std::vector<Value> models = refsOf(a.at(0)), groups = refsOf(a.at(1));
+        const std::vector<double> values = numbersOf(a.at(2));
+        if (groups.size() != models.size() || values.size() != models.size() * 5)
+            throw Unsupported{"__tnGroundSnapApplyAll needs one group and five numbers per model"};
+        std::vector<GroundSnapJob> jobs;
+        jobs.reserve(models.size());
+        for (size_t i = 0; i < models.size(); ++i) {
+            const double* v = values.data() + i * 5;
+            jobs.push_back(groundSnapJob(objectArg(store, models[i]), objectArg(store, groups[i]), v[0], v[1], v[2], v[3] != 0, v[4]));
         }
-
-        auto measureLowest = [&]() -> double {
-            model.updateWorldMatrix(true, false, false);
-            if (!compiled()) {
-                set.nodes.clear();
-                set.sphereNodeIndices.clear();
-                set.compiledModel = &model;
-                set.compiledSubtree = subtree;
-                // Only a finished build is valid: a set that throws on a dead object above is rebuilt next call.
-                set.compiledValid = false;
-                set.compiledCanFast = true;
-                set.cachedPoseValid = false;
-                set.cachedNodeTrs.clear();
-                set.cachedHeightRows.clear();
-                set.nonBoneIndices.clear();
-                set.cachedSkeletonVersions.resize(0);
-                set.cachedBoneVersions.clear();
-                set.allBonesDeferred = false;
-                set.skeletonVersionsBuilt = false;
-                static thread_local std::vector<const Object3D*> buildChain;
-                for (size_t i = 0; i < set.objects.size(); ++i) {
-                    const std::shared_ptr<Object3D> held = set.objects[i].lock();
-                    if (!held) throw Unsupported{"__tnGroundSnapApply: an attached object is gone; attach again"};
-                    buildChain.clear();
-                    const Object3D* cur = held.get();
-                    bool reached = false;
-                    while (cur != nullptr) {
-                        if (cur == &model) {
-                            reached = true;
-                            break;
-                        }
-                        buildChain.push_back(cur);
-                        cur = cur->parent;
-                    }
-                    if (!reached) {
-                        set.compiledCanFast = false;
-                        break;
-                    }
-                    int32_t parentIdx = -1;
-                    for (std::size_t idx = buildChain.size(); idx-- > 0;) {
-                        const Object3D* n = buildChain[idx];
-                        int32_t foundIdx = -1;
-                        for (std::size_t ni = 0; ni < set.nodes.size(); ++ni) {
-                            if (set.nodes[ni].raw == n) {
-                                foundIdx = static_cast<int32_t>(ni);
-                                break;
-                            }
-                        }
-                        if (foundIdx < 0) {
-                            foundIdx = static_cast<int32_t>(set.nodes.size());
-                            set.nodes.push_back({const_cast<Object3D*>(n)->weak_from_this(), n, parentIdx,
-                                                 n->type() == "Bone"});
-                        }
-                        // A parent is pushed before its children, so linking a child marks its parent.
-                        if (parentIdx >= 0) set.nodes[static_cast<std::size_t>(parentIdx)].hasChild = true;
-                        parentIdx = foundIdx;
-                    }
-                    set.sphereNodeIndices.emplace_back(parentIdx, set.radii[i]);
-                }
-                for (std::size_t ni = 0; ni < set.nodes.size(); ++ni)
-                    if (!set.nodes[ni].isBone) set.nonBoneIndices.push_back(static_cast<uint32_t>(ni));
-                set.compiledValid = true;
-            }
-
-            if (set.compiledCanFast && !set.nodes.empty()) {
-                const std::size_t nCount = set.nodes.size();
-                if (set.cachedNodeTrs.size() != nCount || set.cachedHeightRows.size() != nCount) {
-                    set.cachedPoseValid = false;
-                    set.cachedNodeTrs.resize(nCount);
-                    set.cachedHeightRows.resize(nCount);
-                }
-                // Only world Y reaches the minimum. Factor out the model translation so walking
-                // a held pose can reuse the same rows and minimum, even under a tilted parent.
-                const auto& mw = model.matrixWorld.elements;
-                const std::array<double, 4> heightRow{mw[1], mw[5], mw[9], 0.0};
-                if (set.modelHeightRow != heightRow) {
-                    set.modelHeightRow = heightRow;
-                    set.cachedPoseValid = false;
-                }
-                if (set.nodeChangedScratch.size() != nCount) set.nodeChangedScratch.resize(nCount);
-                if (set.cachedBoneVersions.size() != nCount) set.cachedBoneVersions.assign(nCount, 0);
-                bool fastOk = true;
-                bool anyNodeChanged = !set.cachedPoseValid;
-                // The set compiled at this hierarchy version, so every node still hangs under `model` and is
-                // alive: a linked node's death moves the version. No per-node weak check is needed here.
-                bool rigHeld = set.cachedPoseValid && set.allBonesDeferred && !set.cachedSkeletonVersions.empty();
-                for (std::size_t k = 0; rigHeld && k < set.cachedSkeletonVersions.size(); ++k) {
-                    const auto& [version, seen] = set.cachedSkeletonVersions[k];
-                    rigHeld = version->load(std::memory_order_relaxed) == seen;
-                }
-                for (std::size_t k = 0; rigHeld && k < set.nonBoneIndices.size(); ++k) {
-                    const uint32_t ni = set.nonBoneIndices[k];
-                    const Object3D& n = *set.nodes[ni].raw;
-                    const auto& t = set.cachedNodeTrs[ni];
-                    rigHeld = n.matrixAutoUpdate && n.matrixWorldAutoUpdate && !n.pivot.has_value() &&
-                        t[0] == n.position.x && t[1] == n.position.y && t[2] == n.position.z &&
-                        t[3] == n.quaternion.x && t[4] == n.quaternion.y && t[5] == n.quaternion.z &&
-                        t[6] == n.quaternion.w && t[7] == n.scale.x && t[8] == n.scale.y && t[9] == n.scale.z;
-                }
-                bool allDeferred = true, sawBone = false;
-                for (std::size_t ni = 0; !rigHeld && ni < nCount; ++ni) {
-                    const auto& node = set.nodes[ni];
-                    const Object3D& n = *node.raw;
-                    if (!n.matrixAutoUpdate || !n.matrixWorldAutoUpdate || n.pivot.has_value()) {
-                        fastOk = false;
-                        break;
-                    }
-                    const Bone* const bone = node.isBone ? static_cast<const Bone*>(&n) : nullptr;
-                    const bool deferredBone = bone != nullptr && bone->hasDeferredTransform();
-                    if (bone != nullptr) {
-                        sawBone = true;
-                        if (!deferredBone || bone->poseVersions().empty()) allDeferred = false;
-                    }
-                    const uint64_t bv = deferredBone ? bone->deferredVersion() : 0;
-                    auto& prevTrs = set.cachedNodeTrs[ni];
-                    // An unchanged deferred version means the deferred TRS is the one cached: no compare.
-                    const bool versionHeld = set.cachedPoseValid && bv != 0 && set.cachedBoneVersions[ni] == bv;
-                    double px, py, pz, x, y, z, w, sx, sy, sz;
-                    bool trsChanged = false;
-                    if (!versionHeld) {
-                        if (deferredBone) {
-                            const auto& trs = bone->deferredTRSInternal();
-                            px = trs[0]; py = trs[1]; pz = trs[2];
-                            x = trs[3]; y = trs[4]; z = trs[5]; w = trs[6];
-                            sx = trs[7]; sy = trs[8]; sz = trs[9];
-                        } else {
-                            px = n.position.x; py = n.position.y; pz = n.position.z;
-                            x = n.quaternion.x; y = n.quaternion.y; z = n.quaternion.z; w = n.quaternion.w;
-                            sx = n.scale.x; sy = n.scale.y; sz = n.scale.z;
-                        }
-                        trsChanged = !set.cachedPoseValid ||
-                            prevTrs[0] != px || prevTrs[1] != py || prevTrs[2] != pz ||
-                            prevTrs[3] != x  || prevTrs[4] != y  || prevTrs[5] != z  || prevTrs[6] != w ||
-                            prevTrs[7] != sx || prevTrs[8] != sy || prevTrs[9] != sz;
-                        set.cachedBoneVersions[ni] = bv;
-                    }
-                    const bool parentChanged = node.parentIdx >= 0 &&
-                        set.nodeChangedScratch[static_cast<std::size_t>(node.parentIdx)] != 0;
-                    const bool changed = trsChanged || parentChanged;
-                    set.nodeChangedScratch[ni] = changed ? 1 : 0;
-                    if (!changed) continue;
-                    anyNodeChanged = true;
-                    if (trsChanged) prevTrs = {px, py, pz, x, y, z, w, sx, sy, sz};
-                    // A held version still composes against a moved parent, from the TRS it cached.
-                    if (versionHeld) {
-                        px = prevTrs[0]; py = prevTrs[1]; pz = prevTrs[2];
-                        x = prevTrs[3]; y = prevTrs[4]; z = prevTrs[5]; w = prevTrs[6];
-                        sx = prevTrs[7]; sy = prevTrs[8]; sz = prevTrs[9];
-                    }
-
-                    auto& out = set.cachedHeightRows[ni];
-                    const auto& p = node.parentIdx >= 0
-                        ? set.cachedHeightRows[static_cast<std::size_t>(node.parentIdx)]
-                        : set.modelHeightRow;
-                    out[3] = p[0] * px + p[1] * py + p[2] * pz + p[3];
-                    if (!node.hasChild) continue;
-                    if (x == 0.0 && y == 0.0 && z == 0.0 && w == 1.0 && sx == 1.0 && sy == 1.0 && sz == 1.0) {
-                        out[0] = p[0]; out[1] = p[1]; out[2] = p[2];
-                        continue;
-                    }
-                    const double x2 = x + x, y2 = y + y, z2 = z + z;
-                    const double xx = x * x2, xy = x * y2, xz = x * z2;
-                    const double yy = y * y2, yz = y * z2, zz = z * z2;
-                    const double wx = w * x2, wy = w * y2, wz = w * z2;
-                    if (sx == 1.0 && sy == 1.0 && sz == 1.0) {
-                        const double l0 = 1.0 - (yy + zz), l1 = xy + wz, l2 = xz - wy;
-                        const double l3 = xy - wz, l4 = 1.0 - (xx + zz), l5 = yz + wx;
-                        const double l6 = xz + wy, l7 = yz - wx, l8 = 1.0 - (xx + yy);
-                        out[0] = p[0] * l0 + p[1] * l1 + p[2] * l2;
-                        out[1] = p[0] * l3 + p[1] * l4 + p[2] * l5;
-                        out[2] = p[0] * l6 + p[1] * l7 + p[2] * l8;
-                    } else {
-                        const double l0 = (1.0 - (yy + zz)) * sx, l1 = (xy + wz) * sx, l2 = (xz - wy) * sx;
-                        const double l3 = (xy - wz) * sy, l4 = (1.0 - (xx + zz)) * sy, l5 = (yz + wx) * sy;
-                        const double l6 = (xz + wy) * sz, l7 = (yz - wx) * sz, l8 = (1.0 - (xx + yy)) * sz;
-                        out[0] = p[0] * l0 + p[1] * l1 + p[2] * l2;
-                        out[1] = p[0] * l3 + p[1] * l4 + p[2] * l5;
-                        out[2] = p[0] * l6 + p[1] * l7 + p[2] * l8;
-                    }
-                }
-                if (!fastOk) {
-                    set.cachedPoseValid = false;
-                    set.allBonesDeferred = false;
-                } else {
-                    if (!rigHeld) {
-                        set.allBonesDeferred = sawBone && allDeferred;
-                        if (set.allBonesDeferred) {
-                            if (!set.skeletonVersionsBuilt) {
-                                set.cachedSkeletonVersions.clear();
-                                for (const auto& node : set.nodes) {
-                                    if (!node.isBone) continue;
-                                    for (const auto& version : static_cast<const Bone*>(node.raw)->poseVersions()) {
-                                        bool known = false;
-                                        for (const auto& held : set.cachedSkeletonVersions) known = known || held.first == version;
-                                        if (!known)
-                                            set.cachedSkeletonVersions.emplace_back(version,
-                                                                                    version->load(std::memory_order_relaxed));
-                                    }
-                                }
-                                set.skeletonVersionsBuilt = true;
-                            } else {
-                                for (auto& [version, seen] : set.cachedSkeletonVersions)
-                                    seen = version->load(std::memory_order_relaxed);
-                            }
-                        } else {
-                            set.cachedSkeletonVersions.clear();
-                            set.skeletonVersionsBuilt = false;
-                        }
-                    }
-                    if (anyNodeChanged) {
-                        double best = std::numeric_limits<double>::infinity();
-                        for (const auto& [index, radius] : set.sphereNodeIndices) {
-                            // A sphere attached to the model itself has no local chain.
-                            const double y = index < 0 ? 0.0 : set.cachedHeightRows[static_cast<std::size_t>(index)][3];
-                            best = std::min(best, y - radius);
-                        }
-                        set.cachedMinY = best;
-                        set.cachedPoseValid = true;
-                    }
-                    return mw[13] + set.cachedMinY + biasY;
-                }
-            }
-
-            model.updateWorldMatrix(true, true, false);
-            double minY = std::numeric_limits<double>::infinity();
-            for (size_t i = 0; i < set.objects.size(); ++i) {
-                const std::shared_ptr<Object3D> held = set.objects[i].lock();
-                if (!held) throw Unsupported{"__tnGroundSnapApply: an attached object is gone; attach again"};
-                const double cy = held->matrixWorld.elements[13];
-                const double r = set.radii[i];
-                if (cy - r < minY) minY = cy - r;
-            }
-            return minY + biasY;
-        };
-
-        const double lowest = measureLowest();
-        if (!std::isfinite(lowest)) return Value::of(std::numeric_limits<double>::quiet_NaN());
-
-        // `model`'s chain to the group it hangs under holds still unless the hierarchy or the group changes.
-        if (!set.cachedCarriesValid || set.cachedCarriesHierarchy != hv || set.cachedCarriesGroup != &group) {
-            bool carries = false;
-            for (const Object3D* node = &model; node != nullptr; node = node->parent) {
-                if (node == &group) {
-                    carries = true;
-                    break;
-                }
-            }
-            set.cachedCarriesGroup = &group;
-            set.cachedCarriesHierarchy = hv;
-            set.cachedCarriesValue = carries;
-            set.cachedCarriesValid = true;
-        }
-        const bool carries = set.cachedCarriesValue;
-
-        const double desired = surfaceY - lowest;
-        const bool hasRate = std::isfinite(maxRate) && maxRate >= 0.0;
-        const double correction = (!hasRate || desired > 0.0) ? desired : std::max(desired, -maxRate * dt);
-        const bool moved = enabled && correction != 0.0;
-        if (!moved) return Value::of(lowest - surfaceY);
-
-        auto applyPositionCorrection = [&]() {
-            group.prepareLocalTransformWrite();
-            if (group.parent == nullptr) {
-                group.position.y += correction;
-            } else {
-                group.parent->updateWorldMatrix(true, false, false);
-                const auto& pm = group.parent->matrixWorld.elements;
-                // Upright parent: one divide, as shiftWorldYInPlace takes it. A rotated one needs the inverse.
-                if (std::abs(pm[1]) < 1e-12 && std::abs(pm[9]) < 1e-12 && std::abs(pm[5]) > 1e-12) {
-                    group.position.y += correction / pm[5];
-                } else {
-                    Matrix4 parentInverse;
-                    parentInverse.copy(group.parent->matrixWorld).invert();
-                    Vector3 origin(0.0, 0.0, 0.0);
-                    Vector3 target(0.0, correction, 0.0);
-                    origin.applyMatrix4(parentInverse);
-                    target.applyMatrix4(parentInverse);
-                    group.position.add(target.sub(origin));
-                }
-            }
-            group.markLocalTransformDirty();
-        };
-
-        if (carries) {
-            if (!group.shiftWorldYInPlace(correction, &model)) applyPositionCorrection();
-            return Value::of(lowest + correction - surfaceY);
-        }
-
-        applyPositionCorrection();
-        const double lowestAfter = measureLowest();
-        return Value::of(std::isfinite(lowestAfter) ? (lowestAfter - surfaceY)
-                                                    : std::numeric_limits<double>::quiet_NaN());
+        return Value::list(groundSnapApplyAll(jobs));
     };
 
     // PRD-898 J2: core's ModelLod selection in one call a frame. `mesh.__tnModelLodAttach(errors, local,
@@ -2003,11 +2124,11 @@ void registerObject3D(ClassBinding& b) {
     };
     b.methods["updateMatrix"] = [](void* self, const Args&, Store&) {
         as<Object3D>(self)->updateMatrix();
-        return chain();
+        return Value::undefined();
     };
     b.methods["updateMatrixWorld"] = [](void* self, const Args& a, Store&) {
         as<Object3D>(self)->updateMatrixWorld(boolean(a, 0, false));
-        return chain();
+        return Value::undefined();
     };
     // three's Object3D.intersectsFrustum is true; a mesh (a Line and Points are meshes here) and a sprite
     // test their world bounding sphere, as three's overrides do through Frustum.intersectsObject/Sprite.
@@ -2025,7 +2146,7 @@ void registerObject3D(ClassBinding& b) {
     };
     b.methods["applyMatrix4"] = [](void* self, const Args& a, Store& store) {
         as<Object3D>(self)->applyMatrix4(store.ref<Matrix4>(a.at(0), "Matrix4"));
-        return chain();
+        return Value::undefined();
     };
     b.methods["applyQuaternion"] = [](void* self, const Args& a, Store& store) {
         as<Object3D>(self)->applyQuaternion(store.ref<Quaternion>(a.at(0), "Quaternion"));
@@ -2034,19 +2155,19 @@ void registerObject3D(ClassBinding& b) {
     b.methods["setRotationFromAxisAngle"] = [](void* self, const Args& a, Store& store) {
         as<Object3D>(self)->setRotationFromAxisAngle(store.ref<Vector3>(a.at(0), "Vector3"),
                                                     number(a.at(1)));
-        return chain();
+        return Value::undefined();
     };
     b.methods["setRotationFromEuler"] = [](void* self, const Args& a, Store& store) {
         as<Object3D>(self)->setRotationFromEuler(store.ref<Euler>(a.at(0), "Euler"));
-        return chain();
+        return Value::undefined();
     };
     b.methods["setRotationFromMatrix"] = [](void* self, const Args& a, Store& store) {
         as<Object3D>(self)->setRotationFromMatrix(store.ref<Matrix4>(a.at(0), "Matrix4"));
-        return chain();
+        return Value::undefined();
     };
     b.methods["setRotationFromQuaternion"] = [](void* self, const Args& a, Store& store) {
         as<Object3D>(self)->setRotationFromQuaternion(store.ref<Quaternion>(a.at(0), "Quaternion"));
-        return chain();
+        return Value::undefined();
     };
     b.methods["rotateOnAxis"] = [](void* self, const Args& a, Store& store) {
         as<Object3D>(self)->rotateOnAxis(store.ref<Vector3>(a.at(0), "Vector3"), number(a.at(1)));
@@ -2098,7 +2219,7 @@ void registerObject3D(ClassBinding& b) {
         } else {
             as<Object3D>(self)->lookAt(number(a.at(0)), number(a.at(1)), number(a.at(2)));
         }
-        return chain();
+        return Value::undefined();
     };
     b.methods["__tnBillboardFace"] = [](void* self, const Args& a, Store& store) {
         Object3D& camera = objectArg(store, a.at(0));
@@ -2129,8 +2250,14 @@ void registerObject3D(ClassBinding& b) {
             throw Unsupported{error};
         return chain();
     };
+    b.methods["dispose"] = [](void* self, const Args&, Store&) {
+        auto& object = *as<Object3D>(self);
+        const auto owner = object.weak_from_this().lock();  // a listener may release its handle
+        object.dispose();
+        return Value::undefined();
+    };
     registerEvents(b, [](void* self) -> EventDispatcher* { return as<Object3D>(self); },
-                   {"added", "removed", "childadded", "childremoved"});
+                   {"added", "removed", "childadded", "childremoved", "dispose", "__tnCopyChild"});
 }
 
 // ----------------------------------------------------------------------------- Camera
@@ -2171,8 +2298,32 @@ void registerCamera(ClassBinding& b) {
     };
 }
 
+// Both adapters retain the JS view object while the camera owns its projection parameters.
+template <class T>
+void registerCameraView(ClassBinding& b) {
+    b.getters["__hasView"] = [](void* self) { return Value::of(as<T>(self)->view.has_value()); };
+    b.setters["__hasView"] = [](void* self, const Value& value) {
+        auto& view = as<T>(self)->view;
+        if (!flag(value)) view.reset();
+        else if (!view) view.emplace();
+    };
+    b.getters["__view_enabled"] = [](void* self) { return Value::of(as<T>(self)->view.value().enabled); };
+    b.setters["__view_enabled"] = [](void* self, const Value& v) { as<T>(self)->view.value().enabled = flag(v); };
+    const std::pair<const char*, double ViewOffset::*> fields[] = {
+        {"fullWidth", &ViewOffset::fullWidth}, {"fullHeight", &ViewOffset::fullHeight},
+        {"offsetX", &ViewOffset::offsetX}, {"offsetY", &ViewOffset::offsetY},
+        {"width", &ViewOffset::width}, {"height", &ViewOffset::height},
+    };
+    for (const auto& [name, field] : fields) {
+        const std::string key = std::string("__view_") + name;
+        b.getters[key] = [field](void* self) { return Value::of(as<T>(self)->view.value().*field); };
+        b.setters[key] = [field](void* self, const Value& v) { as<T>(self)->view.value().*field = number(v); };
+    }
+}
+
 void registerPerspectiveCamera(ClassBinding& b) {
     registerCamera(b);
+    registerCameraView<PerspectiveCamera>(b);
     b.ctor = [](const Args& a, Store&) {
         return std::static_pointer_cast<void>(std::make_shared<PerspectiveCamera>(
             optional(a, 0, 50), optional(a, 1, 1), optional(a, 2, 0.1), optional(a, 3, 2000)));
@@ -2192,21 +2343,21 @@ void registerPerspectiveCamera(ClassBinding& b) {
     }
     b.methods["updateProjectionMatrix"] = [](void* self, const Args&, Store&) {
         as<PerspectiveCamera>(self)->updateProjectionMatrix();
-        return chain();
+        return Value::undefined();
     };
     b.methods["setViewOffset"] = [](void* self, const Args& a, Store&) {
         const Args six = viewOffsetArgs(a);
         as<PerspectiveCamera>(self)->setViewOffset(number(six.at(0)), number(six.at(1)), number(six.at(2)),
                                                     number(six.at(3)), number(six.at(4)), number(six.at(5)));
-        return chain();
+        return Value::undefined();
     };
     b.methods["clearViewOffset"] = [](void* self, const Args&, Store&) {
         as<PerspectiveCamera>(self)->clearViewOffset();
-        return chain();
+        return Value::undefined();
     };
     b.methods["setFocalLength"] = [](void* self, const Args& a, Store&) {
         as<PerspectiveCamera>(self)->setFocalLength(number(a.at(0)));
-        return chain();
+        return Value::undefined();
     };
     b.methods["getFocalLength"] = [](void* self, const Args&, Store&) {
         return Value::of(as<PerspectiveCamera>(self)->getFocalLength());
@@ -2229,6 +2380,7 @@ void registerPerspectiveCamera(ClassBinding& b) {
 
 void registerOrthographicCamera(ClassBinding& b) {
     registerCamera(b);
+    registerCameraView<OrthographicCamera>(b);
     b.ctor = [](const Args& a, Store&) {
         return std::static_pointer_cast<void>(std::make_shared<OrthographicCamera>(
             optional(a, 0, -1), optional(a, 1, 1), optional(a, 2, 1), optional(a, 3, -1),
@@ -2248,17 +2400,17 @@ void registerOrthographicCamera(ClassBinding& b) {
     }
     b.methods["updateProjectionMatrix"] = [](void* self, const Args&, Store&) {
         as<OrthographicCamera>(self)->updateProjectionMatrix();
-        return chain();
+        return Value::undefined();
     };
     b.methods["setViewOffset"] = [](void* self, const Args& a, Store&) {
         const Args six = viewOffsetArgs(a);
         as<OrthographicCamera>(self)->setViewOffset(number(six.at(0)), number(six.at(1)), number(six.at(2)),
                                                     number(six.at(3)), number(six.at(4)), number(six.at(5)));
-        return chain();
+        return Value::undefined();
     };
     b.methods["clearViewOffset"] = [](void* self, const Args&, Store&) {
         as<OrthographicCamera>(self)->clearViewOffset();
-        return chain();
+        return Value::undefined();
     };
 }
 
@@ -2428,7 +2580,10 @@ std::shared_ptr<Material> materialArg(Store& store, const Value& arg) {
     return store.shared<Material>(arg, "Material");
 }
 
-bool isMaterialArray(const Value& arg) { return arg.kind == Value::Kind::Refs || arg.kind == Value::Kind::Array; }
+bool isMaterialArray(const Value& arg) {
+    return arg.kind == Value::Kind::Refs || arg.kind == Value::Kind::Array ||
+           (arg.kind == Value::Kind::Numbers && arg.numbers.empty() && arg.bytes.empty() && arg.text.empty());
+}
 
 std::vector<std::shared_ptr<Material>> materialsArg(Store& store, const Value& arg) {
     std::vector<std::shared_ptr<Material>> materials;
@@ -2464,6 +2619,12 @@ Value intersections(Store& store, const std::vector<Intersection>& hits) {
         fields.emplace_back("distance", Value::of(h.distance));
         fields.emplace_back("point", vector(h.point, "Vector3"));
         fields.emplace_back("object", foundObject(store, h.object));
+        if (h.object && h.object->type() == "Sprite") {
+            fields.emplace_back("uv", h.uv ? vector(*h.uv, "Vector2") : Value{});
+            fields.emplace_back("face", Value{});
+            values.push_back(Value::record(std::move(fields)));
+            continue;
+        }
         fields.emplace_back("faceIndex", Value::of(double(h.faceIndex)));
         fields.emplace_back("face", Value::record({{"a", Value::of(double(h.face.a))}, {"b", Value::of(double(h.face.b))},
             {"c", Value::of(double(h.face.c))}, {"normal", vector(h.face.normal, "Vector3")},
@@ -2473,6 +2634,7 @@ Value intersections(Store& store, const std::vector<Intersection>& hits) {
         if (h.uv1) fields.emplace_back("uv1", vector(*h.uv1, "Vector2"));
         if (h.normal) fields.emplace_back("normal", vector(*h.normal, "Vector3"));
         if (h.instanceId) fields.emplace_back("instanceId", Value::of(double(*h.instanceId)));
+        if (h.batchId) fields.emplace_back("batchId", Value::of(double(*h.batchId)));
         values.push_back(Value::record(std::move(fields)));
     }
     return Value::array(std::move(values));
@@ -2503,6 +2665,12 @@ Value flatIntersections(Store& store, const std::vector<Intersection>& hits) {
         fields.emplace_back("distance", Value::of(h.distance));
         fields.emplace_back("point", v3(h.point));
         fields.emplace_back("object", foundObject(store, h.object));
+        if (h.object && h.object->type() == "Sprite") {
+            fields.emplace_back("uv", h.uv ? v2(*h.uv) : Value{});
+            fields.emplace_back("face", Value{});
+            values.push_back(Value::record(std::move(fields)));
+            continue;
+        }
         fields.emplace_back("faceIndex", Value::of(double(h.faceIndex)));
         fields.emplace_back("face", Value::record({{"a", Value::of(double(h.face.a))}, {"b", Value::of(double(h.face.b))},
             {"c", Value::of(double(h.face.c))}, {"normal", v3(h.face.normal)},
@@ -2512,6 +2680,7 @@ Value flatIntersections(Store& store, const std::vector<Intersection>& hits) {
         if (h.uv1) fields.emplace_back("uv1", v2(*h.uv1));
         if (h.normal) fields.emplace_back("normal", v3(*h.normal));
         if (h.instanceId) fields.emplace_back("instanceId", Value::of(double(*h.instanceId)));
+        if (h.batchId) fields.emplace_back("batchId", Value::of(double(*h.batchId)));
         values.push_back(Value::record(std::move(fields)));
     }
     return Value::array(std::move(values));
@@ -2610,6 +2779,11 @@ void registerRaycaster(ClassBinding& b) {
 void registerLOD(ClassBinding& b) {
     registerObject3D(b);
     b.ctor = [](const Args&, Store&) { return std::make_shared<LOD>(); };
+    b.getters["transition"] = [](void* self) { return Value::of(as<LOD>(self)->transition); };
+    b.setters["transition"] = [](void* self, const Value& v) { as<LOD>(self)->transition = flag(v); };
+    b.methods["getTransitionProgress"] = [](void* self, const Args&, Store&) {
+        return Value::of(as<LOD>(self)->getTransitionProgress());
+    };
     b.getters["autoUpdate"] = [](void* self) { return Value::of(as<LOD>(self)->autoUpdate); };
     b.setters["autoUpdate"] = [](void* self, const Value& v) { as<LOD>(self)->autoUpdate = flag(v); };
     b.members["levels"] = [](void* self, const Args&, Store& store) {
@@ -2618,8 +2792,21 @@ void registerLOD(ClassBinding& b) {
             {"object", foundObject(store, l.object)}, {"distance", Value::of(l.distance)}, {"hysteresis", Value::of(l.hysteresis)}}));
         return Value::array(std::move(levels));
     };
+    b.methods["__tnSetLevel"] = [](void* self, const Args& a, Store& store) {
+        auto& levels = as<LOD>(self)->levels;
+        const double index = number(a.at(0));
+        if (!(index >= 0 && index < levels.size()) || index != std::floor(index))
+            throw Unsupported{"invalid LOD level index"};
+        auto& object = objectArg(store, a.at(1));
+        levels[static_cast<size_t>(index)] = {&object, number(a.at(2)), number(a.at(3)), object.weak_from_this().lock()};
+        return Value::undefined();
+    };
     b.methods["addLevel"] = [](void* self, const Args& a, Store& store) {
-        as<LOD>(self)->addLevel(objectArg(store, a.at(0)), optional(a, 1, 0), optional(a, 2, 0)); return chain();
+        const auto value = [&a](size_t i) {
+            return i < a.size() && a.at(i).kind != Value::Kind::Undefined ? optional(a, i, 0) : 0;
+        };
+        as<LOD>(self)->addLevel(objectArg(store, a.at(0)), value(1), value(2));
+        return chain();
     };
     b.methods["removeLevel"] = [](void* self, const Args& a, Store&) { return Value::of(as<LOD>(self)->removeLevel(number(a.at(0)))); };
     b.methods["getCurrentLevel"] = [](void* self, const Args&, Store&) { return Value::of(double(as<LOD>(self)->getCurrentLevel())); };
@@ -2631,17 +2818,25 @@ void registerLOD(ClassBinding& b) {
     };
 }
 
+void setMaterialSlots(Mesh& mesh, const Args& args, Store& store) {
+    if (args.size() < 2 || !isMaterialArray(args[1])) return;
+    mesh.materials = materialsArg(store, args[1]);
+    mesh.materialArray = true;
+}
+
 void registerMesh(ClassBinding& b) {
     registerObject3D(b);
-    // three's Mesh builds a BufferGeometry and a MeshBasicMaterial by default; this port takes both
-    // from the caller, so a no-argument Mesh stays empty.
+    // Omitted and explicit undefined arguments get fresh resources. An explicit null material stays null.
     b.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
         std::shared_ptr<BufferGeometry> geometry;
         std::shared_ptr<Material> material;
         if (!a.empty() && a.at(0).kind == Value::Kind::Ref) geometry = geometryArg(store, a.at(0));
         if (a.size() >= 2 && a.at(1).kind == Value::Kind::Ref) material = materialArg(store, a.at(1));
+        if (a.empty() || a.at(0).kind == Value::Kind::Undefined) geometry = std::make_shared<BufferGeometry>();
+        else if (!geometry) throw Unsupported{"Mesh needs a geometry"};
+        if (a.size() < 2 || a.at(1).kind == Value::Kind::Undefined) material = std::make_shared<Material>(MaterialType::Basic);
         auto mesh = detail::makeShared<Mesh>(geometry, material);
-        if (a.size() >= 2 && isMaterialArray(a.at(1))) mesh->materials = materialsArg(store, a.at(1));
+        setMaterialSlots(*mesh, a, store);
         return std::static_pointer_cast<void>(mesh);
     };
     // three's getVertexPosition(index, target): the vertex with morphs (and, on a SkinnedMesh, bones) applied.
@@ -2653,32 +2848,65 @@ void registerMesh(ClassBinding& b) {
         return a.at(1);
     };
     b.members["geometry"] = [](void* self, const Args&, Store& store) -> Value {
+        if (as<Mesh>(self)->missingGeometry) return Value::undefined();
         return store.share("BufferGeometry", as<Mesh>(self)->geometry);
     };
     // three's Mesh.geometry is a plain property: a game swaps it (Midway's LOD and merged hulls).
     b.setters["geometry"] = [](void* self, const Value& value, Store& store) {
         as<Mesh>(self)->geometry = geometryArg(store, value);
+        as<Mesh>(self)->missingGeometry = false;
     };
     // morphTargetInfluences: a plain array three sizes from the geometry's morph targets.
-    b.getters["count"] = [](void* self) { return Value::of(as<Mesh>(self)->count); };
-    b.setters["count"] = [](void* self, const Value& v) { as<Mesh>(self)->count = number(v); };
+    b.getters["count"] = [](void* self) { return as<Mesh>(self)->missingCount ? Value::undefined() : Value::of(as<Mesh>(self)->count); };
+    b.setters["count"] = [](void* self, const Value& v) { as<Mesh>(self)->count = number(v); as<Mesh>(self)->missingCount = false; };
     b.methods["updateMorphTargets"] = [](void* self, const Args&, Store&) {
         as<Mesh>(self)->updateMorphTargets();
-        return Value{};
+        return Value::undefined();
     };
-    b.getters["morphTargetInfluences"] = [](void* self) { return Value::list(as<Mesh>(self)->morphTargetInfluences); };
+    b.getters["__dictionaryRevision"] = [](void* self) { return Value::of(double(as<Mesh>(self)->dictionaryRevision)); };
+    b.getters["morphTargetDictionary"] = [](void* self) {
+        const auto& names = as<Mesh>(self)->morphTargetDictionary;
+        if (!names) return Value::undefined();
+        std::vector<std::pair<std::string, Value>> fields;
+        for (const auto& [name, index] : *names) fields.emplace_back(name, Value::of(double(index)));
+        return Value::record(std::move(fields));
+    };
+    b.setters["morphTargetDictionary"] = [](void* self, const Value& v) {
+        auto& names = as<Mesh>(self)->morphTargetDictionary;
+        if (v.kind == Value::Kind::Undefined) names.reset();
+        else {
+            if (v.kind != Value::Kind::Record) throw Unsupported{"expected morph target dictionary"};
+            std::map<std::string, size_t> next;
+            for (const auto& [key, value] : v.fields) {
+                const double index = number(value);
+                if (!(index >= 0 && index <= UINT32_MAX && index == std::floor(index)))
+                    throw Unsupported{"invalid morph target index"};
+                next[key] = static_cast<size_t>(index);
+            }
+            names = std::move(next);
+        }
+        ++as<Mesh>(self)->dictionaryRevision;
+    };
+    b.getters["morphTargetInfluences"] = [](void* self) {
+        const auto& mesh = *as<Mesh>(self);
+        return mesh.hasInfluences || !mesh.morphTargetInfluences.empty()
+            ? Value::list(mesh.morphTargetInfluences) : Value::undefined();
+    };
     b.setters["morphTargetInfluences"] = [](void* self, const Value& v) {
         auto& influences = as<Mesh>(self)->morphTargetInfluences;
         if (v.kind == Value::Kind::Null || v.kind == Value::Kind::Undefined) {
             influences.clear();
+            as<Mesh>(self)->hasInfluences = false;
             return;
         }
         if (v.kind == Value::Kind::Numbers) {
+            as<Mesh>(self)->hasInfluences = true;
             influences = v.numbers;
             return;
         }
         if (v.kind == Value::Kind::Array) {
             influences.clear();
+            as<Mesh>(self)->hasInfluences = true;
             influences.reserve(v.items.size());
             for (const auto& item : v.items) influences.push_back(number(item));
             return;
@@ -2695,11 +2923,13 @@ void registerMesh(ClassBinding& b) {
             auto& influences = as<Mesh>(self)->morphTargetInfluences;
             if (std::size_t(i) >= influences.size()) influences.resize(i + 1, 0.0); // a JS array grows
             influences[i] = number(v);
+            as<Mesh>(self)->hasInfluences = true;
         };
     }
     b.members["material"] = [](void* self, const Args&, Store& store) -> Value {
         const Mesh& mesh = *as<Mesh>(self);
-        if (!mesh.materials.empty()) {
+        if (mesh.missingMaterial) return Value::undefined();
+        if (mesh.materialArray || !mesh.materials.empty()) {
             std::vector<Value> slots;
             for (const auto& material : mesh.materials)
                 slots.push_back(material ? store.share(std::string(material->typeName()), material) : Value{});
@@ -2717,6 +2947,8 @@ void registerMesh(ClassBinding& b) {
             mesh.materials.clear();
             mesh.material = materialArg(store, value);
         }
+        mesh.materialArray = isMaterialArray(value);
+        mesh.missingMaterial = false;
     };
 }
 
@@ -2741,15 +2973,41 @@ void registerSkeleton(ClassBinding& b) {
             for (const Value& ref : refsOf(a.at(1))) inverses.push_back(store.ref<Matrix4>(ref, "Matrix4"));
         return std::static_pointer_cast<void>(std::make_shared<Skeleton>(std::move(bones), std::move(inverses)));
     };
-    b.methods["update"] = [](void* self, const Args&, Store&) { as<Skeleton>(self)->update(); return Value{}; };
-    b.methods["pose"] = [](void* self, const Args&, Store&) { as<Skeleton>(self)->pose(); return Value{}; };
+    b.methods["init"] = [](void* self, const Args&, Store&) { as<Skeleton>(self)->init(); return Value::undefined(); };
+    b.methods["update"] = [](void* self, const Args&, Store&) { as<Skeleton>(self)->update(); return Value::undefined(); };
+    b.methods["pose"] = [](void* self, const Args&, Store&) { as<Skeleton>(self)->pose(); return Value::undefined(); };
     b.methods["calculateInverses"] = [](void* self, const Args&, Store&) {
         as<Skeleton>(self)->calculateInverses();
-        return Value{};
+        return Value::undefined();
+    };
+    b.methods["dispose"] = [](void* self, const Args&, Store&) {
+        // guarded() reports the language exception after return. Stop at the failing slot.
+        as<Skeleton>(self)->dispose([] { return !pendingListenerError().empty(); });
+        return Value::undefined();
+    };
+    const auto bindTexture = [&](const char* name, std::shared_ptr<DataTexture> Skeleton::*slot) {
+        b.members[name] = [slot](void* self, const Args&, Store& store) {
+            const auto& texture = as<Skeleton>(self)->*slot;
+            return texture ? store.share("DataTexture", texture) : Value{};
+        };
+        b.setters[name] = [slot](void* self, const Value& v, Store& store) {
+            as<Skeleton>(self)->*slot = v.kind == Value::Kind::Null ? nullptr : store.shared<DataTexture>(v, "DataTexture");
+        };
+    };
+    bindTexture("boneTexture", &Skeleton::boneTexture);
+    bindTexture("previousBoneTexture", &Skeleton::previousBoneTexture);
+    b.getters["__paletteVersion"] = [](void* self) {
+        auto& skeleton = *as<Skeleton>(self);
+        skeleton.revokeGpuSkinning();
+        skeleton.ensureWorldPalette();
+        return Value::of(double(skeleton.boneMatricesVersion()));
     };
     b.getters["boneMatrices"] = [](void* self) {
-        as<Skeleton>(self)->update();
-        const std::vector<float>& m = as<Skeleton>(self)->boneMatrices;
+        // A read exposes a deferred renderer palette but does not perform an authored update.
+        auto& skeleton = *as<Skeleton>(self);
+        skeleton.revokeGpuSkinning();
+        skeleton.ensureWorldPalette();
+        const auto& m = skeleton.boneMatrices;
         return Value::list(std::vector<double>(m.begin(), m.end()));
     };
     b.members["bones"] = [](void* self, const Args&, Store& store) {
@@ -2813,7 +3071,9 @@ void registerSkinnedMesh(ClassBinding& b) {
         std::shared_ptr<Material> material;
         if (!a.empty() && a.at(0).kind == Value::Kind::Ref) geometry = geometryArg(store, a.at(0));
         if (a.size() >= 2 && a.at(1).kind == Value::Kind::Ref) material = materialArg(store, a.at(1));
-        return std::static_pointer_cast<void>(std::make_shared<SkinnedMesh>(geometry, material));
+        auto mesh = std::make_shared<SkinnedMesh>(geometry, material);
+        setMaterialSlots(*mesh, a, store);
+        return std::static_pointer_cast<void>(mesh);
     };
     b.methods["bind"] = [](void* self, const Args& a, Store& store) {
         if (a.empty() || a.at(0).kind != Value::Kind::Ref) throw Unsupported{"bind needs a Skeleton"};
@@ -3030,7 +3290,7 @@ void registerPropertyBinding(ClassBinding& b) {
         if (!object) return Value{};
         auto owner = object->weak_from_this().lock();
         if (!owner) throw Unsupported{"TN_NATIVE_PROPERTY_BINDING: node has no shared owner"};
-        return store.share(std::string(object->type()), std::move(owner));
+        return store.share(std::string(bindingType(*object)), std::move(owner));
     };
     b.ctor = [shared, path](const Args& a, Store& store) -> std::shared_ptr<void> {
         auto bound = std::make_shared<BoundProperty>();
@@ -3370,12 +3630,8 @@ void registerAnimationClip(ClassBinding& b) {
                 tracks.push_back(*static_cast<KeyframeTrack*>(found->ptr.get()));
             }
         }
-        BlendMode mode = BlendMode::Normal;
-        if (a.size() > 3 && a.at(3).kind != Value::Kind::Undefined) {
-            const double m = number(a.at(3));  // NormalAnimationBlendMode 2500, AdditiveAnimationBlendMode 2501
-            if (m != 2500 && m != 2501) throw Unsupported{"blendMode must be a three AnimationBlendMode"};
-            mode = m == 2501 ? BlendMode::Additive : BlendMode::Normal;
-        }
+        const BlendMode mode = a.size() > 3 && a.at(3).kind != Value::Kind::Undefined
+                                   ? BlendMode(number(a.at(3))) : BlendMode::Normal;
         return std::static_pointer_cast<void>(std::make_shared<AnimationClip>(name, duration, std::move(tracks), mode));
     };
     b.getters["name"] = [](void* self) { return Value{Value::Kind::String, 0, as<AnimationClip>(self)->name}; };
@@ -3402,12 +3658,9 @@ void registerAnimationClip(ClassBinding& b) {
         const auto& tracks = as<AnimationClip>(self)->tracks;
         return Value{Value::Kind::Bool, 0, {}, std::all_of(tracks.begin(), tracks.end(), validTrack)};
     };
-    // three's NormalAnimationBlendMode 2500 and AdditiveAnimationBlendMode 2501.
-    b.getters["blendMode"] = [](void* self) { return Value::of(as<AnimationClip>(self)->blendMode == BlendMode::Additive ? 2501.0 : 2500.0); };
+    b.getters["blendMode"] = [](void* self) { return Value::of(as<AnimationClip>(self)->blendMode.value); };
     b.setters["blendMode"] = [](void* self, const Value& v) {
-        const double m = number(v);
-        if (m != 2500 && m != 2501) throw Unsupported{"blendMode must be a three AnimationBlendMode"};
-        as<AnimationClip>(self)->blendMode = m == 2501 ? BlendMode::Additive : BlendMode::Normal;
+        as<AnimationClip>(self)->blendMode = BlendMode(number(v));
     };
     b.members["tracks"] = [](void* self, const Args&, Store& store) {
         std::vector<Value> tracks;
@@ -3445,7 +3698,21 @@ void registerAnimationClip(ClassBinding& b) {
         }
         return Value::record({{"name", Value{Value::Kind::String, 0, clip->name}}, {"duration", Value::of(clip->duration)},
                               {"tracks", Value::array(std::move(tracks))},
-                              {"blendMode", Value::of(clip->blendMode == BlendMode::Additive ? 2501.0 : 2500.0)}});
+                              {"blendMode", Value::of(clip->blendMode.value)}});
+    };
+}
+
+template <typename T>
+void registerInstanceSphere(ClassBinding& b) {
+    b.methods["computeBoundingSphere"] = [](void* self, const Args&, Store&) {
+        as<T>(self)->computeBoundingSphere();
+        return Value::undefined();
+    };
+    b.members["boundingSphere"] = [](void* self, const Args&, Store& store) {
+        return store.share("Sphere", as<T>(self)->boundingSphere);
+    };
+    b.setters["boundingSphere"] = [](void* self, const Value& value, Store& store) {
+        as<T>(self)->boundingSphere = value.kind == Value::Kind::Null ? nullptr : store.shared<Sphere>(value, "Sphere");
     };
 }
 
@@ -3453,11 +3720,12 @@ void registerAnimationClip(ClassBinding& b) {
 // until setColorAt; the arrays are float32 and reach the GPU on `needsUpdate`.
 void registerInstancedMesh(ClassBinding& b) {
     registerMesh(b);
-    registerObjectBounds<InstancedMesh>(b);
-    b.methods["computeBoundingSphere"] = [](void* self, const Args&, Store&) {
-        as<InstancedMesh>(self)->computeBoundingSphere();
+    b.methods["dispose"] = [](void* self, const Args&, Store&) {
+        as<InstancedMesh>(self)->dispose([] { return !pendingListenerError().empty(); });
         return Value::undefined();
     };
+    registerObjectBounds<InstancedMesh>(b);
+    registerInstanceSphere<InstancedMesh>(b);
     // PRD-898 J3: core's attachInstancedLod in one call a frame. `__tnInstancedLodAttach(children,
     // partitionOf, distances, local, chainErrors, budget, hysteresis)` hands the engine the partitions core
     // minted (partition * levels + level), the authored switch distances (first 0) or, with `distances`
@@ -3523,12 +3791,6 @@ void registerInstancedMesh(ClassBinding& b) {
             throw Unsupported{"TN_LOD selection refused for an instanced batch"};
         return Value::of(triangles);
     };
-    b.members["boundingSphere"] = [](void* self, const Args&, Store& store) {
-        return store.share("Sphere", as<InstancedMesh>(self)->boundingSphere);
-    };
-    b.setters["boundingSphere"] = [](void* self, const Value& value, Store& store) {
-        as<InstancedMesh>(self)->boundingSphere = value.kind == Value::Kind::Null ? nullptr : store.shared<Sphere>(value, "Sphere");
-    };
     b.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
         std::shared_ptr<BufferGeometry> geometry;
         std::shared_ptr<Material> material;
@@ -3537,8 +3799,9 @@ void registerInstancedMesh(ClassBinding& b) {
         const double count = a.size() >= 3 ? number(a.at(2)) : 0;
         if (!(count >= 0 && count <= 16777216.0) || count != std::floor(count))
             throw Unsupported{"InstancedMesh count must be a whole number of instances"};
-        return std::static_pointer_cast<void>(
-            std::make_shared<InstancedMesh>(geometry, material, static_cast<uint32_t>(count)));
+        auto mesh = std::make_shared<InstancedMesh>(geometry, material, static_cast<uint32_t>(count));
+        setMaterialSlots(*mesh, a, store);
+        return std::static_pointer_cast<void>(mesh);
     };
     b.getters["count"] = [](void* self) { return Value::of(double(as<InstancedMesh>(self)->count)); };
     b.setters["count"] = [](void* self, const Value& v) {
@@ -3605,6 +3868,13 @@ void registerInstancedMesh(ClassBinding& b) {
 // the members core's projection uses, with three's refusals by three's messages.
 void registerBatchedMesh(ClassBinding& b) {
     registerMesh(b);
+    b.methods["dispose"] = [](void* self, const Args&, Store&) {
+        if (!as<BatchedMesh>(self)->dispose([] { return !pendingListenerError().empty(); }))
+            throw Unsupported{"TN_TYPE_ERROR: cannot dispose null BatchedMesh buffers"};
+        return Value::undefined();
+    };
+    registerObjectBounds<BatchedMesh>(b);
+    registerInstanceSphere<BatchedMesh>(b);
     b.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
         const auto count = [&](std::size_t i, double fallback) {
             const double value = i < a.size() && a.at(i).kind == Value::Kind::Number ? a.at(i).number : fallback;
@@ -3612,9 +3882,12 @@ void registerBatchedMesh(ClassBinding& b) {
                 throw Unsupported{"BatchedMesh sizes must be whole numbers"};
             return static_cast<uint32_t>(value);
         };
-        const uint32_t instances = count(0, 0), vertices = count(1, 0), indices = count(2, double(vertices) * 2);
+        const std::optional<uint32_t> instances = a.empty() || a.at(0).kind == Value::Kind::Undefined
+            ? std::nullopt : std::optional<uint32_t>{count(0, 0)};
+        const uint32_t vertices = count(1, 0), indices = count(2, double(vertices) * 2);
         std::shared_ptr<Material> material;
         if (a.size() >= 4 && a.at(3).kind == Value::Kind::Ref) material = materialArg(store, a.at(3));
+        if (a.size() < 4 || a.at(3).kind == Value::Kind::Undefined) material = std::make_shared<Material>(MaterialType::Basic);
         return std::static_pointer_cast<void>(detail::makeShared<BatchedMesh>(instances, vertices, indices, material));
     };
     const auto id = [](const Value& v) {
@@ -3624,10 +3897,25 @@ void registerBatchedMesh(ClassBinding& b) {
     };
     b.methods["addGeometry"] = [](void* self, const Args& a, Store& store) {
         const auto reserved = [&](std::size_t i) {
-            return i < a.size() && a.at(i).kind == Value::Kind::Number ? int64_t(a.at(i).number) : int64_t{-1};
+            if (i >= a.size() || a.at(i).kind != Value::Kind::Number) return int64_t{-1};
+            const double size = a.at(i).number;
+            if (!(size >= -1 && size <= 4294967295.0) || size != std::floor(size))
+                throw Unsupported{"BatchedMesh reservations must be whole numbers"};
+            return static_cast<int64_t>(size);
         };
         const auto geometry = geometryArg(store, a.at(0));
         return Value::of(double(as<BatchedMesh>(self)->addGeometry(*geometry, reserved(1), reserved(2))));
+    };
+    b.methods["deleteGeometry"] = [id](void* self, const Args& a, Store&) {
+        as<BatchedMesh>(self)->deleteGeometry(id(a.at(0)));
+        return chain();
+    };
+    b.methods["optimize"] = [](void* self, const Args&, Store&) {
+        as<BatchedMesh>(self)->optimize();
+        return chain();
+    };
+    b.methods["getGeometryIdAt"] = [id](void* self, const Args& a, Store&) {
+        return Value::of(double(as<BatchedMesh>(self)->getGeometryIdAt(id(a.at(0)))));
     };
     b.methods["addInstance"] = [id](void* self, const Args& a, Store&) {
         return Value::of(double(as<BatchedMesh>(self)->addInstance(id(a.at(0)))));
@@ -3660,7 +3948,10 @@ void registerBatchedMesh(ClassBinding& b) {
         return Value::of(as<BatchedMesh>(self)->getVisibleAt(id(a.at(0))));
     };
     b.getters["instanceCount"] = [](void* self) { return Value::of(double(as<BatchedMesh>(self)->instanceCount())); };
-    b.getters["maxInstanceCount"] = [](void* self) { return Value::of(double(as<BatchedMesh>(self)->maxInstanceCount)); };
+    b.getters["maxInstanceCount"] = [](void* self) {
+        const auto count = as<BatchedMesh>(self)->maxInstanceCount;
+        return count ? Value::of(double(*count)) : Value::undefined();
+    };
     for (const auto& [name, field] : {std::pair{"perObjectFrustumCulled", &BatchedMesh::perObjectFrustumCulled},
                                       std::pair{"sortObjects", &BatchedMesh::sortObjects}}) {
         b.getters[name] = [field](void* self) { return Value::of(as<BatchedMesh>(self)->*field); };
@@ -3695,7 +3986,33 @@ void registerObject3DBindings(ClassBinding& b) {
     registerObject3D(b);
 }
 
+Value clippingPlaneRefs(Store& store, const std::vector<std::shared_ptr<Plane>>& input) {
+    Args planes;
+    for (const auto& plane : input) {
+        auto ref = store.share("Plane", plane);
+        // A Frustum and planes[0] have one address. share may return the live
+        // Frustum handle. Only alias a verified owner with the same control block.
+        const auto* held = store.find(ref);
+        if (!held || held->ptr.get() != plane.get() || held->ptr.owner_before(plane) || plane.owner_before(held->ptr))
+            throw Unsupported{"clippingPlanes: lost plane owner"};
+        if (held->cls != "Plane") {
+            const auto owner = held->ptr;
+            ref = store.adoptAlias("Plane", plane.get(), owner.get());
+        }
+        planes.push_back(std::move(ref));
+    }
+    return Value::array(std::move(planes));
+}
+
+std::vector<std::shared_ptr<Plane>> clippingPlaneList(const Value& value, Store& store) {
+    std::vector<std::shared_ptr<Plane>> planes;
+    for (const auto& ref : refsOf(value)) planes.push_back(store.shared<Plane>(ref, "Plane"));
+    return planes;
+}
+
 void registerSceneBindings(Registry& classes) {
+    // Standalone dispatchers have no engine-originated events. The adapters retain JS callbacks.
+    classes["EventDispatcher"].ctor = [](const Args&, Store&) { return std::make_shared<EventDispatcher>(); };
     for (const auto* name : {"project", "unproject"}) {
         classes["Vector3"].methods[name] = [name](void* self, const Args& a, Store& store) {
             const auto* camera = dynamic_cast<Camera*>(&objectArg(store, a.at(0)));
@@ -3722,6 +4039,38 @@ void registerSceneBindings(Registry& classes) {
     registerFog(classes["Fog"], false);
     registerFog(classes["FogExp2"], true);
     registerGroup(classes["Group"]);
+    {
+        auto& bundle = classes["BundleGroup"];
+        registerObject3D(bundle);
+        bundle.ctor = [](const Args&, Store&) {
+            return std::static_pointer_cast<void>(std::make_shared<BundleGroup>());
+        };
+        bundle.getters["version"] = [](void* self) { return Value::of(as<BundleGroup>(self)->version); };
+        bundle.setters["version"] = [](void* self, const Value& v) { as<BundleGroup>(self)->version = number(v); };
+        bundle.setters["needsUpdate"] = [](void* self, const Value& v) {
+            as<BundleGroup>(self)->needsUpdate(v.kind == Value::Kind::Bool && v.flag);
+        };
+    }
+    {
+        auto& group = classes["ClippingGroup"];
+        registerObject3D(group);
+        group.ctor = [](const Args&, Store&) { return std::make_shared<ClippingGroup>(); };
+        group.getters["isClippingGroup"] = [](void* self) {
+            return Value::of(dynamic_cast<ClippingGroup*>(as<Object3D>(self)) != nullptr);
+        };
+        for (const auto& [name, field] : std::initializer_list<std::pair<const char*, bool ClippingGroup::*>>{
+                 {"enabled", &ClippingGroup::enabled}, {"clipIntersection", &ClippingGroup::clipIntersection},
+                 {"clipShadows", &ClippingGroup::clipShadows}}) {
+            group.getters[name] = [field](void* self) { return Value::of(as<ClippingGroup>(self)->*field); };
+            group.setters[name] = [field](void* self, const Value& v) { as<ClippingGroup>(self)->*field = flag(v); };
+        }
+        group.members["clippingPlanes"] = [](void* self, const Args&, Store& store) {
+            return clippingPlaneRefs(store, as<ClippingGroup>(self)->clippingPlanes);
+        };
+        group.setters["clippingPlanes"] = [](void* self, const Value& value, Store& store) {
+            as<ClippingGroup>(self)->clippingPlanes = clippingPlaneList(value, store);
+        };
+    }
     registerLayers(classes["Layers"]);
     registerRaycaster(classes["Raycaster"]);
     registerLOD(classes["LOD"]);
@@ -3732,6 +4081,10 @@ void registerSceneBindings(Registry& classes) {
         auto& line = classes[name];
         registerMesh(line);
         line.methods.erase("getVertexPosition");  // three's Line is no Mesh: it has no vertex reader
+        line.methods["computeLineDistances"] = [](void* self, const Args&, Store&) {
+            as<Line>(self)->computeLineDistances();
+            return chain();
+        };
         line.getters.erase("count");
         line.setters.erase("count");
         const bool segments = std::string_view(name) == "LineSegments";
@@ -3770,16 +4123,22 @@ void registerSceneBindings(Registry& classes) {
     }
     auto& sprite = classes["Sprite"];
     registerMesh(sprite);
+    sprite.getters.erase("morphTargetDictionary");
+    sprite.setters.erase("morphTargetDictionary");
+    sprite.getters.erase("__dictionaryRevision");
     sprite.methods.erase("getVertexPosition");  // three's Sprite is no Mesh: it has no vertex reader
     sprite.ctor = [](const Args& a, Store& store) {
         return std::static_pointer_cast<void>(std::make_shared<Sprite>(a.empty() ? nullptr : materialArg(store, a.at(0))));
     };
-    sprite.getters["count"] = [](void* self) { return Value::of(double(as<Sprite>(self)->count)); };
+    sprite.getters["count"] = [](void* self) { return as<Sprite>(self)->missingCount ? Value::undefined() : Value::of(double(as<Sprite>(self)->count)); };
     sprite.setters["count"] = [](void* self, const Value& v) {
         const double n = number(v);
         if (!std::isfinite(n) || n < 0 || n != std::floor(n) || n > UINT32_MAX) throw Unsupported{"Sprite count must be a whole number of instances"};
         as<Sprite>(self)->count = static_cast<uint32_t>(n);
+        as<Sprite>(self)->missingCount = false;
     };
+    nestedMatrix<Sprite>(sprite, "modelViewMatrix", &Sprite::modelViewMatrix);
+    fixedMember(sprite, "modelViewMatrix", memberAliasMethod(&Sprite::modelViewMatrix, "Matrix4"));
     fixedMember(sprite, "center", memberAliasMethod(&Sprite::center, "Vector2"));
     for (int i = 0; i < 2; ++i) {
         const std::string path = i == 0 ? "center.x" : "center.y";
@@ -3796,7 +4155,7 @@ void registerSceneBindings(Registry& classes) {
         std::string error;
         std::shared_ptr<Object3D> copy = cloneSkeleton(objectArg(store, a.at(0)), error);
         if (!copy) throw Unsupported{error};
-        const std::string type(copy->type());
+        const std::string type(bindingType(*copy));
         return store.adopt(type, std::static_pointer_cast<void>(copy));
     };
     registerSkinnedMesh(classes["SkinnedMesh"]);

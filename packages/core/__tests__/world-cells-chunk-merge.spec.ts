@@ -37,7 +37,7 @@ import {
   VirtualShadowNode,
 } from "../src/render/virtual-shadow.js";
 import type { IRendererLike } from "../src/renderer.js";
-import { isStatic } from "../src/static-transform.js";
+import { isStatic, markStatic, staticRoots, unmarkStatic } from "../src/static-transform.js";
 import { type IWorldPackage, WorldCells } from "../src/world.js";
 
 /**
@@ -619,6 +619,22 @@ describe("a hand-placed chunk merged by material", () => {
     world.dispose();
   });
 
+  it("counts an instanced mesh without UVs as kept, because it stays instanced", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const group = new Group();
+    const material = new MeshBasicMaterial();
+    const unmapped = new InstancedMesh(new BoxGeometry().deleteAttribute("uv"), material, 2);
+    group.add(new Mesh(new BoxGeometry(), material), unmapped);
+
+    const { chunk, world } = await attached(group, {});
+
+    expect(unmapped.parent).toBe(chunk);
+    expect(markers()).toEqual([
+      "TN_WORLD_CHUNK_MERGE meshes=2 draws=2 bytes=840 uploaded=0 instancedExpanded=0 keptInstanced=1 shadowDraws=0",
+    ]);
+    world.dispose();
+  });
+
   it("tags every mesh the main pass draws from the chunk as chunks", async () => {
     vi.spyOn(console, "info").mockImplementation(() => undefined);
     const { group } = chunkModel();
@@ -662,6 +678,50 @@ describe("a hand-placed chunk merged by material", () => {
     world.dispose();
   });
 
+  it.each([
+    ["the world is gone", "early", false],
+    ["its upload ends the world", "ends", false],
+    ["its upload throws, with shadow proxies already built", "throws", true],
+  ] as const)("leaves only the caller's own freeze on a model when %s", async (_, when, cast) => {
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { group } = chunkModel();
+    markStatic(group);
+    let uploads = 0;
+    let arrive: (model: Group) => void = () => undefined;
+    stubManifestFetch(oneChunk());
+    const world = await WorldCells.load({
+      budgets,
+      follow: { position: { ...FOLLOW } },
+      loadModel: () =>
+        new Promise<Group>((resolve) => {
+          arrive = resolve;
+        }),
+      prefetchSeconds: 0,
+      ring: 0,
+      shadows: { cast, receive: true },
+      surface,
+      url: "/world/world.json",
+    });
+    world.update({
+      uploadAttributes: () => {
+        uploads += 1;
+        if (when === "throws") throw new Error("upload refused");
+        queueMicrotask(() => world.dispose());
+        return 0;
+      },
+    } as unknown as IRendererLike);
+    await flush();
+    if (when === "early") world.dispose();
+    arrive(group);
+    for (let pass = 0; pass < 20; pass += 1) await flush();
+    expect(uploads > 0).toBe(when !== "early");
+    expect(world.getObjectByName("world-chunk")).toBeUndefined();
+    expect(staticRoots()).toEqual([group]);
+    unmarkStatic(group);
+    world.dispose();
+  });
+
   it("disposes the merged buffers when the chunk's cell is evicted", async () => {
     vi.spyOn(console, "info").mockImplementation(() => undefined);
     const { group } = chunkModel();
@@ -679,6 +739,11 @@ describe("a hand-placed chunk merged by material", () => {
     });
     const merged = meshesIn(await chunkAttached(world));
     expect(merged).toHaveLength(3);
+    // The caller's own freeze inside its cached model outlives this world's.
+    const socket = new Group();
+    group.add(socket);
+    markStatic(socket);
+    expect(staticRoots()).toHaveLength(2);
     const disposed = merged.map((mesh) => vi.spyOn(mesh.geometry, "dispose"));
 
     // Past the hysteresis ring the cell leaves, and the buffers the bake made go with it — they
@@ -692,6 +757,8 @@ describe("a hand-placed chunk merged by material", () => {
     for (const spy of disposed) expect(spy).toHaveBeenCalled();
     expect(world.getObjectByName("world-chunk")).toBeUndefined();
     world.dispose();
+    expect(staticRoots()).toEqual([socket]);
+    unmarkStatic(socket);
   });
 
   it("leaves a chained or morphed mesh exactly where the package put it", async () => {
@@ -834,6 +901,7 @@ describe("a hand-placed chunk merged by material", () => {
         shadows: { cast: true, receive: true },
       });
       const proxies = meshesIn(chunk).filter((mesh) => !mesh.layers.isEnabled(0));
+      const originals = proxies.map((proxy) => proxy.geometry);
       const levels: {
         camera: Camera;
         gates: number[];
@@ -882,6 +950,20 @@ describe("a hand-placed chunk merged by material", () => {
         indices.map(() => 0),
       );
       expect(writes.map((spy) => spy.mock.calls.length)).toEqual(indices.map(() => 0));
+      // X-N10: the owned engine parses JSON at each `groups` read, so a proxy reads it once a call.
+      let groupReads = 0;
+      for (const geometry of originals) {
+        const groups = geometry.groups;
+        Object.defineProperty(geometry, "groups", {
+          configurable: true,
+          get: () => {
+            groupReads += 1;
+            return groups;
+          },
+        });
+      }
+      render(levels[1] as (typeof levels)[number]);
+      expect(groupReads).toBe(proxies.length);
       // A changed level must still update immediately, without invalidating either other level.
       const changed = levels[0] as (typeof levels)[number];
       changed.gates = proxies.map(() => Number.POSITIVE_INFINITY);
