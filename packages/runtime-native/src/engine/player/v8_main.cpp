@@ -25,6 +25,7 @@
 // the names the endpoint's injected input carries.
 #include <libplatform/libplatform.h>
 #include "engine/abi/binding.h"
+#include "engine/foundation/frame_work.h"
 #include "engine/foundation/waste_counters.h"
 #include "engine/scene/object3d.h"
 #include "engine/renderer/render_target_pass.h"
@@ -1977,6 +1978,11 @@ bool V8Game::start(const std::string& path, std::string& error) {
         adapter_->enableGcTelemetry();
         ctx->Global()->Set(ctx, v8str(isolate_, "__THREENATIVE_DEBUG__"), v8::True(isolate_)).Check();
     }
+    ctx->Global()->Set(ctx, v8str(isolate_, "__tnFrameWork"), v8::Function::New(ctx,
+        [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+            const double ms = info.Length() > 0 && info[0]->IsNumber() ? info[0].As<v8::Number>()->Value() : 0;
+            info.GetReturnValue().Set(v8str(info.GetIsolate(), tn::engine::frameWork().report(ms)));
+        }).ToLocalChecked()).Check();
     ctx->Global()->Set(ctx, v8str(isolate_, "__tnEngineCounters"), v8::Function::New(ctx,
         [](const v8::FunctionCallbackInfo<v8::Value>& info) {
             auto* isolate = info.GetIsolate();

@@ -194,6 +194,10 @@ export async function bindWebEngine(
           return totals;
         }
       : counters;
+  // The uploads and shader builds of the last milliseconds, which core reads once after a freeze.
+  if (isWebHostModule(module))
+    (globalThis as { __tnFrameWork?: (ms: number) => string }).__tnFrameWork = (ms) =>
+      module.UTF8ToString(module._tnw_web_frame_work(ms));
   defineTypeFlags(classes);
   defineStorageImages(classes);
   defineObjectDispose(classes);

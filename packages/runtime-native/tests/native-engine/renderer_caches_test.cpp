@@ -1,4 +1,5 @@
 #include "check.h"
+#include "engine/foundation/frame_work.h"
 #include "engine/foundation/waste_counters.h"
 #include "engine/renderer/geometry_cache.h"
 #include "engine/renderer/compute.h"
@@ -645,6 +646,36 @@ void compileReachesOffScreenDraws() {
     std::printf("compile off screen: %llu pipelines compiled by the turn\n",
                 static_cast<unsigned long long>(renderer.pipelines().compiles() - warmed));
     CHECK(renderer.pipelines().compiles() == warmed);
+}
+
+// A freeze asks which object went up and whose shader was built: the first frame of a named mesh says both, a
+// frame that draws the same scene again says nothing.
+void frameWorkNamesTheObject() {
+    CompileDevice d;
+    CHECK(d.device != nullptr);
+    if (!d.device) return;
+    Renderer renderer(d.instance, d.device, d.queue, d.events);
+    renderer.setSize(32, 32);
+    RenderDatabase database;
+    Scene scene;
+    PerspectiveCamera camera;
+    camera.position.z = 8;
+    Mesh wall(makeBoxGeometry(), std::make_shared<Material>(MaterialType::Standard));
+    wall.name = "hedge\trow";  // a tab in a name must not add a field
+    scene.add(wall);
+    database.render(renderer, scene, camera);
+    const std::string first = frameWork().report(60000);
+    std::printf("frame work:\n%s", first.c_str());
+    const auto row = [](const std::string& report, const std::string& kind) {
+        const auto at = report.find(kind + "\t");
+        return at == std::string::npos ? std::string{} : report.substr(at, report.find('\n', at) - at);
+    };
+    CHECK(row(first, "geometry").ends_with("\thedge row"));
+    CHECK(row(first, "shader").ends_with("\thedge row"));
+    CHECK(frameWork().unnamed() == nullptr);
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    database.render(renderer, scene, camera);
+    CHECK(frameWork().report(20).empty());
 }
 
 // A render target draws on a sibling renderer. It shares the device's pipeline and layout caches, so
@@ -1307,7 +1338,7 @@ void recentBindGroups() {
     groups.clear();
 }
 
-TN_TEST_MAIN({"attribute_disposal_lifetime", attributeDisposalLifetime}, {"sync_creates_counted", syncCreatesCounted}, {"compile_reaches_off_screen", compileReachesOffScreenDraws}, {"geometry", geometry}, {"geometry_trickle", geometryTrickle}, {"geometry_trickle_never_waits", geometryTrickleNeverWaits}, {"geometry_usage_union", geometryUsageUnion}, {"pipelines", pipelines}, {"sibling_pipelines", siblingSharesPipelines}, {"sibling_texture_change", siblingTextureChangeSettles}, {"texture_update_in_place", textureUpdateInPlace}, {"texture_update_reallocates", textureUpdateReallocates}, {"compile_before_render", compileBeforeRender}, {"init_texture", initializeTexture}, {"recent_bind_groups", recentBindGroups}, {"line_depth_bias", lineDepthBias}
+TN_TEST_MAIN({"attribute_disposal_lifetime", attributeDisposalLifetime}, {"sync_creates_counted", syncCreatesCounted}, {"frame_work_names_the_object", frameWorkNamesTheObject}, {"compile_reaches_off_screen", compileReachesOffScreenDraws}, {"geometry", geometry}, {"geometry_trickle", geometryTrickle}, {"geometry_trickle_never_waits", geometryTrickleNeverWaits}, {"geometry_usage_union", geometryUsageUnion}, {"pipelines", pipelines}, {"sibling_pipelines", siblingSharesPipelines}, {"sibling_texture_change", siblingTextureChangeSettles}, {"texture_update_in_place", textureUpdateInPlace}, {"texture_update_reallocates", textureUpdateReallocates}, {"compile_before_render", compileBeforeRender}, {"init_texture", initializeTexture}, {"recent_bind_groups", recentBindGroups}, {"line_depth_bias", lineDepthBias}
 #ifdef TN_TEST_PIPELINE_WORKERS
     , {"failed_ticket", failedTicket}, {"synchronous_adoption", synchronousAdoption},
     {"shutdown_queue", shutdownQueue}, {"nonstandard_exception", nonStandardException},

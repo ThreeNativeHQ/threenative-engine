@@ -42,6 +42,7 @@ type HostCall =
   | "_tnw_web_poll"
   | "_tnw_web_error"
   | "_tnw_web_adapter"
+  | "_tnw_web_frame_work"
   | "_tnw_web_resize"
   | "_tnw_web_render"
   | "_tnw_web_prepare_environment"

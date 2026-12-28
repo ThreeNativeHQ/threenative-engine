@@ -1,4 +1,5 @@
 #include "geometry_cache.h"
+#include "engine/foundation/frame_work.h"
 #include "engine/foundation/waste_counters.h"
 
 #include <algorithm>
@@ -10,6 +11,8 @@ namespace tn::engine {
 
 // One write of `trickle`. A browser stages a larger one in memory of its own (gpu_resources.cpp, kInitialWriteBytes).
 constexpr uint64_t kPartBytes = 128u << 10;
+// A write from this size on is noted for the freeze report. A smaller one is a normal frame's, which reads no clock.
+constexpr uint64_t kNotedBytes = 64u << 10;
 
 // GPU buffer writes are whole 4-byte words. A range is widened to words; a final partial word
 // (an odd-count uint16 index buffer) goes up through a zero-padded copy, never dropped.
@@ -18,12 +21,15 @@ void GeometryCache::upload(Handle buffer, const BufferStore& store, uint64_t off
     const uint64_t end = std::min<uint64_t>(offset + size, store.byteLength());
     if (end <= begin) return;
     const uint64_t whole = (end - begin) & ~uint64_t{3};
+    const bool noted = end - begin >= kNotedBytes;
+    const auto started = noted ? FrameWork::Clock::now() : FrameWork::Clock::time_point{};
     if (whole) gpu_.writeBuffer(buffer, begin, store.data() + begin, whole);
     if (const uint64_t tail = (end - begin) - whole) {
         uint8_t word[4] = {};
         std::memcpy(word, store.data() + begin + whole, tail);
         gpu_.writeBuffer(buffer, begin + whole, word, 4);
     }
+    if (noted) frameWork().note(FrameWork::Kind::Geometry, started, end - begin, {}, &store);
     stats_.bytesUploaded += end - begin;
     waste::debugAdd(waste::counters().attributeUploadBytes, whole + ((end - begin) != whole ? 4 : 0));
 }
@@ -77,6 +83,7 @@ Handle GeometryCache::sync(BufferStore& store, uint32_t usage, bool compiling) {
     if (isNew) {
         if (betweenUploads) betweenUploads();
         // The union, so a copy re-created for another reason keeps every usage an earlier caller asked for.
+        const auto started = FrameWork::Clock::now();
         const WGPUBufferUsage created = e.usage | usage | WGPUBufferUsage_CopyDst;
         e.buffer = gpu_.createBuffer(byteLength == 0 ? 4 : byteLength, created,
                                      static_cast<const BufferStore&>(store).data(), store.byteLength());
@@ -88,6 +95,7 @@ Handle GeometryCache::sync(BufferStore& store, uint32_t usage, bool compiling) {
                                      std::to_string(byteLength) + " bytes for a geometry attribute of " +
                                      std::to_string(store.count()) + " items");
         }
+        frameWork().note(FrameWork::Kind::Geometry, started, store.byteLength(), {}, &store);
         e.usage = created;
         e.byteLength = byteLength;
         e.epoch = store.epoch();

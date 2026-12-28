@@ -880,6 +880,7 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
         upload();
         textures_->frameUploadBytes += textures_->uploadBytes - before;
         textures_->frameUploadTime += std::chrono::steady_clock::now() - started;
+        frameWork().note(FrameWork::Kind::Texture, started, textures_->uploadBytes - before, texture.name);
     };
     const bool reuse = record.texture != nullptr && record.key == key && key.updatesInPlace();
     if (!reuse) {

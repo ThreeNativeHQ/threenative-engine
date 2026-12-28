@@ -2,7 +2,10 @@
 
 // Which shader and pipeline work ran, where, and whether it burned CPU or waited: a synchronous driver compile holds
 // the frame that asked for it, and Dawn's device lock makes a thread wait with no CPU at all (wall above CPU).
-// Off unless the player prints frame metrics; the web build compiles it to nothing.
+// Off unless the player prints frame metrics; the web build compiles it to nothing. The builds that hold a frame are
+// noted for the freeze report in every build (frame_work.h).
+
+#include "engine/foundation/frame_work.h"
 
 #include <webgpu/webgpu.h>
 
@@ -11,6 +14,7 @@
 #include <cstdint>
 #include <mutex>
 #include <source_location>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -40,13 +44,17 @@ public:
     }
 
     explicit CompileMeter(const char* kind, std::source_location at = std::source_location::current())
+        // A module is parsed inside a program build, which counts it already.
+        : holdsFrame_(!onWorker() && std::string_view(kind) != "module"), wall_(std::chrono::steady_clock::now())
 #ifdef __EMSCRIPTEN__
-    { (void)kind; (void)at; }
+    { (void)at; }
+    ~CompileMeter() { note(); }
 #else
-        : kind_(enabled().load(std::memory_order_relaxed) ? kind : nullptr), at_(at) {
-        if (kind_) { wall_ = std::chrono::steady_clock::now(); cpu_ = cpuMs(); }
+        , kind_(enabled().load(std::memory_order_relaxed) ? kind : nullptr), at_(at) {
+        if (kind_) cpu_ = cpuMs();
     }
     ~CompileMeter() {
+        note();
         if (!kind_) return;
         const double wall = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wall_).count();
         const double cpu = cpuMs() - cpu_;
@@ -58,6 +66,11 @@ public:
     CompileMeter& operator=(const CompileMeter&) = delete;
 
 private:
+    void note() const {
+        if (holdsFrame_) frameWork().note(FrameWork::Kind::Shader, wall_, 0, {}, &FrameWork::kDraw);
+    }
+    bool holdsFrame_;
+    std::chrono::steady_clock::time_point wall_;
     static std::mutex& mutex() { static std::mutex m; return m; }
     static std::vector<CompileSample>& samples() { static std::vector<CompileSample> all; return all; }
 #ifndef __EMSCRIPTEN__
@@ -70,7 +83,6 @@ private:
     }
     const char* kind_;
     std::source_location at_;
-    std::chrono::steady_clock::time_point wall_;
     double cpu_ = 0;
 #endif
 };
