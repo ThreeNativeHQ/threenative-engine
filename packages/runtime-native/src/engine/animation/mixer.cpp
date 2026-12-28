@@ -343,7 +343,8 @@ void PackedPose::evaluate(double t) {
         const double *a = from_.data() + target.at, *b = to_.data() + target.at;
         if (target.slot % 3 == 0) slerpFlat(target.to, a, b, alpha);
         else
-            for (int k = 0; k < 3; ++k) target.to[k] = a[k] * (1 - alpha) + b[k] * alpha;
+            // A bone at rest keeps its exact bits: the blend of two equal keys can round, and that reads as a move.
+            for (int k = 0; k < 3; ++k) target.to[k] = a[k] == b[k] ? a[k] : a[k] * (1 - alpha) + b[k] * alpha;
     }
 }
 

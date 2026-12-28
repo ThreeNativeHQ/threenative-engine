@@ -211,6 +211,30 @@ void mixerCase() {
 }
 
 // What JavaScript reads is the keys; an edit turns that one track into an ordinary one.
+// A bone at rest reads the same bits at every time. A last digit that wanders marks it moved, and its
+// matrices and shadows are redone each frame.
+void restCase() {
+    const Source& s = source();
+    if (s.packed.empty()) return;
+    std::size_t resting = 0;
+    for (const KeyframeTrack& track : s.packed) {
+        const std::vector<double> keys = track.keyValues();
+        const std::size_t size = track.valueSize();
+        bool still = true;
+        for (std::size_t i = size; i < keys.size(); ++i) still = still && keys[i] == keys[i - size];
+        if (!still) continue;
+        ++resting;
+        PackedPose pose(track.packed);
+        std::vector<double> out(size);
+        pose.setTarget(track.slot, out.data());
+        for (int step = 0; step < 997; ++step) {
+            pose.evaluate(track.lastTime() * step / 996);
+            CHECK(std::equal(out.begin(), out.end(), keys.begin()));
+        }
+    }
+    CHECK(resting > 0);
+}
+
 void editCase() {
     const Source& s = source();
     if (s.packed.empty()) return;
@@ -406,5 +430,5 @@ void gltfCase() {
 
 } // namespace
 
-TN_TEST_MAIN({"pose", poseCase}, {"mixer", mixerCase}, {"edit", editCase}, {"shared_property", sharedPropertyCase}, {"cloned_track", clonedTrackCase},
+TN_TEST_MAIN({"pose", poseCase}, {"mixer", mixerCase}, {"rest", restCase}, {"edit", editCase}, {"shared_property", sharedPropertyCase}, {"cloned_track", clonedTrackCase},
              {"corrupt", corruptCase}, {"gltf", gltfCase})
