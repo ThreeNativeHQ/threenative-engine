@@ -155,10 +155,12 @@ it("serves what a cook wrote before any Vite watch event, on the first cook and 
   await server.listen();
   const read = async (name: string) =>
     (await fetch(new URL(`shared/images/${name}`, server?.resolvedUrls?.local[0]))).text();
-  expect(await read("first.jpg")).toBe("first.jpg");
+  // Vite lists an announced file after its plugins have heard of it, a few milliseconds later. With its
+  // watcher off, a file that nobody announced never arrives.
+  await expect.poll(() => read("first.jpg")).toBe("first.jpg");
   await cook("second.jpg");
   onChange?.({ compiled: ["ship.glb"], failed: [] });
-  expect(await read("second.jpg")).toBe("second.jpg");
+  await expect.poll(() => read("second.jpg")).toBe("second.jpg");
 }, 20_000);
 
 it("serves a cold-cooked WorldProbe chunk before any Vite watch events", async () => {
