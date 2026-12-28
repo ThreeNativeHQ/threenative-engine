@@ -38,7 +38,7 @@ interface IGlbJson {
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const req = createRequire(path.join(repo, "packages/procedural-environment/package.json"));
 // sharp is a dependency of @threenative/procedural-environment, not the repo root.
-const sharp = req("sharp") as typeof import("sharp");
+const sharp = req("sharp");
 const args = process.argv.slice(2);
 function arg(name: string): string | undefined {
   const index = args.indexOf(`--${name}`);
@@ -66,7 +66,7 @@ function parseGlb(bytes: Buffer): {
     throw new Error("not a glTF 2.0 GLB");
   let offset = 12;
   let json: IGlbJson | undefined;
-  let bin = Buffer.alloc(0);
+  let bin: Buffer = Buffer.alloc(0);
   const chunks: { type: number; data: Buffer }[] = [];
   while (offset + 8 <= bytes.length) {
     const length = bytes.readUInt32LE(offset);

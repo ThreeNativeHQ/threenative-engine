@@ -265,8 +265,11 @@ function uniformSource(material: ShaderMaterial): UniformSource {
   };
 }
 
-const engineMatrix = (Reflect.get(tsl, "instanceMatrix") ??
-  (Reflect.get(tsl, "__tnTsl") as Record<string, unknown> | undefined)?.instanceMatrix) as
+/** A node that only one of the two engines exports, or `undefined`. */
+const optionalNode = (name: string): unknown => (name in tsl ? Reflect.get(tsl, name) : undefined);
+
+const engineMatrix = (optionalNode("instanceMatrix") ??
+  (optionalNode("__tnTsl") as Record<string, unknown> | undefined)?.instanceMatrix) as
   | (() => unknown)
   | undefined;
 

@@ -149,7 +149,7 @@ const clipHashes = new WeakMap<
  * Reading the values of one decodes it, and keeping them would undo what compressing it saved.
  */
 function trackContent(track: KeyframeTrack): TrackContent {
-  return (track as { packedKey?: string }).packedKey ?? track.values;
+  return (track as { __packedKey?: string }).__packedKey ?? track.values;
 }
 
 function sameContent(a: TrackContent, b: TrackContent | undefined): boolean {

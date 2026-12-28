@@ -1,7 +1,7 @@
 // `threenative()` (PRD-915): every Vite plugin and dev-server default the kits share, in one call.
 // A kit's `vite.config.ts` names only what is its own (React, Tailwind); a new piece of plumbing
 // lands here once instead of being stamped into sixteen configs and every game made from them.
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { type IAssetLibraryOptions, createAssetLibraryPlugin } from "./asset-library/plugin.js";
@@ -28,7 +28,18 @@ interface IDevServer {
     readonly logger: { info(message: string): void; error(message: string): void };
   };
   readonly ws: { send(payload: { type: "full-reload" }): void };
+  readonly watcher?: { emit(event: "add", file: string): unknown };
   readonly httpServer?: { once(event: "close", listener: () => void): unknown } | null;
+}
+
+/**
+ * Vite serves a `public/` file only once its watcher has named it, and answers any other request with
+ * the page. The watcher runs behind a cook on a loaded machine, so the cook names its files itself.
+ */
+function announcePublicFiles({ config: { publicDir }, watcher }: IDevServer): void {
+  if (watcher === undefined || !existsSync(publicDir)) return;
+  for (const entry of readdirSync(publicDir, { recursive: true, withFileTypes: true }))
+    if (entry.isFile()) watcher.emit("add", path.join(entry.parentPath, entry.name));
 }
 
 /**
@@ -56,7 +67,9 @@ export function createAssetsWatchPlugin() {
         cwd: server.config.root,
         runtimeDecoders: webRuntimeDecoders(config),
         onChange: ({ compiled }) => {
-          if (compiled.length > 0) server.ws.send({ type: "full-reload" });
+          if (compiled.length === 0) return;
+          announcePublicFiles(server);
+          server.ws.send({ type: "full-reload" });
         },
       });
       server.httpServer?.once("close", () => handle.close());
@@ -69,6 +82,7 @@ export function createAssetsWatchPlugin() {
       // navigation. A consumer that only needs to know the cook finished, such as a kit bake script,
       // waits for this log line instead of for the server.
       await handle.ready;
+      announcePublicFiles(server);
       server.config.logger.info("threenative assets: first cook settled");
     },
   };

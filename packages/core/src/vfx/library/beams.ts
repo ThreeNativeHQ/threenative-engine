@@ -367,7 +367,7 @@ const SUSTAINED_ARC = {
 /**
  * A sustained lightning effect with branching currents linking the source to a target, suited to ongoing electric attacks.
  * @situation a sustained lightning effect with branching currents linking the source to a target, suited to ongoing electric attacks
- * @situation a beam, sustained arc: sustained arc lightning
+ * @situation a lightning beam that links two characters, such as a caster and a target
  * @constraint It loops until `extinguish()`. `hit(point, normal)` plays its contact. `connect(from, to)` places its two ends. `controls` holds `setLayer`.
  * @constraint The donor adds a bloom or refraction pass of its own here. Core draws the effect without it: turn on the bloom of the game for the same halo.
  * @override size, speed, seed, lifetime

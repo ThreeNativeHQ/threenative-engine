@@ -13829,7 +13829,7 @@
 "signature": "export function createSustainedArc( overrides: LibraryOverrides<typeof SUSTAINED_ARC> = { … }",
 "situations": [
 "a sustained lightning effect with branching currents linking the source to a target, suited to ongoing electric attacks",
-"a beam, sustained arc: sustained arc lightning"
+"a lightning beam that links two characters, such as a caster and a target"
 ],
 "source": "node_modules/@threenative/core/src/vfx/library/beams.ts",
 "summary": "A sustained lightning effect with branching currents linking the source to a target, suited to ongoing electric attacks.",
