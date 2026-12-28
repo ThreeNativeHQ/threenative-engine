@@ -35,7 +35,7 @@ describe("RigPreparation with a compressed clip", () => {
     let reads = 0;
     let packedKey: string | undefined = "acl:1:0";
     Object.defineProperties(track, {
-      packedKey: { get: () => packedKey },
+      __packedKey: { get: () => packedKey },
       values: {
         get: () => {
           reads += 1;

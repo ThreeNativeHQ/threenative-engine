@@ -1050,7 +1050,8 @@ describe("SeedThree package provenance and documentation", () => {
       devDependencies: Record<string, string>;
     };
     expect(packageJson.files).toContain("LICENSES");
-    expect(packageJson.files).toContain("vendor/seedthree");
+    // `dist` bundles the donor generators, so their source would ship 1 MB twice.
+    expect(packageJson.files).not.toContain("vendor/seedthree");
     expect(packageJson.files.some((entry) => entry.includes(".seedthree-assets"))).toBe(false);
     expect(packageJson.dependencies).toHaveProperty("three");
     expect(packageJson.dependencies).toHaveProperty("sharp");
