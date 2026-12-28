@@ -29,6 +29,8 @@ const MAX_BODY = 256 * 1024;
 const TOP = 10;
 /** Share of a slow frame's largest part from which one function is worth naming as the place to change. */
 const SLOW_FN_SHARE = 0.25;
+/** The gap from which the page reports a freeze: `FREEZE_MS` of the core. */
+const FREEZE_MS = 50;
 const NO_BRANCH = "no branch";
 const FEWER_DRAWS =
   "fewer separate draws: bake still scenery with mergeByMaterialAsync and repeat models with InstancedModel";
@@ -244,7 +246,10 @@ function causesOf(rows: readonly IRow[]): { causes: ICause[]; busy: IRow[]; nois
       worst: all.reduce((worst, row) => ((row.ms ?? 0) > (worst.ms ?? 0) ? row : worst)),
     });
   }
-  return { causes: causes.sort((a, b) => b.total - a.total), busy, noisy };
+  // Only what is over the limit counts: else many freezes just above it push a long one out of the report.
+  const lost = ({ rows: all, total, worst }: ICause): number =>
+    worst.slow === true ? total : total - FREEZE_MS * timesOf(all);
+  return { causes: causes.sort((a, b) => lost(b) - lost(a)), busy, noisy };
 }
 
 const timesOf = (rows: readonly IRow[]): number =>
@@ -315,7 +320,7 @@ function markdown(root: string, rows: readonly IRow[], branch: string, main: Rea
   // What a player sees as a stop comes first; a slow place is felt less, and what has no cause cannot be fixed yet.
   const named = open.filter(({ worst }) => worst.noCause !== true);
   const freezes = named.filter(({ worst }) => worst.slow !== true).slice(0, TOP);
-  if (freezes.length > 0) lines.push("", "## Freezes, by the time lost");
+  if (freezes.length > 0) lines.push("", "## Freezes, by the time lost above 50 ms");
   freezes.forEach(entry);
   const slow = named.filter(({ worst }) => worst.slow === true).slice(0, TOP / 2);
   if (slow.length > 0) lines.push("", "## Slow places");

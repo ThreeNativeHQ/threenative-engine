@@ -232,6 +232,16 @@ describe("the freeze report", () => {
     expect(report()).not.toMatch(/### 2\.|## No cause found|plainHouses|dress/u);
   });
 
+  it("puts one long freeze before many that are barely over the limit", async () => {
+    const wait = { cause: "unsampled", events: [], idleMs: 0, unsampledMs: 0 };
+    const short = freeze({ ...wait, gapMs: 60, phase: { ms: 50, name: "render" } });
+    await createFreezeStore(root, host).add(
+      batch({ freezes: [short, short, short, short, freeze()] }),
+    );
+    expect(report()).toContain("### 1. NEW, from this branch: 196 ms worst, 1 times, 196 ms total");
+    expect(report()).toContain("### 2. NEW, from this branch: 60 ms worst, 4 times, 240 ms total");
+  });
+
   it("lists the game's function that held the freeze once, with what ran inside it", async () => {
     const at = (name: string, line: number, ms: number) => ({
       line,
