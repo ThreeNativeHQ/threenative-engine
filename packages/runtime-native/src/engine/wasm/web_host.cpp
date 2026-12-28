@@ -672,7 +672,12 @@ void applyOutput() {
 /** The next part of `compilation`, if its turn has come. All compilations share the turns. */
 void compilePart(Compilation& compilation) {
     if (pageInUse && emscripten_get_now() - partEnded < kPartMs) return;
+    const bool newPost = postChanged;
     applyOutput();
+    if (pageInUse && newPost) {  // a new post graph took 0.25 s on a slow PC: that is a part of its own
+        partEnded = emscripten_get_now();
+        return;
+    }
     auto& [parts, root, camera, scene] = *compilation.rest;
     const bool last = parts.step(*renderer, *static_cast<Object3D*>(root.get()), *static_cast<Camera*>(camera.get()),
                                  static_cast<Object3D*>(scene.get()), surfaceFormat,
