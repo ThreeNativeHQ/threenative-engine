@@ -2,6 +2,7 @@ import {
   Euler,
   Matrix4,
   MeshBasicMaterial,
+  Object3D,
   PerspectiveCamera,
   PlaneGeometry,
   Vector3,
@@ -187,6 +188,24 @@ describe("SpriteBatch3D", () => {
     expect(maxDifference(lights.subarray(0, expected.count * 3), expected.lights)).toBeLessThan(
       1e-5,
     );
+  });
+
+  it("faces a camera that moved after its last matrix update, also below a parent", () => {
+    const rig = new Object3D();
+    const camera = new PerspectiveCamera();
+    rig.add(camera);
+    rig.updateMatrixWorld(true);
+    rig.rotation.y = Math.PI / 2;
+    const batch = new SpriteBatch3D({
+      geometry: new PlaneGeometry(),
+      material: new MeshBasicMaterial(),
+      capacity: 1,
+    });
+    batch.begin(camera);
+    batch.put(0, 0, 0, 1, 1, 0, 1, 1);
+    batch.flush();
+    const matrix = batch.instanceMatrix.array as Float32Array;
+    expect(maxDifference(matrix.subarray(8, 11), [1, 0, 0])).toBeLessThan(1e-6);
   });
 
   it("ignores alpha below 0.01 and sprites past capacity", () => {

@@ -100,9 +100,9 @@ type FillSpritesHook = (
   rows: number,
   sorted: boolean,
   camera: Float64Array,
-  light: Float64Array | null,
+  way: Float64Array | null,
   cell: InstancedBufferAttribute,
-  lightAttribute: InstancedBufferAttribute | null,
+  ways: InstancedBufferAttribute | null,
 ) => void;
 
 /**
@@ -118,9 +118,9 @@ export function fillSprites(
   rows: number,
   sorted: boolean,
   camera: Float64Array,
-  light: Float64Array | null,
+  way: Float64Array | null,
   cell: InstancedBufferAttribute,
-  lightAttribute: InstancedBufferAttribute | null,
+  ways: InstancedBufferAttribute | null,
 ): boolean {
   const hook = (mesh as { readonly [FILL_SPRITES_HOOK]?: unknown })[FILL_SPRITES_HOOK];
   if (typeof hook !== "function") return false;
@@ -132,9 +132,9 @@ export function fillSprites(
     rows,
     sorted,
     camera,
-    light,
+    way,
     cell,
-    lightAttribute,
+    ways,
   );
   return true;
 }

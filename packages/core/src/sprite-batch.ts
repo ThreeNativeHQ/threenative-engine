@@ -96,36 +96,12 @@ export class SpriteBatch3D extends InstancedMesh {
       throw new Error("SpriteBatch3D.begin requires a camera.");
     this.#count = 0;
     const view = this.#camera;
-    if (copyMatrixWorld(camera, this.#view)) {
-      const elements = this.#view.elements;
-      view[0] = elements[0] as number;
-      view[1] = elements[1] as number;
-      view[2] = elements[2] as number;
-      view[3] = elements[4] as number;
-      view[4] = elements[5] as number;
-      view[5] = elements[6] as number;
-      view[6] = elements[8] as number;
-      view[7] = elements[9] as number;
-      view[8] = elements[10] as number;
-      view[9] = elements[12] as number;
-      view[10] = elements[13] as number;
-      view[11] = elements[14] as number;
-    } else {
-      this.#view.makeRotationFromQuaternion(camera.quaternion);
-      const elements = this.#view.elements;
-      view[0] = elements[0] as number;
-      view[1] = elements[1] as number;
-      view[2] = elements[2] as number;
-      view[3] = elements[4] as number;
-      view[4] = elements[5] as number;
-      view[5] = elements[6] as number;
-      view[6] = elements[8] as number;
-      view[7] = elements[9] as number;
-      view[8] = elements[10] as number;
-      view[9] = camera.position.x;
-      view[10] = camera.position.y;
-      view[11] = camera.position.z;
-    }
+    // The camera can have moved since its last update.
+    camera.updateWorldMatrix(true, false);
+    if (!copyMatrixWorld(camera, this.#view)) this.#view.copy(camera.matrixWorld);
+    const elements = this.#view.elements;
+    for (let axis = 0; axis < 4; axis += 1)
+      for (let k = 0; k < 3; k += 1) view[axis * 3 + k] = elements[axis * 4 + k] as number;
     const light = this.#light;
     if (light !== undefined) {
       this.#way[0] =
