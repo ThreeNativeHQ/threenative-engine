@@ -15,7 +15,6 @@ import {
   InstancedBufferAttribute,
   InstancedBufferGeometry,
   type InstancedMesh,
-  InterleavedBufferAttribute,
   Matrix3,
   Matrix4,
   Mesh,
@@ -253,15 +252,13 @@ const engineMatrix = (Reflect.get(tsl, "instanceMatrix") ??
   | (() => unknown)
   | undefined;
 
-/** The matrix of the drawn instance: the owned engine binds it, and stock three reads the attribute. */
-function instanceMatrix(mesh: InstancedMesh): unknown {
-  if (engineMatrix !== undefined) return engineMatrix();
-  const column = (offset: number) =>
-    tsl.instancedDynamicBufferAttribute(
-      new InterleavedBufferAttribute(mesh.instanceMatrix as never, 4, offset) as never,
-    );
-  return tsl.mat4(column(0) as never, column(4) as never, column(8) as never, column(12) as never);
-}
+/** The matrix of the drawn instance: the owned engine binds it, and stock three refers to the attribute. */
+const instanceMatrix = (): unknown =>
+  engineMatrix?.() ??
+  (Reflect.get(tsl, "referenceAttribute") as (name: string, type: string) => unknown)(
+    "instanceMatrix",
+    "mat4",
+  );
 
 /** Parsed once per text: every instance of an effect shares its shaders. */
 const parsed = new Map<string, IUnit>();
@@ -395,7 +392,7 @@ function build(mesh: Mesh, material: ShaderMaterial): void {
     attribute: (name, type) => tsl.attribute(name, type as never),
     points: mesh instanceof PointQuads,
     blend: blendOf(material),
-    instance: instanced ? () => instanceMatrix(mesh as InstancedMesh) : undefined,
+    instance: instanced ? instanceMatrix : undefined,
   });
   material.vertexNode = made.vertex as never;
   material.colorNode = made.color as never;

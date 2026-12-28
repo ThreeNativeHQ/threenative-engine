@@ -63,6 +63,7 @@ export function createFireExplosion(
 const ENERGY_BURST = {
   name: "energy-burst",
   reach: 4.1,
+  floor: -1.4,
   seed: 128618,
   loops: false,
   moves: ["hit"],
@@ -111,6 +112,7 @@ export function createEnergyBurst(
 const SHOCKWAVE = {
   name: "shockwave",
   reach: 3.4,
+  floor: -1.4,
   seed: 137805,
   loops: false,
   moves: ["hit"],
@@ -157,6 +159,7 @@ export function createShockwave(
 const ICE_BURST = {
   name: "ice-shatter",
   reach: 5.2,
+  floor: -1.4,
   seed: 146992,
   loops: false,
   moves: ["hit"],
@@ -205,6 +208,7 @@ export function createIceBurst(
 const FLAME_SURGE = {
   name: "flame-surge",
   reach: 2.3,
+  floor: -1.4,
   seed: 302119,
   loops: false,
   moves: ["hit"],
@@ -252,6 +256,7 @@ export function createFlameSurge(
 const THUNDER_STRIKE = {
   name: "thunder-strike",
   reach: 7.5,
+  floor: -1.4,
   seed: 332140,
   loops: false,
   moves: ["hit"],
@@ -297,6 +302,7 @@ export function createThunderStrike(
 const TIDAL_SURGE = {
   name: "tidal-surge",
   reach: 4.3,
+  floor: -1.4,
   seed: 382175,
   loops: false,
   moves: ["hit"],
@@ -342,6 +348,7 @@ export function createTidalSurge(
 const ASTRAL_CONVERGENCE = {
   name: "astral-convergence",
   reach: 2.7,
+  floor: -1.4,
   seed: 402189,
   loops: false,
   moves: ["hit"],

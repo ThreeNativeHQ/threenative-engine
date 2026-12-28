@@ -14551,6 +14551,7 @@
 "aliases": [],
 "constraints": [
 "Make one with its factory, such as `createEnergyShield`.",
+"An effect with a ground part has its ground at its origin: place it at the height of the floor.",
 "Its first creation builds the shaders. For a spell that the player casts often, keep one effect and call `reset()`.",
 "A new effect with the same seed plays the same frames. `reset()` and a seek back may draw a new variation, as each cast does in the donor.",
 "A move that the effect does not have throws `TN_VFX_LIBRARY`. The factory of each effect lists its moves."

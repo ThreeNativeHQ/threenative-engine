@@ -5,6 +5,7 @@ import { basePlain, energyTornado } from "./modules.js";
 const WIND_VORTEX = {
   name: "wind-vortex",
   reach: 4.5,
+  floor: -1.4,
   seed: 156179,
   loops: true,
   moves: ["hit"],
@@ -51,6 +52,7 @@ export function createWindVortex(
 const DUST_DEVIL = {
   name: "dust-devil",
   reach: 4.8,
+  floor: -1.4,
   seed: 165366,
   loops: true,
   moves: ["hit"],
@@ -97,6 +99,7 @@ export function createDustDevil(
 const FIRE_VORTEX = {
   name: "fire-vortex",
   reach: 5.2,
+  floor: -1.4,
   seed: 174553,
   loops: true,
   moves: ["hit"],
@@ -143,6 +146,7 @@ export function createFireVortex(
 const ENERGY_VORTEX = {
   name: "energy-vortex",
   reach: 5.0,
+  floor: -1.4,
   seed: 183740,
   loops: true,
   moves: ["hit"],

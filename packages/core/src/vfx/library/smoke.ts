@@ -5,6 +5,7 @@ import { basePlain } from "./modules.js";
 const SMOKE_COLUMN = {
   name: "smoke-column",
   reach: 3.2,
+  floor: -1.4,
   seed: 192927,
   loops: true,
   moves: ["hit"],
@@ -50,6 +51,7 @@ export function createSmokeColumn(
 const GROUND_FOG = {
   name: "ground-fog",
   reach: 3.1,
+  floor: -1.4,
   seed: 202114,
   loops: true,
   moves: ["hit"],
@@ -95,6 +97,7 @@ export function createGroundFog(
 const STEAM_JET = {
   name: "steam-jet",
   reach: 3.0,
+  floor: -1.4,
   seed: 211301,
   loops: true,
   moves: ["hit"],
@@ -140,6 +143,7 @@ export function createSteamJet(
 const SMOKE_PUFF = {
   name: "smoke-puff",
   reach: 2.4,
+  floor: -1.4,
   seed: 220488,
   loops: false,
   moves: ["hit"],

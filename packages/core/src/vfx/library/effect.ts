@@ -28,6 +28,8 @@ export interface ILibraryEntry {
   readonly name: string;
   /** Metres across, measured over the whole life of the stock effect. */
   readonly reach: number;
+  /** Where the donor draws the floor under its origin. The effect stands with that floor at 0. */
+  readonly floor?: number;
   readonly seed: number;
   readonly loops: boolean;
   /** The game functions that this effect answers to, by their donor names. */
@@ -147,6 +149,7 @@ function vectorOf(effect: string, name: string, point: Point): Vector3 {
  * @situation replay, stop, recolour, aim or attach a stylized spell effect while the game runs
  * @situation know when a one-shot spell effect has finished, to remove it or to play it again
  * @constraint Make one with its factory, such as `createEnergyShield`.
+ * @constraint An effect with a ground part has its ground at its origin: place it at the height of the floor.
  * @constraint Its first creation builds the shaders. For a spell that the player casts often, keep one effect and call `reset()`.
  * @constraint A new effect with the same seed plays the same frames. `reset()` and a seek back may draw a new variation, as each cast does in the donor.
  * @constraint A move that the effect does not have throws `TN_VFX_LIBRARY`. The factory of each effect lists its moves.
@@ -173,7 +176,9 @@ export class LibraryEffect<E extends ILibraryEntry = ILibraryEntry> extends Volu
     this.#random = { at: seed };
     this.#scale = this.#sizeOf(options);
     this.#donor = randomFrom(this.#random, () => entry.make(options, seed)) as DonorMoves;
-    this.add(this.#donor.group);
+    const stand = new Object3D();
+    stand.position.y = -(entry.floor ?? 0);
+    this.add(stand.add(this.#donor.group));
     this.#prepare();
   }
 

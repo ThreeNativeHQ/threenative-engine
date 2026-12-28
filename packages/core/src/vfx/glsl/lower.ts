@@ -898,6 +898,21 @@ const added = (rgb: INode, kept: INode | 1): INode => {
   return method(method(sum, "sub", share(decode(behind))), "max", 0);
 };
 
+/**
+ * The same for a layer that covers the picture by its alpha: the alpha that gives, in linear light, the
+ * mix that the donor shows. With a square for the display curve, `(mix² - b²) / (s² - b²)` reduces to
+ * this, which has no pole where the layer is as bright as the picture.
+ */
+const covers = (shown: INode, alpha: INode): INode => {
+  const light = method(shown, "dot", (T.vec3 as Build)(0.2126, 0.7152, 0.0722));
+  const mixed = method(
+    method(light, "mul", alpha),
+    "add",
+    method(method((T.float as Build)(2), "sub", alpha), "mul", BEHIND),
+  );
+  return method(alpha, "mul", method(mixed, "div", method(light, "add", BEHIND)));
+};
+
 const LAST_ENCODE: Stmt = { k: "encode" };
 
 /** Drops a colour conversion that ends `main()`: the caller then keeps the linear colour as it is. */
@@ -1042,8 +1057,8 @@ export function lowerPair(input: IShaderInput): {
     const rgb = method(read(node, "xyz"), "clamp", 0, 1);
     const alpha = method(read(node, "w"), "clamp", 0, 1);
     const { blend } = input;
+    const shown = linear ? encode(rgb) : rgb;
     if (blend !== "mix") {
-      const shown = linear ? encode(rgb) : rgb;
       if (blend === "over")
         return (T.vec4 as Build)(added(shown, (T.oneMinus as Build)(alpha)), alpha);
       return (T.vec4 as Build)(
@@ -1051,7 +1066,7 @@ export function lowerPair(input: IShaderInput): {
         blend === "add" ? alpha : 1,
       );
     }
-    return (T.vec4 as Build)(linear ? rgb : decode(rgb), alpha);
+    return (T.vec4 as Build)(linear ? rgb : decode(rgb), covers(shown, alpha));
   })();
   return { vertex, color };
 }

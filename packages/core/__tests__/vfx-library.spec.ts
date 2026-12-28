@@ -278,3 +278,13 @@ describe("moves", () => {
     shield.dispose();
   });
 });
+
+it("stands an effect on its origin where the donor draws its floor lower", () => {
+  const heights = [library.createShockwave(), library.createEnergyShield()].map((effect) => {
+    effect.updateMatrixWorld(true);
+    const y = effect.children[0]?.children[0]?.getWorldPosition(new Vector3()).y;
+    effect.dispose();
+    return y;
+  });
+  expect(heights).toEqual([1.4, 0]);
+});
