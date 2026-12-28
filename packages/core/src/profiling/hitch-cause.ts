@@ -67,9 +67,9 @@ export const HITCH_HINTS: Readonly<Record<string, string>> = {
   "texture.upload":
     "new pictures went to the graphics card in one frame; send them during the load with uploadTextures",
   "instancedModel.build":
-    "InstancedModel.build filled every batch in one frame; build one model per cell and add the cells with addInSlices, or build before the start",
+    "InstancedModel.build filled every batch in one frame; call `await model.buildAsync(options)` instead, which works in slices",
   "merge.byMaterial":
-    "mergeByMaterial baked every mesh in one frame; merge smaller groups with yieldForLoading between them, or bake the merged model into the asset file",
+    "mergeByMaterial baked every mesh in one frame; use mergeByMaterialAsync, which works in slices, or bake the merged model into the asset file",
   "phase.render":
     "the render phase stalled; run with TN_FRAME_SPANS=1 to name the pass, or TN_DEBUG=1 for compile and upload counts",
   "phase.update":

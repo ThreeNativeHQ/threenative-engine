@@ -519,6 +519,8 @@ export type {
  * @constraint placing after build() throws, and build() returns an empty array when nothing was placed
  * @override cellSize sets the XZ spatial cell edge in metres (default 48), or false for one bucket across all placements
  * @override autoLod, skip, castShadow and receiveShadow pass through cleanly to the underlying meshes
+ * @situation build a hedge row, a crowd of props or a planted field during play without a freeze: `buildAsync`
+ * @constraint `build` fills every batch in one frame; `await model.buildAsync(options)` does the same work in slices
  * @example const trees = new InstancedModel({ source: model.scene, cellSize: 48 });
  * trees.place({ position: [x, 0, z], rotation: [0, yaw, 0], scale });
  * trees.build({ castShadow: true, name: "trees", parent: ctx.scene });
@@ -586,6 +588,19 @@ export type { IMergePart, IMergePartsOptions } from "./merge-parts.js";
  * const [steady] = mergeByMaterial(ship, { label: "ship", skip: (mesh) => mesh.name === "radar" });
  */
 export { mergeByMaterial } from "./merge-parts.js";
+/**
+ * Merge a hierarchy by material during play without a freeze: `mergeByMaterial` in slices.
+ *
+ * @situation merge a house, village or ship while the game runs without a freeze or a hitch
+ * @situation a frame freezes in mergeByMaterial when a new area loads
+ * @constraint the work runs in the time that all loading work shares, so the result comes some frames later: start it before the player can see the place
+ * @constraint keep the tree still and its meshes alive until the promise resolves
+ * @constraint the merged meshes come back unparented, as from `mergeByMaterial`: attach them with `addInSlices`
+ * @override maxGroupVertices sets how large one merged mesh may be (default 131,072 vertices, about 4 MiB)
+ * @example const parts = await mergeByMaterialAsync(house, { label: "house" });
+ * await addInSlices(parts, (mesh) => scene.add(mesh));
+ */
+export { mergeByMaterialAsync } from "./merge-parts.js";
 export type { IMergeByMaterialOptions } from "./merge-parts.js";
 /**
  * Read a debug switch from the URL, or from `TN_DEBUG_*` in the environment on a native launch.

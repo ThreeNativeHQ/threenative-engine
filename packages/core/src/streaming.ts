@@ -237,6 +237,34 @@ export function yieldForLoading(): Promise<void> | undefined {
   return loadingBudgetSpent() ? waitForLoadingBudget() : undefined;
 }
 
+/**
+ * Runs `steps` to its end and yields to the loading window between them, as {@link yieldForLoading} does.
+ * `ran` hears the milliseconds of each stretch that held the frame. @internal
+ */
+export async function runInSlices<T>(
+  steps: Generator<void, T>,
+  ran: (ms: number) => void,
+): Promise<T> {
+  let started = now();
+  for (;;) {
+    const step = steps.next();
+    const pending = step.done === true ? undefined : yieldForLoading();
+    if (step.done !== true && pending === undefined) continue;
+    ran(now() - started);
+    if (step.done === true) return step.value;
+    await pending;
+    started = now();
+  }
+}
+
+/** Runs `steps` to its end at once. @internal */
+export function runAtOnce<T>(steps: Generator<void, T>): T {
+  for (;;) {
+    const step = steps.next();
+    if (step.done === true) return step.value;
+  }
+}
+
 function initialSliceBudget(options: IAddInSlicesOptions): number | undefined {
   if (options.sliceSize !== undefined) return undefined;
   return options.yieldFrame === undefined ? sliceBudget() : DEFAULT_SLICE_BUDGET_MS;

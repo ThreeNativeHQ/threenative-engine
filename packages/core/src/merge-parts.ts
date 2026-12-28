@@ -19,6 +19,7 @@ import {
 } from "./asset-provenance.js";
 import { copyMatrixWorld } from "./engine-hooks.js";
 import { noteFrameEvent } from "./profiling/frame-events.js";
+import { runAtOnce, runInSlices } from "./streaming.js";
 
 /**
  * One piece on its way into a merged buffer.
@@ -92,6 +93,12 @@ export interface IMergeByMaterialOptions {
 
 /** The channels `mergeByMaterial` keeps, in the order it asks `mergeParts` for them. */
 const MERGEABLE_CHANNELS = ["normal", "uv"] as const;
+
+/**
+ * Vertices of position, normal and uv in 4 MiB, which is where a single first-draw upload stops being a few
+ * milliseconds and becomes a frame (measured: {@link IMergeByMaterialOptions.maxGroupVertices}).
+ */
+const UPLOAD_MAX_VERTICES = (4 * 1024 * 1024) / 32;
 
 /** One material's parts that will become one mesh, and what that costs. */
 interface IMergeGroup {
@@ -849,6 +856,31 @@ function widenIndex(geometry: BufferGeometry): void {
  * the frame that first submits it.
  */
 export function mergeByMaterial(root: Object3D, options: IMergeByMaterialOptions): Mesh[] {
+  const meshes = mergeable(root, options);
+  const started = performance.now();
+  const merged = mergeMeshesByMaterial(root, meshes, options);
+  noteFrameEvent("merge.byMaterial", performance.now() - started, meshes.length, options.label);
+  return merged;
+}
+
+/**
+ * {@link mergeByMaterial} that gives the frame back between groups, in the time that all loading work shares.
+ * A material's group is split at 131,072 vertices (4 MiB) unless the caller names another limit, so no
+ * single group holds a frame.
+ */
+export function mergeByMaterialAsync(
+  root: Object3D,
+  options: IMergeByMaterialOptions,
+): Promise<Mesh[]> {
+  const meshes = mergeable(root, options);
+  return runInSlices(
+    mergeSteps(root, meshes, { maxGroupVertices: UPLOAD_MAX_VERTICES, ...options }),
+    (ms) => noteFrameEvent("merge.byMaterial", ms, meshes.length, options.label),
+  );
+}
+
+/** The meshes of `root` that a merge may take, with their world matrices current. */
+function mergeable(root: Object3D, options: IMergeByMaterialOptions): Mesh[] {
   root.updateMatrixWorld(true);
   const meshes: Mesh[] = [];
   root.traverse((object) => {
@@ -857,10 +889,7 @@ export function mergeByMaterial(root: Object3D, options: IMergeByMaterialOptions
     if (!mesh.isMesh || mesh.isSkinnedMesh || Array.isArray(mesh.material)) return;
     if (options.skip?.(mesh) !== true) meshes.push(mesh);
   });
-  const started = performance.now();
-  const merged = mergeMeshesByMaterial(root, meshes, options);
-  noteFrameEvent("merge.byMaterial", performance.now() - started, meshes.length, options.label);
-  return merged;
+  return meshes;
 }
 
 /**
@@ -872,6 +901,15 @@ export function mergeMeshesByMaterial(
   meshes: Iterable<Mesh>,
   options: Omit<IMergeByMaterialOptions, "skip">,
 ): Mesh[] {
+  return runAtOnce(mergeSteps(root, meshes, options));
+}
+
+/** One step per mesh sorted into its group, then one per group merged. */
+function* mergeSteps(
+  root: Object3D,
+  meshes: Iterable<Mesh>,
+  options: Omit<IMergeByMaterialOptions, "skip">,
+): Generator<void, Mesh[]> {
   const reads = new GeometryReads();
   const toRoot = new Matrix4();
   if (!copyMatrixWorld(root, toRoot)) toRoot.copy(root.matrixWorld);
@@ -912,6 +950,7 @@ export function mergeMeshesByMaterial(
   };
   const renderableWorld = new Matrix4();
   for (const mesh of meshes) {
+    yield;
     const renderable = mesh as Mesh<BufferGeometry, Material> & { isInstancedMesh?: boolean };
     const world = copyMatrixWorld(renderable, renderableWorld)
       ? renderableWorld
@@ -957,10 +996,11 @@ export function mergeMeshesByMaterial(
     }
   }
   const merged: Mesh[] = [];
-  [...byMaterial].forEach(([material, groups], index) => {
-    groups.forEach((group, part) => {
+  for (const [index, [material, groups]] of [...byMaterial].entries()) {
+    for (const [part, group] of groups.entries()) {
       // A group of nothing is an instanced mesh of zero instances: nothing to draw, nothing to refuse.
-      if (group.parts.length === 0) return;
+      if (group.parts.length === 0) continue;
+      yield;
       // A normal missing from one piece is recomputed; a uv missing from one piece is a refusal, since
       // dropping it would leave the group's texture unmapped without a word.
       const has = (piece: IMergePart, channel: "normal" | "uv") =>
@@ -987,7 +1027,7 @@ export function mergeMeshesByMaterial(
       writeAssetProvenance(mesh.userData, provenance);
       options.onGroup?.(mesh, group.sources);
       merged.push(mesh);
-    });
-  });
+    }
+  }
   return [...merged, ...kept];
 }

@@ -5255,7 +5255,8 @@
 "constraints": [
 "static meshes only: skinned meshes are skipped and an empty source throws; the game supplies source meshes, transforms and materials",
 "multi-material sections clone the base geometry per draw-range slice; single-material parts share the base geometry and its baked AutoLOD chain",
-"placing after build() throws, and build() returns an empty array when nothing was placed"
+"placing after build() throws, and build() returns an empty array when nothing was placed",
+"`build` fills every batch in one frame; `await model.buildAsync(options)` does the same work in slices"
 ],
 "example": "const trees = new InstancedModel({ source: model.scene, cellSize: 48 });\ntrees.place({ position: [x, 0, z], rotation: [0, yaw, 0], scale });\ntrees.build({ castShadow: true, name: \"trees\", parent: ctx.scene });",
 "importPath": "@threenative/core",
@@ -5274,13 +5275,15 @@
 "meshes: readonly InstancedMesh[]",
 "add(matrix: Matrix4): number",
 "place(placement: IInstancedPlacement): number",
-"build(options: IInstancedModelBuildOptions = {}): InstancedMesh[]"
+"build(options: IInstancedModelBuildOptions = {}): InstancedMesh[]",
+"async buildAsync(options: IInstancedModelBuildOptions = {}): Promise<InstancedMesh[]>"
 ],
 "signature": "export class InstancedModel { … }",
 "situations": [
 "instance a loaded multi-mesh glTF prop or building many times across a level",
 "replace repeated `clone()` calls on static glTF buildings, barriers or roadside scenery with instanced batches",
-"bucket scattered or instanced multi-part models into spatial cells for frustum culling"
+"bucket scattered or instanced multi-part models into spatial cells for frustum culling",
+"build a hedge row, a crowd of props or a planted field during play without a freeze: `buildAsync`"
 ],
 "source": "node_modules/@threenative/core/src/instanced-model.ts",
 "summary": "Instance an entire multi-mesh, multi-material static model across many placements in spatial cells, keeping every child transform, baked AutoLOD chain and loader asset provenance intact. `InstancedBatch` instances one `(geometry, material)` primitive at a time; an imported model is a tree of child meshes, nested transforms and multi-material groups. Calling `InstancedModel` extracts every static part in source space, groups placements into XZ frustum-cullable spatial cells (default 48 m), preserves baked `TN_discrete_lod` chains on single-material meshes, and carries `tnAssetPath` provenance onto the built `InstancedMesh` batches so `TN_ASSET_UNUSED` and `TN_STARTUP_OFFSCREEN_BYTES` recognize instanced scenery without manual `userData` bookkeeping.",
@@ -5824,6 +5827,38 @@
 "summary": "Bake a hierarchy's static meshes into one mesh per material, with their transforms baked in. already made; nothing here decides appearance tree: add them to root and remove the sources yourself, or both draw vertices are not its own to bake texture mapping; a missing normal is recomputed",
 "supersedes": [],
 "symbol": "mergeByMaterial"
+},
+{
+"aliases": [],
+"constraints": [
+"the work runs in the time that all loading work shares, so the result comes some frames later: start it before the player can see the place",
+"keep the tree still and its meshes alive until the promise resolves",
+"the merged meshes come back unparented, as from `mergeByMaterial`: attach them with `addInSlices`"
+],
+"example": "const parts = await mergeByMaterialAsync(house, { label: \"house\" });\nawait addInSlices(parts, (mesh) => scene.add(mesh));",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": [
+"maxGroupVertices sets how large one merged mesh may be (default 131,072 vertices, about 4 MiB)"
+],
+"package": "@threenative/core",
+"members": [
+"root: Object3D",
+"options.label: string",
+"options.skip?: (mesh: Mesh) => boolean",
+"options.expandInstancedUnderTriangles?: number",
+"options.maxGroupVertices?: number",
+"options.onGroup?: (merged: Mesh, sources: readonly Mesh[]) => void"
+],
+"signature": "export function mergeByMaterialAsync( root: Object3D, options: IMergeByMaterialOptions, ): Promise<Mesh[]> { … }",
+"situations": [
+"merge a house, village or ship while the game runs without a freeze or a hitch",
+"a frame freezes in mergeByMaterial when a new area loads"
+],
+"source": "node_modules/@threenative/core/src/merge-parts.ts",
+"summary": "Merge a hierarchy by material during play without a freeze: `mergeByMaterial` in slices.",
+"supersedes": [],
+"symbol": "mergeByMaterialAsync"
 },
 {
 "aliases": [],

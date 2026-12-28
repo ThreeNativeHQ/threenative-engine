@@ -1,5 +1,8 @@
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial } from "three";
 import { describe, expect, test, vi } from "vitest";
 
+import { InstancedModel } from "../src/instanced-model.js";
+import { mergeByMaterial, mergeByMaterialAsync } from "../src/merge-parts.js";
 import {
   addInSlices,
   endSliceFrames,
@@ -785,6 +788,81 @@ describe("shared adaptive admission", () => {
       endSliceFrames();
       expect(await pending).toMatchObject({ stopped: true, added: 0, slices: 0 });
       expect(add).not.toHaveBeenCalled();
+    } finally {
+      endSliceFrames();
+      clock.restore();
+    }
+  });
+});
+
+describe("builds in slices", () => {
+  const settle = async () => {
+    for (let turn = 0; turn < 10; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  test("mergeByMaterialAsync gives the frame back between groups, and makes what mergeByMaterial makes", async () => {
+    const clock = fakeClock();
+    noteSliceFrame(11, 60, true);
+    try {
+      const root = new Group();
+      for (let at = 0; at < 6; at += 1)
+        root.add(new Mesh(new BoxGeometry(), new MeshBasicMaterial({ name: `m${at}` })));
+      const whole = mergeByMaterial(root, { label: "house" });
+      let groups = 0;
+      let done = false;
+      const sliced = mergeByMaterialAsync(root, {
+        label: "house",
+        onGroup: () => {
+          groups += 1;
+          clock.advance(5);
+        },
+      }).finally(() => {
+        done = true;
+      });
+      await settle();
+      expect(done).toBe(false);
+      expect(groups).toBeLessThan(3);
+      for (let frame = 0; frame < 30 && !done; frame += 1) {
+        noteSliceFrame(11, 60, true);
+        await settle();
+      }
+      const positions = (meshes: readonly Mesh[]) =>
+        meshes.map(({ geometry }) => [...geometry.getAttribute("position").array]);
+      expect(positions(await sliced)).toEqual(positions(whole));
+    } finally {
+      endSliceFrames();
+      clock.restore();
+    }
+  });
+
+  test("InstancedModel.buildAsync gives the frame back between cells", async () => {
+    const clock = fakeClock();
+    noteSliceFrame(11, 60, true);
+    try {
+      const source = new Group();
+      source.add(new Mesh(new BoxGeometry(), new MeshBasicMaterial()));
+      const model = new InstancedModel({ cellSize: 10, source });
+      for (let at = 0; at < 6; at += 1) model.place({ position: [at * 20, 0, 0] });
+      const parent = new Group();
+      const add = parent.add.bind(parent);
+      parent.add = (...objects) => {
+        clock.advance(5);
+        return add(...objects);
+      };
+      let done = false;
+      const built = model.buildAsync({ parent }).finally(() => {
+        done = true;
+      });
+      await settle();
+      expect(done).toBe(false);
+      expect(parent.children.length).toBeLessThan(3);
+      expect(() => model.place({ position: [0, 0, 0] })).toThrow("after build()");
+      for (let frame = 0; frame < 30 && !done; frame += 1) {
+        noteSliceFrame(11, 60, true);
+        await settle();
+      }
+      expect((await built).map(({ count }) => count)).toEqual([1, 1, 1, 1, 1, 1]);
+      expect(model.meshes).toHaveLength(6);
     } finally {
       endSliceFrames();
       clock.restore();
