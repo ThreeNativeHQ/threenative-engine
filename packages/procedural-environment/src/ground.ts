@@ -803,6 +803,7 @@ class Canvas {
 
 /**
  * The visible ground: a light grid under textures that hold everything finer than its cells.
+ * Fallen leaves are drawn into it too, so the ones a level leaves out still lie there.
  * Stones laid one by one are drawn into the same textures from above. Near ones wear them, and far
  * ones are only the texture.
  */
@@ -813,6 +814,7 @@ async function bakeSurface(
   recipe: IGroundRecipe,
   lod: number,
   stones: readonly IPart[],
+  leaves: readonly IPart[],
   maps: Map<Texture, IGroundSampler>,
 ): Promise<Mesh[]> {
   const { offset, size } = recipe;
@@ -902,6 +904,12 @@ async function bakeSurface(
   const laid = stones.map((part) =>
     drawStones(readPart(part, maps), canvas, recipe, lod === 0 ? undefined : gridNormal),
   );
+  for (const part of leaves) {
+    // Every leaf, whatever share the last level kept as geometry.
+    if (part.mesh.name === "grounds-litter")
+      part.mesh.geometry.setDrawRange(0, Number.POSITIVE_INFINITY);
+    drawStones(readPart(part, maps), canvas, recipe, gridNormal, placed(part.mesh)).dispose();
+  }
   const maps3 = await canvas.maps(recipe.element.name);
   const wear = (name: GroundMaterialSlot, shape: BufferGeometry): Mesh => {
     const finish = new MeshStandardMaterial({ ...maps3, name: `${recipe.element.name} ${name}` });
@@ -1304,31 +1312,35 @@ function bakePart(
 /**
  * Draws a mesh of laid stones into the tile's textures from above, and returns it with the
  * coordinates that find each stone there. `flat` gives the normal of the mesh that will wear the
- * texture when the stones themselves are left out.
+ * texture when the stones themselves are left out. `leaves` are the
+ * instances of a mesh of leaves, which also shows the ones that lie face down.
  */
 function drawStones(
   { corner, corners, inputs, normal, point, shade }: IPartReader,
   canvas: Canvas,
   { offset, size }: IGroundRecipe,
   flat: ((u: number, v: number) => Vector3) | undefined,
+  leaves?: readonly number[],
 ): BufferGeometry {
   const { height: h, high, width: w } = canvas;
   const read = new Map<number, { index: number; fin: Float64Array }>();
   const [position, normals, uv]: [number[], number[], number[]] = [[], [], []];
-  const index = corners.map((v) => {
-    let known = read.get(v);
+  const place = (id: number) => (v: number) => {
+    const key = id * 2 ** 24 + v;
+    let known = read.get(key);
     if (!known) {
       const fin = new Float64Array(inputs.length);
-      corner(v, 0, EYE, fin);
+      corner(v, id, EYE, fin);
       known = { fin, index: read.size };
-      read.set(v, known);
+      read.set(key, known);
       const [x, z] = [point.x - offset[0], point.z - offset[1]];
       position.push(x, point.y, z);
       normals.push(normal.x, normal.y, normal.z);
       uv.push(x / size[0] + 0.5, z / size[1] + 0.5);
     }
     return known.index;
-  });
+  };
+  const index = (leaves ?? [0]).flatMap((id) => corners.map(place(id)));
   const fins = [...read.values()].map(({ fin }) => fin);
   const px = (i: number) => (uv[i * 2] as number) * w - 0.5;
   const py = (i: number) => (uv[i * 2 + 1] as number) * h - 0.5;
@@ -1347,7 +1359,8 @@ function drawStones(
   for (let t = 0; t < index.length; t += 3) {
     const three = [index[t], index[t + 1], index[t + 2]] as [number, number, number];
     // Facing down, or on edge from above.
-    if (shares(t, 0, 0, part) > -1e-9) continue;
+    const area = shares(t, 0, 0, part);
+    if (area > -1e-9 && !(leaves && area > 1e-9)) continue;
     const [xs, ys] = [three.map(px), three.map(py)];
     for (
       let y = Math.max(0, Math.ceil(Math.min(...ys)));
@@ -1392,7 +1405,9 @@ function drawStones(
           (three[0][i] as number) * (part[0] as number) +
           (three[1][i] as number) * (part[1] as number) +
           (three[2][i] as number) * (part[2] as number);
-      own.fromArray(to, wide).normalize().toArray(to, wide);
+      own.fromArray(to, wide).normalize();
+      if (leaves && own.y < 0) own.negate();
+      own.toArray(to, wide);
       if (sites === 1) continue;
       shade.at(GROUND_RECORD, k, 0, 1, 1);
       shade.run(to, out);
@@ -1466,7 +1481,8 @@ export async function* buildGround(
         attribution: "GroundsJS by Max Liebscher, Apache-2.0, baked by ThreeNative",
       };
       const laid = near.filter((part) => part.laid);
-      group.add(...(await bakeSurface(field, fragment, material, recipe, lod, laid, maps)));
+      const leaves = near.filter(({ slot }) => slot === "litter");
+      group.add(...(await bakeSurface(field, fragment, material, recipe, lod, laid, leaves, maps)));
       const buckets = new Map<GroundMaterialSlot, IBucket>();
       for (const part of lod === 0 ? near : far) {
         const share = shareOf(part, lod);

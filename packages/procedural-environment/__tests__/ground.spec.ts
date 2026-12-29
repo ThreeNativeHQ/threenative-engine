@@ -244,6 +244,27 @@ describe("bakeGround writes a standard PBR tile", () => {
     expect(loose[2]).toBe(0);
   });
 
+  it("draws every fallen leaf into the ground, so a far level without loose leaves keeps them", async () => {
+    // The strongest orange in the ground's own texture. Slabs are grey.
+    const orange = async (options: Partial<IBakeGroundOptions>) => {
+      const tile = await bake({
+        ground: "slabs",
+        lods: [2],
+        resolution: 1024,
+        size: [2, 2],
+        ...options,
+      });
+      expect(tile.entries[0]?.materialSlots).toEqual(["ground"]);
+      const { data } = await (await tile.read()).image("color");
+      let most = 0;
+      for (let i = 0; i < data.length; i += 3)
+        most = Math.max(most, (data[i] as number) - (data[i + 2] as number));
+      return most;
+    };
+    expect(await orange({})).toBeLessThan(60);
+    expect(await orange({ litter: "autumn" })).toBeGreaterThan(110);
+  });
+
   it("bakes a detail level the same in any order", async () => {
     const options = { ground: "forest-floor", resolution: 128, size: [2, 2] } as const;
     const alone = await bake({ ...options, lods: [0] });

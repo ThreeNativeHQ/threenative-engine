@@ -572,7 +572,8 @@ lods[0].materialSlots; // ["ground", "litter", ...]
   map in WebP. The relief is geometry. The light direction is not baked in.
 - **Loose pieces:** stones, clods, leaves, moss, blades and water are separate meshes with vertex
   colors. LOD 0 keeps at most 60 000 of their triangles, largest pieces first. LOD 1 keeps 30 percent
-  of that and LOD 2 keeps only water. Set `dressing` to a lower share for wide areas.
+  of that and LOD 2 keeps only water. The ground texture shows every fallen leaf, so a leaf without
+  a mesh still lies there. Set `dressing` to a lower share for wide areas.
 - **Condition:** `wetness`, `wear`, 15 `weather` amounts, 10 `growth` kinds and 7 `litter` beds.
   A ground that cannot show `wear` or `wetness` rejects it. `seed` moves litter and growth
   only. `scale` and `angle` change a single surface.
