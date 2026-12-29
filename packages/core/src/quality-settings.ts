@@ -4,9 +4,9 @@
  * Auto only goes down, and only from the frame reports of real play. It keeps what it learned for the next start, and a
  * level or a row of the player always wins. This file stays free of `three`, so a page can read the card before the game loads.
  */
-import { type DrawWindow, createSlowdownMonitor } from "./frame-budget.js";
 import { type GpuClass, type IGpuClassification, classifyGpu, gpuName } from "./gpu-class.js";
 import { hostDocument, isWeb } from "./platform.js";
+import { type DrawWindow, createSlowdownMonitor } from "./slowdown.js";
 
 type Value = boolean | number | string;
 

@@ -3607,7 +3607,7 @@
 "package": "@threenative/core",
 "signature": "export function createSlowdownMonitor(): { … }",
 "situations": ["detect sustained low frame rate without changing graphics settings"],
-"source": "node_modules/@threenative/core/src/frame-budget.ts",
+"source": "node_modules/@threenative/core/src/slowdown.ts",
 "summary": "Signal two slow drawn windows after excluding the worst frame in each.",
 "supersedes": [],
 "symbol": "createSlowdownMonitor"

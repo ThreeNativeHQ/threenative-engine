@@ -1,3 +1,6 @@
+import { fileURLToPath } from "node:url";
+
+import { build } from "esbuild";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { gpuName } from "../src/gpu-class.js";
@@ -345,5 +348,24 @@ describe("the engine rows", () => {
     moved.attach(renderer("integrated"));
     host.native = false;
     expect([moved.settings.card, moved.settings.gpu]).toEqual(["low", "A card"]);
+  });
+});
+
+describe("the entry of a start page", () => {
+  it("stays small: no frame budget, no renderer and no three", async () => {
+    const { metafile, outputFiles } = await build({
+      bundle: true,
+      entryPoints: [fileURLToPath(new URL("../src/quality-settings.ts", import.meta.url))],
+      format: "esm",
+      metafile: true,
+      minify: true,
+      write: false,
+    });
+    expect(
+      Object.keys(metafile.inputs).filter((file) =>
+        /frame-budget|renderer|three/.test(file.replace(/^.*packages\//, "")),
+      ),
+    ).toEqual([]);
+    expect(outputFiles[0]?.contents.length).toBeLessThan(16_000);
   });
 });
