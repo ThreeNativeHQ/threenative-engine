@@ -141,7 +141,7 @@ Difference of the CPU time per picture, on against off, median of the pairs with
 - **The game step costs more than the whole plan.** It adds about 7 ms to a picture. This PRD cannot remove that part.
 - **Limits of this reading:** in the first of the two runs, the game lowered its own quality to Low at an unknown moment. The second run was fixed at High. Pictures of both arms looked equal by eye in three views. No visual judge, no ThreadSanitizer run and no native run.
 
-Prototype: local branch `spike/plan-overlap-game` (`6a9623b23c`), on the engine commit `6949b79011` that the game ships. `globalThis.__tnOverlap` switches the arms for each picture. Scripts and raw data: `~/.cache/agent-dumps/plan-overlap/spike/`.
+Prototype: local branch `spike/plan-overlap-game` (`6a9623b23c`), on the engine commit `6949b79011` that the game ships. `globalThis.__tnOverlap` switches the arms for each picture. Scripts and raw data: `~/.local/share/omaha-spikes/plan-overlap/`.
 
 ## Blocked on
 
