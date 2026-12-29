@@ -45,7 +45,7 @@ it.skipIf(!existsSync(generator))(
       catalog.entries.filter(
         (e) => e.kind === "class" && e.status.kind !== "unsupported" && e.constructor.length,
       ),
-    ).toHaveLength(105);
+    ).toHaveLength(112);
     const events = catalog.entries.flatMap((e) =>
       e.kind === "class"
         ? e.methods.filter((m) =>
@@ -76,6 +76,9 @@ it.skipIf(!existsSync(generator))(
     );
     // Reject a new gap even when a different signature starts working.
     const known = new Set([
+      // The parameters object, a Partial<> of the material itself (classes added in #1037).
+      "MeshLambertNodeMaterial",
+      "MeshPhongNodeMaterial",
       "AnimationClip",
       "Texture",
       "CatmullRomCurve3",
