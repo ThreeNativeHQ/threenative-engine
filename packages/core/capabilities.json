@@ -8962,7 +8962,7 @@
 "importPath": "@threenative/core",
 "kind": "class",
 "overrides": [
-"every option on `IWorldEnvironmentOptions`: `tonemapMode: \"aces\" | \"agx\" | \"neutral\"`, `autoExposureEnabled: false` with a fixed `exposure`, `bloomEnabled`, `gtaoEnabled`, `ssgiEnabled`, `screenSpaceAA`"
+"every option on `IWorldEnvironmentOptions`: `tonemapMode: \"aces\" | \"agx\" | \"neutral\"`, `autoExposureEnabled: false` with a fixed `exposure`, `bloomEnabled`, `gtaoEnabled`, `ssgiEnabled`, `screenSpaceAA`, `lensFlare: { direction, color, sourceSize, glow, streak, ghosts }` (off when left out; the sky must not write depth)"
 ],
 "package": "@threenative/core",
 "members": [
@@ -9005,13 +9005,14 @@
 "given.gtaoResolutionScale?: number",
 "given.ssgiResolutionScale?: number",
 "given.sharpenEnabled?: boolean",
-"+21 more in node_modules/@threenative/core/dist/look/world-environment.d.ts"
+"+22 more in node_modules/@threenative/core/dist/look/world-environment.d.ts"
 ],
 "signature": "export class WorldEnvironment { … }",
 "situations": [
 "a scene should light and tone map like a fresh Unreal level without wiring each post stage by hand",
 "turn one lighting effect off, or pick a cheaper tier, for a weak GPU or a stylised look",
-"set night scene lighting and exposure for a foggy city with emissive signs"
+"set night scene lighting and exposure for a foggy city with emissive signs",
+"lens flare from the sun: glow, anamorphic streak and ghosts that hide behind things in front of the light"
 ],
 "source": "node_modules/@threenative/core/src/look/world-environment.ts",
 "summary": "The node that says which lighting effects a scene runs and how strong they are, with a fresh Unreal 5.8.3 project's defaults: the filmic tone curve, Unreal-metered auto exposure, screen-space GI and ambient occlusion, SMAA, Unreal's bloom and local exposure. It builds the post chain through `renderer.createRenderChain()` and prints `TN_RENDER_CHAIN` naming every stage as applied or refused with a reason. Property names are Godot's `Environment` where it has one.",

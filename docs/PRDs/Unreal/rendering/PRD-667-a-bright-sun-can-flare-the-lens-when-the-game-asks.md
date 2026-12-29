@@ -125,3 +125,9 @@ threshold and kernel are the game's.**
 ## Decisions
 
 - 2026-10-21 (filing): Both features stay off by default because Unreal ships them off. This keeps PRD-636's 2026-10-19 decision. Each is a named option on the bloom stage, so a game turns it on without package edits.
+- 2026-12-27: A game asked (Omaha Beach). João said "feel free to create if not", and "we should use C++ as much as possible". The first
+  part is `WorldEnvironment({ lensFlare })` in `packages/core/src/look/lens-flare.ts`: glow, streak and ghosts, off when left out. It
+  starts at the direction of a light, not at pixels above a threshold as Unreal does. The sun of that game stands behind thin cloud, and no
+  sky pixel is bright enough for a threshold. The mechanism is in core because it needs the depth of the scene pass. Every color, size and
+  strength comes from the game. The shader reads the camera matrices and the direction by reference, so no JS callback runs per frame.
+  AC-1 to AC-3 stay open: no Unreal comparison, no `perf` run and no native parity run exist for it yet.

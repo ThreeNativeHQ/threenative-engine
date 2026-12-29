@@ -1500,12 +1500,14 @@ export type { IExposureSettings } from "./look/exposure-settings.js";
  * @situation a scene should light and tone map like a fresh Unreal level without wiring each post stage by hand
  * @situation turn one lighting effect off, or pick a cheaper tier, for a weak GPU or a stylised look
  * @situation set night scene lighting and exposure for a foggy city with emissive signs
+ * @situation lens flare from the sun: glow, anamorphic streak and ghosts that hide behind things in front of the light
  * @constraint post stages run on WebGPU only: a renderer without it keeps the fixed exposure and reports `TN_AUTO_EXPOSURE_REFUSED`, and a missing node library keeps ACES and reports `TN_TONEMAP`
  * @constraint an unknown option value throws instead of becoming the default
- * @override every option on `IWorldEnvironmentOptions`: `tonemapMode: "aces" | "agx" | "neutral"`, `autoExposureEnabled: false` with a fixed `exposure`, `bloomEnabled`, `gtaoEnabled`, `ssgiEnabled`, `screenSpaceAA`
+ * @override every option on `IWorldEnvironmentOptions`: `tonemapMode: "aces" | "agx" | "neutral"`, `autoExposureEnabled: false` with a fixed `exposure`, `bloomEnabled`, `gtaoEnabled`, `ssgiEnabled`, `screenSpaceAA`, `lensFlare: { direction, color, sourceSize, glow, streak, ghosts }` (off when left out; the sky must not write depth)
  * @example const world = new WorldEnvironment({ tonemapMode: "aces", autoExposureEnabled: false, exposure: 0.8 }); world.apply(renderer, scene, view);
  */
 export { WorldEnvironment } from "./look/world-environment.js";
+export type { ILensFlare, ILensFlareGhost } from "./look/lens-flare.js";
 export type {
   ChainStage,
   IWorldEnvironmentOptions,
