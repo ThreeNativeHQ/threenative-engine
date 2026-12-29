@@ -52,6 +52,7 @@ type HostCall =
   | "_tnw_web_compile_status"
   | "_tnw_web_renderer_state"
   | "_tnw_web_frame"
+  | "_tnw_web_compute_flush"
   | "_tnw_web_staged_draw_frame"
   | "_tnw_web_render_target"
   | "_tnw_web_clear_target"
@@ -1184,6 +1185,16 @@ export function defineWebRenderer(
       // The release is the moment the next world frame is the one the player sees: watch it leave the GPU.
       if (!next) this.info.engine.startup.worldPresented = false;
       module._tnw_web_set_presentation_hold(next ? 1 : 0);
+    }
+
+    /**
+     * core calls this in a frame without a world draw: no draw takes the queued kernels, so they run now, in call order.
+     * Kept, the first draw after a long menu sends minutes of them at once and Chromium kills the GPU process.
+     */
+    runQueuedCompute(): void {
+      if (this.#adapter === undefined || this.#lost) return;
+      noteUpload();
+      module._tnw_web_compute_flush();
     }
 
     /** A person uses a menu over the world: compilations run in parts, with a turn for the page between them. */

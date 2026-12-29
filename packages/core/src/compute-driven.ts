@@ -22,6 +22,10 @@ export interface IComputeDriven {
   /** Render admission needed to settle a startup hold, after initial compilation. */
   readonly processDuringStartup?: boolean;
   /**
+   * The kernels only prepare the picture of this frame, so a frame without a world draw skips them.
+   */
+  readonly onlyForDraw?: boolean;
+  /**
    * Yield simulation work in order of projected size when measured GPU compute exceeds budget.
    * @situation Let the render loop pause low-significance particle emitters under GPU pressure.
    * @constraint Only live render-cadence objects participate; missing measurements never shed.
@@ -110,6 +114,7 @@ export class ComputeDrivenRegistry {
     camera?: Camera,
     startupOnly = false,
     simulation?: IFrameBudgetSimulation,
+    drawsWorld = true,
   ): void {
     const simulatedSeconds =
       simulation === undefined ? undefined : simulation.tick() * simulation.step;
@@ -127,7 +132,7 @@ export class ComputeDrivenRegistry {
       // Wall time is only for callers without a loop clock.
       this.#significance.apply(candidates, camera, simulatedSeconds ?? performance.now() / 1000);
     }
-    this.#process(renderer, "render", camera, startupOnly, simulatedSeconds);
+    this.#process(renderer, "render", camera, startupOnly, simulatedSeconds, drawsWorld);
   }
 
   #process(
@@ -136,6 +141,7 @@ export class ComputeDrivenRegistry {
     camera?: Camera,
     startupOnly = false,
     simulatedSeconds?: number,
+    drawsWorld = true,
   ): void {
     for (const entry of [...this.#entries.values()]) {
       if (entry.driven.released || entry.object.parent === null) {
@@ -144,6 +150,7 @@ export class ComputeDrivenRegistry {
       }
       if ((entry.driven.processCadence ?? "fixed") !== cadence) continue;
       if (startupOnly && entry.driven.processDuringStartup !== true) continue;
+      if (!drawsWorld && entry.driven.onlyForDraw === true) continue;
       // TerrainTiles owns the fourth argument for its LOD view.
       entry.driven.process(renderer, camera, startupOnly, undefined, simulatedSeconds);
     }
