@@ -148,7 +148,7 @@ filed for the gaps this map found (PRD-660 to PRD-683).
 | 5 | PRD-682 | Coarse shading where the GPU allows (VRS) | Perf | 7 | 1 | 0/8 | — | Off in Unreal; Linux needs a Dawn patch |
 | 5 | PRD-677 | Clustered glass and water blend like the source | Perf | 3 | 1 | 0/7 | PRD-600 | Off by default in Unreal |
 | 5 | PRD-678 | Skinned bodies take the cluster cut | Perf | 6 | 1 | 0/10 | PRD-486 | Only a 100K-triangle character needs it |
-| 5 | PRD-459 | One streaming admission budget per frame | Perf | 6 | 3 | 14/40 | — | Streaming hitches in open worlds |
+| 5 | PRD-459 | One streaming admission budget per frame | Perf | 6 | 3 | 16/40 | — | Streaming hitches in open worlds |
 | 5 | PRD-456 | Distant world cell proxies (HLOD) | Perf | 8 | 2 | 0/6 | — | Far cells as merged proxies |
 | 5 | PRD-486 | Characters get a LOD chain | Perf | 4 | 2 | 5/8 | — | Crowds |
 | 5 | PRD-493 | Terrain layers past sixteen textures | Look | 3 | 1 | 6/8 | — | Blocked on a private game walk |
