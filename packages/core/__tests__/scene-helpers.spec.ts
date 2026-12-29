@@ -1,7 +1,7 @@
 import { LoadingManager } from "three";
 import { expect, test, vi } from "vitest";
 import { createPoseBatch } from "../src/animation-batch.js";
-import { createSlowdownMonitor } from "../src/frame-budget.js";
+import { createSlowdownMonitor } from "../src/slowdown.js";
 import { StartupReadiness } from "../src/startup-readiness.js";
 import { trackStartupLoads } from "../src/streaming.js";
 

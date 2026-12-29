@@ -3602,6 +3602,8 @@ double interpolationConstant(tn::engine::animation::Interpolation mode) {
 
 // three's KeyframeTrack.trim, validate and optimize, which AnimationClip runs over every track.
 void trimTrack(tn::engine::animation::KeyframeTrack& track, double start, double end) {
+    if (track.packed && start <= 0 && end >= track.lastTime()) return;  // nothing to cut
+    track.unpack();
     const std::size_t keys = track.times.size();
     std::size_t from = 0;
     std::ptrdiff_t to = static_cast<std::ptrdiff_t>(keys) - 1;
@@ -3619,6 +3621,10 @@ void trimTrack(tn::engine::animation::KeyframeTrack& track, double start, double
 }
 
 bool validTrack(const tn::engine::animation::KeyframeTrack& track) {
+    if (track.packed) {
+        const std::vector<double> values = track.keyValues();
+        return std::none_of(values.begin(), values.end(), [](double v) { return std::isnan(v); });
+    }
     if (track.times.empty() || track.values.size() % track.times.size() != 0) return false;
     for (std::size_t i = 0; i < track.times.size(); ++i)
         if (std::isnan(track.times[i]) || (i > 0 && track.times[i - 1] > track.times[i])) return false;
@@ -3627,6 +3633,7 @@ bool validTrack(const tn::engine::animation::KeyframeTrack& track) {
 
 void optimizeTrack(tn::engine::animation::KeyframeTrack& track) {
     // (0,0,0,0,1,1,1,0,0,0,0,0,0,0) --> (0,0,1,1,0,0)
+    if (track.packed) return;  // the compressed form already stores a still track once
     std::vector<double> times = track.times, values = track.values;
     const std::size_t stride = track.valueSize(), last = times.size() - 1;
     const bool smooth = track.interpolation == tn::engine::animation::Interpolation::Smooth;
@@ -3679,7 +3686,8 @@ void registerKeyframeTrack(ClassBinding& b, tn::engine::animation::TrackType typ
     b.methods["setInterpolation"] = [](void* self, const Args& a, Store&) {
         if (a.empty()) throw Unsupported{"setInterpolation needs an interpolation"};
         auto* track = as<KeyframeTrack>(self);
-        track->interpolation = KeyframeTrack(track->name, track->type, {0}, {}, interpolationMode(a.at(0))).interpolation;
+        const Interpolation mode = KeyframeTrack(track->name, track->type, {0}, {}, interpolationMode(a.at(0))).interpolation;
+        if (mode != track->interpolation) track->unpack().interpolation = mode;
         return chain();
     };
     b.getters["name"] = [](void* self) { return Value{Value::Kind::String, 0, as<KeyframeTrack>(self)->name}; };
@@ -3692,11 +3700,18 @@ void registerKeyframeTrack(ClassBinding& b, tn::engine::animation::TrackType typ
         if (v.kind != Value::Kind::String) throw Unsupported{"a keyframe track's name must be a string"};
         as<KeyframeTrack>(self)->name = v.text;
     };
-    b.getters["times"] = [](void* self) { return Value::list(as<KeyframeTrack>(self)->times); };
-    b.getters["values"] = [](void* self) { return Value::list(as<KeyframeTrack>(self)->values); };
+    b.getters["times"] = [](void* self) { return Value::list(as<KeyframeTrack>(self)->keyTimes()); };
+    b.getters["values"] = [](void* self) { return Value::list(as<KeyframeTrack>(self)->keyValues()); };
+    // Engine only: what `values` would hash to, for a caller that only compares clips (core's rig cache). A
+    // compressed track names its bytes here, so nobody decodes it to look. Undefined for ordinary keys.
+    b.getters["__packedKey"] = [](void* self) {
+        const auto* track = as<KeyframeTrack>(self);
+        return track->packed ? Value{Value::Kind::String, 0, track->packed->key(track->slot)} : Value::undefined();
+    };
     b.setters["values"] = [](void* self, const Value& v) {
         auto* track = as<KeyframeTrack>(self);
         std::vector<double> values = keyNumbers(v, "values");
+        track->unpack();
         if (values.size() != track->values.size()) throw Unsupported{"a keyframe track's new values must keep one value per time"};
         for (double& value : values) value = double(float(value));  // stored as three stores them: float32
         track->values = std::move(values);
@@ -3794,8 +3809,8 @@ void registerAnimationClip(ClassBinding& b) {
             std::vector<std::pair<std::string, Value>> fields{
                 {"name", Value{Value::Kind::String, 0, track.name}},
                 {"times", Value::array({})}, {"values", Value::array({})}};
-            for (double t : track.times) fields[1].second.items.push_back(Value::of(t));
-            for (double v : track.values) fields[2].second.items.push_back(Value::of(v));
+            for (double t : track.keyTimes()) fields[1].second.items.push_back(Value::of(t));
+            for (double v : track.keyValues()) fields[2].second.items.push_back(Value::of(v));
             if (const double mode = interpolationConstant(track.interpolation); mode != 2301) fields.emplace_back("interpolation", Value::of(mode));
             fields.emplace_back("type", Value{Value::Kind::String, 0,
                 track.type == TrackType::Quaternion ? "quaternion" : track.type == TrackType::Vector ? "vector" : "number"});

@@ -3,6 +3,7 @@ import { type AudioBus, pauseAudioBuses } from "./audio.js";
 import type { IAutoBatchConfig } from "./auto-batch.js";
 import { assertThreeNativeInit } from "./config-marker.js";
 import type { IThreeNativeConfig } from "./config.js";
+import { dropWorldDraws } from "./cover.js";
 import { installDevMenu, uninstallDevMenu } from "./dev-menu.js";
 import type { IFrameBudgetOptions, IFrameBudgetWindow } from "./frame-budget.js";
 import {
@@ -576,6 +577,7 @@ class GameImpl<TState extends object, TPhysics> implements IGame<TState, TPhysic
     this.#boot.sceneFrame = undefined;
     this.#boot.afterPhysicsPhase?.clear();
     this.#boot.beforeRenderCallbacks.clear();
+    dropWorldDraws();
     this.#boot.interpolation?.clear();
     this.#boot.interpolation?.track(ctx.camera);
     const generation = this.#boot.sceneGeneration;

@@ -311,6 +311,11 @@ heat, fuel, moisture and char, and the heat state of one prop. They draw nothing
 the fuel, the weather and the heat input. `sampleThermalColor` returns the donor's colour for a state,
 under the stock VFX exception of root rule 3).
 
+**The spell library is look under the same exception** (PRD-1049). `@threenative/core/vfx` ships 104
+effects of 00GameDevs VFX Library with their donor look, and each donor control is a named override.
+Its GLSL translator is internal plumbing for those files. It is not an API, not a second renderer and
+not a scene or shader format, and a game writes TSL as before.
+
 **`SceneryPlacer` / `clearOfCorridor` and `mountVehicleBody` are mechanism** (PRD-173). The first
 measures a scenery footprint's oriented outline against a road corridor's polyline and reports the
 gap, or slides the footprint out; the corridor points, the half width, the margin and every
@@ -333,6 +338,11 @@ ground height and the walls that the game gives it. It draws nothing and picks n
 or weapon. Its defaults are the falls that the owner approved in a game (2026-12-26: "leave it
 flexible so people can adjust. but defaults should be what we just did"), and every one is a named
 option on the constructor. This replaces the refusal of a humanoid default in the withdrawn PRD-144.
+
+**`Cover` is mechanism** (Omaha Beach PRD-047; owner, 2026-12-28: "we need a proper engine system to
+coordinate these static screens"). It owns the fact that a static screen stands over the world: the
+engine then draws the world only on request, paces the load so that the page can answer, and reports
+both. The game owns the screen, its look and when it comes and goes.
 
 **Optional portable message transport is also mechanism.** The proposed `core/net`
 (`@threenative/core/net`) subpath may own the browser/native transport seam: connection lifecycle,

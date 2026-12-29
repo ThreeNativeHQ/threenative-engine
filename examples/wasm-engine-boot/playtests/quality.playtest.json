@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "name": "wasm-engine-quality",
+  "target": "web",
+  "viewport": { "width": 640, "height": 360 },
+  "warmupFrames": 5,
+  "artifacts": { "screenshots": true },
+  "steps": [
+    {
+      "label": "changed",
+      "timeoutMs": 60000,
+      "waitForResource": { "id": "state", "path": "measured", "equals": true }
+    }
+  ],
+  "assert": {
+    "diagnostics": { "noConsoleErrors": true, "runtimeReady": true },
+    "resources": [
+      { "id": "state", "path": "level", "equals": "low" },
+      { "id": "state", "path": "high.scale", "equals": 1 },
+      { "id": "state", "path": "high.samples", "equals": 4 },
+      { "id": "state", "path": "high.width", "equals": 640 },
+      { "id": "state", "path": "high.shadow", "equals": true },
+      { "id": "state", "path": "low.scale", "equals": 0.5 },
+      { "id": "state", "path": "low.samples", "equals": 1 },
+      { "id": "state", "path": "low.width", "equals": 320 },
+      { "id": "state", "path": "low.shadow", "equals": false }
+    ]
+  }
+}

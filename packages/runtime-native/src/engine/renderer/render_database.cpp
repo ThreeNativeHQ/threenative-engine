@@ -3052,7 +3052,56 @@ void hiddenRoots(Object3D& node, bool hidden, bool warming, const std::unordered
     }
     for (Object3D* child : node.children) hiddenRoots(*child, hidden, warming, done, out);
 }
+
+/** The units of `node` not compiled yet, in draw order: small subtrees whole, a big group by its children. */
+void compileUnits(Object3D& node, const std::unordered_set<uint64_t>& done, std::vector<Object3D*>& out) {
+    if (node.batchHidden() || typeid(node) == typeid(Bone) || done.contains(node.id())) return;
+    constexpr std::size_t kUnitNodes = 48;
+    const bool group = typeid(node) == typeid(Group) || typeid(node) == typeid(Object3D) || typeid(node) == typeid(Scene);
+    if (!group || nodeCount(node, kUnitNodes) <= kUnitNodes) out.push_back(&node);
+    else for (Object3D* child : node.children) compileUnits(*child, done, out);
+}
 }  // namespace
+
+bool CompileParts::step(Renderer& renderer, Object3D& root, Camera& camera, Object3D* targetScene,
+                        WGPUTextureFormat outputFormat, double budgetMs,
+                        std::vector<std::shared_ptr<PipelineCompilation>>& out) {
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    Renderer::ProgramLimit limit{start + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(std::min(budgetMs, 1e6)))};
+    // One node material took 50 ms on a slow PC, so a part ends between two programs, not between two units.
+    const auto compile = [&](Object3D& unit, Object3D* target) {
+        struct Limited {
+            Renderer& renderer;
+            ~Limited() { renderer.programLimit = nullptr; }
+        } limited{renderer};
+        renderer.programLimit = &limit;
+        auto pipelines = database.compileAsync(renderer, unit, camera, target, outputFormat);
+        out.insert(out.end(), pipelines.begin(), pipelines.end());
+        diagnostics.insert(diagnostics.end(), database.diagnostics().begin(), database.diagnostics().end());
+    };
+    do {
+        // An object removed from the root or destroyed in it changes the key, so the units hold live objects while it stands.
+        if (const auto key = root.subtreeKey(); key != key_) {
+            key_ = key;
+            units_.clear();
+            compileUnits(root, done_, units_);
+            std::reverse(units_.begin(), units_.end());
+        }
+        // Nothing left, or the root is one unit itself: its own compile is the whole one.
+        if (units_.empty() || units_.back() == &root) {
+            compile(root, targetScene);
+            return !limit.cut;  // the next step goes on: what is built stays in the cache
+        }
+        Object3D& unit = *units_.back();
+        const uint64_t id = unit.id();
+        compile(unit, targetScene ? targetScene : &root);
+        if (limit.cut) return false;
+        units_.pop_back();
+        done_.insert(id);
+    } while (std::chrono::duration<double, std::milli>(Clock::now() - start).count() < budgetMs);
+    return false;
+}
 
 void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera& camera) {
     // An object removed from the scene or destroyed in it changes the key, so the queue holds live objects while it stands.
@@ -3319,7 +3368,7 @@ void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera
                 // A rectangular image can put its short axis along the steepest UV gradient.
                 const auto size = std::max(map->width(), map->height());
                 if (size) repeat *= double(std::min(map->width(), map->height())) / size;
-                auto level = residency::level(distance, sphere.radius, density, repeat, scale, size,
+                auto level = residency::level(distance, sphere.radius, density, repeat / store.detail, scale, size,
                                               projection > 0 ? height / projection : 0, height);
                 // Rounding an odd dimension down changes the sampler's implicit LOD.
                 while (level && ((map->width() | map->height()) & ((1u << level) - 1))) --level;
@@ -3617,7 +3666,9 @@ void RenderDatabase::precacheReflections(Renderer& renderer, Object3D& root, Cam
         // A camera under the plane leaves the mirror's last pose: a program does not depend on where it looks.
         poseReflection(*reflector, camera, *reflector->camera);
         pass.database->activeReflector_ = reflector.get();
+        pass.renderer->programLimit = renderer.programLimit;
         auto more = pass.database->compileAsync(*pass.renderer, root, *reflector->camera, targetScene);
+        pass.renderer->programLimit = nullptr;
         pass.database->activeReflector_ = nullptr;
         compilations.insert(compilations.end(), more.begin(), more.end());
     }

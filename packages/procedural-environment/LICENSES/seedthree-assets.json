@@ -1,0 +1,3251 @@
+{
+  "version": 1,
+  "donor": {
+    "repository": "https://github.com/SkyeShark/SeedThree",
+    "revision": "da12dcc8432317151e00285afe4dbd94620bd271",
+    "codeLicense": "MIT",
+    "assetNotes": "Textures are CC0/public-domain photographs or donor-generated OpenAI Codex imagegen/Blender Cycles bakes; see LICENSES/seedthree.md. Apple and cherry fruit models are withheld (unresolved AI-generated asset rights)."
+  },
+  "publication": {
+    "status": "pending_approval",
+    "sharedLibraryBundleUrl": null,
+    "bundleFormat": "gzip JSON map of relative path -> base64 WebP/GLB (Cloudflare shared-library member 0)",
+    "compression": "textures downscaled to <=512 px WebP (albedo/roughness/translucency q78, normal/height q80, alpha 100); fruit/bloom GLB images <=1024 px q78",
+    "bundleBytes": 14483811,
+    "bundleSha256": "00c9d64d883e47166da723cd3f75fc571027db2bbcfcd0d7ecfe85474d6fd0a9",
+    "localBundle": "packages/procedural-environment/.seedthree-assets/bundle.json.gz (git-ignored)"
+  },
+  "withheld": [
+    {
+      "rel": "fruits/apple.glb",
+      "reason": "the AI-generated apple fruit (OpenAI image generation; see donor README) has no recorded license in the pinned SeedThree revision"
+    },
+    {
+      "rel": "fruits/cherry_pair.glb",
+      "reason": "the AI-generated cherry pair (OpenAI image generation; see donor README) has no recorded license in the pinned SeedThree revision"
+    }
+  ],
+  "missingOptional": [
+    "bark/joshua_thatch_roughness.png",
+    "leaves/american_beech_spray_dry_albedo.png",
+    "leaves/american_beech_spray_dryest_albedo.png",
+    "leaves/american_sycamore_single_dry_albedo.png",
+    "leaves/american_sycamore_single_dryest_albedo.png",
+    "leaves/apple_single_dry_albedo.png",
+    "leaves/apple_single_dryest_albedo.png",
+    "leaves/bilberry_dry_albedo.png",
+    "leaves/bilberry_dryest_albedo.png",
+    "leaves/blackbrush_dry_albedo.png",
+    "leaves/blackbrush_dryest_albedo.png",
+    "leaves/cherry_single_dry_albedo.png",
+    "leaves/cherry_single_dryest_albedo.png",
+    "leaves/common_lime_single_dry_albedo.png",
+    "leaves/common_lime_single_dryest_albedo.png",
+    "leaves/creosote_dry_albedo.png",
+    "leaves/creosote_dryest_albedo.png",
+    "leaves/date_palm_frond_dry_albedo.png",
+    "leaves/date_palm_frond_dryest_albedo.png",
+    "leaves/douglas_fir_needle_dry_albedo.png",
+    "leaves/douglas_fir_needle_dryest_albedo.png",
+    "leaves/eastern_redbud_atlas_dry_albedo.png",
+    "leaves/eastern_redbud_atlas_dryest_albedo.png",
+    "leaves/english_oak_single_dry_albedo.png",
+    "leaves/english_oak_single_dryest_albedo.png",
+    "leaves/european_ash_single_dry_albedo.png",
+    "leaves/european_ash_single_dryest_albedo.png",
+    "leaves/fig_atlas_dry_albedo.png",
+    "leaves/fig_atlas_dryest_albedo.png",
+    "leaves/flowering_dogwood_atlas_dry_albedo.png",
+    "leaves/flowering_dogwood_atlas_dryest_albedo.png",
+    "leaves/hornbeam_spray_dry_albedo.png",
+    "leaves/hornbeam_spray_dryest_albedo.png",
+    "leaves/horse_chestnut_single_dry_albedo.png",
+    "leaves/horse_chestnut_single_dryest_albedo.png",
+    "leaves/joshua_blade_dry_albedo.png",
+    "leaves/joshua_blade_dryest_albedo.png",
+    "leaves/juniper_scrub_dry_albedo.png",
+    "leaves/juniper_scrub_dryest_albedo.png",
+    "leaves/loblolly_needle_dry_albedo.png",
+    "leaves/loblolly_needle_dryest_albedo.png",
+    "leaves/london_plane_single_dry_albedo.png",
+    "leaves/london_plane_single_dryest_albedo.png",
+    "leaves/norway_maple_single_dry_albedo.png",
+    "leaves/norway_maple_single_dryest_albedo.png",
+    "leaves/olive_single_dry_albedo.png",
+    "leaves/olive_single_dryest_albedo.png",
+    "leaves/paper_birch_single_dry_albedo.png",
+    "leaves/paper_birch_single_dryest_albedo.png",
+    "leaves/pawpaw_single_dry_albedo.png",
+    "leaves/pawpaw_single_dryest_albedo.png",
+    "leaves/pine_needle_dry_albedo.png",
+    "leaves/pine_needle_dryest_albedo.png",
+    "leaves/pomegranate_atlas_dry_albedo.png",
+    "leaves/pomegranate_atlas_dryest_albedo.png",
+    "leaves/quaking_aspen_single_dry_albedo.png",
+    "leaves/quaking_aspen_single_dryest_albedo.png",
+    "leaves/raspberry_spray_dry_albedo.png",
+    "leaves/raspberry_spray_dryest_albedo.png",
+    "leaves/red_maple_single_dry_albedo.png",
+    "leaves/red_maple_single_dryest_albedo.png",
+    "leaves/sagebrush_dry_albedo.png",
+    "leaves/sagebrush_dryest_albedo.png",
+    "leaves/saguaro_areoles_dry_albedo.png",
+    "leaves/saguaro_areoles_dryest_albedo.png",
+    "leaves/small_leaved_lime_single_dry_albedo.png",
+    "leaves/small_leaved_lime_single_dryest_albedo.png",
+    "leaves/sweetgum_single_dry_albedo.png",
+    "leaves/sweetgum_single_dryest_albedo.png",
+    "leaves/sycamore_maple_single_dry_albedo.png",
+    "leaves/sycamore_maple_single_dryest_albedo.png",
+    "leaves/tamarisk_atlas_dry_albedo.png",
+    "leaves/tamarisk_atlas_dryest_albedo.png",
+    "leaves/tulip_poplar_single_dry_albedo.png",
+    "leaves/tulip_poplar_single_dryest_albedo.png",
+    "leaves/walnut_single_dry_albedo.png",
+    "leaves/walnut_single_dryest_albedo.png",
+    "leaves/weeping_willow_spray_dry_albedo.png",
+    "leaves/weeping_willow_spray_dryest_albedo.png",
+    "leaves/white_oak_single_dry_albedo.png",
+    "leaves/white_oak_single_dryest_albedo.png"
+  ],
+  "species": [
+    {
+      "key": "whiteOak",
+      "name": "White Oak",
+      "latin": "Quercus alba",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "redMaple",
+      "name": "Red Maple",
+      "latin": "Acer rubrum",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "norwayMaple",
+      "name": "Norway Maple",
+      "latin": "Acer platanoides",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves", "fruit"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "sycamoreMaple",
+      "name": "Sycamore Maple",
+      "latin": "Acer pseudoplatanus",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves", "fruit"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "smallLeavedLime",
+      "name": "Small-leaved Lime",
+      "latin": "Tilia cordata",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves", "fruit"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "commonLime",
+      "name": "Common Lime",
+      "latin": "Tilia × europaea",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves", "fruit"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "englishOak",
+      "name": "English Oak",
+      "latin": "Quercus robur",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves", "fruit"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "horseChestnut",
+      "name": "Horse Chestnut",
+      "latin": "Aesculus hippocastanum",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves", "fruit"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "londonPlane",
+      "name": "London Plane",
+      "latin": "Platanus × hispanica",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves", "fruit"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "europeanAsh",
+      "name": "European Ash",
+      "latin": "Fraxinus excelsior",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves", "fruit"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "walnut",
+      "name": "Walnut",
+      "latin": "Juglans regia",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves", "fruit"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "tulipPoplar",
+      "name": "Tulip Poplar",
+      "latin": "Liriodendron tulipifera",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "sweetgum",
+      "name": "Sweetgum",
+      "latin": "Liquidambar styraciflua",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "americanBeech",
+      "name": "American Beech",
+      "latin": "Fagus grandifolia",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "commonHornbeam",
+      "name": "Coppiced Common Hornbeam",
+      "latin": "Carpinus betulus",
+      "biome": "temperate",
+      "generator": "dichotomous-lsystem",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "pine",
+      "name": "Ponderosa Pine",
+      "latin": "Pinus ponderosa",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "loblolly",
+      "name": "Loblolly Pine",
+      "latin": "Pinus taeda",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "douglasFir",
+      "name": "Douglas Fir",
+      "latin": "Pseudotsuga menziesii",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "apple",
+      "name": "Cultivated Apple",
+      "latin": "Malus domestica",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": true,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "cherry",
+      "name": "Sweet Cherry",
+      "latin": "Prunus avium",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": true,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "commonJuniper",
+      "name": "Common Juniper",
+      "latin": "Juniperus communis",
+      "biome": "temperate",
+      "generator": "dichotomous-lsystem",
+      "materialSlots": ["bark", "leaves", "fruit"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "bilberry",
+      "name": "Bilberry",
+      "latin": "Vaccinium myrtillus",
+      "biome": "temperate",
+      "generator": "dichotomous-lsystem",
+      "materialSlots": ["bark", "leaves", "fruit"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "raspberry",
+      "name": "European Red Raspberry",
+      "latin": "Rubus idaeus",
+      "biome": "temperate",
+      "generator": "dichotomous-lsystem",
+      "materialSlots": ["bark", "leaves", "fruit"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "paperBirch",
+      "name": "Paper Birch",
+      "latin": "Betula papyrifera",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "quakingAspen",
+      "name": "Quaking Aspen",
+      "latin": "Populus tremuloides",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "americanSycamore",
+      "name": "American Sycamore",
+      "latin": "Platanus occidentalis",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "floweringDogwood",
+      "name": "Flowering Dogwood",
+      "latin": "Cornus florida",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "easternRedbud",
+      "name": "Eastern Redbud",
+      "latin": "Cercis canadensis",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves", "fruit"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "pawpaw",
+      "name": "Pawpaw",
+      "latin": "Asimina triloba",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves", "fruit"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "weepingWillow",
+      "name": "Weeping Willow",
+      "latin": "Salix babylonica",
+      "biome": "temperate",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "joshuaTree",
+      "name": "Joshua Tree",
+      "latin": "Yucca brevifolia",
+      "biome": "desert",
+      "generator": "dichotomous-lsystem",
+      "materialSlots": ["bark", "leaves", "blooms"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "saguaro",
+      "name": "Saguaro",
+      "latin": "Carnegiea gigantea",
+      "biome": "desert",
+      "generator": "dichotomous-lsystem",
+      "materialSlots": ["skin", "spines", "cork", "blooms"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "creosote",
+      "name": "Creosote Bush",
+      "latin": "Larrea tridentata",
+      "biome": "desert",
+      "generator": "dichotomous-lsystem",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "blackbrush",
+      "name": "Blackbrush",
+      "latin": "Coleogyne ramosissima",
+      "biome": "desert",
+      "generator": "dichotomous-lsystem",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "sagebrush",
+      "name": "Big Sagebrush",
+      "latin": "Artemisia tridentata",
+      "biome": "desert",
+      "generator": "dichotomous-lsystem",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "datePalm",
+      "name": "Date Palm",
+      "latin": "Phoenix dactylifera",
+      "biome": "desert",
+      "generator": "dichotomous-trunk+fronds",
+      "materialSlots": ["bark", "leaves", "fruit"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "pomegranate",
+      "name": "Pomegranate",
+      "latin": "Punica granatum",
+      "biome": "desert",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": true
+    },
+    {
+      "key": "fig",
+      "name": "Common Fig",
+      "latin": "Ficus carica",
+      "biome": "desert",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": true
+    },
+    {
+      "key": "olive",
+      "name": "Olive",
+      "latin": "Olea europaea",
+      "biome": "desert",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves", "fruit"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    },
+    {
+      "key": "tamarisk",
+      "name": "Athel Tamarisk",
+      "latin": "Tamarix aphylla",
+      "biome": "desert",
+      "generator": "weber-penn",
+      "materialSlots": ["bark", "leaves"],
+      "fruitWithheld": false,
+      "fruitInLeafAtlas": false
+    }
+  ],
+  "files": [
+    {
+      "rel": "bark/american_beech_albedo.webp",
+      "source": "assets/bark/american_beech_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2123640,
+      "bytes": 42836,
+      "sha256": "40715656498e4f547a11a252739826a6e90e76b740a4a24b8e94b44f13f7ca16",
+      "donorSha256": "6d5ef1c14e02dd77916bbb6e6df45e628cafc703b2c420fdba8517192a911740"
+    },
+    {
+      "rel": "bark/american_beech_normal.webp",
+      "source": "assets/bark/american_beech_normal.png",
+      "kind": "texture",
+      "donorBytes": 2064534,
+      "bytes": 34298,
+      "sha256": "c46b843183009976c7d218877d5e1e41d300163ffcd6151885b85fcbcb3d7605",
+      "donorSha256": "f4f35f225da6ea1bddc5f529dfd9940db1ff4607f09c42c5b2ad3375e6b9914c"
+    },
+    {
+      "rel": "bark/american_beech_roughness.webp",
+      "source": "assets/bark/american_beech_roughness.png",
+      "kind": "texture",
+      "donorBytes": 624175,
+      "bytes": 1312,
+      "sha256": "ee8f8ad75c47bb84cb5c6924633fc23596cf398e2309d9b1c372e17091bb242d",
+      "donorSha256": "270dcf776ed5a160cee2c6c0318fa99d86c686e3e0e64242261904468d84683b"
+    },
+    {
+      "rel": "bark/american_sycamore_albedo.webp",
+      "source": "assets/bark/american_sycamore_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2747113,
+      "bytes": 43464,
+      "sha256": "b1ba4ba894f482fdce590e59e68163ac824f23acf69cc2d20b960788a08cda08",
+      "donorSha256": "341aebc49333cf9b861fd32fa1fd3076e0ab34683c98c1a7afb62823603f011e"
+    },
+    {
+      "rel": "bark/american_sycamore_normal.webp",
+      "source": "assets/bark/american_sycamore_normal.png",
+      "kind": "texture",
+      "donorBytes": 3027531,
+      "bytes": 107284,
+      "sha256": "12b84203a9e4d7ccf737d6d5d0545fa0b2778e24b4a219d57c7cf94c218d0f58",
+      "donorSha256": "4f5f8f385928a2520be3719152236865ba53c1cd659a431bfb1238dc901e10f9"
+    },
+    {
+      "rel": "bark/american_sycamore_roughness.webp",
+      "source": "assets/bark/american_sycamore_roughness.png",
+      "kind": "texture",
+      "donorBytes": 737684,
+      "bytes": 5124,
+      "sha256": "6810066bc6544eefbcabef9ca6a8ef0e798580f733e37726cfa6187ed72cb539",
+      "donorSha256": "7de904c4a417d146308d803f09d997640bcc32887286cf3466b5adc6b46ca000"
+    },
+    {
+      "rel": "bark/apple_bark_albedo.webp",
+      "source": "assets/bark/apple_bark_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2542352,
+      "bytes": 66580,
+      "sha256": "f6c2e0668bd1cd6491fa7871a1181dc3a5aa7fa51db99bd5c7d35b57a572630a",
+      "donorSha256": "87368c175ea462a8079fa35ae96c3dbc1aa90031070eb83a03d51032724d21cc"
+    },
+    {
+      "rel": "bark/apple_bark_normal.webp",
+      "source": "assets/bark/apple_bark_normal.png",
+      "kind": "texture",
+      "donorBytes": 3079593,
+      "bytes": 124560,
+      "sha256": "632c568ff80aac4b2f3b87b483f9247b14dfe69b596d6fea52a48aa803ed35ae",
+      "donorSha256": "297ed505e7d8aca3c1457475095804ed84dc8912c20f87bc72043a30f1de467e"
+    },
+    {
+      "rel": "bark/apple_bark_roughness.webp",
+      "source": "assets/bark/apple_bark_roughness.png",
+      "kind": "texture",
+      "donorBytes": 725740,
+      "bytes": 5960,
+      "sha256": "130b998d85806c79f120a2f7c720b4dd626532277be78800d9ab5c519d1c8f7d",
+      "donorSha256": "0a30409881087d285026adbadb2641eb1330275930b4e8bbecdf34cf33ace621"
+    },
+    {
+      "rel": "bark/bilberry_branch_albedo.webp",
+      "source": "assets/bark/bilberry_branch_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2582032,
+      "bytes": 40552,
+      "sha256": "b64af62b61570c848def848183436c6feb366541d04450c8b5d9c38c7f271d72",
+      "donorSha256": "dc52ad8343bffc26edbb1a3af38ba4b58033a6c88d5fe64c9e7db410fbd07e25"
+    },
+    {
+      "rel": "bark/bilberry_branch_normal.webp",
+      "source": "assets/bark/bilberry_branch_normal.png",
+      "kind": "texture",
+      "donorBytes": 2926594,
+      "bytes": 101766,
+      "sha256": "a4ab038f1e5191f604ba4dbc2dc1798911b482d70229580918c66cbc79462c7b",
+      "donorSha256": "74a56ae2185d3bb8fe85c70b9208daabb44f6560f932fd2710a137c033a08702"
+    },
+    {
+      "rel": "bark/bilberry_branch_roughness.webp",
+      "source": "assets/bark/bilberry_branch_roughness.png",
+      "kind": "texture",
+      "donorBytes": 622797,
+      "bytes": 4236,
+      "sha256": "4a0e713eabdb3cb0878437df93df94b74cda2a11eddafa4ddaaf290c9339071a",
+      "donorSha256": "5f961041d1b61101037cc9179a6b1fb99eadc53abb1d8bf6b30150fc2774bfab"
+    },
+    {
+      "rel": "bark/blackbrush_branch_albedo.webp",
+      "source": "assets/bark/blackbrush_branch_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2334028,
+      "bytes": 49578,
+      "sha256": "8ec5b63743eff24b00d30e85fbc7998e844a88cbcbe12ba2ef576e4d95da3d40",
+      "donorSha256": "5a2290f848d7f8a0e92d71c119d1d64d4c31bbd9fdf04297bed61f0376da8149"
+    },
+    {
+      "rel": "bark/blackbrush_branch_normal.webp",
+      "source": "assets/bark/blackbrush_branch_normal.png",
+      "kind": "texture",
+      "donorBytes": 3051200,
+      "bytes": 112328,
+      "sha256": "c8b7d13c027590fbf0144d1510905a987281b6ffd249b02e254d3823a9b21c2b",
+      "donorSha256": "247573eb99e4076eff69dca750e92763b89e8d7e664e913ec0647afd974675f0"
+    },
+    {
+      "rel": "bark/blackbrush_branch_roughness.webp",
+      "source": "assets/bark/blackbrush_branch_roughness.png",
+      "kind": "texture",
+      "donorBytes": 668935,
+      "bytes": 3262,
+      "sha256": "8fb6dc58ca1f6c757b3452d6ddea2b5195c83f72691b0a3e6e1c49e9b06d0865",
+      "donorSha256": "affddbf86933a2ecf0f7ae8807fde124c366a67a99ab2113c9978358c41c212e"
+    },
+    {
+      "rel": "bark/cherry_bark_albedo.webp",
+      "source": "assets/bark/cherry_bark_albedo.png",
+      "kind": "texture",
+      "donorBytes": 1888164,
+      "bytes": 33110,
+      "sha256": "80478ce27bb6882bb6533b5b2e96522c72d517d4272a104803e3274a9e4646ef",
+      "donorSha256": "2bc6bc8f57221e332b9301b284321daf2d08d1e40d0bdb16126ee721d8902aeb"
+    },
+    {
+      "rel": "bark/cherry_bark_normal.webp",
+      "source": "assets/bark/cherry_bark_normal.png",
+      "kind": "texture",
+      "donorBytes": 2697481,
+      "bytes": 83522,
+      "sha256": "2693daa0556607d51f41c77a1c73be463ecc772e66d7ea193e99c83f993c69e8",
+      "donorSha256": "7f3534de0e2416214d8cf983ad5aa38f75e7ef5cd6c53d57ec83da1f910c63a9"
+    },
+    {
+      "rel": "bark/cherry_bark_roughness.webp",
+      "source": "assets/bark/cherry_bark_roughness.png",
+      "kind": "texture",
+      "donorBytes": 616672,
+      "bytes": 4900,
+      "sha256": "824d7e9d147909da1b21fdae15641980b3705bf280848234ec13b9e9ea9decea",
+      "donorSha256": "da98a2136e1f0583092e71d58a0aaf823292634a2bf65c028d398ea8ae77cbcd"
+    },
+    {
+      "rel": "bark/common_juniper_branch_albedo.webp",
+      "source": "assets/bark/common_juniper_branch_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2860118,
+      "bytes": 83284,
+      "sha256": "8b1079c3010011b6605350e6290da3642cdc357525555190f6dd09dfc529dcc8",
+      "donorSha256": "7f36c3c57d5049d54d0d4b8a8d02b685823ed5b1b3bf88b5ddd163db770f31b1"
+    },
+    {
+      "rel": "bark/common_juniper_branch_normal.webp",
+      "source": "assets/bark/common_juniper_branch_normal.png",
+      "kind": "texture",
+      "donorBytes": 3121361,
+      "bytes": 136890,
+      "sha256": "9612fdd2e75cdd983582f63023ecda0b56a7df5ac954008359574896a67f7e2f",
+      "donorSha256": "0a5837a92ec4409b04f709513c00df7acfdb54da1a4f6bd076bfbf71c3de620f"
+    },
+    {
+      "rel": "bark/common_juniper_branch_roughness.webp",
+      "source": "assets/bark/common_juniper_branch_roughness.png",
+      "kind": "texture",
+      "donorBytes": 834977,
+      "bytes": 17804,
+      "sha256": "2a4d67003f20af17530b1a37d62df418e6eb09e87dfbab58b2575e37f144dad5",
+      "donorSha256": "f1515289e783faf832b25fd5f0c700227db838ea36c791e36f218b8168a32740"
+    },
+    {
+      "rel": "bark/creosote_branch_albedo.webp",
+      "source": "assets/bark/creosote_branch_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2597034,
+      "bytes": 66250,
+      "sha256": "f698ad57e679a5fabed29f4d34893cad27f06692f33992a3fd99f23430f69f69",
+      "donorSha256": "acd10eff52cf0a1069ed24cd591ec64dbd67098582680df86655c84610bcd55a"
+    },
+    {
+      "rel": "bark/creosote_branch_normal.webp",
+      "source": "assets/bark/creosote_branch_normal.png",
+      "kind": "texture",
+      "donorBytes": 3076365,
+      "bytes": 127888,
+      "sha256": "9d43328963bec59394ca08bd06c870428c404d5697b9ab12835d8a32da9c3517",
+      "donorSha256": "cb359cb56d4f223a0e7410d9b612212f2fc8e82402e3d916f0a63dff8358e358"
+    },
+    {
+      "rel": "bark/creosote_branch_roughness.webp",
+      "source": "assets/bark/creosote_branch_roughness.png",
+      "kind": "texture",
+      "donorBytes": 686613,
+      "bytes": 8056,
+      "sha256": "2b963c8485ad2e2424ea05a4b7fe2a41f65bf911b357e0f9f100f741b00e5e26",
+      "donorSha256": "bd60e8815a62838703092ef7e0b77d1f2b78089cb5fa81608db3b700e89a749c"
+    },
+    {
+      "rel": "bark/date_palm_albedo.webp",
+      "source": "assets/bark/date_palm_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2777231,
+      "bytes": 37342,
+      "sha256": "cd52299c64ec167e43ece2a805c0a08430d88d6da76169ba1bd40cc86cb80b03",
+      "donorSha256": "ad2fad9ae1758e7b81e47d48cc764e474c7507f966c6c0973650772a3a4a631f"
+    },
+    {
+      "rel": "bark/date_palm_normal.webp",
+      "source": "assets/bark/date_palm_normal.png",
+      "kind": "texture",
+      "donorBytes": 2863542,
+      "bytes": 43110,
+      "sha256": "cad7decf2394cda3609a0f45ec5261749813c1e506238e7f98c5ba6e83a058e8",
+      "donorSha256": "0ca3d31fd5ffa5d6f9a59408b0df91a2255464196c52c8ee3976ddbc2e4a52fd"
+    },
+    {
+      "rel": "bark/date_palm_roughness.webp",
+      "source": "assets/bark/date_palm_roughness.png",
+      "kind": "texture",
+      "donorBytes": 527429,
+      "bytes": 8086,
+      "sha256": "2b835c076724f0985448ce9329859a1f2cac5dc1ef92704ac353e9fbf92b9a7d",
+      "donorSha256": "a168c891372c2e9a1de36e7e3743152af12603ba71e375dbbc93396d216680af"
+    },
+    {
+      "rel": "bark/douglas_fir_albedo.webp",
+      "source": "assets/bark/douglas_fir_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2117356,
+      "bytes": 69540,
+      "sha256": "9459c4ee5262dc4318cd82e2ea392aa7df22a7f1101007439f2c962907f86ab9",
+      "donorSha256": "6a4bdc1b737cb5886c64495b3c9b7cd2a1ae568550c87594537319edc66819c6"
+    },
+    {
+      "rel": "bark/douglas_fir_normal.webp",
+      "source": "assets/bark/douglas_fir_normal.png",
+      "kind": "texture",
+      "donorBytes": 1972078,
+      "bytes": 30760,
+      "sha256": "123cf6540597dcfeff3eb37103d08114ebae4189ea9cbd1709f578f7a9a47020",
+      "donorSha256": "655b7c9958d6aaadec986f205a93771fdf10c6e835a8c23c116815047cdd50b6"
+    },
+    {
+      "rel": "bark/douglas_fir_roughness.webp",
+      "source": "assets/bark/douglas_fir_roughness.png",
+      "kind": "texture",
+      "donorBytes": 763384,
+      "bytes": 66752,
+      "sha256": "c6fe75ad41ea40db4ae8cdec4bbb4345b46920471a66e6c3d95876f0fb4ed765",
+      "donorSha256": "0675f21938dfca7db5632745e6ae42b3d38bd518ecff7d16e86c42f853bf90f1"
+    },
+    {
+      "rel": "bark/eastern_redbud_albedo.webp",
+      "source": "assets/bark/eastern_redbud_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2646866,
+      "bytes": 92316,
+      "sha256": "02817e8a9ed842acdf6ec40916309165b85045b44a7d855034f8784cc019b5c8",
+      "donorSha256": "0812eade9d313c0ba536355335a5dea2922463128d8fbdbeb1f6efae6704aa7a"
+    },
+    {
+      "rel": "bark/eastern_redbud_normal.webp",
+      "source": "assets/bark/eastern_redbud_normal.png",
+      "kind": "texture",
+      "donorBytes": 3035198,
+      "bytes": 122418,
+      "sha256": "fbba7a47e993cf25dd172fda40ac3012f8ca18e0cef0a4cc88a33124306eea36",
+      "donorSha256": "2c6574e94c234f78a197a71c6bf824db84619df9307251523b45006098d4caab"
+    },
+    {
+      "rel": "bark/eastern_redbud_roughness.webp",
+      "source": "assets/bark/eastern_redbud_roughness.png",
+      "kind": "texture",
+      "donorBytes": 826063,
+      "bytes": 23386,
+      "sha256": "75aec64e09de7871c02e34b4e478d47aef858f7c5c20e979b43b741e634ad156",
+      "donorSha256": "1c67eb033b60d5ae35bf6037f734af157c21ffbc98e47190e2bdf5dba4898b03"
+    },
+    {
+      "rel": "bark/english_oak_albedo.webp",
+      "source": "assets/bark/english_oak_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2061904,
+      "bytes": 54242,
+      "sha256": "7102a9e1f608978313617b67be5a95b3a4a23fd289285612574d01478ae3e201",
+      "donorSha256": "224544014714e42beff95e04bd62a70fa344bf056447aba67c66a00f7a1b51db"
+    },
+    {
+      "rel": "bark/english_oak_normal.webp",
+      "source": "assets/bark/english_oak_normal.png",
+      "kind": "texture",
+      "donorBytes": 3011310,
+      "bytes": 121292,
+      "sha256": "ede86e7f3ef1fd80ebfc0301e34603382fb660bf01e84bcb4031eae474ffed15",
+      "donorSha256": "9d4243dabde8996696334b53ad399e4678ab2da069bb5597ce717d4269615c7b"
+    },
+    {
+      "rel": "bark/english_oak_roughness.webp",
+      "source": "assets/bark/english_oak_roughness.png",
+      "kind": "texture",
+      "donorBytes": 634428,
+      "bytes": 7010,
+      "sha256": "54db81614fe94f00359d48590d82794b1d064e3501c2b87a00fc127065d5fd4f",
+      "donorSha256": "1685e10465d414a93cc01adac8e741ed75c39f3c39851568ac19c96c11efcf1c"
+    },
+    {
+      "rel": "bark/european_ash_albedo.webp",
+      "source": "assets/bark/european_ash_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2389180,
+      "bytes": 100758,
+      "sha256": "01107f40c2a77cf2694a60a07bf85072ee8b69b23edfcfd506766cffa9821084",
+      "donorSha256": "9ac3f565fd84021de6d16a00ccd2d079c8304ea39bc2a3e6183cd00d0cfaba85"
+    },
+    {
+      "rel": "bark/european_ash_normal.webp",
+      "source": "assets/bark/european_ash_normal.png",
+      "kind": "texture",
+      "donorBytes": 3123737,
+      "bytes": 158208,
+      "sha256": "51bee208ac4b7ca0f9fe48cb5d8fb75091d61e3340dc6cd9f7f83c0643d1c365",
+      "donorSha256": "e75ea36a378c8d99182e449ed5fbdfc626118579447b013a4b6ee7200e84ad8c"
+    },
+    {
+      "rel": "bark/european_ash_roughness.webp",
+      "source": "assets/bark/european_ash_roughness.png",
+      "kind": "texture",
+      "donorBytes": 800659,
+      "bytes": 28110,
+      "sha256": "074dd8198ee17c18455fe36091ee9ef51a1c7406a0538e7f56bd1311766838dd",
+      "donorSha256": "d03079817a36216c003a5f5510bbf238bc25f35e5c9251942ead175ad2f91ac4"
+    },
+    {
+      "rel": "bark/fig_bark_albedo.webp",
+      "source": "assets/bark/fig_bark_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2619294,
+      "bytes": 72882,
+      "sha256": "097231d380d109f274e8b6890f13b713b97c47012da47136a0e09c121cb96d0e",
+      "donorSha256": "21905239882a582bdf4270dd40a4ea3cdbf51739058dd1e0e16f51d8c012deb2"
+    },
+    {
+      "rel": "bark/fig_bark_normal.webp",
+      "source": "assets/bark/fig_bark_normal.png",
+      "kind": "texture",
+      "donorBytes": 3107757,
+      "bytes": 139946,
+      "sha256": "506d96356744a9c89a2662e3095371eda2f6bdea82ad8e657da61b78f2a1b0b9",
+      "donorSha256": "f2e6f9e28ecdca52991ca04aa8d39d483afe6485b75a9c5d1e0883443cf9e6b4"
+    },
+    {
+      "rel": "bark/fig_bark_roughness.webp",
+      "source": "assets/bark/fig_bark_roughness.png",
+      "kind": "texture",
+      "donorBytes": 507053,
+      "bytes": 11112,
+      "sha256": "0615dbacf89a9c4bb9ff9a4b852364272206c141b229179c4ca0cd2ffa2cd67c",
+      "donorSha256": "3f6ac6693197be222ce3634c82d7dea87cf4d09bf7ec856c57d9954bfeda320c"
+    },
+    {
+      "rel": "bark/flowering_dogwood_albedo.webp",
+      "source": "assets/bark/flowering_dogwood_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2606054,
+      "bytes": 101412,
+      "sha256": "951d042fba438fb7d85954862420dba532a90e5c822b302297bf327ad987a145",
+      "donorSha256": "9855a95a10db8cc851f8e636e1aa38c0696e007e1acf781a7de2d45e93293c66"
+    },
+    {
+      "rel": "bark/flowering_dogwood_normal.webp",
+      "source": "assets/bark/flowering_dogwood_normal.png",
+      "kind": "texture",
+      "donorBytes": 3120573,
+      "bytes": 156904,
+      "sha256": "c00e5160a806a34107a80158fb51f80b24bb2f114ad97b714071cfec8b6c6332",
+      "donorSha256": "7a4718a22538b45e65c98d82e6f323aa768fcb651bbc9b50bd92edd3b2e631f8"
+    },
+    {
+      "rel": "bark/flowering_dogwood_roughness.webp",
+      "source": "assets/bark/flowering_dogwood_roughness.png",
+      "kind": "texture",
+      "donorBytes": 837851,
+      "bytes": 27686,
+      "sha256": "98e207e49e187ff4402a1030c67eb93c83a7269c569aa049c5a37a143418dbd2",
+      "donorSha256": "b3ef481555c5717ce69c4007a406a828f0bfaa8954a2221397b8fb5303b5ccee"
+    },
+    {
+      "rel": "bark/hornbeam_branch_albedo.webp",
+      "source": "assets/bark/hornbeam_branch_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2298534,
+      "bytes": 41844,
+      "sha256": "6c24980631822ee1fb1b1d4e7046aa971df733d7d48f09a3e9f49a2f76be0ce7",
+      "donorSha256": "7d43a3b261781d5ad0e347ec7e460048a6a2b12e0afea6c261535907b40685c0"
+    },
+    {
+      "rel": "bark/hornbeam_branch_normal.webp",
+      "source": "assets/bark/hornbeam_branch_normal.png",
+      "kind": "texture",
+      "donorBytes": 3031179,
+      "bytes": 106934,
+      "sha256": "251f7eb3b6337fa49fef1f54b151314b01e32cb7a6757565105b9e3122635d7d",
+      "donorSha256": "ebd516c35bb7b0a383e00da8a26709ae9237467be5b6396d0666c64a1fd29739"
+    },
+    {
+      "rel": "bark/hornbeam_branch_roughness.webp",
+      "source": "assets/bark/hornbeam_branch_roughness.png",
+      "kind": "texture",
+      "donorBytes": 637446,
+      "bytes": 1810,
+      "sha256": "6c82dbb810006d21d97d4914fb4852f9d5e18a91a937e5c046ce2318d0b24c1a",
+      "donorSha256": "d953bd34d9273d963e5577a842c36876001131b612264528e95500c2c0320b19"
+    },
+    {
+      "rel": "bark/horse_chestnut_albedo.webp",
+      "source": "assets/bark/horse_chestnut_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2279414,
+      "bytes": 81540,
+      "sha256": "381e8630fe98b941945e077acf523f6f01213af122dc19b7ac06987790db33cd",
+      "donorSha256": "322f4a163aa7d938638273bab3eadb1d8505e17afbfba72a4c8c5f689d56fe88"
+    },
+    {
+      "rel": "bark/horse_chestnut_normal.webp",
+      "source": "assets/bark/horse_chestnut_normal.png",
+      "kind": "texture",
+      "donorBytes": 3110912,
+      "bytes": 145450,
+      "sha256": "64b4d7e276e470aabc7c891173cab10b6054f1b3ec49fb9b0631419d2c08a6fe",
+      "donorSha256": "d3088a35ae54e6a62394e6fd0a391971ea11afb0ae8c8756e9ef569b989533c9"
+    },
+    {
+      "rel": "bark/horse_chestnut_roughness.webp",
+      "source": "assets/bark/horse_chestnut_roughness.png",
+      "kind": "texture",
+      "donorBytes": 774801,
+      "bytes": 19712,
+      "sha256": "a19012345351b3a60ac6aa6ef223905ceaed57534ced991bb8d118bbfcf6d0fe",
+      "donorSha256": "fa5eff078d36ba25f404f1f941dfc851251cfdc0b893ea4bd34561270c092d5e"
+    },
+    {
+      "rel": "bark/joshua_head_albedo.webp",
+      "source": "assets/bark/joshua_head_albedo.png",
+      "kind": "texture",
+      "donorBytes": 907999,
+      "bytes": 12974,
+      "sha256": "140698788ebb8dec4c56a953274ba92e0d7596e26363221fef5c6aca02e73b6b",
+      "donorSha256": "154c54b7361174b42cd3335f92830b4fa6af4d830a979d55ee1fad73392ee3c1"
+    },
+    {
+      "rel": "bark/joshua_head_normal.webp",
+      "source": "assets/bark/joshua_head_normal.png",
+      "kind": "texture",
+      "donorBytes": 649495,
+      "bytes": 24366,
+      "sha256": "51709b3fe13daa68227ba99437c42c827615bbd4d9007af79d57be6b494cb86a",
+      "donorSha256": "75f8bed06c38bb24a0f1da46dd6dba2d74afe2b2c55b0fac11f108244bb9d559"
+    },
+    {
+      "rel": "bark/joshua_head_roughness.webp",
+      "source": "assets/bark/joshua_head_roughness.png",
+      "kind": "texture",
+      "donorBytes": 387362,
+      "bytes": 13374,
+      "sha256": "c194d9724b1da78ec56c5d389199cb14d8a73221c60a421055aff5a3a03468b0",
+      "donorSha256": "0c3f981c68d83217a8112bef65d7f1f588a66e0cef3de3bd42986a2b29e24bdb"
+    },
+    {
+      "rel": "bark/joshua_thatch_albedo.webp",
+      "source": "assets/bark/joshua_thatch_albedo.png",
+      "kind": "texture",
+      "donorBytes": 1914220,
+      "bytes": 68584,
+      "sha256": "0c225e50c3df86d23e3b6caeef096283af594735ed4ebe8079891aa615254f76",
+      "donorSha256": "5df5b98210d4c7848f7d1a3a68a9a8d93ee3f356e071665b1a1ef0da3f346390"
+    },
+    {
+      "rel": "bark/joshua_thatch_normal.webp",
+      "source": "assets/bark/joshua_thatch_normal.png",
+      "kind": "texture",
+      "donorBytes": 1696171,
+      "bytes": 37640,
+      "sha256": "831ca23434a803e4a332a3f6811cd5e6ade37538f7b2aa1f4ed4b4cd8dea073a",
+      "donorSha256": "6983e31816a19a5ad02efdf675ce89a762854e8a3ce1f5cfbd1bf897e7afdf55"
+    },
+    {
+      "rel": "bark/joshua_tree_albedo.webp",
+      "source": "assets/bark/joshua_tree_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2559905,
+      "bytes": 94892,
+      "sha256": "afd54fda8945ffd683185fb5466c4909085ad816042d76501505e646f09dd57d",
+      "donorSha256": "8b8ebfd3f86c51f3f3d99387c8b9653cd93f68aee3395c9f04e38ae7d89e95b4"
+    },
+    {
+      "rel": "bark/joshua_tree_normal.webp",
+      "source": "assets/bark/joshua_tree_normal.png",
+      "kind": "texture",
+      "donorBytes": 2401709,
+      "bytes": 115764,
+      "sha256": "ad2aeb9110aa34ae32778cebf211fce9b6a1d0dc1a47911a4b287e1ebba7b47f",
+      "donorSha256": "c39b8c11baa25a38baf66de72d83f028806d196774df369774feaf289dbede15"
+    },
+    {
+      "rel": "bark/joshua_tree_roughness.webp",
+      "source": "assets/bark/joshua_tree_roughness.png",
+      "kind": "texture",
+      "donorBytes": 581764,
+      "bytes": 42860,
+      "sha256": "0661a9b541c5e9ac99e696b1f18d52c8d56846101355ed3fb362db25af41a7ca",
+      "donorSha256": "be09a291cee35788ab24139a5e72f6a26491500f495fa381b4c7c3f0ca4ddcb6"
+    },
+    {
+      "rel": "bark/loblolly_albedo.webp",
+      "source": "assets/bark/loblolly_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2794901,
+      "bytes": 74912,
+      "sha256": "589cb69fa4d2ca0f947b3016e5c3c0c13ce38f2d2138ea9bf1ed8bc694fd1393",
+      "donorSha256": "4782ab7b389ed2b362c8a37cf717d391b00c761a74fca8dcd3c2eb24222e9dc1"
+    },
+    {
+      "rel": "bark/loblolly_normal.webp",
+      "source": "assets/bark/loblolly_normal.png",
+      "kind": "texture",
+      "donorBytes": 3114595,
+      "bytes": 128378,
+      "sha256": "9c3207b59648324caa94cff5b145ec9a892945b0eccf806d0ec7f96db75f5c75",
+      "donorSha256": "99eb9eb7e8ed789465223dc14d8191e33b5a3995c20031d0e16b64875dc08d55"
+    },
+    {
+      "rel": "bark/loblolly_roughness.webp",
+      "source": "assets/bark/loblolly_roughness.png",
+      "kind": "texture",
+      "donorBytes": 815439,
+      "bytes": 10112,
+      "sha256": "070d949dc50be7b225af2791dbfa26aad3c17873e5f8844086a69de9e462728e",
+      "donorSha256": "7536c315eb8f0ccdd92047418041ce05496c04a5174689d1fdad61666659ab26"
+    },
+    {
+      "rel": "bark/london_plane_albedo.webp",
+      "source": "assets/bark/london_plane_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2084231,
+      "bytes": 49960,
+      "sha256": "1e04f1c0c710d293ed5390e25de5f26a36010b7102adc7e55b88e971f82b23c4",
+      "donorSha256": "1e8148557981abb18c82e6e79c925ff90f3e3048ea2304229229d5888036ca06"
+    },
+    {
+      "rel": "bark/london_plane_normal.webp",
+      "source": "assets/bark/london_plane_normal.png",
+      "kind": "texture",
+      "donorBytes": 2939427,
+      "bytes": 112016,
+      "sha256": "1ae36493bcb78ca97b6433ed3a3b4b29d4940cf786119f414876503ac6013211",
+      "donorSha256": "529757ddc0d8b96fa58079c42f54a5dad742e059d9a7df941601819e7e7314f2"
+    },
+    {
+      "rel": "bark/london_plane_roughness.webp",
+      "source": "assets/bark/london_plane_roughness.png",
+      "kind": "texture",
+      "donorBytes": 716281,
+      "bytes": 8912,
+      "sha256": "c8bc766cd2838be20e5e9c464e29aef54a3d15dbbfd59af570a73da0d4814079",
+      "donorSha256": "1b252adeb0f8aa75c797ad3167f12353c935a06ff4e1e929ba4396696b6bccac"
+    },
+    {
+      "rel": "bark/norway_maple_albedo.webp",
+      "source": "assets/bark/norway_maple_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2400070,
+      "bytes": 95292,
+      "sha256": "b8a57874458c82fbbee4dd3774d25fb9dd454da7f3a9685539ba91f1f3f65e92",
+      "donorSha256": "cd205e985d068701c217bcfec46cd4d29048b83a295792dcf4a15e9595d044ba"
+    },
+    {
+      "rel": "bark/norway_maple_normal.webp",
+      "source": "assets/bark/norway_maple_normal.png",
+      "kind": "texture",
+      "donorBytes": 3119063,
+      "bytes": 151910,
+      "sha256": "b610f7885e1995dbe4d3ce6479d982a8782ac37814472d6619b345552bbc6a78",
+      "donorSha256": "ec8504d7cd379864257a94f04d8c172dec0c9fb81e613ba7a53218aee217b3b5"
+    },
+    {
+      "rel": "bark/norway_maple_roughness.webp",
+      "source": "assets/bark/norway_maple_roughness.png",
+      "kind": "texture",
+      "donorBytes": 820924,
+      "bytes": 21076,
+      "sha256": "2904d3b460973d0d799a8931f09d0fc9730e134b3ed638a8cf5a9264c17eab8e",
+      "donorSha256": "07f615c41f509d26192bb7bc643b3cfe2377e66e53a10c6c27559c9b5cc4d805"
+    },
+    {
+      "rel": "bark/olive_albedo.webp",
+      "source": "assets/bark/olive_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2287536,
+      "bytes": 91754,
+      "sha256": "dbbee13697fd5586a24ada3b75541bbfa864b755d63f07464598acea6a5d0768",
+      "donorSha256": "8ad6fac0a51e344bb2943161c21e2217554d6b0c0fbd823719ba2b89777719ad"
+    },
+    {
+      "rel": "bark/olive_normal.webp",
+      "source": "assets/bark/olive_normal.png",
+      "kind": "texture",
+      "donorBytes": 3125804,
+      "bytes": 152696,
+      "sha256": "63ff3724af7a5ef6b4b0d9b2a59b148c95aeb842d14e62e5c5ce593f6c9d7cfe",
+      "donorSha256": "1055a1222766feeeed76cab8399ee2b3053240f93cdcff7c7ef6ea4839a8ba15"
+    },
+    {
+      "rel": "bark/olive_roughness.webp",
+      "source": "assets/bark/olive_roughness.png",
+      "kind": "texture",
+      "donorBytes": 845961,
+      "bytes": 25202,
+      "sha256": "908c083797a85b8c2635af992dbcb63be099f90bfeff5c21003573bf3144133e",
+      "donorSha256": "a15c77f72795e3d1a913f0d535b34efad132fc6582c040966adacd9b18776969"
+    },
+    {
+      "rel": "bark/paper_birch_albedo.webp",
+      "source": "assets/bark/paper_birch_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2465339,
+      "bytes": 65886,
+      "sha256": "49841622a0ead4a4f5452917a762f87e1c448ef7a2f6742285c334e32745a296",
+      "donorSha256": "d7ed14bf48473e445cb1ebd19357010d1ae34c25b0d3c8df887dd375691d9e99"
+    },
+    {
+      "rel": "bark/paper_birch_normal.webp",
+      "source": "assets/bark/paper_birch_normal.png",
+      "kind": "texture",
+      "donorBytes": 3107316,
+      "bytes": 139798,
+      "sha256": "e03a8a38b1d307f10c648dbce523d06bc6f538209d829979d5a1c6e01b150d56",
+      "donorSha256": "834c7b99cdbc3ad9419d94f172bf1145c22ed7ba787c9f7a0395d33de1ddc46b"
+    },
+    {
+      "rel": "bark/paper_birch_roughness.webp",
+      "source": "assets/bark/paper_birch_roughness.png",
+      "kind": "texture",
+      "donorBytes": 700119,
+      "bytes": 13328,
+      "sha256": "207121f11501004e7ee13996d5d7542994d528a2e8c2b090ef8105553f991459",
+      "donorSha256": "f91058fd64e9ea7bd03c6434f5ba42b9c8ec8ab2335dc65f0827c3c7bd94484a"
+    },
+    {
+      "rel": "bark/pawpaw_albedo.webp",
+      "source": "assets/bark/pawpaw_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2028688,
+      "bytes": 53914,
+      "sha256": "6ed1ecb632b774169c5d50a430adbb54c8e439f926ba5de43ff544c7de06bc22",
+      "donorSha256": "419a1020c88a0fd60d3715169508bf514dc7ac16ebb953c8efa6177f59853bbc"
+    },
+    {
+      "rel": "bark/pawpaw_normal.webp",
+      "source": "assets/bark/pawpaw_normal.png",
+      "kind": "texture",
+      "donorBytes": 2177032,
+      "bytes": 59564,
+      "sha256": "c40041230870c9ae43634f5fcaeeef17c4973a5bbc024b964309c8e6133d9b14",
+      "donorSha256": "27f1fc121348f6df00a184464bf3ed531b08ea60ece188e47f34377839b14ba6"
+    },
+    {
+      "rel": "bark/pawpaw_roughness.webp",
+      "source": "assets/bark/pawpaw_roughness.png",
+      "kind": "texture",
+      "donorBytes": 608688,
+      "bytes": 6428,
+      "sha256": "46d37e22e2f8a119e7bf8fab9ecbdb0643026941eb0152d6f29ba82d06c68b02",
+      "donorSha256": "a3420a73fa3fd59903da2cc64dab61a806e848857d82703b5d798bfcde61aa3c"
+    },
+    {
+      "rel": "bark/pine_albedo.webp",
+      "source": "assets/bark/pine_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2816014,
+      "bytes": 81970,
+      "sha256": "0a7e7ced12c4c58aed3669a59cc028260010f9a94b2d61c79101ff8cc3795063",
+      "donorSha256": "6d82b6744346feb2bb9b449223d9b4701421c96d355a86ee0ca7461c3a868947"
+    },
+    {
+      "rel": "bark/pine_normal.webp",
+      "source": "assets/bark/pine_normal.png",
+      "kind": "texture",
+      "donorBytes": 3106194,
+      "bytes": 137664,
+      "sha256": "0a8596507a56cf15ebe00f657f8c9fd32be8670d649cf08521bbba0f2fd28a9b",
+      "donorSha256": "a238016364794dbd9a25c54b0444617d48372c2a6f5eea0387675bb496d84423"
+    },
+    {
+      "rel": "bark/pine_roughness.webp",
+      "source": "assets/bark/pine_roughness.png",
+      "kind": "texture",
+      "donorBytes": 774592,
+      "bytes": 11588,
+      "sha256": "0189fed7c0943fc3df023ef9312f9441bbb74ac1b5549ca9adcdd2b6852fb46f",
+      "donorSha256": "dcad54c6451b8626827e0511efbce970fe430e158e1bf18cada382914257317f"
+    },
+    {
+      "rel": "bark/pomegranate_bark_albedo.webp",
+      "source": "assets/bark/pomegranate_bark_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2787176,
+      "bytes": 81846,
+      "sha256": "13ff068789a37996a37ac2ec1b3ee45ab5f23c612f7678695eb796605ef8c87a",
+      "donorSha256": "a3b21a24a3e057510eb6e294c89eb2195aef7356451501be7568d6360afb9c32"
+    },
+    {
+      "rel": "bark/pomegranate_bark_normal.webp",
+      "source": "assets/bark/pomegranate_bark_normal.png",
+      "kind": "texture",
+      "donorBytes": 3119023,
+      "bytes": 142578,
+      "sha256": "9601347612051136bd3792d71d49c5443864ebc0b9adbd101e7d6d61aec7c35d",
+      "donorSha256": "8c6ae82c98f531bbd7099c237745625dbafc0541d69522f14d71984623bfad2f"
+    },
+    {
+      "rel": "bark/pomegranate_bark_roughness.webp",
+      "source": "assets/bark/pomegranate_bark_roughness.png",
+      "kind": "texture",
+      "donorBytes": 516407,
+      "bytes": 15194,
+      "sha256": "80670de5f5020415b8b8f3455a6270d2726f3e475ee94eca101ffd8ff6c7470f",
+      "donorSha256": "b78a4838eac4162140ab9153aae9ff33783d5b893074240247d41834788aeefa"
+    },
+    {
+      "rel": "bark/quaking_aspen_albedo.webp",
+      "source": "assets/bark/quaking_aspen_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2109554,
+      "bytes": 33002,
+      "sha256": "b9dfebcdc3c991a6352d1dabb08835014db59c9352f6e233d86164fc80fe0b49",
+      "donorSha256": "a865e2f11f22d3cd4d294de9528fea14cf2fdd131d6e367184e685227eaf3b47"
+    },
+    {
+      "rel": "bark/quaking_aspen_normal.webp",
+      "source": "assets/bark/quaking_aspen_normal.png",
+      "kind": "texture",
+      "donorBytes": 2650243,
+      "bytes": 85414,
+      "sha256": "4b74e965391ce06e48aa55e5d180823c9939007ef1a66c3dd854374c7c3b4507",
+      "donorSha256": "f90519e93152e81233e474bfacd9188a4269655050a9d7096c4a9a238ccf3f6a"
+    },
+    {
+      "rel": "bark/quaking_aspen_roughness.webp",
+      "source": "assets/bark/quaking_aspen_roughness.png",
+      "kind": "texture",
+      "donorBytes": 589406,
+      "bytes": 5324,
+      "sha256": "a86bc2517ccbdbe8fb5bf669b7d2c22d2ea3e67c56646c06d5939c1be51ec5ac",
+      "donorSha256": "c1c2688322734611499d9d10872a6d90b35567b20d567cbea1f62e1e42c294e7"
+    },
+    {
+      "rel": "bark/raspberry_cane_albedo.webp",
+      "source": "assets/bark/raspberry_cane_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2561871,
+      "bytes": 37272,
+      "sha256": "41fb0970eef6fdf37c97b351544a2a1d64a1ef4231d02acdafdef2467bf9fccf",
+      "donorSha256": "f1a0a58db30105a441f3b0050671137cf66a2701ebb19aa62b7f08ea5218ce14"
+    },
+    {
+      "rel": "bark/raspberry_cane_normal.webp",
+      "source": "assets/bark/raspberry_cane_normal.png",
+      "kind": "texture",
+      "donorBytes": 2928801,
+      "bytes": 100984,
+      "sha256": "72c2a33e181a0aadc79f28c1c33f824fdfce8f07ae073896c0db0d71b45736b9",
+      "donorSha256": "2523d015b5f65020d46f5d104cc65143990e278ecee3ea3ae38cf465a6a1be6e"
+    },
+    {
+      "rel": "bark/raspberry_cane_roughness.webp",
+      "source": "assets/bark/raspberry_cane_roughness.png",
+      "kind": "texture",
+      "donorBytes": 602821,
+      "bytes": 2856,
+      "sha256": "70059346f4733eb63b61497dff4400e2c7213dcbf569a47cdea28ef1132159c9",
+      "donorSha256": "ba6cd74bb2ad0c830818d5544e7eaf098544540afefe42e30adcc95139575129"
+    },
+    {
+      "rel": "bark/red_maple_albedo.webp",
+      "source": "assets/bark/red_maple_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2454279,
+      "bytes": 62454,
+      "sha256": "af239a0f4935b0e5837f7f5a7020fbc28ca86a3c84a687060816acc293612c49",
+      "donorSha256": "869f190328107f8953a54b9c5a1fc617ebb4c8b75c7eda7cf1fd8b9d144b46bd"
+    },
+    {
+      "rel": "bark/red_maple_normal.webp",
+      "source": "assets/bark/red_maple_normal.png",
+      "kind": "texture",
+      "donorBytes": 3086545,
+      "bytes": 122442,
+      "sha256": "ef77276c2ff3b51c722c865bc4af92b9d7cc12ad7cb02e7a8debf2ef25f8f83d",
+      "donorSha256": "e0ddb2660d5e6fbb8a016bf0cc388b495e0ec97bfbb2a09f212a4bb59781af28"
+    },
+    {
+      "rel": "bark/red_maple_roughness.webp",
+      "source": "assets/bark/red_maple_roughness.png",
+      "kind": "texture",
+      "donorBytes": 737423,
+      "bytes": 5610,
+      "sha256": "6d0652ec939395262f3c11df33405c591d805f615fab0d30622e9704a2ab48cf",
+      "donorSha256": "21d1009a6f98a06f3737216e24873d97d25c2a081bc03b40ead764810c7945bd"
+    },
+    {
+      "rel": "bark/sagebrush_branch_albedo.webp",
+      "source": "assets/bark/sagebrush_branch_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2771580,
+      "bytes": 67260,
+      "sha256": "e09cd63fdcbe9c1dac5f049c3d237f45565ec8ee1d5f63022cf23eb8d7b7c987",
+      "donorSha256": "03bbfaa4ee356e37400a6564c45c2a1803f61696bbf4ff850163241bac99505e"
+    },
+    {
+      "rel": "bark/sagebrush_branch_normal.webp",
+      "source": "assets/bark/sagebrush_branch_normal.png",
+      "kind": "texture",
+      "donorBytes": 3105287,
+      "bytes": 118934,
+      "sha256": "b8705235b6d72b47a2b88f5b7d3232363fc0765a2e1f7ba1494f4a04dea43d09",
+      "donorSha256": "3dcba90847dd804993261f2180de13684b31ca88cb05facb65064b782a96b06b"
+    },
+    {
+      "rel": "bark/sagebrush_branch_roughness.webp",
+      "source": "assets/bark/sagebrush_branch_roughness.png",
+      "kind": "texture",
+      "donorBytes": 823889,
+      "bytes": 13088,
+      "sha256": "0afc1832e65cd354cfdcecb5a1ed43e4f2effae37f773fc8668acebf5632144c",
+      "donorSha256": "b4fbc95472a4003fca8b6237cea6275aab7410ca11dfec71f32b8263ee02ce0d"
+    },
+    {
+      "rel": "bark/saguaro_cork_albedo.webp",
+      "source": "assets/bark/saguaro_cork_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2119135,
+      "bytes": 79702,
+      "sha256": "40fc0d8093bd4319ed17921e576dc1e69df9f656fbc8975038f59c6812f79682",
+      "donorSha256": "9ca84b5342d903b4b7f3406fac1e2075e50d16b56da4b27ddcd8b4938948389f"
+    },
+    {
+      "rel": "bark/saguaro_cork_height.webp",
+      "source": "assets/bark/saguaro_cork_height.png",
+      "kind": "texture",
+      "donorBytes": 574469,
+      "bytes": 59006,
+      "sha256": "05e13fcab36c41936a342b38c245c027611dbe44dfdfc067c8f288a0354f5ddf",
+      "donorSha256": "1f813dacf2b22468b4f048eb83875ab3a6f6ce012d8a7165a4005185dad633ad"
+    },
+    {
+      "rel": "bark/saguaro_cork_normal.webp",
+      "source": "assets/bark/saguaro_cork_normal.png",
+      "kind": "texture",
+      "donorBytes": 2191686,
+      "bytes": 112128,
+      "sha256": "607ed760cd31e497c5a8eab5de6688f8a30fc5b1acce2b40992f751e9a713419",
+      "donorSha256": "865d73349fa4bd2bdb03948782617f75551f7c37b6ee77a6341d087a4dfc98b3"
+    },
+    {
+      "rel": "bark/saguaro_cork_roughness.webp",
+      "source": "assets/bark/saguaro_cork_roughness.png",
+      "kind": "texture",
+      "donorBytes": 281211,
+      "bytes": 7334,
+      "sha256": "223f4c6d319ad51b6a0190a63085ca7f4e95f1edb326e093d3c96439418187dc",
+      "donorSha256": "849902cbb01ed8e658702b25f07a6cf6b6a2664a243770b1102be41091220715"
+    },
+    {
+      "rel": "bark/saguaro_skin_albedo.webp",
+      "source": "assets/bark/saguaro_skin_albedo.png",
+      "kind": "texture",
+      "donorBytes": 4139276,
+      "bytes": 4908,
+      "sha256": "53be3f57b1fed6eb41a6c07c4c8f7ae8446841e13c4d6c328c43c722eab288a5",
+      "donorSha256": "bec27b4424ac80b80b5643b937b0c6d3181d7008369683a614715953a0d1f3b0"
+    },
+    {
+      "rel": "bark/saguaro_skin_normal.webp",
+      "source": "assets/bark/saguaro_skin_normal.png",
+      "kind": "texture",
+      "donorBytes": 3712770,
+      "bytes": 3834,
+      "sha256": "037d21e27cfdfe971fb0f379807944b903879245d6047321071be5af0b2365a8",
+      "donorSha256": "83f3b7dff3c5e92498c0989e6a462ff565c97dab71436263fbaa335c72a43538"
+    },
+    {
+      "rel": "bark/saguaro_skin_roughness.webp",
+      "source": "assets/bark/saguaro_skin_roughness.png",
+      "kind": "texture",
+      "donorBytes": 1883076,
+      "bytes": 27164,
+      "sha256": "77451edaf7a3543ea3985af2cda04302ee2613acfbbe5c8ef33bd2a837eeaccc",
+      "donorSha256": "c6bea6028b56387f1c8a56a1198566eea66bf01325e7924a289a59f5c657e505"
+    },
+    {
+      "rel": "bark/small_leaved_lime_albedo.webp",
+      "source": "assets/bark/small_leaved_lime_albedo.png",
+      "kind": "texture",
+      "donorBytes": 1597360,
+      "bytes": 77730,
+      "sha256": "f7eaf689e275344785ab6f980f3b4d5c21111e6bdbb6718103e42ab703bd0af9",
+      "donorSha256": "0a7bcd2377ef549cb79e422bcd49639da5eeb4977588227ef03b38de85b1408b"
+    },
+    {
+      "rel": "bark/small_leaved_lime_normal.webp",
+      "source": "assets/bark/small_leaved_lime_normal.png",
+      "kind": "texture",
+      "donorBytes": 2391438,
+      "bytes": 143570,
+      "sha256": "b33f20f6fa8295cfa423fe1048ee90b5ac1515a9ccc2c31784710ce70642ec32",
+      "donorSha256": "c591feb62859d3b668c0970b51db8eb4249968315b8680cb067419718173445f"
+    },
+    {
+      "rel": "bark/small_leaved_lime_roughness.webp",
+      "source": "assets/bark/small_leaved_lime_roughness.png",
+      "kind": "texture",
+      "donorBytes": 580813,
+      "bytes": 15434,
+      "sha256": "99e2a70cf40afee8f29afd88ad7456bc12fe074cdbb5f8f8565c46b5a6094ec3",
+      "donorSha256": "d2bfb92f76b197868bd5810ca3f85d8781de50ed67f5e77e4cc837fca457510d"
+    },
+    {
+      "rel": "bark/sweetgum_albedo.webp",
+      "source": "assets/bark/sweetgum_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2733382,
+      "bytes": 74320,
+      "sha256": "8c17dcefcdaabac143242af2f7883bf9ea655cd9d225592fc7e3d581dba62a29",
+      "donorSha256": "8b11a1592aa9ea068d8a0270a733506013acb38039a9a42c17e5770324c09278"
+    },
+    {
+      "rel": "bark/sweetgum_normal.webp",
+      "source": "assets/bark/sweetgum_normal.png",
+      "kind": "texture",
+      "donorBytes": 3107214,
+      "bytes": 134644,
+      "sha256": "0a300a53b002271f43b09d6c4b31e46e4670ddb99ffbd70a3f606a5ca73a7132",
+      "donorSha256": "e7dcaa32bfe421ea983131db1d7f628ec1920f9d8049882704415c0d0209caa1"
+    },
+    {
+      "rel": "bark/sweetgum_roughness.webp",
+      "source": "assets/bark/sweetgum_roughness.png",
+      "kind": "texture",
+      "donorBytes": 790038,
+      "bytes": 12098,
+      "sha256": "6a8121d3cb71be92137925a80cfae9d6bfd34877775730b84219c80dde2ad974",
+      "donorSha256": "13cbd82f65c5cc7127d987877b7f50404b13c0f58afc75aec490605075f253d5"
+    },
+    {
+      "rel": "bark/sycamore_maple_albedo.webp",
+      "source": "assets/bark/sycamore_maple_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2018689,
+      "bytes": 71882,
+      "sha256": "763a7d7185d10071331b408cd7cc130e1f988e5c64ba5a737e3ff6cc06c8ffb0",
+      "donorSha256": "fcf89d1b8fd41c1e4febb27838fdc731e1e90c5ad791746ca13522d217738ac2"
+    },
+    {
+      "rel": "bark/sycamore_maple_normal.webp",
+      "source": "assets/bark/sycamore_maple_normal.png",
+      "kind": "texture",
+      "donorBytes": 3099162,
+      "bytes": 140420,
+      "sha256": "dc10b7ee6cc3a7216b276bb6e2f58de2dd0e4385f0b0aeb27fe8696828973229",
+      "donorSha256": "f9cabb60f1d22b5e0873aee284c7b4d1c637d380d5c6c44c30612b2b4435bbf4"
+    },
+    {
+      "rel": "bark/sycamore_maple_roughness.webp",
+      "source": "assets/bark/sycamore_maple_roughness.png",
+      "kind": "texture",
+      "donorBytes": 764663,
+      "bytes": 12672,
+      "sha256": "920b1ecf35278e429843bf018f7fd0953cd8276b6cd6d080681830a799dd6bba",
+      "donorSha256": "f8013e6afdd8c34ae07b554657554fb331ea7e0b2597075e41296c6a27a9e6cb"
+    },
+    {
+      "rel": "bark/tamarisk_bark_albedo.webp",
+      "source": "assets/bark/tamarisk_bark_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2859860,
+      "bytes": 90582,
+      "sha256": "9ca415c41fb4b250608a1a2ae245b527769e0f10072d9bf2dd7baf1757749f18",
+      "donorSha256": "6d6795bf815a78783f78a5ad3480164069a3c29b45eb7164e63650226f8ea776"
+    },
+    {
+      "rel": "bark/tamarisk_bark_normal.webp",
+      "source": "assets/bark/tamarisk_bark_normal.png",
+      "kind": "texture",
+      "donorBytes": 3125059,
+      "bytes": 145890,
+      "sha256": "559aaa57c407b2bb3fc577b4f96f4bb3c16014f2ca5f7ebe9ce34ed97484bdda",
+      "donorSha256": "59cda4d6e599f9ccafc4cc101e0e98e571823702cb6ba0e011e4e67a4a325e5e"
+    },
+    {
+      "rel": "bark/tamarisk_bark_roughness.webp",
+      "source": "assets/bark/tamarisk_bark_roughness.png",
+      "kind": "texture",
+      "donorBytes": 539401,
+      "bytes": 20578,
+      "sha256": "04245a7525aada5ad1ccd26911ed6bc5f3ce11ab0b940d9b1cf18d2bb79beb6f",
+      "donorSha256": "a396592bdb2bb8d49fd9a0ea35daaf97bdfe2f80be886f45db329150380ca6a6"
+    },
+    {
+      "rel": "bark/tulip_poplar_albedo.webp",
+      "source": "assets/bark/tulip_poplar_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2626077,
+      "bytes": 74326,
+      "sha256": "3b6d379efa3be938e4a980e71c9aee6f24671018189a41da66b8f2915d698c09",
+      "donorSha256": "fe3a49b8bd653f7357a3561f20dddb66194ec5cec81d8d3c0c67411dfb59e32f"
+    },
+    {
+      "rel": "bark/tulip_poplar_normal.webp",
+      "source": "assets/bark/tulip_poplar_normal.png",
+      "kind": "texture",
+      "donorBytes": 3100454,
+      "bytes": 135040,
+      "sha256": "c3ccc2a932a310fab1aff10d3c4af351cf44086320667b78360ec55c182495d8",
+      "donorSha256": "bd8adc7c85798498b1664e939b29fee01905b1f8017604c90444f8b4173823eb"
+    },
+    {
+      "rel": "bark/tulip_poplar_roughness.webp",
+      "source": "assets/bark/tulip_poplar_roughness.png",
+      "kind": "texture",
+      "donorBytes": 751511,
+      "bytes": 11008,
+      "sha256": "68cf252bcd448502a1a33431307b29724777d6f3da218fcd9fa1132c343fed07",
+      "donorSha256": "286acc7f1db4159388d442e687fc3e566fca81922db0707564e7e85da1007766"
+    },
+    {
+      "rel": "bark/walnut_albedo.webp",
+      "source": "assets/bark/walnut_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2349871,
+      "bytes": 76468,
+      "sha256": "47883111eb3f75cbe0dc9b38c3ac717a32857b7bc178ba34d54cddafa62654b5",
+      "donorSha256": "3034da607744c5e1516f25d6b3543aaa1593bec1761baa581bea16cf9fa884a9"
+    },
+    {
+      "rel": "bark/walnut_normal.webp",
+      "source": "assets/bark/walnut_normal.png",
+      "kind": "texture",
+      "donorBytes": 3096800,
+      "bytes": 138870,
+      "sha256": "f8c7f7ecc451f50333c1a5b4c113cb96863768e0196a8f8d5d2c54fd3a9c67f5",
+      "donorSha256": "930e60ab5448141fcc4acd04ff0f80c7f2efdca5acb42e7838a69e31e7334a84"
+    },
+    {
+      "rel": "bark/walnut_roughness.webp",
+      "source": "assets/bark/walnut_roughness.png",
+      "kind": "texture",
+      "donorBytes": 753533,
+      "bytes": 17002,
+      "sha256": "e6dc901520160e4b817f03cbb3d48fd555ccefd514bd46770933ec98840dd9f2",
+      "donorSha256": "d47f573f5fbd72d345765186fd3d26a8ca38419a0335582d34b8d1799b74d421"
+    },
+    {
+      "rel": "bark/weeping_willow_albedo.webp",
+      "source": "assets/bark/weeping_willow_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2606044,
+      "bytes": 62194,
+      "sha256": "995820445adf53d69a4a2f8313a1d9edc81f956222bf1b658ade6088b90a6383",
+      "donorSha256": "9d577fa1626b054384bdbbf87f05c4b62fb215d96f19c736564bf7098e814e01"
+    },
+    {
+      "rel": "bark/weeping_willow_normal.webp",
+      "source": "assets/bark/weeping_willow_normal.png",
+      "kind": "texture",
+      "donorBytes": 3115652,
+      "bytes": 133938,
+      "sha256": "18c85a87ac19cd5c0101860a59a4d4e4c566dab484a0aac1eeb545b599e17965",
+      "donorSha256": "12851d616f3e5d6c8fe4192a7f38db2d855c8854deae2b0bbad84fef4d71090c"
+    },
+    {
+      "rel": "bark/weeping_willow_roughness.webp",
+      "source": "assets/bark/weeping_willow_roughness.png",
+      "kind": "texture",
+      "donorBytes": 747839,
+      "bytes": 9538,
+      "sha256": "c56c679d4964d867a53aecc7a6b5eae576a557094f435bd91a9e4385b014251a",
+      "donorSha256": "ffec7e296ef514a3a5b7a24ea98fa723270db00d314b5826af2aaa1124adb822"
+    },
+    {
+      "rel": "bark/white_oak_albedo.webp",
+      "source": "assets/bark/white_oak_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2392469,
+      "bytes": 79184,
+      "sha256": "4f53861acba0f52953ee897f9686ef9a5ecc9f8b0567cff4eca551d39211b5c8",
+      "donorSha256": "aa85a2887982b2f2430560b97cacef8392c450553b48ea719f7d4458374756e9"
+    },
+    {
+      "rel": "bark/white_oak_normal.webp",
+      "source": "assets/bark/white_oak_normal.png",
+      "kind": "texture",
+      "donorBytes": 2579725,
+      "bytes": 104292,
+      "sha256": "83956207570d9c7f16deeec4f0afda4abb5b3455621390d3077435557e967b34",
+      "donorSha256": "6ad15bd5a1b900bb1f1786c67afc83cbc59f248954bb1469cd0c97e717ecfc6c"
+    },
+    {
+      "rel": "bark/white_oak_roughness.webp",
+      "source": "assets/bark/white_oak_roughness.png",
+      "kind": "texture",
+      "donorBytes": 676664,
+      "bytes": 62942,
+      "sha256": "258e28b73ed9fd4d8270632997a868b0af7900fe81ffb6b24fed271afa497241",
+      "donorSha256": "9669d1fb8ae4f1abd08903763b95ad2810858f5c4675bce3145529ef426f5a9b"
+    },
+    {
+      "rel": "fruits/bilberry_berry.glb",
+      "source": "assets/fruits/bilberry_berry.glb",
+      "kind": "model",
+      "donorBytes": 488752,
+      "bytes": 75616,
+      "sha256": "ed853b53687dc529e59f896e442bf3022b17a0be37e9d3b8718b7571e7f3ec8f",
+      "donorSha256": "d4548b8a32eae65c72d9e49dca1ab2a5ff6c1ed06eba27c01cf5afa2ddcc6c5e"
+    },
+    {
+      "rel": "fruits/common_lime_bracts.glb",
+      "source": "assets/fruits/common_lime_bracts.glb",
+      "kind": "model",
+      "donorBytes": 279328,
+      "bytes": 16232,
+      "sha256": "0cf64e9b253b0b5d7da72ddb4a7c77adf78df68f4abd11c1c1fed4778858e313",
+      "donorSha256": "355e7bdc4533bf1de2da38c23cf72b8859592493d5439100dc689f2a8612b168"
+    },
+    {
+      "rel": "fruits/date_palm_bunch.glb",
+      "source": "assets/fruits/date_palm_bunch.glb",
+      "kind": "model",
+      "donorBytes": 2812652,
+      "bytes": 336920,
+      "sha256": "4670029f993c301799a1d06ab0d6fe786adaf35a56d16d8c51ffbd54e64f6f8a",
+      "donorSha256": "c7192ddbe3479093aa38e79b1202f8c4dcdda829956e1f2dad83f980faf60fbd"
+    },
+    {
+      "rel": "fruits/eastern_redbud_pods.glb",
+      "source": "assets/fruits/eastern_redbud_pods.glb",
+      "kind": "model",
+      "donorBytes": 491704,
+      "bytes": 20712,
+      "sha256": "2f04f70aa5719790e75483f6625c6779b64bbdcbf551f6e6981cb6011335b3da",
+      "donorSha256": "ae184296d19e20234bf06969612934548b21b5692fba828f50810bac0ea6bbb4"
+    },
+    {
+      "rel": "fruits/english_oak_acorns.glb",
+      "source": "assets/fruits/english_oak_acorns.glb",
+      "kind": "model",
+      "donorBytes": 407068,
+      "bytes": 38668,
+      "sha256": "54180fed3e73fc0905fe5435458f36253b94bf77451f37cd7ce799efd8e29a9f",
+      "donorSha256": "ae26a4599a4949c032a18bc329525cf8709af52137dcb31087096edf8f31ed87"
+    },
+    {
+      "rel": "fruits/european_ash_keys.glb",
+      "source": "assets/fruits/european_ash_keys.glb",
+      "kind": "model",
+      "donorBytes": 269272,
+      "bytes": 17612,
+      "sha256": "14fdfdd112425ca91b37c6cbcd91657d433ca01a39f864d19c6cd7ee35a64a14",
+      "donorSha256": "5ee953604828bc5e920a328165c1de94fc1178f41e6987788276b82f14b5d4d1"
+    },
+    {
+      "rel": "fruits/horse_chestnut_husks.glb",
+      "source": "assets/fruits/horse_chestnut_husks.glb",
+      "kind": "model",
+      "donorBytes": 434076,
+      "bytes": 30612,
+      "sha256": "64851cfaf6daca5fc3e8e9b2875692ac081577f693c6ca979f1d2618a60200bc",
+      "donorSha256": "34eb8f2438b785c687137af39a80796ac43cee09dd26d05c539ec6167178c67e"
+    },
+    {
+      "rel": "fruits/joshua_panicles.glb",
+      "source": "assets/fruits/joshua_panicles.glb",
+      "kind": "model",
+      "donorBytes": 3866764,
+      "bytes": 1154236,
+      "sha256": "935ec03816169c08a764f0421cdbacc72f94972e90ebbad92ef3fb0946c3b248",
+      "donorSha256": "43035fadd96b71778aed721ecf5669aad20bf65fa040e6c2b70e06264407edda"
+    },
+    {
+      "rel": "fruits/juniper_berry.glb",
+      "source": "assets/fruits/juniper_berry.glb",
+      "kind": "model",
+      "donorBytes": 528372,
+      "bytes": 91300,
+      "sha256": "52b0fe159bd821f4ad080180bc878075fe50da9c9c104c4940aa6170f8ec6b48",
+      "donorSha256": "de62e38ed51fd94d2f40bf17fad4e5b15531cbeca5de2dc079a639536651cba4"
+    },
+    {
+      "rel": "fruits/london_plane_balls.glb",
+      "source": "assets/fruits/london_plane_balls.glb",
+      "kind": "model",
+      "donorBytes": 636584,
+      "bytes": 58716,
+      "sha256": "a642ca1fc79aa30b9cf1efb95e131e3b46f4f5a613e3614d84693b4e6426bed2",
+      "donorSha256": "00dfba3088c8f3017df11ee1c7760110b89c05c8f09430c63a8fbdb260328bf8"
+    },
+    {
+      "rel": "fruits/norway_maple_samaras.glb",
+      "source": "assets/fruits/norway_maple_samaras.glb",
+      "kind": "model",
+      "donorBytes": 422232,
+      "bytes": 28832,
+      "sha256": "633fcc774cc8553bf76c78e67ea2d602f9a975fba244e4820badca021b4def06",
+      "donorSha256": "6b9efad257de2a41c134004e12fd7e5666cb8b66711f8ae44ac37fae53273669"
+    },
+    {
+      "rel": "fruits/olive_drupes.glb",
+      "source": "assets/fruits/olive_drupes.glb",
+      "kind": "model",
+      "donorBytes": 265824,
+      "bytes": 21924,
+      "sha256": "387bb952339c049e98dfbee66e3f48121f45016afa527f72d7ba48459f2e4487",
+      "donorSha256": "6c6b45d4dff9646833d6e63aa53bb226e1b935982511f61eb6e7910171651fc7"
+    },
+    {
+      "rel": "fruits/pawpaw_fruit.glb",
+      "source": "assets/fruits/pawpaw_fruit.glb",
+      "kind": "model",
+      "donorBytes": 604136,
+      "bytes": 42200,
+      "sha256": "7875fa5f9c62f23d50f8e8df90ff71dfdaf32291f74c3409f4cfa6c4f23b3a49",
+      "donorSha256": "d3c2813637039fc4ae60f28c0d6c6ae570e595eaadabe670d22fa62f614364d4"
+    },
+    {
+      "rel": "fruits/raspberry_cluster.glb",
+      "source": "assets/fruits/raspberry_cluster.glb",
+      "kind": "model",
+      "donorBytes": 801948,
+      "bytes": 76364,
+      "sha256": "c276145a5606a18429d8f781eb397175f6493a1ec02f71f7e2fce6b0f079349b",
+      "donorSha256": "49e03b6023c12ee882ebd987fd65d8cbabc63aa798a4f2e460268221e2241745"
+    },
+    {
+      "rel": "fruits/saguaro_blooms.glb",
+      "source": "assets/fruits/saguaro_blooms.glb",
+      "kind": "model",
+      "donorBytes": 3875584,
+      "bytes": 597516,
+      "sha256": "3c6b837e7d2fdd21b522db09afbc4253f15039919504f459966e04fea24be4c4",
+      "donorSha256": "136a59ae3fb150298decde639dfabc25e91c6b702478437a93164b1b9eada97c"
+    },
+    {
+      "rel": "fruits/small_leaved_lime_bracts.glb",
+      "source": "assets/fruits/small_leaved_lime_bracts.glb",
+      "kind": "model",
+      "donorBytes": 283900,
+      "bytes": 19212,
+      "sha256": "4a5b4e1f8874e7221ba17f0c6897f581dba5157a4324ffcec4f29f725ee1ddf1",
+      "donorSha256": "a61d69deaf7270b3487289fd3ae8d733e64d25c3e8f337ccbd8a69f87a86884c"
+    },
+    {
+      "rel": "fruits/sycamore_maple_samaras.glb",
+      "source": "assets/fruits/sycamore_maple_samaras.glb",
+      "kind": "model",
+      "donorBytes": 377968,
+      "bytes": 33820,
+      "sha256": "cbe17c8bb8f43b526a9cd8dac6600e1d4fbe357c1e5199d5e0b133237078e8b8",
+      "donorSha256": "db65fe1636076d540a7ea599f84df208ca0de45a9a57ddda2938877f0c5bf426"
+    },
+    {
+      "rel": "fruits/walnut_husks.glb",
+      "source": "assets/fruits/walnut_husks.glb",
+      "kind": "model",
+      "donorBytes": 337768,
+      "bytes": 21456,
+      "sha256": "13820c2c9c9c4d8687ff5d1deb382651b8821b1ce646595596f9eedf17a7452a",
+      "donorSha256": "82345de7de2275d6b6cc444feaab043b2a7d1e4810518eb9ac9fb2a59d4fd17a"
+    },
+    {
+      "rel": "leaves/american_beech_spray_albedo.webp",
+      "source": "assets/leaves/american_beech_spray_albedo.png",
+      "kind": "texture",
+      "donorBytes": 642295,
+      "bytes": 29778,
+      "sha256": "e0093d7aa91afb113dd533ecc48bb24d18961ed48ba0225dc922a7bd68ddf349",
+      "donorSha256": "095a75d1bfc0d69db8f596bd97342c261998c8ba5c993b99d48968673534c564"
+    },
+    {
+      "rel": "leaves/american_beech_spray_normal.webp",
+      "source": "assets/leaves/american_beech_spray_normal.png",
+      "kind": "texture",
+      "donorBytes": 821314,
+      "bytes": 19258,
+      "sha256": "cce000443aa6d7c9ecab1780298f5a3df547bfaad24ff27f1416d3ecb44af1f3",
+      "donorSha256": "1513f6af6ec5b491271203ff1dde23bab88a4da5b491151922ed054e1799cf17"
+    },
+    {
+      "rel": "leaves/american_beech_spray_roughness.webp",
+      "source": "assets/leaves/american_beech_spray_roughness.png",
+      "kind": "texture",
+      "donorBytes": 128485,
+      "bytes": 3400,
+      "sha256": "9cf354326ffd5005d47075ba60999523acba2920e01c3b512cfae5deb9029080",
+      "donorSha256": "157f29678b79a7ae3266f927fa39d2015c9bc8978e55b2b8c46af7cc9930187f"
+    },
+    {
+      "rel": "leaves/american_beech_spray_translucency.webp",
+      "source": "assets/leaves/american_beech_spray_translucency.png",
+      "kind": "texture",
+      "donorBytes": 236089,
+      "bytes": 11928,
+      "sha256": "63e3416e7290fd7ad8bc3fe0ec2e0ad31e088fd7dfc877eff67bbc3a6692e9dd",
+      "donorSha256": "fdee7984d6d196bc85c06961c56c9d6376efc777b19703659b4aea18314d0574"
+    },
+    {
+      "rel": "leaves/american_sycamore_single_albedo.webp",
+      "source": "assets/leaves/american_sycamore_single_albedo.png",
+      "kind": "texture",
+      "donorBytes": 1123371,
+      "bytes": 31180,
+      "sha256": "e2dd9593f34e9bf6b94b4fdf9a9b133e5a5cf287410b7f5e81f927f352a1dc16",
+      "donorSha256": "33335a3587289f2d8ba7c1789d405ac16a20adbda8e4e333a682c3738e293b68"
+    },
+    {
+      "rel": "leaves/american_sycamore_single_normal.webp",
+      "source": "assets/leaves/american_sycamore_single_normal.png",
+      "kind": "texture",
+      "donorBytes": 1316647,
+      "bytes": 43104,
+      "sha256": "0ccf29a74ded56aca285e30e6a566598b0030f3277247a6c390a0563b771bb33",
+      "donorSha256": "9eedb9c80ef8296920abfb5b83d96b7463aca78c640d12f1b4d78fff3f15e56d"
+    },
+    {
+      "rel": "leaves/american_sycamore_single_roughness.webp",
+      "source": "assets/leaves/american_sycamore_single_roughness.png",
+      "kind": "texture",
+      "donorBytes": 198643,
+      "bytes": 6422,
+      "sha256": "226ebe723afe37ffadf93505fea0bef40cded09a4587cac72c938c036558d1f6",
+      "donorSha256": "7f0092a1946f8ff1bf8bb2e1c36ed6d659a4bee25f73e6552eeb903f845cbca2"
+    },
+    {
+      "rel": "leaves/american_sycamore_single_translucency.webp",
+      "source": "assets/leaves/american_sycamore_single_translucency.png",
+      "kind": "texture",
+      "donorBytes": 331681,
+      "bytes": 11772,
+      "sha256": "5a1d9a7ea49e6c09c7fc87bb1b59d43d60ea92b0672bfae3b0604414e869bb57",
+      "donorSha256": "2b2c6544dd9cb5ce46062974016b1ef8e69bd42e6917520b630592f3925e43ff"
+    },
+    {
+      "rel": "leaves/apple_single_albedo.webp",
+      "source": "assets/leaves/apple_single_albedo.png",
+      "kind": "texture",
+      "donorBytes": 714706,
+      "bytes": 23934,
+      "sha256": "b7ccd8c42d0a97c555db6d9be9953bb853652ae1b902c63ffb068eedc0cc6a01",
+      "donorSha256": "99033cf2592b1d4e98ccf204042793ffaa944ec2db4908e052c0d6ffd766193d"
+    },
+    {
+      "rel": "leaves/apple_single_normal.webp",
+      "source": "assets/leaves/apple_single_normal.png",
+      "kind": "texture",
+      "donorBytes": 850525,
+      "bytes": 36518,
+      "sha256": "1825a05c35e7945ab89efc6469513275879436dd98c10be947d79d35a7092654",
+      "donorSha256": "33981f1a6014258f4591f2304b3ebc098c191d8d85b70c62b3b00c6d1132cae7"
+    },
+    {
+      "rel": "leaves/apple_single_roughness.webp",
+      "source": "assets/leaves/apple_single_roughness.png",
+      "kind": "texture",
+      "donorBytes": 157642,
+      "bytes": 2258,
+      "sha256": "4fb995d96300749f681933b626a573619a1fbe94f8af9cedf11453fd835da495",
+      "donorSha256": "4a7c8d757693e5e3c449cc2ca4268280a4a527438d645cae43518328f74c2468"
+    },
+    {
+      "rel": "leaves/apple_single_translucency.webp",
+      "source": "assets/leaves/apple_single_translucency.png",
+      "kind": "texture",
+      "donorBytes": 297048,
+      "bytes": 9662,
+      "sha256": "dcf889186a4b4b78d592ee755a237801dfbed90b302510089651caba123fbdfa",
+      "donorSha256": "0f653c4ad038a3804da5122f41afd1816dcd1aef89add37aa73398fcbcbb0439"
+    },
+    {
+      "rel": "leaves/bilberry_albedo.webp",
+      "source": "assets/leaves/bilberry_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2384735,
+      "bytes": 86546,
+      "sha256": "8da3389994a5c0c6a634829146ac811392b411ec7bf2c6b98a1a41660f7cf5db",
+      "donorSha256": "d70c9f0db7b23b362fee815ec21654a64c4ac1a551fb0bd9d28ed48d0ab9d5ad"
+    },
+    {
+      "rel": "leaves/bilberry_normal.webp",
+      "source": "assets/leaves/bilberry_normal.png",
+      "kind": "texture",
+      "donorBytes": 1637181,
+      "bytes": 42218,
+      "sha256": "b78e0ad2b7c5ef833160fdc6ad67ed204c24ea8852c2e99ed6b5f00b32067321",
+      "donorSha256": "607c06b03774588e61b47c7d9b0b12a64a29ad0d3b413167ebd2fa155adc78af"
+    },
+    {
+      "rel": "leaves/bilberry_roughness.webp",
+      "source": "assets/leaves/bilberry_roughness.png",
+      "kind": "texture",
+      "donorBytes": 461743,
+      "bytes": 9968,
+      "sha256": "4b5eca654f194b9628190460132170908215971d1a2c0db95a3ef3956fad0663",
+      "donorSha256": "76d20d52bf5db0b8f9f866f9f7ff286ba347fa804712b2d9fe8173fcf3a8a64b"
+    },
+    {
+      "rel": "leaves/bilberry_translucency.webp",
+      "source": "assets/leaves/bilberry_translucency.png",
+      "kind": "texture",
+      "donorBytes": 730729,
+      "bytes": 31752,
+      "sha256": "273bb852f294c67c1493719f11f2b30e2dd2ae67cdd03fc156dc974de5223bb0",
+      "donorSha256": "2c5f6be9b078ea2ee7fee5a24609b79d1ef60d2c6c17884d35ffaf5e3db29375"
+    },
+    {
+      "rel": "leaves/blackbrush_albedo.webp",
+      "source": "assets/leaves/blackbrush_albedo.png",
+      "kind": "texture",
+      "donorBytes": 947029,
+      "bytes": 44586,
+      "sha256": "17d5a9ee91eb9cc19402d1d31aa708d480af8e4c1b6a8319a8252d1a3eb39512",
+      "donorSha256": "6a872ed892dec1e45bcefc6b95462f7db22c4271c89153c75f8060c768d029b2"
+    },
+    {
+      "rel": "leaves/blackbrush_normal.webp",
+      "source": "assets/leaves/blackbrush_normal.png",
+      "kind": "texture",
+      "donorBytes": 334744,
+      "bytes": 17176,
+      "sha256": "8549fbd62197f8615dfac00d961069659095fabf9301ea43d9965e2a44282d54",
+      "donorSha256": "2e5ed8f771cbd668badbc6ee2d20810561c18cdd079c9564b79aa8713eca1e06"
+    },
+    {
+      "rel": "leaves/blackbrush_roughness.webp",
+      "source": "assets/leaves/blackbrush_roughness.png",
+      "kind": "texture",
+      "donorBytes": 131676,
+      "bytes": 4408,
+      "sha256": "cefa8728a22fdc0cffe76512901745fd49137e9a170856b0694332ae77f66482",
+      "donorSha256": "876151b2a042f49545e16b0b91a66ba16bc50c159765f3c08a223ab6eb180569"
+    },
+    {
+      "rel": "leaves/blackbrush_translucency.webp",
+      "source": "assets/leaves/blackbrush_translucency.png",
+      "kind": "texture",
+      "donorBytes": 250073,
+      "bytes": 11804,
+      "sha256": "0f60b9180602f9981fa37328f79b7417e940db8a953cbd87f1057ea2fe094b30",
+      "donorSha256": "a3565e5a46320738240a2261920ec328e8c8118e250f721f0421d311084c8d2e"
+    },
+    {
+      "rel": "leaves/cherry_single_albedo.webp",
+      "source": "assets/leaves/cherry_single_albedo.png",
+      "kind": "texture",
+      "donorBytes": 604869,
+      "bytes": 23560,
+      "sha256": "936c1a0ec561ad06a787e19ca9e6aa42cbc339874d8806d214298dcb554fae5d",
+      "donorSha256": "e2e4ee136f460a342d50e0b465e040a8697929f54636e4306dbdb7c4ba7ba2fc"
+    },
+    {
+      "rel": "leaves/cherry_single_normal.webp",
+      "source": "assets/leaves/cherry_single_normal.png",
+      "kind": "texture",
+      "donorBytes": 642286,
+      "bytes": 27172,
+      "sha256": "4008940be6822dc3bf0b285898b23a5c4d903d13fe05ddd5e19bbfbbe75ab837",
+      "donorSha256": "8e3a67ef67ef4464d346b8ce522a4423859cc9b3c1d29d5b7d76eedf1581bbc7"
+    },
+    {
+      "rel": "leaves/cherry_single_roughness.webp",
+      "source": "assets/leaves/cherry_single_roughness.png",
+      "kind": "texture",
+      "donorBytes": 121115,
+      "bytes": 2042,
+      "sha256": "71a1b6d71b0f98d49b2d6538087e7c5ea753408b3b39df4a6a13c3af20dafbf1",
+      "donorSha256": "5f65b41ab901246ceece182809cff4b4feab985665875365a8fdb079782834b2"
+    },
+    {
+      "rel": "leaves/cherry_single_translucency.webp",
+      "source": "assets/leaves/cherry_single_translucency.png",
+      "kind": "texture",
+      "donorBytes": 223198,
+      "bytes": 7506,
+      "sha256": "2c53789c3cfdd6a1f7b169ec27a54a40deb700aee1e7687048d1686e534673ff",
+      "donorSha256": "1e35ba331681dac37a57f63c114d58273548bf0732a0ff8c9d87bbd4e23630e9"
+    },
+    {
+      "rel": "leaves/common_lime_single_albedo.webp",
+      "source": "assets/leaves/common_lime_single_albedo.png",
+      "kind": "texture",
+      "donorBytes": 1131869,
+      "bytes": 28734,
+      "sha256": "4152152523ef13d91f7b53f104b8d0426e46e846d6a1d46b282d1e375de67fe4",
+      "donorSha256": "5923176ce902797f6120f8c6786d32c14ce1ac4c49b44984cd2f8a1bff02b620"
+    },
+    {
+      "rel": "leaves/common_lime_single_normal.webp",
+      "source": "assets/leaves/common_lime_single_normal.png",
+      "kind": "texture",
+      "donorBytes": 1387957,
+      "bytes": 45328,
+      "sha256": "74fb1c6de0ff8052db185d778ac51670109d19d6580928f28f0d0d5274d592d2",
+      "donorSha256": "3324db9741ec8da43ea501768d4c2c76baa350dbb925680db91636ba4b588d87"
+    },
+    {
+      "rel": "leaves/common_lime_single_roughness.webp",
+      "source": "assets/leaves/common_lime_single_roughness.png",
+      "kind": "texture",
+      "donorBytes": 288722,
+      "bytes": 9896,
+      "sha256": "3edd377132283870d6da76b4a34576edab7f3d82ef77e6e270c3db95a30d1ddb",
+      "donorSha256": "f16e719b223521b060049ccefa28ae27698d045cb32a882667da5dc46c3ae640"
+    },
+    {
+      "rel": "leaves/common_lime_single_translucency.webp",
+      "source": "assets/leaves/common_lime_single_translucency.png",
+      "kind": "texture",
+      "donorBytes": 414526,
+      "bytes": 17324,
+      "sha256": "d15647b70dd00281a93d950015295c69b46266c9d0681f0c236fe1846ce3459a",
+      "donorSha256": "36ca52ac9bf67ef28b9dec62daadb0a073f1bae074d42cb89bcb8bd4abfb5dd0"
+    },
+    {
+      "rel": "leaves/creosote_albedo.webp",
+      "source": "assets/leaves/creosote_albedo.png",
+      "kind": "texture",
+      "donorBytes": 1031794,
+      "bytes": 45950,
+      "sha256": "7049e5a8d9a997bf3295aa8e10b9bd1f233d71f629de7bc24ad25a52d7df3aea",
+      "donorSha256": "a59cd3fd964eebb26132cf5009f38a5cda3dbfc33e6fe97705a2e1d06bb1bde5"
+    },
+    {
+      "rel": "leaves/creosote_normal.webp",
+      "source": "assets/leaves/creosote_normal.png",
+      "kind": "texture",
+      "donorBytes": 368315,
+      "bytes": 18250,
+      "sha256": "fffebb4c018745b610f6216374e2a4cb459486130e077497de94dd5e872ee183",
+      "donorSha256": "c89ed42bc3ffcf80618cb4ca2d1e845f38af6545c6dff665fc3d1c79b3916bd9"
+    },
+    {
+      "rel": "leaves/creosote_roughness.webp",
+      "source": "assets/leaves/creosote_roughness.png",
+      "kind": "texture",
+      "donorBytes": 141576,
+      "bytes": 5158,
+      "sha256": "efebf050c2f087844fe7242b355a32782359ecd60b1fc444372389dd5c2e6a51",
+      "donorSha256": "26b73afb1469e0024eff6864c985f65aae91f95cd6c065111f17c14bc23a0b17"
+    },
+    {
+      "rel": "leaves/creosote_translucency.webp",
+      "source": "assets/leaves/creosote_translucency.png",
+      "kind": "texture",
+      "donorBytes": 265935,
+      "bytes": 12806,
+      "sha256": "c1f67ed3630f8d7019a52febb642390a7b3e3f782fa9464d728fbdf7d539f178",
+      "donorSha256": "e5900ea88b097006e09c93fa1e4f96a28c8e0c3854c8f641b91bf7a071109fdf"
+    },
+    {
+      "rel": "leaves/date_palm_frond_albedo.webp",
+      "source": "assets/leaves/date_palm_frond_albedo.png",
+      "kind": "texture",
+      "donorBytes": 7728643,
+      "bytes": 91430,
+      "sha256": "ac2b64729c4d0b52a2f861a6aa30f1e0f5c672598f27a18f2528d7d8113abb72",
+      "donorSha256": "aacba795db88a17b4dbcefbb75d849b14b9b940a6c835431dc81a9c192ce4ca3"
+    },
+    {
+      "rel": "leaves/date_palm_frond_normal.webp",
+      "source": "assets/leaves/date_palm_frond_normal.png",
+      "kind": "texture",
+      "donorBytes": 5703136,
+      "bytes": 22012,
+      "sha256": "d76a088d58cdd36b67db96e60ed919eedef6c6b15d68ae64e7e8cbafd309e064",
+      "donorSha256": "fcc04aaf66963a526a7f1909e81bf7b0be8572e0eb4d23c315dbc7bacc8cb870"
+    },
+    {
+      "rel": "leaves/date_palm_frond_roughness.webp",
+      "source": "assets/leaves/date_palm_frond_roughness.png",
+      "kind": "texture",
+      "donorBytes": 627526,
+      "bytes": 8720,
+      "sha256": "3ae046366e0aa09145548e5d5ef8542fc2cc203bb1295380089417c07064e170",
+      "donorSha256": "e0c570f41a1cd9ce139ba86126dffa79aa06cb709699e23b516ba9a4e7557310"
+    },
+    {
+      "rel": "leaves/date_palm_frond_translucency.webp",
+      "source": "assets/leaves/date_palm_frond_translucency.png",
+      "kind": "texture",
+      "donorBytes": 674036,
+      "bytes": 19380,
+      "sha256": "635c0f68b91a7144ee19a16fcfedd40f8f0ec01ea61f492fa7b6861ba7f46281",
+      "donorSha256": "2efa35e4d57525570efb76f12e466516e18c13353816dab77c6da49478f52d0b"
+    },
+    {
+      "rel": "leaves/douglas_fir_needle_albedo.webp",
+      "source": "assets/leaves/douglas_fir_needle_albedo.png",
+      "kind": "texture",
+      "donorBytes": 1439396,
+      "bytes": 88606,
+      "sha256": "b70b9443657ce5492a3cde5aacf212cd71d551f2dd9018a0bf2676a53a9b2c27",
+      "donorSha256": "a9f02754b670844f3db485ae8401331708084eb7ec5c0d776524925b65d29192"
+    },
+    {
+      "rel": "leaves/douglas_fir_needle_normal.webp",
+      "source": "assets/leaves/douglas_fir_needle_normal.png",
+      "kind": "texture",
+      "donorBytes": 1044419,
+      "bytes": 48874,
+      "sha256": "839b6a12cb2da3bc7c8e9f754cd7d585e9098013e58d46c41518b6a91370ea14",
+      "donorSha256": "797c664c5cc6e16431fb4033f064d7183401fd8dc02a4864665a9d9681cd93ca"
+    },
+    {
+      "rel": "leaves/douglas_fir_needle_roughness.webp",
+      "source": "assets/leaves/douglas_fir_needle_roughness.png",
+      "kind": "texture",
+      "donorBytes": 366707,
+      "bytes": 15030,
+      "sha256": "f2bcbf513d8888457e1b5b0cfbf133f9c5e6df3b2f108f185d17176e5f382ccb",
+      "donorSha256": "02b9738696044a4262a10eac64c5631fefce9a3f12e6746efdd508474584c7bb"
+    },
+    {
+      "rel": "leaves/douglas_fir_needle_translucency.webp",
+      "source": "assets/leaves/douglas_fir_needle_translucency.png",
+      "kind": "texture",
+      "donorBytes": 634998,
+      "bytes": 35076,
+      "sha256": "c956c1d6b8d7e890367d29ad4aca3bc1ab1f8c836a7a1ebb88618394de589d67",
+      "donorSha256": "924b1cb8ae9e08e0af24fbb622aaf3dbef6ebb3584873ef86680a00eeef23d7e"
+    },
+    {
+      "rel": "leaves/eastern_redbud_atlas_albedo.webp",
+      "source": "assets/leaves/eastern_redbud_atlas_albedo.png",
+      "kind": "texture",
+      "donorBytes": 1101796,
+      "bytes": 45040,
+      "sha256": "db0179a8943194946cfdc6e114e59f660390645ef7d7b5e4d52d1ddec531dc1a",
+      "donorSha256": "39680590fb3fc0731599490e260dc22a2cbfa8528067bd79fba2bbfa3a3719b5"
+    },
+    {
+      "rel": "leaves/eastern_redbud_atlas_normal.webp",
+      "source": "assets/leaves/eastern_redbud_atlas_normal.png",
+      "kind": "texture",
+      "donorBytes": 1015570,
+      "bytes": 34358,
+      "sha256": "6e21d1c5043c0180bb42bbe566492253cf4528452b0de71397e8a49210e5194f",
+      "donorSha256": "2e0ebf80cd099943e661dee1734674651a33b1e6877737c675a285d1d5d094d1"
+    },
+    {
+      "rel": "leaves/eastern_redbud_atlas_roughness.webp",
+      "source": "assets/leaves/eastern_redbud_atlas_roughness.png",
+      "kind": "texture",
+      "donorBytes": 211571,
+      "bytes": 7056,
+      "sha256": "b8eba2c2d2bfae9dd646717c0c86ec5851a769e58af124614cc96d3788ec3598",
+      "donorSha256": "d4882807325173a30286b9f907213585e06f0a76f702364a4ba75fcac59a2a79"
+    },
+    {
+      "rel": "leaves/eastern_redbud_atlas_translucency.webp",
+      "source": "assets/leaves/eastern_redbud_atlas_translucency.png",
+      "kind": "texture",
+      "donorBytes": 241728,
+      "bytes": 9488,
+      "sha256": "4b1caf9eab73dae928b6bd1e22a830b9c1188dedf67fa87534c424e758acdc4e",
+      "donorSha256": "4400219483b1405b9328b7e5d35d41d6073fecf6a57bc194fc4339435fe871a7"
+    },
+    {
+      "rel": "leaves/english_oak_single_albedo.webp",
+      "source": "assets/leaves/english_oak_single_albedo.png",
+      "kind": "texture",
+      "donorBytes": 1093223,
+      "bytes": 34644,
+      "sha256": "c60669ecaf19246429c4736d5b9b529c1aa00e47be527d156664a4426bf521c8",
+      "donorSha256": "fdbafa8c7cd33331549e049c1a3dba5f5d1a92c612e290ca3ce449b7b9cd6295"
+    },
+    {
+      "rel": "leaves/english_oak_single_normal.webp",
+      "source": "assets/leaves/english_oak_single_normal.png",
+      "kind": "texture",
+      "donorBytes": 1230190,
+      "bytes": 43506,
+      "sha256": "e509ee6309fc2a8c30cb352bde50e98a04257fe8bcb4544f2b9977c323f5eeab",
+      "donorSha256": "6737a752b3804ec0e967e9f9c16d5087659e34fbda0c2e538b54cf4b82af83f4"
+    },
+    {
+      "rel": "leaves/english_oak_single_roughness.webp",
+      "source": "assets/leaves/english_oak_single_roughness.png",
+      "kind": "texture",
+      "donorBytes": 274038,
+      "bytes": 9308,
+      "sha256": "1c7e1851c5dad0d10ca2cfcd36815e72fa9ff2da37064a3bed1156a9ab7f83ef",
+      "donorSha256": "043f06961b0607d2e409582d96bb73f224c1c0d8afaa8f60a25a3f95532949e1"
+    },
+    {
+      "rel": "leaves/english_oak_single_translucency.webp",
+      "source": "assets/leaves/english_oak_single_translucency.png",
+      "kind": "texture",
+      "donorBytes": 378452,
+      "bytes": 16570,
+      "sha256": "822fc017a94b04a9c9894bc088ffcb108f3c7591db4f468d434f8ed25f2a6d88",
+      "donorSha256": "d8ec43c8a026d6b3fc07805f31fe41e80e8cf0544208b562d04b2c3e90d0a6bb"
+    },
+    {
+      "rel": "leaves/european_ash_single_albedo.webp",
+      "source": "assets/leaves/european_ash_single_albedo.png",
+      "kind": "texture",
+      "donorBytes": 620404,
+      "bytes": 24982,
+      "sha256": "be93c6e3151735a606fd92e405a739bfb0987a8d8f5a7d6d097db00683390f55",
+      "donorSha256": "6a5c860a93880d159d732602293baaccfd9d9c2e29b1d0fc6f32db1173c3abd6"
+    },
+    {
+      "rel": "leaves/european_ash_single_normal.webp",
+      "source": "assets/leaves/european_ash_single_normal.png",
+      "kind": "texture",
+      "donorBytes": 695343,
+      "bytes": 19396,
+      "sha256": "f9b27f79186638886d671c8eacd159132b80ca5e49cded1a322434fe85f39d66",
+      "donorSha256": "e2f78b2f120eac06cb753487e77910dc207e83d12abeea670770f4e796a10221"
+    },
+    {
+      "rel": "leaves/european_ash_single_roughness.webp",
+      "source": "assets/leaves/european_ash_single_roughness.png",
+      "kind": "texture",
+      "donorBytes": 163603,
+      "bytes": 5472,
+      "sha256": "7036bdf64d4dde038124ba7edc7d410e2ebcef8007dd0ed61ddfb38c9519ad71",
+      "donorSha256": "519cbab4b7041e9849f6f08353551ce3786036f5b624ae96ee3920218504c8f7"
+    },
+    {
+      "rel": "leaves/european_ash_single_translucency.webp",
+      "source": "assets/leaves/european_ash_single_translucency.png",
+      "kind": "texture",
+      "donorBytes": 232957,
+      "bytes": 10300,
+      "sha256": "a011e9da311b752bb689304a054135885956bff1076c8344184d491b04e8dd8b",
+      "donorSha256": "974cc45e770422970de64ce5f345b112ec03e0a605cc323faa75def51230e972"
+    },
+    {
+      "rel": "leaves/fig_atlas_albedo.webp",
+      "source": "assets/leaves/fig_atlas_albedo.png",
+      "kind": "texture",
+      "donorBytes": 5390842,
+      "bytes": 36902,
+      "sha256": "a3f5d6368842d91a9b3f656accfdde6c154faebcc329319882c7042b9a0c4cdf",
+      "donorSha256": "b2b703e1e5eb49776a1a8bc9008b0d64f596b222c468814a4223db7b88b85823"
+    },
+    {
+      "rel": "leaves/fig_atlas_normal.webp",
+      "source": "assets/leaves/fig_atlas_normal.png",
+      "kind": "texture",
+      "donorBytes": 5658053,
+      "bytes": 34208,
+      "sha256": "7bfd0f29d1e46c9d3417ffece793dc32cbe6111f4c2c44a951a8a0a49b803073",
+      "donorSha256": "e8d62cc751b19663a6a444e3dd320363bb72cef63d738662c9a55db879032bff"
+    },
+    {
+      "rel": "leaves/fig_atlas_roughness.webp",
+      "source": "assets/leaves/fig_atlas_roughness.png",
+      "kind": "texture",
+      "donorBytes": 822437,
+      "bytes": 3860,
+      "sha256": "5c22eb1e3dcc19ccc861321343374f63517df423eae3b2dc4fa1690912e2b0fe",
+      "donorSha256": "9fd667d6e5b340030a04fd2a55630ad7bf71a5e403e22481e08b3809f2fb6c81"
+    },
+    {
+      "rel": "leaves/fig_atlas_translucency.webp",
+      "source": "assets/leaves/fig_atlas_translucency.png",
+      "kind": "texture",
+      "donorBytes": 613339,
+      "bytes": 21150,
+      "sha256": "61be4c140c3dd1a4337d7f28668ff217da8e9a9b5ac0cbe7787b3beec6318526",
+      "donorSha256": "f4fe4a9e396babf133188cc0f683fa58d89990d27808a5d37bb751db9cc699ab"
+    },
+    {
+      "rel": "leaves/flowering_dogwood_atlas_albedo.webp",
+      "source": "assets/leaves/flowering_dogwood_atlas_albedo.png",
+      "kind": "texture",
+      "donorBytes": 812367,
+      "bytes": 29168,
+      "sha256": "1b240576a84ba10e730865f03a268f95ee359c9edf32e00f90fda612492afa66",
+      "donorSha256": "473efe185c15847ae0c5b23ef4c95da3d63de6e064185582f483b3b086db31b9"
+    },
+    {
+      "rel": "leaves/flowering_dogwood_atlas_normal.webp",
+      "source": "assets/leaves/flowering_dogwood_atlas_normal.png",
+      "kind": "texture",
+      "donorBytes": 741691,
+      "bytes": 12704,
+      "sha256": "93b18ec2afc8dccb2ac5173be6f1213166e5a9d1b140caacdaeb9e7d40970394",
+      "donorSha256": "529b4c34436004883f54f58280eb7b4a0fcd194f129a6a429b208ff1ac1b64a1"
+    },
+    {
+      "rel": "leaves/flowering_dogwood_atlas_roughness.webp",
+      "source": "assets/leaves/flowering_dogwood_atlas_roughness.png",
+      "kind": "texture",
+      "donorBytes": 166852,
+      "bytes": 4552,
+      "sha256": "72db6c92da366343f774457c3adf76f57be96f531e848c3ae6f6a9b174adfc92",
+      "donorSha256": "b1e693d15a327806a9f48b1c01a7e18ca6301b4b489ec54d6fc6a5f05daaeba3"
+    },
+    {
+      "rel": "leaves/flowering_dogwood_atlas_translucency.webp",
+      "source": "assets/leaves/flowering_dogwood_atlas_translucency.png",
+      "kind": "texture",
+      "donorBytes": 275727,
+      "bytes": 11196,
+      "sha256": "a05fef85fd9e6e01cbf6f3f4856436dc95e945d206b8275bb6df7aa9a9c72ead",
+      "donorSha256": "571a5b1b5a2259ab9c2be61d5e15f0d7eb684559d536edab6629d01f1c1f08aa"
+    },
+    {
+      "rel": "leaves/hornbeam_spray_albedo.webp",
+      "source": "assets/leaves/hornbeam_spray_albedo.png",
+      "kind": "texture",
+      "donorBytes": 1437820,
+      "bytes": 56016,
+      "sha256": "b42d9bd77c768a081c94e7f97fc3ba8a5fdb06ea4c1e23fc195b63f394e78066",
+      "donorSha256": "8fe1e47594923d7c633c1374c76daaaed080d5a3cae31d87865e41b527e94e1a"
+    },
+    {
+      "rel": "leaves/hornbeam_spray_normal.webp",
+      "source": "assets/leaves/hornbeam_spray_normal.png",
+      "kind": "texture",
+      "donorBytes": 1592982,
+      "bytes": 38322,
+      "sha256": "62a178654491be27afe74b9683e2a7b8a13bc4b30ac42745e57f2bac8ae10b52",
+      "donorSha256": "77fa543981a55e708982c87824bc89a9a90f9eda3ee50e8f97d66623c5c66bf1"
+    },
+    {
+      "rel": "leaves/hornbeam_spray_roughness.webp",
+      "source": "assets/leaves/hornbeam_spray_roughness.png",
+      "kind": "texture",
+      "donorBytes": 459388,
+      "bytes": 11520,
+      "sha256": "3340525dbef7cadbf701f2a22fa97ec06df844303ead2c88321664a190c79fbf",
+      "donorSha256": "9a428d4d33aa6813f1a6ae6cfd03a88a80cbc2bd9250c0caeb5028dd568cfd29"
+    },
+    {
+      "rel": "leaves/hornbeam_spray_translucency.webp",
+      "source": "assets/leaves/hornbeam_spray_translucency.png",
+      "kind": "texture",
+      "donorBytes": 689238,
+      "bytes": 18382,
+      "sha256": "f0e6f84cf9e886be5d358af54c995100c2b73712d3b10184e22377d253c7606c",
+      "donorSha256": "b5be71e6d2d67035f94db0085cadfc9d2524cc9f9edbb4dcbacd55a2c2af57e4"
+    },
+    {
+      "rel": "leaves/horse_chestnut_single_albedo.webp",
+      "source": "assets/leaves/horse_chestnut_single_albedo.png",
+      "kind": "texture",
+      "donorBytes": 450099,
+      "bytes": 25086,
+      "sha256": "9a94de6d270bbb8b3f5587794d24dbf7d916bf36d7ccf8d37c6ac97278b5bae2",
+      "donorSha256": "ff4f0d7c6657ee930fb7b14a560582a4b40b3622c844edc926a18e96869d449b"
+    },
+    {
+      "rel": "leaves/horse_chestnut_single_normal.webp",
+      "source": "assets/leaves/horse_chestnut_single_normal.png",
+      "kind": "texture",
+      "donorBytes": 610707,
+      "bytes": 10538,
+      "sha256": "192da096314a1b4bd0a3f95b9de8c80b4c40d5a85b978882044761589cb8793c",
+      "donorSha256": "ef5381a43f6ea27896fbace91ce48fbd50ca263fa4559a4b88bb9601b94a1f04"
+    },
+    {
+      "rel": "leaves/horse_chestnut_single_roughness.webp",
+      "source": "assets/leaves/horse_chestnut_single_roughness.png",
+      "kind": "texture",
+      "donorBytes": 144238,
+      "bytes": 4794,
+      "sha256": "05c6c48c07236901cb00b90a99b1726c16996a120496f764c3399a9e19cda4a8",
+      "donorSha256": "a4d8ec47f51fe7140042f19e5e0af5598a918f4467d608358b7467cda43c43b8"
+    },
+    {
+      "rel": "leaves/horse_chestnut_single_translucency.webp",
+      "source": "assets/leaves/horse_chestnut_single_translucency.png",
+      "kind": "texture",
+      "donorBytes": 197142,
+      "bytes": 9700,
+      "sha256": "8b68499fcea6182f435d71d2efba45631a91ec2a633f641b38286683354ffd70",
+      "donorSha256": "34c1539851faccdb084be8f72dcd9f0f1dfdb9fc8e701afa3c3bbd62089dfc74"
+    },
+    {
+      "rel": "leaves/joshua_blade_albedo.webp",
+      "source": "assets/leaves/joshua_blade_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2354240,
+      "bytes": 17712,
+      "sha256": "336affbecf6e77d704fe4e276edc9b9fee825666bf57186f5655e90d5b0b97cf",
+      "donorSha256": "ebd26986bd61649b3ffd19d379ae5011a676341f0db281e80f5a849d6b03ad84"
+    },
+    {
+      "rel": "leaves/joshua_blade_normal.webp",
+      "source": "assets/leaves/joshua_blade_normal.png",
+      "kind": "texture",
+      "donorBytes": 2088557,
+      "bytes": 7240,
+      "sha256": "aa7ca18fe65809ec7570b77edc23cfb2e0319f058a7d53eda78556488a67a856",
+      "donorSha256": "d291a447e501f0ff1fc5bb97f5a98ea25efed3ecf953a724d9e4e4adbdba7371"
+    },
+    {
+      "rel": "leaves/joshua_blade_roughness.webp",
+      "source": "assets/leaves/joshua_blade_roughness.png",
+      "kind": "texture",
+      "donorBytes": 830602,
+      "bytes": 7146,
+      "sha256": "6ac328f0bc6584c533af561dec15772d19dfcd08eacdd8a2a599aab4bd896558",
+      "donorSha256": "276703d64fcaf515bda13f3a80eaff7e50a560ba4e4b1970fe0847e4626a9dcb"
+    },
+    {
+      "rel": "leaves/joshua_blade_translucency.webp",
+      "source": "assets/leaves/joshua_blade_translucency.png",
+      "kind": "texture",
+      "donorBytes": 509220,
+      "bytes": 11518,
+      "sha256": "f8c2c464d8f98a4899231e32d96fc115807c24f467b0068c14efc31a0e08de6a",
+      "donorSha256": "e7ae184444b7e042adae30ac9fb1b04c3a95da9d2525d761bf59147f4a7b93de"
+    },
+    {
+      "rel": "leaves/juniper_scrub_albedo.webp",
+      "source": "assets/leaves/juniper_scrub_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2615997,
+      "bytes": 98960,
+      "sha256": "1d7003d2cdd0244834893a889ff07deca3d844a7563066a535ccf785942b95fc",
+      "donorSha256": "8b39855d69abe93464efe02d9ef906fe9c85bb899e29e5d0f7d792b6eafc83dc"
+    },
+    {
+      "rel": "leaves/juniper_scrub_normal.webp",
+      "source": "assets/leaves/juniper_scrub_normal.png",
+      "kind": "texture",
+      "donorBytes": 1588875,
+      "bytes": 51506,
+      "sha256": "8671fa7c8fcc0cd125794f5007922f70bb4cc1f9876ec3bf67e87365ac188103",
+      "donorSha256": "cba4103d5a497116ea728b22c7e341ef78d9166162789e3e4eb4201b2a994450"
+    },
+    {
+      "rel": "leaves/juniper_scrub_roughness.webp",
+      "source": "assets/leaves/juniper_scrub_roughness.png",
+      "kind": "texture",
+      "donorBytes": 503947,
+      "bytes": 16600,
+      "sha256": "ad65f504d2e90bfc614143871bc64e359e7d0817ccfdf11ab004dfde74390cb0",
+      "donorSha256": "19c1437e69a300172b16ca66d529b0795df49a89f9eda463235ceea62941909e"
+    },
+    {
+      "rel": "leaves/juniper_scrub_translucency.webp",
+      "source": "assets/leaves/juniper_scrub_translucency.png",
+      "kind": "texture",
+      "donorBytes": 789502,
+      "bytes": 38382,
+      "sha256": "66dc11eb9d8666d8e2e3212d5ed9dc617e2d6607bcde47efa861f3bb0fc1aea9",
+      "donorSha256": "7ae95e9cb8e90e3a359ab2f949fd96b874cdf41fa61d268250b20c543680e71d"
+    },
+    {
+      "rel": "leaves/loblolly_needle_albedo.webp",
+      "source": "assets/leaves/loblolly_needle_albedo.png",
+      "kind": "texture",
+      "donorBytes": 1617077,
+      "bytes": 75818,
+      "sha256": "b2bbc1b07b3c9dd1ed9239533d23406ac76ecba6786337165d46284432863e78",
+      "donorSha256": "43b0735fddc71356918b724db7e8df0229e491b82716e5031304864bb669506f"
+    },
+    {
+      "rel": "leaves/loblolly_needle_normal.webp",
+      "source": "assets/leaves/loblolly_needle_normal.png",
+      "kind": "texture",
+      "donorBytes": 731707,
+      "bytes": 24430,
+      "sha256": "2f95d3e8f1f9e4bbb5f8fc6a671ea0066f7661ff7d3b33540e342695531f9443",
+      "donorSha256": "869e1cdbbc04e9e9592f148d6e35a6d35dcd6a4f3b4efc156bbb2af81b9a8388"
+    },
+    {
+      "rel": "leaves/loblolly_needle_roughness.webp",
+      "source": "assets/leaves/loblolly_needle_roughness.png",
+      "kind": "texture",
+      "donorBytes": 286665,
+      "bytes": 10550,
+      "sha256": "326434a19fdbb75dc1c8b5ac9b2daa1dab74e4b80e8beacd2326364de0357fbf",
+      "donorSha256": "f440bd2556a88ce659d4fb42d398664d405e76ba720e34e8e68bba7dafe621c3"
+    },
+    {
+      "rel": "leaves/loblolly_needle_translucency.webp",
+      "source": "assets/leaves/loblolly_needle_translucency.png",
+      "kind": "texture",
+      "donorBytes": 583697,
+      "bytes": 23386,
+      "sha256": "b4fddfe3e64634382734b59bb4c25b6d776ffc0902c99bf8f57d9fd213c0699b",
+      "donorSha256": "5916092e523722f87bd7097368d5a7a5f4b05f3f92fe22cbc07d574dff42cfff"
+    },
+    {
+      "rel": "leaves/london_plane_single_albedo.webp",
+      "source": "assets/leaves/london_plane_single_albedo.png",
+      "kind": "texture",
+      "donorBytes": 684706,
+      "bytes": 18762,
+      "sha256": "3fcf600e8ab74e708637164c96255067b55d1f9cf413a46bc5701f291556c582",
+      "donorSha256": "09b2bdbe49f7541192d699592ea01b2a5e63004f8a6fffa517a0d9bd9f07f94d"
+    },
+    {
+      "rel": "leaves/london_plane_single_normal.webp",
+      "source": "assets/leaves/london_plane_single_normal.png",
+      "kind": "texture",
+      "donorBytes": 785744,
+      "bytes": 16112,
+      "sha256": "73325e468e21a0a63adbd1bc13845c135e9256232c3f48c0208d7ef3a86a16bf",
+      "donorSha256": "6f9e060d6e7547b3761528324837e69e45b1c26827e234a36356a4ffd8cac75b"
+    },
+    {
+      "rel": "leaves/london_plane_single_roughness.webp",
+      "source": "assets/leaves/london_plane_single_roughness.png",
+      "kind": "texture",
+      "donorBytes": 166455,
+      "bytes": 5184,
+      "sha256": "dd93f1d1d1289a30d2f29fa75c0209d97fe308c72c89e6cc3e598d9e70ddd2d1",
+      "donorSha256": "fd107cf0f23be5ad055fca5ca2019f39a289d85f558aca9f52c6cacf5146ec9c"
+    },
+    {
+      "rel": "leaves/london_plane_single_translucency.webp",
+      "source": "assets/leaves/london_plane_single_translucency.png",
+      "kind": "texture",
+      "donorBytes": 228960,
+      "bytes": 9154,
+      "sha256": "114bfd65b9408a4abc1101d1a87c21c095a8eea69b330e6f3383c0eb78e64444",
+      "donorSha256": "7e0f5d79b08439fd34776d0624f93ceb4e9ba1d730c10b11b4749d70eafac865"
+    },
+    {
+      "rel": "leaves/norway_maple_single_albedo.webp",
+      "source": "assets/leaves/norway_maple_single_albedo.png",
+      "kind": "texture",
+      "donorBytes": 756118,
+      "bytes": 24390,
+      "sha256": "cc5b440c099c6b3506c7f78d59241565880c2d22cfdc8d22c026d9376dc37d3b",
+      "donorSha256": "1108588c56623d27ea3b18a85c97bc3ec35f206aba9caa80cfaee14a2725cae9"
+    },
+    {
+      "rel": "leaves/norway_maple_single_normal.webp",
+      "source": "assets/leaves/norway_maple_single_normal.png",
+      "kind": "texture",
+      "donorBytes": 1006335,
+      "bytes": 26890,
+      "sha256": "c86a8470cfb77a3b0cff7b5c49c768a233671eb4a060f960ebe5b4ed1c9900a0",
+      "donorSha256": "1b299149f06e0f947935d187f0b7cadcd8908eac00eb2747d24365059d828896"
+    },
+    {
+      "rel": "leaves/norway_maple_single_roughness.webp",
+      "source": "assets/leaves/norway_maple_single_roughness.png",
+      "kind": "texture",
+      "donorBytes": 204725,
+      "bytes": 6308,
+      "sha256": "e66f4e8deba713937e144ba818399e276951b509fbe71789557a0b258861924f",
+      "donorSha256": "26d61340668e4700fb1f2eadf2dbf2c0c65a70f64ade66967ce707458274318a"
+    },
+    {
+      "rel": "leaves/norway_maple_single_translucency.webp",
+      "source": "assets/leaves/norway_maple_single_translucency.png",
+      "kind": "texture",
+      "donorBytes": 284045,
+      "bytes": 11498,
+      "sha256": "78754d446eeb818bee0b5eef91dc3bb198ca77902f1d4655ef14dd725972e56f",
+      "donorSha256": "908e3abda0819bac260b00a0de16769471950e50303ec055b6e07d42d0d4f3ff"
+    },
+    {
+      "rel": "leaves/olive_single_albedo.webp",
+      "source": "assets/leaves/olive_single_albedo.png",
+      "kind": "texture",
+      "donorBytes": 355004,
+      "bytes": 19548,
+      "sha256": "162723136d46891fa69c34b438dec68bfa0ce0cc2b066a0bb256dbc45d3e85b0",
+      "donorSha256": "e6faa4b9aa69aebcb1cf9ba21f6b8de07891974e64dec5cfeb75a9cdf65e7274"
+    },
+    {
+      "rel": "leaves/olive_single_normal.webp",
+      "source": "assets/leaves/olive_single_normal.png",
+      "kind": "texture",
+      "donorBytes": 337118,
+      "bytes": 10104,
+      "sha256": "eb9a5cbb40569681cc54bdb08ef774ec8e565fdd04f0b5bce790295deeb1c31c",
+      "donorSha256": "94242983595e5c63d77d663324488af19de74fb10a918617d028dcf68b47a316"
+    },
+    {
+      "rel": "leaves/olive_single_roughness.webp",
+      "source": "assets/leaves/olive_single_roughness.png",
+      "kind": "texture",
+      "donorBytes": 94120,
+      "bytes": 3520,
+      "sha256": "01b19c8a8980db52446bfc1a64ec71ffdbf50e4103925a5ee4a90d82f72f0d99",
+      "donorSha256": "3eb9fddb142f81a7c4e644cb6c891b2565aa55dc6bd528dd78b749fc91d4ec05"
+    },
+    {
+      "rel": "leaves/olive_single_translucency.webp",
+      "source": "assets/leaves/olive_single_translucency.png",
+      "kind": "texture",
+      "donorBytes": 128995,
+      "bytes": 6500,
+      "sha256": "ae43d31db14a6f914eeb1f6ef41ed05949fec2eba4ce68d9be3ddf30257ec0c9",
+      "donorSha256": "06d44b527c098ca2f6f495c8a7f8a8d6cb846ea7f2ed1dbe9cbb51b755cb9fce"
+    },
+    {
+      "rel": "leaves/paper_birch_single_albedo.webp",
+      "source": "assets/leaves/paper_birch_single_albedo.png",
+      "kind": "texture",
+      "donorBytes": 843553,
+      "bytes": 25890,
+      "sha256": "d78017b8c2d3b0bdbe029e4db41969061b3f31106c726d1d1237980a1167a94b",
+      "donorSha256": "f95ccc32c0f23f7aa158bbf1fcdf39cb861116ba632e2936d6ddd20c798eeb56"
+    },
+    {
+      "rel": "leaves/paper_birch_single_normal.webp",
+      "source": "assets/leaves/paper_birch_single_normal.png",
+      "kind": "texture",
+      "donorBytes": 929067,
+      "bytes": 32360,
+      "sha256": "ec6543d98ff73587755512577c5854928adb2d270b55d9545be85a1e874e2c20",
+      "donorSha256": "211978b2fc83699a0de2810c8616f71fbbd40aa85deb18bdd40c7bf581b6affa"
+    },
+    {
+      "rel": "leaves/paper_birch_single_roughness.webp",
+      "source": "assets/leaves/paper_birch_single_roughness.png",
+      "kind": "texture",
+      "donorBytes": 171778,
+      "bytes": 4764,
+      "sha256": "26b98f81b71a1bde268292f9a0ba9addd8a2f3c198948abe7f01576c1da0303f",
+      "donorSha256": "22a9b6603662ce4475098e3fc8ca89d2485d6fc5929641a81d4d71879048f705"
+    },
+    {
+      "rel": "leaves/paper_birch_single_translucency.webp",
+      "source": "assets/leaves/paper_birch_single_translucency.png",
+      "kind": "texture",
+      "donorBytes": 264909,
+      "bytes": 8848,
+      "sha256": "ea2580ec6dfeee569ca3ad486e31b0446792edf602cb247be9255ac5a5c996e7",
+      "donorSha256": "8262a4969444aa867d9843b676c8bb4aa734ef77a32e5ed67daca987711182cd"
+    },
+    {
+      "rel": "leaves/pawpaw_single_albedo.webp",
+      "source": "assets/leaves/pawpaw_single_albedo.png",
+      "kind": "texture",
+      "donorBytes": 486578,
+      "bytes": 13046,
+      "sha256": "bf9cbee64659605afc6c297138ce30696a850913681cbee3bc195190e4f4d708",
+      "donorSha256": "72731c65bbdbac04562714475edc5aafb3bfcd65d46d0c3964943ad0d81cd257"
+    },
+    {
+      "rel": "leaves/pawpaw_single_normal.webp",
+      "source": "assets/leaves/pawpaw_single_normal.png",
+      "kind": "texture",
+      "donorBytes": 637064,
+      "bytes": 15854,
+      "sha256": "7fd4fac36735671b5d846f73b68e98cb4e3f34a4a0443fd5ba9163030627a030",
+      "donorSha256": "948b951f7715cd9ba3ef3ca1f1b02eb19de0a1a36b13d638261499bfa5a467c8"
+    },
+    {
+      "rel": "leaves/pawpaw_single_roughness.webp",
+      "source": "assets/leaves/pawpaw_single_roughness.png",
+      "kind": "texture",
+      "donorBytes": 93246,
+      "bytes": 2372,
+      "sha256": "6815b1033e79477ba04f54461c39c252f5e87c35159ac8d73acf7c6a9e9fc7e8",
+      "donorSha256": "3922fbbbc25ee8d5365c01bf9c27e1b2789c5f65a704dd0595e56dab730af56d"
+    },
+    {
+      "rel": "leaves/pawpaw_single_translucency.webp",
+      "source": "assets/leaves/pawpaw_single_translucency.png",
+      "kind": "texture",
+      "donorBytes": 200745,
+      "bytes": 6746,
+      "sha256": "0374e3d53cad3fa557d2edb0ba3c677403e78d9a3c9c1ef2b148ce6cfaae5b16",
+      "donorSha256": "de8eda67fe86f9fe89793130f5f271c0a608af3ee3b83188559b8bcad10b6b0d"
+    },
+    {
+      "rel": "leaves/pine_needle_albedo.webp",
+      "source": "assets/leaves/pine_needle_albedo.png",
+      "kind": "texture",
+      "donorBytes": 629793,
+      "bytes": 55362,
+      "sha256": "038e1bbecd0c1e478042a77357949219cb644b83771dbb25935a3cabece5afdc",
+      "donorSha256": "67f731075a6e805e3559f4c36569524d4e0ad6411818eb080b962a7af31e3c5e"
+    },
+    {
+      "rel": "leaves/pine_needle_normal.webp",
+      "source": "assets/leaves/pine_needle_normal.png",
+      "kind": "texture",
+      "donorBytes": 598829,
+      "bytes": 20212,
+      "sha256": "7a29f53e885fc48ed124e1ff4047fa74459461f3c0c95bd11fb161151f65a7e7",
+      "donorSha256": "446f77f37a8972f0a3b5345adb8746411da6071407d52d7fc02df0da1652a557"
+    },
+    {
+      "rel": "leaves/pine_needle_roughness.webp",
+      "source": "assets/leaves/pine_needle_roughness.png",
+      "kind": "texture",
+      "donorBytes": 260285,
+      "bytes": 9988,
+      "sha256": "4f925b04286673457c9e09d88ae4f7ac57a0aa8652afbc06f86ef939f18025e5",
+      "donorSha256": "a9057095a82a73ed807f3a72c6e25b9c4bf34b13e12b7bdf8bfe654e8a63498c"
+    },
+    {
+      "rel": "leaves/pine_needle_translucency.webp",
+      "source": "assets/leaves/pine_needle_translucency.png",
+      "kind": "texture",
+      "donorBytes": 370543,
+      "bytes": 18798,
+      "sha256": "fd8a056f03dfbc06350259d34022364e6ffbd247a24281930a7105f8cf80844a",
+      "donorSha256": "c3132da1f44ddc56bfb5c1e3460caaf7a047316d8b9b01020de05bcf19f5daca"
+    },
+    {
+      "rel": "leaves/pomegranate_atlas_albedo.webp",
+      "source": "assets/leaves/pomegranate_atlas_albedo.png",
+      "kind": "texture",
+      "donorBytes": 5190358,
+      "bytes": 53564,
+      "sha256": "ff5bf93a283db7b40fc133323bb6fba709ab13a193a918febbb4e695b6a3d25a",
+      "donorSha256": "8eab35fb8b5f15d2415a79a277226b0548f0860e8efc085fad8236f3a361edfe"
+    },
+    {
+      "rel": "leaves/pomegranate_atlas_normal.webp",
+      "source": "assets/leaves/pomegranate_atlas_normal.png",
+      "kind": "texture",
+      "donorBytes": 5273308,
+      "bytes": 38064,
+      "sha256": "52563a5bca463a60d35243c19b95a6a78a5b009928f9fbcba05de86dea17e042",
+      "donorSha256": "2fc552a99f19fdd4001da5f2e06a6f07dc05915475160626deed2fab213e715b"
+    },
+    {
+      "rel": "leaves/pomegranate_atlas_roughness.webp",
+      "source": "assets/leaves/pomegranate_atlas_roughness.png",
+      "kind": "texture",
+      "donorBytes": 771655,
+      "bytes": 5664,
+      "sha256": "bbf5b6d4e5d1eac0e96a1e879fe9ea09155558552f2c2ebe9bec534132bfec71",
+      "donorSha256": "94af16ca73db989235628c30efbcb3ee049eb2200850216208f37c5f15b321e4"
+    },
+    {
+      "rel": "leaves/pomegranate_atlas_translucency.webp",
+      "source": "assets/leaves/pomegranate_atlas_translucency.png",
+      "kind": "texture",
+      "donorBytes": 202408,
+      "bytes": 9632,
+      "sha256": "5c97ff9d308b9bcfd455dabc8e808acfe2a3e388d747d21e1d148ff3288ba1e7",
+      "donorSha256": "afce145d9a666339c992dbca5c2841d537ffa962d176129448f84e52073f3536"
+    },
+    {
+      "rel": "leaves/quaking_aspen_single_albedo.webp",
+      "source": "assets/leaves/quaking_aspen_single_albedo.png",
+      "kind": "texture",
+      "donorBytes": 641755,
+      "bytes": 17414,
+      "sha256": "26af8b6a899792da13d50efcfdf842199a2854755dddd5ee99028e741463795a",
+      "donorSha256": "bc528ed968d037c69f13129fe0176ee6e80f702df4760b9dcd5a9d87cc25fd6e"
+    },
+    {
+      "rel": "leaves/quaking_aspen_single_normal.webp",
+      "source": "assets/leaves/quaking_aspen_single_normal.png",
+      "kind": "texture",
+      "donorBytes": 735684,
+      "bytes": 22722,
+      "sha256": "af261ab021749378e4d15492fa6cc1bf9b47180438bae17a46b2563e84bf14ff",
+      "donorSha256": "04a6a2593c94a404763e2bf7ea8fb77289381db406d3c4156a0ff00d8b42d069"
+    },
+    {
+      "rel": "leaves/quaking_aspen_single_roughness.webp",
+      "source": "assets/leaves/quaking_aspen_single_roughness.png",
+      "kind": "texture",
+      "donorBytes": 148686,
+      "bytes": 4236,
+      "sha256": "0272fd64f0a759175bcbe722546c38ae9f186a8bc85b0a9b64beebc65888d6ae",
+      "donorSha256": "d32eaa47b51cf6e6e0583ee209f488785bc8facc7e600e8bdf1271ceda8e6697"
+    },
+    {
+      "rel": "leaves/quaking_aspen_single_translucency.webp",
+      "source": "assets/leaves/quaking_aspen_single_translucency.png",
+      "kind": "texture",
+      "donorBytes": 207071,
+      "bytes": 6754,
+      "sha256": "defdda7d64335e1300059ad8641ee2c088f2d5eedd6ecb242738b3bd2e67c75e",
+      "donorSha256": "228ea4406f2cf1c68af5d475d86c5c0996d030dc101411353d39b70fde7fa93d"
+    },
+    {
+      "rel": "leaves/raspberry_spray_albedo.webp",
+      "source": "assets/leaves/raspberry_spray_albedo.png",
+      "kind": "texture",
+      "donorBytes": 1819317,
+      "bytes": 75470,
+      "sha256": "ed2cc166a33adbf18b5d1984b067f41adcb12d665e9b3b103f2d13edc6bba2af",
+      "donorSha256": "d5c9afc76c9fbcd1c3559e23fc349a8a7d6bb0b259b0ae7e62e11911129e12d3"
+    },
+    {
+      "rel": "leaves/raspberry_spray_normal.webp",
+      "source": "assets/leaves/raspberry_spray_normal.png",
+      "kind": "texture",
+      "donorBytes": 1863120,
+      "bytes": 50546,
+      "sha256": "fe84d542123ca7f1f42e4ac9c843baec302c87cc11cd85670c72f2787c6a1a3b",
+      "donorSha256": "d58bcc93f932396ba87bae420cda3bc1328588c6bf3f598a44bae939272261d9"
+    },
+    {
+      "rel": "leaves/raspberry_spray_roughness.webp",
+      "source": "assets/leaves/raspberry_spray_roughness.png",
+      "kind": "texture",
+      "donorBytes": 493198,
+      "bytes": 7796,
+      "sha256": "7b3c50f46be0f0ec501856307a0b83b3c4ded0073959c8c6b0722dce2e78a81a",
+      "donorSha256": "f1afa09c018207d352836172aca55a60a33136a7a45f080d17ea6c1591eeff51"
+    },
+    {
+      "rel": "leaves/raspberry_spray_translucency.webp",
+      "source": "assets/leaves/raspberry_spray_translucency.png",
+      "kind": "texture",
+      "donorBytes": 868497,
+      "bytes": 26986,
+      "sha256": "e4f6ecb996c21bcbf92837f6d92e45f51f85b6e0a85e4916c6af19a012cf1cc7",
+      "donorSha256": "22e066e49244fd9e79ea7b5edff18962e931c2144b1b3295b1d14adbd7ad82ab"
+    },
+    {
+      "rel": "leaves/red_maple_single_albedo.webp",
+      "source": "assets/leaves/red_maple_single_albedo.png",
+      "kind": "texture",
+      "donorBytes": 885570,
+      "bytes": 22082,
+      "sha256": "7a61669435175063ca5409e24d5ba2c05b221461262fdaa4caf04155f964a6f3",
+      "donorSha256": "73a781e181fd94ed22dd87269dd4522291e500ef5ceb9f66ff80a05e492c5a85"
+    },
+    {
+      "rel": "leaves/red_maple_single_normal.webp",
+      "source": "assets/leaves/red_maple_single_normal.png",
+      "kind": "texture",
+      "donorBytes": 1117864,
+      "bytes": 31558,
+      "sha256": "973ee9a5f1e78cd0dd3064c2bada4f0cb9705c46fe5f4853fa051116e781d2d4",
+      "donorSha256": "810df921cf0a4ecc3b341cf4737bf826984501cb4d4ec4b1710a3af66535bb8d"
+    },
+    {
+      "rel": "leaves/red_maple_single_roughness.webp",
+      "source": "assets/leaves/red_maple_single_roughness.png",
+      "kind": "texture",
+      "donorBytes": 252535,
+      "bytes": 6194,
+      "sha256": "e60ac95ffaebc23463797563eaef89d96db42b79f49859526c08cc601e3b2df6",
+      "donorSha256": "c9420e72799ebdc8ccb56c49440fdc6ada2d1551e92cbb68a19a757f27173718"
+    },
+    {
+      "rel": "leaves/red_maple_single_translucency.webp",
+      "source": "assets/leaves/red_maple_single_translucency.png",
+      "kind": "texture",
+      "donorBytes": 337226,
+      "bytes": 22204,
+      "sha256": "1280e55bc26531e2932a314948aaf58a61e37f024ed1e3f34f91adf1c7ecd0e6",
+      "donorSha256": "7b4f8932c924d61b0859f9a04d6b1c7f1598a7d18adc1d04054ccfa73a77bdc7"
+    },
+    {
+      "rel": "leaves/sagebrush_albedo.webp",
+      "source": "assets/leaves/sagebrush_albedo.png",
+      "kind": "texture",
+      "donorBytes": 1325185,
+      "bytes": 47382,
+      "sha256": "7750d72571fe69801b6d738d732e9117f6fe5a0e170dbf454ba9834c27929497",
+      "donorSha256": "ef6296294057754752ae3b3f6765f5ebcb26eb156d58dd1f0a8045fb0ab9cec1"
+    },
+    {
+      "rel": "leaves/sagebrush_normal.webp",
+      "source": "assets/leaves/sagebrush_normal.png",
+      "kind": "texture",
+      "donorBytes": 784185,
+      "bytes": 30740,
+      "sha256": "30182c070d7dbdf61711d5c8b01e60c823e315a2466e1636b1bab64abaf27bf9",
+      "donorSha256": "a3d8fbd11da913ec4eeedf80e98a5d468b6011c4c43c09256049c7b0cb213a68"
+    },
+    {
+      "rel": "leaves/sagebrush_roughness.webp",
+      "source": "assets/leaves/sagebrush_roughness.png",
+      "kind": "texture",
+      "donorBytes": 244454,
+      "bytes": 3422,
+      "sha256": "7f3a1f5aed9e5e565f59d6b18bfa82c804dea20f235f05f4b275a406a5de0861",
+      "donorSha256": "dcc79203275e87731df81b8b25e1ac1d6248f75e91d5f82243ba02a9ab3073dc"
+    },
+    {
+      "rel": "leaves/sagebrush_translucency.webp",
+      "source": "assets/leaves/sagebrush_translucency.png",
+      "kind": "texture",
+      "donorBytes": 407617,
+      "bytes": 15026,
+      "sha256": "6aeb75b3174a48407194473573fb33124397c67d1941af4cf19bd5851469f175",
+      "donorSha256": "2110fc9a72dd1f9173092548ab41b4f029f7bcf19389d9766231486e788c2702"
+    },
+    {
+      "rel": "leaves/saguaro_areoles_albedo.webp",
+      "source": "assets/leaves/saguaro_areoles_albedo.png",
+      "kind": "texture",
+      "donorBytes": 2750690,
+      "bytes": 128304,
+      "sha256": "c3a6182f448c7d0d43b6968d6e976311895d26d315ea84bb00706270acbef76d",
+      "donorSha256": "579c85ac1fc28f6657d1c6fcb8a67358b08d78f3cdbed0a235f3430acbe5fca1"
+    },
+    {
+      "rel": "leaves/saguaro_areoles_normal.webp",
+      "source": "assets/leaves/saguaro_areoles_normal.png",
+      "kind": "texture",
+      "donorBytes": 3075484,
+      "bytes": 58406,
+      "sha256": "012e9759f07dea1372611fa48ee631fa8b72982cdf42f9b1f4b9a947f6c7f5bf",
+      "donorSha256": "79e09584ea637c1c8bcbef19c3e0603aaa4b53b2191d49271342da781e9da27a"
+    },
+    {
+      "rel": "leaves/saguaro_areoles_roughness.webp",
+      "source": "assets/leaves/saguaro_areoles_roughness.png",
+      "kind": "texture",
+      "donorBytes": 350183,
+      "bytes": 11626,
+      "sha256": "5663910e0490f0ce80258514f5de56871d5e684814f556cdf04c66b2d489d024",
+      "donorSha256": "48affcc402fc119d353e56a93d3f0db1bd69b14b127f88c0b26e1324f7c6a36f"
+    },
+    {
+      "rel": "leaves/saguaro_areoles_translucency.webp",
+      "source": "assets/leaves/saguaro_areoles_translucency.png",
+      "kind": "texture",
+      "donorBytes": 479556,
+      "bytes": 17994,
+      "sha256": "aa220782ae37d1a891b2a8956385c5a23178058b3f8371f04ad2f0114eb9f2e7",
+      "donorSha256": "cda5a303aa44e7cde50268ea67b32ae8e1f83ccb6b7fe04e7ccdf1e8609ab07a"
+    },
+    {
+      "rel": "leaves/small_leaved_lime_single_albedo.webp",
+      "source": "assets/leaves/small_leaved_lime_single_albedo.png",
+      "kind": "texture",
+      "donorBytes": 923397,
+      "bytes": 25474,
+      "sha256": "29ecd77430656d77553b2faf82403df4ff7e1b9d446ba3731a59b5e6248fe029",
+      "donorSha256": "64e563fee9f6af4561d0df8164366f98b1b0f647526e1475ad688c1c8a2e46b8"
+    },
+    {
+      "rel": "leaves/small_leaved_lime_single_normal.webp",
+      "source": "assets/leaves/small_leaved_lime_single_normal.png",
+      "kind": "texture",
+      "donorBytes": 1227201,
+      "bytes": 37360,
+      "sha256": "483df4285c71bfa0b00d2afab49ceeeefb42c6c8e2d327f23f9cc2789dd7074a",
+      "donorSha256": "2febe589fb092359701a5db04817af1cf3b92705e37fb711f205b3606dd3e35d"
+    },
+    {
+      "rel": "leaves/small_leaved_lime_single_roughness.webp",
+      "source": "assets/leaves/small_leaved_lime_single_roughness.png",
+      "kind": "texture",
+      "donorBytes": 267911,
+      "bytes": 9016,
+      "sha256": "48c01a19f2cafc29d70f17f8796844b5a59377c7a534d27bfa0ffdd29a301091",
+      "donorSha256": "9d6a30c4e3285bf11ba817fa670030eae1d67ab96b47025c13fd84d182c95d91"
+    },
+    {
+      "rel": "leaves/small_leaved_lime_single_translucency.webp",
+      "source": "assets/leaves/small_leaved_lime_single_translucency.png",
+      "kind": "texture",
+      "donorBytes": 389079,
+      "bytes": 15324,
+      "sha256": "cf474e56175ff2f6bb42bb7cbe52f381db3827836fa5bab82db0b2342c259174",
+      "donorSha256": "07c6b2a06ec007cd1de7c423968a9a08579bc68e20e9bb318e08e7e4db9af1fc"
+    },
+    {
+      "rel": "leaves/sweetgum_single_albedo.webp",
+      "source": "assets/leaves/sweetgum_single_albedo.png",
+      "kind": "texture",
+      "donorBytes": 773291,
+      "bytes": 29656,
+      "sha256": "b0dad5f852bfc952ef4d019420e83d10bbd881caf10e30a6bb1d9a02a6433f07",
+      "donorSha256": "9a18bf17deb9059d2012705040d90e944c4abb7c4f7929727fc29edfe39b2bb7"
+    },
+    {
+      "rel": "leaves/sweetgum_single_normal.webp",
+      "source": "assets/leaves/sweetgum_single_normal.png",
+      "kind": "texture",
+      "donorBytes": 903004,
+      "bytes": 30516,
+      "sha256": "1b9fec8f7b2d326602502250874b88def740b4058dec1f7aded19677d79b9473",
+      "donorSha256": "0b120b2b268da71e83ac611ee4441d118c9d77ab871b3fe1a61223db5f3fb1f2"
+    },
+    {
+      "rel": "leaves/sweetgum_single_roughness.webp",
+      "source": "assets/leaves/sweetgum_single_roughness.png",
+      "kind": "texture",
+      "donorBytes": 200581,
+      "bytes": 4786,
+      "sha256": "3a6db4a48fa67284392c9a502ec2c7122934da008872e4b9f29ee7f966c33813",
+      "donorSha256": "5e540ee425b200d94b1971aa287743e990b66d4ed52e97b137615f4db4d33fcb"
+    },
+    {
+      "rel": "leaves/sweetgum_single_translucency.webp",
+      "source": "assets/leaves/sweetgum_single_translucency.png",
+      "kind": "texture",
+      "donorBytes": 318337,
+      "bytes": 21420,
+      "sha256": "a62b68a83ca2fd97cf7fe13ebc323cba4f8133e4a3d1a43c888de5100d71d789",
+      "donorSha256": "93bdb862409d0002be46ebb2c3c1553a6897fca4f4cf6080f6f13888eff847f7"
+    },
+    {
+      "rel": "leaves/sycamore_maple_single_albedo.webp",
+      "source": "assets/leaves/sycamore_maple_single_albedo.png",
+      "kind": "texture",
+      "donorBytes": 713024,
+      "bytes": 24362,
+      "sha256": "cef49ae68da496f19e85b7f292508643d20c880d27336d944a0bd361ecf6b493",
+      "donorSha256": "50419284e0fe186d59b0a20cb0bed9241c5c590022a5a3ee823c16185bb57a0b"
+    },
+    {
+      "rel": "leaves/sycamore_maple_single_normal.webp",
+      "source": "assets/leaves/sycamore_maple_single_normal.png",
+      "kind": "texture",
+      "donorBytes": 995896,
+      "bytes": 24828,
+      "sha256": "5dde3529c17a42674459fd95ba6aac8535957d65da349db57972b7dcf9fad21c",
+      "donorSha256": "396af90d15700372544acd5cf8c462eabd05f68af0d20af87422456c572b1cd7"
+    },
+    {
+      "rel": "leaves/sycamore_maple_single_roughness.webp",
+      "source": "assets/leaves/sycamore_maple_single_roughness.png",
+      "kind": "texture",
+      "donorBytes": 215979,
+      "bytes": 7090,
+      "sha256": "90a31ce667e483cf2bd144ec8eced53f6eda80e16579d338129447bf03cd608d",
+      "donorSha256": "6d4056df455fd9f1f8efb876a9b74f9f533bc4a39acf0cf04f7402a4f8cb795e"
+    },
+    {
+      "rel": "leaves/sycamore_maple_single_translucency.webp",
+      "source": "assets/leaves/sycamore_maple_single_translucency.png",
+      "kind": "texture",
+      "donorBytes": 303855,
+      "bytes": 12692,
+      "sha256": "03629c45d5dd79a19b67890a87f16fae43aa6b607a3a1fb92f88a435e10aacca",
+      "donorSha256": "47aadddca4d876dd463599b2608f904faf5e865ed4c98d0cd16e725a6f4b6cd7"
+    },
+    {
+      "rel": "leaves/tamarisk_atlas_albedo.webp",
+      "source": "assets/leaves/tamarisk_atlas_albedo.png",
+      "kind": "texture",
+      "donorBytes": 4750355,
+      "bytes": 145534,
+      "sha256": "8a11abf89c3f79b83039ff52bf6df6f9565a2783da06b050db222133674c9a00",
+      "donorSha256": "d83556cc392943aa6c1347987034d9afab495a1de989d323ca836089451d9caa"
+    },
+    {
+      "rel": "leaves/tamarisk_atlas_normal.webp",
+      "source": "assets/leaves/tamarisk_atlas_normal.png",
+      "kind": "texture",
+      "donorBytes": 4213894,
+      "bytes": 43916,
+      "sha256": "81437e1d98bd81adf0f00669c6451397fa0ef5874a4d7f488457f5bc8bf856ba",
+      "donorSha256": "054927ead00d7c6e1326452afc5d736dec67885d244b1e1e4961bf151a79b8ce"
+    },
+    {
+      "rel": "leaves/tamarisk_atlas_roughness.webp",
+      "source": "assets/leaves/tamarisk_atlas_roughness.png",
+      "kind": "texture",
+      "donorBytes": 694127,
+      "bytes": 17888,
+      "sha256": "4de2e00ad70a2bf4e95393676ef46362863246590c6e3e23b2c513eae16e58cc",
+      "donorSha256": "34c9da1765bfde1bc60ee12b948e264279be13deb250c2adf3b82754ec53898b"
+    },
+    {
+      "rel": "leaves/tamarisk_atlas_translucency.webp",
+      "source": "assets/leaves/tamarisk_atlas_translucency.png",
+      "kind": "texture",
+      "donorBytes": 936354,
+      "bytes": 49454,
+      "sha256": "21ec5990d293b0ffeb05ba8d1c9f02b79579fa7466e320691853220ccf3df2b7",
+      "donorSha256": "eb51ecfc4a783029a1c690eae0e5c8548792b5564bab0ec6d457affd8ec739bf"
+    },
+    {
+      "rel": "leaves/tulip_poplar_single_albedo.webp",
+      "source": "assets/leaves/tulip_poplar_single_albedo.png",
+      "kind": "texture",
+      "donorBytes": 818931,
+      "bytes": 25522,
+      "sha256": "458b19ed9a168d182b2a3216dd56bb2f7f5c2da650a367de6508b59c1cc46f00",
+      "donorSha256": "1cce09c11f5a569389f2dd217190c91acdc98123b8d2f9b328aff956026a1664"
+    },
+    {
+      "rel": "leaves/tulip_poplar_single_normal.webp",
+      "source": "assets/leaves/tulip_poplar_single_normal.png",
+      "kind": "texture",
+      "donorBytes": 1234614,
+      "bytes": 40864,
+      "sha256": "e322f69fc631f393e0cc9957b6b90b99ccbeebe48b905567257924a983363ee0",
+      "donorSha256": "818a95c954e48cd69453019ca07ed2f221736fc0f57becd6f70275163f7a428e"
+    },
+    {
+      "rel": "leaves/tulip_poplar_single_roughness.webp",
+      "source": "assets/leaves/tulip_poplar_single_roughness.png",
+      "kind": "texture",
+      "donorBytes": 314938,
+      "bytes": 10542,
+      "sha256": "e2bb67a6a6ac7f3a97834235b85bb3ddf0f11ca7fa3ff91361f4e3af172eaf96",
+      "donorSha256": "3b2d75bc0cbde1ae21346a560a1d051437b9817538f6e5763484a234153b4256"
+    },
+    {
+      "rel": "leaves/tulip_poplar_single_translucency.webp",
+      "source": "assets/leaves/tulip_poplar_single_translucency.png",
+      "kind": "texture",
+      "donorBytes": 407594,
+      "bytes": 30054,
+      "sha256": "bc3dacf5687b9754d430a33574a0610bcbd206b69fdf83fe1dcc10b809f2e0b3",
+      "donorSha256": "546457a44de26b5ef523813149fa27f6ce41b05533643415e628fdfc60335775"
+    },
+    {
+      "rel": "leaves/walnut_single_albedo.webp",
+      "source": "assets/leaves/walnut_single_albedo.png",
+      "kind": "texture",
+      "donorBytes": 415508,
+      "bytes": 20304,
+      "sha256": "67b77792ef20cdc005d3cb0719a85e316697f977764260e19f6d4bfb4fd63c01",
+      "donorSha256": "9291abcc38116b018ef70b8e647ac17e4da7a655d1496dc7709279e427f4d550"
+    },
+    {
+      "rel": "leaves/walnut_single_normal.webp",
+      "source": "assets/leaves/walnut_single_normal.png",
+      "kind": "texture",
+      "donorBytes": 477146,
+      "bytes": 16656,
+      "sha256": "f76329c43738dc3d73a82840ba03d314451582041cc8b2cc0c1dc537388886b2",
+      "donorSha256": "4c4f66667c9f774584d200ab7c78d43886abdb155535d64db7ce0c0f03f17e1f"
+    },
+    {
+      "rel": "leaves/walnut_single_roughness.webp",
+      "source": "assets/leaves/walnut_single_roughness.png",
+      "kind": "texture",
+      "donorBytes": 133320,
+      "bytes": 4840,
+      "sha256": "492265c653e1625cd4d8a570c42efbd960185d58eed91835e21aa222fa2fb2c6",
+      "donorSha256": "31697b773b35bb3e35033e844966aec26ded4478a86c473c03ee2bec2da0b454"
+    },
+    {
+      "rel": "leaves/walnut_single_translucency.webp",
+      "source": "assets/leaves/walnut_single_translucency.png",
+      "kind": "texture",
+      "donorBytes": 190624,
+      "bytes": 8828,
+      "sha256": "56e319bf5165b2272a8825e45629db61df7f2b8ab883a1c0a40253a40d383b44",
+      "donorSha256": "411999cd8b458da81bc089eefc43fa80a6f30eb49222061281e24f50447c47e6"
+    },
+    {
+      "rel": "leaves/weeping_willow_spray_albedo.webp",
+      "source": "assets/leaves/weeping_willow_spray_albedo.png",
+      "kind": "texture",
+      "donorBytes": 482122,
+      "bytes": 35604,
+      "sha256": "34d14aae1c8ba12126a72965e53ae2aef894043274fa7f29a26c58724f71af73",
+      "donorSha256": "1b54187e22f33562cfe9b5e5241e6511881a9a69f62086f0f9964097c273f38c"
+    },
+    {
+      "rel": "leaves/weeping_willow_spray_normal.webp",
+      "source": "assets/leaves/weeping_willow_spray_normal.png",
+      "kind": "texture",
+      "donorBytes": 259115,
+      "bytes": 12738,
+      "sha256": "c9d3e2ee84cf60551c89b07b2e7803253fad83a10fd6031df24e50fd340e0083",
+      "donorSha256": "aa241e3794e8c7bfc371f292697b454c894562eaafc1f96eefef32b5c3dac9af"
+    },
+    {
+      "rel": "leaves/weeping_willow_spray_roughness.webp",
+      "source": "assets/leaves/weeping_willow_spray_roughness.png",
+      "kind": "texture",
+      "donorBytes": 145082,
+      "bytes": 4458,
+      "sha256": "37fb4ee2d039b1786bd4af5c225b6a546a0818c11c5644683d3afce99bdbd6d3",
+      "donorSha256": "d87f4a2f7efc84ea97b89cc41ea91e14a47002a6b3a8802fc36c2365457fe884"
+    },
+    {
+      "rel": "leaves/weeping_willow_spray_translucency.webp",
+      "source": "assets/leaves/weeping_willow_spray_translucency.png",
+      "kind": "texture",
+      "donorBytes": 210549,
+      "bytes": 7534,
+      "sha256": "e11af22c61bcce8577d84dade1fad1f76c530bb052225e25f8601bde48360847",
+      "donorSha256": "6f9f1895922e603fe1067dc07cbcc93347ae95bf48f72695c2cb9191bfa31047"
+    },
+    {
+      "rel": "leaves/white_oak_single_albedo.webp",
+      "source": "assets/leaves/white_oak_single_albedo.png",
+      "kind": "texture",
+      "donorBytes": 825073,
+      "bytes": 23974,
+      "sha256": "148977074f031e98caed4aa8235661164994322e782555c6bbbb6d32abbbbef1",
+      "donorSha256": "baf5067c3006ba275142c5bb91ec2e43d4fa20014c60539759760a5d05304552"
+    },
+    {
+      "rel": "leaves/white_oak_single_normal.webp",
+      "source": "assets/leaves/white_oak_single_normal.png",
+      "kind": "texture",
+      "donorBytes": 1007662,
+      "bytes": 21230,
+      "sha256": "f283dcfbb6b860d084d3c458067fbce98ca10fae2c4271f0b95072bbf596d2a3",
+      "donorSha256": "faaa376a3fd5ce88fb91b75fdf91243aa510ccdee4602224da5d570cf598b72a"
+    },
+    {
+      "rel": "leaves/white_oak_single_roughness.webp",
+      "source": "assets/leaves/white_oak_single_roughness.png",
+      "kind": "texture",
+      "donorBytes": 257168,
+      "bytes": 4864,
+      "sha256": "22f7da870eb103ef0ab7765bbb0008d247aca418b5d65c84bfe1c998e3f7d404",
+      "donorSha256": "57f92337b1ab4cf84f95126c6d800babdab65fb32858668d51b4023b9827f266"
+    },
+    {
+      "rel": "leaves/white_oak_single_translucency.webp",
+      "source": "assets/leaves/white_oak_single_translucency.png",
+      "kind": "texture",
+      "donorBytes": 381309,
+      "bytes": 10264,
+      "sha256": "cdaddad3a4ffd756179e8934d89390f11574face59de6e5c8228a2b44933120a",
+      "donorSha256": "71c2bc03f3d1f30665dc8b80178499b0bf0d9acb01d1e9293632a8623b78fff0"
+    }
+  ]
+}

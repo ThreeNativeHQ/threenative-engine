@@ -19,6 +19,7 @@ import {
   buildWeb,
   extractUiStylesheets,
   nativeOrientation,
+  packWebRootAnimations,
   parseBuildArgs,
   publishStagedArtifact,
   resolveRuntimeAssetCapabilities,
@@ -401,7 +402,14 @@ describe("threenative build", () => {
     // The engine's glTF loader decodes Meshopt (PRD-861), so the web cook for the native engine emits it.
     await mkdir(path.join(root, "assets"), { recursive: true });
     await writeFile(path.join(root, "assets/hero.glb"), await buildFixtureGlb());
+    // The cook does not see a model in `public/`, and its clips are packed all the same (PRD-1048).
+    const own = path.join(import.meta.dirname, "../template-assets/assets/mannequin.glb");
+    await mkdir(path.join(root, "public"), { recursive: true });
+    await writeFile(path.join(root, "public/own.glb"), await readFile(own));
     await buildWeb(root, args);
+    expect((await readFile(path.join(root, "dist/own.glb"))).includes("TN_animation_acl")).toBe(
+      true,
+    );
     const cooked = JSON.parse(await readFile(path.join(root, "dist/assets.manifest.json"), "utf8"));
     expect(cooked.entries["hero.glb"].extensions ?? []).toContain("EXT_meshopt_compression");
     const html = await readFile(path.join(root, "dist/index.html"), "utf8");
@@ -626,6 +634,32 @@ process.exit(1);
     );
     expect(existsSync(path.join(own, "dist", "assets.manifest.json"))).toBe(false);
   }, 180_000);
+
+  // PRD-1048. A GLB in `public/` never meets the cook, and nobody should have to remember its clips.
+  it("packs the clips of the models a web build copied, and leaves the cooked ones alone", async () => {
+    const root = await makeTempDir("threenative-web-root-clips-");
+    roots.push(root);
+    const model = await readFile(
+      path.join(import.meta.dirname, "../template-assets/assets/mannequin.glb"),
+    );
+    const [assets, dist] = [path.join(root, "public"), path.join(root, "dist")];
+    await mkdir(assets);
+    await mkdir(path.join(dist, "men"), { recursive: true });
+    await writeFile(
+      path.join(assets, "assets.manifest.json"),
+      JSON.stringify({ entries: { "cooked.glb": { output: "cooked.glb" } } }),
+    );
+    for (const file of ["cooked.glb", "men/hero.glb"])
+      await writeFile(path.join(dist, file), model);
+    await writeFile(path.join(dist, "odd.glb"), "glTF");
+
+    await packWebRootAnimations(dist, assets);
+
+    const hero = await readFile(path.join(dist, "men/hero.glb"));
+    expect(hero.includes("TN_animation_acl")).toBe(true);
+    expect((await readFile(path.join(dist, "cooked.glb"))).equals(model)).toBe(true);
+    expect(await readFile(path.join(dist, "odd.glb"), "utf8")).toBe("glTF");
+  });
 
   it("stages under the artifact's own name and publishes every file the packager wrote beside it", async () => {
     const root = await makeTempDir("threenative-publish-family-");

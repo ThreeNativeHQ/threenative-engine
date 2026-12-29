@@ -202,7 +202,7 @@ export type { CameraShakeCurve, ICameraShakeOffset, ICameraShakeOptions } from "
  * @situation TN_TEXTURE_TRANSCODE_TARGET
  * @situation TN_NATIVE_TEXTURE_UNSUPPORTED
  * @situation webRuntimeDecoders meshopt ktx2
- * @constraint every web build cooks meshopt geometry and KTX2 textures for both engines (`webRuntimeDecoders` in create-threenative answers `{ ktx2: true, meshopt: true }`); the owned engine's glTF loader decodes both itself, with no JS decoder
+ * @constraint every web build cooks meshopt geometry and KTX2 textures for both engines (`webRuntimeDecoders` in create-threenative answers `ktx2: true, meshopt: true`); the owned engine's glTF loader decodes both itself, with no JS decoder
  * @constraint the owned engine transcodes a KTX2 image to BC7 on a device with `texture-compression-bc`, else ETC2, else RGBA8 with an engine mip chain, and prints `TN_TEXTURE_TRANSCODE_TARGET <target>` once; a block format needs a width and height that are multiples of 4, so any other size stays RGBA8 and the same line names it
  * @constraint a three `CompressedTexture` (format plus `mipmaps`) uploads one GPU write per level; a block format the device lacks throws `TN_NATIVE_TEXTURE_UNSUPPORTED` by name instead of drawing garbage
  * @constraint levels are coarse-first: a level whose `mipmaps[i].data` is null is not resident and the texture samples its finest resident level; set `mipmaps[i].data` and `needsUpdate = true` to write that one finer level in place, without re-creating the texture or rewriting the other levels
@@ -264,6 +264,18 @@ export { AudioBus } from "./audio.js";
  * @example const hud = new CanvasLayer(ctx.viewport);
  */
 export { CanvasLayer } from "./canvas-layer.js";
+/**
+ * The one owner of a static screen over the world. Use the running game's own: `ctx.cover`.
+ * @situation a menu, briefing, pause screen or opening film covers the whole canvas
+ * @situation the game draws the world behind a static screen
+ * @situation the menu freezes or answers late while the game loads
+ * @constraint while it stands, the world is drawn only for the startup, for `warmUnculled` and for `lift()`; `ctx.beforeRender` does not run in other frames
+ * @constraint an interactive cover lets the page paint between two load pieces; `TN_COVER` reports the draws and who asked for them
+ * @override interactive: false loads at full speed behind a picture that nobody clicks
+ * @example ctx.cover.show("menu"); await ctx.cover.lift(); menu.hidden = true;
+ */
+export { Cover } from "./cover.js";
+export type { ICoverOptions } from "./cover.js";
 export type {
   IThreeNativeAudioConfig,
   IThreeNativeAudioLoop,
@@ -2564,7 +2576,7 @@ export { createPoseBatch } from "./animation-batch.js";
  * @constraint ignore marks the current window ineligible. Compiling windows and fewer than five samples do not count. The threshold is 95% of the target
  * @example const speed = createSlowdownMonitor(); if (speed.observe(report, 60)) showPerformanceHint();
  */
-export { createSlowdownMonitor } from "./frame-budget.js";
+export { createSlowdownMonitor } from "./slowdown.js";
 /**
  * Keep world-space instances or merged pieces at their original offsets from changing ground.
  * @situation move loose objects after local terrain edits without scanning every vertex

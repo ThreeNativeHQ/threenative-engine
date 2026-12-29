@@ -25,6 +25,16 @@ interface IVolume extends Object3D {
   readonly front?: { ignite?(x: number, z: number, radius: number): unknown };
   dispose(): void;
 }
+
+/** A spell effect: a volume that names its own controls, and may play once (PRD-1049). */
+interface ISpell extends IVolume {
+  readonly ranges: Readonly<Record<string, unknown>>;
+  readonly finished: boolean;
+  process(...args: readonly unknown[]): void;
+  reset(): unknown;
+}
+const isSpell = (made: IVolume): made is ISpell => typeof (made as ISpell).ranges === "object";
+
 const isVolume = (made: unknown): made is IVolume =>
   (made as Object3D).isObject3D === true && typeof (made as IVolume).reach === "number";
 
@@ -85,6 +95,59 @@ function volumeStory(title: string, factory: VfxFactory, reach: number): IAssetS
   };
 }
 
+const labelOf = (key: string): string =>
+  key.replace(/([A-Z])/gu, " $1").replace(/^./u, (letter) => letter.toUpperCase());
+
+function spellControl([key, range]: readonly [string, unknown]): IAssetControl {
+  const label = labelOf(key);
+  if (typeof range === "boolean") return { key, label, type: "toggle", default: range };
+  if (typeof range === "string") return { key, label, type: "color", default: range };
+  const list = range as readonly (number | string)[];
+  if (typeof list[1] !== "number")
+    return { key, label, type: "select", options: list.map(String), default: String(list[0]) };
+  const [stock, min, max] = list as readonly number[];
+  return {
+    key,
+    label,
+    type: "range",
+    min,
+    max,
+    step: ((max as number) - (min as number)) / 100,
+    default: stock ?? min,
+  };
+}
+
+/** Each spell effect has its own controls and ranges, and a one-shot plays again in the library. */
+function spellStory(title: string, factory: VfxFactory, stock: ISpell): IAssetStory<IVfxProps> {
+  const { ranges, reach } = stock;
+  const timing = CONTROLS.filter(({ key }) => key === "lifetime" || key === "seed");
+  return {
+    title,
+    category: "VFX",
+    controls: [...Object.entries(ranges).map(spellControl), ...timing],
+    create({ seed, ...props }) {
+      // Only what the user moved: a control may have no stock value.
+      const changed = Object.entries(props).filter(([key, value]) => {
+        const range = ranges[key];
+        return key === "lifetime" || (range !== undefined && value !== [range].flat()[0]);
+      });
+      const made = factory({
+        ...Object.fromEntries(changed),
+        ...(Number(seed) > 0 ? { seed: Number(seed) } : {}),
+      }) as ISpell;
+      const play = made.process.bind(made);
+      made.process = (...args) => {
+        if (made.finished) made.reset();
+        play(...args);
+      };
+      const group = new Group();
+      group.name = title;
+      group.scale.setScalar(STAGE_METRES / reach);
+      return group.add(made);
+    },
+  };
+}
+
 /** The story for one effect: every control is the factory's override of the same name. */
 export function vfxStory(
   title: string,
@@ -95,6 +158,7 @@ export function vfxStory(
   if (isVolume(stock)) {
     const { reach } = stock;
     stock.dispose();
+    if (isSpell(stock)) return spellStory(title, factory, stock);
     return volumeStory(title, factory, reach);
   }
   return {

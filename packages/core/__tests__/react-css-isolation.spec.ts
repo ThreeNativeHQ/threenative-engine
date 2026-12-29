@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -12,12 +12,18 @@ function closure(entry: string): { modules: Set<string>; bare: Set<string> } {
   const visit = (file: string): void => {
     if (modules.has(file)) return;
     modules.add(file);
-    const text = readFileSync(file, "utf8");
+    // An `import` in a doc comment is an example, not an import.
+    const text = readFileSync(file, "utf8").replace(/^\s*\*.*$/gmu, "");
     for (const match of text.matchAll(/(?:from|import)\s*\(?\s*["']([^"']+)["']/gu)) {
       const spec = match[1] ?? "";
-      if (spec.startsWith("."))
-        visit(path.resolve(path.dirname(file), spec.replace(/\.js$/u, ".ts")));
-      else bare.add(spec);
+      if (!spec.startsWith(".")) {
+        bare.add(spec);
+        continue;
+      }
+      const target = path.resolve(path.dirname(file), spec);
+      const typed = target.replace(/\.js$/u, ".ts");
+      // Vendored donor code ships as real JavaScript, so its import names the file itself.
+      visit(existsSync(typed) ? typed : target);
     }
   };
   visit(entry);

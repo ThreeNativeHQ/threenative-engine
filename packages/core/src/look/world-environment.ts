@@ -855,6 +855,8 @@ export type OutputRenderer = {
   kind: string;
   raw: unknown;
   createResolutionSubrect?: () => ResolutionSubrectController;
+  /** The owned engine draws every pass with the renderer's own count, so `samples` goes there. */
+  setSampleCount?(samples: number): void;
   /**
    * Installs a node graph directly. Only reached when a `baseColour` is composed and every
    * stage is off: the chain installs nothing for an empty stage list, and dropping the game's
@@ -913,6 +915,7 @@ export class WorldEnvironment {
   // The picked options stay optional: unset, each one keeps the engine's own value.
   readonly #options: Required<Omit<IWorldEnvironmentOptions, UnsetOptions>> &
     Pick<IWorldEnvironmentOptions, UnsetOptions>;
+  readonly #ownSamples: number | undefined;
 
   /**
    * A scene with no options starts from the `high` quality tier, a fresh Unreal 5.8.3 project's look; the tier named by
@@ -967,6 +970,8 @@ export class WorldEnvironment {
       throw new Error(
         `TN_GI_VISUALIZE_NEEDS_GATHER: giVisualize '${giVisualize}' shows a term of the gather, and this chain does not run it.`,
       );
+    // The count of the default tier does not move the renderer's own: only one that the caller gave does.
+    this.#ownSamples = given.samples;
     this.#options = {
       samples: options.samples,
       // A kit with no stages of its own is the common case, so both default to empty rather
@@ -1209,6 +1214,7 @@ export class WorldEnvironment {
         `TN_RESOLUTION_SUBRECT ${JSON.stringify({ applied: [], refused: [resolutionSubrectRefusal] })}`,
       );
     raw.toneMappingExposure = 1;
+    if (this.#ownSamples !== undefined) renderer.setSampleCount?.(this.#ownSamples > 1 ? 4 : 1);
 
     // The engine counts the frames its temporal pass has resolved, so a graph that never reached it reads `active: false`.
     const temporalReport = temporal

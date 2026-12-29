@@ -490,6 +490,22 @@ const DEPS = {
     archiveName: 'openriglogic-7b9e7a88898f51f29aa308acb4877276f27e1507.tar.gz',
     extractTo: 'openriglogic',
   },
+  acl: {
+    // Animation Compression Library v2.2.0 (MIT, header only): the engine samples cooked clips with its
+    // decoder. Pinned to the release commit; `packages/assets/scripts/build-acl-codec.sh` reads the same
+    // two directories, so the cook encodes for exactly this decoder.
+    version: '793c534d1b4cd9f6096e97cd050c36fb1a4bae92',
+    getUrl: () => `https://codeload.github.com/nfrechette/acl/tar.gz/${DEPS.acl.version}`,
+    archiveName: 'acl-793c534d1b4cd9f6096e97cd050c36fb1a4bae92.tar.gz',
+    extractTo: 'acl',
+  },
+  rtm: {
+    // Realtime Math v2.4.0 (MIT, header only), the version ACL v2.2.0 carries as its submodule.
+    version: 'd333385e302686529fc2e981e8ba64249554040d',
+    getUrl: () => `https://codeload.github.com/nfrechette/rtm/tar.gz/${DEPS.rtm.version}`,
+    archiveName: 'rtm-d333385e302686529fc2e981e8ba64249554040d.tar.gz',
+    extractTo: 'rtm',
+  },
   'skia-win-static': {
     // Static Skia + Dawn for Windows from mystralengine/library-builder
     // This build uses /MT (static CRT) and includes dawn_combined.lib with
@@ -1659,8 +1675,8 @@ async function main() {
   // Keep the desktop feature set; libuv builds from locked source where no prebuilt exists.
   const linuxArm64 = platformName === 'linux' && ARCH === 'arm64';
   const desktopDeps = linuxArm64
-    ? ['wgpu', 'sdl3', 'v8', 'quickjs', 'stb', 'cgltf', 'meshopt', 'basisu', 'webp', 'webp-source', 'skia', 'swc', 'quiche', 'libuv-source']
-    : ['wgpu', 'sdl3', 'dawn', 'v8', 'quickjs', 'stb', 'cgltf', 'meshopt', 'basisu', 'webp', 'webp-source', platformName === 'windows' ? 'skia-win-static' : 'skia', 'swc', 'libuv', 'libuv-source', 'quiche'];
+    ? ['wgpu', 'sdl3', 'v8', 'quickjs', 'stb', 'cgltf', 'acl', 'rtm', 'meshopt', 'basisu', 'webp', 'webp-source', 'skia', 'swc', 'quiche', 'libuv-source']
+    : ['wgpu', 'sdl3', 'dawn', 'v8', 'quickjs', 'stb', 'cgltf', 'acl', 'rtm', 'meshopt', 'basisu', 'webp', 'webp-source', platformName === 'windows' ? 'skia-win-static' : 'skia', 'swc', 'libuv', 'libuv-source', 'quiche'];
 
   // iOS deps (only downloaded with --only or --ios)
   const iosDeps = ['wgpu-ios', 'skia-ios', 'quiche-ios', 'sdl3-ios', 'webp-source', 'meshopt', 'basisu'];

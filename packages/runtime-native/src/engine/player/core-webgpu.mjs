@@ -107,6 +107,7 @@ export class WebGPURenderer {
   // The native scene pass draws to the player-owned surface, not a retained frame target.
   supportsRetainedTargetSubrect = false;
   renderScale = 1;
+  textureDetail = 1;
   // three's autoClear: false draws into a render target over its contents (the player's own frame always clears).
   autoClear = true;
   get temporalUpscale() { return globalThis.tn.renderInfo().temporalUpscale === true; }
@@ -205,7 +206,17 @@ export class WebGPURenderer {
   // render() publishes the frame, and the player draws it after the frame callback: the engine runs
   // onBeforeRender then, so core's geometry capture keeps its hooks until the next frame.
   drawsAfterFrame = true;
+  // core's `ctx.cover`: a static screen stands over the world, so the player's loop draws no world until the next render().
+  holdPicture() {
+    if (this.__held) return;
+    this.__held = true;
+    globalThis.tn.holdPicture(true);
+  }
   render(scene, camera) {
+    if (this.__held) {
+      this.__held = false;
+      globalThis.tn.holdPicture(false);
+    }
     updateTempNodes(this, scene, camera);
     drawSecondaryPasses(this);
     globalThis.__tnGameSpan?.(GAME_SPANS.transport, 0);

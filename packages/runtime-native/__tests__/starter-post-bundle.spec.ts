@@ -41,6 +41,23 @@ describe("starter post import bindings", () => {
     expect(await readFile(outfile, "utf8")).not.toContain("TN_NATIVE_ENGINE_UNBOUND:");
   });
 
+  // PRD-1049: seven `three` names of the donor modules had no native binding, so a desktop build of a
+  // game with one spell effect was refused.
+  it("bundles every VFX factory of core", async () => {
+    const directory = await mkdtemp(path.resolve("packages/runtime-native/.starter-post-"));
+    directories.push(directory);
+    const entry = path.join(directory, "entry.ts");
+    const outfile = path.join(directory, "game.js");
+    await writeFile(
+      entry,
+      'import * as vfx from "@threenative/core/vfx"; globalThis.bound = Object.values(vfx);',
+    );
+    await bundleNativeEngine({ entry, outfile, boot: false, host: false });
+    const bundled = await readFile(outfile, "utf8");
+    expect(bundled).toContain("TN_VFX_GLSL");
+    expect(bundled).not.toContain("TN_NATIVE_ENGINE_UNBOUND:");
+  });
+
   it("bundles a direct core renderer import using native texture preparation", async () => {
     const directory = await mkdtemp(path.resolve("packages/runtime-native/.starter-post-"));
     directories.push(directory);

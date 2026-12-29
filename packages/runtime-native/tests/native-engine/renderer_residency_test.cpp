@@ -168,6 +168,31 @@ struct ResidencyTest {
             mesh.setVisible(true);
             draw(8);
         }
+        // The texture row of the player: a far map gives more back, and a near or pinned one keeps every texel.
+        {
+            const auto settle = [&](double z) {
+                draw(z);
+                draw(z);
+                record.delay.since -= 3;
+                r.textures_->shrunk = -1;
+                draw(z);
+                return record.base;
+            };
+            draw(8);
+            CHECK(settle(25) == 1);
+            const auto spared = r.textureResidencyInfo().saved;
+            r.setTextureDetail(0.5);
+            CHECK(settle(25) == 2 && r.textureResidencyInfo().saved > spared);
+            r.setTextureDetail(0.25);
+            draw(8);
+            CHECK(record.base == 0 && read() == nearPixels);
+            CHECK(settle(8) == 0);
+            scene.backgroundTexture = map;
+            CHECK(settle(25) == 0);
+            scene.backgroundTexture = nullptr;
+            r.setTextureDetail(1);
+            draw(8);
+        }
         shrink();
         r.initTexture(*map);
         CHECK(record.base == 0);

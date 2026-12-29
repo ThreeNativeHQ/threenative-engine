@@ -1,6 +1,6 @@
 # PRD-774 — Take the render plan off the main thread
 
-**Status:** PARTIAL — TR1 and the JobPool async task are built in lane worktrees, with no paired browser proof yet.
+**Status:** PARTIAL — Phase 1 merged, Phase 2 closed. Phase 3 passed its size gate, and a web prototype cut CPU frame p50 by 17% to 22% (2026-12-28). The engine build is open. Epic: [rendering-performance](../rendering-performance/README.md).
 **Priority:** P1 — the C++ render plan runs on the main thread for about 7 ms per frame while 8 workers idle, which caps every web game's CPU frame (Phases 1-3).
 **Owner:** João · 2026-10-30
 **Depends on:** PRD-771 Phase 1 to price each step. PRD-770 Phase 1 for the paired A/B.
@@ -57,7 +57,10 @@ Closed without code: see the 2026-10-30 lane decision under `## Decisions`.
 
 - [ ] The JobPool async task (`submit`/`join`) merges, after review of the `CheckNoBlockingWaits` regex change. proof: `job_pool_test` cases, `native_engine_no_blocking_waits`
   Review 2026-10-30: the regex change is safe. It adds only an optional `taskQueued_ ||` to the one reviewed worker park, and `join()` spins with `yield` like the `forEach` join, so the browser main thread never parks. Merge it in the same commit as its first caller (the box below), not alone: an API with no caller is dead code.
-- [ ] `renderPrepared` splits at the GPU phase. A guard keeps a frame with a lazy-creation miss serial, and a plan task joins at the first engine export. proof: native case where a mutation before the join is impossible
+- [ ] `renderPrepared` splits at the GPU phase, and the worker half reads no live scene state. Every engine call joins the plan unless it is on a reviewed list of calls that touch nothing the worker reads. Uniform writes wait in a queue until the join. Rig boxes are read before the hand-off. proof: native red-green case that moves a bone, writes a uniform and releases an object while a plan is in flight, and matches the serial frame
+- [ ] A lazy-creation miss runs on the main thread, not on the worker. proof: native case with a program first seen by the worker half
+- [ ] The overlap starts only when the CPU frame misses the display interval, because it shows each image one frame later. proof: a case on each side of the limit
+- [ ] The same build passes on a native target, and a fresh visual judge returns NEUTRAL or IMPROVEMENT. proof: native playtest and judge verdict on the PR
 - [ ] A named override `oneFrameThreadLag: false` restores the serial path and is reported when set. Paired A/B shows CPU frame p50 lower by more than 3%. proof: PRD-770 window rows
 
 ## Unreal reference (2026-11-10 read)
@@ -83,6 +86,39 @@ Each line was re-checked against the `UE 5.8.3` clone on 2026-11-10. Paths are u
   deform (`Renderer/Private/VirtualShadowMaps/VirtualShadowMapCacheManager.cpp:105,110-112`). On our side, caster selection goes to
   the pool above 16,384 page-caster pairs, a gate the code calls proposed and not measured (`renderer/renderer_internal.h:243`), and
   the row build after it is serial (`renderer/renderer_frame.cpp:1199`).
+
+## Gate 2 reading (2026-12-27)
+
+`?stress&systems&extended`, 1280x720, uncapped, RTX 2080, 8 workers, host load 6 to 9, three runs. Packages: core 0.3.44, runtime-native 0.3.45. p50, ms:
+
+| Stage | Run 1 | Run 2 | Run 3 |
+| --- | --- | --- | --- |
+| CPU frame | 11.81 | 12.73 | 12.88 |
+| `update` | 3.16 | 3.42 | 3.38 |
+| `wasmPlan` | 3.67 | 3.94 | 4.02 |
+| `planVirtualPages` + `planDraws` + `planShadowLists` | 2.47 | 2.61 | 2.62 |
+
+- **The gate passes.** The three stages make no direct WebGPU call, so up to 2.5 to 2.6 ms can overlap the update. The bar is 1.5 ms. This is a ceiling, not a gain: it excludes lazy program creation, and overlap adds one frame of latency.
+- **The join point above does not work.** `__restoreCull` enters the engine directly after the render ends. A join at the first engine export therefore overlaps almost nothing.
+- **An export fence alone is unsafe on the web.** The bridge writes positions and bone poses straight into the Wasm heap, about 1,400 doubles per frame, with no engine call.
+- **The window to the first likely conflict is about 2.9 ms.** That is 0.8 to 1.0 ms between callbacks, then 2.1 ms to the first `needsUpdate` on a buffer attribute. `DrawItem` copies `matrixWorld`, but it points at buffer stores, materials and bones. A raw typed-array write before `needsUpdate` was not traced.
+
+So Phase 3 needs a fence on the conflicting writes and on object release, not on the first export. The native prototype in `PERFORMANCE-LEARNINGS.md` cut main-thread CPU by 14.9% but not frame time, because the game waited at `setMatrixAt`.
+
+## Prototype reading (2026-12-28)
+
+Same scene and card, uncapped, web engine with threads. One binary per arm, `?tnOverlap=1` on or off, ABBA pairs through the shared card lock. Host load 8 to 38. CPU frame p50, ms, off to on:
+
+| Version | Pair 1 | Pair 2 | Pair 3 | Pair 4 | Result |
+| --- | --- | --- | --- | --- | --- |
+| Unsafe: ten calls skip the join | 13.41 to 10.02 | 11.68 to 10.36 | 12.16 to 10.16 | 16.14 to 10.88 | Upper bound only |
+| Join at the ground snap | 14.22 to 14.88 | 12.28 to 14.83 | 15.28 to 14.93 | 16.70 to 13.61 | Fails |
+| Every caster's rig box before the hand-off | 12.58 to 16.71 | 13.89 to 19.98 | 18.63 to 23.09 | 16.32 to 18.19 | Fails, about 6 ms of extra boxes |
+| Only the rigs that the last 8 plans read | 12.89 to 10.00 | 14.80 to 11.86 | 12.07 to 9.58 | 13.07 to 10.78 | **Passes, 17% to 22%** |
+
+- p95 in the passing version: 15.82 to 13.96, 18.83 to 16.51, 14.62 to 12.34 and 17.88 to 13.54 ms.
+- The first join is now `needsUpdate` on an attribute or `__tnGuardCheckAncestors`. The main thread waits 0.5 to 0.8 ms per frame for a worker half of about 2.3 ms.
+- Not covered yet: instance bytes that the game writes while the worker reads them, a visual check, native, and any engine test.
 
 ## Blocked on
 

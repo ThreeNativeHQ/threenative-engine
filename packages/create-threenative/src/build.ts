@@ -34,7 +34,7 @@ import {
   sourceContentFor,
   traceSegment,
 } from "@jridgewell/trace-mapping";
-import { compileAssets } from "@threenative/assets";
+import { compileAssets, packModelAnimations } from "@threenative/assets";
 import {
   KHR_DF_MODEL_ASTC,
   KHR_DF_TRANSFER_LINEAR,
@@ -53,7 +53,7 @@ import {
   describeNativeCssFindings,
   findNativeCssViolations,
 } from "./native-css-compat.js";
-import { webRuntimeDecoders } from "./web-engine.js";
+import { packsAnimations, webRuntimeDecoders } from "./web-engine.js";
 
 export type BuildTarget = "android" | "desktop" | "ios" | "web";
 type NativeBuildTarget = Exclude<BuildTarget, "web">;
@@ -541,6 +541,17 @@ export async function assertNativeAssetsCompatible(
   if (!capabilities.decoders.ktx2 && ktx2.length > 0) {
     throw new Error(
       `TN_NATIVE_KTX2_UNSUPPORTED: ${target} cannot ship compiled KTX2 textures (${namedAssets(ktx2)}). Selected artifact ${capabilities.artifact} (${capabilities.engine}) has no admitted Basis/KTX2 decoder in its bundle. Replace or transcode the authored KTX2 source for ${target === "desktop" ? "this runtime" : "mobile"}, or exclude it from ${target === "desktop" ? "this runtime's" : "mobile"} builds; keep compressed textures on the web target.`,
+    );
+  }
+  const packedClips = rows
+    .filter(
+      ([, entry]) =>
+        Array.isArray(entry.extensions) && entry.extensions.includes("TN_animation_acl"),
+    )
+    .map(([logical]) => logical);
+  if (packedClips.length > 0) {
+    throw new Error(
+      `TN_NATIVE_ANIMATION_ACL_UNSUPPORTED: ${target} cannot play compressed animation clips (${namedAssets(packedClips)}). Selected artifact ${capabilities.artifact} (${capabilities.engine}) runs three.js, which has no ACL decoder. Rebuild the assets for ${target}; packed clips are for the web engine and the engine player.`,
     );
   }
   const compressedModels = rows
@@ -1244,6 +1255,7 @@ export async function buildWeb(
       cwd,
     );
     await pruneUnpackagedAssets(cwd, config, staging);
+    if (packsAnimations(config)) await packWebRootAnimations(staging, assets);
     const report = await writeCompressionSidecars(staging);
     if (report !== undefined) {
       process.stdout.write(
@@ -1341,6 +1353,40 @@ async function pruneUnpackagedAssets(
   if (selector === undefined) return;
   for (const file of selector.selectManifestAssets(assets).dropped)
     await rm(path.join(outDir, file), { force: true });
+}
+
+/**
+ * Pack the clips of the models the cook did not make, such as a GLB the game keeps in `public/` (PRD-1048).
+ *
+ * The cook packs its own outputs. A model that cannot be packed ships as it is. `files` are the ones to look at,
+ * relative to `outDir`: all of them unless the caller knows better.
+ */
+export async function packWebRootAnimations(
+  outDir: string,
+  assets: string,
+  files?: readonly string[],
+): Promise<void> {
+  const manifest = await readFile(path.join(assets, "assets.manifest.json"), "utf8").catch(
+    () => "{}",
+  );
+  const { entries = {} } = JSON.parse(manifest) as {
+    readonly entries?: Readonly<Record<string, { readonly output: string }>>;
+  };
+  const cooked = new Set(Object.values(entries).map(({ output }) => path.normalize(output)));
+  for (const file of files ?? (await readdir(outDir, { recursive: true }))) {
+    if (!file.endsWith(".glb") || cooked.has(file) || !existsSync(path.join(outDir, file)))
+      continue;
+    const source = await readFile(path.join(outDir, file));
+    let packed: Uint8Array = source;
+    try {
+      packed = await packModelAnimations(source);
+    } catch (error) {
+      process.stdout.write(
+        `TN_ASSETS_ANIMATION_KEPT: ${file}: ${error instanceof Error ? error.message : String(error)}\n`,
+      );
+    }
+    if (packed !== source) await writeFile(path.join(outDir, file), packed);
+  }
 }
 
 /** Vite's `--outDir`, or its `dist` default when the project left it to the config. */

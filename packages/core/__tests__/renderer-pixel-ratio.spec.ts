@@ -54,6 +54,21 @@ describe("renderer pixel ratio", () => {
     created.dispose();
   });
 
+  it("changes the samples and the texture detail of the owned engine only", async () => {
+    const canvas = testCanvas(100, 100);
+    const raw = { domElement: canvas, render() {}, samples: 4, setSize() {}, textureDetail: 1 };
+    const owned = await createRenderer({ canvas, preferWebGPU: false, webgl2Factory: () => raw });
+    owned.setSampleCount?.(1);
+    owned.setTextureDetail?.(0.5);
+    expect([raw.samples, raw.textureDetail]).toEqual([1, 0.5]);
+    expect(() => owned.setSampleCount?.(2)).toThrow(/1 or 4/u);
+    expect(() => owned.setTextureDetail?.(0)).toThrow(/0.125 to 1/u);
+    owned.dispose();
+    const three = await renderer({}, testCanvas(100, 100));
+    expect(three.setSampleCount).toBeUndefined();
+    three.dispose();
+  });
+
   it("refuses a ratio that cannot describe a display", async () => {
     for (const bad of [0, -2, Number.NaN, Number.POSITIVE_INFINITY]) {
       await expect(

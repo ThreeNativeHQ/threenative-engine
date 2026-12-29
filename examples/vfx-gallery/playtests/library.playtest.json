@@ -1,0 +1,14 @@
+{
+  "name": "vfx-gallery-library-tour",
+  "target": "web",
+  "schemaVersion": 1,
+  "viewport": { "width": 1280, "height": 720 },
+  "warmupFrames": 8,
+  "subject": "spell",
+  "artifacts": { "screenshots": "before-after" },
+  "steps": [{ "kind": "wait", "label": "plays all 104", "waitTicks": 3400, "release": true }],
+  "assert": {
+    "diagnostics": { "noConsoleErrors": true, "runtimeReady": true },
+    "components": [{ "entity": "spell", "component": "shown", "changed": true, "gte": 104 }]
+  }
+}

@@ -153,6 +153,16 @@ it("gathers contact occlusion at half resolution on medium only, as Unreal's Med
   expect(qualityPreset("high").gtaoResolutionScale).toBeUndefined();
 });
 
+it("hands its sample count to an engine that draws every pass with one count", () => {
+  const counts: number[] = [];
+  const at = (samples?: number) => {
+    const { target } = renderer("webgpu", { library: { addToneMapping() {} } });
+    apply({ samples }, { ...target, setSampleCount: (count) => counts.push(count) });
+  };
+  for (const samples of [0, 1, 4, undefined]) at(samples);
+  expect(counts).toEqual([1, 1, 4]);
+});
+
 it("never multisamples the world on a cheaper tier than the one above it", () => {
   // An unset count inherits the renderer's 4x MSAA. The adaptive loop stepped a forest from medium
   // (single-sample) to low and the frame cost rose 125 -> 158 ms on an Iris Xe (PRD-762).

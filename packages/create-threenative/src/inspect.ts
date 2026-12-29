@@ -247,9 +247,14 @@ export async function parseGltfAsset(
     const manager = new LoadingManager();
     manager.setURLModifier(await localResourceResolver(file, data));
     const loader = new GLTFLoader(manager);
-    // The asset cook writes EXT_meshopt_compression, so a cooked or squeezed GLB must parse too.
+    // The asset cook writes EXT_meshopt_compression and TN_animation_acl, so a cooked or
+    // squeezed GLB must parse too.
     const { MeshoptDecoder } = await import("three/addons/libs/meshopt_decoder.module.js");
     loader.setMeshoptDecoder(MeshoptDecoder);
+    // Loaded here, not at the top: playwright.config.ts imports this package, and Playwright resolves
+    // "three" inside packages/three-native to that package's declaration file.
+    const { registerAclAnimation } = await import("../../three-native/src/addons/acl-animation.js");
+    registerAclAnimation(loader);
     const extension = path.extname(file).toLowerCase();
     const payload =
       extension === ".gltf"

@@ -139,6 +139,24 @@ const RULES: readonly (readonly [name: string, rule: Rule])[] = [
 ];
 
 /**
+ * A short card name for a settings panel, from what WebGL or the native host reports. A masked or software name is empty:
+ * Firefox names another card of the same kind, and Safari names none.
+ */
+export function gpuName(raw: string): string {
+  const name = (/^ANGLE \([^,]*, (.*), [^,]*\)$/.exec(raw)?.[1] ?? raw)
+    .replace(/^ANGLE Metal Renderer: |^Mesa /, "")
+    .replace(/^Vulkan [\d.]+ \((.*)\)$/, "$1")
+    .replace(/ Direct3D.*$/, "")
+    .replace(/ \((0x|[A-Z]{3}-)\w+\)$/, "")
+    .replace(/\((R|TM)\)/gi, "")
+    .trim()
+    .replace(/^(\w+) \1 /, "$1 ");
+  return SOFTWARE_ADAPTER.test(name) || /, or similar$|^apple gpu$|webkit|generic/i.test(name)
+    ? ""
+    : name.slice(0, 60);
+}
+
+/**
  * Classifies one adapter. Ordered rules, first match wins; no match is `unknown`, which every
  * consumer treats as "the behaviour before this table existed".
  *
