@@ -270,4 +270,19 @@ describe("SpriteBatch3D", () => {
     expect((args[7] as { array: Float32Array }).array.length).toBe(16);
     expect((args[8] as { array: Float32Array }).array.length).toBe(12);
   });
+
+  it("keeps the order of more than 65,535 sorted sprites in one depth step", () => {
+    const capacity = 70_000;
+    const batch = new SpriteBatch3D({
+      geometry: new PlaneGeometry(),
+      material: new MeshBasicMaterial(),
+      capacity,
+      sorted: true,
+    });
+    batch.begin(new PerspectiveCamera());
+    for (let index = 0; index < capacity; index += 1) batch.put(index, 0, 0, 1, 1, 0, 1, 1);
+    batch.flush();
+    const matrices = batch.instanceMatrix.array as Float32Array;
+    expect([matrices[12], matrices[(capacity - 1) * 16 + 12]]).toEqual([0, capacity - 1]);
+  });
 });

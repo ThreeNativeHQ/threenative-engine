@@ -50,7 +50,7 @@ export class SpriteBatch3D extends InstancedMesh {
   readonly #way = new Float64Array(2);
   readonly #view = new Matrix4();
   readonly #shelf: Uint8Array;
-  readonly #room = new Uint16Array(129);
+  readonly #room = new Uint32Array(129);
   #count = 0;
 
   constructor(options: ISpriteBatchOptions) {

@@ -26,6 +26,7 @@
 #include "engine/scene/geometry.h"
 #include "engine/scene/geometries.h"
 #include "engine/scene/projected_cull.h"
+#include "engine/scene/sprite_batch.h"
 #include "engine/foundation/job_pool.h"
 #include "engine/foundation/waste_counters.h"
 #include "engine/scene/raycaster.h"
@@ -9496,6 +9497,16 @@ void fill_sprites() {
     const tn_value_t tooMany[] = {bytes("Float32Array", records, 27), num(9), num(4), num(3), boolean(true),
                                   bytes("Float64Array", camera, 12), bytes("Float64Array", way, 2), ref(cell), ref(light)};
     CHECK(tn_invoke(mesh, "__tnFillSprites", tooMany, 9, &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    // One depth step can hold more sprites than 16 bits count.
+    constexpr std::size_t many = 70'000;
+    std::vector<float> manyRecords(many * 9, 1.0f), manyMatrices(many * 16), manyCells(many * 4);
+    for (std::size_t i = 0; i < many; ++i) {
+        manyRecords[i * 9] = float(i);
+        manyRecords[i * 9 + 2] = 0;
+    }
+    SpriteBatchScratch scratch;
+    CHECK(fillSprites(manyRecords, many, 4, 3, true, camera, {}, manyMatrices, manyCells, {}, scratch) == many);
+    CHECK(manyMatrices[12] == 0 && manyMatrices[(many - 1) * 16 + 12] == float(many - 1));
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 

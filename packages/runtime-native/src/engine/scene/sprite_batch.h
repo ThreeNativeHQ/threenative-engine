@@ -15,7 +15,7 @@ namespace tn::engine {
 /** Scratch the sprite fill keeps between calls: one shelf bin per record and the 128-bin counts. */
 struct SpriteBatchScratch {
     std::vector<std::uint8_t> shelf;
-    std::array<std::uint16_t, 129> room{};
+    std::array<std::uint32_t, 129> room{};
 };
 
 /**

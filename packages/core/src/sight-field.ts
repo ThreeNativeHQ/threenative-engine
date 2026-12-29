@@ -90,7 +90,7 @@ export class SightField {
     if (!(step > 0)) throw new Error("SightField needs a step above 0.");
     this.#step = step;
     this.#floor = floor;
-    const carrier = new Object3D() as unknown as ISightHooks;
+    const carrier = new Object3D() as Object3D & ISightHooks;
     if (engineHook(carrier, SIGHT_CLEAR_HOOK) !== undefined) this.#hooks = carrier;
   }
 

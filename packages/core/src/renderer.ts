@@ -1145,7 +1145,8 @@ function wrapRenderer(
         }
       : {}),
     ...(typeof (raw as { holdPicture?: unknown }).holdPicture === "function"
-      ? { holdPicture: (): void => (raw as unknown as { holdPicture: () => void }).holdPicture() }
+      ? // quality-allow: holdPicture is an engine method that three types do not declare, and the line above checks it
+        { holdPicture: (): void => (raw as unknown as { holdPicture: () => void }).holdPicture() }
       : {}),
     gpuFrameAge: () => {
       const sample = gpuFrameSample();
@@ -1679,6 +1680,7 @@ function wrapRenderer(
         throw new Error(`setOutputNode is unavailable on the ${kind} renderer.`);
       const nextOutputPass = selectOutputPass(node, worldPass);
       const nextPipeline = new RenderPipeline(
+        // quality-allow: the raw renderer type is the union of both engines, and RenderPipeline takes only the WebGPU one
         raw as unknown as ConstructorParameters<typeof RenderPipeline>[0],
         node as ConstructorParameters<typeof RenderPipeline>[1],
       );
