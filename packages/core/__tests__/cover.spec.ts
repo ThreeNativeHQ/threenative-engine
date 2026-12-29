@@ -9,7 +9,11 @@ import { yieldForLoading } from "../src/streaming.js";
 import { warmUnculled } from "../src/world.js";
 
 /** Boots a game whose renderer only counts its draws, and pumps its frames by hand. */
-async function boot(enter: (ctx: ICtx) => void = () => undefined, update: () => void = () => {}) {
+async function boot(
+  enter: (ctx: ICtx) => void = () => undefined,
+  update: () => void = () => {},
+  info?: object,
+) {
   const drawn: boolean[] = [];
   const canvas = new EventTarget() as EventTarget & Partial<HTMLCanvasElement>;
   Object.defineProperties(canvas, {
@@ -24,6 +28,7 @@ async function boot(enter: (ctx: ICtx) => void = () => undefined, update: () => 
     compileAsync: async () => undefined,
     holdPicture: vi.fn(),
     setPageInUse: vi.fn(),
+    ...(info && { info }),
   };
   let ctx: ICtx | undefined;
   class World extends Scene {
@@ -136,6 +141,21 @@ describe("ctx.cover", () => {
     drawn.length = 0;
     await pump(10);
     expect(drawn).toHaveLength(0);
+  });
+
+  // The Wasm engine reports when its first world picture is on the canvas. Behind a cover there is none to wait for.
+  it("starts the background load behind a cover without a first world picture", async () => {
+    const fill = vi.fn(async () => undefined);
+    const { pump } = await start(
+      (entered) => {
+        entered.cover.show("menu");
+        vi.spyOn(entered.assets, "startBackgroundFill").mockImplementation(fill);
+      },
+      undefined,
+      { engine: { startup: { worldPresented: false } } },
+    );
+    await pump(5);
+    expect(fill).toHaveBeenCalledTimes(1);
   });
 
   it("draws one picture for a change behind a see-through screen", async () => {

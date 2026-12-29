@@ -977,7 +977,9 @@ export function startFrameLoop<TState extends object, TPhysics>(
       const handOffWaitedMs = now() - Math.max(timeline.readyMs ?? now(), shownAtMs);
       const handOffBounded = handOffWaitedMs >= STARTUP_STABLE_WINDOW_MS;
       // A draw the gate accepted is only queued: the cover lifts once the GPU has finished the first world frame.
-      const worldOnDisplay = rendererWorldPresented(renderer.raw) !== false;
+      // Behind a static screen of the game no world picture comes, and `ctx.cover.lift()` waits for its own.
+      const worldOnDisplay =
+        cover.name !== undefined || rendererWorldPresented(renderer.raw) !== false;
       if (startup.stateHandOffFrames > 0 && ((!declined && worldOnDisplay) || handOffBounded)) {
         if (handOffBounded) {
           console.warn(
