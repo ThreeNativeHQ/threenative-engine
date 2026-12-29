@@ -2,6 +2,7 @@ import { flushAnimationTicks } from "./animation-batch.js";
 import { installApplicationLifecycle } from "./app-lifecycle.js";
 import { drawWorld } from "./auto-batch.js";
 import { updateClusteredMeshes } from "./clustered-mesh.js";
+import { hidingElement } from "./cover.js";
 import { enginePictures, noteDevMenuReport, recorderRuns, runningEngine } from "./dev-menu.js";
 import { FrameBudget } from "./frame-budget.js";
 import { isDevLaunch } from "./game-dev-tools.js";
@@ -80,6 +81,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
     autoBatch,
     camera,
     canvasLayer,
+    cover,
     checkStartupFailure,
     ctx,
     debug,
@@ -104,6 +106,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
   } = startup;
 
   let firstWorldDrawObserved = false;
+  let hidden: Element | undefined;
 
   // The scaler exists whenever the scale is automatic, which now includes a game that said
   // nothing about it. A pinned number leaves this undefined, which is what makes "pinned" a
@@ -369,6 +372,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
     ...(frameBudget === undefined ? {} : { budget: frameBudget }),
     ...(spans === undefined ? {} : { spans }),
     maxSteps: game.config.maxSteps,
+    singleStep: () => cover.name !== undefined,
     onBeginFrame: () => {
       debugSession?.activate();
       engineCounters.activate();
@@ -431,6 +435,8 @@ export function startFrameLoop<TState extends object, TPhysics>(
           explicitWarmUp ? undefined : covered ? startupCompile : startupEnvironment(),
         );
       }
+      const drawsWorld = cover.admits(!startupReadiness.ready);
+      if (cover.name !== undefined && !drawsWorld) renderer.holdPicture?.();
       // Ordinary render compute waits for startup readiness. Streaming explicitly opts in
       // after compilation so a spawn hold can finish behind the curtain. Present the loader
       // first; charge this admission to the same render phase as normal render compute.
@@ -451,7 +457,8 @@ export function startFrameLoop<TState extends object, TPhysics>(
           game.computeDriven.processRender(
             game.renderer,
             camera,
-            startupCoverActive() && !startupReadiness.ready,
+            (startupCoverActive() && !startupReadiness.ready) ||
+              (cover.name !== undefined && !drawsWorld),
             gameLoop,
           );
         } finally {
@@ -474,9 +481,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
         (game.sceneEntered || canvasLayer.opaque) &&
         !mustPresentLoader &&
         !waitingForFirstUse &&
-        (!canvasLayer.opaque ||
-          (!startupReadiness.ready && canvasLayer.renderWorldDuringStartup) ||
-          canvasLayer.keepWorldRendering)
+        drawsWorld
       ) {
         // The projection's own scene when it is faithful, the game's when it is not. Nothing
         // here branches on which: `root` is the single render input either way, so there is no
@@ -628,6 +633,14 @@ export function startFrameLoop<TState extends object, TPhysics>(
           }
           const engineStart = readStages === undefined ? 0 : budgetNow();
           drawWorld(() => renderer.render(renderRoot, camera));
+          if (devMetricsEnabled && cover.name === undefined && startup.renders % 60 === 0) {
+            const hiding = hidingElement(renderer.domElement as HTMLCanvasElement);
+            if (hiding !== undefined && hiding !== hidden)
+              console.warn(
+                `TN_HIDDEN_DRAW:${JSON.stringify({ element: `${hiding.tagName.toLowerCase()}#${hiding.id}`, fix: "ctx.cover.show() while it stands" })}`,
+              );
+            hidden = hiding;
+          }
           const engineEnd = readStages === undefined ? 0 : budgetNow();
           startup.renders += 1;
           // Count declined frames without treating them as drawn-frame render cost.
@@ -641,7 +654,10 @@ export function startFrameLoop<TState extends object, TPhysics>(
             if (declined) frameBudget?.addRenderSkip();
             lastGateSkips = gateSkips;
           }
-          if (!declined) enginePictures.drawn += 1;
+          if (!declined) {
+            enginePictures.drawn += 1;
+            cover.drew();
+          }
           if (!declined && frameBudget !== undefined)
             textureUploads = (
               renderer.raw as {
@@ -943,7 +959,12 @@ export function startFrameLoop<TState extends object, TPhysics>(
     onFrame: (frameMs) => {
       if (checkStartupFailure()) return;
       // Slices streaming in after the reveal run once per frame, in the headroom this frame left.
-      noteSliceFrame(frameMs, heldTargetFps, startup.worldRendered && !startupCoverActive());
+      noteSliceFrame(
+        frameMs,
+        heldTargetFps,
+        cover.name === undefined && startup.worldRendered && !startupCoverActive(),
+        cover.interactive,
+      );
       const skips = rendererFrameGateSkips(renderer.raw);
       const declined = skips !== undefined && skips > readinessGateSkips;
       if (skips !== undefined) readinessGateSkips = skips;
@@ -956,7 +977,9 @@ export function startFrameLoop<TState extends object, TPhysics>(
       const handOffWaitedMs = now() - Math.max(timeline.readyMs ?? now(), shownAtMs);
       const handOffBounded = handOffWaitedMs >= STARTUP_STABLE_WINDOW_MS;
       // A draw the gate accepted is only queued: the cover lifts once the GPU has finished the first world frame.
-      const worldOnDisplay = rendererWorldPresented(renderer.raw) !== false;
+      // Behind a static screen of the game no world picture comes, and `ctx.cover.lift()` waits for its own.
+      const worldOnDisplay =
+        cover.name !== undefined || rendererWorldPresented(renderer.raw) !== false;
       if (startup.stateHandOffFrames > 0 && ((!declined && worldOnDisplay) || handOffBounded)) {
         if (handOffBounded) {
           console.warn(

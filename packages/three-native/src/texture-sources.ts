@@ -300,8 +300,7 @@ export function defineTextureSources(
         throw new Error(
           `TN_BROWSER_IMAGE_FETCH: ${this.path + url} answered ${String(response.status)}`,
         );
-      const type = response.headers.get("content-type") ?? "";
-      return decodePicture(new Uint8Array(await response.arrayBuffer()), type, this.options);
+      return decodePicture(await response.blob(), "", this.options);
     }
   }
 

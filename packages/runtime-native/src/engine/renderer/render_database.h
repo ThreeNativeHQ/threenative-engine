@@ -609,4 +609,24 @@ class RenderDatabase {
     int hemisphere_ = 0;
 };
 
+/**
+ * compileAsync in parts, for a page that a person uses meanwhile: one call for a whole scene builds every shader in one
+ * task, and the page answers no click for over a second. Each step compiles units of at most 48 nodes until its time is
+ * spent, and the last one compiles the root as a whole for what no unit holds (its background, a batch across units).
+ */
+class CompileParts {
+  public:
+    /** Compiles for `budgetMs`, one unit at least, and adds the pipelines to `out`. True once all of `root` is compiled. */
+    bool step(Renderer& renderer, Object3D& root, Camera& camera, Object3D* targetScene, WGPUTextureFormat outputFormat,
+              double budgetMs, std::vector<std::shared_ptr<PipelineCompilation>>& out);
+    /** The database the units compile in: the caller sets its shadow map, and reads `diagnostics` after a step. */
+    RenderDatabase database;
+    std::vector<std::string> diagnostics;
+
+  private:
+    std::unordered_set<uint64_t> done_;                  // object ids
+    std::vector<Object3D*> units_;                       // what the last scan found, last first; valid while the key holds
+    Object3D::SubtreeKey key_ = Object3D::kNoSubtree;
+};
+
 } // namespace tn::engine
