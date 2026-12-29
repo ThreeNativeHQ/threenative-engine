@@ -243,6 +243,16 @@ export interface IRendererLike {
    */
   setPresentationHeld?(held: boolean): void;
   /**
+   * A person uses a menu over the world: `compileAsync` and its geometry then go in parts, so the page can
+   * answer between them. Present only on the Wasm engine, which shares its thread with the page.
+   */
+  setPageInUse?(inUse: boolean): void;
+  /**
+   * This frame draws no world: keep the last picture. Present only on the V8 player, whose own loop draws the
+   * published scene on every frame until the next `render()`.
+   */
+  holdPicture?(): void;
+  /**
    * A held startup's first world frame: `ready` once an ordinary submission drew since the hold engaged, that
    * frame's shadow inputs are initialized, and this install's auto exposure measured within 3% of its target; the
    * two inputs say which one is still cold, so a launch that revealed at its deadline names what never arrived.
@@ -476,6 +486,16 @@ export interface IRendererLike {
    * caller; a pinned game never reaches this, which is what makes "pinned" mean pinned.
    */
   setResolutionScale(scale: number, scaleSource: "auto" | "auto-pinned"): void;
+  /**
+   * Samples of each pixel, 1 or 4, from the next frame on. The engine leaves a thing out until its new pipeline is
+   * ready, so change it outside play. Only the owned engine has it: with `engine: "threejs"` the count is fixed.
+   */
+  setSampleCount?(samples: number): void;
+  /**
+   * How many texels of a far map stay on the graphics card, 0.125 to 1 (1 loses nothing). Maps within the player's reach
+   * and pinned ones keep every texel. Only the owned engine has it.
+   */
+  setTextureDetail?(detail: number): void;
   /** True only while the owned temporal resolve reconstructs display pixels. */
   temporalUpscale?(): boolean;
   temporalUpscaleStartScale?(): number | undefined;
@@ -1118,6 +1138,16 @@ function wrapRenderer(
             rendererFirstWorldFrame(raw, presentation.since),
         }
       : {}),
+    ...(typeof (raw as { setPageInUse?: unknown }).setPageInUse === "function"
+      ? {
+          setPageInUse: (inUse: boolean): void =>
+            (raw as unknown as { setPageInUse: (inUse: boolean) => void }).setPageInUse(inUse),
+        }
+      : {}),
+    ...(typeof (raw as { holdPicture?: unknown }).holdPicture === "function"
+      ? // quality-allow: holdPicture is an engine method that three types do not declare, and the line above checks it
+        { holdPicture: (): void => (raw as unknown as { holdPicture: () => void }).holdPicture() }
+      : {}),
     gpuFrameAge: () => {
       const sample = gpuFrameSample();
       const frame = currentFrame();
@@ -1204,6 +1234,20 @@ function wrapRenderer(
       state.scaleSource = scaleSource;
       reapply.resize?.();
     },
+    ...("textureDetail" in raw
+      ? {
+          setSampleCount: (samples: number) => {
+            if (samples !== 1 && samples !== 4)
+              throw new Error(`setSampleCount: the engine draws 1 or 4 samples, not ${samples}.`);
+            raw.samples = samples;
+          },
+          setTextureDetail: (detail: number) => {
+            if (!(detail >= 0.125 && detail <= 1))
+              throw new Error(`setTextureDetail: expected 0.125 to 1, not ${detail}.`);
+            raw.textureDetail = detail;
+          },
+        }
+      : {}),
     surface: () => ({
       // The renderer cannot be at a floor it does not know about; the loop that owns the scaler
       // overrides this when one exists.
@@ -1636,6 +1680,7 @@ function wrapRenderer(
         throw new Error(`setOutputNode is unavailable on the ${kind} renderer.`);
       const nextOutputPass = selectOutputPass(node, worldPass);
       const nextPipeline = new RenderPipeline(
+        // quality-allow: the raw renderer type is the union of both engines, and RenderPipeline takes only the WebGPU one
         raw as unknown as ConstructorParameters<typeof RenderPipeline>[0],
         node as ConstructorParameters<typeof RenderPipeline>[1],
       );

@@ -46,10 +46,10 @@ runs:
           sh "$GITHUB_WORKSPACE/scripts/retry-download.sh" "$GITHUB_WORKSPACE/.cache/emsdk/emsdk" install "$TN_EMSDK_VERSION"
         fi
         "$GITHUB_WORKSPACE/.cache/emsdk/emsdk" activate "$TN_EMSDK_VERSION"
-        # The web engine reads five pinned sources: stb (images), cgltf (glTF), libwebp,
+        # The web engine reads seven pinned sources: stb (images), cgltf (glTF), libwebp, acl and rtm (clips),
         # meshoptimizer (EXT/KHR_meshopt_compression in the same glTF loader) and Basis Universal
         # (KHR_texture_basisu, PRD-861).
-        for dependency in stb cgltf webp-source meshopt basisu; do
+        for dependency in stb cgltf webp-source acl rtm meshopt basisu; do
           node scripts/download-deps.mjs --only "$dependency"
         done
         source "$GITHUB_WORKSPACE/.cache/emsdk/emsdk_env.sh"
@@ -63,8 +63,8 @@ runs:
       working-directory: packages/runtime-native
       run: |
         set -euo pipefail
-        # 4,544,512 bytes (4.33 MiB), the number scripts/check-budgets.ts holds (PR #907 / PRD-976); a spec keeps them equal.
-        allowed_bytes=4544512
+        # 4,560,896 bytes (4.35 MiB), the number scripts/check-budgets.ts holds (PR #1078); a spec keeps them equal.
+        allowed_bytes=4560896
         # The single-thread engine and the threaded one (PRD-752 phase 4), each under the budget.
         for name in tn-native-engine-web tn-native-engine-web-threads; do
           for file in "build/web/$name.mjs" "build/web/$name.mjs.symbols" "build/web/$name.wasm"; do

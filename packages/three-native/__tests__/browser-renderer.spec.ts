@@ -304,6 +304,26 @@ describe("the owned engine's temporal render scale", () => {
     renderer.render(scene, camera);
     expect(state.mock.calls.at(-1)?.[6]).toBe(1);
   });
+
+  it("hands a change of the sample count and of the texture detail to the engine", async () => {
+    const { Renderer, canvas, scene, camera, state } = host();
+    const renderer = new Renderer({ canvas, antialias: true }) as {
+      init(): Promise<unknown>;
+      render(scene: unknown, camera: unknown): void;
+      samples: number;
+      textureDetail: number;
+    };
+    await renderer.init();
+    renderer.render(scene, camera);
+    expect(state.mock.calls.at(-1)?.slice(5, 8)).toEqual([4, 1, 1]);
+    const calls = state.mock.calls.length;
+    renderer.render(scene, camera);
+    expect(state.mock.calls.length).toBe(calls);
+    renderer.samples = 1;
+    renderer.textureDetail = 0.25;
+    renderer.render(scene, camera);
+    expect(state.mock.calls.at(-1)?.slice(5, 8)).toEqual([1, 1, 0.25]);
+  });
 });
 
 describe("the Wasm engine's web host ABI", () => {
@@ -2409,12 +2429,12 @@ describe("Wasm timestamp sampling", () => {
     const { Renderer, canvas, scene, camera, state, classes } = host(
       (field) => (field === 10 ? 1 : 0),
       () => {
-        flags.push(state.mock.calls.at(-1)?.[7] as number);
+        flags.push(state.mock.calls.at(-1)?.[8] as number);
         return 0;
       },
       (_size, draw) => draw(target as never, scene as never, camera as never),
       () => {
-        flags.push(state.mock.calls.at(-1)?.[7] as number);
+        flags.push(state.mock.calls.at(-1)?.[8] as number);
         return 0;
       },
     );

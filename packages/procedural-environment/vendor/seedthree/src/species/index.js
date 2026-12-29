@@ -1,0 +1,86 @@
+// Species registry. Add presets here and they appear in the UI dropdown.
+import { whiteOak } from './white-oak.js';
+import { redMaple } from './red-maple.js';
+import { norwayMaple } from './norway-maple.js';
+import { sycamoreMaple } from './sycamore-maple.js';
+import { smallLeavedLime } from './small-leaved-lime.js';
+import { commonLime } from './common-lime.js';
+import { englishOak } from './english-oak.js';
+import { horseChestnut } from './horse-chestnut.js';
+import { londonPlane } from './london-plane.js';
+import { europeanAsh } from './european-ash.js';
+import { walnut } from './walnut.js';
+import { tulipPoplar } from './tulip-poplar.js';
+import { sweetgum } from './sweetgum.js';
+import { americanBeech } from './american-beech.js';
+import { commonHornbeam } from './common-hornbeam.js';
+import { joshuaTree } from './joshua-tree.js';
+import { saguaro } from './saguaro.js';
+import { pine } from './pine.js';
+import { loblolly } from './loblolly.js';
+import { douglasFir } from './douglas-fir.js';
+import { apple } from './apple.js';
+import { cherry } from './cherry.js';
+import { commonJuniper } from './common-juniper.js';
+import { bilberry } from './bilberry.js';
+import { raspberry } from './raspberry.js';
+import { paperBirch } from './paper-birch.js';
+import { quakingAspen } from './quaking-aspen.js';
+import { americanSycamore } from './american-sycamore.js';
+import { floweringDogwood } from './flowering-dogwood.js';
+import { easternRedbud } from './eastern-redbud.js';
+import { pawpaw } from './pawpaw.js';
+import { weepingWillow } from './weeping-willow.js';
+import { creosote } from './creosote.js';
+import { blackbrush } from './blackbrush.js';
+import { sagebrush } from './sagebrush.js';
+import { datePalm } from './date-palm.js';
+import { pomegranate } from './pomegranate.js';
+import { fig } from './fig.js';
+import { olive } from './olive.js';
+import { tamarisk } from './tamarisk.js';
+
+export const SPECIES = {
+  whiteOak,
+  redMaple,
+  norwayMaple,
+  sycamoreMaple,
+  smallLeavedLime,
+  commonLime,
+  englishOak,
+  horseChestnut,
+  londonPlane,
+  europeanAsh,
+  walnut,
+  tulipPoplar,
+  sweetgum,
+  americanBeech,
+  commonHornbeam,
+  pine,
+  loblolly,
+  douglasFir,
+  apple,
+  cherry,
+  commonJuniper,
+  bilberry,
+  raspberry,
+  paperBirch,
+  quakingAspen,
+  americanSycamore,
+  floweringDogwood,
+  easternRedbud,
+  pawpaw,
+  weepingWillow,
+  joshuaTree,
+  saguaro,
+  creosote,
+  blackbrush,
+  sagebrush,
+  datePalm,
+  pomegranate,
+  fig,
+  olive,
+  tamarisk,
+};
+
+export const DEFAULT_SPECIES = 'whiteOak';

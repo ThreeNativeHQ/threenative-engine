@@ -331,6 +331,7 @@ class V8Game {
     // three's renderer settings the game last set (WebGPURenderer's defaults until it does).
     OutputState output_{std::nullopt, 1, true};
     float renderScale_ = 1;
+    double textureDetail_ = 1;
     // The GPU adapter's `info` fields, read before the bundle boots; empty without a GPU (a check).
     std::vector<std::pair<std::string, std::string>> adapterInfo_;
     // The last frame the player drew: three's `renderer.info.render` draw calls and triangles.
@@ -450,12 +451,13 @@ class V8Game {
         outputChanged_ = false;
         renderer.setSampleCount(samples_);
         renderer.setRenderScale(renderScale_);
+        renderer.setTextureDetail(textureDetail_);
         renderer.setGpuTimerSourceFrame(sourceFrame_);
         database.shadowMapEnabled = shadowMap_;
         database.shadowMapType = shadowMapType_;
     }
-    /** run.h overlay: 0 for no overlay this frame, 1 over the world frame, 2 alone (a held loader frame drew no world). */
-    int overlay() const { return !overlaySceneHold_ ? 0 : overlayAlone_ ? 2 : 1; }
+    /** run.h overlay: 0 for no overlay this frame, 1 over the world frame, 2 alone (a held loader frame, or a held picture). */
+    int overlay() const { return pictureHeld_ || (overlaySceneHold_ && overlayAlone_) ? 2 : overlaySceneHold_ ? 1 : 0; }
     /** run.h drawOverlay: this frame's overlay over the renderer's output frame, as web_host.cpp draws it over the canvas. */
     void drawOverlay(Renderer& renderer) {
         const auto scene = std::exchange(overlaySceneHold_, nullptr);
@@ -470,8 +472,12 @@ class V8Game {
     // three's overlay render of this frame (tn.renderOverlay), drawn by the loop after the world frame.
     std::shared_ptr<void> overlaySceneHold_, overlayCameraHold_;
     bool overlayAlone_ = false;
+    bool pictureHeld_ = false;  // tn.holdPicture: a static screen stands over the world, and the last picture stays
     RenderDatabase overlayDatabase_;
     static void renderOverlay(const v8::FunctionCallbackInfo<v8::Value>& info);
+    static void holdPicture(const v8::FunctionCallbackInfo<v8::Value>& info) {
+        static_cast<V8Game*>(info.Data().As<v8::External>()->Value())->pictureHeld_ = info.Length() > 0 && info[0]->IsTrue();
+    }
     // Everything this game does to the renderer outside the loop's own handoff calls this first.
     /** `touch` false: the end of the frame's script, not a mid-frame renderer touch the next present must wait for. */
     void idleRenderer(bool touch = true) { if (renderBarrier_) renderBarrier_(touch); }
@@ -1101,6 +1107,12 @@ void V8Game::setRendererState(const v8::FunctionCallbackInfo<v8::Value>& info) {
             renderScale.As<v8::Number>()->Value() < .25 || renderScale.As<v8::Number>()->Value() > 1)
             return refuse("renderScale must be between 0.25 and 1");
         game.renderScale_ = static_cast<float>(renderScale.As<v8::Number>()->Value());
+    }
+    v8::Local<v8::Value> textureDetail;
+    if (settings->Get(ctx, v8str(isolate, "textureDetail")).ToLocal(&textureDetail) && !textureDetail->IsUndefined()) {
+        const double detail = textureDetail->IsNumber() ? textureDetail.As<v8::Number>()->Value() : 0;
+        if (!(detail >= .125 && detail <= 1)) return refuse("textureDetail must be between 0.125 and 1");
+        game.textureDetail_ = detail;
     }
     v8::Local<v8::Value> mapping, exposure, colorSpace, shadowMap, enabled, type;
     if (!settings->Get(ctx, v8str(isolate, "toneMapping")).ToLocal(&mapping) ||
@@ -2173,6 +2185,7 @@ bool V8Game::start(const std::string& path, std::string& error) {
     host->Set(ctx, v8str(isolate_, "hasRenderer"), v8::Function::New(ctx, &hasRenderer, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "compileAsync"), v8::Function::New(ctx, &compileAsync, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "prepareEnvironment"), v8::Function::New(ctx, &prepareEnvironment, self).ToLocalChecked()).Check();
+    host->Set(ctx, v8str(isolate_, "holdPicture"), v8::Function::New(ctx, &holdPicture, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "renderOverlay"), v8::Function::New(ctx, &renderOverlay, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "captureFace"), v8::Function::New(ctx, &captureFace, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "readTarget"), v8::Function::New(ctx, &readTarget, self).ToLocalChecked()).Check();

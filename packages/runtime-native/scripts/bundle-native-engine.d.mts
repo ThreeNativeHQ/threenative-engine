@@ -23,6 +23,8 @@ export function cookNativeEngineAssets(options: {
   outfile: string;
   /** Asset source dir; defaults to the project's `assets` config `source`. */
   source?: string;
+  /** Whether the player that ships decodes packed animation clips; true by default. */
+  acl?: boolean;
 }): Promise<string | undefined>;
 
 /** Whether `file` sits under `directory`, joined by `path.sep` (a Windows importer uses `\`). */

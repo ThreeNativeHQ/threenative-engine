@@ -48,7 +48,8 @@ const lastKey = (channel: AnimationChannel): number => {
   return input === null || input === undefined ? 0 : (input.getMax([0])[0] ?? 0);
 };
 
-function dropChannel(animation: Animation, channel: AnimationChannel): void {
+/** Removes a channel, and its sampler when no other channel reads it. */
+export function dropChannel(animation: Animation, channel: AnimationChannel): void {
   const sampler = channel.getSampler();
   animation.removeChannel(channel);
   channel.dispose();

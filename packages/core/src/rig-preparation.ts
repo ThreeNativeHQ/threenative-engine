@@ -1,4 +1,4 @@
-import type { AnimationClip, Box3, Object3D } from "three";
+import type { AnimationClip, Box3, KeyframeTrack, Object3D } from "three";
 import { localTrs } from "./engine-hooks.js";
 
 /**
@@ -136,13 +136,24 @@ function bindingSignature(source: Object3D, clip: AnimationClip): string | undef
   return signatureOf(hash);
 }
 
-/** The last hash of each clip, with the values it was taken from. */
+type TrackContent = KeyframeTrack["values"] | string;
+
+/** The last hash of each clip, with the content it was taken from. */
 const clipHashes = new WeakMap<
   AnimationClip,
-  { hash: number; head: string; values: ArrayLike<number>[] }
+  { hash: number; head: string; content: TrackContent[] }
 >();
 
-function sameValues(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
+/**
+ * What a track holds: its values, or the name the owned engine gives the bytes of a compressed track.
+ * Reading the values of one decodes it, and keeping them would undo what compressing it saved.
+ */
+function trackContent(track: KeyframeTrack): TrackContent {
+  return (track as { __packedKey?: string }).__packedKey ?? track.values;
+}
+
+function sameContent(a: TrackContent, b: TrackContent | undefined): boolean {
+  if (typeof a === "string" || typeof b !== "object") return a === b;
   if (a.length !== b.length) return false;
   for (let index = 0; index < a.length; index += 1)
     if (!Object.is(a[index], b[index])) return false;
@@ -160,21 +171,22 @@ function clipHash(clip: AnimationClip): number {
   if (
     known !== undefined &&
     known.head === head &&
-    clip.tracks.every((track, index) =>
-      sameValues(track.values, known.values[index] as ArrayLike<number>),
-    )
+    clip.tracks.every((track, index) => sameContent(trackContent(track), known.content[index]))
   )
     return known.hash;
   let hash = hashString(FNV_OFFSET, head);
-  for (const track of clip.tracks) {
-    const values = track.values;
+  const content = clip.tracks.map(trackContent);
+  for (const values of content) {
+    if (typeof values === "string") {
+      hash = hashString(hash, values);
+      continue;
+    }
     hash = hashFloat(hash, values.length);
     for (let index = 0; index < values.length; index += 1) {
       hash = hashFloat(hash, values[index] ?? 0);
     }
   }
-  const values = clip.tracks.map((track) => track.values.slice());
-  clipHashes.set(clip, { hash, head, values });
+  clipHashes.set(clip, { hash, head, content: content.map((values) => values.slice()) });
   return hash;
 }
 

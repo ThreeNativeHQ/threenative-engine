@@ -16,7 +16,13 @@ runs:
       with:
         path: ~/.cache/ms-playwright
         key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.version.outputs.value }}
+    # Self-hosted runners provision their own libraries. Never modify their system packages.
+    - name: Install Chromium
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: pnpm exec playwright install chromium
     - name: Use the Ubuntu archive mirror for apt packages
+      if: runner.environment == 'github-hosted' && runner.os == 'Linux'
       shell: bash
       run: |
         # The hosted Azure mirror has delivered 25.5 MB in 326-350 s (runs 39992565239); same signed suites.
@@ -25,29 +31,30 @@ runs:
         done
     # apt checks each .deb against its index, so a stale file is only unused. A push saves.
     - name: Record the apt package cache identity
+      if: runner.environment == 'github-hosted' && runner.os == 'Linux'
       id: debs
       shell: bash
       run: |
         echo "key=playwright-debs-v1-${{ runner.os }}-${{ runner.arch }}-${ImageVersion:-self}-${{ steps.version.outputs.value }}" >> "$GITHUB_OUTPUT"
         mkdir -p ~/playwright-debs
     - name: Restore the Chromium system packages
+      if: runner.environment == 'github-hosted' && runner.os == 'Linux'
       id: debs-restore
       uses: actions/cache/restore@v4
       with:
         path: ~/playwright-debs
         key: ${{ steps.debs.outputs.key }}
     - name: Offer the restored packages to apt
+      if: runner.environment == 'github-hosted' && runner.os == 'Linux'
       shell: bash
       run: sudo find ~/playwright-debs -name '*.deb' -exec cp -t /var/cache/apt/archives/ {} +
     # The browser binary caches; its shared libraries are apt packages that do not, so
     # `install-deps` still runs. On a cache hit that is the only work left.
     # Bound mirror retries without killing dpkg after apt has started unpacking packages.
-    - name: Install Chromium and its system dependencies
+    - name: Install Chromium system dependencies
+      if: runner.environment == 'github-hosted' && runner.os == 'Linux'
       shell: bash
       run: |
-        if [ "${{ steps.cache.outputs.cache-hit }}" != "true" ]; then
-          pnpm exec playwright install chromium
-        fi
         # packages.microsoft.com answers the hosted runners 403 at times (runs 49267956344 and
         # 49293093528), and apt then fails the whole update. No browser dependency comes from it.
         grep -rl packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f || true
@@ -59,11 +66,11 @@ runs:
           env "PATH=$PATH" "APT_CONFIG=$apt_download_config" node_modules/.bin/playwright install-deps chromium
         sh scripts/retry-download.sh sudo env "PATH=$PATH" node_modules/.bin/playwright install-deps chromium
     - name: Keep the packages apt fetched
-      if: github.event_name == 'push' && steps.debs-restore.outputs.cache-hit != 'true'
+      if: runner.environment == 'github-hosted' && runner.os == 'Linux' && github.event_name == 'push' && steps.debs-restore.outputs.cache-hit != 'true'
       shell: bash
       run: find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp -t ~/playwright-debs/ {} +
     - name: Save the Chromium system packages
-      if: github.event_name == 'push' && steps.debs-restore.outputs.cache-hit != 'true'
+      if: runner.environment == 'github-hosted' && runner.os == 'Linux' && github.event_name == 'push' && steps.debs-restore.outputs.cache-hit != 'true'
       continue-on-error: true
       uses: actions/cache/save@v4
       with:

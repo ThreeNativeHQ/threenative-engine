@@ -146,6 +146,9 @@ constexpr bool kDecodesMeshopt = false;
 #endif
 bool decodesMeshopt() { return kDecodesMeshopt; }
 
+/** Clips compressed by the cook (packages/assets, passes/pack-animation.ts); PackedClip decodes them. */
+constexpr const char* kPackedAnimation = "TN_animation_acl";
+
 class Builder {
   public:
     Builder(const cgltf_data& data, const Value& json, const LoadOptions& options)
@@ -208,6 +211,7 @@ class Builder {
             if (name == "EXT_texture_webp" && decodesWebP()) continue;
             if (isMeshoptExtension(name) && decodesMeshopt()) continue;
             if (name == "KHR_texture_basisu" && decodesKtx2()) continue;
+            if (name == kPackedAnimation && animation::decodesPackedClips()) continue;
             if (!kSupported.count(name)) {
                 refuse("TN_NATIVE_GLTF_EXTENSION_UNSUPPORTED " + name);
                 return false;
@@ -1335,11 +1339,55 @@ class Builder {
         return std::make_shared<Skeleton>(std::move(bones), std::move(inverses));
     }
 
+    /**
+     * The clip's TN_animation_acl tracks: `rig` names a list of nodes in the root extension, and the
+     * buffer view holds the compressed keys followed by one byte a node, bit 0, 1 and 2 for its rotation,
+     * translation and scale. False, with the refusal set, for anything that does not add up.
+     */
+    bool packedTracks(std::size_t index, const Value& packed, std::vector<KeyframeTrack>& tracks) {
+        const auto refused = [&](const std::string& why) {
+            refuse("TN_NATIVE_GLTF_ANIMATION_ACL_INVALID animation " + std::to_string(index) + ": " + why);
+            return false;
+        };
+        std::size_t rig = 0, view = 0;
+        const Value* nodes = nullptr;
+        if (whole(member(&packed, "rig"), rig))
+            nodes = member(item(member(member(member(&json_, "extensions"), kPackedAnimation), "rigs"), rig), "nodes");
+        if (!nodes || !nodes->isArray() || nodes->items().empty()) return refused("rig");
+        if (!whole(member(&packed, "bufferView"), view) || view >= data_.buffer_views_count) return refused("bufferView");
+        const cgltf_buffer_view& bytes = data_.buffer_views[view];
+        const std::size_t count = nodes->items().size();
+        const uint8_t* data = viewBytes(&bytes);
+        if (!data) return error_.empty() ? refused("no bytes") : false;
+        if (bytes.size <= count) return refused("bufferView length");
+        std::string why;
+        const auto clip = animation::PackedClip::create({data, bytes.size - count}, count, why);
+        if (!clip) return refused(why);
+        static constexpr const char* kProperty[] = {".quaternion", ".position", ".scale"};
+        for (std::size_t i = 0; i < count; ++i) {
+            const uint8_t channels = data[bytes.size - count + i];
+            if (channels > 7) return refused("channels");
+            if (channels == 0) continue;
+            std::size_t n = 0;
+            if (!whole(&nodes->items()[i], n) || n >= data_.nodes_count) return refused("node");
+            if (n >= nodes_.size() || !nodes_[n]) continue;  // as a channel whose node is in no scene
+            if (nodes_[n]->name.empty()) {
+                refuse("TN_NATIVE_GLTF_ANIMATION_TARGET_UNNAMED node " + std::to_string(n));
+                return false;
+            }
+            for (std::size_t c = 0; c < 3; ++c)
+                if (channels >> c & 1) tracks.emplace_back(nodes_[n]->name + kProperty[c], clip, i * 3 + c);
+        }
+        return true;
+    }
+
     // loadAnimation: one track per channel (per morph-target mesh for weights), named
     // `<node name>.<property>`; a channel without a target node is skipped.
     std::shared_ptr<AnimationClip> loadAnimation(std::size_t index, const Value* def) {
         const cgltf_animation& animation = data_.animations[index];
         std::vector<KeyframeTrack> tracks;
+        if (const Value* packed = member(member(def, "extensions"), kPackedAnimation))
+            if (!packedTracks(index, *packed, tracks)) return nullptr;
         for (std::size_t c = 0; c < animation.channels_count; ++c) {
             const cgltf_animation_channel& channel = animation.channels[c];
             if (!channel.target_node) continue;

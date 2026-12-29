@@ -1,10 +1,11 @@
 // `threenative()` (PRD-915): every Vite plugin and dev-server default the kits share, in one call.
 // A kit's `vite.config.ts` names only what is its own (React, Tailwind); a new piece of plumbing
 // lands here once instead of being stamped into sixteen configs and every game made from them.
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { type IAssetLibraryOptions, createAssetLibraryPlugin } from "./asset-library/plugin.js";
-import { warnUiEntry } from "./build.js";
+import { packWebRootAnimations, warnUiEntry } from "./build.js";
 import { loadConfig } from "./config.js";
 import { createEngineCatalogPlugin } from "./engine-catalog.js";
 import { createEngineFreshnessPlugin } from "./engine-freshness.js";
@@ -12,7 +13,7 @@ import { createFreezeReportPlugin } from "./freeze-report.js";
 import { assertScaffoldedGame } from "./index.js";
 import { createKernelPlugin } from "./kernels.js";
 import { createWebBrandPlugin } from "./web-brand.js";
-import { webRuntimeDecoders } from "./web-engine.js";
+import { packsAnimations, webRuntimeDecoders } from "./web-engine.js";
 
 export interface IThreeNativeKitOptions {
   /** The Asset Library at `/__assets/` and the `Game | Asset Library` switcher; `false` drops both. */
@@ -28,7 +29,18 @@ interface IDevServer {
     readonly logger: { info(message: string): void; error(message: string): void };
   };
   readonly ws: { send(payload: { type: "full-reload" }): void };
+  readonly watcher?: { emit(event: "add", file: string): unknown };
   readonly httpServer?: { once(event: "close", listener: () => void): unknown } | null;
+}
+
+/**
+ * Vite serves a `public/` file only once its watcher has named it, and answers any other request with
+ * the page. The watcher runs behind a cook on a loaded machine, so the cook names its files itself.
+ */
+function announcePublicFiles({ config: { publicDir }, watcher }: IDevServer): void {
+  if (watcher === undefined || !existsSync(publicDir)) return;
+  for (const entry of readdirSync(publicDir, { recursive: true, withFileTypes: true }))
+    if (entry.isFile()) watcher.emit("add", path.join(entry.parentPath, entry.name));
 }
 
 /**
@@ -56,7 +68,9 @@ export function createAssetsWatchPlugin() {
         cwd: server.config.root,
         runtimeDecoders: webRuntimeDecoders(config),
         onChange: ({ compiled }) => {
-          if (compiled.length > 0) server.ws.send({ type: "full-reload" });
+          if (compiled.length === 0) return;
+          announcePublicFiles(server);
+          server.ws.send({ type: "full-reload" });
         },
       });
       server.httpServer?.once("close", () => handle.close());
@@ -69,6 +83,7 @@ export function createAssetsWatchPlugin() {
       // navigation. A consumer that only needs to know the cook finished, such as a kit bake script,
       // waits for this log line instead of for the server.
       await handle.ready;
+      announcePublicFiles(server);
       server.config.logger.info("threenative assets: first cook settled");
     },
   };
@@ -88,6 +103,41 @@ function scaffoldRequired() {
       const root = path.resolve(user.root ?? process.cwd());
       await assertScaffoldedGame(root);
       warnUiEntry(root, (await loadConfig(root)).ui.renderer);
+    },
+  };
+}
+
+/**
+ * Packs the clips of the models Vite copied from `public/` or that the game imports, for a game that runs plain
+ * `vite build` (PRD-1048). `threenative build` covers its own output. A model that the game's own plugin emits
+ * stays open, because the game's next tool may have to read it.
+ */
+function packViteAnimations() {
+  let paths: { readonly root: string; readonly publicDir: string } | undefined;
+  return {
+    name: "threenative-pack-animations",
+    apply: "build" as const,
+    configResolved(config: { readonly root: string; readonly publicDir: string }) {
+      paths = config;
+    },
+    async writeBundle(
+      output: { readonly dir?: string },
+      bundle: Readonly<Record<string, { readonly originalFileNames?: readonly string[] }>>,
+    ) {
+      if (paths === undefined || output.dir === undefined) return;
+      if (!packsAnimations(await loadConfig(paths.root))) return;
+      // `publicDir: false` resolves to an empty string.
+      const copied = existsSync(paths.publicDir)
+        ? await readdir(paths.publicDir, { recursive: true })
+        : [];
+      // Vite names the source of a file the game imports, and a plugin's own file has none.
+      const imported = Object.keys(bundle).filter(
+        (file) => bundle[file]?.originalFileNames?.length,
+      );
+      await packWebRootAnimations(path.resolve(paths.root, output.dir), paths.publicDir, [
+        ...copied,
+        ...imported,
+      ]);
     },
   };
 }
@@ -131,8 +181,9 @@ function kitDefaults() {
 }
 
 /**
- * Every plugin a ThreeNative kit needs, in order: the scaffold check, engine freshness, brand and web engine, the freeze report, the
- * engine catalog, the C++ kernels, the Asset Library, the assets watch, and the dev-server defaults.
+ * Every plugin a ThreeNative kit needs, in order: the scaffold check, engine freshness, brand and web engine, the
+ * freeze report, the engine catalog, the C++ kernels, the Asset Library, the assets watch, the packed clips, and the
+ * dev-server defaults.
  *
  * @example
  * export default defineConfig({ plugins: [threenative(), react(), tailwindcss()] });
@@ -147,6 +198,7 @@ export function threenative(options: IThreeNativeKitOptions = {}) {
     createKernelPlugin(),
     ...(options.assetLibrary === false ? [] : [createAssetLibraryPlugin(options.assetLibrary)]),
     ...(options.assetsWatch === false ? [] : [createAssetsWatchPlugin()]),
+    packViteAnimations(),
     kitDefaults(),
   ];
 }

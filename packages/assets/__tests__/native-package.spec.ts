@@ -409,6 +409,28 @@ describe("assets.nativePackage", () => {
     expect(JSON.parse(Buffer.from(entries[1]?.data as Uint8Array).toString())).toEqual(runtime);
   });
 
+  it("packs the clips of a web-root model for a player with the decoder, and leaves the file alone", async () => {
+    const root = await makeTempDir("threenative-native-package-acl-");
+    const source = await readFile(
+      path.join(
+        import.meta.dirname,
+        "../../create-threenative/template-assets/assets/mannequin.glb",
+      ),
+    );
+    await writeFile(path.join(root, "hero.glb"), source);
+    // A model the packer cannot open still ships, as it did before.
+    await writeFile(path.join(root, "odd.glb"), "glTF");
+    const shipped = async (acl: boolean) => {
+      const { entries } = await nativePackageEntries(root, {}, new Set(), [], acl);
+      expect(entries.map(({ name }) => name)).toEqual(["/hero.glb", "/odd.glb"]);
+      expect(Buffer.from(entries[1]?.data as Uint8Array).toString()).toBe("glTF");
+      return Buffer.from(entries[0]?.data as Uint8Array);
+    };
+    expect((await shipped(true)).includes("TN_animation_acl")).toBe(true);
+    expect((await shipped(false)).equals(source)).toBe(true);
+    expect((await readFile(path.join(root, "hero.glb"))).equals(source)).toBe(true);
+  });
+
   it("ships audio as a Buffer entry of its encoded bytes, at any length", async () => {
     const root = await makeTempDir("threenative-native-package-audio-");
     await mkdir(path.join(root, "assets"));

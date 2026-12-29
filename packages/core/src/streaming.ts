@@ -1,3 +1,4 @@
+import { hostDocument } from "./platform.js";
 import { yieldToHost } from "./warmup.js";
 
 /**
@@ -148,6 +149,7 @@ const LOOP_FRAME_WAIT_MS = 250;
  */
 const loopFrames = {
   visible: false,
+  covered: false,
   epoch: 0,
   workStarted: undefined as number | undefined,
   budgetMs: DEFAULT_SLICE_BUDGET_MS,
@@ -156,12 +158,20 @@ const loopFrames = {
 
 /**
  * Called by the frame loop after every frame callback: its wall time, the target rate and
- * whether the world is on screen.
+ * whether the world is on screen. `covered` is a menu over the world: a person still needs the page, but the
+ * frame belongs to the load, so every waiting task shares it.
  *
  * @internal Shared with `game-frame-loop.ts`; not part of the public surface.
  */
-export function noteSliceFrame(frameMs: number, targetFps: number, visible: boolean): void {
-  loopFrames.visible = visible;
+export function noteSliceFrame(
+  frameMs: number,
+  targetFps: number,
+  visible: boolean,
+  covered = false,
+): void {
+  uploadFrame.count++;
+  loopFrames.visible = visible || covered;
+  loopFrames.covered = covered;
   loopFrames.epoch += 1;
   loopFrames.workStarted = undefined;
   loopFrames.budgetMs =
@@ -173,7 +183,7 @@ export function noteSliceFrame(frameMs: number, targetFps: number, visible: bool
       : DEFAULT_SLICE_BUDGET_MS;
   // Once the world is on screen, advance at most one slice waiter per presented frame so concurrent
   // streaming tasks share a frame's headroom instead of multiplying work inside one frame.
-  if (visible) {
+  if (visible && !covered) {
     loopFrames.waiters.shift()?.();
     return;
   }
@@ -200,7 +210,19 @@ const nextLoopFrame = (): Promise<void> =>
     loopFrames.waiters.push(resume);
   }).then(yieldToHost);
 
-const yieldSlice = (): Promise<void> => (loopFrames.visible ? nextLoopFrame() : yieldToHost());
+/** @internal Advanced only by a frame pulse, not by a loading task yielding to the host. */
+export const uploadFrame = {
+  count: 0,
+  get visible(): boolean {
+    return loopFrames.visible && hostDocument()?.hidden !== true;
+  },
+  next: nextLoopFrame,
+};
+
+/** Behind a menu the page's frames pace the load. A hidden tab has none, and its timers come once a second. */
+const paced = (): boolean =>
+  loopFrames.visible && !(loopFrames.covered && hostDocument()?.hidden === true);
+const yieldSlice = (): Promise<void> => (paced() ? nextLoopFrame() : yieldToHost());
 const sliceBudget = (): number =>
   loopFrames.visible ? loopFrames.budgetMs : DEFAULT_SLICE_BUDGET_MS;
 

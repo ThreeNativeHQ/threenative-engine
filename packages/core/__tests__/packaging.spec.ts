@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { cp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -142,7 +142,8 @@ test("should keep the playtest bridge tier browser-safe", async () => {
     seen.add(file);
     let text: string;
     try {
-      text = await readFile(join(srcRoot, file), "utf8");
+      // An `import` in a doc comment is an example, not an import.
+      text = (await readFile(join(srcRoot, file), "utf8")).replace(/^\s*\*.*$/gm, "");
     } catch {
       throw new Error(`browser-tier walk could not read ${file}`);
     }
@@ -157,8 +158,10 @@ test("should keep the playtest bridge tier browser-safe", async () => {
     for (const match of withoutTypeImports.matchAll(/from ["'](\.[./][^"']+)["']/g)) {
       const specifier = match[1];
       if (specifier === undefined) continue;
-      const resolved = join(dirname(file), specifier).replace(/\.js$/, ".ts");
-      await walk(resolved);
+      const resolved = join(dirname(file), specifier);
+      const typed = resolved.replace(/\.js$/, ".ts");
+      // Vendored donor code ships as real JavaScript, so its import names the file itself.
+      await walk(existsSync(join(srcRoot, typed)) ? typed : resolved);
     }
   }
   for (const entry of entryFiles) await walk(entry);

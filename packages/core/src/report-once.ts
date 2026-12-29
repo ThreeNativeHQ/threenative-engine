@@ -9,9 +9,13 @@
 
 const reported = new Set<string>();
 
-/** Prints `marker: detail` through `console.warn` the first time `marker` is reported. */
-export function reportMarkerOnce(marker: string, detail: string): void {
+/** Prints `marker: detail` the first time `marker` is reported, as a warning unless `level` says otherwise. */
+export function reportMarkerOnce(
+  marker: string,
+  detail: string,
+  level: "warn" | "error" = "warn",
+): void {
   if (reported.has(marker)) return;
   reported.add(marker);
-  console.warn(`${marker}: ${detail}`);
+  console[level](`${marker}: ${detail}`);
 }

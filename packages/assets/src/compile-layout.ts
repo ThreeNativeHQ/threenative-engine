@@ -100,6 +100,7 @@ export function resolveLayout(cwd: string, options: IAssetCompileOptions): IComp
       ? undefined
       : {
           ...configuredModels,
+          ...(runtimeDecoderCapabilities.acl === true ? { acl: true } : {}),
           ...(runtimeDecoderCapabilities.meshopt
             ? {}
             : {

@@ -959,12 +959,12 @@ describe("createWebEnginePlugin", () => {
 });
 
 describe("the web engine's asset decoders", () => {
-  it("cooks meshopt and KTX2 on both engines", () => {
+  it("cooks meshopt and KTX2 on both engines, and packed clips on the owned one", () => {
     // PRD-867: the owned engine uploads BC7 or ETC2 blocks, and its KTX2 cook is the smaller one.
     const both = { ktx2: true, meshopt: true };
-    expect(webRuntimeDecoders({})).toEqual(both);
-    expect(webRuntimeDecoders({ engine: "threenative" })).toEqual(both);
-    expect(webRuntimeDecoders({ engine: "threejs" })).toEqual(both);
+    expect(webRuntimeDecoders({})).toEqual({ ...both, acl: true });
+    expect(webRuntimeDecoders({ engine: "threenative" })).toEqual({ ...both, acl: true });
+    expect(webRuntimeDecoders({ engine: "threejs" })).toEqual({ ...both, acl: false });
   });
 
   it("is what every template's dev-server asset watch cooks with, as its build does", async () => {

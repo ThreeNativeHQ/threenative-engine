@@ -113,7 +113,7 @@ describe("threenative build asset compilation", () => {
     await build({ cwd: root, target: "web" });
 
     // The Wasm engine's glTF loader decodes Meshopt (PRD-861) and transcodes KTX2 (PRD-867).
-    expect(compiled[0]?.runtimeDecoders).toEqual({ ktx2: true, meshopt: true });
+    expect(compiled[0]?.runtimeDecoders).toEqual({ acl: true, ktx2: true, meshopt: true });
     expect(compiled[0]?.runtimeIdentity).toBe("web:native-engine");
   });
 
@@ -123,7 +123,7 @@ describe("threenative build asset compilation", () => {
 
     await build({ cwd: root, target: "web" });
 
-    expect(compiled[0]?.runtimeDecoders).toEqual({ ktx2: true, meshopt: true });
+    expect(compiled[0]?.runtimeDecoders).toEqual({ acl: false, ktx2: true, meshopt: true });
   });
 
   it("should reject an unavailable desktop runtime before cooking assets", async () => {

@@ -87,7 +87,8 @@ namespace {
 // 13 = the merged host: the Strata lane's 12 and 13 (tnw_web_load_gltf returns every scene, tnw_web_device_feature)
 // over PRD-860's 12, with tnw_web_load_gltf_finish returning the scenes too.
 // 16 = tnw_web_texture_image and tnw_web_gltf_image (a decoded ImageBitmap goes to the GPU without a read back).
-constexpr uint32_t kWebHostAbi = 16;
+// 17 = tnw_web_set_page_in_use: compilations go in parts while a person uses the page.
+constexpr uint32_t kWebHostAbi = 18;
 
 enum WebState : int { Pending = 0, Ready = 1, Failed = 2 };
 
@@ -122,6 +123,7 @@ bool shadowMap = false;
 bool timestampTracking = true;
 int shadowMapType = 1;  // PCFShadowMap
 float renderScale = 1;
+double textureDetail = 1;
 uint32_t sampleCount = 1;  // three's samples: 1 or 4x MSAA
 // The drawn frames whose GPU work is unfinished. Chromium queues submitted frames without bound, so a page
 // whose rAF outruns the GPU blocks until the GPU drains and the GPU process is killed (the device is lost:
@@ -134,6 +136,8 @@ tn::engine::FrameGate frameGate;
 // walked and no pipeline still compiling, so no draw was skipped), and 72 is
 // recomputed only while the hold is up: it walks every active atlas, and nothing reads it once the cover is gone.
 bool presentationHeld = false;
+// A person uses a menu over the world: compilations and their geometry go in parts.
+bool pageInUse = false;
 uint64_t worldSubmissions = 0;
 bool shadowInputsReady = false;
 // Field 86: the GPU serial the first world frame that took a canvas texture was submitted under, 0 until one is. The
@@ -257,7 +261,7 @@ void onDevice(WGPURequestDeviceStatus status, WGPUDevice result, WGPUStringView 
     });
     if (presentationHeld) renderer->deferUncompiledDraws(true);
     renderer->setPresentationRevealed(!presentationHeld);
-    renderer->paceGeometry(!presentationHeld);
+    renderer->paceGeometry(!presentationHeld || pageInUse);
     configureWebSurface();
     renderer->drawsCanvas();
     renderer->setOutput(output);
@@ -436,8 +440,17 @@ extern "C" void tnw_web_set_presentation_hold(int held) {
     if ((held || presentationHeld) && renderer) renderer->deferUncompiledDraws(true);
     if (presentationHeld != (held != 0)) firstPresentedSerial = 0;
     if (renderer) renderer->setPresentationRevealed(held == 0);
-    if (renderer) renderer->paceGeometry(held == 0);
+    if (renderer) renderer->paceGeometry(held == 0 || pageInUse);
     presentationHeld = held != 0;
+}
+
+/**
+ * A person uses the page while the world loads (core's `ctx.cover`): from now on a compilation runs in parts, from
+ * tnw_web_compile_status, with a turn for the page between two of them. Off, the next status finishes it in one go.
+ */
+extern "C" void tnw_web_set_page_in_use(int inUse) {
+    pageInUse = inUse != 0;
+    if (renderer) renderer->paceGeometry(!presentationHeld || pageInUse);
 }
 
 /**
@@ -529,6 +542,7 @@ extern "C" int tnw_web_render(const tn_handle_t* sceneHandle, const tn_handle_t*
             }) != 0);
             renderer->setSampleCount(sampleCount);
             renderer->setRenderScale(renderScale);
+            renderer->setTextureDetail(textureDetail);
             renderer->setGpuTimerSourceFrame(sourceFrame);  // the sample resolves under the caller's frame id, not the readback's
             // Held, a startup frame draws its scene, shadow, post and temporal passes into the renderer's own output
             // target and takes no canvas texture, so nothing whose inputs are still cold is presented. It is the same
@@ -646,7 +660,45 @@ namespace {
 struct Compilation {
     std::vector<std::shared_ptr<PipelineCompilation>> pipelines;
     uint64_t geometry = 0;  // renderer->geometryQueued() at its end
+    // Set until the last part: the page can drop its objects before that, so this holds them.
+    struct Rest {
+        CompileParts parts;
+        std::shared_ptr<void> root, camera, scene;
+    };
+    std::unique_ptr<Rest> rest;
 };
+/** One part, and the pause after it, in which the browser paints and answers. */
+constexpr double kPartMs = 8;
+double partEnded = -kPartMs;
+
+void applyOutput() {
+    if (outputChanged) renderer->setOutput(output);
+    outputChanged = false;
+    if (postChanged) renderer->setPostGraph(pendingPost);
+    postChanged = false;
+    renderer->setSampleCount(sampleCount);
+}
+
+/** The next part of `compilation`, if its turn has come. All compilations share the turns. */
+void compilePart(Compilation& compilation) {
+    if (pageInUse && emscripten_get_now() - partEnded < kPartMs) return;
+    const bool newPost = postChanged;
+    applyOutput();
+    if (pageInUse && newPost) {  // a new post graph took 0.25 s on a slow PC: that is a part of its own
+        partEnded = emscripten_get_now();
+        return;
+    }
+    auto& [parts, root, camera, scene] = *compilation.rest;
+    const bool last = parts.step(*renderer, *static_cast<Object3D*>(root.get()), *static_cast<Camera*>(camera.get()),
+                                 static_cast<Object3D*>(scene.get()), surfaceFormat,
+                                 pageInUse ? kPartMs : std::numeric_limits<double>::infinity(), compilation.pipelines);
+    partEnded = emscripten_get_now();
+    for (const std::string& diagnostic : parts.diagnostics) refuse(diagnostic);
+    parts.diagnostics.clear();
+    if (!last) return;
+    compilation.geometry = renderer->geometryQueued();
+    compilation.rest.reset();
+}
 std::map<uint32_t, Compilation> compilations;
 uint32_t nextCompilation = 1;
 } // namespace
@@ -671,17 +723,23 @@ extern "C" uint32_t tnw_web_compile_async(const tn_handle_t* rootHandle, const t
         refuse("TN_WASM_COMPILE: root, camera or target scene invalid");
         return 0;
     }
+    if (pageInUse) {
+        auto rest = std::make_unique<Compilation::Rest>();
+        rest->root = tn::abi::objectOf(*rootHandle)->ptr;
+        rest->camera = tn::abi::objectOf(*cameraHandle)->ptr;
+        if (scene) rest->scene = tn::abi::objectOf(*sceneHandle)->ptr;
+        rest->parts.database.shadowMapEnabled = shadowMap;
+        rest->parts.database.shadowMapType = shadowMapType;
+        compilations[nextCompilation].rest = std::move(rest);
+        return nextCompilation++;
+    }
     try {
-        if (outputChanged) renderer->setOutput(output);
-        outputChanged = false;
-        if (postChanged) renderer->setPostGraph(pendingPost);
-        postChanged = false;
-        renderer->setSampleCount(sampleCount);
+        applyOutput();
         RenderDatabase compiling;  // the frame's own database keeps its records for the draws
         compiling.shadowMapEnabled = shadowMap;
         compiling.shadowMapType = shadowMapType;
         auto pipelines = compiling.compileAsync(*renderer, *root, *camera, scene, surfaceFormat);
-        compilations[nextCompilation] = {std::move(pipelines), renderer->geometryQueued()};
+        compilations[nextCompilation] = {std::move(pipelines), renderer->geometryQueued(), nullptr};
         for (const std::string& diagnostic : compiling.diagnostics()) refuse(diagnostic);
     } catch (const std::exception& error) {
         refuse(std::string("TN_WASM_COMPILE: ") + error.what());
@@ -701,6 +759,16 @@ extern "C" int tnw_web_compile_status(uint32_t id) {
     if (found == compilations.end()) {
         refuse("TN_WASM_COMPILE: no compilation " + std::to_string(id));
         return -1;
+    }
+    if (found->second.rest) {
+        try {
+            compilePart(found->second);
+        } catch (const std::exception& error) {
+            compilations.erase(found);
+            refuse(std::string("TN_WASM_COMPILE: ") + error.what());
+            return -1;
+        }
+        return 0;
     }
     if (renderer->geometrySettled() < found->second.geometry) {
         renderer->sendQueuedGeometry(emscripten_get_now());
@@ -1124,13 +1192,14 @@ extern "C" int tnw_web_delete_storage(const tn_handle_t* attributeHandle) {
  * leaves the renderer running.
  */
 extern "C" int tnw_web_renderer_state(double toneMapping, double exposure, const char* colorSpace, int shadowEnabled,
-                                      double shadowType, double samples, double scale, int trackTimestamp) {
+                                      double shadowType, double samples, double scale, double detail, int trackTimestamp) {
     std::string refusal;
     const auto next = outputStateOf(toneMapping, exposure, colorSpace, refusal, customToneMapping);
     // PCFShadowMap and PCFSoftShadowMap are the filters the engine draws (PCFShadowFilter, PCFSoftShadowFilter).
     if (next && shadowType != 1 && shadowType != 2) refusal = "shadowMap.type must be PCFShadowMap or PCFSoftShadowMap";
     if (samples != 1 && samples != 4) refusal = "samples must be 1 or 4";
     if (!std::isfinite(scale) || scale < 0.25 || scale > 1) refusal = "renderScale must be between 0.25 and 1";
+    if (!std::isfinite(detail) || detail < 0.125 || detail > 1) refusal = "textureDetail must be between 0.125 and 1";
     if (!refusal.empty()) {
         if (state != Failed) failure = "TN_NATIVE_RENDERER_STATE: " + refusal;
         return 1;
@@ -1144,6 +1213,7 @@ extern "C" int tnw_web_renderer_state(double toneMapping, double exposure, const
     shadowMapType = static_cast<int>(shadowType);
     sampleCount = static_cast<uint32_t>(samples);
     renderScale = static_cast<float>(scale);
+    textureDetail = detail;
     timestampTracking = trackTimestamp != 0;
     if (renderer) renderer->setGpuTimer(timestampTracking);
     return 0;

@@ -168,6 +168,31 @@ struct ResidencyTest {
             mesh.setVisible(true);
             draw(8);
         }
+        // The texture row of the player: a far map gives more back, and a near or pinned one keeps every texel.
+        {
+            const auto settle = [&](double z) {
+                draw(z);
+                draw(z);
+                record.delay.since -= 3;
+                r.textures_->shrunk = -1;
+                draw(z);
+                return record.base;
+            };
+            draw(8);
+            CHECK(settle(25) == 1);
+            const auto spared = r.textureResidencyInfo().saved;
+            r.setTextureDetail(0.5);
+            CHECK(settle(25) == 2 && r.textureResidencyInfo().saved > spared);
+            r.setTextureDetail(0.25);
+            draw(8);
+            CHECK(record.base == 0 && read() == nearPixels);
+            CHECK(settle(8) == 0);
+            scene.backgroundTexture = map;
+            CHECK(settle(25) == 0);
+            scene.backgroundTexture = nullptr;
+            r.setTextureDetail(1);
+            draw(8);
+        }
         shrink();
         r.initTexture(*map);
         CHECK(record.base == 0);
@@ -298,6 +323,73 @@ struct ResidencyTest {
         noErrors(context);
     }
 
+    // A film cut puts the eye in a new place. What the picture shows is sharp in that frame. What is behind the eye
+    // comes a few maps in each frame, because all of them at once stop the game. A turn does not wait for its rest.
+    static void cut() {
+        mystral::webgpu::Context context;
+        CHECK(context.initializeHeadless());
+        wgpuDevicePushErrorScope(context.getDevice(), WGPUErrorFilter_Validation);
+        EventQueue events;
+        Renderer r(context.getInstance(), context.getDevice(), context.getQueue(), events);
+        r.setSize(64, 64);
+        RenderDatabase db;
+        Scene scene;
+        PerspectiveCamera camera{90, 1, 0.1, 1000};
+        std::vector<std::unique_ptr<Mesh>> meshes;
+        std::vector<std::shared_ptr<Texture>> maps;
+        for (int i = 0; i < 16; ++i) {
+            auto map = maps.emplace_back(std::make_shared<Texture>());
+            map->width() = map->height() = 1024;
+            map->data().assign(1024 * 1024 * 4, uint8_t(9 * i));
+            map->needsUpdate();
+            auto material = std::make_shared<Material>(MaterialType::Basic);
+            material->side = Side::Double;
+            material->maps["map"] = map;
+            meshes.push_back(std::make_unique<Mesh>(makePlaneGeometry(4, 4), material));
+            meshes.back()->position.set(i % 8 - 3.5, 0, i < 8 ? -6 : 6);  // eight before the eye, eight behind it
+            scene.add(*meshes.back());
+        }
+        const auto draw = [&](double z, double turn = 0) {
+            camera.position.set(0, 0, z);
+            camera.rotation.set(0, turn, 0);
+            db.render(r, scene, camera);
+        };
+        const auto coarse = [&](int from, int to) {
+            int n = 0;
+            for (int i = from; i < to; ++i) n += r.textures_->records.at(maps[i]->ident.value()).base > 0;
+            return n;
+        };
+        const auto shrink = [&] {
+            for (int i = 0; i < 3; ++i) draw(400);
+            for (const auto& map : maps) r.textures_->records.at(map->ident.value()).delay.since -= 3;
+            r.textures_->shrunk = -1;
+            for (int i = 0; i < 3; ++i) draw(400);
+            CHECK(coarse(0, 16) == 16);
+        };
+        shrink();
+        draw(0);
+        CHECK(coarse(0, 8) == 0);
+        CHECK(coarse(8, 16) >= 5);
+        const int rest = coarse(8, 16);
+        draw(0);
+        CHECK(coarse(8, 16) < rest && coarse(8, 16) > 0);
+        draw(0, std::acos(-1.));
+        CHECK(coarse(8, 16) == 0);
+        shrink();
+        for (int i = 0; i < 9; ++i) draw(0);
+        CHECK(coarse(0, 16) == 0);  // nobody turned, and the rest came by itself
+        // What was hidden and coarse is sharp in the frame that shows it.
+        for (int i = 8; i < 16; ++i) meshes[i]->position.z = -6;
+        for (int i = 8; i < 16; ++i) meshes[i]->setVisible(false);
+        shrink();
+        draw(0);
+        CHECK(coarse(8, 16) > 0);
+        for (int i = 8; i < 16; ++i) meshes[i]->setVisible(true);
+        draw(0);
+        CHECK(coarse(8, 16) == 0);
+        noErrors(context);
+    }
+
     // The walk's list follows adds, removes and moves between parents without a full scan of the scene.
     static void tree() {
         mystral::webgpu::Context context;
@@ -393,4 +485,4 @@ struct ResidencyTest {
 };
 }
 
-TN_TEST_MAIN({"policy", policy}, {"swaps", ResidencyTest::run}, {"rows", ResidencyTest::rows}, {"graphs", ResidencyTest::graphs}, {"tree", ResidencyTest::tree})
+TN_TEST_MAIN({"policy", policy}, {"swaps", ResidencyTest::run}, {"rows", ResidencyTest::rows}, {"cut", ResidencyTest::cut}, {"graphs", ResidencyTest::graphs}, {"tree", ResidencyTest::tree})

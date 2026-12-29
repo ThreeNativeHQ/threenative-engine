@@ -377,6 +377,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     tn_native_engine_test(tn-native-engine-render-database-test tests/native-engine/render_database_test.cpp
         native_engine_compile_sends_geometry=compile_sends_geometry
         native_engine_compile_paces_geometry=compile_paces_geometry
+        native_engine_compile_in_parts=compile_in_parts
         native_engine_rigid_and_skinned_uses_keep_their_shadow_lods=rigid_and_skinned_uses_keep_their_shadow_lods
         native_engine_deforming_caster_stops_rebuilding_its_shadow_lods=deforming_caster_stops_rebuilding_its_shadow_lods
         native_engine_still_transparent_run_uploads_once=still_transparent_run_uploads_once

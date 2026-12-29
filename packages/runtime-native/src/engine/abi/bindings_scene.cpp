@@ -15,6 +15,8 @@
 #include "engine/renderer/projection/plan.h"
 #include "engine/foundation/waste_counters.h"
 #include "engine/scene/projected_cull.h"
+#include "engine/scene/sight_field.h"
+#include "engine/scene/sprite_batch.h"
 #include "engine/renderer/lod/instanced_lod.h"
 #include "engine/renderer/lod/model_lod.h"
 #include "engine/abi/bindings.h"
@@ -44,6 +46,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <cstring>
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
@@ -351,6 +354,35 @@ SphereSet& sphereSetOf(Object3D& root) {
         for (auto it = sets.begin(); it != sets.end();)
             it = (it->first != &root && it->second.first.expired()) ? sets.erase(it) : std::next(it);
         entry = {root.weak_from_this(), SphereSet{}};
+    }
+    return entry.second;
+}
+
+// PRD-1048 phase 2: the objects a worldPositions call reads, held weakly and keyed to its carrier.
+struct WorldPositionSet {
+    std::vector<std::weak_ptr<Object3D>> objects;
+    bool attached = false;
+};
+
+WorldPositionSet& worldPositionSetOf(Object3D& carrier) {
+    static std::unordered_map<const Object3D*, std::pair<std::weak_ptr<Object3D>, WorldPositionSet>> sets;
+    auto& entry = sets[&carrier];
+    if (entry.first.expired()) {
+        for (auto it = sets.begin(); it != sets.end();)
+            it = (it->first != &carrier && it->second.first.expired()) ? sets.erase(it) : std::next(it);
+        entry = {carrier.weak_from_this(), WorldPositionSet{}};
+    }
+    return entry.second;
+}
+
+// PRD-1048 phase 4: core's SightField, keyed to its carrier.
+SightField& sightFieldOf(Object3D& carrier) {
+    static std::unordered_map<const Object3D*, std::pair<std::weak_ptr<Object3D>, SightField>> fields;
+    auto& entry = fields[&carrier];
+    if (entry.first.expired()) {
+        for (auto it = fields.begin(); it != fields.end();)
+            it = (it->first != &carrier && it->second.first.expired()) ? fields.erase(it) : std::next(it);
+        entry = {carrier.weak_from_this(), SightField{}};
     }
     return entry.second;
 }
@@ -1719,6 +1751,79 @@ void registerObject3D(ClassBinding& b) {
             }
         }
         return Value::list(std::move(box));
+    };
+    // PRD-1048 phase 4: core's SightField. The boxes, the visible groups and the ground arrive when they change;
+    // `__tnSightClear(ax, ay, az, bx, by, bz, steps)` is one query and answers SightField::Answer.
+    b.methods["__tnSightBoxes"] = [](void* self, const Args& a, Store&) {
+        if (!sightFieldOf(*as<Object3D>(self)).setBoxes(numbersOf(a.at(0))))
+            throw Unsupported{"__tnSightBoxes needs eight usable numbers per box"};
+        return Value::undefined();
+    };
+    b.methods["__tnSightGroups"] = [](void* self, const Args& a, Store&) {
+        sightFieldOf(*as<Object3D>(self)).setGroups(numbersOf(a.at(0)));
+        return Value::undefined();
+    };
+    b.methods["__tnSightGround"] = [](void* self, const Args& a, Store& store) {
+        std::vector<std::shared_ptr<BufferAttribute>> positions;
+        for (const Value& attribute : refsOf(a.at(0))) positions.push_back(sharedAttributeArg(store, attribute));
+        if (!sightFieldOf(*as<Object3D>(self))
+                 .setGround(std::move(positions), numbersOf(a.at(1)), numbersOf(a.at(2)), number(a.at(3))))
+            throw Unsupported{"__tnSightGround needs packed Float32 plane positions with increasing X and Z"};
+        return Value::undefined();
+    };
+    b.methods["__tnSightClear"] = [](void* self, const Args& a, Store&) {
+        return Value::of(double(sightFieldOf(*as<Object3D>(self))
+                                    .clear(number(a.at(0)), number(a.at(1)), number(a.at(2)), number(a.at(3)),
+                                           number(a.at(4)), number(a.at(5)), number(a.at(6)))));
+    };
+    // PRD-1048 phase 2: core's worldPositions in one call. `__tnWorldPositionsAttach(objects)` hands over
+    // the fixed object set once; `__tnWorldPositions()` updates each attached object with its ancestors,
+    // each distinct ancestor once per call and parents before children, joins deferred bone transforms,
+    // and answers packed x,y,z per object in attach order.
+    b.methods["__tnWorldPositionsAttach"] = [](void* self, const Args& a, Store& store) {
+        const std::vector<Value> objects = refsOf(a.at(0));
+        WorldPositionSet set;
+        set.objects.reserve(objects.size());
+        for (const Value& object : objects) set.objects.push_back(objectArg(store, object).weak_from_this());
+        set.attached = true;
+        worldPositionSetOf(*as<Object3D>(self)) = std::move(set);
+        return Value::undefined();
+    };
+    b.methods["__tnWorldPositions"] = [](void* self, const Args&, Store&) {
+        const WorldPositionSet& set = worldPositionSetOf(*as<Object3D>(self));
+        if (!set.attached) throw Unsupported{"__tnWorldPositions before __tnWorldPositionsAttach"};
+        // Each distinct node updates once per call; the stored bool is the force each update returns, so
+        // a child below an already-updated node still recomposes like three's parents-first chain.
+        std::unordered_map<const Object3D*, bool> visited;
+        visited.reserve(set.objects.size() * 4);
+        std::vector<double> positions;
+        positions.reserve(set.objects.size() * 3);
+        std::vector<Object3D*> chain;
+        for (const std::weak_ptr<Object3D>& weak : set.objects) {
+            const std::shared_ptr<Object3D> held = weak.lock();
+            if (!held) throw Unsupported{"__tnWorldPositions: an attached object is gone; attach again"};
+            Object3D& object = *held;
+            chain.clear();
+            bool force = false;
+            for (Object3D* node = &object; node != nullptr; node = node->parent) {
+                const auto found = visited.find(node);
+                if (found != visited.end()) {
+                    force = found->second;
+                    break;
+                }
+                chain.push_back(node);
+            }
+            for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+                force = (*it)->updateWorldMatrix(false, false, force);
+                visited.emplace(*it, force);
+            }
+            object.joinDeferredWorldTransform();
+            const auto& e = object.matrixWorld.elements;
+            positions.push_back(e[12]);
+            positions.push_back(e[13]);
+            positions.push_back(e[14]);
+        }
+        return Value::list(std::move(positions));
     };
     b.methods["__tnSphereBoundsBuild"] = [](void* self, const Args& a, Store& store) {
         Object3D& model = *as<Object3D>(self);
@@ -3497,6 +3602,8 @@ double interpolationConstant(tn::engine::animation::Interpolation mode) {
 
 // three's KeyframeTrack.trim, validate and optimize, which AnimationClip runs over every track.
 void trimTrack(tn::engine::animation::KeyframeTrack& track, double start, double end) {
+    if (track.packed && start <= 0 && end >= track.lastTime()) return;  // nothing to cut
+    track.unpack();
     const std::size_t keys = track.times.size();
     std::size_t from = 0;
     std::ptrdiff_t to = static_cast<std::ptrdiff_t>(keys) - 1;
@@ -3514,6 +3621,10 @@ void trimTrack(tn::engine::animation::KeyframeTrack& track, double start, double
 }
 
 bool validTrack(const tn::engine::animation::KeyframeTrack& track) {
+    if (track.packed) {
+        const std::vector<double> values = track.keyValues();
+        return std::none_of(values.begin(), values.end(), [](double v) { return std::isnan(v); });
+    }
     if (track.times.empty() || track.values.size() % track.times.size() != 0) return false;
     for (std::size_t i = 0; i < track.times.size(); ++i)
         if (std::isnan(track.times[i]) || (i > 0 && track.times[i - 1] > track.times[i])) return false;
@@ -3522,6 +3633,7 @@ bool validTrack(const tn::engine::animation::KeyframeTrack& track) {
 
 void optimizeTrack(tn::engine::animation::KeyframeTrack& track) {
     // (0,0,0,0,1,1,1,0,0,0,0,0,0,0) --> (0,0,1,1,0,0)
+    if (track.packed) return;  // the compressed form already stores a still track once
     std::vector<double> times = track.times, values = track.values;
     const std::size_t stride = track.valueSize(), last = times.size() - 1;
     const bool smooth = track.interpolation == tn::engine::animation::Interpolation::Smooth;
@@ -3574,7 +3686,8 @@ void registerKeyframeTrack(ClassBinding& b, tn::engine::animation::TrackType typ
     b.methods["setInterpolation"] = [](void* self, const Args& a, Store&) {
         if (a.empty()) throw Unsupported{"setInterpolation needs an interpolation"};
         auto* track = as<KeyframeTrack>(self);
-        track->interpolation = KeyframeTrack(track->name, track->type, {0}, {}, interpolationMode(a.at(0))).interpolation;
+        const Interpolation mode = KeyframeTrack(track->name, track->type, {0}, {}, interpolationMode(a.at(0))).interpolation;
+        if (mode != track->interpolation) track->unpack().interpolation = mode;
         return chain();
     };
     b.getters["name"] = [](void* self) { return Value{Value::Kind::String, 0, as<KeyframeTrack>(self)->name}; };
@@ -3587,11 +3700,18 @@ void registerKeyframeTrack(ClassBinding& b, tn::engine::animation::TrackType typ
         if (v.kind != Value::Kind::String) throw Unsupported{"a keyframe track's name must be a string"};
         as<KeyframeTrack>(self)->name = v.text;
     };
-    b.getters["times"] = [](void* self) { return Value::list(as<KeyframeTrack>(self)->times); };
-    b.getters["values"] = [](void* self) { return Value::list(as<KeyframeTrack>(self)->values); };
+    b.getters["times"] = [](void* self) { return Value::list(as<KeyframeTrack>(self)->keyTimes()); };
+    b.getters["values"] = [](void* self) { return Value::list(as<KeyframeTrack>(self)->keyValues()); };
+    // Engine only: what `values` would hash to, for a caller that only compares clips (core's rig cache). A
+    // compressed track names its bytes here, so nobody decodes it to look. Undefined for ordinary keys.
+    b.getters["__packedKey"] = [](void* self) {
+        const auto* track = as<KeyframeTrack>(self);
+        return track->packed ? Value{Value::Kind::String, 0, track->packed->key(track->slot)} : Value::undefined();
+    };
     b.setters["values"] = [](void* self, const Value& v) {
         auto* track = as<KeyframeTrack>(self);
         std::vector<double> values = keyNumbers(v, "values");
+        track->unpack();
         if (values.size() != track->values.size()) throw Unsupported{"a keyframe track's new values must keep one value per time"};
         for (double& value : values) value = double(float(value));  // stored as three stores them: float32
         track->values = std::move(values);
@@ -3689,8 +3809,8 @@ void registerAnimationClip(ClassBinding& b) {
             std::vector<std::pair<std::string, Value>> fields{
                 {"name", Value{Value::Kind::String, 0, track.name}},
                 {"times", Value::array({})}, {"values", Value::array({})}};
-            for (double t : track.times) fields[1].second.items.push_back(Value::of(t));
-            for (double v : track.values) fields[2].second.items.push_back(Value::of(v));
+            for (double t : track.keyTimes()) fields[1].second.items.push_back(Value::of(t));
+            for (double v : track.keyValues()) fields[2].second.items.push_back(Value::of(v));
             if (const double mode = interpolationConstant(track.interpolation); mode != 2301) fields.emplace_back("interpolation", Value::of(mode));
             fields.emplace_back("type", Value{Value::Kind::String, 0,
                 track.type == TrackType::Quaternion ? "quaternion" : track.type == TrackType::Vector ? "vector" : "number"});
@@ -3791,6 +3911,136 @@ void registerInstancedMesh(ClassBinding& b) {
             throw Unsupported{"TN_LOD selection refused for an instanced batch"};
         return Value::of(triangles);
     };
+    // PRD-1048 phase 3: SpriteBatch3D's fill in one call. `__tnFillSprites(records, count, columns, rows,
+    // sorted, camera, light, cell, lightAttribute)` builds camera-facing matrices, atlas cells and
+    // lighting in the engine's buffers, sorts far to near when asked, and queues the prefix upload of
+    // each attribute. Records and camera/light keep their typed-array bytes rather than widening to
+    // doubles; the kernel walks them in place and reuses its thread-local scratch after the first call.
+    b.methods["__tnFillSprites"] = [](void* self, const Args& a, Store& store) {
+        InstancedMesh& mesh = *as<InstancedMesh>(self);
+        if (a.size() != 9) throw Unsupported{"__tnFillSprites needs nine arguments"};
+        const Value& packed = a.at(0);
+        const double countNumber = number(a.at(1));
+        const double columns = number(a.at(2));
+        const double rows = number(a.at(3));
+        if (!(countNumber >= 0 && countNumber <= 4294967295.0) || countNumber != std::floor(countNumber))
+            throw Unsupported{"__tnFillSprites count must be a non-negative whole number"};
+        if (!(columns >= 1 && columns == std::floor(columns)) || !(rows >= 1 && rows == std::floor(rows)))
+            throw Unsupported{"__tnFillSprites columns and rows must be positive whole numbers"};
+        const std::size_t count = static_cast<std::size_t>(countNumber);
+        const bool sorted = flag(a.at(4));
+        const auto readDoubles = [](const Value& value, double* out, std::size_t expected) {
+            if (!value.bytes.empty()) {
+                if (value.text == "Float64Array") {
+                    if (value.bytes.size() != expected * sizeof(double)) return false;
+                    std::memcpy(out, value.bytes.data(), expected * sizeof(double));
+                    return true;
+                }
+                if (value.text == "Float32Array") {
+                    if (value.bytes.size() != expected * sizeof(float)) return false;
+                    for (std::size_t i = 0; i < expected; ++i) {
+                        float lane;
+                        std::memcpy(&lane, static_cast<const char*>(value.bytes.data()) + i * sizeof(float),
+                                    sizeof(float));
+                        out[i] = lane;
+                    }
+                    return true;
+                }
+                return false;
+            }
+            if (value.kind == Value::Kind::Numbers && value.numbers.size() == expected) {
+                std::copy(value.numbers.begin(), value.numbers.end(), out);
+                return true;
+            }
+            if (value.kind == Value::Kind::Array && value.items.size() == expected) {
+                for (std::size_t i = 0; i < expected; ++i) {
+                    if (value.items[i].kind != Value::Kind::Number) return false;
+                    out[i] = value.items[i].number;
+                }
+                return true;
+            }
+            return false;
+        };
+        std::array<double, 12> camera{};
+        if (!readDoubles(a.at(5), camera.data(), camera.size()))
+            throw Unsupported{"__tnFillSprites camera needs right, up, back and eye as twelve numbers"};
+        std::array<double, 2> light{};
+        std::size_t lightSize = 0;
+        if (a.at(6).kind != Value::Kind::Null && a.at(6).kind != Value::Kind::Undefined) {
+            if (!readDoubles(a.at(6), light.data(), light.size()))
+                throw Unsupported{"__tnFillSprites light needs two numbers or null"};
+            lightSize = light.size();
+        }
+        std::shared_ptr<BufferAttribute> cell = sharedAttributeArg(store, a.at(7));
+        if (!cell || !cell->store || cell->store->scalar() != Scalar::F32 || cell->itemSize != 4)
+            throw Unsupported{"__tnFillSprites cell attribute must be Float32 with itemSize 4"};
+        std::shared_ptr<BufferAttribute> lightsAttribute;
+        if (a.at(8).kind != Value::Kind::Null && a.at(8).kind != Value::Kind::Undefined) {
+            lightsAttribute = sharedAttributeArg(store, a.at(8));
+            if (!lightsAttribute || !lightsAttribute->store || lightsAttribute->store->scalar() != Scalar::F32 ||
+                lightsAttribute->itemSize != 3)
+                throw Unsupported{"__tnFillSprites light attribute must be Float32 with itemSize 3"};
+            if (lightSize != 2) throw Unsupported{"__tnFillSprites light vector is required with a light attribute"};
+        }
+        const std::shared_ptr<BufferAttribute>& matrices = mesh.instanceMatrix;
+        if (!matrices || !matrices->store || matrices->store->scalar() != Scalar::F32 || matrices->itemSize != 16)
+            throw Unsupported{"__tnFillSprites needs an InstancedMesh with Float32 instanceMatrix"};
+        if (count > matrices->count() || count > cell->count() ||
+            (lightsAttribute && count > lightsAttribute->count()))
+            throw Unsupported{"__tnFillSprites count is outside the instance buffers"};
+        static thread_local std::vector<float> recordScratch;
+        std::span<const float> records;
+        if (!packed.bytes.empty()) {
+            if (packed.text != "Float32Array" || packed.bytes.size() % sizeof(float) != 0)
+                throw Unsupported{"__tnFillSprites records must be a Float32Array"};
+            const std::size_t elements = packed.bytes.size() / sizeof(float);
+            if (elements < count * 9) throw Unsupported{"__tnFillSprites records are shorter than count sprites"};
+            const void* data = packed.bytes.data();
+            if (reinterpret_cast<std::uintptr_t>(data) % alignof(float) == 0) {
+                records = std::span<const float>(static_cast<const float*>(data), elements);
+            } else {
+                recordScratch.resize(elements);
+                std::memcpy(recordScratch.data(), data, packed.bytes.size());
+                records = recordScratch;
+            }
+        } else {
+            if (packed.kind != Value::Kind::Numbers || packed.number != 0 || packed.numbers.size() % 9 != 0 ||
+                packed.numbers.size() < count * 9)
+                throw Unsupported{"__tnFillSprites records must be a Float32Array"};
+            recordScratch.resize(packed.numbers.size());
+            for (std::size_t i = 0; i < packed.numbers.size(); ++i)
+                recordScratch[i] = static_cast<float>(packed.numbers[i]);
+            records = recordScratch;
+        }
+        std::span<float> matrixSpan;
+        std::span<float> cellSpan;
+        std::span<float> lightSpan;
+        if (count > 0) {
+            matrixSpan = {reinterpret_cast<float*>(matrices->store->writableBytesNoDirty()), count * 16};
+            cellSpan = {reinterpret_cast<float*>(cell->store->writableBytesNoDirty()), count * 4};
+            if (lightsAttribute)
+                lightSpan = {reinterpret_cast<float*>(lightsAttribute->store->writableBytesNoDirty()), count * 3};
+        }
+        static thread_local SpriteBatchScratch scratch;
+        const std::size_t drawn =
+            fillSprites(records, count, columns, rows, sorted, std::span<const double>(camera.data(), camera.size()),
+                        std::span<const double>(light.data(), lightSize), matrixSpan, cellSpan, lightSpan, scratch);
+        const auto publish = [&](const std::shared_ptr<BufferAttribute>& attribute, std::uint64_t width) {
+            attribute->store->clearUpdateRanges();
+            if (drawn > 0) {
+                attribute->store->markWritten(0, drawn * width * sizeof(float));
+                attribute->store->mergeUpdateRange(0, drawn * width);
+                attribute->setNeedsUpdate();
+            }
+        };
+        publish(matrices, 16);
+        publish(cell, 4);
+        if (lightsAttribute) publish(lightsAttribute, 3);
+        mesh.count = static_cast<uint32_t>(drawn);
+        mesh.setVisible(drawn > 0);
+        return Value::undefined();
+    };
+    b.methodsTakeBytes.insert("__tnFillSprites");
     b.ctor = [](const Args& a, Store& store) -> std::shared_ptr<void> {
         std::shared_ptr<BufferGeometry> geometry;
         std::shared_ptr<Material> material;

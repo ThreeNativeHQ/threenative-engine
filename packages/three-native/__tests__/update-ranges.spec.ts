@@ -28,6 +28,17 @@ class FakeAttribute {
     this.ranges = [];
     return this;
   }
+  __tnMergeUpdateRange(start: number, count: number): this {
+    const last = this.ranges[this.ranges.length - 1];
+    if (last === undefined || start > last.start + last.count || start + count < last.start) {
+      this.ranges.push({ start, count });
+    } else {
+      const newStart = Math.min(last.start, start);
+      last.count = Math.max(last.start + last.count, start + count) - newStart;
+      last.start = newStart;
+    }
+    return this;
+  }
   version = 0;
   set needsUpdate(value: boolean) {
     if (value === true) this.version += 1;
@@ -86,6 +97,28 @@ describe("updateRanges on the web facade", () => {
     const writes = attribute.clears;
     attribute.needsUpdate = true;
     expect(attribute.clears).toBe(writes);
+  });
+
+  it("keeps a range queued through the hook for the next upload", () => {
+    const attribute = new FakeAttribute();
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(0, 4);
+    const live = ranges(attribute);
+    expect(live).toHaveLength(1);
+    attribute.__tnMergeUpdateRange(4, 4);
+    expect(uploadRanges(attribute)).toEqual([{ start: 0, count: 8 }]);
+    attribute.needsUpdate = true;
+    expect(attribute.ranges).toEqual([{ start: 0, count: 8 }]);
+  });
+
+  it("does not let a stale mirror overwrite a range the hook queued", () => {
+    const attribute = new FakeAttribute();
+    attribute.addUpdateRange(0, 4);
+    const live = ranges(attribute);
+    (live[0] as { count: number }).count = 8;
+    attribute.__tnMergeUpdateRange(8, 4);
+    attribute.needsUpdate = true;
+    expect(attribute.ranges).toEqual([{ start: 0, count: 12 }]);
   });
 
   it("follows a clear the engine made", () => {

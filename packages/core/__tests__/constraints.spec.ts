@@ -99,6 +99,9 @@ describe("core constraints", () => {
           // inside "flight".
           file !== "flight.ts" &&
           file !== "instanced-batch.ts" &&
+          // SpriteBatch3D (PRD-1048) draws the geometry and the material that the game hands it. Its `light`
+          // is a direction that the engine turns to each sprite: it makes no light, color or shader.
+          file !== "sprite-batch.ts" &&
           // The instanced LOD partitions an existing batch: every child mesh is built with the
           // batch's own geometry chain and handed the same material instance the game already gave
           // the parent, so recolouring the parent recolours every partition. It constructs no
@@ -218,6 +221,7 @@ describe("core constraints", () => {
           file !== "look/ao-multibounce.ts" &&
           file !== "look/local-exposure.ts" &&
           file !== "look/unreal-bloom.ts" &&
+          file !== "look/lens-flare.ts" &&
           file !== "look/motion-blur.ts" &&
           file !== "look/vignette.ts" &&
           file !== "look/look-diagnostics.ts" &&
@@ -694,6 +698,15 @@ describe("core constraints", () => {
       /\.(color|map|roughness|metalness|emissive|opacity|envMap)\b/iu,
     );
     expect(instancedBatch.match(/#[0-9a-f]{6}\b|0x[0-9a-f]{6}\b/giu)).toBeNull();
+
+    const spriteBatch = readFileSync(path.join(sourceDirectory, "sprite-batch.ts"), "utf8");
+    expect(spriteBatch).not.toMatch(
+      /new\s+\w*(Material|Light)|new\s+Color|tonemapping|postprocessing|\.wgsl/iu,
+    );
+    expect(spriteBatch).not.toMatch(
+      /\.(color|map|roughness|metalness|emissive|opacity|envMap)\b/iu,
+    );
+    expect(spriteBatch.match(/#[0-9a-f]{6}\b|0x[0-9a-f]{6}\b/giu)).toBeNull();
 
     // The instanced LOD is exempt on exactly the same terms as `instanced-batch.ts`, and the
     // assertions below keep that true: a cell is a draw, so it must draw with the surface the game

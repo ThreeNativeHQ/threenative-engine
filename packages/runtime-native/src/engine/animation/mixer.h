@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <list>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -11,6 +12,7 @@
 #include <vector>
 
 #include "engine/animation/interpolant.h"
+#include "engine/animation/packed_clip.h"
 #include "engine/animation/property_binding.h"
 #include "engine/foundation/prefetch.h"
 
@@ -38,16 +40,26 @@ enum class TrackType { Number, Vector, Quaternion, Color, Bool };
 struct KeyframeTrack {
     KeyframeTrack(std::string name, TrackType type, const std::vector<double>& times, const std::vector<double>& values,
                   Interpolation interpolation = Interpolation::Linear);
+    /** A track whose keys stay compressed in `clip`; `slot` says which of its nodes and channels. */
+    KeyframeTrack(std::string name, std::shared_ptr<const PackedClip> clip, std::size_t slot);
 
     std::string name;
     TrackType type;
     std::vector<double> times, values;
+    /** Set while the keys are compressed; `times` and `values` are then empty (`unpack` fills them). */
+    std::shared_ptr<const PackedClip> packed;
+    std::size_t slot = 0;
     /** What createInterpolant builds: a quaternion track's Linear is QuaternionLinear and its
      * Smooth falls back to Linear; a boolean track is always Discrete, as three's setInterpolation
      * falls back to each track's default. */
     Interpolation interpolation;
 
-    [[nodiscard]] std::size_t valueSize() const { return values.size() / times.size(); }
+    [[nodiscard]] std::size_t valueSize() const { return packed ? PackedClip::valueSize(slot) : values.size() / times.size(); }
+    [[nodiscard]] double lastTime() const { return packed ? packed->duration() : times.back(); }
+    [[nodiscard]] std::vector<double> keyTimes() const { return packed ? packed->times() : times; }
+    [[nodiscard]] std::vector<double> keyValues() const { return packed ? packed->values(slot) : values; }
+    /** Turns a compressed track into an ordinary one. Anything about to edit its keys calls this first. */
+    KeyframeTrack& unpack();
     [[nodiscard]] std::unique_ptr<Interpolant> createInterpolant() const;
 };
 
@@ -182,7 +194,16 @@ class AnimationAction {
     std::shared_ptr<const AnimationClip> clip_;
     std::shared_ptr<Object3D> localRoot_;
     std::shared_ptr<InterpolantSettings> interpolantSettings_ = std::make_shared<InterpolantSettings>();
-    std::vector<std::unique_ptr<Interpolant>> interpolants_;
+    std::vector<std::unique_ptr<Interpolant>> interpolants_;  // null for a track `packed_` plays
+    /** The tracks one compressed clip carries: one pose a frame fills every binding. */
+    struct PackedTracks {
+        PackedPose pose;
+        std::vector<std::pair<std::size_t, std::size_t>> tracks;  // slot, track index
+    };
+    std::vector<PackedTracks> packed_;
+    std::list<KeyframeTrack> unpacked_;  // keys of the packed tracks no pose can carry
+    void setTarget(std::size_t track, PropertyMixer& binding);
+    void unpackTrack(std::size_t track);
     std::vector<PropertyMixer*> propertyBindings_;
     std::optional<std::size_t> cacheIndex_, byClipCacheIndex_;
     ControlInterpolant* timeScaleInterpolant_ = nullptr;

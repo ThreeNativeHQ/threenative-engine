@@ -7,6 +7,7 @@ dependency is not ready.
 
 | Reason | PRDs | What unblocks it |
 |---|---|---|
+| [`requires-publication-approval/`](requires-publication-approval) | [PRD — SeedThree procedural plants](requires-publication-approval/PRD-seedthree-procedural-library.md) | Owner approval to publish the prepared SeedThree donor asset bundle to the Cloudflare shared library and set the shared URL. Donor textures/models stay out of git and npm; apple and cherry fruit remain withheld until rights are clarified. |
 | [`requires-portable-native-residency-consumer/`](requires-portable-native-residency-consumer) | [PRD-253](requires-portable-native-residency-consumer/PRD-253-content-residency-and-screen-space-hlod.md) | The detached Bistro load-all consumer must resolve the same authored assets on browser and staged Linux native, complete the mandatory native census/capture, and restore or replace the missing canonical census executable with fail-closed tests |
 | [`requires-runnable-many-soldier-consumer/`](requires-runnable-many-soldier-consumer) | [PRD-258](requires-runnable-many-soldier-consumer/PRD-258-many-actors-share-one-animation-texture.md) | A committed Bayview consumer whose configured asset manifest exists, boots from exact current-engine tarballs, installs the playtest bridge, and completes the five pre-registered Phase 0 arms |
 | [`requires-parity-rerun/`](requires-parity-rerun) | [PRD-054](requires-parity-rerun/PRD-054-write-once-run-anywhere.md) | A clean, non-blocked cross-platform parity run |

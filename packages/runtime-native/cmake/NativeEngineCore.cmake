@@ -89,7 +89,7 @@ target_include_directories(tn_engine_foundation PUBLIC ${CMAKE_CURRENT_SOURCE_DI
 add_library(tn_engine_scene STATIC src/engine/scene/object3d.cpp src/engine/scene/camera.cpp
     src/engine/scene/nodes.cpp src/engine/scene/raycaster.cpp src/engine/scene/geometry.cpp src/engine/scene/geometries.cpp src/engine/scene/curves.cpp src/engine/scene/shape_utils.cpp
     src/engine/scene/material.cpp src/engine/scene/lights.cpp src/engine/scene/static_transform.cpp
-    src/engine/scene/projected_cull.cpp src/engine/scene/pose_history.cpp)
+    src/engine/scene/projected_cull.cpp src/engine/scene/pose_history.cpp src/engine/scene/sprite_batch.cpp src/engine/scene/sight_field.cpp)
 tn_native_engine_target(tn_engine_scene)
 if(EMSCRIPTEN)
     # The web engine ships under a 4 MiB budget (native-engine-wasm action). The ray BVH (PRD-752) and
@@ -126,11 +126,28 @@ target_include_directories(tn_engine_graph PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/sr
 
 # Animation is a renderer/binding dependency, including in the browser-only build.
 add_library(tn_engine_animation STATIC src/engine/animation/interpolant.cpp src/engine/animation/property_binding.cpp
-    src/engine/animation/mixer.cpp src/engine/animation/schedule.cpp src/engine/animation/tick_batch.cpp
+    src/engine/animation/mixer.cpp src/engine/animation/packed_clip.cpp src/engine/animation/schedule.cpp src/engine/animation/tick_batch.cpp
     src/engine/animation/skinning/skeleton.cpp src/engine/animation/skinning/palette.cpp)
 tn_native_engine_target(tn_engine_animation)
 target_link_libraries(tn_engine_animation PUBLIC tn_engine_scene)
 target_include_directories(tn_engine_animation PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+# The Animation Compression Library's decoder for cooked clips (TN_animation_acl), MIT and header only.
+# Only packed_clip.cpp includes it; a tree without the sources refuses the extension by name.
+file(GLOB TN_ACL_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/acl/acl-*/includes
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/rtm/rtm-*/includes)
+list(LENGTH TN_ACL_INCLUDES TN_ACL_INCLUDE_COUNT)
+if(TN_ACL_INCLUDE_COUNT EQUAL 2)
+    set(TN_ACL_FOUND ON)
+    target_include_directories(tn_engine_animation SYSTEM PRIVATE ${TN_ACL_INCLUDES})
+    if(EMSCRIPTEN)
+        # For LIMITS.webEngineBytes. Not -Oz: that made a small clip play slower than its ordinary keys.
+        set_source_files_properties(src/engine/animation/packed_clip.cpp PROPERTIES COMPILE_OPTIONS "-Os")
+    endif()
+    target_compile_definitions(tn_engine_animation PUBLIC TN_ENGINE_ACL=1)
+else()
+    set(TN_ACL_FOUND OFF)
+    message(STATUS "acl/rtm not found: the native glTF loader refuses TN_animation_acl. Run 'node scripts/download-deps.mjs --only acl' and '--only rtm'.")
+endif()
 
 # Shader IR (N08): typed, hash-consed expressions and ordered effects. Portable like foundation.
 add_library(tn_engine_shader STATIC src/engine/shader/ir.cpp src/engine/shader/wgsl.cpp src/engine/shader/package.cpp
@@ -633,6 +650,7 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_abi_geometry_shapes=geometry_shapes
     native_engine_abi_typed_bytes=typed_bytes
     native_engine_abi_attribute_fields_copy=attribute_fields_copy
+    native_engine_abi_attribute_update_range_merge=attribute_update_range_merge
     native_engine_abi_array_offset=array_offset
     native_engine_abi_tsl_matrix_columns=tsl_matrix_columns
     native_engine_abi_data_texture_bytes=data_texture_bytes
@@ -646,6 +664,9 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_abi_instanced_matrix_read=instanced_matrix_read
     native_engine_abi_hidden_rig_waits=hidden_rig_waits
     native_engine_abi_sphere_bounds=sphere_bounds
+    native_engine_abi_world_positions=world_positions
+    native_engine_abi_sight_field=sight_field
+    native_engine_abi_fill_sprites=fill_sprites
     native_engine_abi_static_watch=static_watch
     native_engine_abi_geometry_index_null=geometry_index_null
     native_engine_abi_world_space_conversions=world_space_conversions
@@ -1029,6 +1050,22 @@ tn_native_engine_test(tn-native-engine-animation-mixer-test tests/native-engine/
     native_engine_animation_evaluate_then_flush_events=evaluate_then_flush_events)
 target_link_libraries(tn-native-engine-animation-mixer-test PRIVATE tn_engine_animation)
 target_include_directories(tn-native-engine-animation-mixer-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/animation)
+if(TN_ACL_FOUND)
+    # The cook's encoder source, compiled here, so the clips under test are the ones it writes.
+    tn_native_engine_test(tn-native-engine-animation-packed-test tests/native-engine/animation/packed_clip_test.cpp
+        native_engine_animation_packed_pose=pose native_engine_animation_packed_mixer=mixer
+        native_engine_animation_packed_rest=rest native_engine_animation_packed_edit=edit native_engine_animation_packed_shared=shared_property
+        native_engine_animation_packed_cloned=cloned_track
+        native_engine_animation_packed_corrupt=corrupt native_engine_animation_packed_gltf=gltf)
+    target_sources(tn-native-engine-animation-packed-test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../assets/scripts/acl-codec.cpp)
+    target_link_libraries(tn-native-engine-animation-packed-test PRIVATE tn_engine_animation)
+    target_include_directories(tn-native-engine-animation-packed-test SYSTEM PRIVATE ${TN_ACL_INCLUDES})
+    target_compile_definitions(tn-native-engine-animation-packed-test PRIVATE TN_ACL_ENCODER=1)
+    if(TARGET tn_engine_gltf)
+        target_link_libraries(tn-native-engine-animation-packed-test PRIVATE tn_engine_gltf)
+    endif()
+endif()
 if(EMSCRIPTEN)
     # cpuTiming verifies that a listener exception unwinds through mixer.update() and is caught by
     # the test. The engine itself does not throw, so enable Wasm EH on the test executable only.
@@ -1281,6 +1318,13 @@ if(EMSCRIPTEN)
             COMMAND ${CMAKE_COMMAND} -E false
             VERBATIM)
     endif()
+    if(NOT TN_ACL_FOUND)
+        # Same reason: the web bake compresses animation clips for this engine.
+        add_custom_command(TARGET tn-native-engine-web PRE_LINK
+            COMMAND ${CMAKE_COMMAND} -E echo "TN_WEB_ENGINE_DEPS_MISSING: third_party/acl or third_party/rtm is not provisioned. Run node scripts/download-deps.mjs --only acl, then --only rtm, then reconfigure."
+            COMMAND ${CMAKE_COMMAND} -E false
+            VERBATIM)
+    endif()
     if(TARGET tn_engine_gltf)
         target_link_libraries(tn-native-engine-web PRIVATE tn_engine_gltf)
         target_compile_definitions(tn-native-engine-web PRIVATE TN_WEB_GLTF=1)
@@ -1333,7 +1377,7 @@ if(EMSCRIPTEN)
         # `worker`: a game can run in a worker on an OffscreenCanvas (PRD-752); without it the glue
         # reads `document` while the module loads.
         -sASSERTIONS=0 -sEXPORT_NAME=createTnWeb -sENVIRONMENT=web,worker -sMAXIMUM_MEMORY=4GB -sALLOW_TABLE_GROWTH=1
-        "-sEXPORTED_FUNCTIONS=_tn_engine_version,_tn_context_create,_tn_context_destroy,_tn_type_id,_tn_object_release,_tn_object_engine_references,_tn_object_sole_holders,_tn_object_drawn_under,_tn_ownership_epoch,_tn_construct,_tn_invoke,_tn_update_matrix,_tn_get,_tn_set,_tn_set_callback,_tn_diagnostic_release,_tnw_attribute_view,_tnw_attribute_view_release,_tnw_web_init,_tnw_web_host_abi,_tnw_web_threads,_tnw_web_poll,_tnw_web_error,_tnw_web_adapter,_tnw_web_frame_work,_tnw_web_resize,_tnw_web_render,_tnw_web_prepare_environment,_tnw_web_set_presentation_hold,_tnw_web_compile_async,_tnw_web_compile_status,_tnw_web_frame,_tnw_web_staged_draw_frame,_tn_tsl_call,_tn_tsl_release,_tn_tsl_set,_tn_tsl_set_uniform,_tn_tsl_set_uniforms,_tn_tsl_reads,_tn_tsl_effect_parameter,_tn_anim_tick,_tn_anim_pose,_tnw_web_set_post,_malloc,_free,_tnw_web_renderer_state,_tnw_web_load_gltf,_tnw_web_load_gltf_begin,_tnw_web_load_gltf_completion,_tnw_web_load_gltf_done,_tnw_web_load_gltf_finish,_tnw_web_load_error,_tnw_web_gltf_file,_tnw_web_gltf_image,_tnw_web_has_decoded_image,_tnw_web_gltf_files_clear,_tnw_web_render_target,_tnw_web_read_target,_tnw_web_read_target_take,_tnw_web_capture_face,_tnw_web_compute,_tnw_web_compute_flush,_tnw_web_read_storage,_tnw_web_read_storage_size,_tnw_web_read_storage_take,_tnw_web_delete_storage,_tnw_web_init_texture,_tnw_web_texture_image,_tnw_web_copy_texture,_tnw_web_read_mrt,_tnw_web_device_limit,_tnw_web_clear_target,_tnw_web_device_feature"
+        "-sEXPORTED_FUNCTIONS=_tn_engine_version,_tn_context_create,_tn_context_destroy,_tn_type_id,_tn_object_release,_tn_object_engine_references,_tn_object_sole_holders,_tn_object_drawn_under,_tn_ownership_epoch,_tn_construct,_tn_invoke,_tn_update_matrix,_tn_get,_tn_set,_tn_set_callback,_tn_diagnostic_release,_tnw_attribute_view,_tnw_attribute_view_release,_tnw_web_init,_tnw_web_host_abi,_tnw_web_threads,_tnw_web_poll,_tnw_web_error,_tnw_web_adapter,_tnw_web_frame_work,_tnw_web_resize,_tnw_web_render,_tnw_web_prepare_environment,_tnw_web_set_presentation_hold,_tnw_web_set_page_in_use,_tnw_web_compile_async,_tnw_web_compile_status,_tnw_web_frame,_tnw_web_staged_draw_frame,_tn_tsl_call,_tn_tsl_release,_tn_tsl_set,_tn_tsl_set_uniform,_tn_tsl_set_uniforms,_tn_tsl_reads,_tn_tsl_effect_parameter,_tn_anim_tick,_tn_anim_pose,_tnw_web_set_post,_malloc,_free,_tnw_web_renderer_state,_tnw_web_load_gltf,_tnw_web_load_gltf_begin,_tnw_web_load_gltf_completion,_tnw_web_load_gltf_done,_tnw_web_load_gltf_finish,_tnw_web_load_error,_tnw_web_gltf_file,_tnw_web_gltf_image,_tnw_web_has_decoded_image,_tnw_web_gltf_files_clear,_tnw_web_render_target,_tnw_web_read_target,_tnw_web_read_target_take,_tnw_web_capture_face,_tnw_web_compute,_tnw_web_compute_flush,_tnw_web_read_storage,_tnw_web_read_storage_size,_tnw_web_read_storage_take,_tnw_web_delete_storage,_tnw_web_init_texture,_tnw_web_texture_image,_tnw_web_copy_texture,_tnw_web_read_mrt,_tnw_web_device_limit,_tnw_web_clear_target,_tnw_web_device_feature"
         "-sEXPORTED_RUNTIME_METHODS=wasmMemory,HEAPU8,HEAPU32,HEAPF64,UTF8ToString,stringToUTF8,lengthBytesUTF8,addFunction,specialHTMLTargets")
 endif()
 
