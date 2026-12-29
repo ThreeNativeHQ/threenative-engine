@@ -24,6 +24,7 @@ interface IQualityState extends Record<string, unknown> {
   level: string;
   high: IPicture | null;
   low: IPicture | null;
+  measured: boolean;
 }
 
 // The save of the run before must not decide this one.
@@ -40,7 +41,12 @@ let report: ((picture: IPicture) => void) | undefined;
 
 /** PRD-048 of Omaha Beach: a box with a shadow changes its picture while it runs, and the frame reports say so. */
 class Quality extends Scene<IQualityState> {
-  static override readonly initialState: IQualityState = { level: "high", high: null, low: null };
+  static override readonly initialState: IQualityState = {
+    level: "high",
+    high: null,
+    low: null,
+    measured: false,
+  };
 
   override enter(ctx: ICtx<IQualityState>): SceneFrame<IQualityState> {
     const camera = ctx.camera as PerspectiveCamera;
@@ -61,7 +67,7 @@ class Quality extends Scene<IQualityState> {
     ctx.scene.add(box, ground, sun, new AmbientLight(0xffffff, 0.4));
 
     const raw = ctx.renderer.raw as {
-      info: { engine?: { passes: { shadowRecorded: number } } };
+      info: { engine: { frameSplit: { shadowDraws: number } } };
       shadowMap: { enabled: boolean };
     };
     raw.shadowMap.enabled = true;
@@ -80,11 +86,11 @@ class Quality extends Scene<IQualityState> {
         ctx.state.set({ high: drawn });
         quality.change({ quality: "low" });
         ctx.state.set({ level: quality.settings.level });
-      } else if (windows === 4) ctx.state.set({ low: drawn });
+      } else if (windows === 4) ctx.state.set({ low: drawn, measured: true });
     };
     return (_frame, dt) => {
       box.rotation.y += dt;
-      shadows += raw.info.engine?.passes.shadowRecorded ?? 0;
+      shadows += raw.info.engine.frameSplit.shadowDraws;
     };
   }
 }

@@ -5,7 +5,13 @@
   "viewport": { "width": 640, "height": 360 },
   "warmupFrames": 5,
   "artifacts": { "screenshots": true },
-  "steps": [{ "kind": "wait", "label": "changed", "waitTicks": 900 }],
+  "steps": [
+    {
+      "label": "changed",
+      "timeoutMs": 60000,
+      "waitForResource": { "id": "state", "path": "measured", "equals": true }
+    }
+  ],
   "assert": {
     "diagnostics": { "noConsoleErrors": true, "runtimeReady": true },
     "resources": [
