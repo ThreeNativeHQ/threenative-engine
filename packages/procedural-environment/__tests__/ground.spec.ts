@@ -266,21 +266,68 @@ describe("bakeGround writes a standard PBR tile", () => {
     expect(new Set(names).size).toBe(names.length);
   });
 
-  it("lays the pieces of dug soil on its lowered ground", async () => {
-    const tile = await (await bake({ ground: "tilth", resolution: 128, size: [2, 2] })).read();
+  /** Bakes dug soil: the height of each grid node, and how far the middle clod corner is above it. */
+  const dig = async (options: Partial<IBakeGroundOptions> = {}) => {
+    const tile = await (await bake({ ...small, ...options, ground: "tilth" })).read();
     const at = (slot: string) => tile.mesh(slot)?.listPrimitives()[0]?.getAttribute("POSITION");
     const [ground, stones] = [at("ground"), at("stones")];
+    const heights = Array.from(
+      { length: ground?.getCount() ?? 0 },
+      (_, i) => ground?.getElement(i, [0, 0, 0])[1] ?? 0,
+    );
+    const cells = Math.sqrt(heights.length) - 1;
     const gaps = Array.from({ length: stones?.getCount() ?? 0 }, (_, i) => {
       const [x = 0, y = 0, z = 0] = stones?.getElement(i, [0, 0, 0]) ?? [];
       const [column, row] = [x, z].map((v) =>
-        Math.min(128, Math.max(0, Math.round((v / 2 + 0.5) * 128))),
+        Math.min(cells, Math.max(0, Math.round((v / small.size[0] + 0.5) * cells))),
       ) as [number, number];
-      return y - (ground?.getElement(row * 129 + column, [0, 0, 0])[1] ?? 0);
+      return y - (heights[row * (cells + 1) + column] as number);
     }).sort((a, b) => a - b);
     expect(gaps.length).toBeGreaterThan(1000);
-    const middle = gaps[Math.floor(gaps.length / 2)];
-    expect(middle).toBeLessThan(0.008);
-    expect(middle).toBeGreaterThan(-0.02);
+    return { gap: gaps[Math.floor(gaps.length / 2)] as number, heights };
+  };
+  /** How much of the bare soil's relief a tile keeps: the slope of its heights over the bare ones. */
+  const kept = (bare: readonly number[], heights: readonly number[]) => {
+    const middle = bare.reduce((sum, v) => sum + v, 0) / bare.length;
+    const spread = bare.reduce((sum, v) => sum + (v - middle) ** 2, 0);
+    return bare.reduce((sum, v, i) => sum + (v - middle) * (heights[i] as number), 0) / spread;
+  };
+  const expectClodsOnGround = ({ gap }: { gap: number }) => {
+    expect(gap).toBeLessThan(0.008);
+    expect(gap).toBeGreaterThan(-0.008);
+  };
+
+  it("lays the pieces of dug soil on its lowered ground", async () => {
+    expectClodsOnGround(await dig());
+  });
+
+  it.each(["moss", "mud", "sand", "snow", "soil"] as const)(
+    "flattens dug soil in step with the %s that covers it",
+    async (cover) => {
+      const { heights } = await dig();
+      const none = await dig({ weather: { [cover]: 0 } });
+      const trace = await dig({ weather: { [cover]: 0.05 } });
+      const half = await dig({ weather: { [cover]: 0.5 } });
+      const full = await dig({ weather: { [cover]: 1 } });
+      expect(none.heights).toEqual(heights);
+      expect(kept(heights, trace.heights)).toBeGreaterThan(0.9);
+      expect(kept(heights, half.heights)).toBeLessThan(0.9);
+      expect(kept(heights, half.heights)).toBeGreaterThan(kept(heights, full.heights) + 0.1);
+      expect(kept(heights, full.heights)).toBeLessThan(0.65);
+      for (const tile of [none, trace, half, full]) expectClodsOnGround(tile);
+    },
+  );
+
+  it("flattens dug soil by its deepest cover, and not at all under frost", async () => {
+    const { heights } = await dig();
+    const sand = await dig({ weather: { sand: 0.5 } });
+    const mixed = await dig({ weather: { moss: 0.25, sand: 0.5 } });
+    const buried = await dig({ weather: { moss: 0.5, snow: 1 } });
+    const frost = await dig({ weather: { frost: 0.5 } });
+    expect(kept(heights, mixed.heights)).toBeCloseTo(kept(heights, sand.heights), 1);
+    expect(kept(heights, buried.heights)).toBeLessThan(0.65);
+    expect(kept(heights, frost.heights)).toBeGreaterThan(0.9);
+    for (const tile of [mixed, buried, frost]) expectClodsOnGround(tile);
   });
 
   it("does not draw a kept piece twice when it thins the others", async () => {
