@@ -13,6 +13,8 @@ export default defineConfig({
     "src/world.ts",
     "src/render-environment.ts",
     "src/net.ts",
+    // Its own entry: a page reads the graphics card and shows its settings before it loads the game.
+    "src/quality-settings.ts",
     "src/spells/index.ts",
     "src/spells/ultra/index.ts",
     "src/vfx/index.ts",

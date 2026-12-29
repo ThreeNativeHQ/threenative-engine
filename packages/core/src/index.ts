@@ -264,6 +264,18 @@ export { AudioBus } from "./audio.js";
  * @example const hud = new CanvasLayer(ctx.viewport);
  */
 export { CanvasLayer } from "./canvas-layer.js";
+/**
+ * The one owner of a static screen over the world. Use the running game's own: `ctx.cover`.
+ * @situation a menu, briefing, pause screen or opening film covers the whole canvas
+ * @situation the game draws the world behind a static screen
+ * @situation the menu freezes or answers late while the game loads
+ * @constraint while it stands, the world is drawn only for the startup, for `warmUnculled` and for `lift()`; `ctx.beforeRender` does not run in other frames
+ * @constraint an interactive cover lets the page paint between two load pieces; `TN_COVER` reports the draws and who asked for them
+ * @override interactive: false loads at full speed behind a picture that nobody clicks
+ * @example ctx.cover.show("menu"); await ctx.cover.lift(); menu.hidden = true;
+ */
+export { Cover } from "./cover.js";
+export type { ICoverOptions } from "./cover.js";
 export type {
   IThreeNativeAudioConfig,
   IThreeNativeAudioLoop,
@@ -2547,7 +2559,7 @@ export { createPoseBatch } from "./animation-batch.js";
  * @constraint ignore marks the current window ineligible. Compiling windows and fewer than five samples do not count. The threshold is 95% of the target
  * @example const speed = createSlowdownMonitor(); if (speed.observe(report, 60)) showPerformanceHint();
  */
-export { createSlowdownMonitor } from "./frame-budget.js";
+export { createSlowdownMonitor } from "./slowdown.js";
 /**
  * Keep world-space instances or merged pieces at their original offsets from changing ground.
  * @situation move loose objects after local terrain edits without scanning every vertex

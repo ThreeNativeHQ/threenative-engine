@@ -339,6 +339,11 @@ or weapon. Its defaults are the falls that the owner approved in a game (2026-12
 flexible so people can adjust. but defaults should be what we just did"), and every one is a named
 option on the constructor. This replaces the refusal of a humanoid default in the withdrawn PRD-144.
 
+**`Cover` is mechanism** (Omaha Beach PRD-047; owner, 2026-12-28: "we need a proper engine system to
+coordinate these static screens"). It owns the fact that a static screen stands over the world: the
+engine then draws the world only on request, paces the load so that the page can answer, and reports
+both. The game owns the screen, its look and when it comes and goes.
+
 **Optional portable message transport is also mechanism.** The proposed `core/net`
 (`@threenative/core/net`) subpath may own the browser/native transport seam: connection lifecycle,
 bounded queues, framing and delivery semantics. It carries application bytes only; gameplay
