@@ -44,6 +44,8 @@ const PINNED: Record<number, string> = {
   17: "178f73b0809c547b",
   // 18 = tnw_web_renderer_state takes the texture detail of the player's settings.
   18: "c833457ebb05345e",
+  // 19 = tnw_web_frame_work: what the engine sent and built, for the freeze report (PRD-459).
+  19: "31337ac3090cc2a5",
 };
 
 function signatures(): string[] {

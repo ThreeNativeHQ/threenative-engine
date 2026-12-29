@@ -31,9 +31,9 @@ measured in lines of the Unreal source. Each one maps to the ThreeNative PRD tha
 
 [![Unreal port progress map](research/unreal-port-status.svg)](research/unreal-visuals-and-performance-feature-map.html)
 
-**Pace:** 2 PRD boxes ticked a week over the last 2 weeks. The port order runs waves 1-4 first,
-so at that pace the default look is done about **Jul 20, 2030**, and everything filed today about
-**Mar 19, 2035**. Scope grows as PRDs are filed, so read the dates as the earliest finish.
+**Pace:** 4 PRD boxes ticked a week over the last 2 weeks. The port order runs waves 1-4 first,
+so at that pace the default look is done about **May 18, 2028**, and everything filed today about
+**Mar 30, 2030**. Scope grows as PRDs are filed, so read the dates as the earliest finish.
 
 [![Unreal port burn-up](research/unreal-port-progress.svg)](research/unreal-visuals-and-performance-feature-map.html)
 

@@ -126,6 +126,8 @@ export function evaluatePerformanceAssertion(
   }
   if (assertion.maxFrameSpikeRatio !== undefined)
     emitSpikeBound(assertion.maxFrameSpikeRatio, observed, samplesPass, results, diagnostics, path, sourcePath);
+  if (assertion.maxFrameMs !== undefined || assertion.maxFreezes !== undefined)
+    emitFreezeBounds(assertion, observed, samplesPass, lane, results, diagnostics, path, sourcePath);
   if (assertion.maxDrawCalls !== undefined) {
     addBound(
       "performance.maxDrawCalls",
@@ -431,6 +433,62 @@ function emitSpikeBound(
       severity: "error",
       sourcePath,
       suggestion: "Read the failing frame's phases and events; run with TN_FRAME_SPANS=1 to split its render phase.",
+    });
+  }
+}
+
+/** A gap from which a player sees the picture stop; core's `FREEZE_MS`. */
+const FREEZE_MS = 50;
+
+/**
+ * The longest frame, and how many froze the picture. A frame is its presented interval; on the runner's
+ * private Xvfb, whose timer paces that interval, it is the engine's own cost.
+ */
+function emitFreezeBounds(
+  assertion: IPlaytestPerformanceAssertion,
+  observed: readonly IPlaytestRuntimeDiagnosticsSample[],
+  samplesPass: boolean,
+  lane: IFrameLane | undefined,
+  results: IPlaytestAssertionResult[],
+  diagnostics: IPlaytestDiagnostic[],
+  path: string,
+  sourcePath: string | undefined,
+): void {
+  const virtual = lane?.display === "virtual" && lane.target !== "android" && lane.target !== "ios";
+  const lengths = observed.flatMap(({ frameMs, phases }) => {
+    if (!virtual || (phases === undefined && frameMs >= HITCH_MS)) return [frameMs];
+    if (phases?.render === undefined || phases.update === undefined) return [];
+    const split = phases as Readonly<Record<string, number | undefined>>;
+    return [COST_PHASES.reduce((sum, phase) => sum + (split[phase] ?? 0), 0)];
+  });
+  const measured = samplesPass && lengths.length === observed.length && lengths.length >= SPIKE_MIN_FRAMES;
+  let worstAt = 0;
+  for (let at = 1; at < lengths.length; at += 1) if ((lengths[at] ?? 0) > (lengths[worstAt] ?? 0)) worstAt = at;
+  const worst = Math.round((lengths[worstAt] ?? 0) * 100) / 100;
+  const sample = observed[worstAt];
+  const events = sample?.events?.map((event) => `${event.cause} ${event.ms} ms over ${event.objects} objects`).join(", ");
+  for (const [key, expected, actual] of [
+    ["maxFrameMs", assertion.maxFrameMs, worst],
+    ["maxFreezes", assertion.maxFreezes, lengths.filter((ms) => ms > FREEZE_MS).length],
+  ] as const) {
+    if (expected === undefined) continue;
+    const id = `performance.${key}`;
+    const pass = measured && actual <= expected;
+    results.push({
+      details: { actual: measured ? actual : null, basis: virtual ? "frame-cost" : "interval", expected, frames: lengths.length, of: observed.length },
+      id,
+      pass,
+    });
+    if (pass) continue;
+    diagnostics.push({
+      code: measured ? "TN_PLAYTEST_PERFORMANCE_ASSERTION_FAILED" : "TN_PLAYTEST_PERFORMANCE_SAMPLES_MISSING",
+      message: measured
+        ? `${id} expected at most ${expected}${key === "maxFrameMs" ? " ms" : ` frames over ${FREEZE_MS} ms`}, observed ${actual}; the longest is frame ${worstAt} with ${worst} ms${events === undefined ? "" : `, during ${events}`}.`
+        : `${id} needs at least ${SPIKE_MIN_FRAMES} measured frames; observed ${lengths.length} of ${observed.length}.`,
+      observedRuntimePath: path,
+      severity: "error",
+      sourcePath,
+      suggestion: "Read .threenative/performance/REPORT.md of the served game: it names the function, the object and a fix for each freeze.",
     });
   }
 }

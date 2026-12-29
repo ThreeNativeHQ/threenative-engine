@@ -1863,9 +1863,11 @@ const ARTIFACT_BUDGET_SEVERITIES: readonly string[] = ["error", "warn"];
  */
 export const PERFORMANCE_BUDGET_KEYS: readonly string[] = [
   "maxDrawCalls",
+  "maxFrameMs",
   "maxFrameMsP95",
   "maxFrameMsReason",
   "maxFrameSpikeRatio",
+  "maxFreezes",
   "maxPassDrawCalls",
   "maxPassTriangles",
   "maxPhaseMsP95",
@@ -1940,8 +1942,10 @@ function validatePerformanceBudget(raw: unknown, label: string): PerformanceBudg
   }
   for (const key of [
     "maxDrawCalls",
+    "maxFrameMs",
     "maxFrameMsP95",
     "maxFrameSpikeRatio",
+    "maxFreezes",
     "maxTriangles",
     "minFps",
   ] as const) {

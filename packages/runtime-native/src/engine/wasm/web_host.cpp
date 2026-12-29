@@ -4,6 +4,7 @@
 // desktop; this file owns only device bring-up and the canvas surface. The test host
 // (tests/native-engine/wasm/browser.cpp) keeps its fixed-canvas bench and package proofs.
 #include "engine/abi/abi_internal.h"
+#include "engine/foundation/frame_work.h"
 #include "engine/foundation/waste_counters.h"
 #include "engine/foundation/job_pool.h"
 #include "engine/renderer/render_database.h"
@@ -87,7 +88,9 @@ namespace {
 // over PRD-860's 12, with tnw_web_load_gltf_finish returning the scenes too.
 // 16 = tnw_web_texture_image and tnw_web_gltf_image (a decoded ImageBitmap goes to the GPU without a read back).
 // 17 = tnw_web_set_page_in_use: compilations go in parts while a person uses the page.
-constexpr uint32_t kWebHostAbi = 18;
+// 18 = tnw_web_renderer_state takes the texture detail of the player's settings.
+// 19 = tnw_web_frame_work: what the engine sent and built, for the freeze report (PRD-459).
+constexpr uint32_t kWebHostAbi = 19;
 
 enum WebState : int { Pending = 0, Ready = 1, Failed = 2 };
 
@@ -405,6 +408,13 @@ extern "C" int tnw_web_poll() {
 }
 
 extern "C" const char* tnw_web_error() { return failure.c_str(); }
+
+/** The uploads and builds that ended in the last `ms`, one line each (FrameWork::report). Core asks after a freeze. */
+extern "C" const char* tnw_web_frame_work(double ms) {
+    static std::string text;
+    text = tn::engine::frameWork().report(ms);
+    return text.c_str();
+}
 
 extern "C" const char* tnw_web_adapter(int field) {
     return field >= 0 && field < 3 ? adapterFacts[field].c_str() : "";

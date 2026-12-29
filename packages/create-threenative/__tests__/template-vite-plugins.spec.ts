@@ -76,6 +76,7 @@ describe("template vite configs", () => {
       "threenative-scaffold-required",
       "threenative-engine-freshness",
       "threenative-web-brand",
+      "threenative-freeze-report",
       "threenative-engine-catalog",
       "threenative-kernels",
       "threenative-asset-library",

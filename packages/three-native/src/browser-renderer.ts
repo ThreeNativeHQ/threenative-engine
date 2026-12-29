@@ -42,6 +42,7 @@ type HostCall =
   | "_tnw_web_poll"
   | "_tnw_web_error"
   | "_tnw_web_adapter"
+  | "_tnw_web_frame_work"
   | "_tnw_web_resize"
   | "_tnw_web_render"
   | "_tnw_web_prepare_environment"
@@ -78,7 +79,7 @@ export function isWebHostModule(module: TnAbiModule): module is WebEngineModule 
  * The tnw_* contract this facade speaks (web_host.cpp `kWebHostAbi`). Bump both on every tnw_*
  * signature change: web-host-abi.spec.ts pins the signatures per number, and a mismatch fails init.
  */
-export const WEB_HOST_ABI = 18;
+export const WEB_HOST_ABI = 19;
 
 /**
  * The device features three reads by name, as `tnw_web_device_feature`'s argument (web_host.cpp): every

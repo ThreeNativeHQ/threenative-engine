@@ -1,6 +1,7 @@
 // The renderer: renderPrepared: one frame's plan, uniforms, shadow pages and passes. PRD-840 split renderer.cpp by concern; renderer_internal.h holds what they share.
 #include "engine/renderer/renderer_internal.h"
 #include "engine/shader/view_uniforms.h"
+#include "engine/foundation/frame_work.h"
 #include <chrono>  // PRD-913 Phase 1: the debug-only uniform and storage scan counters time their scans
 #include <unordered_set>
 
@@ -403,6 +404,22 @@ void Renderer::coalesceDirtyRanges(std::vector<std::pair<uint64_t, uint64_t>>& r
     if (mergedBytes * 2 >= last - first) ranges.assign(1, {first, last - first});
 }
 
+namespace {
+/** What the game calls a draw: its object's name, else that of the nearest named parent. */
+std::string_view nameOf(const DrawItem& item) {
+    const Object3D* object = item.shadowObject;
+    while (object && object->name.empty() && object->parent) object = object->parent;
+    return object ? std::string_view(object->name) : std::string_view{};
+}
+
+/** Names the shader and pipeline builds that `item` causes while this lives. */
+struct BuildNamer {
+    const DrawItem& item;
+    explicit BuildNamer(const DrawItem& draw) : item(draw) {}
+    ~BuildNamer() { if (frameWork().unnamed(FrameWork::Kind::Shader)) frameWork().name(FrameWork::Kind::Shader, nameOf(item)); }
+};
+}  // namespace
+
 uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraState& inputCamera,
                                   const LightState& lights, std::array<double, 4> clear,
                                   std::vector<std::shared_ptr<PipelineCompilation>>* compilation,
@@ -419,6 +436,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         textures_->frameUploadTime = {};
         textures_->allocatedUploadSlot = false;
         textures_->limitUpload = revealed_;
+        frameWork().nextFrame();
     }
     if (!compilation) flushTargetEncoder();
     if (!compilation) recordDeferred(false);
@@ -2012,6 +2030,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             built = static_cast<Program*>(cache->program);
         } else {
             const uint64_t lateBefore = lateProgramBuilds_;
+            const BuildNamer namer(item);
             built = this->program(item.kind, variant,
                                   !selective.empty()               ? selective
                                   : item.kind == MaterialKind::Basic ? ""
@@ -2122,6 +2141,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             pipeline = static_cast<WGPURenderPipeline>(cache->pipeline);
         } else {
             bool deferred = false;
+            const BuildNamer namer(item);
             pipeline = deferUncompiled_ ? pipelines_->getOrDefer(program.vertex, mainFragment, target, deferred)
                                         : pipelines_->get(program.vertex, mainFragment, target);
             if (deferred) { incompleteInputs = true; deferredDraws.push_back(&item); continue; }
@@ -5761,6 +5781,23 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     }
     job.shadowKeys.resize(features().stablePasses ? shadowPasses.size() : 0);
     for (std::size_t k = 0; k < job.shadowKeys.size(); ++k) bundleKeyOf(shadowPasses[k].draws, job.shadowKeys[k]);
+    // Every store this frame draws is synced: whoever draws the one that went up names it for the freeze report.
+    if (const void* asked = frameWork().unnamed(FrameWork::Kind::Geometry)) {
+        const auto drawsIt = [&](const DrawItem& item) {
+            for (const BufferStore* store : {item.positions, item.normals, item.uvs, item.indices, item.skinIndices, item.skinWeights,
+                                             item.colors, item.instanceMatrices, item.instanceColors})
+                if (store == asked) return true;
+            return std::ranges::any_of(*item.attributes, [&](const auto& attribute) { return attribute.store == asked; });
+        };
+        const auto found = std::ranges::find_if(items, drawsIt);
+        frameWork().name(FrameWork::Kind::Geometry, found == items.end() ? std::string_view{} : nameOf(*found));
+    }
+    if (const void* asked = frameWork().unnamed(FrameWork::Kind::Texture)) {
+        const auto found = std::ranges::find_if(items, [&](const DrawItem& item) {
+            return item.map == asked || item.normalMap == asked || std::ranges::find(item.pbrMaps, static_cast<const Texture*>(asked)) != item.pbrMaps.end();
+        });
+        frameWork().name(FrameWork::Kind::Texture, found == items.end() ? std::string_view{} : nameOf(*found));
+    }
     // The pass's own layout: its named targets and its custom MRT slots, so a frame that adds a slot records
     // a bundle for the wider pass even when no row changed (aux_bundle_key.h).
     appendAuxBundleKey(job.auxKey, auxMask, mrtSlots.size());

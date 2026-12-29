@@ -1,6 +1,7 @@
 // The renderer: material textures, samplers, bundles and the PMREM environment bake. PRD-840 split renderer.cpp by concern; renderer_internal.h holds what they share.
 #include "engine/renderer/renderer_internal.h"
 #include "engine/renderer/compile_meter.h"
+#include <cstdio>
 
 namespace tn::engine {
 
@@ -880,6 +881,13 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
         upload();
         textures_->frameUploadBytes += textures_->uploadBytes - before;
         textures_->frameUploadTime += std::chrono::steady_clock::now() - started;
+        // A picture the browser copies by itself counts no bytes above: its size says what it sent.
+        const uint64_t sent = textures_->uploadBytes - before;
+        char name[128];
+        std::snprintf(name, sizeof name, "%.100s%s%ux%u", texture.name.c_str(), texture.name.empty() ? "" : " ",
+                      unsigned(texture.width()), unsigned(texture.height()));
+        frameWork().note(FrameWork::Kind::Texture, started, sent ? sent : uint64_t(texture.width()) * texture.height() * 4, name,
+                         texture.name.empty() ? &texture : nullptr);
     };
     const bool reuse = record.texture != nullptr && record.key == key && key.updatesInPlace();
     if (!reuse) {
