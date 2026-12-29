@@ -700,6 +700,9 @@ interface IField {
   readonly dip?: (x: number, z: number) => number;
 }
 
+/** Weather that fills hollows, so the surface under it stays as flat as the donor's mesh. */
+const FILLING = ["moss", "mud", "sand", "snow", "soil"] as const;
+
 /**
  * The donor sinks these surfaces in the shader alone. The clods of dug soil are 36 mm high and 12 cm
  * wide, which the grid can hold. The other surfaces are flatter, or their joints are too narrow.
@@ -934,7 +937,7 @@ async function bakeSurface(
     }
   const worn = new Map<GroundMaterialSlot, BufferGeometry[]>();
   for (const { part, share } of stones) {
-    const reader = readPart(part, maps);
+    const reader = readPart(part, maps, field.dip);
     const ids = placed(part.mesh);
     if (share > 0) {
       const kept = Math.max(1, Math.round(ids.length * share));
@@ -955,7 +958,14 @@ async function bakeSurface(
     // Every leaf, whatever share the last level kept as geometry.
     if (part.mesh.name === "grounds-litter")
       part.mesh.geometry.setDrawRange(0, Number.POSITIVE_INFINITY);
-    drawStones(readPart(part, maps), canvas, recipe, gridNormal, placed(part.mesh), true).dispose();
+    drawStones(
+      readPart(part, maps, field.dip),
+      canvas,
+      recipe,
+      gridNormal,
+      placed(part.mesh),
+      true,
+    ).dispose();
   }
   const maps3 = await canvas.maps(recipe.element.name);
   const wear = (name: GroundMaterialSlot, shape: BufferGeometry): Mesh => {
@@ -1175,7 +1185,11 @@ interface IPartReader {
 }
 
 /** Compiles a part's own shaders and reads its corners through them. */
-function readPart({ mesh }: IPart, maps: Map<Texture, IGroundSampler>): IPartReader {
+function readPart(
+  { mesh, slot }: IPart,
+  maps: Map<Texture, IGroundSampler>,
+  dip?: IField["dip"],
+): IPartReader {
   const material = mesh.material as MeshStandardMaterial;
   const instanced = (mesh as InstancedMesh).isInstancedMesh === true;
   let geometry: BufferGeometry = mesh.geometry;
@@ -1246,6 +1260,7 @@ function readPart({ mesh }: IPart, maps: Map<Texture, IGroundSampler>): IPartRea
   const [vin, vout] = [new Float64Array(VI.length), new Float64Array(VO.length + 1)];
   const [matrix, world, normalMatrix] = [new Matrix4(), new Matrix4(), new Matrix3()];
   const [point, normal, tint] = [new Vector3(), new Vector3(), new Color(1, 1, 1)];
+  const origin = new Vector3();
   const varyingAt = varyings.map(({ name, type }) => ({
     from: VO.at(name),
     n: width(type),
@@ -1276,7 +1291,11 @@ function readPart({ mesh }: IPart, maps: Map<Texture, IGroundSampler>): IPartRea
       else point.fromArray(vin, VI.at("position")).applyMatrix4(world);
       put(vin, VI.at("cameraPosition"), point.x, point.y + eye, point.z);
       place.run(vin, vout);
+      if (instanced) origin.setFromMatrixPosition(world);
+      else origin.copy(point);
       point.fromArray(vout, 0).applyMatrix4(world);
+      // A piece goes down with the ground under it. Water stays level.
+      if (dip && slot !== "water") point.y += dip(origin.x, origin.z);
       normal.fromArray(vout, 3).applyMatrix3(normalMatrix).normalize();
       put(to, FI.at("gWp"), point.x, point.y, point.z, 0, 0, 0, 0);
       put(to, FI.at("normal"), normal.x, normal.y, normal.z);
@@ -1307,6 +1326,7 @@ function bakePart(
   bucket: IBucket,
   recipe: IGroundRecipe,
   maps: Map<Texture, IGroundSampler>,
+  dip?: IField["dip"],
 ): void {
   const { mesh, slot } = part;
   const { geometry } = mesh;
@@ -1317,7 +1337,7 @@ function bakePart(
       geometry,
       Math.floor(share * (geometry.index ?? geometry.getAttribute("position")).count),
     );
-  const reader = readPart(part, maps);
+  const reader = readPart(part, maps, dip);
   const { corner, inputs, normal, point, shade } = reader;
   const corners =
     part.loose || share === 1
@@ -1459,7 +1479,8 @@ function drawStones(
           (sum, v, k) => sum + (position[v * 3 + 1] as number) * (part[k] as number),
           0,
         );
-        if (level <= (high[y * w + x] as number)) continue;
+        // Rounded as it is stored, or a second pass over the same stone would draw it again.
+        if (Math.fround(level) <= (high[y * w + x] as number)) continue;
         high[y * w + x] = level;
         top[y * w + x] = t;
       }
@@ -1529,7 +1550,9 @@ export async function* buildGround(
   try {
     const maps = new Map<Texture, IGroundSampler>();
     const [layer] = ground.layers;
-    const depth = SUNKEN.has(layer?.surface.name ?? "") ? layer?.surface.depth : undefined;
+    const filled = FILLING.some((key) => recipe.donor.weather?.[key]);
+    const sinks = SUNKEN.has(layer?.surface.name ?? "") && !filled;
+    const depth = sinks ? layer?.surface.depth : undefined;
     const field: IField = {
       ...readField(ground.mesh.geometry),
       ...(layer && depth ? { dip: (x, z) => depth(...toLayer(layer, x, z)) * layer.scale } : {}),
@@ -1603,7 +1626,7 @@ export async function* buildGround(
           };
           buckets.set(part.slot, bucket);
         }
-        bakePart(part, share, bucket, recipe, maps);
+        bakePart(part, share, bucket, recipe, maps, field.dip);
       }
       for (const [slot, bucket] of [...buckets].sort(([a], [b]) => a.localeCompare(b))) {
         if (bucket.index.length === 0) continue;

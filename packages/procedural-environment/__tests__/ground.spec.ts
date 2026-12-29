@@ -266,6 +266,33 @@ describe("bakeGround writes a standard PBR tile", () => {
     expect(new Set(names).size).toBe(names.length);
   });
 
+  it("lays the pieces of dug soil on its lowered ground", async () => {
+    const tile = await (await bake({ ground: "tilth", resolution: 128, size: [2, 2] })).read();
+    const at = (slot: string) => tile.mesh(slot)?.listPrimitives()[0]?.getAttribute("POSITION");
+    const [ground, stones] = [at("ground"), at("stones")];
+    const gaps = Array.from({ length: stones?.getCount() ?? 0 }, (_, i) => {
+      const [x = 0, y = 0, z = 0] = stones?.getElement(i, [0, 0, 0]) ?? [];
+      const [column, row] = [x, z].map((v) =>
+        Math.min(128, Math.max(0, Math.round((v / 2 + 0.5) * 128))),
+      ) as [number, number];
+      return y - (ground?.getElement(row * 129 + column, [0, 0, 0])[1] ?? 0);
+    }).sort((a, b) => a - b);
+    expect(gaps.length).toBeGreaterThan(1000);
+    expect(gaps[Math.floor(gaps.length / 2)]).toBeLessThan(0.008);
+  });
+
+  it("does not draw a kept piece twice when it thins the others", async () => {
+    const options = { ground: "slate-scree", resolution: 512, size: [2, 2] } as const;
+    const all = await (await bake({ ...options, dressing: 1 })).read();
+    const most = await (await bake({ ...options, dressing: 0.95 })).read();
+    const [a, b] = await Promise.all([all.image("normal"), most.image("normal")]);
+    let changed = 0;
+    for (let i = 0; i < a.data.length; i += 3)
+      if (difference(a.data.subarray(i, i + 3), b.data.subarray(i, i + 3)) > 8) changed++;
+    // The few crumbs left out are under 1 percent. Drawing the kept stones again changes 21 percent.
+    expect(changed / (a.width * a.height)).toBeLessThan(0.03);
+  });
+
   it("holds a tile's edge, so a piece that leans over it does not show the far side", async () => {
     const tile = await (await bake({ ...small, ground: "slate-scree" })).read();
     const wrap = tile.material("fragments").getBaseColorTextureInfo();
