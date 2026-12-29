@@ -27,6 +27,7 @@ import {
   bakeCity,
   bakeDesertCourtyard,
   bakeFrontier,
+  bakeGround,
   bakeLogistics,
   bakeMeadowPlant,
   bakeMechanism,
@@ -46,6 +47,8 @@ import { bakeDesertCourtyardScene, desertCourtyardScene } from "./desert-courtya
 export const PUBLIC_ASSET_MAX_BYTES = 25 * 1024 * 1024;
 const COMPRESS_THRESHOLD_BYTES = 20 * 1024 * 1024;
 const ASSET_LIBRARY_LICENSE = "MIT";
+/** Bakes of vendored Apache-2.0 surfaces, credited in each GLB. */
+const GROUND_LICENSE = "Apache-2.0";
 export const CARGO_SCENE_SLUG = "cargo-ship-scene";
 const NARVA_DISTRICT_SLUG = "narva-riverside-district";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -321,7 +324,9 @@ export async function assetLibraryCatalog(): Promise<IAssetLibraryDescriptor[]> 
         element.id,
       )
         ? "CC-BY-4.0"
-        : ASSET_LIBRARY_LICENSE,
+        : element.kind === "ground"
+          ? GROUND_LICENSE
+          : ASSET_LIBRARY_LICENSE,
       name: element.name,
       prompt: buildPrompt(element),
       runtime,
@@ -528,6 +533,8 @@ async function runBakeDescriptor(
       return item.id === desertCourtyardScene.id
         ? [await bakeDesertCourtyardScene(out)]
         : await bakeDesertCourtyard({ module: item.id, out });
+    case "ground":
+      return await bakeGround({ ground: item.id, out, seed: 1 });
     case "narva":
       return await bakeNarva({ module: item.id, out });
     case "meadow":

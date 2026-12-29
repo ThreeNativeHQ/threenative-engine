@@ -50,6 +50,7 @@
       "packages/core/vendor/spell-effects/**",
       "packages/procedural-environment/vendor/apex/**",
       "packages/procedural-environment/vendor/seedthree/**",
+      "packages/procedural-environment/vendor/groundsjs/**",
       "packages/procedural-environment/vendor/arbor.js",
       "packages/procedural-environment/vendor/forest-kit/**",
       "packages/procedural-environment/vendor/outcrop.js",

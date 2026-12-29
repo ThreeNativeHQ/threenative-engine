@@ -817,6 +817,7 @@
         "@threenative/procedural-environment#bakeCity": "export async function bakeCity(options: IBakeCityOptions): Promise<IEnvironmentBake[]> { … }",
         "@threenative/procedural-environment#bakeDesertCourtyard": "export async function bakeDesertCourtyard( options: IBakeDesertCourtyardOptions, ): Promise<IEnvironmentBake[]> { … }",
         "@threenative/procedural-environment#bakeFrontier": "export async function bakeFrontier(options: IBakeFrontierOptions): Promise<IEnvironmentBake[]> { … }",
+        "@threenative/procedural-environment#bakeGround": "export async function bakeGround(options: IBakeGroundOptions): Promise<IEnvironmentBake[]> { … }",
         "@threenative/procedural-environment#bakeLogistics": "export async function bakeLogistics(options: IBakeLogisticsOptions): Promise<IEnvironmentBake[]> { … }",
         "@threenative/procedural-environment#bakeMeadowPlant": "export async function bakeMeadowPlant( options: IBakeMeadowPlantOptions, ): Promise<IEnvironmentBake[]> { … }",
         "@threenative/procedural-environment#bakeMechanism": "export async function bakeMechanism(options: IBakeMechanismOptions): Promise<IEnvironmentBake[]> { … }",

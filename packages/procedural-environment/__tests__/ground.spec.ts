@@ -1,0 +1,402 @@
+import { createHash } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
+import { NodeIO } from "@gltf-transform/core";
+import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
+import sharp from "sharp";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { makeTempDir } from "../../../test-support/temp-dir.js";
+import { proceduralEnvironmentSource } from "../src/asset-library.js";
+import { GROUND_SCAN, compileGround } from "../src/ground-shader.js";
+import { GROUNDS_REVISION, groundBiomes, groundModules } from "../src/ground.js";
+import {
+  type IBakeGroundOptions,
+  bakeGround,
+  environmentBiomes,
+  environmentElements,
+} from "../src/index.js";
+import { HASH_GLSL, hash4, readRecipe } from "../vendor/groundsjs/bake-api.js";
+
+const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
+const small = { resolution: 128, size: [1, 1] } as const;
+
+async function bake(options: Omit<IBakeGroundOptions, "out">) {
+  const out = await makeTempDir("tn-ground-");
+  const entries = await bakeGround({ ...options, out });
+  const read = async (index = 0) => {
+    const file = entries[index]?.path ?? "";
+    const bytes = await readFile(file);
+    const root = (await io.readBinary(new Uint8Array(bytes))).getRoot();
+    const mesh = (name: string) =>
+      root
+        .listNodes()
+        .find((node) => node.getName() === name)
+        ?.getMesh();
+    const material = (slot: string) => {
+      const primitive = mesh(slot)?.listPrimitives()[0];
+      const found = primitive?.getMaterial();
+      if (!primitive || !found) throw new Error(`no ${slot} in ${file}`);
+      return found;
+    };
+    const image = async (kind: "color" | "normal" | "surface") => {
+      const ground = material("ground");
+      const texture = {
+        color: ground.getBaseColorTexture(),
+        normal: ground.getNormalTexture(),
+        surface: ground.getMetallicRoughnessTexture(),
+      }[kind];
+      const pixels = await sharp(Buffer.from(texture?.getImage() ?? []))
+        .removeAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      return { data: pixels.data, height: pixels.info.height, width: pixels.info.width };
+    };
+    return { bytes, file, image, material, mesh, root };
+  };
+  return { entries, read };
+}
+
+const mean = (data: Buffer, channel: number) => {
+  let sum = 0;
+  for (let i = channel; i < data.length; i += 3) sum += data[i] as number;
+  return sum / (data.length / 3);
+};
+const difference = (a: Buffer, b: Buffer) =>
+  a.reduce((sum, v, i) => sum + Math.abs(v - (b[i] as number)), 0) / a.length;
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("the shader compiler", () => {
+  it("runs the donor's integer hash exactly as its own JavaScript does", () => {
+    const recipe = readRecipe(
+      `${HASH_GLSL}\nvoid main(){ value = hash4(ivec2(int(at.x), int(at.y)), 22u); }`,
+      {},
+    );
+    const program = compileGround(
+      recipe,
+      (recipe.functions.get("main") as { body: readonly { op: string }[] }).body,
+      [
+        { name: "at", type: "vec2" },
+        { name: "value", type: "vec4" },
+      ],
+      [{ name: "value", type: "vec4" }],
+      new Map(),
+      {},
+      1,
+    );
+    const out = new Float64Array(5);
+    for (const [x, y] of [
+      [0, 0],
+      [-3, 7],
+      [-40, -9],
+      [812, -77],
+    ] as const) {
+      program.run(Float64Array.of(x, y, 0, 0, 0, 0), out);
+      expect([...out.subarray(0, 4)]).toEqual(hash4(x, y, 22));
+    }
+  });
+});
+
+describe("the ground catalog", () => {
+  it("lists every donor surface, preset and stone field, found by kind, biome and words", () => {
+    const modules = groundModules();
+    const count = (type: string) => modules.filter((entry) => entry.type === type).length;
+    expect([count("surface"), count("preset"), count("stones")]).toEqual([58, 14, 8]);
+    const elements = environmentElements({ kind: "ground" });
+    expect(elements).toHaveLength(80);
+    expect(new Set(elements.map(({ id }) => id)).size).toBe(80);
+    const ids = new Set(modules.map(({ id }) => id));
+    expect(Object.keys(groundBiomes).filter((id) => !ids.has(id))).toEqual([]);
+    const biomes = new Set(environmentBiomes().map(({ id }) => id));
+    expect(
+      Object.values(groundBiomes)
+        .flat()
+        .filter((id) => !biomes.has(id)),
+    ).toEqual([]);
+    expect(environmentElements({ biome: "volcano", kind: "ground" }).map(({ id }) => id)).toContain(
+      "ground-lava-rafts",
+    );
+    expect(environmentElements({ search: "cobble ground" })[0]?.bake).toBe(
+      'bakeGround({ ground: "cobbles", seed: 1, out: "assets/ground" })',
+    );
+  });
+});
+
+describe("bakeGround writes a standard PBR tile", () => {
+  it("writes the same bytes twice, with three maps, metres and the donor's credit", async () => {
+    const [first, again] = await Promise.all([
+      bake({ ground: "cobbles", ...small, size: [2, 1] }),
+      bake({ ground: "ground-cobbles", ...small, size: [2, 1] }),
+    ]);
+    const tile = await first.read();
+    expect(tile.bytes.equals((await again.read()).bytes)).toBe(true);
+    const [entry] = first.entries;
+    expect(entry).toMatchObject({ lod: 0, materialSlots: ["ground"] });
+    expect(entry?.bounds.min[0]).toBeCloseTo(-1);
+    expect(entry?.bounds.max[2]).toBeCloseTo(0.5);
+    for (const kind of ["color", "normal", "surface"] as const)
+      expect(await tile.image(kind)).toMatchObject({ height: 64, width: 128 });
+    const normal = await tile.image("normal");
+    expect(mean(normal.data, 2)).toBeGreaterThan(200);
+    expect(mean(normal.data, 0)).toBeCloseTo(127.5, -1);
+    const extras = JSON.stringify(tile.root.listNodes().map((node) => node.getExtras()));
+    expect(extras).toContain(GROUNDS_REVISION);
+    expect(extras).toContain("GroundsJS by Max Liebscher, Apache-2.0");
+  });
+
+  it("continues the pattern across tiles one size apart", async () => {
+    const [left, right] = await Promise.all([
+      bake({ ground: "slabs", ...small, offset: [0, 0] }),
+      bake({ ground: "slabs", ...small, offset: [1, 0] }),
+    ]);
+    const [a, b] = await Promise.all([left.read(), right.read()]);
+    const [one, two] = [await a.image("color"), await b.image("color")];
+    const column = ({ data, height, width }: typeof one, x: number) =>
+      Buffer.from(
+        Array.from(
+          { length: height * 3 },
+          (_, i) => data[(Math.floor(i / 3) * width + x) * 3 + (i % 3)] as number,
+        ),
+      );
+    const seam = difference(column(one, one.width - 1), column(two, 0));
+    const step = difference(column(one, 60), column(one, 61));
+    expect(seam).toBeLessThan(step * 2 + 4);
+    expect(difference(one.data, two.data)).toBeGreaterThan(2);
+  });
+
+  it("carries laid stones as meshes near and as texture far, all inside the tile", async () => {
+    const stones = await bake({ ground: "stones-river", lods: [0, 1, 2], resolution: 256 });
+    expect(stones.entries.map(({ materialSlots }) => materialSlots?.includes("stones"))).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    for (const { bounds } of stones.entries) {
+      // A slot the donor reserved but never filled once stood here as a stone one metre high.
+      expect(bounds.max[1]).toBeLessThan(0.2);
+      expect(Math.max(...bounds.max, ...bounds.min.map(Math.abs))).toBeLessThan(2.2);
+    }
+    const triangles = stones.entries.map((entry) => entry.triangles);
+    expect(triangles[1]).toBeLessThan((triangles[0] ?? 0) / 4);
+    expect(triangles[2]).toBeLessThan(triangles[1] ?? 0);
+    const [near, far] = [await stones.read(0), await stones.read(1)];
+    expect(near.mesh("stones")?.listPrimitives()[0]?.getAttribute("TEXCOORD_0")).toBeTruthy();
+    const [n, f] = [await near.image("color"), await far.image("color")];
+    expect(Math.abs(mean(n.data, 0) - mean(f.data, 0))).toBeLessThan(12);
+  });
+
+  it("keeps the two-sided leaves that lie on laid stones", async () => {
+    const lane = await bake({ dressing: 0, ground: "stones-lanes", lods: [0, 1], resolution: 128 });
+    expect(lane.entries.map(({ materialSlots }) => materialSlots)).toEqual([
+      ["ground", "litter", "stones"],
+      ["ground", "litter"],
+    ]);
+    expect((await lane.read()).material("litter").getDoubleSided()).toBe(true);
+  });
+
+  it("gives each blade a back face, so a one-sided material shows no dark half", async () => {
+    const lawn = await bake({
+      ground: "garden-path",
+      resolution: 128,
+      size: [2, 2],
+      dressing: 0.1,
+    });
+    const grass = (await lawn.read()).mesh("grass")?.listPrimitives()[0];
+    const index = grass?.getIndices()?.getArray() ?? [];
+    expect(index.length).toBeGreaterThan(60);
+    for (let i = 0; i < 60; i += 6)
+      expect([index[i + 3], index[i + 5], index[i + 4]]).toEqual([
+        index[i],
+        index[i + 1],
+        index[i + 2],
+      ]);
+  });
+});
+
+describe("ground controls change the result", () => {
+  it("answers every condition, pattern and dressing option with another file and look", async () => {
+    const base = { ground: "rammed-earth", ...small, size: [2, 2] } as const;
+    const cases = {
+      angle: { angle: 30 },
+      growth: { growth: "rust" },
+      litter: { litter: "autumn", dressing: 0.05 },
+      scale: { scale: 2 },
+      snow: { weather: { snow: 1 } },
+      wear: { wear: 1 },
+      wetness: { wetness: 1 },
+    } as const;
+    const [plain, ...others] = await Promise.all(
+      [{}, ...Object.values(cases)].map((extra) => bake({ ...base, ...extra })),
+    );
+    const names = [plain, ...others].map((made) => path.basename(made?.entries[0]?.path ?? ""));
+    expect(names[0]).toMatch(/^ground-rammed-earth-1-[0-9a-f]{8}-lod0\.glb$/u);
+    expect(new Set(names).size).toBe(names.length);
+    const dry = await (plain as NonNullable<typeof plain>).read();
+    const [color, surface] = [await dry.image("color"), await dry.image("surface")];
+    const by = Object.fromEntries(
+      await Promise.all(
+        Object.keys(cases).map(async (name, i) => {
+          const tile = await (others[i] as NonNullable<typeof plain>).read();
+          return [
+            name,
+            { ...tile, color: await tile.image("color"), surface: await tile.image("surface") },
+          ] as const;
+        }),
+      ),
+    );
+    for (const [name, tile] of Object.entries(by))
+      if (name !== "litter")
+        expect(difference(color.data, tile.color.data), name).toBeGreaterThan(1);
+    expect(mean(by.wetness?.surface.data ?? color.data, 1)).toBeLessThan(
+      mean(surface.data, 1) - 20,
+    );
+    expect(mean(by.snow?.color.data ?? color.data, 2)).toBeGreaterThan(mean(color.data, 2) + 20);
+    expect(others[2]?.entries[0]?.materialSlots).toContain("litter");
+  });
+
+  it("moves growth with the seed", async () => {
+    const wet = {
+      ground: "asphalt",
+      ...small,
+      size: [2, 2],
+      growth: "gold",
+      weather: { moss: 0.8 },
+    } as const;
+    const [one, two] = await Promise.all([bake({ ...wet, seed: 1 }), bake({ ...wet, seed: 2 })]);
+    const [a, b] = [
+      await (await one.read()).image("color"),
+      await (await two.read()).image("color"),
+    ];
+    expect(difference(a.data, b.data)).toBeGreaterThan(0.5);
+  });
+
+  it("applies material overrides after export, on the levels that have the slot", async () => {
+    const map = await sharp({ create: { background: "#3366cc", channels: 3, height: 8, width: 8 } })
+      .png()
+      .toBuffer();
+    const made = await bake({
+      dressing: 0.05,
+      ground: "tractor-track",
+      lods: [0, 2],
+      materials: { ground: { map, roughness: 0.4 }, stones: { color: "#ff0000" } },
+      resolution: 128,
+      size: [1.5, 1.5],
+    });
+    const [near, far] = [await made.read(0), await made.read(1)];
+    expect(near.material("stones").getBaseColorFactor().slice(0, 3)).toEqual([1, 0, 0]);
+    expect(near.material("ground").getRoughnessFactor()).toBeCloseTo(0.4);
+    expect((await far.image("color")).data.subarray(0, 3)[2]).toBeGreaterThan(150);
+    expect(far.mesh("stones")).toBeUndefined();
+    expect(made.entries[0]?.path.replace("-lod0", "")).toBe(
+      made.entries[1]?.path.replace("-lod2", ""),
+    );
+    await expect(
+      bake({ ground: "cobbles", ...small, materials: { grass: { color: "#ff0000" } } }),
+    ).rejects.toThrow(/no material slot "grass". Choose ground/u);
+  });
+});
+
+describe("bakeGround fails closed", () => {
+  it.each([
+    [{ ground: "cobles" }, /unknown ground "cobles". Closest: .*cobbles/u],
+    [{ ground: "cobbles", size: [0, 4] }, /size must be 0.5 to 12/u],
+    [{ ground: "cobbles", size: 4 as never }, /size must be \[x, z\]/u],
+    [{ ground: "cobbles", resolution: 4096 }, /resolution must be 128 to 2048/u],
+    [{ ground: "cobbles", wetness: Number.NaN }, /wetness must be 0 to 1/u],
+    [{ ground: "cobbles", weather: { fog: 1 } as never }, /unknown weather "fog"/u],
+    [{ ground: "cobbles", growth: "ferns" as never }, /unknown growth "ferns"/u],
+    [{ ground: "cobbles", litter: "toString" as never }, /unknown litter/u],
+    [{ ground: "garden-path", scale: 2 }, /its own layout/u],
+    [{ ground: "stones-fan", offset: [4, 0] }, /do not apply/u],
+    [{ ground: "cobbles", lods: [3] }, /lods must be/u],
+    [{ ground: "cobbles", seed: 0.5 }, /seed must be an integer/u],
+  ] as [Omit<IBakeGroundOptions, "out">, RegExp][])("rejects %j", async (options, message) => {
+    const out = await makeTempDir("tn-ground-bad-");
+    await expect(bakeGround({ ...options, out })).rejects.toThrow(message);
+    expect(await readdir(out)).toEqual([]);
+  });
+
+  it("refuses a donor map whose bytes are not the pinned ones", async () => {
+    vi.resetModules();
+    vi.stubGlobal("fetch", async () => new Response("not the map"));
+    const fresh = await import("../src/index.js");
+    const out = await makeTempDir("tn-ground-map-");
+    await expect(fresh.bakeGround({ ground: "gravel", ...small, out })).rejects.toThrow(
+      /checksum/u,
+    );
+  });
+});
+
+describe("grounds in the Asset Library", () => {
+  it("offers grouped controls and records the exact call", async () => {
+    const root = await makeTempDir("tn-ground-library-");
+    const source = proceduralEnvironmentSource({ cache: path.join(root, "bakes"), root });
+    const catalog = (await source.catalog()) as {
+      controls: Record<string, { group?: string; key: string; only?: string[] }[]>;
+      elements: { id: string; kind: string; settingTags: string[] }[];
+      kinds: Record<string, unknown>;
+    };
+    expect(catalog.kinds.ground).toEqual({ lod: true, name: "Grounds and Floors" });
+    expect(catalog.elements.filter(({ kind }) => kind === "ground")).toHaveLength(80);
+    expect(catalog.elements.find(({ id }) => id === "ground-tread-plate")?.settingTags).toEqual([
+      "industrial",
+    ]);
+    const controls = catalog.controls.ground ?? [];
+    expect([...new Set(controls.map(({ group }) => group))]).toEqual([
+      "Tile",
+      "Pattern",
+      "Condition",
+      "Weather",
+      "Dressing",
+      "Materials",
+    ]);
+    expect(controls.find(({ key }) => key === "scale")?.only).not.toContain("ground-garden-path");
+    let body = "";
+    const res = {
+      end: (data: string) => {
+        body = data;
+      },
+      setHeader() {},
+    } as unknown as ServerResponse;
+    const url = new URL(
+      "http://localhost/api/procedural/bake?kind=ground&id=ground-cobbles&seed=2&lod=1&width=1&depth=1" +
+        "&resolution=256&moss=0.5&growth=none&bed=needles&dressing=0&groundTint=%23ff8800",
+    );
+    await source.handle("bake", url, {} as IncomingMessage, res);
+    const made = JSON.parse(body) as { call: string; materialSlots: string[]; path: string };
+    expect(made.call).toBe(
+      'await bakeGround({"ground":"cobbles","seed":2,"lods":[1],"out":"assets/ground","size":[1,1],' +
+        '"resolution":256,"weather":{"moss":0.5},"litter":"needles","dressing":0,"materials":{"ground":{"color":"#ff8800"}}});',
+    );
+    expect(made.materialSlots).toContain("ground");
+    expect(made.path).toMatch(/-lod1\.glb$/u);
+  });
+});
+
+describe("GroundsJS provenance", () => {
+  it("keeps the vendored source unmodified, with its headers, license and notice", async () => {
+    const root = path.join(import.meta.dirname, "..");
+    const source = path.join(root, "vendor/groundsjs/src");
+    const files = (await readdir(source, { recursive: true }))
+      .filter((file) => file.endsWith(".js"))
+      .sort();
+    expect(files).toHaveLength(87);
+    const digest = createHash("sha256");
+    for (const file of files) {
+      const text = await readFile(path.join(source, file), "utf8");
+      expect(text.slice(0, 200), file).toContain("SPDX-License-Identifier: Apache-2.0");
+      digest.update(`${file.split(path.sep).join("/")}\n${text}`);
+    }
+    expect(digest.digest("hex")).toBe(
+      "70c697717bed30585bd29513643e1db80fd6a9769b90cb584688fb4ea31a3541",
+    );
+    const read = (file: string) => readFile(path.join(root, file), "utf8");
+    expect(await read("LICENSES/GroundsJS-Apache-2.0.txt")).toBe(
+      await read("vendor/groundsjs/LICENSE"),
+    );
+    const record = await read("LICENSES/groundsjs.md");
+    expect(record).toContain(GROUNDS_REVISION);
+    expect(record).toContain("Copyright 2026 Max Liebscher");
+  });
+});

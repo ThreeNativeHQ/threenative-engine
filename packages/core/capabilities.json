@@ -20120,6 +20120,50 @@
 "symbol": "bakeFrontier"
 },
 {
+"aliases": ["ground material", "floor texture", "paving stones", "asphalt road surface"],
+"constraints": [
+"`environmentElements({ kind: \"ground\" })` lists every id; +Y is up and the tile is centred on its origin",
+"neighbours tile without a seam: bake each with `offset` one `size` apart; laid stones (`stones-*`) have no offset",
+"LOD 0 can carry 60 000 triangles of stones and blades; lower `dressing` or use a later LOD for wide areas",
+"an override in `materials` names a slot from the bake's `materialSlots` and must exist in at least one LOD"
+],
+"example": "await bakeGround({ ground: \"cobbles\", seed: 1, lods: [0, 1, 2], out: \"assets/ground\" });\nawait bakeGround({ ground: \"gravel\", wetness: 0.6, weather: { moss: 0.4 }, litter: \"autumn\", out: \"assets/ground\" });",
+"importPath": "@threenative/procedural-environment",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/procedural-environment",
+"requires": ["npm i -D @threenative/procedural-environment"],
+"members": [
+"options.ground: string",
+"options.out: string",
+"options.size?: readonly [number, number]",
+"options.offset?: readonly [number, number]",
+"options.lods?: readonly number[]",
+"options.resolution?: number",
+"options.seed?: number",
+"options.wetness?: number",
+"options.wear?: number",
+"options.scale?: number",
+"options.angle?: number",
+"options.weather?: Readonly<Partial<Record<GroundWeatherKey, number>>>",
+"options.growth?: GroundGrowth",
+"options.litter?: GroundLitter",
+"options.dressing?: number",
+"options.materials?: Readonly<Partial<Record<Slot, IProceduralMaterialOverride>>>"
+],
+"signature": "export async function bakeGround(options: IBakeGroundOptions): Promise<IEnvironmentBake[]> { … }",
+"situations": [
+"a realistic floor, road, path, yard, plaza, field or street surface for a level",
+"cobblestone street, gravel path, muddy tractor track, forest floor, snowy or sandy ground",
+"tileable PBR ground texture with normal and roughness maps",
+"wet, worn, mossy, muddy, snowy, frosty or leaf-covered ground",
+"wooden floorboards, parquet, terrazzo, mosaic or tread plate floor"
+],
+"summary": "Bake a tile of ground to GLBs, one per level of detail: gravel, sand, snow, mud, forest floor, soil, lawn, cobbles, asphalt, concrete, slabs, tiles, planks, parquet, tram tracks, crossings, lava and ice. Each GLB is standard PBR: colour, normal and occlusion-roughness-metalness textures in WebP, relief as real geometry, and loose stones, leaves, moss, blades and water as their own meshes.",
+"supersedes": [],
+"symbol": "bakeGround"
+},
+{
 "aliases": [],
 "constraints": [
 "match scale across the pallet, crates, jack and rack; fork sockets point into the pallet",
