@@ -251,6 +251,36 @@ describe("bakeGround writes a standard PBR tile", () => {
     expect(bed.entries[0]?.triangles).toBe(bare.entries[0]?.triangles);
   });
 
+  it("keeps a preset's own leaves under a chosen bed", async () => {
+    const options = { dressing: 1, litter: "verge", resolution: 128, size: [2, 2] } as const;
+    const bed = await bake({ ...options, ground: "garden-path" });
+    const bare = await bake({ ...options, ground: "garden-path", weather: { litter: 0 } });
+    expect(bed.entries[0]?.triangles).toBeGreaterThan(bare.entries[0]?.triangles as number);
+  });
+
+  it("gives every slot one mesh, and keeps the large pieces at the middle level", async () => {
+    const tile = await bake({ ground: "slate-scree", lods: [1], resolution: 512, size: [2, 2] });
+    expect(tile.entries[0]?.materialSlots).toEqual(["fragments", "ground", "stones"]);
+    const clay = await (await bake({ ...small, ground: "washed-silt" })).read();
+    const names = clay.root.listNodes().flatMap((node) => (node.getMesh() ? [node.getName()] : []));
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  it("holds a tile's edge, so a piece that leans over it does not show the far side", async () => {
+    const tile = await (await bake({ ...small, ground: "slate-scree" })).read();
+    const wrap = tile.material("fragments").getBaseColorTextureInfo();
+    expect([wrap?.getWrapS(), wrap?.getWrapT()]).toEqual([33071, 33071]);
+  });
+
+  it("raises the clods of dug soil in the mesh, not only in the texture", async () => {
+    const tile = await (await bake({ ground: "tilth", resolution: 128, size: [2, 2] })).read();
+    const at = tile.mesh("ground")?.listPrimitives()[0]?.getAttribute("POSITION");
+    // Two neighbours along a row are 16 mm apart. The donor's own mesh rolls by under 2 mm there.
+    const height = (i: number) => at?.getElement(i, [0, 0, 0])[1] ?? 0;
+    const steps = Array.from({ length: 128 }, (_, i) => Math.abs(height(i + 1) - height(i)));
+    expect(Math.max(...steps)).toBeGreaterThan(0.005);
+  });
+
   it("lets a large piece wear the tile's texture, because it has too few corners for its grain", async () => {
     const tile = await (
       await bake({ ground: "slate-scree", resolution: 1024, size: [1, 1] })

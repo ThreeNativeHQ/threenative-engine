@@ -5,6 +5,7 @@ import {
   Box3,
   BufferAttribute,
   BufferGeometry,
+  ClampToEdgeWrapping,
   Color,
   DataTexture,
   DoubleSide,
@@ -42,6 +43,7 @@ import {
   setLitterRange,
   surfaceNames,
   swellNoise,
+  toLayer,
 } from "../vendor/groundsjs/bake-api.js";
 import {
   GROUND_RECORD,
@@ -391,7 +393,7 @@ export function resolveGround(
   // A chosen bed takes the place of the leaves the forest brings itself.
   const own: Record<string, unknown> = {
     ...home,
-    ...(litter && home?.litter ? { litter: 0 } : {}),
+    ...(litter && element.type === "surface" && home?.litter ? { litter: 0 } : {}),
     ...weather,
   };
   if (growth) {
@@ -694,7 +696,15 @@ interface IField {
   /** x, y, z, normal, state: ten numbers per grid node. */
   readonly nodes: Float32Array;
   readonly flat: boolean;
+  /** How far the surface lies below the donor's mesh, zero or less. */
+  readonly dip?: (x: number, z: number) => number;
 }
+
+/**
+ * The donor sinks these surfaces in the shader alone. The clods of dug soil are 36 mm high and 12 cm
+ * wide, which the grid can hold. The other surfaces are flatter, or their joints are too narrow.
+ */
+const SUNKEN = new Set(["tilth"]);
 
 function readField(geometry: BufferGeometry): IField {
   const index = geometry.index as BufferAttribute;
@@ -799,6 +809,8 @@ class Canvas {
       );
       // The first row is the tile's -Z edge, where v is 0, as glTF stores an image.
       made.flipY = false;
+      // A piece that leans over the edge must not show the far side of the tile.
+      made.wrapS = made.wrapT = ClampToEdgeWrapping;
       return made;
     };
     const [map, normalMap, orm] = await Promise.all([
@@ -847,7 +859,9 @@ async function bakeSurface(
   for (let j = 0, k = 0; j <= nz; j++)
     for (let i = 0; i <= nx; i++, k++) {
       sampleField(field, i / nx, j / nz, node);
-      position.set([(i / nx - 0.5) * size[0], node[1] as number, (j / nz - 0.5) * size[1]], k * 3);
+      const [x, z] = [(i / nx - 0.5) * size[0], (j / nz - 0.5) * size[1]];
+      const dip = field.dip?.(x + offset[0], z + offset[1]) ?? 0;
+      position.set([x, (node[1] as number) + dip, z], k * 3);
       uv.set([i / nx, j / nz], k * 2);
     }
   const index: number[] = [];
@@ -915,42 +929,27 @@ async function bakeSurface(
       program.run(input, out);
       if (row === 0 || column === 0) continue;
       const texel = (row - 1) * w + column - 1;
-      canvas.high[texel] = y;
+      canvas.high[texel] = y + (field.dip?.(x, z) ?? 0);
       canvas.write(texel, out, gridNormal(u, v));
     }
   const worn = new Map<GroundMaterialSlot, BufferGeometry[]>();
   for (const { part, share } of stones) {
     const reader = readPart(part, maps);
     const ids = placed(part.mesh);
-    const near = lod === 0 ? undefined : gridNormal;
-    const all = drawStones(reader, canvas, recipe, near, ids);
-    if (lod > 0 || share <= 0) {
-      all.dispose();
-      continue;
+    if (share > 0) {
+      const kept = Math.max(1, Math.round(ids.length * share));
+      const [pieces, chosen] =
+        share >= 1
+          ? [reader, ids]
+          : part.loose
+            ? [reader, largestFirst(part.mesh as InstancedMesh, ids).slice(0, kept)]
+            : [{ ...reader, corners: largestPieces(reader.corners, reader.position, share) }, ids];
+      const shape = drawStones(pieces, canvas, recipe, undefined, chosen);
+      // One sheet larger than the limit lies in the texture alone.
+      if (shape.index?.count) worn.set(part.slot, [...(worn.get(part.slot) ?? []), shape]);
     }
-    const kept = Math.max(1, Math.round(ids.length * share));
-    let shape = all;
-    if (share < 1) {
-      // The pieces left out still lie in the texture. A second pass over the largest writes nothing new.
-      all.dispose();
-      shape = part.loose
-        ? drawStones(
-            reader,
-            canvas,
-            recipe,
-            near,
-            largestFirst(part.mesh as InstancedMesh, ids).slice(0, kept),
-          )
-        : drawStones(
-            { ...reader, corners: largestPieces(reader.corners, reader.position, share) },
-            canvas,
-            recipe,
-            near,
-            ids,
-          );
-    }
-    // One sheet larger than the limit lies in the texture alone.
-    if (shape.index?.count) worn.set(part.slot, [...(worn.get(part.slot) ?? []), shape]);
+    // The pieces left out still lie in the texture, on the ground that wears it.
+    if (share < 1) drawStones(reader, canvas, recipe, gridNormal, ids).dispose();
   }
   for (const part of leaves) {
     // Every leaf, whatever share the last level kept as geometry.
@@ -1529,7 +1528,12 @@ export async function* buildGround(
       : createSurfaces(donor);
   try {
     const maps = new Map<Texture, IGroundSampler>();
-    const field = readField(ground.mesh.geometry);
+    const [layer] = ground.layers;
+    const depth = SUNKEN.has(layer?.surface.name ?? "") ? layer?.surface.depth : undefined;
+    const field: IField = {
+      ...readField(ground.mesh.geometry),
+      ...(layer && depth ? { dip: (x, z) => depth(...toLayer(layer, x, z)) * layer.scale } : {}),
+    };
     const material = ground.mesh.material as MeshStandardMaterial;
     const { fragment } = readStages(material, new Matrix4(), false, maps);
     const eye = new PerspectiveCamera();
@@ -1555,14 +1559,17 @@ export async function* buildGround(
     };
     // One colour per corner is enough while a corner is no farther from the next than two texels.
     const texel = Math.max(...recipe.size) / recipe.resolution;
+    // One coarse part decides for its slot, so a slot is always one mesh.
     const coarse = new Set(
-      [...near, ...far].filter(
-        (part) =>
-          part.laid ||
-          (/stones|fragments|metal/u.test(part.slot) && meanEdge(part) > WORN_TEXELS * texel),
-      ),
+      [...near, ...far]
+        .filter(
+          (part) =>
+            part.laid ||
+            (/stones|fragments|metal/u.test(part.slot) && meanEdge(part) > WORN_TEXELS * texel),
+        )
+        .map(({ slot }) => slot),
     );
-    const wears = (part: IPart) => coarse.has(part);
+    const wears = ({ slot }: IPart) => coarse.has(slot);
     for (const lod of lods) {
       const group = new Group();
       group.name = recipe.filename;
@@ -1572,11 +1579,14 @@ export async function* buildGround(
         source: `https://github.com/maxliebscher/GroundsJS/tree/${GROUNDS_REVISION}`,
         attribution: "GroundsJS by Max Liebscher, Apache-2.0, baked by ThreeNative",
       };
-      const worn = near.filter(wears).map((part) => ({ part, share: shareOf(part, 0) }));
+      const parts = lod === 0 ? near : far;
+      const worn = parts
+        .filter(wears)
+        .map((part) => ({ part, share: part.laid && lod > 0 ? 0 : shareOf(part, lod) }));
       const leaves = near.filter(({ slot }) => slot === "litter");
       group.add(...(await bakeSurface(field, fragment, material, recipe, lod, worn, leaves, maps)));
       const buckets = new Map<GroundMaterialSlot, IBucket>();
-      for (const part of lod === 0 ? near : far) {
+      for (const part of parts) {
         const share = shareOf(part, lod);
         if (share <= 0 || wears(part)) continue;
         let bucket = buckets.get(part.slot);

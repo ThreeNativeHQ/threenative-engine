@@ -38,6 +38,8 @@ export interface IGroundSurface {
   /** Its shader: the function that paints it, and the helpers that function calls. */
   readonly glsl: string;
   readonly pars?: string;
+  /** Metres below the mesh at a point in the surface's own coordinates. */
+  readonly depth?: (x: number, z: number) => number;
 }
 
 export interface IGroundTextures {
@@ -62,10 +64,17 @@ export interface IGroundSurfaceOptions {
   readonly [key: string]: unknown;
 }
 
+export interface IGroundLayer {
+  readonly surface: IGroundSurface;
+  readonly cos: number;
+  readonly sin: number;
+  readonly scale: number;
+}
+
 export interface IGround {
   readonly group: Group;
   readonly mesh: Mesh;
-  readonly layers: readonly { readonly surface: IGroundSurface }[];
+  readonly layers: readonly IGroundLayer[];
   update(camera: Camera): void;
   dispose(): void;
 }
@@ -91,5 +100,7 @@ export function readRecipe(
   source: string,
   defines?: Readonly<Record<string, string | number>>,
 ): IRecipe;
+/** World coordinates in a layer's own turned and scaled frame. */
+export function toLayer(layer: IGroundLayer, x: number, z: number): [number, number];
 export function setLitterRange(geometry: BufferGeometry, count: number): void;
 export const growthModes: readonly string[];

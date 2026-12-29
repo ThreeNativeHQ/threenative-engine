@@ -570,10 +570,12 @@ lods[0].materialSlots; // ["ground", "litter", ...]
   are laid around their middle, so they take no `offset`.
 - **Textures:** each tile holds a color map, a normal map and one occlusion, roughness and metalness
   map in WebP. The relief is geometry. The light direction is not baked in.
-- **Loose pieces:** stones, clods, leaves, moss, blades and water are separate meshes with vertex
-  colors. Pieces too large for that, such as slates, wear the ground texture. LOD 0 keeps about 60 000 of their triangles, largest pieces first. LOD 1 keeps 30 percent
-  of that and LOD 2 keeps only water. The ground texture shows every fallen leaf, so a leaf without
-  a mesh still lies there. Set `dressing` to a lower share for wide areas.
+- **Loose pieces:** stones, clods, leaves, moss, blades and water are separate meshes, one per slot,
+  with vertex colors. Pieces too large for that, such as slates, wear the ground texture. LOD 0 keeps
+  about 60 000 of their triangles, largest pieces first. LOD 1 keeps 30 percent of that and LOD 2
+  keeps only water. The ground texture shows every leaf and every large piece, so one without a mesh
+  still lies there. A color override reaches the meshes of its slot, not these drawn copies. Set
+  `dressing` to a lower share for wide areas.
 - **Condition:** `wetness`, `wear`, 15 `weather` amounts, 10 `growth` kinds and 7 `litter` beds.
   A ground that cannot show `wear` or `wetness` rejects it. `seed` moves litter beds and
   what weather adds. Tracks, blades and `stones-*` fields are the same for every seed. `scale` and `angle` change a single surface.
