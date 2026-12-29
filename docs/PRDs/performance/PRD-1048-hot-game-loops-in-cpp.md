@@ -52,9 +52,15 @@ Three commits that a consumer already ships and that `develop` did not have:
 - [x] The `lensFlare` option of `WorldEnvironment` (PRD-667), from the local branch `build/369-lens-flare`.
 - [x] After a camera cut, only the maps in the picture grow at once (`ddf6931a5c`, left out of #1065).
 
+### Review before the merge (2026-12-29)
+
+- [x] A sprite batch above 65,535 sprites keeps its order. The sort counted in 16 bits, so the count wrapped. Red, then green, in C++ and in TypeScript with 70,000 sprites.
+- [x] The `native_engine_update_scaling` failure is not from this PR. Without the PR it is 40.3x and 28.2x, with the PR 28.2x and 26.7x. The limit is 18x. The test has the label `tn-perf` and is an open performance target of the engine.
+- [x] The web engine stays in its size budget of 4,560,896 bytes. Load-time and once-per-frame files are now built for size: 4,531,962 bytes with the freeze report (PRD-459), before that 4,589,732.
+
 ## Acceptance criteria
 
 - [ ] Each capability has a test that fails without it, a C++ test for its kernel, and a manifest entry.
 - [ ] The consumer removes its own copies, and its test suite passes with the packed engine.
-- [ ] A before and after measurement in the browser on the same graphics card shows less time in the consumer's update.
+- [ ] A before and after measurement in the browser on the same graphics card shows less time in the consumer's update. Not proven: two undisturbed pairs contradict each other (10.2 to 9.1 ms, then 8.5 to 9.2 ms). Instructions per picture fall by 10%.
 - [ ] A blind visual comparison finds no regression.
