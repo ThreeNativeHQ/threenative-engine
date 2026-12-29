@@ -571,12 +571,12 @@ lods[0].materialSlots; // ["ground", "litter", ...]
 - **Textures:** each tile holds a color map, a normal map and one occlusion, roughness and metalness
   map in WebP. The relief is geometry. The light direction is not baked in.
 - **Loose pieces:** stones, clods, leaves, moss, blades and water are separate meshes with vertex
-  colors. LOD 0 keeps at most 60 000 of their triangles, largest pieces first. LOD 1 keeps 30 percent
+  colors. Pieces too large for that, such as slates, wear the ground texture. LOD 0 keeps about 60 000 of their triangles, largest pieces first. LOD 1 keeps 30 percent
   of that and LOD 2 keeps only water. The ground texture shows every fallen leaf, so a leaf without
   a mesh still lies there. Set `dressing` to a lower share for wide areas.
 - **Condition:** `wetness`, `wear`, 15 `weather` amounts, 10 `growth` kinds and 7 `litter` beds.
-  A ground that cannot show `wear` or `wetness` rejects it. `seed` moves litter and growth
-  only. `scale` and `angle` change a single surface.
+  A ground that cannot show `wear` or `wetness` rejects it. `seed` moves litter beds and
+  what weather adds. Tracks, blades and `stones-*` fields are the same for every seed. `scale` and `angle` change a single surface.
 - **Own weather:** `forest-floor`, `forest-track`, `volcanic`, `wild-cobbles`, `road-slabs` and most
   finished grounds have weather of their own. A `weather` option changes only the amounts it names.
 - **Material slots:** `ground`, `stones`, `fragments`, `litter`, `grass`, `moss`, `metal` and `water`.

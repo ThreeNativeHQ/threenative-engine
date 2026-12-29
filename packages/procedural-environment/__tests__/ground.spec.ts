@@ -244,6 +244,24 @@ describe("bakeGround writes a standard PBR tile", () => {
     expect(loose[2]).toBe(0);
   });
 
+  it("lays a chosen litter bed in place of the forest's own leaves", async () => {
+    const options = { dressing: 1, litter: "verge", resolution: 128, size: [2, 2] } as const;
+    const bed = await bake({ ...options, ground: "forest-floor" });
+    const bare = await bake({ ...options, ground: "forest-floor", weather: { litter: 0 } });
+    expect(bed.entries[0]?.triangles).toBe(bare.entries[0]?.triangles);
+  });
+
+  it("lets a large piece wear the tile's texture, because it has too few corners for its grain", async () => {
+    const tile = await (
+      await bake({ ground: "slate-scree", resolution: 1024, size: [1, 1] })
+    ).read();
+    const slate = tile.mesh("fragments")?.listPrimitives()[0];
+    expect(slate?.getMaterial()?.getBaseColorTexture()).toBe(
+      tile.material("ground").getBaseColorTexture(),
+    );
+    expect(slate?.getAttribute("TEXCOORD_0")).toBeTruthy();
+  });
+
   it("draws every fallen leaf into the ground, so a far level without loose leaves keeps them", async () => {
     // The strongest orange in the ground's own texture. Slabs are grey.
     const orange = async (options: Partial<IBakeGroundOptions>) => {
@@ -293,6 +311,7 @@ describe("bakeGround writes a standard PBR tile", () => {
 
   it.each([
     ["terrazzo", { wear: 1 }, "no worn state"],
+    ["terrazzo", { wear: 1, weather: {} }, "no worn state"],
     ["gravel", { wetness: 1 }, "own wetness"],
     ["rainy-cobbles", { wetness: 1 }, "own wetness"],
   ])("%s rejects %o, which it cannot show", async (ground, change, message) => {

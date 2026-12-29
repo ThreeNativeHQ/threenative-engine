@@ -1952,7 +1952,7 @@ export async function bakeNarva(options: IBakeNarvaOptions): Promise<IEnvironmen
  * @situation ground material or floor texture: paving stones, asphalt road surface, gravel, dirt
  * @constraint `environmentElements({ kind: "ground" })` lists every id; +Y is up and the tile is centred on its origin
  * @constraint neighbours tile without a seam: bake each with `offset` one `size` apart; laid stones (`stones-*`) have no offset
- * @constraint a ground that cannot show `wear` or `wetness` rejects it by name; `seed` moves litter and growth only, so a ground with neither is the same for every seed
+ * @constraint a ground that cannot show `wear` or `wetness` rejects it by name; `seed` moves litter beds and what weather adds, so tracks, blades and stone fields are the same for every seed
  * @constraint LOD 0 can carry 60 000 triangles of stones and blades; lower `dressing` or use a later LOD for wide areas
  * @constraint an override in `materials` names a slot from the bake's `materialSlots` and must exist in at least one LOD
  * @requires npm i -D @threenative/procedural-environment

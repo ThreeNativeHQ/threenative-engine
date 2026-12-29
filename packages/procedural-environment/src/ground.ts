@@ -172,6 +172,7 @@ export interface IBakeGroundOptions extends IStaticKitMaterialOptions<GroundMate
 
 const DRESSING_TRIANGLES = 60_000;
 const SMALL_PART = 1_000;
+const WORN_TEXELS = 2;
 /** Share of the LOD 0 dressing each level keeps; far away the texture carries the ground alone. */
 const LOD_DRESSING = [1, 0.3, 0] as const;
 const LOD_CELLS = [128, 48, 16] as const;
@@ -369,7 +370,7 @@ export function resolveGround(
   within("angle", angle, -360, 360);
   within("dressing", dressing, 0, 1);
   // Only a surface with a worn state reads it, and any weather.
-  if (wear !== undefined && !element.wears && !weather && !growth)
+  if (wear !== undefined && !element.wears && !growth && Object.keys(weather ?? {}).length === 0)
     fail(`"${id}" has no worn state, so wear changes nothing on it without weather or growth`);
   if (wetness !== undefined && !element.wets)
     fail(`"${id}" is laid at its own wetness, which a bake cannot change`);
@@ -387,7 +388,12 @@ export function resolveGround(
     within(`weather.${key}`, value, 0, 1);
   }
   const home = element.type === "surface" ? HOME_WEATHER[element.donor] : preset.weather;
-  const own: Record<string, unknown> = { ...home, ...weather };
+  // A chosen bed takes the place of the leaves the forest brings itself.
+  const own: Record<string, unknown> = {
+    ...home,
+    ...(litter && home?.litter ? { litter: 0 } : {}),
+    ...weather,
+  };
   if (growth) {
     own.growth = growth;
     // A growth with nothing growing shows nothing, so it brings a full cover unless told otherwise.
@@ -619,6 +625,15 @@ interface IStage {
   readonly samplers: Record<string, IGroundSampler>;
 }
 
+/**
+ * `dryingPool` paints a sun glint and a sky sheen into its colour from the live camera. The engine
+ * lights a baked tile with real ones, so these two lines are left out.
+ */
+const PAINTED_HIGHLIGHTS = [
+  "s.colour+=wet*vec3(.39,.28,.18)*(glint+.44*sky*sky);",
+  "s.colour+=vec3(.39,.29,.21)*wet*(.16+wrinkle)*gleam*gleam*(1.-cut);",
+];
+
 /** Runs the donor's shader hook on the anchors above and reads what it wrote. */
 function readStages(
   material: MeshStandardMaterial,
@@ -633,6 +648,8 @@ function readStages(
   };
   // WebGLRenderer passes itself second, and the donor's litter hook takes a branch on it.
   Reflect.apply(material.onBeforeCompile, material, [shader, true]);
+  for (const line of PAINTED_HIGHLIGHTS)
+    shader.fragmentShader = shader.fragmentShader.replace(line, "");
   const uniforms = new Map<string, readonly number[]>([
     ["viewMatrix", new Matrix4().toArray()],
     ["modelMatrix", matrix.toArray()],
@@ -813,7 +830,7 @@ async function bakeSurface(
   material: MeshStandardMaterial,
   recipe: IGroundRecipe,
   lod: number,
-  stones: readonly IPart[],
+  stones: readonly IWornPart[],
   leaves: readonly IPart[],
   maps: Map<Texture, IGroundSampler>,
 ): Promise<Mesh[]> {
@@ -901,14 +918,45 @@ async function bakeSurface(
       canvas.high[texel] = y;
       canvas.write(texel, out, gridNormal(u, v));
     }
-  const laid = stones.map((part) =>
-    drawStones(readPart(part, maps), canvas, recipe, lod === 0 ? undefined : gridNormal),
-  );
+  const worn = new Map<GroundMaterialSlot, BufferGeometry[]>();
+  for (const { part, share } of stones) {
+    const reader = readPart(part, maps);
+    const ids = placed(part.mesh);
+    const near = lod === 0 ? undefined : gridNormal;
+    const all = drawStones(reader, canvas, recipe, near, ids);
+    if (lod > 0 || share <= 0) {
+      all.dispose();
+      continue;
+    }
+    const kept = Math.max(1, Math.round(ids.length * share));
+    let shape = all;
+    if (share < 1) {
+      // The pieces left out still lie in the texture. A second pass over the largest writes nothing new.
+      all.dispose();
+      shape = part.loose
+        ? drawStones(
+            reader,
+            canvas,
+            recipe,
+            near,
+            largestFirst(part.mesh as InstancedMesh, ids).slice(0, kept),
+          )
+        : drawStones(
+            { ...reader, corners: largestPieces(reader.corners, reader.position, share) },
+            canvas,
+            recipe,
+            near,
+            ids,
+          );
+    }
+    // One sheet larger than the limit lies in the texture alone.
+    if (shape.index?.count) worn.set(part.slot, [...(worn.get(part.slot) ?? []), shape]);
+  }
   for (const part of leaves) {
     // Every leaf, whatever share the last level kept as geometry.
     if (part.mesh.name === "grounds-litter")
       part.mesh.geometry.setDrawRange(0, Number.POSITIVE_INFINITY);
-    drawStones(readPart(part, maps), canvas, recipe, gridNormal, placed(part.mesh)).dispose();
+    drawStones(readPart(part, maps), canvas, recipe, gridNormal, placed(part.mesh), true).dispose();
   }
   const maps3 = await canvas.maps(recipe.element.name);
   const wear = (name: GroundMaterialSlot, shape: BufferGeometry): Mesh => {
@@ -919,9 +967,9 @@ async function bakeSurface(
     return mesh;
   };
   const meshes = [wear("ground", geometry)];
-  if (lod === 0 && laid.length > 0) {
-    meshes.push(wear("stones", mergeGeometries(laid)));
-    for (const piece of laid) piece.dispose();
+  for (const [slot, shapes] of worn) {
+    meshes.push(wear(slot, mergeGeometries(shapes)));
+    for (const shape of shapes) shape.dispose();
   }
   return meshes;
 }
@@ -949,6 +997,32 @@ interface IPart {
   /** One mesh of stones set side by side, whose faces are too large for a colour per corner. */
   readonly laid: boolean;
   readonly triangles: number;
+}
+
+/** The mean edge of a part's triangles in metres, over a sample of its pieces. */
+function meanEdge({ mesh }: IPart): number {
+  const { geometry } = mesh;
+  const position = geometry.getAttribute("position");
+  const { index } = geometry;
+  const triangles = Math.floor((index?.count ?? position.count) / 3);
+  const ids = placed(mesh);
+  const [matrix, world] = [new Matrix4(), new Matrix4()];
+  const corners = [new Vector3(), new Vector3(), new Vector3()] as const;
+  let [sum, count] = [0, 0];
+  for (let i = 0; i < ids.length; i += Math.ceil(ids.length / 40)) {
+    if ((mesh as InstancedMesh).isInstancedMesh)
+      (mesh as InstancedMesh).getMatrixAt(ids[i] as number, matrix);
+    world.multiplyMatrices(mesh.matrixWorld, matrix);
+    for (let t = 0; t < triangles; t += Math.ceil(triangles / 400)) {
+      corners.forEach((corner, k) => {
+        const v = index ? index.getX(t * 3 + k) : t * 3 + k;
+        corner.fromBufferAttribute(position, v).applyMatrix4(world);
+      });
+      sum += corners[0].distanceTo(corners[1]) + corners[1].distanceTo(corners[2]);
+      count += 2;
+    }
+  }
+  return sum / Math.max(1, count);
 }
 
 const UNPLACED = new Matrix4();
@@ -1010,7 +1084,8 @@ function collectParts(ground: IGround, far: boolean, stones: boolean): IPart[] {
         // Fallen leaves are the two-sided mesh among the stones.
         const leaves = stones && !loose && side === DoubleSide;
         const laid = stones && !loose && !leaves && geometry.hasAttribute("color");
-        parts.push({ laid, loose, mesh, slot: leaves ? "litter" : slotOf(mesh), triangles });
+        const slot = leaves ? "litter" : laid ? "stones" : slotOf(mesh);
+        parts.push({ laid, loose, mesh, slot, triangles });
       }
     }
     for (const child of node.children) visit(child);
@@ -1079,6 +1154,12 @@ function largestPieces(
     kept.push(...piece.corners);
   }
   return kept;
+}
+
+/** A part whose pieces wear the tile's texture, and the share of them kept as geometry. */
+interface IWornPart {
+  readonly part: IPart;
+  readonly share: number;
 }
 
 interface IPartReader {
@@ -1310,17 +1391,18 @@ function bakePart(
 }
 
 /**
- * Draws a mesh of laid stones into the tile's textures from above, and returns it with the
+ * Draws the `ids` instances of a mesh of stones into the tile's textures from above, and returns it with the
  * coordinates that find each stone there. `flat` gives the normal of the mesh that will wear the
- * texture when the stones themselves are left out. `leaves` are the
- * instances of a mesh of leaves, which also shows the ones that lie face down.
+ * texture when the stones themselves are left out. `leaves` also
+ * shows the ones that lie face down.
  */
 function drawStones(
   { corner, corners, inputs, normal, point, shade }: IPartReader,
   canvas: Canvas,
   { offset, size }: IGroundRecipe,
   flat: ((u: number, v: number) => Vector3) | undefined,
-  leaves?: readonly number[],
+  ids: readonly number[],
+  leaves = false,
 ): BufferGeometry {
   const { height: h, high, width: w } = canvas;
   const read = new Map<number, { index: number; fin: Float64Array }>();
@@ -1340,7 +1422,7 @@ function drawStones(
     }
     return known.index;
   };
-  const index = (leaves ?? [0]).flatMap((id) => corners.map(place(id)));
+  const index = ids.flatMap((id) => corners.map(place(id)));
   const fins = [...read.values()].map(({ fin }) => fin);
   const px = (i: number) => (uv[i * 2] as number) * w - 0.5;
   const py = (i: number) => (uv[i * 2 + 1] as number) * h - 0.5;
@@ -1471,6 +1553,16 @@ export async function* buildGround(
       if (part.triangles < SMALL_PART && lod < 2) return recipe.dressing ?? 1;
       return (recipe.dressing ?? fit) * (LOD_DRESSING[lod] as number);
     };
+    // One colour per corner is enough while a corner is no farther from the next than two texels.
+    const texel = Math.max(...recipe.size) / recipe.resolution;
+    const coarse = new Set(
+      [...near, ...far].filter(
+        (part) =>
+          part.laid ||
+          (/stones|fragments|metal/u.test(part.slot) && meanEdge(part) > WORN_TEXELS * texel),
+      ),
+    );
+    const wears = (part: IPart) => coarse.has(part);
     for (const lod of lods) {
       const group = new Group();
       group.name = recipe.filename;
@@ -1480,13 +1572,13 @@ export async function* buildGround(
         source: `https://github.com/maxliebscher/GroundsJS/tree/${GROUNDS_REVISION}`,
         attribution: "GroundsJS by Max Liebscher, Apache-2.0, baked by ThreeNative",
       };
-      const laid = near.filter((part) => part.laid);
+      const worn = near.filter(wears).map((part) => ({ part, share: shareOf(part, 0) }));
       const leaves = near.filter(({ slot }) => slot === "litter");
-      group.add(...(await bakeSurface(field, fragment, material, recipe, lod, laid, leaves, maps)));
+      group.add(...(await bakeSurface(field, fragment, material, recipe, lod, worn, leaves, maps)));
       const buckets = new Map<GroundMaterialSlot, IBucket>();
       for (const part of lod === 0 ? near : far) {
         const share = shareOf(part, lod);
-        if (part.laid || share <= 0) continue;
+        if (share <= 0 || wears(part)) continue;
         let bucket = buckets.get(part.slot);
         if (!bucket) {
           bucket = {
