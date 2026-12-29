@@ -2,16 +2,26 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { Matrix4, Object3D } from "three";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   BILLBOARD_FACE_HOOK,
   COPY_MATRIX_WORLD_HOOK,
+  FILL_SPRITES_HOOK,
   GROUND_SNAP_APPLY_HOOK,
   LOCAL_TRS_HOOK,
+  MERGE_UPDATE_RANGE_HOOK,
+  SIGHT_BOXES_HOOK,
+  SIGHT_CLEAR_HOOK,
+  SIGHT_GROUND_HOOK,
+  SIGHT_GROUPS_HOOK,
   SPHERE_BOUNDS_BUILD_HOOK,
+  WORLD_POSITIONS_ATTACH_HOOK,
+  WORLD_POSITIONS_HOOK,
   billboardFace,
   copyMatrixWorld,
+  engineHook,
+  fillSprites,
   hasCopyMatrixWorldHook,
   localTrs,
 } from "../src/engine-hooks.js";
@@ -26,8 +36,18 @@ describe("the engine's world-matrix hook", () => {
     expect(definition).toContain(`b.methods["${BILLBOARD_FACE_HOOK}"]`);
     expect(definition).toContain(`b.methods["${SPHERE_BOUNDS_BUILD_HOOK}"]`);
     expect(definition).toContain(`b.methods["${GROUND_SNAP_APPLY_HOOK}"]`);
+    expect(definition).toContain(`b.methods["${WORLD_POSITIONS_HOOK}"]`);
+    expect(definition).toContain(`b.methods["${WORLD_POSITIONS_ATTACH_HOOK}"]`);
+    for (const hook of [SIGHT_BOXES_HOOK, SIGHT_GROUPS_HOOK, SIGHT_GROUND_HOOK, SIGHT_CLEAR_HOOK])
+      expect(definition).toContain(`b.methods["${hook}"]`);
+    expect(definition).toContain(`b.methods["${FILL_SPRITES_HOOK}"]`);
     const adapter = readFileSync(path.join(RUNTIME, "adapters/v8/math/entry.js"), "utf8");
     expect(adapter).toContain(`prototype?.${COPY_MATRIX_WORLD_HOOK}`);
+  });
+
+  it("should name the instance range hook as the geometry binding defines it", () => {
+    const geometry = readFileSync(path.join(RUNTIME, "engine/abi/bindings_geometry.cpp"), "utf8");
+    expect(geometry).toContain(`b.methods["${MERGE_UPDATE_RANGE_HOOK}"]`);
   });
 
   it("should leave an object without the hook to read matrixWorld itself", () => {
@@ -35,6 +55,18 @@ describe("the engine's world-matrix hook", () => {
     expect(hasCopyMatrixWorldHook(plain)).toBe(false);
     expect(copyMatrixWorld(plain, new Matrix4())).toBe(false);
     expect(billboardFace(plain, new Object3D(), 0)).toBe(false);
+  });
+
+  it("should report one error when the engine runs without a method, and none on plain three.js", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(engineHook(new Object3D(), SIGHT_CLEAR_HOOK)).toBeUndefined();
+    expect(error).not.toHaveBeenCalled();
+    const owned = Object.assign(new Object3D(), { [COPY_MATRIX_WORLD_HOOK]: () => {} });
+    engineHook(owned, SIGHT_CLEAR_HOOK);
+    engineHook(owned, SIGHT_CLEAR_HOOK);
+    expect(error).toHaveBeenCalledOnce();
+    expect(error.mock.calls[0]?.[0]).toContain(`TN_ENGINE_HOOK_MISSING ${SIGHT_CLEAR_HOOK}`);
+    error.mockRestore();
   });
 
   it("should call the hook with the object as receiver", () => {
@@ -51,6 +83,50 @@ describe("the engine's world-matrix hook", () => {
     expect(copyMatrixWorld(owner, target)).toBe(true);
     expect(receiver).toBe(owner);
     expect(target.elements.slice(12, 15)).toEqual([1, 2, 3]);
+  });
+
+  it("should invoke __tnFillSprites with the receiver and its arguments", () => {
+    const mesh = new Object3D();
+    const seen: unknown[] = [];
+    const records = new Float32Array(9);
+    const camera = new Float64Array(12);
+    const light = new Float64Array(2);
+    const cell = {};
+    const lightAttribute = {};
+    Object.assign(mesh, {
+      [FILL_SPRITES_HOOK](this: unknown, ...args: unknown[]) {
+        seen.push(this, ...args);
+      },
+    });
+    expect(
+      fillSprites(
+        mesh,
+        records,
+        1,
+        2,
+        3,
+        true,
+        camera,
+        light,
+        cell as never,
+        lightAttribute as never,
+      ),
+    ).toBe(true);
+    expect(seen).toEqual([mesh, records, 1, 2, 3, true, camera, light, cell, lightAttribute]);
+    expect(
+      fillSprites(
+        new Object3D(),
+        records,
+        1,
+        2,
+        3,
+        true,
+        camera,
+        light,
+        cell as never,
+        lightAttribute as never,
+      ),
+    ).toBe(false);
   });
 
   it("should invoke __tnBillboardFace with receiver, camera, and lock axis", () => {

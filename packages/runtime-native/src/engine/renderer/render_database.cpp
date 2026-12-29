@@ -3274,6 +3274,9 @@ void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera
                            eye.distanceTo(residencyEye_) > residency::reach / 2 || !store.residencyEnabled;
     if (immediate || !residencyCursor_) {
         demands_.clear();
+        grows_.clear();  // this pass asks again
+        if (immediate) waiting_.clear();
+        ++residencyPass_;
         for (const auto id : residencyLate_)
             if (const auto found = residencyById_.find(id); found != residencyById_.end()) found->second.late = false;
         residencyLate_.clear();
@@ -3300,12 +3303,14 @@ void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera
         pin(world->backgroundTexture.get());
     }
     for (const auto& node : renderer.postTextureNodes_) pin(static_cast<const Texture*>(node->textureObject().get()));
-    std::vector<MapDemand*> grows;
+    const auto shown = [](const Mesh& mesh) {
+        for (const auto* node = static_cast<const Object3D*>(&mesh); node; node = node->parent)
+            if (!node->visible()) return false;
+        return true;
+    };
     const auto measure = [&](Mesh& mesh) {
         if (!mesh.material && mesh.materials.empty()) return;
-        bool visible = true;
-        for (auto* node = static_cast<Object3D*>(&mesh); node; node = node->parent)
-            if (!node->visible()) { visible = false; break; }
+        const bool visible = shown(mesh);
         // The normal matrix walk prunes a hidden subtree until the frame it shows.
         if (!visible) mesh.updateWorldMatrix(true, false);
         const auto visit = [&](const std::shared_ptr<Material>& material) {
@@ -3347,6 +3352,8 @@ void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera
                 distance = eye.distanceTo(sphere.center);
                 densities = &uvDensity(*mesh.geometry, budget);
             }
+            if (!(scale > 0)) sphere = Sphere(Vector3(), std::numeric_limits<double>::infinity());  // it can be anywhere
+            const bool seen = visible && (!mesh.frustumCulled || frustum_.intersectsSphere(sphere));
             const auto use = [&](const std::shared_ptr<const Texture>& map, double repeat) {
                 if (!map) return;
                 const auto id = map->ident.value();
@@ -3367,8 +3374,20 @@ void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera
                 while (level && ((map->width() | map->height()) & ((1u << level) - 1))) --level;
                 if (level < demand.wanted || (level == demand.wanted && distance - sphere.radius < demand.distance))
                     demand.distance = distance - sphere.radius;
-                if (level < record.base && (demand.wanted >= record.base || revealed) && record.version == map->version())
-                    grows.push_back(&demand);
+                if (level < record.base && record.version == map->version()) {
+                    // The level before the last is the spare one: the picture does not read it yet.
+                    const bool coarse = record.base > (level ? level + 1 : 0);
+                    const bool urgent = !store.residencyEnabled || (coarse && seen);
+                    if (coarse && !urgent) waiting_[mesh.id()] = {sphere, residencyPass_};
+                    if (demand.wanted >= record.base || revealed || urgent) {
+                        auto& grow = grows_[id];
+                        grow.source = map;
+                        grow.wanted = std::min(grow.wanted, level);
+                        grow.distance = demand.distance;
+                        grow.visible |= visible;
+                        grow.urgent |= urgent;
+                    }
+                }
                 demand.add(level);
             };
             // A shadow pass sees an alpha-tested caster from the light, not from the camera.
@@ -3414,23 +3433,49 @@ void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera
         for (const auto id : residencyTouched_) changedMesh(id);
     }
     residencyTouched_.clear();
+    if (!immediate && !waiting_.empty()) {
+        // A turn or a reveal brought it into the picture: its maps do not wait for their turn.
+        std::vector<uint64_t> entered;
+        std::erase_if(waiting_, [&](const auto& entry) {
+            if (!frustum_.intersectsSphere(entry.second.sphere)) return false;
+            const auto found = residencyById_.find(entry.first);
+            if (found == residencyById_.end()) return true;
+            if (!shown(*found->second.mesh)) return false;
+            entered.push_back(entry.first);
+            return true;
+        });
+        for (const auto id : entered) measureId(id);
+    }
     for (; residencyCursor_ < end; ++residencyCursor_) measureId(residencyMeshes_[residencyCursor_]);
 
-    // A new fine demand is actionable immediately. Shrinking needs every user in the pass.
-    std::sort(grows.begin(), grows.end(), [](auto a, auto b) {
-        return a->visible != b->visible ? a->visible : a->distance < b->distance;
-    });
-    const auto uploadStart = Clock::now();
-    for (auto* demand : grows) {
-        if (!demand->visible && store.residencyEnabled && Clock::now() - uploadStart > std::chrono::milliseconds(2))
-            break;
-        if (auto map = demand->source.lock()) {
-            auto& record = store.records.at(map->ident.value());
-            if (record.base > demand->wanted) renderer.resizeMap(record, *map, demand->wanted);
+    // What the picture reads now grows now. The rest goes a few maps in each frame: after a film cut it is hundreds
+    // of maps, and all of them at once stop the game for a third of a second.
+    // Shrinking needs every user in the pass.
+    if (!grows_.empty()) {
+        std::vector<std::pair<uint64_t, MapGrow*>> order;
+        order.reserve(grows_.size());
+        for (auto& [id, grow] : grows_) order.emplace_back(id, &grow);
+        std::sort(order.begin(), order.end(), [](const auto& x, const auto& y) {
+            const auto &a = *x.second, &b = *y.second;
+            if (a.urgent != b.urgent) return a.urgent;
+            if (a.visible != b.visible) return a.visible;
+            return a.distance != b.distance ? a.distance < b.distance : x.first < y.first;
+        });
+        uint64_t sent = 0;
+        for (const auto& [id, grow] : order) {
+            if (!grow->urgent && sent >= residency::growBytes) break;
+            const auto map = grow->source.lock();
+            const auto it = store.records.find(id);
+            if (map && it != store.records.end() && it->second.base > grow->wanted && it->second.version == map->version()) {
+                sent += uint64_t(map->width()) * map->height() * map->bytesPerTexel();
+                renderer.resizeMap(it->second, *map, grow->wanted);
+            }
+            grows_.erase(id);
         }
     }
     if (end < residencyMeshes_.size()) return;
     residencyCursor_ = 0;
+    std::erase_if(waiting_, [&](const auto& entry) { return entry.second.pass != residencyPass_; });
     using Record = Renderer::MaterialTexture;
     // Each swap costs one record of the draw lists, so many go together.
     const unsigned room = now - store.shrunk >= 0.5 ? 32 : 0;

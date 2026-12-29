@@ -89,7 +89,7 @@ target_include_directories(tn_engine_foundation PUBLIC ${CMAKE_CURRENT_SOURCE_DI
 add_library(tn_engine_scene STATIC src/engine/scene/object3d.cpp src/engine/scene/camera.cpp
     src/engine/scene/nodes.cpp src/engine/scene/raycaster.cpp src/engine/scene/geometry.cpp src/engine/scene/geometries.cpp src/engine/scene/curves.cpp src/engine/scene/shape_utils.cpp
     src/engine/scene/material.cpp src/engine/scene/lights.cpp src/engine/scene/static_transform.cpp
-    src/engine/scene/projected_cull.cpp src/engine/scene/pose_history.cpp)
+    src/engine/scene/projected_cull.cpp src/engine/scene/pose_history.cpp src/engine/scene/sprite_batch.cpp src/engine/scene/sight_field.cpp)
 tn_native_engine_target(tn_engine_scene)
 if(EMSCRIPTEN)
     # The web engine ships under a 4 MiB budget (native-engine-wasm action). The ray BVH (PRD-752) and
@@ -164,7 +164,8 @@ if(EMSCRIPTEN)
     set_source_files_properties(src/engine/shader/ir.cpp src/engine/shader/wgsl.cpp src/engine/shader/package.cpp
         src/engine/shader/output.cpp src/engine/shader/tonemap.cpp
         src/engine/shader/graph/graph.cpp src/engine/shader/graph/serialized.cpp
-        src/engine/shader/graph/post_effects.cpp src/engine/shader/standard.cpp PROPERTIES COMPILE_OPTIONS "-Oz")
+        src/engine/shader/graph/post_effects.cpp src/engine/shader/standard.cpp
+        src/engine/shader/sprite.cpp PROPERTIES COMPILE_OPTIONS "-Oz")
 endif()
 
 # meshoptimizer's decoders for EXT/KHR_meshopt_compression (provisioned by download-deps): MIT, three
@@ -273,7 +274,9 @@ if(EMSCRIPTEN)
     set_source_files_properties(src/engine/renderer/device_state.cpp src/engine/renderer/package_loader.cpp
         src/engine/renderer/pipeline_cache.cpp src/engine/renderer/renderer_program.cpp
         src/engine/renderer/shadows/shadow_lod_auto.cpp
-        src/engine/renderer/shadows/virtual/gpu_pages.cpp src/engine/renderer/probes/capture.cpp PROPERTIES COMPILE_OPTIONS "-Os")
+        src/engine/renderer/shadows/virtual/gpu_pages.cpp src/engine/renderer/probes/capture.cpp
+        src/engine/renderer/post/traa.cpp src/engine/renderer/post/effects.cpp
+        src/engine/renderer/render_target_pass.cpp PROPERTIES COMPILE_OPTIONS "-Os")
     # PRD-532: the same renderer over the browser's WebGPU through Dawn's emdawnwebgpu port, whose
     # webgpu.h is Dawn's. No host services: nothing here may assume a native driver.
     tn_engine_renderer_target()
@@ -650,6 +653,7 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_abi_geometry_shapes=geometry_shapes
     native_engine_abi_typed_bytes=typed_bytes
     native_engine_abi_attribute_fields_copy=attribute_fields_copy
+    native_engine_abi_attribute_update_range_merge=attribute_update_range_merge
     native_engine_abi_array_offset=array_offset
     native_engine_abi_tsl_matrix_columns=tsl_matrix_columns
     native_engine_abi_data_texture_bytes=data_texture_bytes
@@ -663,6 +667,9 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_abi_instanced_matrix_read=instanced_matrix_read
     native_engine_abi_hidden_rig_waits=hidden_rig_waits
     native_engine_abi_sphere_bounds=sphere_bounds
+    native_engine_abi_world_positions=world_positions
+    native_engine_abi_sight_field=sight_field
+    native_engine_abi_fill_sprites=fill_sprites
     native_engine_abi_static_watch=static_watch
     native_engine_abi_geometry_index_null=geometry_index_null
     native_engine_abi_world_space_conversions=world_space_conversions
@@ -1305,6 +1312,8 @@ if(EMSCRIPTEN)
     # PRD-573 slice 7: the browser host a web game gets under `engine: "threenative"`, an ES module beside
     # its .wasm in build/web/. Outside the default set: build it with `--target tn-native-engine-web`.
     add_executable(tn-native-engine-web EXCLUDE_FROM_ALL src/engine/wasm/web_host.cpp)
+    # A few calls per frame, the rest is load time: size first, for LIMITS.webEngineBytes.
+    set_source_files_properties(src/engine/wasm/web_host.cpp PROPERTIES COMPILE_OPTIONS "-Os")
     target_link_libraries(tn-native-engine-web PRIVATE tn_engine_abi tn_engine_renderer)
     if(TARGET tn_engine_gltf AND NOT TARGET tn_engine_meshopt)
         # The web bake emits meshopt geometry for this engine (create-threenative webRuntimeDecoders),

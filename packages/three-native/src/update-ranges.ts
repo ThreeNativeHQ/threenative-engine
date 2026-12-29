@@ -24,6 +24,25 @@ const MUTATORS = new Set([
 
 const UPLOAD_RANGES = Symbol("tnUploadRanges");
 
+const MERGE_UPDATE_RANGE = "__tnMergeUpdateRange";
+
+interface IMergeableRange {
+  start: number;
+  count: number;
+}
+
+/** Adds a range, widening the last one when the two touch or overlap, as core's addRange does. */
+function mergeRange(ranges: IMergeableRange[], start: number, count: number): void {
+  const last = ranges[ranges.length - 1];
+  if (last === undefined || start > last.start + last.count || start + count < last.start) {
+    ranges.push({ start, count });
+    return;
+  }
+  const newStart = Math.min(last.start, start);
+  last.count = Math.max(last.start + last.count, start + count) - newStart;
+  last.start = newStart;
+}
+
 /**
  * The `{ start, count }` element ranges the attribute's next upload sends, or none for the whole array,
  * as three's `WebGPUAttributeUtils.updateAttribute` reads `updateRanges`. Malformed engine JSON throws.
@@ -71,6 +90,7 @@ export function withUpdateRanges(
   const proto = prototype as {
     addUpdateRange?: (start: number, count: number) => unknown;
     clearUpdateRanges?: () => unknown;
+    [MERGE_UPDATE_RANGE]?: (start: number, count: number) => unknown;
   };
   const engineClear = proto.clearUpdateRanges;
   const engineAdd = proto.addUpdateRange;
@@ -88,6 +108,7 @@ export function withUpdateRanges(
     return result;
   };
   const proxies = new WeakMap<object, IRange[]>();
+  const merged = new WeakMap<object, (start: number, count: number) => void>();
   proto.clearUpdateRanges = function (this: object) {
     if (texture) return engineClear.call(this);
     const result = clear.call(this);
@@ -100,6 +121,18 @@ export function withUpdateRanges(
     emptied.delete(this);
     return result;
   };
+  const engineMerge = proto[MERGE_UPDATE_RANGE];
+  if (typeof engineMerge === "function") {
+    proto[MERGE_UPDATE_RANGE] = function (this: object, start: number, count: number) {
+      const result = engineMerge.call(this, start, count);
+      emptied.delete(this);
+      const held = known.get(this);
+      if (held?.at === uploads) mergeRange(held.ranges, start, count);
+      else known.delete(this);
+      merged.get(this)?.(start, count);
+      return result;
+    };
+  }
   // The ranges the engine's next upload sends, as one getter read: no proxy, no parse when empty.
   Object.defineProperty(prototype, UPLOAD_RANGES, {
     configurable: true,
@@ -251,6 +284,13 @@ export function withUpdateRanges(
           },
         });
       }
+      merged.set(this, (start: number, count: number) => {
+        mergeRange(target, start, count);
+        if (texture) return;
+        const native = JSON.parse(mirror) as IRange[];
+        mergeRange(native, start, count);
+        mirror = serialize(native);
+      });
       proxies.set(this, proxy);
       return proxy;
     },

@@ -1997,7 +1997,7 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
             Object.defineProperty(owner, "needsUpdate", { configurable: true, set(value) {
                 if (value === true) {
                     refresh();
-                    if (!texture || JSON.stringify(target, ["count", "start"]) !== snapshot) write();
+                    if (JSON.stringify(target, ["count", "start"]) !== snapshot) write();
                 }
                 update.call(owner, value);
             } });

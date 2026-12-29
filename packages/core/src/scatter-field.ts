@@ -151,7 +151,9 @@ const normal = new Vector3();
  * loaded. Thinning is a plain instance count: the ring's tiles hold instances in the seeded shuffle
  * order, so any prefix covers the tile evenly and the far edge keeps a share of them. Tiles under
  * `mergeBelow` instances share one mesh per part and level, gathered again only when one of them
- * changes, so a sparse field costs a few draws and not a few per tile.
+ * changes, so a sparse field costs a few draws and not a few per tile. Each field builds at least
+ * one tile per update, whatever its budget, so `ScatterField3D.inTurns(groups)` updates one field
+ * of each group per frame.
  *
  * The field creates no colour, shading or shape: `parts` and `place` come from the game, and so does
  * every appearance constant.
@@ -257,6 +259,17 @@ export class ScatterField3D extends Group {
       pending: this.#ring.stats.pending,
       tiles: this.#ring.stats.tiles,
       visibleTiles: this.#shown.visibleTiles,
+    };
+  }
+
+  /** Each field builds at least one tile per update, whatever its budget. This updates one field of each group per frame. */
+  static inTurns(
+    groups: readonly (readonly Pick<ScatterField3D, "update">[])[],
+  ): (follow: Vector3) => void {
+    let frame = 0;
+    return (follow) => {
+      for (const fields of groups) fields[frame % fields.length]?.update(follow);
+      frame++;
     };
   }
 

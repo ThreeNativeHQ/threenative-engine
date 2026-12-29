@@ -92,6 +92,7 @@ public:
     [[nodiscard]] uint32_t version() const { return store->version(); }
     void setNeedsUpdate() { store->needsUpdate(); }
     void addUpdateRange(uint64_t start, uint64_t count) { store->addUpdateRange(start, count); }
+    void mergeUpdateRange(uint64_t start, uint64_t count) { store->mergeUpdateRange(start, count); }
     void clearUpdateRanges() { store->clearUpdateRanges(); }
     [[nodiscard]] std::span<const UpdateRange> updateRanges() const { return store->updateRanges(); }
 

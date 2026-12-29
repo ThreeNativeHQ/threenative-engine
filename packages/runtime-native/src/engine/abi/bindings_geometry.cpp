@@ -522,6 +522,14 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
         as<BufferAttribute>(self)->addUpdateRange(start, count);
         return Value::undefined();
     };
+    b.methods["__tnMergeUpdateRange"] = [](void* self, const Args& a, Store&) {
+        const uint64_t start = jsIndex(a.at(0));
+        const uint64_t count = jsIndex(a.at(1));
+        if (start == UINT64_MAX || count == UINT64_MAX)
+            throw Unsupported{"__tnMergeUpdateRange takes a non-negative integer start and count"};
+        as<BufferAttribute>(self)->mergeUpdateRange(start, count);
+        return Value::undefined();
+    };
     b.methods["clearUpdateRanges"] = [](void* self, const Args&, Store&) {
         as<BufferAttribute>(self)->clearUpdateRanges();
         return Value::undefined();

@@ -10,6 +10,7 @@ import {
   Vector3,
 } from "three";
 import { copyAssetProvenance } from "./asset-provenance.js";
+import { mergeUpdateRange } from "./engine-hooks.js";
 import { type IInstancedLodOptions, attachInstancedLod } from "./instanced-batch-lod.js";
 import { pooledMesh } from "./render/mesh-pool.js";
 import { addRange } from "./world-gpu-types.js";
@@ -351,7 +352,7 @@ function markInstances(a: InstancedBufferAttribute, index: number | undefined, c
   if (index === undefined) {
     a.clearUpdateRanges();
     if (!count) return;
-    a.addUpdateRange(0, count * width);
+    if (!mergeUpdateRange(a, 0, count * width)) a.addUpdateRange(0, count * width);
   } else {
     addRange(a, index * width, width);
   }
