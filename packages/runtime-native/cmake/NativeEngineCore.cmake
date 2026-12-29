@@ -164,7 +164,8 @@ if(EMSCRIPTEN)
     set_source_files_properties(src/engine/shader/ir.cpp src/engine/shader/wgsl.cpp src/engine/shader/package.cpp
         src/engine/shader/output.cpp src/engine/shader/tonemap.cpp
         src/engine/shader/graph/graph.cpp src/engine/shader/graph/serialized.cpp
-        src/engine/shader/graph/post_effects.cpp src/engine/shader/standard.cpp PROPERTIES COMPILE_OPTIONS "-Oz")
+        src/engine/shader/graph/post_effects.cpp src/engine/shader/standard.cpp
+        src/engine/shader/sprite.cpp PROPERTIES COMPILE_OPTIONS "-Oz")
 endif()
 
 # meshoptimizer's decoders for EXT/KHR_meshopt_compression (provisioned by download-deps): MIT, three
@@ -273,7 +274,9 @@ if(EMSCRIPTEN)
     set_source_files_properties(src/engine/renderer/device_state.cpp src/engine/renderer/package_loader.cpp
         src/engine/renderer/pipeline_cache.cpp src/engine/renderer/renderer_program.cpp
         src/engine/renderer/shadows/shadow_lod_auto.cpp
-        src/engine/renderer/shadows/virtual/gpu_pages.cpp src/engine/renderer/probes/capture.cpp PROPERTIES COMPILE_OPTIONS "-Os")
+        src/engine/renderer/shadows/virtual/gpu_pages.cpp src/engine/renderer/probes/capture.cpp
+        src/engine/renderer/post/traa.cpp src/engine/renderer/post/effects.cpp
+        src/engine/renderer/render_target_pass.cpp PROPERTIES COMPILE_OPTIONS "-Os")
     # PRD-532: the same renderer over the browser's WebGPU through Dawn's emdawnwebgpu port, whose
     # webgpu.h is Dawn's. No host services: nothing here may assume a native driver.
     tn_engine_renderer_target()
@@ -1309,6 +1312,8 @@ if(EMSCRIPTEN)
     # PRD-573 slice 7: the browser host a web game gets under `engine: "threenative"`, an ES module beside
     # its .wasm in build/web/. Outside the default set: build it with `--target tn-native-engine-web`.
     add_executable(tn-native-engine-web EXCLUDE_FROM_ALL src/engine/wasm/web_host.cpp)
+    # A few calls per frame, the rest is load time: size first, for LIMITS.webEngineBytes.
+    set_source_files_properties(src/engine/wasm/web_host.cpp PROPERTIES COMPILE_OPTIONS "-Os")
     target_link_libraries(tn-native-engine-web PRIVATE tn_engine_abi tn_engine_renderer)
     if(TARGET tn_engine_gltf AND NOT TARGET tn_engine_meshopt)
         # The web bake emits meshopt geometry for this engine (create-threenative webRuntimeDecoders),
