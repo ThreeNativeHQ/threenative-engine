@@ -1949,17 +1949,15 @@ export async function bakeNarva(options: IBakeNarvaOptions): Promise<IEnvironmen
  * @situation tileable PBR ground texture with normal and roughness maps
  * @situation wet, worn, mossy, muddy, snowy, frosty or leaf-covered ground
  * @situation wooden floorboards, parquet, terrazzo, mosaic or tread plate floor
- * @alias ground material
- * @alias floor texture
- * @alias paving stones
- * @alias asphalt road surface
+ * @situation ground material or floor texture: paving stones, asphalt road surface, gravel, dirt
  * @constraint `environmentElements({ kind: "ground" })` lists every id; +Y is up and the tile is centred on its origin
  * @constraint neighbours tile without a seam: bake each with `offset` one `size` apart; laid stones (`stones-*`) have no offset
+ * @constraint a ground that cannot show `wear` or `wetness` rejects it by name; `seed` moves litter and growth only, so a ground with neither is the same for every seed
  * @constraint LOD 0 can carry 60 000 triangles of stones and blades; lower `dressing` or use a later LOD for wide areas
  * @constraint an override in `materials` names a slot from the bake's `materialSlots` and must exist in at least one LOD
  * @requires npm i -D @threenative/procedural-environment
  * @example await bakeGround({ ground: "cobbles", seed: 1, lods: [0, 1, 2], out: "assets/ground" });
- * @example await bakeGround({ ground: "gravel", wetness: 0.6, weather: { moss: 0.4 }, litter: "autumn", out: "assets/ground" });
+ * @example await bakeGround({ ground: "cobbles", wetness: 0.6, weather: { moss: 0.4 }, litter: "autumn", out: "assets/ground" });
  */
 export async function bakeGround(options: IBakeGroundOptions): Promise<IEnvironmentBake[]> {
   const { lods = [0], materials, out, seed = 1 } = options;

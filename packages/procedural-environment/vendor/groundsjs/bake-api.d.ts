@@ -35,6 +35,9 @@ export interface IGroundSurface {
   readonly step: { readonly kind: string; readonly material: string; readonly hard: boolean };
   /** Set when the surface reads the donor's gravel or lawn maps. */
   readonly maps?: unknown;
+  /** Its shader: the function that paints it, and the helpers that function calls. */
+  readonly glsl: string;
+  readonly pars?: string;
 }
 
 export interface IGroundTextures {
@@ -82,6 +85,7 @@ export function getSurface(name: string): IGroundSurface;
 export function surfaceNames(): string[];
 export const groundPresets: Readonly<Record<string, IGroundSurfaceOptions>>;
 export const HASH_GLSL: string;
+export function swellNoise(x: number, z: number, salt: number): number;
 export function hash4(i: number, j: number, salt: number): readonly number[];
 export function readRecipe(
   source: string,

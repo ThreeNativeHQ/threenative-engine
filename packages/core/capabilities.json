@@ -20120,14 +20120,15 @@
 "symbol": "bakeFrontier"
 },
 {
-"aliases": ["ground material", "floor texture", "paving stones", "asphalt road surface"],
+"aliases": [],
 "constraints": [
 "`environmentElements({ kind: \"ground\" })` lists every id; +Y is up and the tile is centred on its origin",
 "neighbours tile without a seam: bake each with `offset` one `size` apart; laid stones (`stones-*`) have no offset",
+"a ground that cannot show `wear` or `wetness` rejects it by name; `seed` moves litter and growth only, so a ground with neither is the same for every seed",
 "LOD 0 can carry 60 000 triangles of stones and blades; lower `dressing` or use a later LOD for wide areas",
 "an override in `materials` names a slot from the bake's `materialSlots` and must exist in at least one LOD"
 ],
-"example": "await bakeGround({ ground: \"cobbles\", seed: 1, lods: [0, 1, 2], out: \"assets/ground\" });\nawait bakeGround({ ground: \"gravel\", wetness: 0.6, weather: { moss: 0.4 }, litter: \"autumn\", out: \"assets/ground\" });",
+"example": "await bakeGround({ ground: \"cobbles\", seed: 1, lods: [0, 1, 2], out: \"assets/ground\" });\nawait bakeGround({ ground: \"cobbles\", wetness: 0.6, weather: { moss: 0.4 }, litter: \"autumn\", out: \"assets/ground\" });",
 "importPath": "@threenative/procedural-environment",
 "kind": "function",
 "overrides": [],
@@ -20157,7 +20158,8 @@
 "cobblestone street, gravel path, muddy tractor track, forest floor, snowy or sandy ground",
 "tileable PBR ground texture with normal and roughness maps",
 "wet, worn, mossy, muddy, snowy, frosty or leaf-covered ground",
-"wooden floorboards, parquet, terrazzo, mosaic or tread plate floor"
+"wooden floorboards, parquet, terrazzo, mosaic or tread plate floor",
+"ground material or floor texture: paving stones, asphalt road surface, gravel, dirt"
 ],
 "summary": "Bake a tile of ground to GLBs, one per level of detail: gravel, sand, snow, mud, forest floor, soil, lawn, cobbles, asphalt, concrete, slabs, tiles, planks, parquet, tram tracks, crossings, lava and ice. Each GLB is standard PBR: colour, normal and occlusion-roughness-metalness textures in WebP, relief as real geometry, and loose stones, leaves, moss, blades and water as their own meshes.",
 "supersedes": [],

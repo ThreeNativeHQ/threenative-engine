@@ -96,6 +96,40 @@ describe("the shader compiler", () => {
       expect([...out.subarray(0, 4)]).toEqual(hash4(x, y, 22));
     }
   });
+
+  it("reads texture2D at the mip its texel spans, so fine grain does not alias", () => {
+    const recipe = readRecipe(
+      "uniform sampler2D grain;\nvoid main(){ value = texture2D(grain, at).r; }",
+      {},
+    );
+    const fill = (width: number, value: (x: number) => number) => ({
+      data: Float32Array.from({ length: width * width * 4 }, (_, i) =>
+        value(Math.floor(i / 4) % width),
+      ),
+      height: width,
+      width,
+    });
+    const program = compileGround(
+      recipe,
+      (recipe.functions.get("main") as { body: readonly { op: string }[] }).body,
+      [
+        { name: "at", type: "vec2" },
+        { name: "value", type: "float" },
+      ],
+      [{ name: "value", type: "float" }],
+      new Map(),
+      { grain: { levels: [fill(4, (x) => x % 2), fill(2, () => 0.5)], repeat: true } },
+      8,
+    );
+    const out = new Float64Array(1);
+    const row = [0, 1, 2, 3].map((column) => {
+      program.at(GROUND_SCAN, column, 0, 1, 1);
+      // Two texels of the 4 px grain for each texel baked.
+      program.run(Float64Array.of(column / 2 + 0.125, 0.125, 0), out);
+      return out[0];
+    });
+    expect(row.slice(1)).toEqual([0.5, 0.5, 0.5]);
+  });
 });
 
 describe("the ground catalog", () => {
@@ -187,12 +221,61 @@ describe("bakeGround writes a standard PBR tile", () => {
   });
 
   it("keeps the two-sided leaves that lie on laid stones", async () => {
-    const lane = await bake({ dressing: 0, ground: "stones-lanes", lods: [0, 1], resolution: 128 });
-    expect(lane.entries.map(({ materialSlots }) => materialSlots)).toEqual([
-      ["ground", "litter", "stones"],
-      ["ground", "litter"],
-    ]);
+    const lane = await bake({
+      dressing: 0.3,
+      ground: "stones-lanes",
+      lods: [0, 1],
+      resolution: 128,
+    });
+    expect(lane.entries[0]?.materialSlots).toEqual(["fragments", "ground", "litter", "stones"]);
+    expect(lane.entries[1]?.materialSlots).toEqual(["fragments", "ground", "litter"]);
     expect((await lane.read()).material("litter").getDoubleSided()).toBe(true);
+  });
+
+  it("holds the triangle limit for rubble that the donor merges into one mesh", async () => {
+    const road = await bake({ ground: "broken-asphalt", lods: [0, 1, 2], resolution: 128 });
+    const loose = road.entries.map(
+      ({ triangles }, lod) => triangles - ([32768, 4608, 512][lod] ?? 0),
+    );
+    expect(loose[0]).toBeGreaterThan(40_000);
+    expect(loose[0]).toBeLessThanOrEqual(60_000);
+    expect(loose[1]).toBeGreaterThan(1_000);
+    expect(loose[1]).toBeLessThanOrEqual(18_000);
+    expect(loose[2]).toBe(0);
+  });
+
+  it("bakes a detail level the same in any order", async () => {
+    const options = { ground: "forest-floor", resolution: 128, size: [2, 2] } as const;
+    const alone = await bake({ ...options, lods: [0] });
+    const after = await bake({ ...options, lods: [1, 0] });
+    expect(after.entries.find(({ lod }) => lod === 0)?.triangles).toBe(alone.entries[0]?.triangles);
+  });
+
+  it.each([
+    ["forest-floor", { wear: 1 }],
+    ["forest-floor", { seed: 7 }],
+    ["wild-cobbles", { wear: 0 }],
+    ["road-slabs", { seed: 7 }],
+    ["cobbles", { wetness: 1 }],
+  ])("%s changes with %o", async (ground, change) => {
+    const options = { ground, lods: [1], resolution: 128, size: [1.5, 1.5] } as const;
+    const [plain, changed] = [await bake(options), await bake({ ...options, ...change })];
+    // The binary chunk alone: the names in the JSON always differ.
+    const content = async (tile: typeof plain) => {
+      const { bytes } = await tile.read();
+      return createHash("sha256")
+        .update(bytes.subarray(20 + bytes.readUInt32LE(12)))
+        .digest("hex");
+    };
+    expect(await content(changed)).not.toBe(await content(plain));
+  });
+
+  it.each([
+    ["terrazzo", { wear: 1 }, "no worn state"],
+    ["gravel", { wetness: 1 }, "own wetness"],
+    ["rainy-cobbles", { wetness: 1 }, "own wetness"],
+  ])("%s rejects %o, which it cannot show", async (ground, change, message) => {
+    await expect(bakeGround({ ground, out: "unused", ...change })).rejects.toThrow(message);
   });
 
   it("gives each blade a back face, so a one-sided material shows no dark half", async () => {

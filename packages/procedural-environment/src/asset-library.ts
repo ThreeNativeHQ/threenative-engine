@@ -154,12 +154,12 @@ const TEXTURES: IControl = {
   default: "scans",
 };
 
-const GROUND_SURFACES = groundModules()
-  .filter(({ type }) => type === "surface")
-  .map(({ id }) => `${groundKind}-${id}`);
-const GROUND_LITTERED = groundModules()
-  .filter(({ type }) => type !== "stones")
-  .map(({ id }) => `${groundKind}-${id}`);
+const groundsWhere = (keep: (ground: ReturnType<typeof groundModules>[number]) => boolean) =>
+  groundModules()
+    .filter(keep)
+    .map(({ id }) => `${groundKind}-${id}`);
+const GROUND_SURFACES = groundsWhere(({ type }) => type === "surface");
+const GROUND_LITTERED = groundsWhere(({ type }) => type !== "stones");
 const GROUND_WEATHER: IControl[] = groundWeatherKeys.map((key) =>
   unit(key, key.charAt(0).toUpperCase() + key.slice(1), "Weather"),
 );
@@ -207,8 +207,8 @@ const GROUND: IControl[] = [
     default: 0,
     only: GROUND_SURFACES,
   },
-  unit("wetness", "Wetness", "Condition"),
-  unit("wear", "Wear", "Condition"),
+  { ...unit("wetness", "Wetness", "Condition"), only: groundsWhere(({ wets }) => wets) },
+  { ...unit("wear", "Wear", "Condition"), only: groundsWhere(({ wears }) => wears) },
   ...GROUND_WEATHER,
   {
     key: "growth",

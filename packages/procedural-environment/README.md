@@ -571,12 +571,13 @@ lods[0].materialSlots; // ["ground", "litter", ...]
 - **Textures:** each tile holds a color map, a normal map and one occlusion, roughness and metalness
   map in WebP. The relief is geometry. The light direction is not baked in.
 - **Loose pieces:** stones, clods, leaves, moss, blades and water are separate meshes with vertex
-  colors. LOD 0 keeps at most 60 000 of their triangles, LOD 1 keeps 30 percent and LOD 2 keeps none.
-  Set `dressing` to a lower share for wide areas.
-- **Condition:** `wetness`, `wear`, 15 `weather` amounts, 10 `growth` kinds and 9 `litter` beds.
-  `scale` and `angle` change a single surface. `seed` moves the litter and growth.
-- **Weather replaces a surface default:** `forest-floor`, `volcanic`, `wild-cobbles` and `road-slabs`
-  have weather of their own. A `weather` option replaces it. A finished ground merges it.
+  colors. LOD 0 keeps at most 60 000 of their triangles, largest pieces first. LOD 1 keeps 30 percent
+  of that and LOD 2 keeps only water. Set `dressing` to a lower share for wide areas.
+- **Condition:** `wetness`, `wear`, 15 `weather` amounts, 10 `growth` kinds and 7 `litter` beds.
+  A ground that cannot show `wear` or `wetness` rejects it. `seed` moves litter and growth
+  only. `scale` and `angle` change a single surface.
+- **Own weather:** `forest-floor`, `forest-track`, `volcanic`, `wild-cobbles`, `road-slabs` and most
+  finished grounds have weather of their own. A `weather` option changes only the amounts it names.
 - **Material slots:** `ground`, `stones`, `fragments`, `litter`, `grass`, `moss`, `metal` and `water`.
   A slot can be in LOD 0 only.
 - **Baked, not live:** the result is a still model. Use `SnowField` for snow that takes footprints and

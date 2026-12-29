@@ -459,7 +459,11 @@ class Compiler {
         );
       }
       case "texture2D":
-        return sample(`lod(${x.c[0]},${y.c.join()},0);`);
+        // Picks its mip from the coordinate's own derivatives, as a fragment stage does. A vertex
+        // stage has none and reads level 0.
+        return sample(
+          `grad(${x.c[0]},${y.c.join()},${slope(y, "ddx").c.join()},${slope(y, "ddy").c.join()});`,
+        );
       case "textureLod":
         return sample(`lod(${x.c[0]},${y.c.join()},${z.c[0]});`);
       case "textureGrad":
@@ -594,9 +598,6 @@ class Compiler {
       case "continue":
         this.lines.push(`${s.op};`);
         return;
-      case "discard":
-        this.lines.push("discarded=1;");
-        return;
       case "return": {
         const v = s.value ? this.expression(s.value as IRecipeNode, scope) : undefined;
         const { out } = this.returns;
@@ -674,18 +675,18 @@ class Compiler {
       const v = scope.get(name) ?? this.globals.get(name);
       for (let i = 0; i < this.size(type); i++) store.push(`output[${at++}]=${v?.c[i] ?? "NaN"};`);
     }
-    return `${RUNTIME}let discarded=0;${this.setup.join("")}
+    return `${RUNTIME}${this.setup.join("")}
 ${[...this.emitted.values()].join("\n")}
 return { derivatives:${this.sites > 0}, at(m,c,r,x,y){ mode=m; column=c; row=r; kx=x; ky=y; },
-run(input,output){ seen.fill(0); discarded=0; ${load.join("")}{${this.reset.join("\n")}}
+run(input,output){ seen.fill(0);  ${load.join("")}{${this.reset.join("\n")}}
 ${this.lines.join("\n")}
-${store.join("")} output[${at}]=discarded; } };`;
+${store.join("")} } };`;
   }
 }
 
 /**
  * Compiles `main` of a donor stage. `inputs` are the names the caller sets per run (varyings, and the
- * three.js names a chunk would have declared); `outputs` are read back after it, then a discard flag.
+ * three.js names a chunk would have declared); `outputs` are read back after it.
  * `width` is the widest row a scan visits. An unknown name, type or function throws while compiling.
  */
 export function compileGround(

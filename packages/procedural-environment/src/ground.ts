@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import sharp from "sharp";
 import {
+  Box3,
   BufferAttribute,
   BufferGeometry,
   Color,
@@ -40,6 +41,7 @@ import {
   readRecipe,
   setLitterRange,
   surfaceNames,
+  swellNoise,
 } from "../vendor/groundsjs/bake-api.js";
 import {
   GROUND_RECORD,
@@ -57,15 +59,17 @@ export const GROUNDS_REVISION = "eee4dfd0efb38089d8eda4dfe4fd87df71a79129";
 
 export const groundKind = "ground";
 
-/** Loose material a bake lays over any ground: leaves, needles, chips, straw, driftwood or petals. */
+/**
+ * Loose material a bake lays over any ground: leaves, needles, chips, straw, driftwood or petals.
+ * The donor's `roots` and `ivy` beds are left out: each stands a 6 m tree trunk of about 400 000
+ * triangles on the tile.
+ */
 export const groundLitter = {
   autumn: "Autumn leaves",
   crossing: "Roots across a path",
   drift: "Driftwood",
-  ivy: "Ivy roots",
   mulch: "Leaf mulch",
   needles: "Needles and cones",
-  roots: "Exposed roots",
   verge: "Straw",
   wall: "Petals by a wall",
 } as const;
@@ -128,6 +132,10 @@ export interface IGroundElement {
   readonly category: string;
   /** What a foot meets, for footstep sounds and physics. */
   readonly step: { readonly kind: string; readonly material: string; readonly hard: boolean };
+  /** Whether `wear` shows on it without weather. */
+  readonly wears: boolean;
+  /** Whether `wetness` shows on it. Loose gravel drains, and `rainy-cobbles` is soaked already. */
+  readonly wets: boolean;
 }
 
 export interface IBakeGroundOptions extends IStaticKitMaterialOptions<GroundMaterialSlot> {
@@ -152,17 +160,18 @@ export interface IBakeGroundOptions extends IStaticKitMaterialOptions<GroundMate
   readonly scale?: number;
   /** Pattern rotation of a single surface in degrees. */
   readonly angle?: number;
-  /** Moss, moisture, litter, mud, snow and the rest, 0 to 1; merged over a preset's own weather. */
+  /** Moss, moisture, litter, mud, snow and the rest, 0 to 1; merged over the ground's own weather. */
   readonly weather?: Readonly<Partial<Record<GroundWeatherKey, number>>>;
   /** The kind of moss or lichen. Needs `weather.moss` or `weather.algae`. */
   readonly growth?: GroundGrowth;
   /** A bed of loose pieces on top. */
   readonly litter?: GroundLitter;
-  /** Share of loose pieces and blades kept at LOD 0, 0 to 1. Default: what fits 60 000 triangles. */
+  /** Share of pieces and blades kept at LOD 0, 0 to 1. Default: what fits 60 000 triangles. */
   readonly dressing?: number;
 }
 
 const DRESSING_TRIANGLES = 60_000;
+const SMALL_PART = 1_000;
 /** Share of the LOD 0 dressing each level keeps; far away the texture carries the ground alone. */
 const LOD_DRESSING = [1, 0.3, 0] as const;
 const LOD_CELLS = [128, 48, 16] as const;
@@ -212,6 +221,7 @@ function groundEntries(): readonly IGroundEntry[] {
     name: string,
     type: IGroundElement["type"],
     surface: IGroundSurface,
+    { camp, layers = [donor], weather = HOME_WEATHER[donor], wetness }: IGroundSurfaceOptions = {},
   ) => ({
     id: type === "stones" ? `stones-${donor}` : kebab(donor),
     donor,
@@ -224,11 +234,18 @@ function groundEntries(): readonly IGroundEntry[] {
           ? "Laid stones"
           : "Finished grounds",
     step: surface.step,
+    wears:
+      type === "stones" ||
+      Boolean(camp ?? weather) ||
+      layers.some((layer) =>
+        /gWear/u.test(`${layerSurface(layer).pars}${layerSurface(layer).glsl}`),
+      ),
+    wets: wetness === undefined && !/s\.wets ?= ?0\. ?;/u.test(surface.glsl),
   });
   entries ??= [
     ...surfaceNames().map((id) => row(id, getSurface(id).title, "surface", getSurface(id))),
     ...Object.entries(groundPresets).map(([id, preset]) =>
-      row(id, titleCase(id), "preset", layerSurface(preset.layers?.[0] ?? "")),
+      row(id, titleCase(id), "preset", layerSurface(preset.layers?.[0] ?? ""), preset),
     ),
     ...Object.entries(stoneFields).map(([id, name]) =>
       row(id, name, "stones", getSurface("cobbles")),
@@ -263,6 +280,41 @@ export const groundBiomes = placesOf({
   wetland: "curled-mud washed-silt churned-loam rut-pools iron-mud",
   garden: "lawn bed garden-path gravel stones-crazy",
 });
+
+type GroundWeather = Readonly<Record<string, unknown>>;
+/**
+ * The weather five surfaces wear when the donor is given none, from its `surfaces.js`. A bake
+ * passes it on itself, so that `weather`, `wear` and `seed` add to it.
+ */
+const HOME_WEATHER: Readonly<Record<string, GroundWeather>> = {
+  forestFloor: {
+    litter: 1,
+    litterBed: 0.84,
+    litterMix: [0.54, 0.32, 0.11, 0.03],
+    moisture: 0.4,
+    shade: 0.8,
+    wear: 0.16,
+    weeds: 0.085,
+  },
+  forestTrack: {
+    litter: 1,
+    litterBed: (x: number) => 0.64 * Math.min(1, Math.abs(Math.abs(x) - 0.69) * 3),
+    litterMix: [0.7, 0.21, 0.07, 0.02],
+    moisture: 0.4,
+    shade: 0.8,
+    wear: 0.16,
+    weeds: 0,
+  },
+  roadSlabs: { moss: 0.6, wear: 0.17, weeds: 0.85 },
+  volcanic: {
+    age: (x: number, z: number) => swellNoise(x * 1.45, z * 1.45, 322) ** 1.5,
+    moisture: 0.61,
+    moss: 0.52,
+    shade: 0.68,
+    wear: 0.09,
+  },
+  wildCobbles: { moisture: 0.52, moss: 0.56, sand: 0.26, shade: 0.58, wear: 0.18, weeds: 0.69 },
+};
 
 export interface IGroundRecipe {
   readonly element: IGroundEntry;
@@ -305,8 +357,8 @@ export function resolveGround(
     for (const v of value) within(name, v, min, max);
   };
   const preset = (element.type === "preset" && groundPresets[element.donor]) || {};
-  const home = preset.size ?? [4, 4];
-  const { size = home } = options;
+  const ownSize = preset.size ?? [4, 4];
+  const { size = ownSize } = options;
   pair("size", size, 0.5, 12);
   pair("offset", offset, -1000, 1000);
   within("resolution", resolution, 128, 2048);
@@ -316,6 +368,11 @@ export function resolveGround(
   within("scale", scale, 0.25, 4);
   within("angle", angle, -360, 360);
   within("dressing", dressing, 0, 1);
+  // Only a surface with a worn state reads it, and any weather.
+  if (wear !== undefined && !element.wears && !weather && !growth)
+    fail(`"${id}" has no worn state, so wear changes nothing on it without weather or growth`);
+  if (wetness !== undefined && !element.wets)
+    fail(`"${id}" is laid at its own wetness, which a bake cannot change`);
   if (element.type !== "surface" && (scale !== undefined || angle !== undefined))
     fail(`scale and angle belong to a single surface; "${id}" has its own layout`);
   if (element.type === "stones" && (litter !== undefined || offset.some((v) => v !== 0)))
@@ -329,7 +386,8 @@ export function resolveGround(
       fail(`unknown weather "${key}". Choose ${groundWeatherKeys.join(", ")}.`);
     within(`weather.${key}`, value, 0, 1);
   }
-  const own: Record<string, unknown> = { ...preset.weather, ...weather };
+  const home = element.type === "surface" ? HOME_WEATHER[element.donor] : preset.weather;
+  const own: Record<string, unknown> = { ...home, ...weather };
   if (growth) {
     own.growth = growth;
     // A growth with nothing growing shows nothing, so it brings a full cover unless told otherwise.
@@ -375,7 +433,7 @@ export function resolveGround(
     growth,
     dressing,
   };
-  const plain = JSON.stringify({ size: home, offset: [0, 0], resolution: 1024 });
+  const plain = JSON.stringify({ size: ownSize, offset: [0, 0], resolution: 1024 });
   const text = JSON.stringify(identity);
   const tag =
     text === plain ? "" : `-${createHash("sha256").update(text).digest("hex").slice(0, 8)}`;
@@ -574,10 +632,7 @@ function readStages(
     vertexShader: VERTEX,
   };
   // WebGLRenderer passes itself second, and the donor's litter hook takes a branch on it.
-  (material.onBeforeCompile as unknown as (s: typeof shader, renderer: unknown) => void)(
-    shader,
-    true,
-  );
+  Reflect.apply(material.onBeforeCompile, material, [shader, true]);
   const uniforms = new Map<string, readonly number[]>([
     ["viewMatrix", new Matrix4().toArray()],
     ["modelMatrix", matrix.toArray()],
@@ -801,7 +856,7 @@ async function bakeSurface(
     w + 1,
   );
   const input = new Float64Array(IN.length);
-  const out = new Float64Array(OUT.length + 1);
+  const out = new Float64Array(OUT.length);
   const canvas = new Canvas(w, h);
   const normal = new Vector3();
   const weight = (i: number, j: number, c: number, to: Vector3) => {
@@ -881,7 +936,7 @@ function resetMaterial(
 interface IPart {
   readonly mesh: Mesh;
   readonly slot: GroundMaterialSlot;
-  /** Whether the donor made it from separate pieces that can be thinned. */
+  /** Whether each piece is an instance. The others are one mesh of many pieces. */
   readonly loose: boolean;
   /** One mesh of stones set side by side, whose faces are too large for a colour per corner. */
   readonly laid: boolean;
@@ -979,9 +1034,49 @@ function largestFirst(mesh: InstancedMesh, ids: readonly number[]): number[] {
   return [...ids].sort((a, b) => (volume.get(b) as number) - (volume.get(a) as number) || a - b);
 }
 
+/** The corners of a mesh's largest separate pieces, about `share` of its triangles. */
+function largestPieces(
+  corners: readonly number[],
+  position: BufferAttribute,
+  share: number,
+): number[] {
+  const parent = new Map<string, string>();
+  const root = (key: string): string => {
+    let at = key;
+    for (let up = parent.get(at); up !== undefined && up !== at; up = parent.get(at)) at = up;
+    parent.set(key, at);
+    return at;
+  };
+  const keys = corners.map((v) =>
+    [position.getX(v), position.getY(v), position.getZ(v)].map((c) => Math.round(c * 1e5)).join(),
+  );
+  for (let t = 0; t + 2 < corners.length; t += 3) {
+    const first = root(keys[t] as string);
+    parent.set(first, first);
+    for (const k of [1, 2]) parent.set(root(keys[t + k] as string), first);
+  }
+  const pieces = new Map<string, { box: Box3; corners: number[] }>();
+  const point = new Vector3();
+  corners.forEach((v, i) => {
+    const key = root(keys[i] as string);
+    const piece = pieces.get(key) ?? { box: new Box3(), corners: [] };
+    pieces.set(key, piece);
+    piece.box.expandByPoint(point.fromBufferAttribute(position, v));
+    piece.corners.push(v);
+  });
+  const size = (box: Box3) => box.min.distanceTo(box.max);
+  const kept: number[] = [];
+  for (const piece of [...pieces.values()].sort((a, b) => size(b.box) - size(a.box))) {
+    if (kept.length + piece.corners.length > corners.length * share) continue;
+    kept.push(...piece.corners);
+  }
+  return kept;
+}
+
 interface IPartReader {
   /** Corner numbers to draw, three per triangle, without an instance applied. */
   readonly corners: readonly number[];
+  readonly position: BufferAttribute;
   /** Fills `to` with everything the fragment shader reads at one corner of one instance. */
   corner(v: number, instance: number, eye: number, to: Float64Array): void;
   /** Where the last `corner` call left the vertex, in the donor's world. */
@@ -1070,6 +1165,7 @@ function readPart({ mesh }: IPart, maps: Map<Texture, IGroundSampler>): IPartRea
   }));
   return {
     corners,
+    position: geometry.getAttribute("position") as BufferAttribute,
     inputs: FI,
     normal,
     point,
@@ -1087,7 +1183,7 @@ function readPart({ mesh }: IPart, maps: Map<Texture, IGroundSampler>): IPartRea
         vin[VI.at("transformed") + c] = vin[VI.at("position") + c] as number;
         vin[VI.at("objectNormal") + c] = vin[VI.at("normal") + c] as number;
       }
-      matrix.toArray(vin as unknown as number[], VI.at("instanceMatrix"));
+      vin.set(matrix.elements, VI.at("instanceMatrix"));
       if (roots) point.set(roots.getX(id), roots.getY(id), roots.getZ(id));
       else point.fromArray(vin, VI.at("position")).applyMatrix4(world);
       put(vin, VI.at("cameraPosition"), point.x, point.y + eye, point.z);
@@ -1128,12 +1224,17 @@ function bakePart(
   const { geometry } = mesh;
   const material = mesh.material as MeshStandardMaterial;
   // The range is set from the whole mesh each time, because the next level reads the same donor.
-  if (mesh.name === "grounds-litter" && share < 1)
+  if (mesh.name === "grounds-litter")
     setLitterRange(
       geometry,
       Math.floor(share * (geometry.index ?? geometry.getAttribute("position")).count),
     );
-  const { corner, corners, inputs, normal, point, shade } = readPart(part, maps);
+  const reader = readPart(part, maps);
+  const { corner, inputs, normal, point, shade } = reader;
+  const corners =
+    part.loose || share === 1
+      ? reader.corners
+      : largestPieces(reader.corners, reader.position, share);
   const all = placed(mesh);
   const kept = Math.max(1, Math.round(all.length * share));
   // Fewer blades grow wider: the donor thins them with distance, so the eye moves back to match.
@@ -1142,7 +1243,7 @@ function bakePart(
       ? 1.6 + 2.6 * (1 / Math.max(0.03, share) - 1) ** (1 / 1.75)
       : EYE;
   const fin = [0, 1, 2].map(() => new Float64Array(inputs.length));
-  const fout = new Float64Array(OUT.length + 1);
+  const fout = new Float64Array(OUT.length);
   let [rough, metal, runs] = [0, 0, 0];
   // A share of stones keeps the largest: the texture already shows the crumbs. Other lists are shuffled.
   const order =
@@ -1270,7 +1371,7 @@ function drawStones(
       }
   }
   const at = [0, 1, 2].map(() => new Float64Array(inputs.length));
-  const out = new Float64Array(OUT.length + 1);
+  const out = new Float64Array(OUT.length);
   const [wide, own] = [inputs.at("normal"), new Vector3()];
   for (let texel = 0; texel < top.length; texel++) {
     const t = top[texel] as number;
@@ -1338,15 +1439,23 @@ export async function* buildGround(
     eye.position.set(recipe.offset[0], EYE, recipe.offset[1]);
     // Blades grow only where a camera comes near.
     ground.update(eye);
+    const isDressing = ({ laid, slot }: IPart) => !laid && slot !== "water";
     const sum = (list: readonly IPart[]) => list.reduce((n, part) => n + part.triangles, 0);
-    const looseOf = (list: readonly IPart[]) => sum(list.filter((part) => part.loose));
     const far = collectParts(ground, true, stones);
     let near = collectParts(ground, false, stones);
     // The donor's far leaves keep their outline at a fraction of the triangles.
-    if (looseOf(near) > DRESSING_TRIANGLES) near = far;
-    const fixed = sum(near) - looseOf(near);
-    const loose = looseOf(near);
-    const fit = Math.min(1, Math.max(0, DRESSING_TRIANGLES - fixed) / Math.max(1, loose));
+    if (sum(near.filter(isDressing)) > DRESSING_TRIANGLES) near = far;
+    const dressing = sum(near.filter(isDressing));
+    const fit = Math.min(
+      1,
+      Math.max(0, DRESSING_TRIANGLES - (sum(near) - dressing)) / Math.max(1, dressing),
+    );
+    const shareOf = (part: IPart, lod: number): number => {
+      if (!isDressing(part)) return 1;
+      // A grate or a peg is a few triangles that say what the ground is, so it stays whole.
+      if (part.triangles < SMALL_PART && lod < 2) return recipe.dressing ?? 1;
+      return (recipe.dressing ?? fit) * (LOD_DRESSING[lod] as number);
+    };
     for (const lod of lods) {
       const group = new Group();
       group.name = recipe.filename;
@@ -1359,9 +1468,9 @@ export async function* buildGround(
       const laid = near.filter((part) => part.laid);
       group.add(...(await bakeSurface(field, fragment, material, recipe, lod, laid, maps)));
       const buckets = new Map<GroundMaterialSlot, IBucket>();
-      const share = (recipe.dressing ?? fit) * (LOD_DRESSING[lod] as number);
       for (const part of lod === 0 ? near : far) {
-        if (part.laid || (part.loose && share <= 0)) continue;
+        const share = shareOf(part, lod);
+        if (part.laid || share <= 0) continue;
         let bucket = buckets.get(part.slot);
         if (!bucket) {
           bucket = {
@@ -1376,7 +1485,7 @@ export async function* buildGround(
           };
           buckets.set(part.slot, bucket);
         }
-        bakePart(part, part.loose ? share : 1, bucket, recipe, maps);
+        bakePart(part, share, bucket, recipe, maps);
       }
       for (const [slot, bucket] of [...buckets].sort(([a], [b]) => a.localeCompare(b))) {
         if (bucket.index.length === 0) continue;
