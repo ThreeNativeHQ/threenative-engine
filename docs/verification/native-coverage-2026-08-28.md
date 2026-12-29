@@ -8,10 +8,10 @@ targets could not be built and are named below.
 | Subsystem | Instrumented lines | Covered | Line coverage |
 | --- | ---: | ---: | ---: |
 | `src/async/` | 73 | 58 | 79.45% |
-| `src/audio/` | 1946 | 1713 | 88.03% |
+| `src/audio/` | 1946 | 1717 | 88.23% |
 | `src/canvas/` | 1443 | 1190 | 82.47% |
 | `src/cli/` | 1691 | 1243 | 73.51% |
-| `src/engine/` | 61484 | 51543 | 83.83% |
+| `src/engine/` | 61484 | 51546 | 83.84% |
 | `src/fs/` | 249 | 212 | 85.14% |
 | `src/http/` | 634 | 585 | 92.27% |
 | `src/js/` | 3842 | 3077 | 80.09% |
@@ -26,9 +26,9 @@ targets could not be built and are named below.
 | `src/websocket/` | 491 | 444 | 90.43% |
 | `src/webtransport/` | 1391 | 1078 | 77.50% |
 | `src/workers/` | 641 | 560 | 87.36% |
-| **TOTAL** | **90225** | **74270** | **82.32%** |
+| **TOTAL** | **90225** | **74277** | **82.32%** |
 
-Source digest: `sha256:27e1abe71e2e06ce4011a571bbd6074ab2ec13cae336eee0f32d0bed39a45bc7`
+Source digest: `sha256:f58ecb99275c969e74eee312c5f70d0174b52537d9f0deadf962267ca147eeaa`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
