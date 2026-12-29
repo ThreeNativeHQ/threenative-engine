@@ -1,6 +1,7 @@
 import type { Camera, Intersection, Object3D, Scene as ThreeScene } from "three";
 import type { IAssetLoader } from "./assets.js";
 import type { CanvasLayer } from "./canvas-layer.js";
+import type { Cover } from "./cover.js";
 import type { Registry } from "./entities.js";
 import type { InputMap } from "./input.js";
 import type { AfterPhysicsCallback } from "./loop.js";
@@ -259,6 +260,8 @@ export interface ICtx<TState extends object = Record<string, unknown>, TPhysics 
   readonly scene: ThreeScene;
   readonly camera: Camera;
   readonly canvasLayer: CanvasLayer;
+  /** The static screen over the world, such as a menu: `show()` it, then `lift()` it. */
+  readonly cover: Pick<Cover, "name" | "interactive" | "show" | "lift" | "redraw">;
   readonly entities: Registry;
   /**
    * Adds a node to the scene and hands it straight back, with its own type intact.

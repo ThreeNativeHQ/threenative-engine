@@ -45,19 +45,29 @@ globalThis.tn.onFrame(() => {
   // 6..12: the world and the overlay over it. 13..20: a held loader frame, the overlay alone.
   if (frame >= 6 && frame <= 12) renderer.render(world, worldCamera);
   if (frame === 13) worldPlane.material.color.setHex(0xffff00);
-  drawOverlay();
+  if (frame <= 20) drawOverlay();
   if (frame === 5) read("loading");
   if (frame === 12) read("world");
-  if (frame === 20) read("held").then(() => {
+  if (frame === 20) read("held");
+  // 21..24: the world alone, now green. 25..32: a menu stands over it, so its red is not drawn until 33.
+  if (frame === 21) worldPlane.material.color.setHex(0x00ff00);
+  if (frame >= 21 && frame <= 24) renderer.render(world, worldCamera);
+  if (frame === 25) worldPlane.material.color.setHex(0xff0000);
+  if (frame >= 25 && frame <= 32) renderer.holdPicture?.();
+  if (frame === 32) read("covered");
+  if (frame >= 33) renderer.render(world, worldCamera);
+  if (frame === 38) read("lifted").then(() => {
     const faults = [];
     if (!near(reads.loading.left, [0, 255, 0])) faults.push("loading screen not presented before the world: " + reads.loading.left);
     if (!near(reads.world.left, [0, 255, 0])) faults.push("overlay missing over the world: " + reads.world.left);
     if (!near(reads.world.right, [0, 0, 255])) faults.push("world replaced by the overlay frame: " + reads.world.right);
     if (near(reads.held.right, [255, 255, 0])) faults.push("held loader frame drew the world: " + reads.held.right);
+    if (!near(reads.covered.right, [0, 255, 0])) faults.push("the world was drawn behind a cover: " + reads.covered.right);
+    if (!near(reads.lifted.right, [255, 0, 0])) faults.push("no world after the cover: " + reads.lifted.right);
     if (globalThis.tn.scene !== world) faults.push("the overlay was published as tn.scene");
     globalThis.tn.log(faults.length === 0 ? "COMPUTE_OK" : "COMPUTE_BAD " + faults.join(" | "));
   }, (error) => globalThis.tn.log("COMPUTE_ERROR " + error.message));
 });
 `);
 assert.equal(verdict, "COMPUTE_OK", `${verdict}\n${output.slice(-2000)}`);
-console.log("PASS renderOverlay composites over the world frame, presents before the world and draws no world when held");
+console.log("PASS renderOverlay composites over the world frame, presents before the world and draws no world when held or covered");

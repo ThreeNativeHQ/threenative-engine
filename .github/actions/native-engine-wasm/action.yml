@@ -63,8 +63,8 @@ runs:
       working-directory: packages/runtime-native
       run: |
         set -euo pipefail
-        # 4,544,512 bytes (4.33 MiB), the number scripts/check-budgets.ts holds (PR #907 / PRD-976); a spec keeps them equal.
-        allowed_bytes=4544512
+        # 4,560,896 bytes (4.35 MiB), the number scripts/check-budgets.ts holds (PR #1078); a spec keeps them equal.
+        allowed_bytes=4560896
         # The single-thread engine and the threaded one (PRD-752 phase 4), each under the budget.
         for name in tn-native-engine-web tn-native-engine-web-threads; do
           for file in "build/web/$name.mjs" "build/web/$name.mjs.symbols" "build/web/$name.wasm"; do

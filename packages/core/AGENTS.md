@@ -47,6 +47,10 @@ removing them, and gives a source back the moment the game changes it. It reads 
 render flags to decide and decides no appearance. Named overrides: `userData.batch = "off"` on a
 mesh or ancestor, `autoBatch: false`, and `autoBatch: { guard: "everyFrame" }`; `TN_AUTO_BATCH`
 reports each one.
+The cover (`Cover`, `ctx.cover`) is admitted as mechanism by PRD-047 of the Omaha Beach game: it owns
+"a static screen stands over the world", draws the world behind it only on request, and leaves the page
+time to paint. The screen itself, its look and its timing belong to the game. See `CHARTER.md`'s
+"`Cover` is mechanism".
 Optional portable message transport is admitted by PRD-359 at the `@threenative/core/net` subpath.
 `connect` opens an authenticated HTTPS WebTransport session first and, with the default
 `transport: "auto"`, falls back to WebSocket on the same host, port and path (`https:` → `wss:`)
