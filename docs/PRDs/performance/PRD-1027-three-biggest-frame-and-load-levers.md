@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1027 — The three biggest levers: cheaper far forest, overlapped render plan, faster cold start
 
-**Status:** IN PROGRESS — AC-1 and AC-3 pass. Open: Phase 2 (two quiet runs), the kit proof on native desktop, and the 120 FPS goal
+**Status:** IN PROGRESS — AC-1 and AC-3 pass. Open: Phase 2 (Gate 2 passed, the overlap is not built), the kit proof on native desktop, and the 120 FPS goal
 **Priority:** P1 — AC-2 is open: the web render plan blocks the game thread.
 **Complexity:** 6 (MEDIUM) — 6–10 implementation files (+2), a plan that runs beside the game update (+2), web Wasm and native builds (+2); risk override: HIGH for Phase 2, because a race there affects every web game.
 **Owner:** João
@@ -104,7 +104,7 @@ The phases touch different systems, so separate lanes can build them at the same
 #### Phase 2: The render plan runs beside the game update
 **Status:** NOT STARTED
 **Files:** the files of PRD-774 Phase 3
-- [ ] Gate 2: the time that can overlap is known. It is the smaller of update p50 and the plan time that touches no GPU object. proof: `TN_FRAME_BUDGET` stages on `?stress&systems&extended`, two quiet runs, recorded in PRD-774. At 1.5 ms or more, build PRD-774 Phase 3. Below that, set it to `DEFERRED` with the number
+- [x] Gate 2: the time that can overlap is known. It is the smaller of update p50 and the plan time that touches no GPU object. proof: `TN_FRAME_BUDGET` stages on `?stress&systems&extended`, two quiet runs, recorded in PRD-774. At 1.5 ms or more, build PRD-774 Phase 3. Below that, set it to `DEFERRED` with the number — PASS 2026-12-27, RTX 2080, three runs at load 6 to 9: at most 2.5 to 2.6 ms can overlap (update p50 3.2 to 3.4). Reading and the join-point problem: [PRD-774](stress-lab-2026-10-30/PRD-774-render-plan-off-the-main-thread.md)
 
 #### Phase 3: The forest starts faster on a slow link
 **Status:** DONE
