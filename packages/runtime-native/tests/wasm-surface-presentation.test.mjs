@@ -85,6 +85,7 @@ test("Wasm starts each hold and release with a fresh presentation serial", () =>
   assert.ok(hold);
   runProbe(`
 bool presentationHeld = false;
+bool pageInUse = false;
 unsigned long long firstPresentedSerial = 42;
 struct Renderer {
     void deferUncompiledDraws(bool) {}
@@ -103,6 +104,10 @@ int main() {
     if (firstPresentedSerial != 43) return 2;
     tnw_web_set_presentation_hold(0);
     if (drawn.paced != 1) return 5;
+    pageInUse = true;
+    tnw_web_set_presentation_hold(1);
+    if (drawn.paced != 1) return 6;  // a player who uses the menu keeps a page that answers
+    tnw_web_set_presentation_hold(0);
     return presentationHeld || firstPresentedSerial != 0 ? 3 : 0;
 }
 `);

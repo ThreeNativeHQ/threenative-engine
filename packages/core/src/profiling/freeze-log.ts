@@ -15,6 +15,8 @@ const SLOW_SHARE = 1.25;
 const SLOW_MS = 5_000;
 /** Where the dev and preview servers take freezes (`create-threenative`'s web plugin). */
 export const FREEZE_ROUTE = "/__tn/performance";
+/** The `Server-Timing` name of a server that has the route; create-threenative's plugin sends it. */
+const FREEZE_HEADER = "tn-freezes";
 
 /** One function the browser named in a slow frame. `line` and `column` count from 1. */
 export interface IFreezeFrame {
@@ -324,10 +326,16 @@ function largest(parts: Readonly<Record<string, number>>): Array<{ part: string;
     .slice(0, 3);
 }
 
-/** The page's own server, when it runs on this computer; a deployed game has nobody to tell. */
+/**
+ * The page's own server, when it runs on this computer and its `Server-Timing` header says that it
+ * takes freezes. A request to any other server fails, and the browser logs that as an error.
+ */
 function localRoute(): string | undefined {
   const origin = globalThis.location?.origin;
   if (typeof origin !== "string") return undefined;
+  const [page] = (globalThis.performance?.getEntriesByType?.("navigation") ??
+    []) as PerformanceNavigationTiming[];
+  if (page?.serverTiming?.some(({ name }) => name === FREEZE_HEADER) !== true) return undefined;
   return /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/u.test(origin)
     ? `${origin}${FREEZE_ROUTE}`
     : undefined;

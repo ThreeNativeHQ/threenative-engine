@@ -837,6 +837,8 @@ export function createFreezeReportPlugin() {
     // The browser samples a page's call stack only when its document says so.
     server.middlewares.use((_req, res, next) => {
       res.setHeader("Document-Policy", "js-profiling");
+      // Core sends freezes only to a server that says it takes them.
+      res.setHeader("Server-Timing", "tn-freezes");
       next();
     });
     server.middlewares.use(freezeMiddleware(store));

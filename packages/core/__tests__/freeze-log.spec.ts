@@ -39,16 +39,36 @@ function setup(options: { print?: boolean; reportEvery?: number; stacks?: boolea
   return { budget, clock, frame, freezes, hitches, lines, posts };
 }
 
+/** The page came with this `Server-Timing` header. */
+function servedWith(...names: string[]): void {
+  vi.spyOn(performance, "getEntriesByType").mockReturnValue([
+    { serverTiming: names.map((name) => ({ name })) } as unknown as PerformanceEntry,
+  ]);
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("location", { origin: "http://127.0.0.1:5173" });
+  servedWith("tn-freezes");
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 describe("FreezeLog", () => {
+  it("sends nothing to a local server that does not take freezes, so the page logs no 404", () => {
+    servedWith("cache");
+    const { frame, freezes, hitches, posts } = setup();
+    frame();
+    frame(196);
+    vi.advanceTimersByTime(1_100);
+    expect(posts).toHaveLength(0);
+    expect(hitches()).toHaveLength(1);
+    expect(freezes.recent()).toHaveLength(1);
+  });
+
   it("reports a 196 ms freeze with its work, place and size, and stays silent at 49 ms", () => {
     const { frame, freezes, hitches, posts } = setup();
     frame();

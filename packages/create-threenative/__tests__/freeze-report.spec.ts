@@ -530,7 +530,10 @@ describe("the freeze plugin", () => {
           passed = true;
         },
       );
-      expect(headers).toEqual({ "Document-Policy": "js-profiling" });
+      expect(headers).toEqual({
+        "Document-Policy": "js-profiling",
+        "Server-Timing": "tn-freezes",
+      });
       expect(passed).toBe(true);
     }
   });
