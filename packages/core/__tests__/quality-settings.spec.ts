@@ -3,6 +3,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { gpuName } from "../src/gpu-class.js";
 import { createQualitySettings } from "../src/quality-settings.js";
 
+const host = vi.hoisted(() => ({ native: false }));
+vi.mock("../src/platform.js", async (original) => ({
+  ...(await original<typeof import("../src/platform.js")>()),
+  isWeb: () => !host.native,
+}));
+
 const LEVELS = {
   high: { resolution: 1, samples: 4, contactShade: true, textures: 1, crowd: 100 },
   medium: { resolution: 0.85, samples: 4, contactShade: true, textures: 1, crowd: 60 },
@@ -331,5 +337,13 @@ describe("the engine rows", () => {
     const known = start({ card: "high" });
     known.attach(renderer("integrated"));
     expect(known.settings.card).toBe("high");
+  });
+
+  it("follow the card of the machine on native, with its name", () => {
+    host.native = true;
+    const moved = start({ card: "high", gpu: "An old card" });
+    moved.attach(renderer("integrated"));
+    host.native = false;
+    expect([moved.settings.card, moved.settings.gpu]).toEqual(["low", "A card"]);
   });
 });

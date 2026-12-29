@@ -272,7 +272,7 @@ export function createQualitySettings<
       picture = build;
       // A browser can class the same card in two ways, so there the renderer only fills a gap.
       if (!isWeb() || !settings.card) setCard(renderer.gpuClass?.class);
-      if (!settings.gpu) set({ gpu: gpuName(renderer.gpuClass?.fields.device ?? "") });
+      if (!isWeb() || !settings.gpu) set({ gpu: gpuName(renderer.gpuClass?.fields.device ?? "") });
       apply();
     },
     /** The window in progress is not play: a menu, a load, a film or a pause. */
