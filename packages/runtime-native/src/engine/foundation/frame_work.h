@@ -22,7 +22,10 @@ public:
     using Clock = std::chrono::steady_clock;
 
     /** The start of a drawn frame. Work between two frames belongs to the one before it. */
-    void nextFrame() { ++frame_; }
+    void nextFrame() {
+        const std::lock_guard lock(mutex_);
+        ++frame_;
+    }
 
     /** `subject` is what a later `name` may resolve, for work that does not know its own name. */
     void note(Kind kind, Clock::time_point started, uint64_t bytes, std::string_view name, const void* subject = nullptr) {
@@ -52,7 +55,10 @@ public:
     static constexpr char kDraw = 0;
 
     /** The subject of this kind's longest piece that still has no name; null in a frame that sent nothing new. */
-    const void* unnamed(Kind kind) const { return unnamed_[std::size_t(kind)]; }
+    const void* unnamed(Kind kind) const {
+        const std::lock_guard lock(mutex_);
+        return unnamed_[std::size_t(kind)];
+    }
     /** Puts `name` before what the rows that wait for `unnamed(kind)` say already. An empty one closes the question. */
     void name(Kind kind, std::string_view name) {
         const std::lock_guard lock(mutex_);

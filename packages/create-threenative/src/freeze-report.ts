@@ -160,8 +160,7 @@ function number(value: unknown, what: string): number {
 function text(value: unknown, limit = 100): string {
   if (typeof value !== "string") return "";
   const line = value
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this removes.
-    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu, " ")
+    .replace(/[\p{Cc}\u2028\u2029]+/gu, " ")
     .replace(/[`<>]/gu, "")
     .trim();
   return line.length > limit ? `${line.slice(0, limit)}…` : line;
