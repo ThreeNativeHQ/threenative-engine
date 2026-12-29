@@ -516,7 +516,9 @@ export function startFrameLoop<TState extends object, TPhysics>(
             (startupCoverActive() && !startupReadiness.ready) ||
               (cover.name !== undefined && !drawsWorld),
             gameLoop,
+            drawsWorld,
           );
+          if (!drawsWorld) game.renderer.runQueuedCompute?.();
         } finally {
           endSpan(SPANS.compute);
         }

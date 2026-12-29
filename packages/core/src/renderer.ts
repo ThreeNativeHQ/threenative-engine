@@ -252,6 +252,8 @@ export interface IRendererLike {
    * published scene on every frame until the next `render()`.
    */
   holdPicture?(): void;
+  /** Runs the kernels that `compute` queued. The Wasm engine keeps them until the next draw, and this frame has none. @internal */
+  runQueuedCompute?(): void;
   /**
    * A held startup's first world frame: `ready` once an ordinary submission drew since the hold engaged, that
    * frame's shadow inputs are initialized, and this install's auto exposure measured within 3% of its target; the
@@ -1147,6 +1149,13 @@ function wrapRenderer(
     ...(typeof (raw as { holdPicture?: unknown }).holdPicture === "function"
       ? // quality-allow: holdPicture is an engine method that three types do not declare, and the line above checks it
         { holdPicture: (): void => (raw as unknown as { holdPicture: () => void }).holdPicture() }
+      : {}),
+    ...(typeof (raw as { runQueuedCompute?: unknown }).runQueuedCompute === "function"
+      ? {
+          runQueuedCompute: (): void =>
+            // quality-allow: runQueuedCompute is a Wasm engine method that three types do not declare, and the line above checks it
+            (raw as unknown as { runQueuedCompute: () => void }).runQueuedCompute(),
+        }
       : {}),
     gpuFrameAge: () => {
       const sample = gpuFrameSample();

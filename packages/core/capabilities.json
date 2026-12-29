@@ -2391,6 +2391,7 @@
 "renderer.setPresentationHeld?(held: boolean): void",
 "renderer.setPageInUse?(inUse: boolean): void",
 "renderer.holdPicture?(): void",
+"renderer.runQueuedCompute?(): void",
 "renderer.firstWorldFrame?(): IStartupImageState",
 "renderer.warmUpWorldPass?( scene: Object3D, camera: Camera, targetScene?: Object3D, afterDraw?: () => void, ): void | Promise<void>",
 "renderer.alphaAntialiasing?: () => IAlphaAntialiasingReport",
@@ -2412,8 +2413,7 @@
 "renderer.createRenderChain?: (options: Omit<IRenderChainOptions, \"renderer\">) => RenderChain",
 "renderer.observeRenderChainBudget?: (window: IRenderChainBudgetWindow) => void",
 "renderer.observeRenderChainFrame?: () => void",
-"renderer.renderChainUsesPerObjectVelocity?: () => boolean",
-"+33 more in node_modules/@threenative/core/dist/look/environment-preset.d.ts"
+"+34 more in node_modules/@threenative/core/dist/look/environment-preset.d.ts"
 ],
 "signature": "export function applyEnvironment( scene: Scene, renderer: IRendererLike, config: IEnvironmentConfig, ): IEnvironmentHandle { … }",
 "situations": [
@@ -3339,7 +3339,7 @@
 "warmupNodes: readonly unknown[]",
 "process(renderer: IRendererLike): void",
 "observeBudget( window: Pick< IFrameBudgetWindow, \"frames\" | \"presented\" | \"gpuMs\" | \"gpuCompute\" | \"targetFps\" | \"simulatedSeconds\" >, ): void",
-"processRender( renderer: IRendererLike, camera?: Camera, startupOnly = false, simulation?: IFrameBudgetSimulation, ): void",
+"processRender( renderer: IRendererLike, camera?: Camera, startupOnly = false, simulation?: IFrameBudgetSimulation, drawsWorld = true, ): void",
 "clear(): void"
 ],
 "signature": "export class ComputeDrivenRegistry { … }",
