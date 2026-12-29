@@ -1768,3 +1768,29 @@ no COOP/COEP); that lane is open.
 - Rejected quaternion angle cache after testing actual mannequin walk/jog/idle tracks rather
   than synthetic rotations alone; also rejected small/noisy Matrix4 SIMD screen. No frame claim.
   [PRD-1035](docs/PRDs/performance/PRD-1035-bulk-native-geometry-reads.md).
+
+### 2026-12-27 — Rendering research gates: SIMD, shared buffers, Multi-Draw Indirect, plan overlap
+
+Epic: [rendering-performance](docs/PRDs/performance/rendering-performance/README.md). RTX 2080. Nothing here is built.
+
+- REJECT, SIMD transforms (Highway, ISPC): the kernel is 0.042 ms at 1,504 nodes. On the graph nodes Highway read
+  0.98 to 0.99x and ISPC 0.81 to 0.82x. Contiguous arrays read 5.3 to 5.7x for the kernel alone, but 1.10 to 1.12x with the
+  copies. Layout is the lever. No cull function reached 0.015 ms in a native StressLab Extended profile.
+- DEFER, shared geometry buffers (Dawn microbenchmark, an upper bound): saves 0.20 ms at 666 draws, about 0.6 at 2,000 and
+  10.6 to 12.6 at 10,000. StressLab Extended now records 391 draws. Revisit when a real scene records 2,000 or more.
+- DEFER, Multi-Draw Indirect against shared buffers: 0.26 against 0.14 ms at 666 draws, equal at 2,000, 0.30 against
+  1.2 at 10,000. It needs `allow_unsafe_apis` and cannot sit in a render bundle in the pinned Dawn.
+- OPEN, plan overlap on the web (PRD-774): ceiling 2.5 to 2.6 ms of a 12 to 13 ms CPU frame. A join at the first engine
+  export overlaps almost nothing, because `__restoreCull` runs directly after the render.
+- Lesson: on the web, an export is not a fence. The bridge writes about 1,400 doubles per frame straight into the Wasm heap.
+- OPEN, PRD-774 prototype: the middle of the plan on one worker cut CPU frame p50 by 17% to 22% in four pairs, p95 better in
+  each. Two safe versions failed first. A join at the ground snap left about 1 ms of overlap, and a box for every casting rig
+  cost about 6 ms. Reading boxes ahead only for rigs that recent plans used kept the gain. Not merged.
+- REJECT, a second depth pipeline place per caster (sun page and lamp map evict each other): lookups in a one-caster native
+  case fell from 3 to 1 per frame, but four paired StressLab runs read CPU frame p50 11.61/12.77/15.32/12.59 ms before and
+  12.84/11.43/14.33/14.56 after. The lookups are real and cost nothing measurable. Not merged.
+- REJECT, sharing the LOD `DrawItem` copies (about 400 per frame, 1,320 bytes each): the shadow stage moved about 3% at most
+  against untouched stages in four pairs on a noisy host. Not merged.
+- The plan has no single hot spot. A sampling profile gives `renderPrepared` 36% self time and then a long tail.
+- Lesson: sub-timers lied here. 15,000 clock reads per frame cost more than the work they timed. Use the sampling profile or
+  paired runs.
