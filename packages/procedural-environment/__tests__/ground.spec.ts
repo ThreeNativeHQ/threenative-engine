@@ -278,7 +278,9 @@ describe("bakeGround writes a standard PBR tile", () => {
       return y - (ground?.getElement(row * 129 + column, [0, 0, 0])[1] ?? 0);
     }).sort((a, b) => a - b);
     expect(gaps.length).toBeGreaterThan(1000);
-    expect(gaps[Math.floor(gaps.length / 2)]).toBeLessThan(0.008);
+    const middle = gaps[Math.floor(gaps.length / 2)];
+    expect(middle).toBeLessThan(0.008);
+    expect(middle).toBeGreaterThan(-0.02);
   });
 
   it("does not draw a kept piece twice when it thins the others", async () => {

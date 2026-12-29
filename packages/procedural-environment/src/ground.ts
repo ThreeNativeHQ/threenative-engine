@@ -700,7 +700,7 @@ interface IField {
   readonly dip?: (x: number, z: number) => number;
 }
 
-/** Weather that fills hollows, so the surface under it stays as flat as the donor's mesh. */
+/** Weather that fills hollows: the more of it, the flatter the surface. */
 const FILLING = ["moss", "mud", "sand", "snow", "soil"] as const;
 
 /**
@@ -1550,12 +1550,13 @@ export async function* buildGround(
   try {
     const maps = new Map<Texture, IGroundSampler>();
     const [layer] = ground.layers;
-    const filled = FILLING.some((key) => recipe.donor.weather?.[key]);
-    const sinks = SUNKEN.has(layer?.surface.name ?? "") && !filled;
-    const depth = sinks ? layer?.surface.depth : undefined;
+    const depth = SUNKEN.has(layer?.surface.name ?? "") ? layer?.surface.depth : undefined;
+    const bare = 1 - Math.max(...FILLING.map((key) => Number(recipe.donor.weather?.[key]) || 0));
     const field: IField = {
       ...readField(ground.mesh.geometry),
-      ...(layer && depth ? { dip: (x, z) => depth(...toLayer(layer, x, z)) * layer.scale } : {}),
+      ...(layer && depth
+        ? { dip: (x, z) => depth(...toLayer(layer, x, z)) * layer.scale * bare }
+        : {}),
     };
     const material = ground.mesh.material as MeshStandardMaterial;
     const { fragment } = readStages(material, new Matrix4(), false, maps);
