@@ -199,7 +199,7 @@ describe("the graphics card", () => {
   it("has a short name, and a masked one has none", () => {
     for (const [raw, name] of [
       [
-        "ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA GeForce RTX 2080 (0x00001E87)), NVIDIA)",
+        "ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 2080 (0x00001E87)), NVIDIA)",
         "NVIDIA GeForce RTX 2080",
       ],
       [

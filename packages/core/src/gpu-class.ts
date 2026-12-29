@@ -149,7 +149,8 @@ export function gpuName(raw: string): string {
     .replace(/ Direct3D.*$/, "")
     .replace(/ \((0x|[A-Z]{3}-)\w+\)$/, "")
     .replace(/\((R|TM)\)/gi, "")
-    .trim();
+    .trim()
+    .replace(/^(\w+) \1 /, "$1 ");
   return SOFTWARE_ADAPTER.test(name) || /, or similar$|^apple gpu$|webkit|generic/i.test(name)
     ? ""
     : name.slice(0, 60);
