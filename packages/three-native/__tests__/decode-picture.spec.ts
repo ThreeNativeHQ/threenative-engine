@@ -81,3 +81,45 @@ it.each(files)(
     expect(decode).toHaveBeenLastCalledWith(expect.any(Blob), options);
   },
 );
+
+const header = (color: number): number[] => [
+  ...png.slice(0, 16),
+  ...new Array<number>(9).fill(0),
+  color,
+  ...new Array<number>(7).fill(0),
+];
+const lossless = (alpha: number): number[] => [
+  ...webp("VP8L", 0x2f).slice(0, 24),
+  alpha,
+  ...new Array<number>(9).fill(0),
+];
+const pictures: [string, number[], boolean][] = [
+  ["a JPEG", [0xff, 0xd8, ...segment(0xe0, text("JFIF"), 14), ...scan], false],
+  ["an RGB PNG", [...header(2), ...chunk("IDAT", 9000)], false],
+  ["an RGB PNG with one clear colour", [...header(2), ...chunk("tRNS", 6), ...chunk("IDAT")], true],
+  ["an RGBA PNG", [...header(6), ...chunk("IDAT", 9000)], true],
+  ["a palette PNG that is cut before its pixels", header(3), true],
+  ["a plain WebP", webp("VP8 ", 0x20), false],
+  ["a lossless WebP", lossless(0), false],
+  ["a lossless WebP with alpha", lossless(0x10), true],
+  ["an extended WebP", webp("VP8X", 0x08), false],
+  ["an extended WebP with alpha", webp("VP8X", 0x10), true],
+  ["an AVIF", [0, 0, 0, 32, ...text("ftypavif")], true],
+];
+
+// Chrome copies the pixels a second time on the page's own thread for this option, up to 12 ms for one picture.
+it.each(pictures)(
+  "asks to keep the colour under the alpha only where there is alpha: %s",
+  async (_name, bytes, alpha) => {
+    const decode = vi.fn(async () => ({}));
+    vi.stubGlobal("createImageBitmap", decode);
+    const picture = new Uint8Array(bytes);
+    const asked = { premultiplyAlpha: "none", imageOrientation: "flipY" } as const;
+    const options = alpha ? asked : { ...asked, premultiplyAlpha: "default" };
+    await decodePicture(picture, "image/x", asked);
+    expect(decode).toHaveBeenLastCalledWith(expect.any(Blob), options);
+    await decodePicture(new Blob([picture]), "", asked);
+    expect(decode).toHaveBeenLastCalledWith(expect.any(Blob), options);
+    expect(asked.premultiplyAlpha).toBe("none");
+  },
+);
