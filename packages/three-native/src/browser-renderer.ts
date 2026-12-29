@@ -78,7 +78,7 @@ export function isWebHostModule(module: TnAbiModule): module is WebEngineModule 
  * The tnw_* contract this facade speaks (web_host.cpp `kWebHostAbi`). Bump both on every tnw_*
  * signature change: web-host-abi.spec.ts pins the signatures per number, and a mismatch fails init.
  */
-export const WEB_HOST_ABI = 17;
+export const WEB_HOST_ABI = 18;
 
 /**
  * The device features three reads by name, as `tnw_web_device_feature`'s argument (web_host.cpp): every
@@ -258,6 +258,8 @@ export function defineWebRenderer(
     /** The native scene pass draws to the surface; there is no frame RenderTarget to retain. */
     readonly supportsRetainedTargetSubrect = false;
     renderScale = 1;
+    /** How many texels of a far map stay, 0.125 to 1 (`residency::level`). */
+    textureDetail = 1;
     get temporalUpscale(): boolean {
       return module._tnw_web_frame(WEB_FRAME_FIELD.temporalUpscale) === 1;
     }
@@ -471,6 +473,7 @@ export function defineWebRenderer(
           shadowType: number;
           samples: number;
           renderScale: number;
+          textureDetail: number;
           trackTimestamp: boolean;
         }
       | undefined;
@@ -992,6 +995,7 @@ export function defineWebRenderer(
         shadowMap,
         samples,
         renderScale,
+        textureDetail,
       } = this;
       this.library.apply(toneMapping);
       const shadowEnabled = shadowMap.enabled;
@@ -1007,6 +1011,7 @@ export function defineWebRenderer(
         prev.shadowType === shadowType &&
         prev.samples === samples &&
         prev.renderScale === renderScale &&
+        prev.textureDetail === textureDetail &&
         prev.trackTimestamp === trackTimestamp
       )
         return;
@@ -1021,6 +1026,7 @@ export function defineWebRenderer(
             shadowType,
             samples,
             renderScale,
+            textureDetail,
             trackTimestamp ? 1 : 0,
           ),
         );
@@ -1035,6 +1041,7 @@ export function defineWebRenderer(
         shadowType,
         samples,
         renderScale,
+        textureDetail,
         trackTimestamp,
       };
     }

@@ -107,6 +107,7 @@ export class WebGPURenderer {
   // The native scene pass draws to the player-owned surface, not a retained frame target.
   supportsRetainedTargetSubrect = false;
   renderScale = 1;
+  textureDetail = 1;
   // three's autoClear: false draws into a render target over its contents (the player's own frame always clears).
   autoClear = true;
   get temporalUpscale() { return globalThis.tn.renderInfo().temporalUpscale === true; }

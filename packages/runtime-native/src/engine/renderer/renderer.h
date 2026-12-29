@@ -527,6 +527,11 @@ public:
                             ReadbackCallback done);
     /** Shared with sibling passes. Disabled maps return to full size before use. */
     void setTextureResidency(bool enabled) { textures_->residencyEnabled = enabled; }
+    /**
+     * Texels of a far map against what its place on the screen can show: 1 loses nothing, 0.5 gives one more level back.
+     * A map within `residency::reach` and a pinned one keep every texel.
+     */
+    void setTextureDetail(double detail) { textures_->detail = detail; }
     residency::Info textureResidencyInfo() const;
     /** Textures the renderer holds GPU copies of (a destroyed Texture's are released at the next frame). */
     std::size_t materialTextureCount() const { return textures_->records.size(); }
@@ -1676,6 +1681,7 @@ private:
         std::vector<WGPUTexture> retiredMaps;
         double shrunk = -1;  // seconds: the last time far maps gave memory back
         bool residencyEnabled = true;
+        double detail = 1;
         uint64_t shrinks = 0, grows = 0, reduced = 0;
         std::unordered_map<uint64_t, MaterialTexture> records;  // by Texture::ident, never an address
         std::map<std::string, WGPUSampler> samplers;  // deduplicated by full descriptor, shared with siblings

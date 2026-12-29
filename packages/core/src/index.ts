@@ -2557,7 +2557,7 @@ export { createPoseBatch } from "./animation-batch.js";
  * @constraint ignore marks the current window ineligible. Compiling windows and fewer than five samples do not count. The threshold is 95% of the target
  * @example const speed = createSlowdownMonitor(); if (speed.observe(report, 60)) showPerformanceHint();
  */
-export { createSlowdownMonitor } from "./frame-budget.js";
+export { createSlowdownMonitor } from "./slowdown.js";
 /**
  * Keep world-space instances or merged pieces at their original offsets from changing ground.
  * @situation move loose objects after local terrain edits without scanning every vertex

@@ -3361,7 +3361,7 @@ void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera
                 // A rectangular image can put its short axis along the steepest UV gradient.
                 const auto size = std::max(map->width(), map->height());
                 if (size) repeat *= double(std::min(map->width(), map->height())) / size;
-                auto level = residency::level(distance, sphere.radius, density, repeat, scale, size,
+                auto level = residency::level(distance, sphere.radius, density, repeat / store.detail, scale, size,
                                               projection > 0 ? height / projection : 0, height);
                 // Rounding an odd dimension down changes the sampler's implicit LOD.
                 while (level && ((map->width() | map->height()) & ((1u << level) - 1))) --level;

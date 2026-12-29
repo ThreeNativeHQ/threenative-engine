@@ -2413,7 +2413,7 @@
 "renderer.observeRenderChainBudget?: (window: IRenderChainBudgetWindow) => void",
 "renderer.observeRenderChainFrame?: () => void",
 "renderer.renderChainUsesPerObjectVelocity?: () => boolean",
-"+31 more in node_modules/@threenative/core/dist/look/environment-preset.d.ts"
+"+33 more in node_modules/@threenative/core/dist/look/environment-preset.d.ts"
 ],
 "signature": "export function applyEnvironment( scene: Scene, renderer: IRendererLike, config: IEnvironmentConfig, ): IEnvironmentHandle { … }",
 "situations": [
@@ -3647,7 +3647,7 @@
 "package": "@threenative/core",
 "signature": "export function createSlowdownMonitor(): { … }",
 "situations": ["detect sustained low frame rate without changing graphics settings"],
-"source": "node_modules/@threenative/core/src/frame-budget.ts",
+"source": "node_modules/@threenative/core/src/slowdown.ts",
 "summary": "Signal two slow drawn windows after excluding the worst frame in each.",
 "supersedes": [],
 "symbol": "createSlowdownMonitor"
@@ -9356,6 +9356,38 @@
 "summary": "Install the playtest bridge into a portable game.",
 "supersedes": [],
 "symbol": "playtest"
+},
+{
+"aliases": [],
+"constraints": [
+"list the levels from the best to the cheapest, each with the same rows",
+"call `ignore()` in each step that is not play (menu, load, film, pause), and hand each frame report to `observe`",
+"a change of `samples` or `contactShade` makes new shaders, so an Auto step in play keeps them for the next start"
+],
+"example": "const quality = createQualitySettings({ levels: { high: { resolution: 1, samples: 4 }, low: { resolution: 0.7, samples: 1 } }, start: { integrated: \"low\" } });\nquality.attach(ctx.renderer);\nquality.onChange((part) => { if (\"grass\" in part) grass.density = part.grass; });",
+"importPath": "@threenative/core/quality-settings",
+"kind": "function",
+"overrides": ["`ranges` and `choices` limit what a row can hold, and `key` names the save"],
+"package": "@threenative/core",
+"members": [
+"options.levels: Readonly<Record<Level, R>>",
+"options.start?: { readonly [K in GpuClass]?: NoInfer<Level> }",
+"options.values?: V",
+"options.ranges?: { readonly [K in keyof R | keyof V]?: readonly [min: number, max: number] }",
+"options.choices?: { readonly [K in keyof R | keyof V]?: readonly Value[] }",
+"options.key?: string"
+],
+"signature": "export function createQualitySettings< const Level extends string, const R extends Rows, const V extends Readonly<Record<string, Value>> = Record<never, never>, >(options: IQualitySettingsOptions<Level, R, V>) { … }",
+"situations": [
+"let the player choose a graphics quality level or a texture quality",
+"lower the picture automatically on a slow computer and keep it for the next start",
+"save the player's settings and restore them, also an old or broken save",
+"start a weak or integrated graphics card on a lower level"
+],
+"source": "node_modules/@threenative/core/src/quality-settings.ts",
+"summary": "The picture settings of a player: named levels, rows, an Auto that lowers a slow game and remembers it, and the save. The levels, their rows and the panel are the game's. The engine applies `resolution`, `samples`, `contactShade` and `textures` itself, and tells the game about every other row.",
+"supersedes": [],
+"symbol": "createQualitySettings"
 },
 {
 "aliases": [],

@@ -330,6 +330,7 @@ class V8Game {
     // three's renderer settings the game last set (WebGPURenderer's defaults until it does).
     OutputState output_{std::nullopt, 1, true};
     float renderScale_ = 1;
+    double textureDetail_ = 1;
     // The GPU adapter's `info` fields, read before the bundle boots; empty without a GPU (a check).
     std::vector<std::pair<std::string, std::string>> adapterInfo_;
     // The last frame the player drew: three's `renderer.info.render` draw calls and triangles.
@@ -449,6 +450,7 @@ class V8Game {
         outputChanged_ = false;
         renderer.setSampleCount(samples_);
         renderer.setRenderScale(renderScale_);
+        renderer.setTextureDetail(textureDetail_);
         renderer.setGpuTimerSourceFrame(sourceFrame_);
         database.shadowMapEnabled = shadowMap_;
         database.shadowMapType = shadowMapType_;
@@ -1104,6 +1106,12 @@ void V8Game::setRendererState(const v8::FunctionCallbackInfo<v8::Value>& info) {
             renderScale.As<v8::Number>()->Value() < .25 || renderScale.As<v8::Number>()->Value() > 1)
             return refuse("renderScale must be between 0.25 and 1");
         game.renderScale_ = static_cast<float>(renderScale.As<v8::Number>()->Value());
+    }
+    v8::Local<v8::Value> textureDetail;
+    if (settings->Get(ctx, v8str(isolate, "textureDetail")).ToLocal(&textureDetail) && !textureDetail->IsUndefined()) {
+        const double detail = textureDetail->IsNumber() ? textureDetail.As<v8::Number>()->Value() : 0;
+        if (!(detail >= .125 && detail <= 1)) return refuse("textureDetail must be between 0.125 and 1");
+        game.textureDetail_ = detail;
     }
     v8::Local<v8::Value> mapping, exposure, colorSpace, shadowMap, enabled, type;
     if (!settings->Get(ctx, v8str(isolate, "toneMapping")).ToLocal(&mapping) ||

@@ -87,7 +87,7 @@ namespace {
 // over PRD-860's 12, with tnw_web_load_gltf_finish returning the scenes too.
 // 16 = tnw_web_texture_image and tnw_web_gltf_image (a decoded ImageBitmap goes to the GPU without a read back).
 // 17 = tnw_web_set_page_in_use: compilations go in parts while a person uses the page.
-constexpr uint32_t kWebHostAbi = 17;
+constexpr uint32_t kWebHostAbi = 18;
 
 enum WebState : int { Pending = 0, Ready = 1, Failed = 2 };
 
@@ -122,6 +122,7 @@ bool shadowMap = false;
 bool timestampTracking = true;
 int shadowMapType = 1;  // PCFShadowMap
 float renderScale = 1;
+double textureDetail = 1;
 uint32_t sampleCount = 1;  // three's samples: 1 or 4x MSAA
 // The drawn frames whose GPU work is unfinished. Chromium queues submitted frames without bound, so a page
 // whose rAF outruns the GPU blocks until the GPU drains and the GPU process is killed (the device is lost:
@@ -533,6 +534,7 @@ extern "C" int tnw_web_render(const tn_handle_t* sceneHandle, const tn_handle_t*
             }) != 0);
             renderer->setSampleCount(sampleCount);
             renderer->setRenderScale(renderScale);
+            renderer->setTextureDetail(textureDetail);
             renderer->setGpuTimerSourceFrame(sourceFrame);  // the sample resolves under the caller's frame id, not the readback's
             // Held, a startup frame draws its scene, shadow, post and temporal passes into the renderer's own output
             // target and takes no canvas texture, so nothing whose inputs are still cold is presented. It is the same
@@ -1182,13 +1184,14 @@ extern "C" int tnw_web_delete_storage(const tn_handle_t* attributeHandle) {
  * leaves the renderer running.
  */
 extern "C" int tnw_web_renderer_state(double toneMapping, double exposure, const char* colorSpace, int shadowEnabled,
-                                      double shadowType, double samples, double scale, int trackTimestamp) {
+                                      double shadowType, double samples, double scale, double detail, int trackTimestamp) {
     std::string refusal;
     const auto next = outputStateOf(toneMapping, exposure, colorSpace, refusal, customToneMapping);
     // PCFShadowMap and PCFSoftShadowMap are the filters the engine draws (PCFShadowFilter, PCFSoftShadowFilter).
     if (next && shadowType != 1 && shadowType != 2) refusal = "shadowMap.type must be PCFShadowMap or PCFSoftShadowMap";
     if (samples != 1 && samples != 4) refusal = "samples must be 1 or 4";
     if (!std::isfinite(scale) || scale < 0.25 || scale > 1) refusal = "renderScale must be between 0.25 and 1";
+    if (!std::isfinite(detail) || detail < 0.125 || detail > 1) refusal = "textureDetail must be between 0.125 and 1";
     if (!refusal.empty()) {
         if (state != Failed) failure = "TN_NATIVE_RENDERER_STATE: " + refusal;
         return 1;
@@ -1202,6 +1205,7 @@ extern "C" int tnw_web_renderer_state(double toneMapping, double exposure, const
     shadowMapType = static_cast<int>(shadowType);
     sampleCount = static_cast<uint32_t>(samples);
     renderScale = static_cast<float>(scale);
+    textureDetail = detail;
     timestampTracking = trackTimestamp != 0;
     if (renderer) renderer->setGpuTimer(timestampTracking);
     return 0;
