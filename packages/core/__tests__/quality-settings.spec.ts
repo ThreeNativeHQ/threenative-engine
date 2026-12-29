@@ -180,6 +180,24 @@ describe("the graphics card", () => {
     expect([game.settings.learned, game.settings.level]).toEqual(["", "very-low"]);
   });
 
+  it("keeps the saved card and the learned level when the renderer cannot name its card", () => {
+    host.native = true;
+    try {
+      const game = start({ card: "low", learned: "very-low" });
+      game.attach({ ...renderer(), gpuClass: undefined });
+      expect([game.settings.card, game.settings.learned, game.settings.level]).toEqual([
+        "low",
+        "very-low",
+        "very-low",
+      ]);
+      const first = start();
+      first.attach({ ...renderer(), gpuClass: undefined });
+      expect([first.settings.card, first.settings.level]).toEqual(["high", "high"]);
+    } finally {
+      host.native = false;
+    }
+  });
+
   it("is read from the browser before the game loads, with its name", async () => {
     vi.stubGlobal("navigator", {
       gpu: {
@@ -276,6 +294,20 @@ describe("saved values", () => {
 });
 
 describe("the engine rows", () => {
+  it("that wait after a drop come when the player picks the same level or the same row", () => {
+    for (const part of [{ quality: "very-low" }, { samples: 1 }] as const)
+      for (const way of ["change", "mirror"] as const) {
+        const game = start({ card: "high", learned: "low" });
+        const target = renderer();
+        game.attach(target);
+        game.observe(slow, 60);
+        expect(game.observe(slow, 60)).toBe("very-low");
+        target.calls.length = 0;
+        game[way](part);
+        expect(target.calls).toEqual([["samples", 1]]);
+      }
+  });
+
   it("reach the renderer at the start and at a change, and only when they differ", () => {
     const game = start({ quality: "very-low" });
     const target = renderer();

@@ -211,7 +211,15 @@ export function createQualitySettings<
     for (const listener of listeners) listener(changed as Partial<State>);
   };
 
+  /** A choice of the player. It also brings what an Auto drop left for later, when the level or the row is the present one. */
+  const choose = (part: Part): void => {
+    set(part);
+    if (Object.keys(part).some((key) => key === "quality" || rows.includes(key))) apply();
+  };
+
   const setCard = (gpu: GpuClass | undefined): void => {
+    // A renderer that cannot name its card says nothing about another card.
+    if (gpu === undefined && settings.card) return;
     const card = (gpu === undefined ? undefined : start[gpu]) ?? best;
     if (card !== settings.card)
       set({ card, learned: "", ...(settings.quality === "auto" ? levelled("auto", card) : {}) });
@@ -225,16 +233,16 @@ export function createQualitySettings<
     change(part: Partial<State>): void {
       const next = valid(part);
       if (next.quality !== undefined)
-        set({ ...next, learned: "", ...levelled(next.quality, settings.card || best) });
+        choose({ ...next, learned: "", ...levelled(next.quality, settings.card || best) });
       else {
         const own = Object.keys(next).some(
           (key) => rows.includes(key) && next[key] !== settings[key],
         );
-        set(own ? { ...next, quality: "custom" } : next);
+        choose(own ? { ...next, quality: "custom" } : next);
       }
     },
     /** Takes values over as they are, for a panel that runs apart from the game. */
-    mirror: (part: Partial<State>): void => set(valid(part)),
+    mirror: (part: Partial<State>): void => choose(valid(part)),
     /** Calls `listener` after each change, with only the changed values. */
     onChange(listener: (part: Partial<State>) => void): void {
       listeners.push(listener);
