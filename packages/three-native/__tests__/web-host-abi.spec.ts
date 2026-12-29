@@ -40,6 +40,8 @@ const PINNED: Record<number, string> = {
   15: "a5a5ff8afa8a0dd1",
   // 16 = tnw_web_texture_image and tnw_web_gltf_image: a decoded ImageBitmap goes to the GPU without a read back.
   16: "edaba76222c70043",
+  // 18 = tnw_web_renderer_state takes the texture detail of the player's settings. 17 is in the pull request of the covered screens (#1078).
+  18: "77881bd3a7185c4b",
 };
 
 function signatures(): string[] {

@@ -476,6 +476,16 @@ export interface IRendererLike {
    * caller; a pinned game never reaches this, which is what makes "pinned" mean pinned.
    */
   setResolutionScale(scale: number, scaleSource: "auto" | "auto-pinned"): void;
+  /**
+   * Samples of each pixel, 1 or 4, from the next frame on. The engine leaves a thing out until its new pipeline is
+   * ready, so change it outside play. Only the owned engine has it: with `engine: "threejs"` the count is fixed.
+   */
+  setSampleCount?(samples: number): void;
+  /**
+   * How many texels of a far map stay on the graphics card, 0.125 to 1 (1 loses nothing). Maps within the player's reach
+   * and pinned ones keep every texel. Only the owned engine has it.
+   */
+  setTextureDetail?(detail: number): void;
   /** True only while the owned temporal resolve reconstructs display pixels. */
   temporalUpscale?(): boolean;
   temporalUpscaleStartScale?(): number | undefined;
@@ -1204,6 +1214,20 @@ function wrapRenderer(
       state.scaleSource = scaleSource;
       reapply.resize?.();
     },
+    ...("textureDetail" in raw
+      ? {
+          setSampleCount: (samples: number) => {
+            if (samples !== 1 && samples !== 4)
+              throw new Error(`setSampleCount: the engine draws 1 or 4 samples, not ${samples}.`);
+            raw.samples = samples;
+          },
+          setTextureDetail: (detail: number) => {
+            if (!(detail >= 0.125 && detail <= 1))
+              throw new Error(`setTextureDetail: expected 0.125 to 1, not ${detail}.`);
+            raw.textureDetail = detail;
+          },
+        }
+      : {}),
     surface: () => ({
       // The renderer cannot be at a floor it does not know about; the loop that owns the scaler
       // overrides this when one exists.

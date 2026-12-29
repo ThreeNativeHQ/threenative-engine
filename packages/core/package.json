@@ -83,6 +83,10 @@
       "types": "./dist/render-environment.d.ts",
       "import": "./dist/render-environment.js"
     },
+    "./quality-settings": {
+      "types": "./dist/quality-settings.d.ts",
+      "import": "./dist/quality-settings.js"
+    },
     "./net": {
       "types": "./dist/net.d.ts",
       "import": "./dist/net.js"
