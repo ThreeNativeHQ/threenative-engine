@@ -6,7 +6,7 @@
  */
 import { type DrawWindow, createSlowdownMonitor } from "./frame-budget.js";
 import { type GpuClass, type IGpuClassification, classifyGpu, gpuName } from "./gpu-class.js";
-import { isWeb } from "./platform.js";
+import { hostDocument, isWeb } from "./platform.js";
 
 type Value = boolean | number | string;
 
@@ -148,7 +148,9 @@ export function createQualitySettings<
   const recall = (): Part => {
     // Storage can be blocked, and a native player can have none.
     try {
-      return valid((JSON.parse(localStorage.getItem(name) ?? "null") as object | null) ?? {});
+      return valid(
+        (JSON.parse(globalThis.localStorage.getItem(name) ?? "null") as object | null) ?? {},
+      );
     } catch {
       return {};
     }
@@ -201,7 +203,7 @@ export function createQualitySettings<
     if (names.length === 0) return;
     Object.assign(settings, changed);
     try {
-      localStorage.setItem(name, JSON.stringify(settings));
+      globalThis.localStorage.setItem(name, JSON.stringify(settings));
     } catch {
       // Blocked: the settings then last for this visit.
     }
@@ -252,7 +254,7 @@ export function createQualitySettings<
       }
       // WebGPU gives no full name in a browser, WebGL often does.
       try {
-        const gl = document.createElement("canvas").getContext("webgl");
+        const gl = hostDocument()?.createElement("canvas").getContext("webgl");
         const known = gl?.getExtension("WEBGL_debug_renderer_info");
         const raw = gl?.getParameter(known?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER) as unknown;
         set({ gpu: gpuName(String(raw ?? "")) });
