@@ -891,10 +891,11 @@ public:
      */
     void copyTextureToTexture(const Texture& source, const Texture& destination, const TextureCopy& copy);
     /**
-     * How the host copies its decoded image (Texture::external) into level 0 of `texture`, flipped
-     * when `flipY`: the web host's copyExternalImageToTexture. Returns false when it cannot.
+     * How the host copies `rows` rows of its decoded image (Texture::external) into level 0 of `texture`, from its row
+     * `firstRow` on, flipped when `flipY`: the web host's copyExternalImageToTexture. Returns false when it cannot.
      */
-    using ExternalImageCopy = std::function<bool(uint32_t image, WGPUTexture texture, bool flipY, bool premultiplyAlpha)>;
+    using ExternalImageCopy = std::function<bool(uint32_t image, WGPUTexture texture, bool flipY, bool premultiplyAlpha,
+                                                 uint32_t firstRow, uint32_t rows)>;
     void setExternalImageCopy(ExternalImageCopy copy) { textures_->copyExternal = std::move(copy); }
     /**
      * Called before each texture upload, new geometry buffer and program build, on the thread that does it: the work
@@ -1423,6 +1424,9 @@ private:
         std::optional<uint32_t> replacementUploadBase;
         uint32_t uploadRow = 0, uploadVersion = 0;
         bool uploadPending = false;
+        // The whole map of a reduced one on its way back: its rows go in parts, and the picture reads `texture` until then.
+        WGPUTexture growing = nullptr;
+        uint32_t growRow = 0, growVersion = 0;
         uint32_t base = 0;
         bool gpuWritten = false;
         residency::Delay delay;
@@ -1680,6 +1684,7 @@ private:
         std::atomic<uint32_t> planned{0};
         std::vector<WGPUTexture> retiredMaps;
         double shrunk = -1;  // seconds: the last time far maps gave memory back
+        std::chrono::steady_clock::duration growTime = std::chrono::milliseconds(2);  // of one frame, for maps that grow
         bool residencyEnabled = true;
         double detail = 1;
         uint64_t shrinks = 0, grows = 0, reduced = 0;
@@ -1714,6 +1719,9 @@ private:
     void texturesChanged();
     void retireMap(WGPUTexture texture = nullptr);
     void resizeMap(MaterialTexture& record, const Texture& source, uint32_t base);
+    /** Sends the next rows of `source`, up to `bytes`, to the whole map that waits in `record.growing`. Returns their bytes. */
+    uint64_t growMap(MaterialTexture& record, const Texture& source, uint64_t bytes);
+    void dropGrowing(MaterialTexture& record);
     bool overlayBgra_ = false;
     Handle presented_;  // readPresented's RGBA8 copy of the presented frame
     WGPUTextureView presentedView_ = nullptr;

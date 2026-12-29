@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1053: Pictures reach the graphics card without stopping the page
 
-**Status:** PARTIAL. Phase 1 is written and its tests pass. The proof in a game is open.
+**Status:** PARTIAL. Both phases are written and their tests pass. The proof in a game is open.
 **Priority:** P1. A web game stops for 50 to 150 ms when large pictures load or grow.
 **Dependencies:** None. Related: PRD-964 (upload budget for compressed maps), PR #1075 (budget across whole pictures).
 
@@ -25,8 +25,9 @@ The byte limit for maps that grow (`residency::growBytes`, 8 MB) does not help w
 2048x2048 is 16 MB.
 
 A ride that logged each copy: 78 copies of 2048x2048, median 3.2 ms, 15 over 8 ms, worst 66 ms. The slow ones are single copies, minutes
-after the start. In a ride without maps that grow, all 16 were first copies and none took over 6 ms. A likely cause, not proven: 54 GB of
-the PC's swap were in use, and a copy reads pixels that nobody touched for minutes. A part of 2 MB reads back only its own pixels.
+after the start. In a ride without maps that grow, all 16 were first copies and none took over 6 ms. A possible cause, not proven: 54 GB of
+the PC's swap were in use. That is zram, compressed memory and not the disk, but a copy of pixels that nobody touched for minutes must
+unpack them first. A part of 2 MB unpacks only its own pixels.
 
 ## Plan
 
@@ -41,15 +42,20 @@ One run each, on a laptop without other jobs.
 
 ### Phase 2: maps that grow
 
-- [ ] A map that grows sends its rows in parts over several frames. The picture keeps the old map until the new one is whole. A map that the picture needs now still goes at once. proof: a red-green case in `renderer_residency_test.cpp`
-- [ ] The host's copy takes a range of rows, also for a flipped picture. proof: the same test, and a texel comparison in Chromium
+- [x] A map that grows sends its rows in parts over several frames. The picture keeps the old map until the new one is whole. A map that the picture needs now still goes at once. proof: `native_engine_renderer_residency_parts`. Red first: 10 of its checks failed, all about the parts. Then it passed, with the six other residency cases.
+- [x] The host's copy takes a range of rows, also for a flipped picture. proof: the same test, and in Chromium on Intel HD 620 a whole copy against parts of 256 rows: 0 different texels in 16 comparisons (alpha kept or multiplied, linear and sRGB, both directions).
+- [ ] The web engine stays in its size budget of 4,560,896 bytes. proof: `pnpm wasm:build`
+
+The related suite, `tn-native-engine-render-database-test` and the residency cases on the software renderer: 174 of 175 pass. The one that
+fails, `native_engine_frame_slab_is_per_program`, pins an exact count of changed channels. Two older builds without this change fail the same check there.
+`native_engine_renderer_residency_cut` existed in the C++ file but not in the CMake list, so no suite ran it. It is in the list now and passes.
 
 Measured alone, 2048x2048 in Chromium: whole 2.5 to 3 ms and up to 9.7 ms, in parts of 256 rows up to 1 ms each, with the same total (RTX 2080). On Intel HD 620: whole up to 7.8 ms, parts up to 0.9 ms.
 
 ## Acceptance criteria
 
 - [ ] AC-1 [local]: A picture without alpha loads with the same texels and without the second copy. proof: `packages/three-native/__tests__/decode-picture.spec.ts`, and a texel comparison in Chromium
-- [ ] AC-2 [local]: A map that grows before the picture needs it goes to the card in parts of at most 2 MB, at most 8 MB in one frame, and the picture equals a map that was always whole. proof: `native_engine_renderer_residency_swaps` and a new case beside it
+- [ ] AC-2 [local]: A map that grows before the picture needs it goes to the card in parts of at most 2 MB, at most 8 MB in one frame, and the picture equals a map that was always whole. proof: `native_engine_renderer_residency_swaps` and `native_engine_renderer_residency_parts`
 - [ ] AC-3 [local]: In the game, fewer pictures over 50 ms are at a decode or a copy, old against new in turns on a quiet PC. proof: `tools/smooth.mjs check` of Omaha Beach, two rides of each
 
 ## Decisions

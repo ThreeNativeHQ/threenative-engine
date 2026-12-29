@@ -6,8 +6,10 @@
 namespace tn::engine::residency {
 /** Metres of the player's way that a map is ready ahead of its need: over a second of a sprint, and a pass takes at most 0.4 s. */
 constexpr double reach = 8;
-/** Bytes of pictures that go to the card in one frame for maps that the picture does not read yet. One map always goes. */
+/** Bytes of pictures that go to the card in one frame for maps that the picture does not read yet. */
 constexpr uint64_t growBytes = 8 << 20;
+/** They go in parts of this size. A copy waits while the browser's graphics process is busy, and a large one waits longer. */
+constexpr uint64_t growPart = 2 << 20;
 uint32_t level(double distance, double radius, double density, double repeat, double scale,
                uint32_t size, double tanHalfFov, uint32_t height);
 

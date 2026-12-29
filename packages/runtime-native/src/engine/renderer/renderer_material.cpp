@@ -294,6 +294,45 @@ void Renderer::retireMap(WGPUTexture texture) {
     retired.clear();
 }
 
+uint64_t Renderer::growMap(MaterialTexture& record, const Texture& source, uint64_t bytes) {
+    const auto key = materialTextureKey(source);
+    if (record.growing && record.growVersion != source.version()) dropGrowing(record);
+    if (!record.growing) {
+        record.growing = createMaterialTexture(key);
+        record.growVersion = source.version();
+    }
+    const uint32_t rowBytes = key.width * key.texelBytes;
+    const uint32_t rows = uint32_t(std::min<uint64_t>(key.height - record.growRow, std::max<uint64_t>(1, bytes / rowBytes)));
+    if (key.kind == MaterialTexture::kExternal) {
+        if (!textures_->copyExternal) throw std::runtime_error("TN_NATIVE_TEXTURE_UNSUPPORTED: a host image needs the host's copy and RGBA8");
+        gpu_.sync();  // queue work: ordered after any submit still on the GPU thread
+        if (!textures_->copyExternal(source.external()->id, record.growing, source.flipY, source.premultiplyAlpha, record.growRow, rows))
+            throw std::runtime_error("TN_NATIVE_TEXTURE_UPLOAD_FAILED: the host could not copy its image");
+    } else {
+        std::vector<uint8_t> staging;
+        const auto* pixels = source.uploadRows(record.growRow, rows, staging);
+        WGPUImageCopyTexture_Compat image = {};
+        image.texture = record.growing;
+        image.aspect = WGPUTextureAspect_All;
+        image.origin.y = record.growRow;
+        WGPUTextureDataLayout_Compat layout = {};
+        layout.bytesPerRow = rowBytes;
+        layout.rowsPerImage = rows;
+        const WGPUExtent3D extent = {key.width, rows, 1};
+        gpu_.sync();
+        wgpuQueueWriteTexture(queue_, &image, pixels, size_t(rowBytes) * rows, &layout, &extent);
+        textures_->uploadBytes += uint64_t(rowBytes) * rows;
+        waste::debugAdd(waste::counters().textureUploadBytes, uint64_t(rowBytes) * rows);
+    }
+    record.growRow += rows;
+    return uint64_t(rowBytes) * rows;
+}
+
+void Renderer::dropGrowing(MaterialTexture& record) {
+    if (const auto texture = std::exchange(record.growing, nullptr)) destroyTexture(texture);  // no pass read it yet
+    record.growRow = 0;
+}
+
 void Renderer::resizeMap(MaterialTexture& record, const Texture& source, uint32_t base) {
     flushTargetEncoder();
     flushMipmaps();
@@ -303,11 +342,17 @@ void Renderer::resizeMap(MaterialTexture& record, const Texture& source, uint32_
     WGPUTexture full = nullptr, next = nullptr;
     WGPUTextureView view = nullptr;
     try {
-        if (grow) {
+        if (grow && record.growing && record.growVersion == source.version()) {
+            if (record.growRow < key.height) growMap(record, source, UINT64_MAX);
+            full = std::exchange(record.growing, nullptr);
+            generateMipmaps(full, key.format, key.levels, 1);
+            flushMipmaps();
+        } else if (grow) {
             full = createMaterialTexture(key);
             uploadMaterialTexture(full, source, key);
             flushMipmaps();
         }
+        dropGrowing(record);
         for (uint32_t i = 0; i < base; ++i) {
             saved += key.bytes();
             key.width = std::max(1u, key.width / 2);
@@ -530,7 +575,7 @@ void Renderer::uploadMaterialTexture(WGPUTexture destination, const Texture& tex
         if (!textures_->copyExternal || texture.bytesPerTexel() != 4)
             throw std::runtime_error("TN_NATIVE_TEXTURE_UNSUPPORTED: a host image needs the host's copy and RGBA8");
         gpu_.sync();  // both uploads are queue work: ordered after any submit still on the GPU thread
-        if (!textures_->copyExternal(texture.external()->id, destination, texture.flipY, texture.premultiplyAlpha))
+        if (!textures_->copyExternal(texture.external()->id, destination, texture.flipY, texture.premultiplyAlpha, 0, key.height))
             throw std::runtime_error("TN_NATIVE_TEXTURE_UPLOAD_FAILED: the host could not copy its image");
     } else {
         // A DataArrayTexture is `layers` 2D images stored one after another, each with its own mip chain.
@@ -798,6 +843,7 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
             flushTargetEncoder();
             flushMipmaps();
             retireMap(std::exchange(record.texture, nullptr));
+            dropGrowing(record);
             --textures_->reduced;
             record.base = 0;
             ++textures_->grows;
@@ -1186,6 +1232,7 @@ void Renderer::texturesChanged() {
 void Renderer::MaterialTexture::release() {
     if (view) wgpuTextureViewRelease(view);
     if (texture) wgpuTextureRelease(texture);
+    if (growing) wgpuTextureRelease(growing);
     // The sampler is shared by descriptor and owned by the store's cache; it is not released here.
     sampler = nullptr;
     *this = MaterialTexture{};
@@ -1260,6 +1307,7 @@ void Renderer::sweepTextures() {
         if (const auto record = textures_->records.find(id); record != textures_->records.end()) {
             if (record->second.base) --textures_->reduced;
             if (record->second.texture) retireMap(std::exchange(record->second.texture, nullptr));
+            dropGrowing(record->second);
             record->second.release();
             textures_->records.erase(record);
             texturesChanged();  // drops the groups that bound the released view

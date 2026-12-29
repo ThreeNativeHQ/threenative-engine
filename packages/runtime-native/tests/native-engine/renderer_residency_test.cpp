@@ -390,6 +390,111 @@ struct ResidencyTest {
         noErrors(context);
     }
 
+    // One large picture holds the page while it goes to the card. A map that the picture does not read yet goes in parts.
+    static void parts() {
+        mystral::webgpu::Context context;
+        CHECK(context.initializeHeadless());
+        wgpuDevicePushErrorScope(context.getDevice(), WGPUErrorFilter_Validation);
+        EventQueue events;
+        Renderer r(context.getInstance(), context.getDevice(), context.getQueue(), events);
+        r.setSize(64, 64);
+        r.textures_->growTime = std::chrono::hours(1);  // the bytes alone end a frame here
+        constexpr uint32_t size = 2048, stride = size * 4;
+        std::vector<uint8_t> pixels(size_t(size) * stride, 255);
+        for (size_t i = 0; i < pixels.size(); i += 4) pixels[i] = uint8_t(i / 4 % 251 + i / stride);
+        std::vector<uint32_t> sent;  // rows of each copy
+        r.setExternalImageCopy([&](uint32_t, WGPUTexture gpu, bool, bool, uint32_t firstRow, uint32_t rows) {
+            sent.push_back(rows);
+            WGPUImageCopyTexture_Compat destination = {};
+            destination.texture = gpu;
+            destination.aspect = WGPUTextureAspect_All;
+            destination.origin.y = firstRow;
+            WGPUTextureDataLayout_Compat layout = {};
+            layout.bytesPerRow = stride;
+            layout.rowsPerImage = rows;
+            const WGPUExtent3D extent = {size, rows, 1};
+            wgpuQueueWriteTexture(context.getQueue(), &destination, pixels.data() + size_t(firstRow) * stride, size_t(rows) * stride, &layout, &extent);
+            return true;
+        });
+        RenderDatabase db;
+        Scene scene;
+        PerspectiveCamera camera{90, 1, 0.1, 1000};
+        auto map = std::make_shared<Texture>();
+        map->width() = map->height() = size;
+        map->flipY = false;
+        map->external() = std::make_shared<const ExternalImage>(3, size, size, nullptr);
+        map->needsUpdate();
+        auto material = std::make_shared<Material>(MaterialType::Basic);
+        material->side = Side::Double;
+        material->maps["map"] = map;
+        Mesh mesh(makePlaneGeometry(4, 4), material);
+        mesh.position.z = 6;  // behind the eye of draw(0)
+        scene.add(mesh);
+        const auto draw = [&](double z, double turn = 0) {
+            camera.position.set(0, 0, z);
+            camera.rotation.set(0, turn, 0);
+            sent.clear();
+            db.render(r, scene, camera);
+            uint32_t rows = 0;
+            for (const auto part : sent) rows += part;
+            return rows;
+        };
+        const auto read = [&] {
+            std::vector<uint8_t> bytes;
+            r.readPixels([&](GpuStatus status, std::vector<uint8_t> result) { CHECK(status == GpuStatus::Ok); bytes = std::move(result); });
+            for (int i = 0; i < 2000 && bytes.empty(); ++i) {
+                r.poll();
+                events.drain();
+                if (bytes.empty()) std::this_thread::sleep_for(1ms);
+            }
+            CHECK(!bytes.empty());
+            return bytes;
+        };
+        const double back = std::acos(-1.);
+        CHECK(draw(0, back) == size);  // its first use takes all of it
+        const auto whole = read();
+        auto& record = r.textures_->records.at(map->ident.value());
+        const auto shrink = [&] {
+            for (int i = 0; i < 3; ++i) draw(400);
+            record.delay.since -= 3;
+            r.textures_->shrunk = -1;
+            for (int i = 0; i < 3; ++i) draw(400);
+            CHECK(record.base > 0);
+        };
+        shrink();
+        CHECK(draw(0) == size / 2);  // 8 MB
+        for (const auto rows : sent) CHECK(rows * stride <= 2 << 20);
+        CHECK(record.base > 0);  // the old map stays until the new one is whole
+        CHECK(draw(0) == size / 2);
+        CHECK(record.base == 0 && !record.growing);
+        draw(0, back);
+        CHECK(read() == whole);
+        // A turn does not wait: the rest comes in the frame that shows it, and no row goes twice.
+        shrink();
+        CHECK(draw(0) == size / 2);
+        CHECK(draw(0, back) == size / 2);
+        CHECK(record.base == 0 && read() == whole);
+        // A player who goes away again gives the half map back.
+        shrink();
+        CHECK(draw(0) == size / 2 && record.growing);
+        for (int i = 0; i < 3; ++i) draw(400);
+        CHECK(!record.growing && record.base > 0);
+        // New pixels start again.
+        CHECK(draw(0) == size / 2 && record.growing);
+        for (auto& byte : pixels) byte = 255;
+        map->needsUpdate();
+        draw(0, back);
+        CHECK(record.base == 0 && !record.growing && read() != whole);
+        // A frame that already took its time sends one part.
+        shrink();
+        r.textures_->growTime = {};
+        CHECK(draw(0) == size / 8);
+        map->dispose();
+        r.prepareEnvironments({});
+        CHECK(r.materialTextureCount() == 0);
+        noErrors(context);
+    }
+
     // The walk's list follows adds, removes and moves between parents without a full scan of the scene.
     static void tree() {
         mystral::webgpu::Context context;
@@ -485,4 +590,4 @@ struct ResidencyTest {
 };
 }
 
-TN_TEST_MAIN({"policy", policy}, {"swaps", ResidencyTest::run}, {"rows", ResidencyTest::rows}, {"cut", ResidencyTest::cut}, {"graphs", ResidencyTest::graphs}, {"tree", ResidencyTest::tree})
+TN_TEST_MAIN({"policy", policy}, {"swaps", ResidencyTest::run}, {"rows", ResidencyTest::rows}, {"cut", ResidencyTest::cut}, {"parts", ResidencyTest::parts}, {"graphs", ResidencyTest::graphs}, {"tree", ResidencyTest::tree})

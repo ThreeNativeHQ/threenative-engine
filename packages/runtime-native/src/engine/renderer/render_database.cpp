@@ -12,6 +12,7 @@
 #include "engine/renderer/projection/plan.h"
 #include "engine/renderer/shadows/virtual/atlas.h"
 #include "engine/renderer/shadows/shadow_lod_auto.h"
+#include "engine/renderer/texture_copy.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -3386,6 +3387,7 @@ void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera
                         grow.distance = demand.distance;
                         grow.visible |= visible;
                         grow.urgent |= urgent;
+                        grow.started = record.growing;
                     }
                 }
                 demand.add(level);
@@ -3458,23 +3460,35 @@ void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera
         std::sort(order.begin(), order.end(), [](const auto& x, const auto& y) {
             const auto &a = *x.second, &b = *y.second;
             if (a.urgent != b.urgent) return a.urgent;
+            if (a.started != b.started) return a.started;  // one half map at a time holds memory
             if (a.visible != b.visible) return a.visible;
             return a.distance != b.distance ? a.distance < b.distance : x.first < y.first;
         });
         uint64_t sent = 0;
+        const auto began = Clock::now();
+        const auto full = [&] { return sent >= residency::growBytes || (sent && Clock::now() - began >= store.growTime); };
         for (const auto& [id, grow] : order) {
-            if (!grow->urgent && sent >= residency::growBytes) break;
+            if (!grow->urgent && full()) break;
             const auto map = grow->source.lock();
             const auto it = store.records.find(id);
             if (map && it != store.records.end() && it->second.base > grow->wanted && it->second.version == map->version()) {
-                sent += uint64_t(map->width()) * map->height() * map->bytesPerTexel();
-                renderer.resizeMap(it->second, *map, grow->wanted);
+                auto& record = it->second;
+                const auto whole = [&] { return record.growing && record.growVersion == map->version() && record.growRow == map->height(); };
+                if (grow->urgent || (kCpuMipChain && !map->external())) sent += uint64_t(map->width()) * map->height() * map->bytesPerTexel();
+                else {
+                    while (!whole() && !full()) sent += renderer.growMap(record, *map, residency::growPart);
+                    grow->started = record.growing;
+                    if (!whole()) break;
+                }
+                renderer.resizeMap(record, *map, grow->wanted);
             }
             grows_.erase(id);
         }
     }
     if (end < residencyMeshes_.size()) return;
     residencyCursor_ = 0;
+    for (auto& [id, record] : store.records)
+        if (record.growing && !grows_.contains(id)) renderer.dropGrowing(record);  // nobody needs it any more
     std::erase_if(waiting_, [&](const auto& entry) { return entry.second.pass != residencyPass_; });
     using Record = Renderer::MaterialTexture;
     // Each swap costs one record of the draw lists, so many go together.

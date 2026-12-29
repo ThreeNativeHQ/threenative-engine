@@ -5097,7 +5097,7 @@ void gpuMipmaps() {
     hosted->needsUpdate();
     std::vector<uint32_t> copied;
     hosted->premultiplyAlpha = true;
-    renderer.setExternalImageCopy([&](uint32_t image, WGPUTexture gpu, bool flipY, bool premultiplyAlpha) {
+    renderer.setExternalImageCopy([&](uint32_t image, WGPUTexture gpu, bool flipY, bool premultiplyAlpha, uint32_t firstRow, uint32_t rows) {
         copied.push_back(image);
         WGPUImageCopyTexture_Compat destination = {};
         destination.texture = gpu;
@@ -5107,7 +5107,7 @@ void gpuMipmaps() {
         layout.rowsPerImage = 16;
         const WGPUExtent3D extent = {16, 16, 1};
         wgpuQueueWriteTexture(context.getQueue(), &destination, map->data().data(), map->data().size(), &layout, &extent);
-        return !flipY && premultiplyAlpha;
+        return !flipY && premultiplyAlpha && firstRow == 0 && rows == 16;
     });
     material->maps["map"] = hosted;
     database.render(renderer, scene, camera, {0, 0, 0, 1});

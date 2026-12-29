@@ -64,11 +64,13 @@ using namespace tn::engine;
 // The browser copies a decoded ImageBitmap to the GPU itself. The read back into this heap (canvas, getImageData, a copy,
 // writeTexture) took 20 to 32 ms of the main thread for one 2048 x 2048 picture; this copy takes 2.
 EM_JS_DEPS(tn_web_images, "$WebGPU");
-EM_JS(int, tn_web_copy_image, (WGPUQueue queue, WGPUTexture texture, uint32_t id, int flipY, int premultiplyAlpha), {
+EM_JS(int, tn_web_copy_image, (WGPUQueue queue, WGPUTexture texture, uint32_t id, int flipY, int premultiplyAlpha, uint32_t firstRow, uint32_t rows), {
     const source = Module["tnImages"]?.get(id);
     if (!source || !source.width) return 0;  // a closed bitmap has no size
-    WebGPU.getJsObject(queue).copyExternalImageToTexture({source, flipY : !!flipY},
-        {texture : WebGPU.getJsObject(texture), premultipliedAlpha : !!premultiplyAlpha}, [ source.width, source.height ]);
+    // The origin counts from the top of the source, also for a flipped copy.
+    WebGPU.getJsObject(queue).copyExternalImageToTexture(
+        {source, origin : [ 0, flipY ? source.height - firstRow - rows : firstRow ], flipY : !!flipY},
+        {texture : WebGPU.getJsObject(texture), origin : [ 0, firstRow ], premultipliedAlpha : !!premultiplyAlpha}, [ source.width, rows ]);
     return 1;
 });
 
@@ -258,8 +260,8 @@ void onDevice(WGPURequestDeviceStatus status, WGPUDevice result, WGPUStringView 
     setenv("TN_GPU_PASSES", EM_ASM_INT({ return globalThis.TN_GPU_PASSES === true; }) ? "1" : "0", 1);
     renderer = std::make_unique<Renderer>(instance, device, queue, events, RenderFeatures::web());
     renderer->setGpuTimer(timestampTracking);
-    renderer->setExternalImageCopy([](uint32_t image, WGPUTexture texture, bool flipY, bool premultiplyAlpha) {
-        return tn_web_copy_image(queue, texture, image, flipY, premultiplyAlpha) != 0;
+    renderer->setExternalImageCopy([](uint32_t image, WGPUTexture texture, bool flipY, bool premultiplyAlpha, uint32_t firstRow, uint32_t rows) {
+        return tn_web_copy_image(queue, texture, image, flipY, premultiplyAlpha, firstRow, rows) != 0;
     });
     if (presentationHeld) renderer->deferUncompiledDraws(true);
     renderer->setPresentationRevealed(!presentationHeld);

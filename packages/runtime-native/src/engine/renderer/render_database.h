@@ -188,7 +188,7 @@ class RenderDatabase {
         std::weak_ptr<const Texture> source;
         uint32_t wanted = UINT32_MAX;
         double distance = 0;
-        bool visible = false, urgent = false;
+        bool visible = false, urgent = false, started = false;
     };
     std::unordered_map<uint64_t, MapGrow> grows_;  // maps that need more levels: the urgent now, the others a few in each frame
     struct WaitingMesh {
