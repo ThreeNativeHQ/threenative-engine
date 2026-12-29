@@ -76,6 +76,8 @@ describe("core constraints", () => {
           // TN_POOL_HINT counts geometry and material identities that arrive after a scene settled and leave,
           // in a dev launch. It constructs, configures and reads no material property.
           file !== "profiling/pool-hint.ts" &&
+          // The freeze report's advice names `mergeByMaterialAsync` and a shader build in its text. It reads no scene.
+          file !== "profiling/hitch-cause.ts" &&
           // `meshSections` splits an imported mesh by its own material slots and hands each section the
           // game's material instance back; it constructs, configures and reads no material property.
           file !== "world-model-sections.ts" &&

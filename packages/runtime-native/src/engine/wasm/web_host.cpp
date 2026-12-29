@@ -88,7 +88,9 @@ namespace {
 // over PRD-860's 12, with tnw_web_load_gltf_finish returning the scenes too.
 // 16 = tnw_web_texture_image and tnw_web_gltf_image (a decoded ImageBitmap goes to the GPU without a read back).
 // 17 = tnw_web_set_page_in_use: compilations go in parts while a person uses the page.
-constexpr uint32_t kWebHostAbi = 18;
+// 18 = tnw_web_renderer_state takes the texture detail of the player's settings.
+// 19 = tnw_web_frame_work: what the engine sent and built, for the freeze report (PRD-459).
+constexpr uint32_t kWebHostAbi = 19;
 
 enum WebState : int { Pending = 0, Ready = 1, Failed = 2 };
 
