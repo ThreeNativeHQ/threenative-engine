@@ -406,6 +406,20 @@ void Renderer::copyTextureToTexture(const Texture& source, const Texture& destin
     flushMipmaps();
 }
 
+bool Renderer::MaterialTexture::Key::samplesAs(const Texture& texture) const {
+    return wrapS == texture.wrapS && wrapT == texture.wrapT && wrapR == texture.wrapR && magFilter == texture.magFilter &&
+           minFilter == texture.minFilter && anisotropy == texture.anisotropy;
+}
+
+void Renderer::MaterialTexture::Key::takeSampling(const Texture& texture) {
+    wrapS = texture.wrapS;
+    wrapT = texture.wrapT;
+    wrapR = texture.wrapR;
+    magFilter = texture.magFilter;
+    minFilter = texture.minFilter;
+    anisotropy = texture.anisotropy;
+}
+
 Renderer::MaterialTexture::Key Renderer::materialTextureKey(const Texture& texture) {
     MaterialTexture::Key key;
     key.width = texture.width();
@@ -416,12 +430,7 @@ Renderer::MaterialTexture::Key Renderer::materialTextureKey(const Texture& textu
     key.cube = texture.cube;
     key.volume = texture.volume;
     key.texelBytes = texture.bytesPerTexel();
-    key.wrapS = texture.wrapS;
-    key.wrapT = texture.wrapT;
-    key.wrapR = texture.wrapR;
-    key.magFilter = texture.magFilter;
-    key.minFilter = texture.minFilter;
-    key.anisotropy = texture.anisotropy;
+    key.takeSampling(texture);
     if (texture.depthTexture) {
         key.kind = MaterialTexture::kDepth;
         key.format = WGPUTextureFormat_Depth32Float;
@@ -803,7 +812,15 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
             ++textures_->grows;
         }
     }
-    if (record.view && record.texture && !record.uploadPending && record.version == version) return &record;
+    if (record.view && record.texture && !record.uploadPending && record.version == version) {
+        if (record.key.samplesAs(texture)) return &record;
+        // `uploadTextures` sends a map before the game sets how it is sampled. The pixels are right, so only the
+        // sampler follows. three.js needs `needsUpdate` here, which sends the pixels again.
+        record.key.takeSampling(texture);
+        record.sampler = mapSampler(texture);
+        texturesChanged();
+        return &record;
+    }
     const MaterialTexture::Key key = materialTextureKey(texture);
     if (texture.imageSource->mipmapFormat != 0) {
         const uint32_t resident = texture.residentLevel();
@@ -1024,28 +1041,7 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
         textures_->pendingUploads.erase(id);
     if (allowDeferred && record.texture && !record.view) return pendingTexturePlaceholder(normal, clear);
     if (record.sampler != nullptr) return &record;
-    WGPUSamplerDescriptor sampler = {};
-    if (key.kind == MaterialTexture::kDepth) {
-        sampler.compare = WGPUCompareFunction_LessEqual;
-        sampler.maxAnisotropy = 1;
-    } else {
-        sampler.addressModeU = addressMode(texture.wrapS);
-        sampler.addressModeV = addressMode(texture.wrapT);
-        sampler.addressModeW = addressMode(texture.wrapR);
-        sampler.magFilter = filterMode(texture.magFilter);
-        sampler.minFilter = filterMode(texture.minFilter);
-        // NearestMipmapLinear and LinearMipmapLinear blend between two levels, the other filters take one.
-        sampler.mipmapFilter = texture.minFilter == static_cast<uint16_t>(TextureFilter::NearestMipmapLinear) ||
-                                       texture.minFilter == static_cast<uint16_t>(TextureFilter::LinearMipmapLinear)
-                                   ? WGPUMipmapFilterMode_Linear : WGPUMipmapFilterMode_Nearest;
-        sampler.lodMaxClamp = 32;  // a zeroed C descriptor clamps the level of detail to 0, which hides the chain
-        // WebGPUTextureUtils: anisotropy only when every filter is linear; WebGPU clamps it to 16.
-        sampler.maxAnisotropy = sampler.magFilter == WGPUFilterMode_Linear && sampler.minFilter == WGPUFilterMode_Linear &&
-                                        sampler.mipmapFilter == WGPUMipmapFilterMode_Linear
-                                    ? static_cast<uint16_t>(std::min(texture.anisotropy, 16.0))
-                                    : 1;
-    }
-    record.sampler = samplerFor(sampler);
+    record.sampler = mapSampler(texture);
     return &record;
 }
 
@@ -1189,6 +1185,31 @@ void Renderer::MaterialTexture::release() {
     // The sampler is shared by descriptor and owned by the store's cache; it is not released here.
     sampler = nullptr;
     *this = MaterialTexture{};
+}
+
+WGPUSampler Renderer::mapSampler(const Texture& texture) {
+    WGPUSamplerDescriptor sampler = {};
+    if (texture.depthTexture) {
+        sampler.compare = WGPUCompareFunction_LessEqual;
+        sampler.maxAnisotropy = 1;
+    } else {
+        sampler.addressModeU = addressMode(texture.wrapS);
+        sampler.addressModeV = addressMode(texture.wrapT);
+        sampler.addressModeW = addressMode(texture.wrapR);
+        sampler.magFilter = filterMode(texture.magFilter);
+        sampler.minFilter = filterMode(texture.minFilter);
+        // NearestMipmapLinear and LinearMipmapLinear blend between two levels, the other filters take one.
+        sampler.mipmapFilter = texture.minFilter == static_cast<uint16_t>(TextureFilter::NearestMipmapLinear) ||
+                                       texture.minFilter == static_cast<uint16_t>(TextureFilter::LinearMipmapLinear)
+                                   ? WGPUMipmapFilterMode_Linear : WGPUMipmapFilterMode_Nearest;
+        sampler.lodMaxClamp = 32;  // a zeroed C descriptor clamps the level of detail to 0, which hides the chain
+        // WebGPUTextureUtils: anisotropy only when every filter is linear; WebGPU clamps it to 16.
+        sampler.maxAnisotropy = sampler.magFilter == WGPUFilterMode_Linear && sampler.minFilter == WGPUFilterMode_Linear &&
+                                        sampler.mipmapFilter == WGPUMipmapFilterMode_Linear
+                                    ? static_cast<uint16_t>(std::min(texture.anisotropy, 16.0))
+                                    : 1;
+    }
+    return samplerFor(sampler);
 }
 
 WGPUSampler Renderer::samplerFor(const WGPUSamplerDescriptor& descriptor) {

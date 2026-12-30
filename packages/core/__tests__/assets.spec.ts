@@ -37,6 +37,7 @@ import { type IStartupTraceRecord, startupCriticalPath } from "../../../scripts/
 import { createAssetLoader, preloadAssetManifest, streamedTextureOf } from "../src/assets.js";
 import { defineGame } from "../src/game.js";
 import { type ICtx, Scene } from "../src/scene.js";
+import { endSliceFrames, noteSliceFrame } from "../src/streaming.js";
 import type { IKtx2Stream } from "../src/texture-streaming.js";
 import { FakeCacheStorage } from "./fixtures/fake-cache.js";
 import { wholeKtx2 } from "./support/ktx2.js";
@@ -130,9 +131,8 @@ describe("IAssetLoader", () => {
     expect(dispose).toHaveBeenCalledTimes(1);
   });
 
-  it("sends a model's pictures to the graphics card when it arrives while the game starts, and not after", async () => {
+  it("sends a model's pictures to the graphics card as soon as it arrives, also during play", async () => {
     const initTexture = vi.fn();
-    let starting = true;
     const model = async () => {
       const map = new Texture();
       map.image = { height: 1, width: 1 };
@@ -142,7 +142,6 @@ describe("IAssetLoader", () => {
       texture: async () => Object.assign(new Texture(), { image: { height: 1, width: 1 } }),
       model,
       renderer: { initTexture },
-      uploadWhile: () => starting,
     });
     const { scene } = await assets.model<{ scene: Mesh<never, MeshStandardMaterial> }>("tree.glb");
     await vi.waitFor(() => expect(initTexture.mock.calls).toEqual([[scene.material.map]]));
@@ -150,11 +149,52 @@ describe("IAssetLoader", () => {
     await assets.texture("bare.png");
     const sand = await assets.texture("sand.png", { data: true });
     await vi.waitFor(() => expect(initTexture.mock.calls).toEqual([[scene.material.map], [sand]]));
-    starting = false;
-    await assets.model("rock.glb");
-    await assets.texture("mud.png", { data: true });
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(initTexture).toHaveBeenCalledTimes(2);
+  });
+
+  describe("a model that arrives after the start", () => {
+    // Each picture fills the limit of one drawn frame, so three of them need three frames.
+    const furniture = () => {
+      const initTexture = vi.fn();
+      const model = async () => {
+        const scene = new Group();
+        for (let i = 0; i < 3; i += 1) {
+          const map = Object.assign(new Texture(), { image: { height: 2048, width: 2048 } });
+          scene.add(new Mesh(undefined, new MeshStandardMaterial({ map })));
+        }
+        return { scene };
+      };
+      return { assets: createAssetLoader({ model, renderer: { initTexture } }), initTexture };
+    };
+    afterEach(() => endSliceFrames());
+
+    it("has its pictures on the card before the game can show it", async () => {
+      const { assets, initTexture } = furniture();
+      noteSliceFrame(5, 60, true);
+      const frames = setInterval(() => noteSliceFrame(5, 60, true), 4);
+      const most: number[] = [];
+      let before = 0;
+      const watch = setInterval(() => {
+        most.push(initTexture.mock.calls.length - before);
+        before = initTexture.mock.calls.length;
+      }, 1);
+      await assets.model("room.glb");
+      clearInterval(frames);
+      clearInterval(watch);
+      expect(initTexture).toHaveBeenCalledTimes(3);
+      expect(Math.max(...most)).toBeLessThan(3);
+    });
+
+    it("does not wait behind a menu, or for a game that draws nothing", async () => {
+      const menu = furniture();
+      noteSliceFrame(5, 60, false, true);
+      await menu.assets.model("room.glb");
+      expect(menu.initTexture.mock.calls.length).toBeLessThan(3);
+      const stopped = furniture();
+      noteSliceFrame(5, 60, true);
+      const from = performance.now();
+      await stopped.assets.model("room.glb");
+      expect(performance.now() - from).toBeLessThan(1000);
+    });
   });
 
   it("should dispose model geometry, material, and material textures once on clear", async () => {

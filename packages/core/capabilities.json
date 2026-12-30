@@ -3450,7 +3450,6 @@
 "options.texture?: (url: string) => Promise<Texture>",
 "options.audio?: (url: string) => Promise<AudioBuffer>",
 "options.renderer?: unknown",
-"options.uploadWhile?: () => boolean",
 "options.cache?: boolean",
 "options.backgroundFill?: boolean",
 "options.streamMeshes?: boolean",

@@ -33,7 +33,7 @@ it("the player's core-assets shim exports every value core imports from ./assets
   expect([...wanted].filter((name) => !shim.has(name))).toEqual([]);
 });
 
-// The shim refuses an option it does not know. Core sent `uploadWhile` before the shim knew it, so every
+// The shim refuses an option it does not know. Core once sent an option before the shim knew it, so every
 // desktop game stopped at start with TN_NATIVE_ASSET_OPTIONS_UNSUPPORTED.
 it("the player's core-assets shim accepts every option core itself passes to createAssetLoader", () => {
   const shimSource = readFileSync(
