@@ -1,0 +1,63 @@
+import { describe, expect, it } from "vitest";
+import { creditOf, isBranded, promptOf, simReadyItem, slugOf, tagsOf } from "../simready/seed.js";
+
+const REVISION = "653d91e182011f357cf1644013cc94ddf194d349";
+const row = (
+  facts: Record<string, string[]>,
+  file = "kitchenware_kettle_p01/simready_usd/kettle.usd",
+) => ({
+  url: `https://huggingface.co/datasets/nvidia/simready-assets/blob/${REVISION}/${file}`,
+  vision_generated_metadata: {
+    plugin: Object.entries(facts).map(([name, value_text]) => ({ name, value_text })),
+  },
+});
+const facts = {
+  caption: ["Worn silver kettle (vintage)"],
+  colors: ["silver", "brown"],
+  environment: ["kitchen"],
+  materials: ["metal", "wood"],
+  object_type: ["kettle"],
+  queries: ["tea kettle", "worn metal kettle"],
+  state: ["worn"],
+  tags: ["kettle", "curved spout"],
+};
+const kettle = simReadyItem(row(facts));
+if (!kettle) throw new Error("the fixture row must parse");
+
+describe("SimReady seed rows (PRD-1055)", () => {
+  it("reads the package, its pinned revision and its stage from NVIDIA's index", () => {
+    expect(kettle).toMatchObject({
+      entry: "simready_usd/kettle.usd",
+      package: "kitchenware_kettle_p01",
+      revision: REVISION,
+    });
+    expect(slugOf(kettle)).toBe("simready-kitchenware-kettle-p01");
+    expect(simReadyItem(row(facts, "a/../../b.usd"))).toBeUndefined();
+    expect(simReadyItem(row({ tags: ["kettle"] }))).toBeUndefined();
+  });
+
+  it("puts size, triangles, materials, colors and setting in the searchable prompt", () => {
+    const prompt = promptOf(kettle, [0.19983, 0.25158, 0.24988], 50328);
+    expect(prompt).toBe(
+      "Worn silver kettle (vintage) (Kitchenware; simready; 0.2 x 0.252 x 0.25 m; 50328 triangles; metal, wood; silver, brown; kitchen; worn; realistic)",
+    );
+    // Only the words the prompt does not already hold, so 200 characters go further.
+    expect(tagsOf(kettle, prompt)).toBe("nvidia curved spout tea");
+  });
+
+  it("keeps the tags within the route's 200 characters", () => {
+    const many = { ...kettle, facts: { tags: Array.from({ length: 80 }, (_, n) => `word${n}`) } };
+    expect(tagsOf(many, "").length).toBeLessThanOrEqual(200);
+  });
+
+  it("credits NVIDIA with the license, the source and the changes, as CC BY 4.0 asks", () => {
+    const credit = creditOf(kettle);
+    for (const part of ["NVIDIA", "creativecommons.org/licenses/by/4.0", REVISION, "Modified"])
+      expect(credit).toContain(part);
+  });
+
+  it("leaves out a prop that shows NVIDIA's own brand", () => {
+    expect(isBranded(kettle)).toBe(false);
+    expect(isBranded({ ...kettle, facts: { ...facts, visible_text: ["NVIDIA"] } })).toBe(true);
+  });
+});

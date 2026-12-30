@@ -1,7 +1,11 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { PIPELINE_VERSION, compileAssets, resolveBasisTranscoder } from "@threenative/assets";
+
+type AssetPipeline = Pick<
+  typeof import("@threenative/assets"),
+  "PIPELINE_VERSION" | "compileAssets" | "resolveBasisTranscoder"
+>;
 
 export const OPS_COOK_PATH = "/ops/asset-cache/cooked";
 
@@ -13,8 +17,17 @@ export interface ICookedBundle {
 /**
  * Cooks one GLB as a game's web build cooks it and returns the cook cache's entries. The operator
  * route refuses a model whose raw bytes have none (`TN_ASSET_COOK_REQUIRED`, Studio PRD-155).
+ *
+ * Studio accepts only entries of the pipeline version its image installs. When that lags this checkout,
+ * pass Studio's own installed `@threenative/assets` as `pipeline`.
  */
-export async function cookModel(slug: string, bytes: Uint8Array): Promise<ICookedBundle[]> {
+export async function cookModel(
+  slug: string,
+  bytes: Uint8Array,
+  pipeline?: AssetPipeline,
+): Promise<ICookedBundle[]> {
+  const { PIPELINE_VERSION, compileAssets, resolveBasisTranscoder } =
+    pipeline ?? (await import("@threenative/assets"));
   const work = await mkdtemp(path.join(tmpdir(), "tn-seed-cook-"));
   const held = [process.env.THREENATIVE_COOK_CACHE_DIR, process.env.THREENATIVE_COOK_CACHE_URL];
   process.env.THREENATIVE_COOK_CACHE_DIR = path.join(work, "cache");
@@ -65,8 +78,9 @@ export async function uploadCooks(
   target: string,
   token: string,
   fetcher: typeof fetch = fetch,
+  pipeline?: AssetPipeline,
 ): Promise<number> {
-  const bundles = await cookModel(slug, bytes);
+  const bundles = await cookModel(slug, bytes, pipeline);
   if (bundles.length === 0) throw new Error(`${slug}: the asset pipeline cooked no entry`);
   for (const bundle of bundles) {
     const reply = await fetcher(new URL(OPS_COOK_PATH, target), {

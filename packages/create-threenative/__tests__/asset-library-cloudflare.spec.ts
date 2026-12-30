@@ -12,6 +12,7 @@ const COURTYARD_UUID = "22222222-2222-4222-8222-222222222222";
 const CARGO_UUID = "33333333-3333-4333-8333-333333333333";
 const NARVA_UUID = "55555555-5555-4555-8555-555555555555";
 const KAWAII_UUID = "44444444-4444-4444-8444-444444444444";
+const SIMREADY_UUID = "66666666-6666-4666-8666-666666666666";
 const OAK_BYTES = Buffer.from("glTF-fake-oak-glb");
 const COURTYARD_BYTES = Buffer.from("glTF-fake-courtyard-glb");
 
@@ -95,6 +96,19 @@ async function startMockCloudflare(): Promise<IMockCf> {
               origin: "procedural",
               license: "MIT",
               author: "ThreeNative",
+              byteSize: 1024,
+            },
+            {
+              id: SIMREADY_UUID,
+              slug: "simready-food-egg-chicken-b07",
+              // Written by scripts/simready/seed.ts (promptOf).
+              prompt:
+                "Pale green chicken egg (Food; simready; 0.06 x 0.06 x 0.08 m; 960 triangles; eggshell; realistic)",
+              tags: "nvidia poultry oval",
+              type: "model",
+              origin: "custom",
+              license: "CC-BY-4.0",
+              author: "NVIDIA (SimReady Assets)",
               byteSize: 1024,
             },
             {
@@ -239,6 +253,12 @@ describe("asset library cloudflare source", () => {
       category: "Wall bays",
       name: "Sandstone Passage Arch",
       styleTags: ["realistic"],
+    });
+    // The caption is the name, and NVIDIA's own group is the category (PRD-1055).
+    expect(catalog.elements.find((e) => e.id === "simready-food-egg-chicken-b07")).toMatchObject({
+      category: "Food",
+      kind: "cloud",
+      name: "Pale green chicken egg",
     });
     const catwalk = catalog.elements.find((e) => e.id === "cargo-ship-catwalk");
     expect(catwalk).toMatchObject({
