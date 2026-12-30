@@ -206,7 +206,12 @@ export async function openModelPreview(): Promise<IModelPreview> {
         // `browser.newPage` opens its own context, so the next model never comes from this one's cache.
         const page = await held
           .newPage({ viewport: { height: SIZE, width: SIZE } })
-          .catch(() => undefined);
+          .catch((error) => {
+            console.info(
+              `TN_PREVIEW_FAILED: newPage: ${error instanceof Error ? error.message : String(error)}`,
+            );
+            return undefined;
+          });
         if (page === undefined) continue;
         try {
           return await draw(page);
