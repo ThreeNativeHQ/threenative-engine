@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { deflateRawSync } from "node:zlib";
 import { encodeToKTX2 } from "ktx2-encoder";
 import { afterEach, test } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
@@ -167,8 +168,7 @@ async function probe(
       "--eval",
       `
     import * as runtime from ${JSON.stringify(pathToFileURL(path.join(packageDirectory, "scripts", script)).href)};
-    import { execFileSync } from 'node:child_process';
-    import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+    import { existsSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
     import { join, dirname } from 'node:path';
     ${body}
   `,
@@ -366,6 +366,45 @@ posixTest("desktop packaging forwards install options and emits an artifact", as
   }
 });
 
+/** A ZIP whose entries are deflated, the shape a Gradle-built APK has for its native libraries. */
+function deflatedZip(entries: readonly (readonly [string, string])[]): Buffer {
+  const locals: Buffer[] = [];
+  const directory: Buffer[] = [];
+  let offset = 0;
+  for (const [name, contents] of entries) {
+    const label = Buffer.from(name, "utf8");
+    const raw = Buffer.from(contents, "utf8");
+    const data = deflateRawSync(raw);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(raw.length, 22);
+    local.writeUInt16LE(label.length, 26);
+    locals.push(Buffer.concat([local, label, data]));
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(raw.length, 24);
+    central.writeUInt16LE(label.length, 28);
+    central.writeUInt32LE(offset, 42);
+    directory.push(Buffer.concat([central, label]));
+    offset += 30 + label.length + data.length;
+  }
+  const centralBytes = Buffer.concat(directory);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(centralBytes.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, centralBytes, end]);
+}
+
 async function androidFixture(source: boolean, sdl: boolean) {
   const root = await makeTempDir("threenative-consumer-android-");
   for (const file of [
@@ -382,6 +421,14 @@ async function androidFixture(source: boolean, sdl: boolean) {
     "fixture",
   );
   await writeFile(path.join(root, "bundle.js"), "export default {};");
+  // The stand-in APK the fake Gradle task produces: a real ZIP with one deflated library per ABI.
+  await writeFile(
+    path.join(root, "fixture.apk"),
+    deflatedZip([
+      ["lib/arm64-v8a/libmystral-runtime.so", "fixture"],
+      ["lib/x86_64/libmystral-runtime.so", "fixture"],
+    ]),
+  );
   if (source) await writeFile(path.join(root, "CMakeLists.txt"), "# source checkout\n");
   if (sdl) {
     // Read the version from the production module instead of hardcoding a second pin.
@@ -415,14 +462,7 @@ async function androidProbe(root: string, allowSourceBuild: boolean | string) {
       spawnSync: () => {
         const apk = join(root, 'android/app/build/outputs/apk/debug/app-debug.apk');
         mkdirSync(dirname(apk), { recursive: true });
-        const staged = join(root, 'android/app/build/fixture-libs');
-        for (const abi of ['arm64-v8a', 'x86_64']) {
-          mkdirSync(join(staged, 'lib', abi), { recursive: true });
-          writeFileSync(join(staged, 'lib', abi, 'libmystral-runtime.so'), 'fixture');
-        }
-        execFileSync('jar', ['--create', '--file', apk,
-          '-C', staged, 'lib/arm64-v8a/libmystral-runtime.so',
-          '-C', staged, 'lib/x86_64/libmystral-runtime.so']);
+        copyFileSync(join(root, 'fixture.apk'), apk);
         return { status: 0 };
       },
     });
