@@ -1,6 +1,6 @@
 --- a/dist/node/chunks/node.js
 +++ b/dist/node/chunks/node.js
-@@ -22536,7 +22536,104 @@
+@@ -22617,7 +22617,104 @@ function cssPlugin(config) {
  /**
  * Plugin applied after user plugins
  */
@@ -105,7 +105,7 @@
  	const styles = /* @__PURE__ */ new Map();
  	let codeSplitEmitQueue = createSerialPromiseQueue();
  	const urlEmitQueue = createSerialPromiseQueue();
-@@ -22568,7 +22665,9 @@
+@@ -22649,7 +22746,9 @@ function cssPostPlugin(config) {
  	}
  	return {
  		name: "vite:css-post",
@@ -115,7 +115,7 @@
  			pureCssChunks = /* @__PURE__ */ new Set();
  			chunkCssReferences = /* @__PURE__ */ new Map();
  			hasEmitted = false;
-@@ -22581,7 +22680,8 @@
+@@ -22662,7 +22761,8 @@ function cssPostPlugin(config) {
  				exclude: [commonjsProxyRE, SPECIAL_QUERY_RE]
  			} },
  			async handler(css, id) {
@@ -125,7 +125,7 @@
  				const inlineCSS = inlineCSSRE$1.test(id);
  				const isHTMLProxy = htmlProxyRE$1.test(id);
  				if (inlineCSS && isHTMLProxy) {
-@@ -22626,7 +22726,14 @@
+@@ -22707,7 +22807,14 @@ function cssPostPlugin(config) {
  						moduleType: "js"
  					};
  				}
@@ -141,7 +141,7 @@
  				let code;
  				if (modulesCode) code = modulesCode;
  				else if (inlined) {
-@@ -22645,6 +22752,7 @@
+@@ -22726,6 +22833,7 @@ function cssPostPlugin(config) {
  		...config.command === "build" ? {
  			async renderChunk(code, chunk, opts, meta) {
  				let chunkCSS;
@@ -149,7 +149,7 @@
  				const renderedModules = new Proxy({}, { get(_target, p) {
  					for (const name in meta.chunks) {
  						const module = meta.chunks[name].modules[p];
-@@ -22660,26 +22768,36 @@
+@@ -22741,26 +22849,36 @@ function cssPostPlugin(config) {
  					if (cssScopeTo && !isCssScopeToRendered(cssScopeTo, renderedModules)) continue;
  					if (cssModuleRE.test(id)) isPureCssChunk = false;
  					chunkCSS = (chunkCSS || "") + styles.get(id);
@@ -192,7 +192,7 @@
  					}
  					return chunkCSS;
  				};
-@@ -22702,30 +22820,33 @@
+@@ -22783,30 +22901,33 @@ function cssPostPlugin(config) {
  						const cssAssetName = ensureFileExt(path.basename(originalFileName), ".css");
  						if (!styles.has(id)) throw new Error(`css content for ${JSON.stringify(id)} was not found`);
  						let cssContent = styles.get(id);
@@ -230,7 +230,7 @@
  						chunk.viteMetadata.importedAssets.add(cleanUrl(filename));
  						const replacement = toOutputFilePathInJS(this.environment, filename, "asset", chunk.fileName, "js", toRelativeRuntime);
  						const replacementString = typeof replacement === "string" ? JSON.stringify(encodeURIPath(replacement)).slice(1, -1) : `"+${replacement.runtime}+"`;
-@@ -22740,9 +22861,9 @@
+@@ -22821,9 +22942,9 @@ function cssPostPlugin(config) {
  							const cssFullAssetName = ensureFileExt(chunk.name, ".css");
  							const cssAssetName = chunk.isEntry && (!chunk.facadeModuleId || !isCSSRequest(chunk.facadeModuleId)) ? path.basename(cssFullAssetName) : cssFullAssetName;
  							const originalFileName = getChunkOriginalFileName(chunk, config.root, this.environment.config.isOutputOptionsForLegacyChunks?.(opts) ?? false);
@@ -242,7 +242,7 @@
  							});
  							const referenceId = this.emitFile({
  								type: "asset",
-@@ -22750,14 +22871,16 @@
+@@ -22831,14 +22952,16 @@ function cssPostPlugin(config) {
  								originalFileName,
  								source: chunkCSS
  							});
@@ -261,7 +261,7 @@
  							let cssString = JSON.stringify(chunkCSS);
  							cssString = renderAssetUrlInJS(this, chunk, opts, cssString)?.toString() || cssString;
  							const style = `__vite_style__`;
-@@ -22766,7 +22889,8 @@
+@@ -22847,7 +22970,8 @@ function cssPostPlugin(config) {
  							injectInlinedCSS(s, this, code, opts.format, injectCode);
  						}
  					} else {
@@ -271,7 +271,7 @@
  						chunkCSSMap.set(chunk.fileName, chunkCSS);
  					}
  				}
-@@ -22789,6 +22913,7 @@
+@@ -22872,6 +22996,7 @@ function cssPostPlugin(config) {
  			if (this.environment.config.isOutputOptionsForLegacyChunks?.(opts)) return;
  			if ((config.command !== "build" || this.environment.config.build.emitAssets) && !this.environment.config.build.cssCodeSplit && !hasEmitted) {
  				let extractedCss = "";
@@ -279,7 +279,7 @@
  				const collected = /* @__PURE__ */ new Set();
  				const dynamicImports = /* @__PURE__ */ new Set();
  				function collect(chunk) {
-@@ -22796,19 +22921,23 @@
+@@ -22879,19 +23004,23 @@ function cssPostPlugin(config) {
  					collected.add(chunk);
  					chunk.imports.forEach((importName) => collect(bundle[importName]));
  					chunk.dynamicImports.forEach((importName) => dynamicImports.add(importName));
@@ -305,8 +305,8 @@
 + if(mapping) tnRememberCssMap(tnEmittedMaps,referenceId,mapping.map,extractedCss,true);
  				}
  			}
- 			if (config.build.chunkImportMap && chunkCssReferences.size) {
-@@ -22870,6 +22999,7 @@
+ 			if (this.environment.config.build.chunkImportMap && chunkCssReferences.size) {
+@@ -22954,6 +23083,7 @@ function cssPostPlugin(config) {
  			}
  			const cssAssets = Object.values(bundle).filter((asset) => asset.type === "asset" && asset.fileName.endsWith(".css"));
  			for (const cssAsset of cssAssets) if (typeof cssAsset.source === "string") cssAsset.source = cssAsset.source.replace(viteHashUpdateMarkerRE, "");
@@ -314,7 +314,7 @@
  		}
  	};
  }
-@@ -23045,7 +23175,7 @@
+@@ -23131,7 +23261,7 @@ async function compileCSS(environment, id, code, workerController, urlResolver)
  	const transformResult = await (config.css.transformer === "lightningcss" ? compileLightningCSS(environment, id, code, deps, workerController, urlResolver) : compilePostCSS(environment, id, code, deps, lang, workerController, urlResolver));
  	if (!transformResult) return {
  		code,
@@ -323,7 +323,7 @@
  		deps
  	};
  	return {
-@@ -23229,9 +23359,9 @@
+@@ -23315,9 +23445,9 @@ function combineSourcemapsIfExists(filename, map1, map2) {
  }
  const viteHashUpdateMarker = "/*$vite$:1*/";
  const viteHashUpdateMarkerRE = /\/\*\$vite\$:\d+\*\//;
@@ -336,7 +336,7 @@
  	css += viteHashUpdateMarker;
  	return css;
  }
-@@ -23361,21 +23491,23 @@
+@@ -23450,21 +23580,23 @@ async function doImportCSSReplace(rawUrl, matched, replacer) {
  	if (newUrl === false) return matched;
  	return `@import ${matched.includes("url(") ? "url(" : ""}${wrap}${newUrl}${wrap}`;
  }
@@ -364,7 +364,7 @@
  		} catch (e) {
  			if (e.errors) {
  				e.message = "[esbuild css minify] " + e.message;
-@@ -23386,12 +23518,13 @@
+@@ -23475,11 +23607,12 @@ async function minifyCSS(css, config, inlined, filename = defaultCssBundleName)
  		}
  	}
  	try {
@@ -372,14 +372,13 @@
 +		const { code, warnings, map } = (await importLightningCSS()).transform({
  			...config.css.lightningcss,
  			targets: convertTargets(config.build.cssTarget),
- 			cssModules: void 0,
  			filename,
  			code: Buffer.from(css),
 + sourceMap:!!mapping,
- 			minify: true
- 		});
- 		for (const warning of warnings) {
-@@ -23402,7 +23535,8 @@
+ 			minify: true,
+ 			cssModules: void 0,
+ 			visitor: void 0,
+@@ -23493,7 +23626,8 @@ async function minifyCSS(css, config, inlined, filename = defaultCssBundleName)
  			})}`;
  			config.logger.warn(import_picocolors.default.yellow(msg));
  		}
@@ -389,7 +388,7 @@
  	} catch (e) {
  		e.message = `[lightningcss minify] ${e.message}`;
  		const friendlyMessage = getLightningCssErrorMessageForIeSyntaxes(css);
-@@ -23438,7 +23572,8 @@
+@@ -23529,7 +23663,8 @@ function resolveMinifyCssEsbuildOptions(options) {
  }
  const atImportRE = /@import(?:\s*(?:url\([^)]*\)|"(?:[^"]|(?<=\\)")*"|'(?:[^']|(?<=\\)')*').*?|[^;]*);/g;
  const atCharsetRE = /@charset(?:\s*(?:"(?:[^"]|(?<=\\)")*"|'(?:[^']|(?<=\\)')*').*?|[^;]*);/g;
@@ -399,7 +398,7 @@
  	const s = new MagicString(css);
  	const cleanCss = emptyCssComments(css);
  	let match;
-@@ -30411,7 +30546,8 @@
+@@ -30505,7 +30640,8 @@ async function resolvePlugins(config, prePlugins, normalPlugins, postPlugins) {
  		devtoolsIntegrationPlugin,
  		clientInjectionsPlugin(config),
  		cssAnalysisPlugin(config),
@@ -411,7 +410,7 @@
  async function loadDevToolsIntegrationPlugin(config) {
 --- a/dist/node/index.d.ts
 +++ b/dist/node/index.d.ts
-@@ -3156,6 +3156,8 @@
+@@ -3087,6 +3087,8 @@ interface CSSOptions {
     * @experimental
     */
    devSourcemap?: boolean;

@@ -7,8 +7,8 @@
       "source": "packages/core/patches/three@0.188.0.patch"
     },
     {
-      "name": "vite@8.2.0.patch",
-      "source": "patches/vite@8.2.0.patch"
+      "name": "vite@8.2.6.patch",
+      "source": "patches/vite@8.2.6.patch"
     },
     {
       "name": "@tailwindcss__node@4.3.3.patch",
