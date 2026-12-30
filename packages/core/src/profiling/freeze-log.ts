@@ -347,6 +347,8 @@ async function postJson(url: string, body: string): Promise<boolean> {
     headers: { "Content-Type": "application/json" },
     method: "POST",
   });
+  // Chromium reports a request as cancelled when the page leaves its empty reply unread.
+  await answer.text();
   return answer.status === 204;
 }
 

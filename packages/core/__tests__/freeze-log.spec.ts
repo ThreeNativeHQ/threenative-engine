@@ -91,6 +91,17 @@ describe("FreezeLog", () => {
     expect(posts[0]?.url).toBe("http://127.0.0.1:5173/__tn/performance");
   });
 
+  it("reads the server's empty reply, or the browser reports the request as cancelled", async () => {
+    const text = vi.fn(() => Promise.resolve(""));
+    const fetched = vi.fn(() => Promise.resolve({ status: 204, text }));
+    vi.stubGlobal("fetch", fetched);
+    const freezes = new FreezeLog({ place: () => ({}) });
+    freezes.record(196, 200, 200, { cause: "unknown" } as never);
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(fetched).toHaveBeenCalledTimes(1);
+    expect(text).toHaveBeenCalledTimes(1);
+  });
+
   it("prints one line a second for a burst, for the worst one, and posts them all", () => {
     const { frame, hitches, posts } = setup();
     frame();
