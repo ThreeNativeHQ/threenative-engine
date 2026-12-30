@@ -2,10 +2,21 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-type AssetPipeline = Pick<
+export type AssetPipeline = Pick<
   typeof import("@threenative/assets"),
   "PIPELINE_VERSION" | "compileAssets" | "resolveBasisTranscoder"
 >;
+
+export interface ICookOptions {
+  /** Studio's own installed `@threenative/assets`, when it lags this checkout. */
+  readonly pipeline?: AssetPipeline;
+  /**
+   * `"both"` (the default) stores the cook a project with no Basis textures of its own reads and the one
+   * a project that already pays for the transcoder reads. `"first"` stores only the first, so a project
+   * with its own Basis textures cooks the model once on first use (PRD-1055).
+   */
+  readonly keys?: "both" | "first";
+}
 
 export const OPS_COOK_PATH = "/ops/asset-cache/cooked";
 
@@ -24,7 +35,7 @@ export interface ICookedBundle {
 export async function cookModel(
   slug: string,
   bytes: Uint8Array,
-  pipeline?: AssetPipeline,
+  { pipeline, keys: transcoderKeys = "both" }: ICookOptions = {},
 ): Promise<ICookedBundle[]> {
   const { PIPELINE_VERSION, compileAssets, resolveBasisTranscoder } =
     pipeline ?? (await import("@threenative/assets"));
@@ -43,7 +54,7 @@ export async function cookModel(
     };
     await compileAssets(options);
     // A game whose own textures already pay for the Basis decoder cooks under a second key.
-    await compileAssets({ ...options, modelTranscoderBytes: 0 });
+    if (transcoderKeys === "both") await compileAssets({ ...options, modelTranscoderBytes: 0 });
     const root = path.join(work, "cache", String(PIPELINE_VERSION));
     const keys = (await readdir(root)).filter((key) => /^[a-f0-9]{64}$/u.test(key));
     return await Promise.all(
@@ -78,9 +89,9 @@ export async function uploadCooks(
   target: string,
   token: string,
   fetcher: typeof fetch = fetch,
-  pipeline?: AssetPipeline,
+  options: ICookOptions = {},
 ): Promise<number> {
-  const bundles = await cookModel(slug, bytes, pipeline);
+  const bundles = await cookModel(slug, bytes, options);
   if (bundles.length === 0) throw new Error(`${slug}: the asset pipeline cooked no entry`);
   for (const bundle of bundles) {
     const reply = await fetcher(new URL(OPS_COOK_PATH, target), {

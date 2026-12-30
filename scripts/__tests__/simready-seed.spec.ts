@@ -1,7 +1,11 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { type AssetPipeline, cookModel } from "../lib/cook-model.js";
 import { creditOf, isBranded, promptOf, simReadyItem, slugOf, tagsOf } from "../simready/seed.js";
 
 const REVISION = "653d91e182011f357cf1644013cc94ddf194d349";
+const PIPELINE_VERSION = 7;
 const row = (
   facts: Record<string, string[]>,
   file = "kitchenware_kettle_p01/simready_usd/kettle.usd",
@@ -54,6 +58,34 @@ describe("SimReady seed rows (PRD-1055)", () => {
     const credit = creditOf(kettle);
     for (const part of ["NVIDIA", "creativecommons.org/licenses/by/4.0", REVISION, "Modified"])
       expect(credit).toContain(part);
+  });
+
+  it("cooks one transcoder key when asked, so the seeder encodes each texture once", async () => {
+    const asked: (number | undefined)[] = [];
+    const compileAssets = async (options: { cwd?: string; modelTranscoderBytes?: number }) => {
+      asked.push(options.modelTranscoderBytes);
+      const key = String(asked.length).repeat(64);
+      const root = path.join(options.cwd ?? "", "cache", String(PIPELINE_VERSION), key);
+      await mkdir(path.join(root, "files/models"), { recursive: true });
+      const metadata = { files: { "models/kettle.glb": key }, rawHash: key };
+      await writeFile(path.join(root, "entry.json"), JSON.stringify(metadata));
+      await writeFile(path.join(root, "files/models/kettle.glb"), key);
+      return {};
+    };
+    const pipeline = {
+      PIPELINE_VERSION,
+      compileAssets,
+      resolveBasisTranscoder: () => "",
+    } as unknown as AssetPipeline;
+
+    const both = await cookModel("kettle", new Uint8Array([1]), { pipeline });
+    expect(asked).toEqual([undefined, 0]);
+    expect(both).toHaveLength(2);
+    asked.length = 0;
+
+    const first = await cookModel("kettle", new Uint8Array([1]), { keys: "first", pipeline });
+    expect(asked).toEqual([undefined]);
+    expect(first).toHaveLength(1);
   });
 
   it("leaves out a prop that shows NVIDIA's own brand", () => {

@@ -17,12 +17,23 @@ horrd.com/nvidia lists), with their descriptive metadata. The owner chose: 50 mo
   `@threenative/assets` that the Studio checkout installs.
 - **Metadata:** the catalog has no metadata columns. The prompt carries category, size, triangles, materials,
   colors, setting and condition. The tags carry the search words that the prompt lacks.
+- **One cook key:** the seeder stores only the first cooked entry, the key a project without Basis textures of its
+  own reads. A project that ships its own Basis textures cooks the SimReady model once on first use; backfilling
+  that key is a follow-up.
 
 ## Phases
 
 #### Phase 1: Pipeline and 50-model pilot
 - [x] `scripts/simready/` builds a valid GLB and preview per package. proof: 50/50 built, 53.5 MB, 0 failed.
-- [ ] The 50 models are live, searchable and credited, and one loads in the engine. proof:
+- [x] The 50 models are live, searchable and credited, and one loads in the engine. proof: 50/50 `simready-*` slugs
+  in gateway `catalog.json`; 5 checked end to end (`GET /api/assets/public/<id>` sha256 equals `contentHash`,
+  `/preview` 200 `image/png`, `/members/0` is the CC BY 4.0 text, `/members/1` names NVIDIA, CC BY 4.0 and the pinned
+  source); 7 searches return the model first (`automotive grille` → `simready-bodypart-grille-e01`, `chicken egg` →
+  `simready-food-egg-chicken-b07`, `brake rotor` → `simready-brakesystem-rotor-b01`, `digital multimeter` →
+  `simready-testingtool-multimeter-a01`, `stovetop kettle` → `simready-kitchenware-kettle-d01`, `candle chamberstick`
+  → `simready-decor-candle-m01`, `engine valve lifter` → `simready-enginecomponent-valve-lifter-a01`); the live
+  `simready-bodypart-grille-e01` GLB drew as a 6-view turntable in the Asset Library viewer, looked at:
+  `evidence/viewer-sheet.png`.
 
 #### Phase 2: The remaining models
 - [ ] Every selected package is live or listed with its failure. proof:

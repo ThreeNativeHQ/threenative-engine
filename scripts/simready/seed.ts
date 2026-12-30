@@ -22,7 +22,7 @@ import { type Document, NodeIO, getBounds } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { dedup, prune, simplify, textureCompress, weld } from "@gltf-transform/functions";
 import { MeshoptSimplifier } from "meshoptimizer";
-import { uploadCooks } from "../lib/cook-model.js";
+import { type AssetPipeline, uploadCooks } from "../lib/cook-model.js";
 import { openModelPreview } from "../lib/model-preview.js";
 
 const DATASET = "nvidia/simready-assets";
@@ -241,7 +241,7 @@ interface IRow {
   readonly tags: string;
 }
 interface IOperator {
-  readonly pipeline: Parameters<typeof uploadCooks>[5];
+  readonly pipeline: AssetPipeline | undefined;
   readonly target: string;
   readonly token: string;
 }
@@ -254,7 +254,9 @@ async function upload(
   picture: Uint8Array,
   { pipeline, target, token }: IOperator,
 ): Promise<string> {
-  await uploadCooks(slug, glb, target, token, fetch, pipeline);
+  // One key: the cook a project with no Basis textures of its own reads. A project that ships its own
+  // cooks the other key once on first use (PRD-1055).
+  await uploadCooks(slug, glb, target, token, fetch, { keys: "first", pipeline });
   const base64 = (data: Uint8Array | string) => Buffer.from(data).toString("base64");
   const reply = await json<{ id: string }>(`${target}/ops/asset-cache/public`, {
     body: JSON.stringify({
