@@ -233,6 +233,5 @@ busy host. The paired kit timing in PRD-976 did not run.
 
 **Parked 2026-12-24 (owner).** The whole-game player gets no more work, and PRD-974, PRD-975 and PRD-976
 are parked with their open boxes unproven. The source stays in `packages/runtime-native/spikes/scriptc/`.
-The advisory `scriptw-census` CI job checks only that the starter kit and Midway still compile. It builds
-no engine and runs no player, so it cannot see a runtime break. A red there is a note, not a task: do not
-add patches to clear it. `pnpm scriptw:census` runs the full census locally.
+CI does not check it (owner, 2026-12-29), so core changes can break its build unseen. Before you use it
+again, run `pnpm scriptw:census` locally and repair what it reports.
