@@ -1,0 +1,67 @@
+# PRD-1054: Important textures stay whole, all others compress by themselves
+
+**Status:** PLANNED. No code yet.
+**Priority:** P2
+**Complexity:** 4, LOW mode (5 files in `packages/assets`, no new system)
+**Depends on:** PRD-351 (quality floor), PR #1087 (a model arrives with its pictures on the card)
+
+## 1. Context
+
+**Problem:** A game must choose for each model whether its color pictures may be compressed. People forget it, or they compress a weapon that fills the screen.
+
+**What exists:** the asset compiler already compresses the pictures of each model, measures the result against a floor (SSIM 0.95, delta E 3) and keeps the original when no codec passes. Two things are missing:
+
+1. `assets.models.textures.overrides` knows a slot and a codec, but no file. `assets.textures.overrides` already has a `glob`.
+2. Nothing in the compiler knows which model is important.
+
+**Measured in Omaha Beach (2026-12-29), color pictures without compression, with their smaller copies:**
+
+| Models | Files | On the card |
+|---|---|---|
+| With a skeleton: all first-person weapons, soldiers, civilians, grenades | 13 | 414 MB |
+| Without a skeleton: houses, furniture, bunkers, street and beach props | 100 | 1,651 MB |
+
+A skeleton separates the two groups without a list. One file is on the wrong side: `arms.glb`, the weapons that lie on the ground.
+
+**Owner's rule (2026-12-29):** secondary textures may be compressed when they still look good. Weapons, soldiers and enemies stay as they are.
+
+## 2. Solution
+
+- **The rule:** the color pictures of a model with a skeleton stay as authored. All other models use the ladder and the floor of today.
+- **The exception:** `overrides` of models takes an optional `glob`, with the same meaning as in `assets.textures.overrides`. The last match wins. `{ glob: "arms.glb", slot: "baseColorTexture", codec: "none" }` protects a model without a skeleton. A codec for a skinned model turns the protection off.
+- **The report:** the build prints one line for each color picture of 1024 pixels or more that stays uncompressed: the file, its size on the card, and the reason (`skeleton`, `override` or `floor`).
+
+No new option for the normal case. A game that sets nothing gets the safe result.
+
+**Not in this PRD:** the web build of Omaha Beach copies its files itself, so the compiler does not see them. To move it needs its own test of the download size and the look.
+
+## 3. Risks
+
+| Risk | Answer |
+|---|---|
+| A game with skinned models gets larger files and uses more card memory than today | The report shows it, and one override turns it off. Measure the example games before the merge |
+| UASTC passes the floor where ETC1S fails, and can double the download | Print the download size before and after in the report of the build |
+| A hero object without a skeleton looks soft | The floor of PRD-351, and one `glob` |
+
+## 4. Phases
+
+### Phase 1: the rule and the exception
+- `passes/model-textures.ts`: skip the color slots when the model has a skin and no override matches.
+- `compile-config.ts`: accept and check `glob` for models.
+- Tests that fail first: a skinned model keeps its color bytes, a static model does not, a `glob` changes each of them, and an unknown key still stops the build.
+
+### Phase 2: the report
+- `report.ts`: the line for each large uncompressed picture, with its reason.
+- Test that fails first: one picture for each reason.
+
+### Phase 3: proof
+- The example games: download size and card memory before and after.
+- Omaha Beach, on copies of `village/interiors.glb` and `village/street.glb`: close-up pictures before and after, and a blind judge.
+
+## 5. Acceptance criteria
+
+- [ ] AC-1: without any setting, the color pictures of a skinned model leave the compiler byte for byte as authored.
+- [ ] AC-2: a `glob` protects a static model, and another one releases a skinned model.
+- [ ] AC-3: the build names each color picture of 1024 pixels or more that stays uncompressed, with its reason.
+- [ ] AC-4: the sizes of the example games before and after are recorded here.
+- [ ] AC-5: a blind judge sees no loss at playing distance on the two files of Omaha Beach.
