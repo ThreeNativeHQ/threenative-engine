@@ -1694,8 +1694,6 @@ describe("CI pipeline structure", () => {
         "android-parity-shards",
         "publish-android-v8",
         "publish-linux-arm64-v8",
-        // PRD-1003: the ScriptW census builds its own engine and runs players on lavapipe.
-        "scriptw-census",
       ]),
     ],
     [
