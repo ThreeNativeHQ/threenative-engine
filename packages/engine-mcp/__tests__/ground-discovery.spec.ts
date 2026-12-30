@@ -27,4 +27,13 @@ describe("ground discovery", () => {
   ])("answers '%s' with bakeGround first", (query) => {
     expect(searchCapabilities(query, manifest).results[0]?.symbol).toBe("bakeGround");
   });
+
+  it.each([
+    "cover a full field with one ground",
+    "seamless repeating ground texture",
+    "large plaza of cobbles",
+    "endless ground",
+  ])("answers '%s' with bakeGroundTexture first", (query) => {
+    expect(searchCapabilities(query, manifest).results[0]?.symbol).toBe("bakeGroundTexture");
+  });
 });

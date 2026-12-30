@@ -8,11 +8,13 @@ import sharp from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { proceduralEnvironmentSource } from "../src/asset-library.js";
+import { type IGroundMaps, REPEAT_MARGIN, evenGround, repeatGround } from "../src/ground-repeat.js";
 import { GROUND_SCAN, compileGround } from "../src/ground-shader.js";
 import { GROUNDS_REVISION, groundBiomes, groundModules } from "../src/ground.js";
 import {
   type IBakeGroundOptions,
   bakeGround,
+  bakeGroundTexture,
   environmentBiomes,
   environmentElements,
 } from "../src/index.js";
@@ -627,5 +629,100 @@ describe("GroundsJS provenance", () => {
     const record = await read("LICENSES/groundsjs.md");
     expect(record).toContain(GROUNDS_REVISION);
     expect(record).toContain("Copyright 2026 Max Liebscher");
+  });
+});
+
+describe("bakeGroundTexture repeats without a seam", () => {
+  /** Mean step between two columns or rows of an image, as a share of the mean step inside it. */
+  const seam = (data: Buffer, width: number, height: number, down: boolean) => {
+    const [lines, length] = down ? [width, height] : [height, width];
+    const at = (line: number, i: number, c: number) =>
+      data[(down ? i * width + line : line * width + i) * 3 + c] as number;
+    const steps = Array.from({ length }, (_, i) => {
+      let sum = 0;
+      for (let line = 0; line < lines; line++)
+        for (let c = 0; c < 3; c++) sum += Math.abs(at(line, i, c) - at(line, (i + 1) % length, c));
+      return sum;
+    });
+    const inside = steps.slice(0, -1).reduce((sum, v) => sum + v, 0) / (length - 1);
+    return (steps[length - 1] as number) / inside;
+  };
+  const read = async (file: string) => {
+    const { data, info } = await sharp(file)
+      .removeAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    return { data, height: info.height, width: info.width };
+  };
+  const stripes = (width: number, height: number, every: number): IGroundMaps => {
+    const color = Buffer.alloc(width * height * 3);
+    for (let i = 0; i < width * height; i++)
+      color.fill((i % width) % every < 4 ? 20 : 200, i * 3, i * 3 + 3);
+    return { color, height, normal: Buffer.alloc(color.length, 128), surface: color, width };
+  };
+
+  it.each(["cobbles", "forest-floor", "tilth"])(
+    "joins %s to itself on all four edges",
+    async (ground) => {
+      const out = await makeTempDir("tn-ground-repeat-");
+      const made = await bakeGroundTexture({ ground, out, resolution: 256, size: [2, 2] });
+      for (const file of [made.color, made.normal]) {
+        const { data, height, width } = await read(file);
+        expect([width, height]).toEqual([256, 256]);
+        expect(seam(data, width, height, false)).toBeLessThan(1.5);
+        expect(seam(data, width, height, true)).toBeLessThan(1.5);
+      }
+      for (const metres of made.size) {
+        expect(metres).toBeGreaterThanOrEqual(1.79);
+        expect(metres).toBeLessThanOrEqual(2.21);
+      }
+    },
+  );
+
+  it("needs the cut: a plain tile of the same ground shows its edge", async () => {
+    const tile = await (await bake({ ground: "cobbles", resolution: 256, size: [2, 2] })).read();
+    const { data, height, width } = await tile.image("color");
+    expect(seam(data, width, height, false)).toBeGreaterThan(1.5);
+  });
+
+  it("snaps the repeat to a whole number of slabs", () => {
+    const { size } = repeatGround(stripes(270, 270, 37), [200, 200], 200);
+    // 185 is five slabs. 200 would cut one.
+    expect(size[0]).toBeCloseTo(185, 0);
+    expect(REPEAT_MARGIN * 200).toBe(270);
+  });
+
+  it("fades wide patches and keeps the grain", () => {
+    const maps = stripes(128, 128, 8);
+    for (let y = 0; y < 128; y++)
+      for (let x = 0; x < 64; x++)
+        for (let c = 0; c < 3; c++) {
+          const at = (y * 128 + x) * 3 + c;
+          maps.color[at] = (maps.color[at] as number) * 0.6;
+        }
+    const halves = ({ color }: IGroundMaps) => {
+      const sums = [0, 0];
+      color.forEach((v, i) => {
+        const half = Math.floor(i / 3) % 128 < 64 ? 0 : 1;
+        sums[half] = (sums[half] as number) + v / (color.length / 2);
+      });
+      return Math.abs((sums[0] as number) - (sums[1] as number));
+    };
+    const step = ({ color }: IGroundMaps) =>
+      Math.abs((color[96 * 3] as number) - (color[101 * 3] as number));
+    const flat = evenGround(maps, 8, 1);
+    expect(halves(flat)).toBeLessThan(halves(maps) * 0.35);
+    expect(step(flat)).toBeGreaterThan(step(maps) * 0.9);
+    expect(evenGround(maps, 8, 0)).toBe(maps);
+  });
+
+  it.each([
+    [{ size: [9, 9] }, /size must be 0.5 to 8/u],
+    [{ even: 2 }, /even must be 0 to 1/u],
+    [{ lods: [0] }, /lods belongs to bakeGround/u],
+    [{ ground: "cobble" }, /unknown ground "cobble"/u],
+  ])("rejects %j", async (wrong, message) => {
+    const options = { ground: "cobbles", out: "unused", ...wrong } as never;
+    await expect(bakeGroundTexture(options)).rejects.toThrow(message);
   });
 });

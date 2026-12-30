@@ -45,6 +45,7 @@ import {
   swellNoise,
   toLayer,
 } from "../vendor/groundsjs/bake-api.js";
+import { type IGroundMaps, REPEAT_MARGIN, evenGround, repeatGround } from "./ground-repeat.js";
 import {
   GROUND_RECORD,
   GROUND_REPLAY,
@@ -698,6 +699,8 @@ interface IField {
   readonly flat: boolean;
   /** How far the surface lies below the donor's mesh, zero or less. */
   readonly dip?: (x: number, z: number) => number;
+  /** Paint for a plane: all relief goes into the normal map. */
+  readonly level?: boolean;
 }
 
 /** Weather that fills hollows: the more of it, the flatter the surface. */
@@ -839,7 +842,7 @@ class Canvas {
  * Stones laid one by one are drawn into the same textures from above. Near ones wear them, and far
  * ones are only the texture.
  */
-async function bakeSurface(
+function paintSurface(
   field: IField,
   stage: IStage,
   material: MeshStandardMaterial,
@@ -848,13 +851,15 @@ async function bakeSurface(
   stones: readonly IWornPart[],
   leaves: readonly IPart[],
   maps: Map<Texture, IGroundSampler>,
-): Promise<Mesh[]> {
+): { canvas: Canvas; geometry: BufferGeometry; worn: Map<GroundMaterialSlot, BufferGeometry[]> } {
   const { offset, size } = recipe;
   const long = Math.max(...size);
-  const cells = field.flat ? 1 : (LOD_CELLS[lod] as number);
-  const [nx, nz] = size.map((s) =>
-    field.flat ? 1 : Math.max(1, Math.round((cells * s) / long)),
-  ) as [number, number];
+  const flat = field.flat || field.level;
+  const cells = flat ? 1 : (LOD_CELLS[lod] as number);
+  const [nx, nz] = size.map((s) => (flat ? 1 : Math.max(1, Math.round((cells * s) / long)))) as [
+    number,
+    number,
+  ];
   const count = (nx + 1) * (nz + 1);
   const position = new Float32Array(count * 3);
   const uv = new Float32Array(count * 2);
@@ -864,7 +869,7 @@ async function bakeSurface(
       sampleField(field, i / nx, j / nz, node);
       const [x, z] = [(i / nx - 0.5) * size[0], (j / nz - 0.5) * size[1]];
       const dip = field.dip?.(x + offset[0], z + offset[1]) ?? 0;
-      position.set([x, (node[1] as number) + dip, z], k * 3);
+      position.set([x, field.level ? 0 : (node[1] as number) + dip, z], k * 3);
       uv.set([i / nx, j / nz], k * 2);
     }
   const index: number[] = [];
@@ -967,6 +972,14 @@ async function bakeSurface(
       true,
     ).dispose();
   }
+  return { canvas, geometry, worn };
+}
+
+/** The painted ground, and the large pieces that wear the same textures, as meshes. */
+async function bakeSurface(
+  recipe: IGroundRecipe,
+  { canvas, geometry, worn }: ReturnType<typeof paintSurface>,
+): Promise<Mesh[]> {
   const maps3 = await canvas.maps(recipe.element.name);
   const wear = (name: GroundMaterialSlot, shape: BufferGeometry): Mesh => {
     const finish = new MeshStandardMaterial({ ...maps3, name: `${recipe.element.name} ${name}` });
@@ -1527,11 +1540,8 @@ function drawStones(
   return geometry;
 }
 
-/** Builds one Group per level of detail, ready for the shared static kit writer. */
-export async function* buildGround(
-  recipe: IGroundRecipe,
-  lods: readonly number[],
-): AsyncGenerator<{ lod: number; group: Group }> {
+/** Runs the donor's factory for a recipe and reads its height field and ground shader. */
+async function openGround(recipe: IGroundRecipe) {
   const { element, litter, seed } = recipe;
   const stones = element.type === "stones";
   const uses = !stones && (recipe.donor.layers ?? []).some((layer) => layerSurface(layer).maps);
@@ -1564,6 +1574,64 @@ export async function* buildGround(
     eye.position.set(recipe.offset[0], EYE, recipe.offset[1]);
     // Blades grow only where a camera comes near.
     ground.update(eye);
+    return { field, fragment, ground, maps, material, stones };
+  } catch (error) {
+    ground.dispose();
+    throw error;
+  }
+}
+
+/**
+ * Paints a patch larger than the recipe's size from above, with every loose piece in it, and cuts it
+ * to maps that repeat.
+ */
+export async function buildGroundTexture(
+  recipe: IGroundRecipe,
+  even: number,
+): Promise<{ maps: IGroundMaps; size: [number, number] }> {
+  const size = recipe.size.map((s) => s * REPEAT_MARGIN) as [number, number];
+  const patch: IGroundRecipe = {
+    ...recipe,
+    donor: { ...recipe.donor, size },
+    resolution: Math.round(recipe.resolution * REPEAT_MARGIN),
+    size,
+  };
+  const { field, fragment, ground, maps, material, stones } = await openGround(patch);
+  try {
+    const parts = collectParts(ground, false, stones).filter(({ slot }) => slot !== "water");
+    const { canvas, geometry } = paintSurface(
+      { ...field, level: true },
+      fragment,
+      material,
+      patch,
+      0,
+      parts.filter(({ slot }) => slot !== "litter").map((part) => ({ part, share: 0 })),
+      parts.filter(({ slot }) => slot === "litter"),
+      maps,
+    );
+    geometry.dispose();
+    const { bump: normal, color, height, surface, width } = canvas;
+    const repeat = repeatGround(
+      { color, height, normal, surface, width },
+      recipe.size,
+      recipe.resolution,
+    );
+    // A patch wider than about 40 cm is what the eye finds again in the next repeat.
+    const radius = (0.2 * repeat.maps.width) / repeat.size[0];
+    return { ...repeat, maps: evenGround(repeat.maps, radius, even) };
+  } finally {
+    ground.dispose();
+  }
+}
+
+/** Builds one Group per level of detail, ready for the shared static kit writer. */
+export async function* buildGround(
+  recipe: IGroundRecipe,
+  lods: readonly number[],
+): AsyncGenerator<{ lod: number; group: Group }> {
+  const { element } = recipe;
+  const { field, fragment, ground, maps, material, stones } = await openGround(recipe);
+  try {
     const isDressing = ({ laid, slot }: IPart) => !laid && slot !== "water";
     const sum = (list: readonly IPart[]) => list.reduce((n, part) => n + part.triangles, 0);
     const far = collectParts(ground, true, stones);
@@ -1608,7 +1676,12 @@ export async function* buildGround(
         .filter(wears)
         .map((part) => ({ part, share: part.laid && lod > 0 ? 0 : shareOf(part, lod) }));
       const leaves = near.filter(({ slot }) => slot === "litter");
-      group.add(...(await bakeSurface(field, fragment, material, recipe, lod, worn, leaves, maps)));
+      group.add(
+        ...(await bakeSurface(
+          recipe,
+          paintSurface(field, fragment, material, recipe, lod, worn, leaves, maps),
+        )),
+      );
       const buckets = new Map<GroundMaterialSlot, IBucket>();
       for (const part of parts) {
         const share = shareOf(part, lod);

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createCanvas } from "@napi-rs/canvas";
+import sharp from "sharp";
 import { Box3, type BufferGeometry, type Group, type Mesh, type MeshStandardMaterial } from "three";
 import Arbor, { type IArborPart, type IArborPreset, type IArborTree } from "../vendor/arbor.js";
 import ForestKit, {
@@ -38,6 +39,7 @@ import {
 import {
   type IBakeGroundOptions,
   buildGround,
+  buildGroundTexture,
   groundBiomes,
   groundKind,
   groundModules,
@@ -1987,6 +1989,82 @@ export async function bakeGround(options: IBakeGroundOptions): Promise<IEnvironm
     if (entry) baked.push({ ...entry, lod });
   }
   return baked;
+}
+
+export interface IBakeGroundTextureOptions
+  extends Omit<IBakeGroundOptions, "dressing" | "lods" | "materials"> {
+  /** Metres the maps cover before they repeat, 0.5 to 8. Default 4 by 4, or the preset's own. */
+  readonly size?: readonly [number, number];
+  /** How far wide light and dark patches fade, 0 to 1, so they do not mark the repeat. Default 0.7. */
+  readonly even?: number;
+}
+
+/** Three images that repeat without a seam in both directions. */
+export interface IGroundTextureBake {
+  /** sRGB color. */
+  readonly color: string;
+  /** Tangent-space normal, green up. */
+  readonly normal: string;
+  /** Linear data: occlusion in red, roughness in green, metalness in blue. */
+  readonly surface: string;
+  /** Metres one repeat covers. It snaps to the pattern, so use this and not the size you asked for. */
+  readonly size: readonly [number, number];
+}
+
+/**
+ * Bake a ground to a color, a normal and a surface map that repeat without a seam, for a whole field,
+ * road, plaza or terrain. The bake finds the pattern's own repeat and cuts along joints and around
+ * stones, so no straight edge shows. Fallen leaves, stones and blades are painted in from above.
+ * @situation cover a full field, a large plaza or a whole terrain with one ground
+ * @situation seamless repeating ground texture, tiling floor material, endless ground
+ * @situation a big open area of cobbles, gravel, soil, sand or forest floor
+ * @constraint takes the options of `bakeGround` except `lods`, `materials` and `dressing`; `size` is at most 8 metres
+ * @constraint repeat every `size` from the result, in metres: it snaps within 10 percent to the pattern
+ * @constraint a large repeat with one strong feature, such as one manhole, still shows that feature again; choose a plain surface for wide areas
+ * @constraint for a moving meadow with a path, lay this under `MeadowGrass3D` and return 0 on the path from its `getDensity`
+ * @constraint in plain Three.js set `RepeatWrapping` and `texture.repeat` to the plane's metres over `size`; in a world package give `loadTerrainSplat` the three files as a layer's `maps` and `size` as its `tile`
+ * @requires npm i -D @threenative/procedural-environment
+ * @override size
+ * @override resolution
+ * @override even
+ * @example const cobbles = await bakeGroundTexture({ ground: "cobbles", size: [6, 6], resolution: 2048, out: "assets/ground" });
+ */
+export async function bakeGroundTexture(
+  options: IBakeGroundTextureOptions,
+): Promise<IGroundTextureBake> {
+  const { even = 0.7, out, seed = 1, size } = options;
+  if (!(even >= 0 && even <= 1))
+    throw new Error(`bakeGroundTexture: even must be 0 to 1, got ${even}`);
+  checkSeedAndLods("bakeGroundTexture", seed, [0]);
+  for (const key of ["dressing", "lods", "materials"])
+    if (key in options) throw new Error(`bakeGroundTexture: ${key} belongs to bakeGround`);
+  if (size && Math.max(...size) > 8)
+    throw new Error(`bakeGroundTexture: size must be 0.5 to 8, got ${size.join(" by ")}`);
+  const recipe = resolveGround(options, (id, ids) => nearestPresets(id, 3, ids));
+  const { maps, size: found } = await buildGroundTexture(recipe, even);
+  const { height, width } = maps;
+  await mkdir(out, { recursive: true });
+  const write = async (kind: "color" | "normal" | "surface") => {
+    const file = path.join(
+      out,
+      `${recipe.filename}-repeat${even === 0.7 ? "" : `-even${even}`}-${kind}.webp`,
+    );
+    await sharp(maps[kind], { raw: { channels: 3, height, width } })
+      // Lossy blocks do not know that the edges meet, and a normal map shows it as a line.
+      .webp(
+        kind === "color"
+          ? { quality: 90, smartSubsample: true }
+          : { nearLossless: true, quality: 60 },
+      )
+      .toFile(file);
+    return file;
+  };
+  const [color, normal, surface] = await Promise.all([
+    write("color"),
+    write("normal"),
+    write("surface"),
+  ]);
+  return { color, normal, size: found, surface };
 }
 
 async function writeStaticKit(

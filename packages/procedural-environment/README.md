@@ -583,6 +583,12 @@ lods[0].materialSlots; // ["ground", "litter", ...]
   finished grounds have weather of their own. A `weather` option changes only the amounts it names.
 - **Material slots:** `ground`, `stones`, `fragments`, `litter`, `grass`, `moss`, `metal` and `water`.
   A slot can be in LOD 0 only.
+- **Whole fields:** `bakeGroundTexture` bakes the same grounds to a color, a normal and a surface map
+  that repeat without a seam. Lay them over a plane, or give them to `loadTerrainSplat` as a layer.
+  Use the `size` in the result, because the repeat snaps to the pattern. `even` fades wide patches
+  that would mark the repeat. A ground with one strong feature still shows it in every repeat.
+  For a moving meadow with a path, put `MeadowGrass3D` on top and return 0 on the path from its
+  `getDensity`.
 - **Baked, not live:** the result is a still model. Use `SnowField` for snow that takes footprints and
   `GrassField3D` or `MeadowGrass3D` for grass that moves. GroundsJS parallax, flowing water, reactive
   tracks and its road and path builders are not included.
