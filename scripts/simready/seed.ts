@@ -86,6 +86,27 @@ const categoryOf = (item: ISimReadyItem): string =>
     .replace(/([a-z])([A-Z])/gu, "$1 $2")
     .replace(/^./u, (first) => first.toUpperCase());
 
+/**
+ * The material NVIDIA's glass carries (`m_trans__…`), when the GLB still draws it opaque. The glass lives
+ * in the OmniGlass MDL and UsdPreviewSurface opacity stays 1, so a converter that only reads that surface
+ * writes an opaque white material: the upload refuses it (PRD-1055 glass).
+ */
+export function opaqueGlassMaterial(glb: Uint8Array): string | undefined {
+  const view = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
+  if (glb.byteLength < 20 || view.getUint32(0, true) !== 0x46546c67) throw new Error("not a GLB");
+  const length = view.getUint32(12, true);
+  if (view.getUint32(16, true) !== 0x4e4f534a) throw new Error("the GLB's first chunk is not JSON");
+  const json = JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + length))) as {
+    materials?: { alphaMode?: string; name?: string }[];
+  };
+  return (json.materials ?? []).find(
+    (material) =>
+      typeof material.name === "string" &&
+      /^m_trans__/u.test(material.name) &&
+      (material.alphaMode ?? "OPAQUE") === "OPAQUE",
+  )?.name;
+}
+
 /** Caption, then the facts a chooser needs. The catalog has no metadata columns, so search reads them here. */
 export function promptOf(item: ISimReadyItem, size: readonly number[], triangles: number): string {
   const { facts } = item;
@@ -285,6 +306,11 @@ async function uploadRow(
   },
   { target, token }: IOperator,
 ): Promise<string> {
+  const glass = opaqueGlassMaterial(glb);
+  if (glass !== undefined)
+    throw new Error(
+      `${row.slug}: ${glass} is opaque; rebuild it with the glass converter (PRD-1055)`,
+    );
   await uploadCooked(row.slug, cooked, target, token, fetch);
   const base64 = (data: Uint8Array | string) => Buffer.from(data).toString("base64");
   const reply = await json<{ id: string }>(`${target}/ops/asset-cache/public`, {

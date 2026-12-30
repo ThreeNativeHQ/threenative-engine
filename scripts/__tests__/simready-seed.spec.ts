@@ -2,7 +2,15 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { type AssetPipeline, cookModel } from "../lib/cook-model.js";
-import { creditOf, isBranded, promptOf, simReadyItem, slugOf, tagsOf } from "../simready/seed.js";
+import {
+  creditOf,
+  isBranded,
+  opaqueGlassMaterial,
+  promptOf,
+  simReadyItem,
+  slugOf,
+  tagsOf,
+} from "../simready/seed.js";
 
 const REVISION = "653d91e182011f357cf1644013cc94ddf194d349";
 const PIPELINE_VERSION = 7;
@@ -86,6 +94,30 @@ describe("SimReady seed rows (PRD-1055)", () => {
     const first = await cookModel("kettle", new Uint8Array([1]), { keys: "first", pipeline });
     expect(asked).toEqual([undefined]);
     expect(first).toHaveLength(1);
+  });
+
+  it("refuses a GLB whose NVIDIA glass material came out opaque", () => {
+    const glbOf = (materials: object[]): Uint8Array => {
+      const text = new TextEncoder().encode(
+        JSON.stringify({ asset: { version: "2.0" }, materials }),
+      );
+      const padded = new Uint8Array((text.length + 3) & ~3).fill(0x20);
+      padded.set(text);
+      const out = new Uint8Array(20 + padded.length);
+      const view = new DataView(out.buffer);
+      view.setUint32(0, 0x46546c67, true); // glTF
+      view.setUint32(4, 2, true);
+      view.setUint32(8, out.length, true);
+      view.setUint32(12, padded.length, true);
+      view.setUint32(16, 0x4e4f534a, true); // JSON
+      out.set(padded, 20);
+      return out;
+    };
+    expect(opaqueGlassMaterial(glbOf([{ name: "m_trans__glass" }]))).toBe("m_trans__glass");
+    expect(
+      opaqueGlassMaterial(glbOf([{ name: "m_trans__glass", alphaMode: "BLEND" }])),
+    ).toBeUndefined();
+    expect(opaqueGlassMaterial(glbOf([{ name: "paint" }]))).toBeUndefined();
   });
 
   it("leaves out a prop that shows NVIDIA's own brand", () => {
