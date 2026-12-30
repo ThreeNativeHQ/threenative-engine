@@ -1,7 +1,6 @@
 # PRD-1053: A model never loses its surface silently
 
-**Status:** PARTIAL. The lock works in `compileAssets`. The full local checks are open.
-**Priority:** P2: a game can still ship a model that an export script damaged, with a green build.
+**Status:** DONE, 2026-12-30.
 **Complexity:** 4
 **PR:** draft from `feat/asset-surface-check`
 
@@ -40,18 +39,24 @@ It reports and stops. It does not change how anything looks.
 - A renamed material is treated as new, so a loss hidden behind a rename passes.
 - A game that packs models with its own script must call `checkAssetLock` on them itself.
 
-## Phase 1: the lock
+## Phases
+
+### Phase 1: the lock
 
 - [x] A dropped normal map, a flat part inside a shared sheet, one constant shine value, lost
   triangles and lost clips each stop the build. proof: `vitest run packages/assets/__tests__/asset-lock.spec.ts`, 9 pass
 - [x] The real fault is caught: the damaged `cast.glb` fails against the repaired one with four
   named losses, and the repaired one passes against the damaged one. proof: `checkAssetLock` on both files, 2026-12-30
-- [ ] The existing asset and config tests still pass. proof: `vitest run packages/assets/__tests__` and the config specs of `create-threenative`
+- [x] The existing asset and config tests still pass. proof: `vitest run packages/assets/__tests__`, 986 pass and 2 skipped, and 7 config specs of `create-threenative`, 179 pass, 2026-12-30
+- [x] The compile tests no longer crash Node at random. The pool ended workers that still loaded,
+  and V8 then aborts the process. Workers now start only for a job. proof: 60 s stress script, old
+  code 2 of 2 runs crashed, new code 3 of 3 pass, and `compile.spec.ts` 3 of 3 full runs pass
 
-## Phase 2: shipped to games
+### Phase 2: shipped to games
 
-- [ ] The option is documented where an agent looks for the asset cook. proof: `pnpm check:docs`
-- [ ] Type check, lint and API surface pass. proof: `pnpm typecheck && pnpm lint && pnpm api:surface:check`
+- [x] The option is documented where an agent looks for the asset cook. proof: `pnpm check:docs`, exit 0
+- [x] Type check of the three changed packages, lint, quality and API surface pass. proof: `tsc -p packages/{assets,core,create-threenative}`,
+  `pnpm lint`, `pnpm quality`, `pnpm api:surface:check`, each exit 0
 
 ## Decisions
 

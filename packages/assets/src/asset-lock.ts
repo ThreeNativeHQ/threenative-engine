@@ -36,6 +36,20 @@ const LOST_TRIANGLES = 0.5;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+const isLock = (raw: unknown): raw is IAssetLock =>
+  isRecord(raw) &&
+  raw.version === 1 &&
+  isRecord(raw.models) &&
+  Object.values(raw.models).every(
+    (model) =>
+      isRecord(model) &&
+      typeof model.sha256 === "string" &&
+      typeof model.triangles === "number" &&
+      Array.isArray(model.clips) &&
+      isRecord(model.materials) &&
+      Object.values(model.materials).every(isRecord),
+  );
+
 async function readLock(lockPath: string): Promise<{ lock: IAssetLock; text: string }> {
   let text: string;
   try {
@@ -50,25 +64,12 @@ async function readLock(lockPath: string): Promise<{ lock: IAssetLock; text: str
   } catch {
     raw = undefined;
   }
-  const valid =
-    isRecord(raw) &&
-    raw.version === 1 &&
-    isRecord(raw.models) &&
-    Object.values(raw.models).every(
-      (model) =>
-        isRecord(model) &&
-        typeof model.sha256 === "string" &&
-        typeof model.triangles === "number" &&
-        Array.isArray(model.clips) &&
-        isRecord(model.materials) &&
-        Object.values(model.materials).every(isRecord),
-    );
-  if (!valid) {
+  if (!isLock(raw)) {
     throw new Error(
       `TN_ASSETS_LOCK_INVALID: '${lockPath}' is not an asset lock. Restore it from version control, or delete it to record the models again.`,
     );
   }
-  return { lock: raw as unknown as IAssetLock, text };
+  return { lock: raw, text };
 }
 
 const share = (bare: number | undefined): number | undefined =>
