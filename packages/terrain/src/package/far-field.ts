@@ -153,7 +153,8 @@ export function farForestPlacements(options: IFarFieldOptions): IPlacement[] {
         rules.spacing[1],
         MathUtils.smoothstep(past, rules.spacingAt[0], rules.spacingAt[1]),
       );
-      const spaced = Math.min(1, pow(rules.cell / spacing, 2));
+      const reach = rules.cell / spacing;
+      const spaced = Math.min(1, reach * reach);
       if (keep >= spaced) continue;
       if ((options.clear ?? []).some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r)) continue;
       const height = collar.at(x, z);

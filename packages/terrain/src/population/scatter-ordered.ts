@@ -763,8 +763,10 @@ export function scatterProps(
             const o = (random() - 0.5) * 18;
             const d = depth(o);
             // A cobble 0.16-0.6 m across; the generator's boulder is 2 x ROCK.radius wide.
-            if (d > 0.05 && d < 1.6)
-              put("pebble", ...across(o), (0.08 + pow(random(), 2) * 0.22) / rules.stoneRadius);
+            if (d > 0.05 && d < 1.6) {
+              const size = random();
+              put("pebble", ...across(o), (0.08 + size * size * 0.22) / rules.stoneRadius);
+            }
           }
           for (const side of [-1, 1]) {
             let edge = 0;
