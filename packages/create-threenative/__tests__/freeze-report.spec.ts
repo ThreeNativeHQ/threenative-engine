@@ -1,7 +1,6 @@
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
@@ -10,9 +9,9 @@ import {
 } from "node:fs";
 import { type Server, createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { makeTempDirSync } from "../../../test-support/temp-dir.js";
 import {
   type IFreezeHost,
   createFreezeReportPlugin,
@@ -61,13 +60,12 @@ const batch = (over: Record<string, unknown> = {}) => ({
 });
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "tn-freeze-"));
+  root = makeTempDirSync("tn-freeze-");
   mkdirSync(path.join(root, "src"));
   writeFileSync(path.join(root, "src", "trevieres.ts"), "\n\nexport function plainHouses() {}\n");
   now = Date.UTC(2026, 11, 27, 12);
   host = { branch: () => "feat/town", busy: () => false, commit: () => "abc1234", now: () => now };
 });
-afterEach(() => rmSync(root, { force: true, recursive: true }));
 
 describe("the freeze report", () => {
   it("answers what, where, why, the fix and the check in at most five lines a cause", async () => {
@@ -359,7 +357,7 @@ describe("the freeze report", () => {
   });
 
   it("marks a cause that the main checkout has too as old", async () => {
-    const main = mkdtempSync(path.join(tmpdir(), "tn-freeze-main-"));
+    const main = makeTempDirSync("tn-freeze-main-");
     try {
       mkdirSync(path.join(main, "src"));
       writeFileSync(path.join(main, "src", "trevieres.ts"), "function plainHouses() {}");
