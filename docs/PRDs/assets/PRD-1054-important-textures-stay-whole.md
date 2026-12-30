@@ -61,8 +61,22 @@ No new option for the normal case. A game that sets nothing gets the safe result
 
 ## 5. Acceptance criteria
 
-- [ ] AC-1: without any setting, the color pictures of a skinned model leave the compiler with zero changed pixels.
-- [ ] AC-2: a `glob` protects a static model, and another one releases a skinned model.
-- [ ] AC-3: the build names each color picture of 1024 pixels or more that stays uncompressed, with its reason.
+- [x] AC-1: without any setting, the color pictures of a skinned model leave the compiler with zero changed pixels.
+- [x] AC-2: a `glob` protects a static model, and another one releases a skinned model.
+- [x] AC-3: the build names each color picture of 1024 pixels or more that stays uncompressed, with its reason.
 - [ ] AC-4: the sizes of the example games before and after are recorded here.
 - [ ] AC-5: a blind judge sees no loss at playing distance on the two files of Omaha Beach.
+
+## 6. Results
+
+**2026-12-30, pixel comparison (AC-1).** The 13 skinned files of Omaha Beach (weapons, soldiers, civilians, grenades) and `arms.glb` with one `glob` went through the new pass. Zero of 89.7 million color pixels changed, on a web target and on a desktop target. The relief and shine pictures were left out of this run.
+
+| Cost of the protection | Web | Desktop |
+|---|---|---|
+| `cast.glb` | 24.38 to 24.71 MB | 24.38 to 35.42 MB |
+| `village/people.glb` | 2.43 to 2.28 MB | 2.43 to 7.40 MB |
+| The JPEG models | smaller, lossless repack | the same |
+
+A desktop target takes no WebP from the cook, so a WebP color picture becomes a PNG there. It is larger on disk and equal in every pixel.
+
+**Tests.** `packages/assets`: every file passes. `compile.spec.ts` needs Node 20: on Node 24.22.1 the process stops with `Check failed: (location_) != nullptr` near test 35. `develop` without this change does the same, 2 of 2 runs.
