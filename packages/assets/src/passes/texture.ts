@@ -50,7 +50,8 @@ export type TextureCodec = "etc1s" | "none" | "uastc";
  * dimensions; `below-floor` means no compressed rung passed. A capped source retains its resized pixels as PNG; none is a silent decision — the manifest carries
  * the reason and the report prints it.
  */
-export type TextureSkipReason = "block-size" | "not-smaller" | "below-floor";
+/** `skinned`: the colour of a model with a skeleton stays as authored (PRD-1054). */
+export type TextureSkipReason = "block-size" | "not-smaller" | "below-floor" | "skinned";
 
 export interface ITextureOverride {
   readonly codec: TextureCodec;

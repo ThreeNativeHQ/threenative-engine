@@ -1,6 +1,6 @@
 # Rendering performance
 
-Start with **[PRD-774, the render plan off the main thread](../stress-lab-2026-10-30/PRD-774-render-plan-off-the-main-thread.md)**. It is the only lever here that passed its gate.
+Start with **[PRD-774, the render plan off the main thread](../stress-lab-2026-10-30/PRD-774-render-plan-off-the-main-thread.md)**. It is the only lever here that passed its first gate. A second gate in a real game is open.
 
 This epic takes the 2026-12-27 rendering research (Multi-Draw Indirect, SIMD, Bevy, Niagara, bgfx) and measures the gain of each lever before anyone builds it.
 
@@ -8,7 +8,7 @@ This epic takes the 2026-12-27 rendering research (Multi-Draw Indirect, SIMD, Be
 
 | Order | Lever | Gate reading, 2026-12-27 | Decision |
 | --- | --- | --- | --- |
-| 0 | [774 · Render plan off the main thread](../stress-lab-2026-10-30/PRD-774-render-plan-off-the-main-thread.md) | At most 2.5 to 2.6 ms of a 12 to 13 ms CPU frame can overlap. The bar is 1.5 ms. A web prototype then cut CPU frame p50 by 17% to 22% in four pairs. | ✅ Build, with a fence on conflicting calls |
+| 0 | [774 · Render plan off the main thread](../stress-lab-2026-10-30/PRD-774-render-plan-off-the-main-thread.md) | At most 2.5 to 2.6 ms of a 12 to 13 ms CPU frame can overlap. The bar is 1.5 ms. A web prototype then cut CPU frame p50 by 17% to 22% in four pairs. | ⚠️ Gate in a real game first: a first-person game showed about 0.8 ms on a busy PC (2026-12-29) |
 | 1 | [1050 · SIMD render preparation](PRD-1050-simd-render-preparation.md) | Highway reads 0.98 to 0.99× on the real node layout at 1,504 nodes. The whole kernel costs 0.042 ms. | ❌ Deferred |
 | 2 | [1051 · Shared geometry buffers and material tables](PRD-1051-shared-geometry-buffers-and-material-tables.md) | Saves about 0.2 ms at 666 draws, 0.6 ms at 2,000 and 10.6 to 12.6 ms at 10,000. | ⚠️ Deferred until a real scene has the draws |
 | 3 | [1052 · Multi-Draw Indirect on native](PRD-1052-multi-draw-indirect-on-native.md) | Against shared buffers: slower at 666 draws, equal at 2,000, 0.86 to 0.89 ms faster at 10,000. | ⚠️ Deferred behind 1051 |

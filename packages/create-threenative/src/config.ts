@@ -189,6 +189,8 @@ export interface IThreeNativeModelsConfig {
         readonly maxSize?: number | Readonly<Record<string, number>>;
         readonly quality?: number;
         readonly overrides?: readonly {
+          /** Models it applies to, by path. Absent: all. The first match wins. Colour of a model with a skeleton stays as authored unless an override names it. */
+          readonly glob?: string;
           readonly slot: string;
           readonly codec: "etc1s" | "none" | "uastc";
         }[];

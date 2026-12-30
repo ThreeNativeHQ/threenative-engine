@@ -4031,6 +4031,23 @@ void steadyCacheInvalidation() {
     const auto frame = [&] { database.render(renderer, scene, camera, {0, 0, 0, 1}); events.drain(); };
     for (int i = 0; i < 4; ++i) frame();
     CHECK(database.diagnostics().empty());
+    // `uploadTextures` sends a map before the game sets how it is sampled. The first draw takes the later setting,
+    // without `needsUpdate` and without a second upload: a house wall lost its anisotropy this way.
+    auto early = texture();
+    renderer.initTexture(*early);
+    early->anisotropy = 16;
+    auto materialEarly = std::make_shared<Material>(MaterialType::Standard);
+    materialEarly->maps["map"] = early;
+    Mesh meshEarly{geometry, materialEarly};
+    scene.add(meshEarly);
+    scene.updateMatrixWorld(true);
+    const auto sentBefore = renderer.samplersCreated();
+    frame();
+    CHECK(renderer.samplersCreated() == sentBefore + 1);
+    frame();
+    CHECK(renderer.samplersCreated() == sentBefore + 1);
+    scene.remove(meshEarly);
+    frame();
     const auto created = renderer.samplersCreated(), distinct = renderer.samplerCount();
     // Anisotropy is part of the descriptor: a changed value yields a new sampler (a changed key).
     mapA->anisotropy = 8;

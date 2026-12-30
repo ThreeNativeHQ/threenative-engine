@@ -52,6 +52,7 @@ function unalignedPng(seed: number): Buffer {
  */
 async function duplicateNameGlb(): Promise<Uint8Array> {
   const document = buildFixtureDocument({ textured: false });
+  for (const skin of document.getRoot().listSkins()) skin.dispose(); // The colour of a skinned model never compresses.
   const cloth = document
     .getRoot()
     .listMaterials()

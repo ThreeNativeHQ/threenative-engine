@@ -73,6 +73,56 @@ describe("formatTextureSizes", () => {
 });
 
 describe("formatModelSizes", () => {
+  it("names each large colour picture that stays uncompressed on the GPU, with its size and reason", () => {
+    const data = new Uint8Array(4 * 4 * 4).fill(255);
+    const score = (width: number, codec: string, slot = "baseColorTexture") => ({
+      ...imageQuality(data, data, 4, 4),
+      codec,
+      height: width,
+      slots: [slot],
+      sourceHeight: width,
+      sourceWidth: width,
+      width,
+    });
+    const lines = formatModelSizes([
+      {
+        after: 100,
+        before: 100,
+        logicalPath: "man.glb",
+        embeddedTextures: {
+          bytesAfter: 50,
+          bytesBefore: 50,
+          count: 6,
+          formats: {
+            cloth: "none",
+            face: "none",
+            fur: "none",
+            hat: "etc1s",
+            relief: "none",
+            tag: "none",
+          },
+          gpuBytesAfter: 100,
+          gpuBytesBefore: 100,
+          quality: {
+            cloth: score(2048, "none"),
+            face: score(1024, "none"),
+            fur: score(1024, "jpeg"),
+            hat: score(2048, "etc1s"),
+            relief: score(2048, "none", "normalTexture"),
+            tag: score(512, "none"),
+          },
+          resized: 0,
+          skippedCompression: { cloth: "skinned", tag: "skinned" },
+        },
+      },
+    ]).filter((line) => line.includes("uncompressed on the GPU"));
+    expect(lines).toEqual([
+      "embedded texture man.glb#cloth: 2048x2048 uncompressed on the GPU, 21.3 MB: skinned",
+      "embedded texture man.glb#face: 1024x1024 uncompressed on the GPU, 5.3 MB: override",
+      "embedded texture man.glb#fur: 1024x1024 uncompressed on the GPU, 5.3 MB: jpeg",
+    ]);
+  });
+
   it("names each retained embedded image and its compression fallback", () => {
     const lines = formatModelSizes([
       {
