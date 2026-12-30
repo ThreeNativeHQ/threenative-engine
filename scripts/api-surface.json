@@ -6,6 +6,7 @@
         "@threenative/assets#atlasManifest": "export function atlasManifest(result: IAtlasResult): string { … }",
         "@threenative/assets#audioPass": "export function audioPass(options: IAudioPassOptions = { … }",
         "@threenative/assets#censusDocument": "export function censusDocument( model: string, document: Document, pageSize = 4_096, ): IContentCensus { … }",
+        "@threenative/assets#checkAssetLock": "export async function checkAssetLock( inputs: readonly IAssetHealthInput[], lockPath: string, ): Promise<readonly IAssetFinding[]> { … }",
         "@threenative/assets#compileAssets": "export async function compileAssets( options: IAssetCompileOptions = { … }",
         "@threenative/assets#cookTerrainWorld": "export function cookTerrainWorld( options: IPreparedTerrainWorldOptions, ): Promise< { … }",
         "@threenative/assets#dedupeMaterials": "export function dedupeMaterials(materials: readonly IMaterialState[]): { … }",

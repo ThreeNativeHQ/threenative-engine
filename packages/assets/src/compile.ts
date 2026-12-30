@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { ASSET_LOCK_NAME, checkAssetLock } from "./asset-lock.js";
 import { assertBudget, measureBudget } from "./budget.js";
 import { BASIS_DIRECTORY, copyBasisTranscoder, resolveBasisTranscoder } from "./compile-basis.js";
 import { resolveLayout, walkSources } from "./compile-layout.js";
@@ -1118,7 +1119,13 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCookResult
         : 0) + (terrainPassNames.includes(pass) ? cookedWorlds.size - failedWorlds : 0),
   );
   const passCosts = buildPassCostRows(costInputs);
-  const report = await runHealthReport(healthInputs, layout.targets);
+  const lost = layout.surfaceLock
+    ? await checkAssetLock(
+        healthInputs,
+        path.join(path.dirname(layout.sourceRoot), ASSET_LOCK_NAME),
+      )
+    : [];
+  const report = await runHealthReport(healthInputs, layout.targets, lost);
   for (const line of formatHealthReport(report)) console.log(line);
   for (const line of formatAudioSizes(audioRows)) console.log(line);
   for (const line of formatTextureSizes(textureRows)) console.log(line);
@@ -1195,6 +1202,8 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCookResult
   for (const line of formatBudget(budgetReport)) console.log(line);
   assertBudget(budgetReport);
   if (report.failed) {
+    const lostAssets = [...new Set(lost.map((finding) => `${finding.asset}: ${finding.message}`))];
+    if (lostAssets.length > 0) throw new Error(`TN_ASSETS_LOST: ${lostAssets.join("; ")}`);
     const failedAssets = report.findings
       .filter((finding) => finding.grade === "fail")
       .map((finding) => finding.asset);

@@ -140,6 +140,11 @@ export interface IAssetSourceConfig {
    * Absent means off, so a web-only project pays nothing.
    */
   readonly nativePackage?: boolean;
+  /**
+   * Record the relief, shine, triangles and clips of every model in `assets.lock.json`, beside the
+   * source folder, and stop the build when a new version of a model loses them. Default true.
+   */
+  readonly surfaceLock?: boolean;
   readonly output?: string;
   readonly source?: string;
   readonly targets?: IAssetTargets;
@@ -391,6 +396,8 @@ export interface ICompileLayout {
   readonly modelCompressionDecoders: readonly ("meshopt" | "KTX2")[];
   /** True when `assets.nativePackage` asked for the TNPK output beside the existing outputs. */
   readonly nativePackage: boolean;
+  /** `assets.surfaceLock`, default true: a model that lost relief, shine or parts stops the build. */
+  readonly surfaceLock: boolean;
   /** Why the standalone texture pass was not emitted, if it was skipped. */
   readonly textureCompressionReason: ISkippedCompressionRow["reason"] | undefined;
 }

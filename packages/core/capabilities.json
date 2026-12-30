@@ -80,6 +80,28 @@
 {
 "aliases": [],
 "constraints": [
+"compileAssets already runs it; call it directly only for models a game packs with its own script",
+"the first run records what it sees, so a model that is already flat is accepted"
+],
+"example": "const lost = await checkAssetLock([{ data: await readFile(\"public/man.glb\"), logicalPath: \"man.glb\" }], \"assets.lock.json\");",
+"importPath": "@threenative/assets",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/assets",
+"members": ["inputs: readonly IAssetHealthInput[]", "lockPath: string"],
+"signature": "export async function checkAssetLock( inputs: readonly IAssetHealthInput[], lockPath: string, ): Promise<readonly IAssetFinding[]> { … }",
+"situations": [
+"an export or bake script silently dropped a model's normal map or roughness map",
+"a model looks flat or like plastic after a new export",
+"stop a build when a new version of a model lost surface detail"
+],
+"summary": "Compares models with the version a committed lock file recorded, and names lost relief, shine, triangles and clips.",
+"supersedes": [],
+"symbol": "checkAssetLock"
+},
+{
+"aliases": [],
+"constraints": [
 "source and output directories must be disjoint; a pass failure stops the build with the asset path"
 ],
 "example": "const result = await compileAssets({ source: \"assets\", output: \"public\" });",
@@ -569,7 +591,8 @@
 "inputs: readonly IAssetHealthInput[]",
 "targets.maxMaterials?: number",
 "targets.maxTriangles?: number",
-"targets.maxTextureDimension?: number"
+"targets.maxTextureDimension?: number",
+"known: readonly IAssetFinding[]"
 ],
 "signature": "export async function runHealthReport( inputs: readonly IAssetHealthInput[], targets: IAssetTargets = { … }",
 "situations": [

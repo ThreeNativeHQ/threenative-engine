@@ -7,7 +7,7 @@ import type { IWorkerReply, PassSpec, WorkerApplied } from "./worker-protocol.js
 /**
  * The bounded compile pool: worker threads running the built-in pass chain, one input per job.
  *
- * Bounded, never unbounded: the pool holds exactly `concurrency` workers, so a 6.8 GB pack
+ * Bounded, never unbounded: the pool holds at most `concurrency` workers, so a 6.8 GB pack
  * queues inputs through a fixed resident set instead of spawning a worker per asset. Every
  * merge the results feed — the manifest, the receipt, the cost rows — is keyed or
  * stable-merged, which is what the determinism gate proves; completion order must not be able
@@ -111,6 +111,8 @@ export function createPassPool(
     { owner: Worker; reject: (error: Error) => void; resolve: (reply: IWorkerReply) => void }
   >();
   const workers: Worker[] = [];
+  // V8 aborts the whole process when a worker is terminated while its modules load.
+  const loaded = new Map<Worker, Promise<unknown>>();
   let nextId = 0;
   let disposed = false;
 
@@ -128,6 +130,13 @@ export function createPassPool(
     // Each worker encodes and unwraps on its share of the cores, so the pool never oversubscribes.
     const worker = new Worker(workerUrl, { workerData: { cookThreads } });
     workers.push(worker);
+    loaded.set(
+      worker,
+      new Promise((resolve) => {
+        worker.once("message", resolve);
+        worker.once("exit", resolve);
+      }),
+    );
     worker.on("message", (reply: IWorkerReply) => {
       const waiter = pending.get(reply.id);
       if (waiter !== undefined) {
@@ -156,7 +165,8 @@ export function createPassPool(
   };
 
   const dispatch = (): void => {
-    // With no idle worker and room under the bound, replace a dead one so queued jobs still run.
+    // Workers start on demand: a build of one asset loads the pass chain once, not once per core.
+    // This also replaces a dead worker, so queued jobs still run.
     if (!disposed && idle.length === 0 && waiting.length > 0 && workers.length < concurrency) {
       launch();
     }
@@ -170,8 +180,6 @@ export function createPassPool(
       worker.postMessage({ id, input: job.input, logical: job.logical });
     }
   };
-
-  for (let index = 0; index < concurrency; index += 1) launch();
 
   return {
     run: (logical, input) =>
@@ -204,7 +212,12 @@ export function createPassPool(
         waiter.reject(new Error("TN_ASSETS_POOL_DISPOSED: the compile pool was disposed mid-job."));
       }
       pending.clear();
-      await Promise.all(workers.map((worker) => worker.terminate()));
+      await Promise.all(
+        workers.map(async (worker) => {
+          await loaded.get(worker);
+          await worker.terminate();
+        }),
+      );
       workers.length = 0;
       idle.length = 0;
     },

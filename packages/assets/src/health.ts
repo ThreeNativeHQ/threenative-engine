@@ -125,7 +125,7 @@ export function textureStats(bytes: Buffer, mimeType?: string): ITextureStats {
   };
 }
 
-async function parseModel(
+export async function parseModel(
   data: Buffer,
   logicalPath: string,
   modelPath?: string,
@@ -155,14 +155,10 @@ function primitiveTriangles(
   return 0;
 }
 
-async function parseModelStats(
-  data: Buffer,
-  logicalPath: string,
-  modelPath?: string,
-): Promise<IParsedModel> {
-  const root = (await parseModel(data, logicalPath, modelPath)).getRoot();
+/** Triangles of every mesh once, however often a node repeats it. */
+export function documentTriangles(document: Document): number {
   let triangles = 0;
-  for (const mesh of root.listMeshes()) {
+  for (const mesh of document.getRoot().listMeshes()) {
     for (const prim of mesh.listPrimitives()) {
       triangles += primitiveTriangles(
         prim.getMode(),
@@ -171,6 +167,16 @@ async function parseModelStats(
       );
     }
   }
+  return triangles;
+}
+
+async function parseModelStats(
+  data: Buffer,
+  logicalPath: string,
+  modelPath?: string,
+): Promise<IParsedModel> {
+  const document = await parseModel(data, logicalPath, modelPath);
+  const root = document.getRoot();
   const colliderPresent =
     [...root.listNodes(), ...root.listMeshes()].some((property) =>
       marksCollider(property.getName() ?? ""),
@@ -200,7 +206,7 @@ async function parseModelStats(
       materials: root.listMaterials().length,
       rootMotion,
       textures,
-      triangles,
+      triangles: documentTriangles(document),
     },
   };
 }
@@ -333,14 +339,16 @@ async function measureAsset(
 
 /**
  * Measures every compiled asset and grades findings against the declared targets.
- * A finding only reaches `fail` where a target was declared, so the report stays
- * informational until a project opts into enforcement.
+ * A measured finding only reaches `fail` where a target was declared, so the report stays
+ * informational until a project opts into enforcement. `known` findings, such as what a model
+ * lost since the asset lock recorded it, join the report as they are.
  */
 export async function runHealthReport(
   inputs: readonly IAssetHealthInput[],
   targets: IAssetTargets = {},
+  known: readonly IAssetFinding[] = [],
 ): Promise<IAssetHealthReport> {
-  const draft: IDraft = { entries: [], findings: [] };
+  const draft: IDraft = { entries: [], findings: [...known] };
   for (const input of inputs) {
     const entry = await measureAsset(draft, input, targets);
     draft.entries.push(entry);
