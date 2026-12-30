@@ -17,6 +17,7 @@ import {
   splinePoints,
   world,
 } from "./math.js";
+import { pow } from "./pow.js";
 import { scree } from "./scree.js";
 import type {
   IBrushParams,
@@ -513,18 +514,18 @@ export function applyOperation(s: ITerrainState, layer: Layer): void {
                 fbm(u * 5, v * 5, { seed, octaves: 3 });
             if (shape === "crater")
               profile =
-                (Math.exp(-(((d - 0.67) / 0.14) ** 2)) * 0.48 -
-                  Math.exp(-((d / 0.49) ** 4)) * 0.6) *
+                (Math.exp(-(((d - 0.67) / 0.14) ** 2)) * 0.48 - Math.exp(-pow(d / 0.49, 4)) * 0.6) *
                 (1 - smoothstep(0.85, 1, d));
             else if (shape === "ridge")
               profile =
-                Math.max(0, 1 - Math.abs(v)) ** 1.7 *
+                pow(Math.max(0, 1 - Math.abs(v)), 1.7) *
                 (1 - smoothstep(0.35, 1, Math.abs(u))) *
                 rough;
             else if (shape === "mesa") profile = (1 - smoothstep(0.5, 1, d)) * rough;
             else if (shape === "valley") profile = -(1 - smoothstep(0, 1, d)) * rough;
-            else if (shape === "dune") profile = Math.max(0, 1 - d) ** 1.2 * (1 + 0.25 * u) * rough;
-            else profile = Math.max(0, 1 - d) ** 1.65 * rough;
+            else if (shape === "dune")
+              profile = pow(Math.max(0, 1 - d), 1.2) * (1 + 0.25 * u) * rough;
+            else profile = pow(Math.max(0, 1 - d), 1.65) * rough;
             profile *= ("amplitude" in p ? p.amplitude : undefined) ?? 45;
             w = falloff(d, 1, p.falloff ?? 0);
           }

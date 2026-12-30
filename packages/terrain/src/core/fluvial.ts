@@ -18,6 +18,8 @@
  *   K ~ 1e-6..1e-5 m^(1-2m)/yr and U ~ 0.1..1 mm/yr for tectonically active ranges.
  */
 
+import { pow } from "./pow.js";
+
 const DX = Int8Array.of(-1, 0, 1, -1, 1, -1, 0, 1);
 const DZ = Int8Array.of(-1, -1, -1, 0, 0, 1, 1, 1);
 const DIST = Float64Array.from(DX, (dx, k) => Math.hypot(dx, DZ[k] as number));
@@ -212,9 +214,8 @@ export function fluvial(
   const kdt = erodibility * timeStep;
   const maxRise = Math.tan((talus * Math.PI) / 180) * spacing;
   // A^m for every possible upstream count, once: a pow per cell per step would dominate the loop.
-  const power = Float64Array.from(
-    { length: total + 1 },
-    (_, c) => (c * spacing * spacing) ** concavity,
+  const power = Float64Array.from({ length: total + 1 }, (_, c) =>
+    pow(c * spacing * spacing, concavity),
   );
   for (let step = 0; step < iterations; step += 1) {
     routeFlow(h, n, flow);

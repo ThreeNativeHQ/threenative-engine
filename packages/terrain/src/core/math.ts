@@ -101,7 +101,10 @@ export function fbm(
   let total = 0;
   for (let i = 0; i < octaves; i += 1) {
     let n = noise2(x + 13.17, z - 8.71, seed + i * 71);
-    if (mode === "ridged") n = (1 - Math.abs(n)) ** 2 * 2 - 1;
+    if (mode === "ridged") {
+      const ridge = 1 - Math.abs(n);
+      n = ridge * ridge * 2 - 1;
+    }
     if (mode === "billow") n = Math.abs(n) * 2 - 1;
     value += n * amplitude;
     total += amplitude;
