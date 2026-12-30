@@ -1408,6 +1408,9 @@ private:
                        wrapS == other.wrapS && wrapT == other.wrapT && wrapR == other.wrapR &&
                        magFilter == other.magFilter && minFilter == other.minFilter && anisotropy == other.anisotropy;
             }
+            /** How the texture is sampled. It can change without a new upload. */
+            [[nodiscard]] bool samplesAs(const Texture& texture) const;
+            void takeSampling(const Texture& texture);
             /** Only the two paths that reach `wgpuQueueWriteTexture` can take the new pixels where they are. */
             [[nodiscard]] bool updatesInPlace() const { return kind == kImage || kind == kVolume; }
             [[nodiscard]] uint64_t bytes() const { return uint64_t(width) * height * depth * texelBytes; }
@@ -1710,6 +1713,7 @@ private:
      * descriptor instead of one per texture. The store owns every sampler it hands out.
      */
     WGPUSampler samplerFor(const WGPUSamplerDescriptor& descriptor);
+    WGPUSampler mapSampler(const Texture& texture);
     /** A shared map texture's view went away: drop the groups bound to views, here and (by generation) in siblings. */
     void texturesChanged();
     void retireMap(WGPUTexture texture = nullptr);
