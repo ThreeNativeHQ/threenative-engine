@@ -18,6 +18,7 @@ import {
 import { MAX_SOURCE_TEXELS, MAX_TILED_TEXELS, encodeToKTX2 } from "../ktx2-encoder.js";
 import { decodeImageBytes } from "./decode-image.js";
 import { repackImage } from "./exact-image.js";
+import { globMatch } from "./glob.js";
 import { smallerWebP } from "./lossless-web.js";
 import { resampleRgba } from "./resample.js";
 import type { TextureCodec, TextureSkipReason } from "./texture.js";
@@ -53,6 +54,8 @@ export const BASIS_TRANSCODER_BYTES = 600 * 1024;
 
 export interface IModelTextureOverride {
   readonly codec: TextureCodec;
+  /** Models it applies to, by logical path, e.g. "weapons/**". Absent: all. The first match wins. */
+  readonly glob?: string;
   /** glTF slot the override applies to, e.g. `normalTexture` or `baseColorTexture`. */
   readonly slot: string;
 }
@@ -101,6 +104,20 @@ export interface IModelTexturesOptions {
   readonly overrides?: readonly IModelTextureOverride[];
   /** ETC1S encoder quality 1–255, default 150. Ignored for UASTC. */
   readonly quality?: number;
+}
+
+/** The options as they apply to one model: only the overrides whose glob names it. */
+export function modelTextureOptions(
+  options: IModelTexturesOptions,
+  logicalPath: string,
+): IModelTexturesOptions {
+  if (options.overrides === undefined) return options;
+  return {
+    ...options,
+    overrides: options.overrides
+      .filter(({ glob }) => glob === undefined || globMatch(glob, logicalPath))
+      .map(({ codec, slot }) => ({ codec, slot })),
+  };
 }
 
 /** What the stage did, recorded in the manifest and printed by the size report. */
@@ -670,6 +687,9 @@ export async function compressEmbeddedTextures(
   const transcoderBytes = Math.max(0, options.transcoderBytes ?? BASIS_TRANSCODER_BYTES);
   const quality = Math.min(255, Math.max(1, Math.round(options.quality ?? DEFAULT_ETC1S_QUALITY)));
   const keys = textureKeys(root);
+  // A skeleton marks what the player looks at: characters, creatures, first-person weapons. Raw ASTC is
+  // exempt, because a phone cannot hold these pictures uncompressed.
+  const skinned = root.listSkins().length > 0 && options.astc !== true;
   const formats: Record<string, string> = {};
   const scores: Record<string, ITextureQuality> = {};
   const skippedCompression: Record<string, TextureSkipReason> = {};
@@ -785,6 +805,7 @@ export async function compressEmbeddedTextures(
       );
     }
     const explicit = (options.overrides ?? []).some((override) => slots.includes(override.slot));
+    const whole = skinned && !explicit && slots.some((slot) => COLOUR_SLOTS.has(slot));
     const codec = codecLadder(slots, forced, projectedAtlas !== undefined)[0]?.codec ?? "none";
     bytesBefore += image.byteLength;
     gpuBytesBefore += gpuBytes(
@@ -857,7 +878,11 @@ export async function compressEmbeddedTextures(
       );
       resized += 1;
     }
-    if (!authoredBasis && (target.width % BLOCK_SIZE !== 0 || target.height % BLOCK_SIZE !== 0)) {
+    if (
+      !whole &&
+      !authoredBasis &&
+      (target.width % BLOCK_SIZE !== 0 || target.height % BLOCK_SIZE !== 0)
+    ) {
       // Same split as the standalone pass: a codec named per slot is a request no block format
       // can satisfy, while an automatic choice retains the image untouched. `cappedSize` only
       // ever returns multiples of four, so an unaligned target means nothing was resampled and
@@ -891,6 +916,7 @@ export async function compressEmbeddedTextures(
     // A projected atlas never enters that contest: JPEG wins its download bytes and ships RGBA8
     // with no stored mips, 4x the GPU memory of UASTC on the largest texture of the level.
     const authoredContainer =
+      !whole &&
       !explicit &&
       projectedAtlas === undefined &&
       !authoredBasis &&
@@ -956,7 +982,7 @@ export async function compressEmbeddedTextures(
             ? { astc: true, gltfColorPrimaries: srgb ? (1 as const) : (0 as const) }
             : {}),
           ...(automatic ? { maxBytes: jpegLimit } : {}),
-          ...(forced === undefined ? {} : { forced }),
+          ...(whole ? { forced: "none" as const } : forced === undefined ? {} : { forced }),
           ...(projectedAtlas === undefined ? {} : { projected: true }),
         });
       }
@@ -1000,7 +1026,7 @@ export async function compressEmbeddedTextures(
     ) {
       const downsampled = target.width !== decoded.width || target.height !== decoded.height;
       let retained: Uint8Array = image;
-      if (downsampled) {
+      if (downsampled || (whole && !retainable(texture.getMimeType()))) {
         const png = new PNG({ height: target.height, width: target.width });
         png.data = Buffer.from(data);
         retained = PNG.sync.write(png);
@@ -1023,7 +1049,7 @@ export async function compressEmbeddedTextures(
       bytesAfter += retained.byteLength;
       gpuBytesAfter += gpuBytes(target.width, target.height, "none");
       formats[key] = "none";
-      const reason = selected.quality.compressionSkipped ?? "not-smaller";
+      const reason = whole ? "skinned" : (selected.quality.compressionSkipped ?? "not-smaller");
       skippedCompression[key] = reason;
       if (options.measureQuality !== false)
         scores[key] = {

@@ -144,9 +144,9 @@ function exemptImageViews(
   for (const [index, image] of images.entries()) {
     // `not-smaller` only, and deliberately: encoding this image could not have saved a byte, so
     // charging it would fail a gate nobody can pass. `block-size` is charged, because a resize
-    // to a multiple of four is a fix the project can actually make.
-    const key = keys[index];
-    const exempt = !runtimeDecoders.ktx2 || (key !== undefined && skipped[key] === "not-smaller");
+    // to a multiple of four is a fix the project can actually make. `skinned` is the cook's own rule.
+    const reason = skipped[keys[index] ?? ""];
+    const exempt = !runtimeDecoders.ktx2 || reason === "not-smaller" || reason === "skinned";
     const view = image.bufferView;
     if (view !== undefined && image.mimeType === "image/ktx2") settled.add(view);
     else if (view !== undefined) voteExempt(views, view, exempt);
