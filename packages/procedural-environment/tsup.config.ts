@@ -11,7 +11,8 @@ export default defineConfig([
     dts: true,
     // A dist file change fires during its write. Reload only after all server bundles finish.
     onSuccess: clean ? undefined : () => writeFile("dist/asset-library.ready", String(Date.now())),
-    splitting: false,
+    // The entries share every baker. Bundled apart, each holds a copy and the tarball passes its budget.
+    splitting: true,
     clean,
     treeshake: true,
   },

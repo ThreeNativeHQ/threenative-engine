@@ -15,7 +15,9 @@ in `asset.extras`; the full donor licence, pinned source address/revision, asset
 assets and pending shared-library publication are in
 [LICENSES/seedthree.md](LICENSES/seedthree.md) and
 [LICENSES/seedthree-assets.json](LICENSES/seedthree-assets.json). See
-[SeedThree plants](#seedthree-plants) for package usage. `Arbor.three`, forest-kit's `build()`,
+[SeedThree plants](#seedthree-plants) for package usage. Grounds
+and floors run [GroundsJS](https://github.com/maxliebscher/GroundsJS) by Max Liebscher under the
+[Apache License 2.0](LICENSES/GroundsJS-Apache-2.0.txt). See [the record](LICENSES/groundsjs.md). `Arbor.three`, forest-kit's `build()`,
 its three shapes and the browser PNG encoder are cut: the game owns the look and the sway, so no
 game ships the generator.
 
@@ -25,7 +27,7 @@ npm i -D @threenative/procedural-environment
 
 ## Find what to bake
 
-The bake catalog lists each element (`tree`, `cover`, `debris`, `rock`, `city`) with its biomes and the exact
+The bake catalog lists each element (`tree`, `cover`, `debris`, `rock`, `ground`, `city`) with its biomes and the exact
 bake call. A biome takes its id or a request word: `jungle` is `tropical`, `swamp` is `wetland`,
 `canyon` is `desert`.
 
@@ -536,6 +538,63 @@ update?.(seconds);
 toyboxPush(0, player.x, player.y, player.z, 0.7);
 ```
 
+## Grounds and floors
+
+`bakeGround` writes a tile of ground as a standard glTF model. The kind `ground` lists 80 ids: 58
+single surfaces, 14 finished grounds and 8 fields of stones set one by one. The surfaces include
+gravel, sand, snow, mud, soil, forest floor, lawn, cobbles, asphalt, concrete, terrazzo, mosaic,
+planks, parquet, tread plate, tram tracks, lava and ice.
+
+```ts
+import { bakeGround, environmentElements } from "@threenative/procedural-environment";
+
+environmentElements({ kind: "ground", biome: "desert" }).map((element) => element.id);
+const lods = await bakeGround({
+  ground: "cobbles",
+  size: [4, 4], // metres, 0.5 to 12
+  offset: [4, 0], // the tile to the right of the one at [0, 0]
+  resolution: 1024, // texels on the longer side at LOD 0
+  wetness: 0.4,
+  wear: 0.6,
+  weather: { moss: 0.5, puddles: 0.3 },
+  litter: "autumn",
+  lods: [0, 1, 2],
+  materials: { ground: { color: "#c8b8a0", roughness: 0.8 } },
+  out: "assets/ground",
+});
+lods[0].materialSlots; // ["ground", "litter", ...]
+```
+
+- **Tile:** +Y is up and the origin is the middle of the tile. Tiles one `size` apart continue the
+  pattern. Loose pieces and the growth beside an edge stay with their own tile. The `stones-*` fields
+  are laid around their middle, so they take no `offset`.
+- **Textures:** each tile holds a color map, a normal map and one occlusion, roughness and metalness
+  map in WebP. The relief is geometry. The light direction is not baked in.
+- **Loose pieces:** stones, clods, leaves, moss, blades and water are separate meshes, one per slot,
+  with vertex colors. Pieces too large for that, such as slates, wear the ground texture. LOD 0 keeps
+  about 60 000 of their triangles, largest pieces first. LOD 1 keeps 30 percent of that and LOD 2
+  keeps only water. The ground texture shows every leaf and every large piece, so one without a mesh
+  still lies there. A color override reaches the meshes of its slot, not these drawn copies. Set
+  `dressing` to a lower share for wide areas.
+- **Condition:** `wetness`, `wear`, 15 `weather` amounts, 10 `growth` kinds and 7 `litter` beds.
+  A ground that cannot show `wear` or `wetness` rejects it. `seed` moves litter beds and
+  what weather adds. Tracks, blades and `stones-*` fields are the same for every seed. `scale` and `angle` change a single surface.
+- **Own weather:** `forest-floor`, `forest-track`, `volcanic`, `wild-cobbles`, `road-slabs` and most
+  finished grounds have weather of their own. A `weather` option changes only the amounts it names.
+- **Material slots:** `ground`, `stones`, `fragments`, `litter`, `grass`, `moss`, `metal` and `water`.
+  A slot can be in LOD 0 only.
+- **Whole fields:** `bakeGroundTexture` bakes the same grounds to a color, a normal and a surface map
+  that repeat without a seam. Lay them over a plane, or give them to `loadTerrainSplat` as a layer.
+  Use the `size` in the result, because the repeat snaps to the pattern. `even` fades wide patches
+  that would mark the repeat. A ground with one strong feature still shows it in every repeat.
+  For a moving meadow with a path, put `MeadowGrass3D` on top and return 0 on the path from its
+  `getDensity`.
+- **Baked, not live:** the result is a still model. Use `SnowField` for snow that takes footprints and
+  `GrassField3D` or `MeadowGrass3D` for grass that moves. GroundsJS parallax, flowing water, reactive
+  tracks and its road and path builders are not included.
+- **Network:** `gravel`, `cart-track`, `lawn` and the finished grounds that use them fetch three pinned
+  maps once per process. See [the record](LICENSES/groundsjs.md).
+
 ## SeedThree plants
 
 SeedThree adds 40 editable, textured plants with three donor generator families (Weber–Penn trees
@@ -794,6 +853,7 @@ agent asked for "a realistic forest" should not have to find nine places by itse
 | --- | --- | --- |
 | Trees (28 species; 22 also as `winter`, `dead` or `charred`) | `bakeVegetation`, Arbor presets, kind `tree` | `@threenative/procedural-environment` |
 | SeedThree trees, shrubs, palms, cacti and desert plants (40 species, editable shape/material/LOD controls) | `bakeSeedThree`, `seedThreeSpecies()`, `seedThreeElements()`, kind `seedthree` | `@threenative/procedural-environment` |
+| Grounds and floors (80: gravel, mud, snow, forest floor, cobbles, asphalt, planks, tiles, lava, ice) | `bakeGround`, kind `ground` | `@threenative/procedural-environment` |
 | Cover (grasses, ferns, flowers, shrubs) | `bakeVegetation`, Arbor presets plus forest-kit `reeds`, `tussock`, `seedgrass`, `clover`, `dock`, `plume`, kind `cover` | `@threenative/procedural-environment` |
 | Fungi (`flyagaric`, `porcini`, `chanterelle`, `morel`, `inkcap`, `puffball`) | `bakeVegetation`, kind `cover` | `@threenative/procedural-environment` |
 | Debris (`log`, `stump`, `twig`, `branch`, `leaflitter`, `rock`) | `bakeVegetation`, forest-kit presets, kind `debris` | `@threenative/procedural-environment` |
