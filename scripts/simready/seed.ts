@@ -19,7 +19,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
@@ -82,11 +82,12 @@ export function simReadyItem(row: ICentralRow): ISimReadyItem | undefined {
     : { entry: at[3], facts, package: at[2], revision: at[1] };
 }
 
-export const slugOf = (item: ISimReadyItem): string =>
-  `simready-${item.package
+const slugOfPackage = (pkg: string): string =>
+  `simready-${pkg
     .toLowerCase()
     .replace(/[^a-z0-9]+/gu, "-")
     .replace(/^-|-$/gu, "")}`.slice(0, 64);
+export const slugOf = (item: ISimReadyItem): string => slugOfPackage(item.package);
 
 /** `handTool_socket_a01` → `Hand Tool`: NVIDIA's own first grouping. */
 const categoryOf = (item: ISimReadyItem): string =>
@@ -149,10 +150,21 @@ export function tagsOf(item: ISimReadyItem, prompt: string): string {
   return out;
 }
 
+/** Hugging Face rate-limits anonymous pulls per address; the machine's token lifts that limit. */
+const huggingFaceToken = (() => {
+  if (process.env.HF_TOKEN) return process.env.HF_TOKEN;
+  try {
+    return readFileSync(path.join(homedir(), ".cache/huggingface/token"), "utf8").trim();
+  } catch {
+    return "";
+  }
+})();
+
 /** Hugging Face answers 429 and names its wait when a whole queue pulls packages at once. */
 async function huggingFace(url: string): Promise<Response> {
+  const headers = huggingFaceToken ? { authorization: `Bearer ${huggingFaceToken}` } : undefined;
   for (let attempt = 0; ; attempt += 1) {
-    const reply = await fetch(url, { signal: AbortSignal.timeout(120_000) });
+    const reply = await fetch(url, { headers, signal: AbortSignal.timeout(120_000) });
     if (reply.status !== 429 || attempt >= 4) return reply;
     const wait = Number(reply.headers.get("retry-after") ?? 30) * 1000;
     await reply.arrayBuffer().catch(() => undefined);
@@ -379,18 +391,29 @@ async function uploadStored(out: string, row: ISeedRow, operator: IOperator): Pr
 }
 
 /** Uploads every row `--build` stored in `out` that is not live yet, and stores nothing itself. */
-async function uploadBuilds(out: string, operator: IOperator): Promise<void> {
+async function uploadBuilds(
+  out: string,
+  operator: IOperator,
+  replace: boolean,
+  packages: string | undefined,
+): Promise<void> {
   const names = (await readdir(out))
     .filter((name) => name.endsWith(".json") && !name.endsWith(".cook.json"))
     .sort();
   const live = new Set(
     (await json<{ items: { slug: string }[] }>(CATALOG)).items.map(({ slug }) => slug),
   );
+  // `--replace --packages <file>` re-seeds just those rows, live or not: the gateway swaps by slug.
+  const only = packages
+    ? new Set((JSON.parse(await readFile(packages, "utf8")) as string[]).map(slugOfPackage))
+    : undefined;
   let uploaded = 0;
   let failed = 0;
   for (const name of names) {
     const row = JSON.parse(await readFile(path.join(out, name), "utf8")) as ISeedRow;
-    if (live.has(row.slug) || !(await isStored(out, row.slug))) continue;
+    if (only !== undefined && !only.has(row.slug)) continue;
+    if (live.has(row.slug) && !replace) continue;
+    if (!(await isStored(out, row.slug))) continue;
     try {
       const id = await uploadStored(out, row, operator);
       uploaded += 1;
@@ -484,6 +507,7 @@ export const isBranded = (item: ISimReadyItem): boolean =>
 async function selection(values: {
   every: string;
   packages?: string | undefined;
+  replace: boolean;
   shard: string;
 }): Promise<ISimReadyItem[]> {
   const only = values.packages
@@ -496,7 +520,7 @@ async function selection(values: {
     .filter((item) => (only?.has(item.package) ?? true) && !isBranded(item))
     .filter((_, at) => at % Number(values.every) === 0)
     .filter((_, at) => at % shards === shard)
-    .filter((item) => !live.has(slugOf(item)));
+    .filter((item) => values.replace || !live.has(slugOf(item)));
 }
 
 /** Loads a module from a checkout that installs it (Studio's `@threenative/assets`). */
@@ -513,6 +537,7 @@ interface ISettings {
   readonly out: string;
   readonly pause: string | undefined;
   readonly pipeline: AssetPipeline | undefined;
+  readonly replace: boolean;
   readonly target: string;
   readonly token: string;
   readonly uploadOnly: boolean;
@@ -529,6 +554,7 @@ async function settings(): Promise<ISettings> {
       out: { type: "string" },
       packages: { type: "string" },
       pause: { type: "string" },
+      replace: { default: false, type: "boolean" },
       shard: { default: "0/1", type: "string" },
       studio: { type: "string" },
       target: { default: "https://studio.threenative.com", type: "string" },
@@ -537,7 +563,10 @@ async function settings(): Promise<ISettings> {
     },
   });
   const { out, studio, target, yes, build: buildOnly, upload: uploadOnly } = values;
+  const replace = Boolean(values.replace);
   if (!out) throw new Error("--out <dir> is required");
+  if (replace && values.packages === undefined)
+    throw new Error("--replace needs --packages <file>: it selects those rows, live or not");
   if (yes && uploadOnly)
     throw new Error("--yes builds and uploads; --upload uploads only; pick one");
   const token = process.env.OPS_TOKEN ?? "";
@@ -553,6 +582,7 @@ async function settings(): Promise<ISettings> {
     out,
     pause: values.pause,
     pipeline,
+    replace,
     target,
     token,
     uploadOnly,
@@ -562,9 +592,9 @@ async function settings(): Promise<ISettings> {
 }
 
 async function main(): Promise<void> {
-  const { buildOnly, cook, out, pause, pipeline, target, token, uploadOnly, values, yes } =
+  const { buildOnly, cook, out, pause, pipeline, replace, target, token, uploadOnly, values, yes } =
     await settings();
-  if (uploadOnly) return await uploadBuilds(out, { target, token });
+  if (uploadOnly) return await uploadBuilds(out, { target, token }, replace, values.packages);
   const { default: sharp } = await import(
     pathToFileURL(
       createRequire(new URL("../../packages/assets/package.json", import.meta.url)).resolve(
