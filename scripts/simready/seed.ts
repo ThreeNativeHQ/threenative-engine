@@ -15,6 +15,7 @@
  * another machine and the desktop only uploads what it stored.
  */
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -456,6 +457,7 @@ interface ISettings {
   readonly buildOnly: boolean;
   readonly cook: boolean;
   readonly out: string;
+  readonly pause: string | undefined;
   readonly pipeline: AssetPipeline | undefined;
   readonly target: string;
   readonly token: string;
@@ -472,6 +474,7 @@ async function settings(): Promise<ISettings> {
       every: { default: "1", type: "string" },
       out: { type: "string" },
       packages: { type: "string" },
+      pause: { type: "string" },
       shard: { default: "0/1", type: "string" },
       studio: { type: "string" },
       target: { default: "https://studio.threenative.com", type: "string" },
@@ -494,6 +497,7 @@ async function settings(): Promise<ISettings> {
     buildOnly,
     cook: yes || buildOnly,
     out,
+    pause: values.pause,
     pipeline,
     target,
     token,
@@ -504,7 +508,7 @@ async function settings(): Promise<ISettings> {
 }
 
 async function main(): Promise<void> {
-  const { buildOnly, cook, out, pipeline, target, token, uploadOnly, values, yes } =
+  const { buildOnly, cook, out, pause, pipeline, target, token, uploadOnly, values, yes } =
     await settings();
   if (uploadOnly) return await uploadBuilds(out, { target, token });
   const { default: sharp } = await import(
@@ -521,6 +525,9 @@ async function main(): Promise<void> {
   let failed = 0;
   try {
     for (const [at, item] of items.entries()) {
+      // `--pause <file>`: the desktop stops between models while João plays (ctl.sh stop writes it).
+      while (pause !== undefined && existsSync(pause))
+        await new Promise((resolve) => setTimeout(resolve, 15_000));
       const slug = slugOf(item);
       const started = Date.now();
       try {
