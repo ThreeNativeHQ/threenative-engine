@@ -342,7 +342,7 @@ async function uploadBuilds(out: string, operator: IOperator): Promise<void> {
   let failed = 0;
   for (const name of names) {
     const row = JSON.parse(await readFile(path.join(out, name), "utf8")) as ISeedRow;
-    if (live.has(row.slug)) continue;
+    if (live.has(row.slug) || !(await isStored(out, row.slug))) continue;
     try {
       const id = await uploadStored(out, row, operator);
       uploaded += 1;
