@@ -1249,7 +1249,10 @@ export function defineBrowserClasses(
       // Update-range bookkeeping reads no attribute bytes, so it flushes no shadow: a streamed batch
       // that clears and re-adds its range each write sent every pending array, whole, twice.
       const bookkeeping =
-        attributeClass && (method === "clearUpdateRanges" || method === "addUpdateRange");
+        attributeClass &&
+        (method === "clearUpdateRanges" ||
+          method === "addUpdateRange" ||
+          method === "__tnMergeUpdateRange");
       const geometryWrite = geometryClass && (method === "copy" || geometryWrites.has(method));
       const batchWrite =
         name === "BatchedMesh" && (method === "addGeometry" || method === "optimize");
@@ -1437,6 +1440,28 @@ export function defineBrowserClasses(
             if (method === "__tnRecords" && Array.isArray(args[0])) {
               syncRecords(args[0] as object[], args[1]);
               for (const attribute of args[0] as object[]) forgetUploadRanges(attribute);
+            }
+            // The sprite batch fills its instanceMatrix and sprite attributes in the engine. Any JS
+            // shadow of them is stale; drop it so a later needsUpdate cannot send the old bytes back.
+            if (method === "__tnFillSprites") {
+              const attributes: object[] = [];
+              const known = shapes.get(this);
+              const matrix = known?.get("instanceMatrix");
+              if (typeof matrix === "object" && matrix !== null) attributes.push(matrix);
+              known?.delete("count");
+              counts.delete(this);
+              labels.get(this)?.delete("visible");
+              animated.get(this)?.delete("visible");
+              for (const argument of [args[7], args[8]]) {
+                if (typeof argument === "object" && argument !== null) attributes.push(argument);
+              }
+              for (const attribute of attributes) {
+                arrays.delete(attribute);
+                pending.delete(attribute);
+                dirty.delete(attribute);
+                forgetUploadRanges(attribute);
+                firstSends.delete(attribute);
+              }
             }
           }
           // The engine's clone and copy carry the material's graphs; the TSL nodes a slot reads back

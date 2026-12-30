@@ -103,6 +103,7 @@ fn tnScatterSphere(clip: mat4x4f, sphere: vec4f) -> f32 {
 export abstract class GpuScatter extends Group implements IComputeDriven {
   readonly processCadence = "render" as const;
   readonly processDuringStartup = true;
+  readonly onlyForDraw = true;
   readonly view: IScatterView;
   /** Seconds the wind and sway read; null follows the simulation clock. */
   clock: number | null = null;

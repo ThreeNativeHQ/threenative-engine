@@ -9,6 +9,7 @@ import { packWebRootAnimations, warnUiEntry } from "./build.js";
 import { loadConfig } from "./config.js";
 import { createEngineCatalogPlugin } from "./engine-catalog.js";
 import { createEngineFreshnessPlugin } from "./engine-freshness.js";
+import { createFreezeReportPlugin } from "./freeze-report.js";
 import { assertScaffoldedGame } from "./index.js";
 import { createKernelPlugin } from "./kernels.js";
 import { createWebBrandPlugin } from "./web-brand.js";
@@ -160,6 +161,7 @@ function kitDefaults() {
         server: {
           watch: {
             ignored: [
+              "**/.threenative/performance/**",
               "**/artifacts/**",
               "**/captures/**",
               "**/screenshots/**",
@@ -180,7 +182,8 @@ function kitDefaults() {
 
 /**
  * Every plugin a ThreeNative kit needs, in order: the scaffold check, engine freshness, brand and web engine, the
- * engine catalog, the C++ kernels, the Asset Library, the assets watch, the packed clips, and the dev-server defaults.
+ * freeze report, the engine catalog, the C++ kernels, the Asset Library, the assets watch, the packed clips, and the
+ * dev-server defaults.
  *
  * @example
  * export default defineConfig({ plugins: [threenative(), react(), tailwindcss()] });
@@ -190,6 +193,7 @@ export function threenative(options: IThreeNativeKitOptions = {}) {
     scaffoldRequired(),
     createEngineFreshnessPlugin(),
     createWebBrandPlugin(),
+    createFreezeReportPlugin(),
     createEngineCatalogPlugin(),
     createKernelPlugin(),
     ...(options.assetLibrary === false ? [] : [createAssetLibraryPlugin(options.assetLibrary)]),

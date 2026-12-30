@@ -147,12 +147,16 @@ test("a pre-existing Chrome process and default context survive remote cleanup",
 
 test("the remote runner navigates the scenario page to device loopback while retaining operator config", async () => {
   const navigated: string[] = [];
+  const scenarios: unknown[] = [];
   const page = {
+    addInitScript: async (_script: unknown, name: unknown) => { scenarios.push(name); },
     goto: async (url: string) => { navigated.push(url); },
     waitForFunction: async () => { throw new Error("bridge absent"); },
     waitForLoadState: async () => undefined,
   };
   const config = {
+    projectPath: "/game",
+    scenarioPath: "playtests/village.playtest.json",
     timeoutMs: 1000,
     url: "https://devbox.example:8443/game/level?seed=7#spawn",
   };
@@ -166,6 +170,7 @@ test("the remote runner navigates the scenario page to device loopback while ret
     navigationUrl: (active: IStandalonePlaytestConfig) => androidBrowserUrl(active.url).url,
   } as never);
 
+  expect(scenarios).toEqual(["playtests/village.playtest.json"]);
   expect(navigated).toEqual(["https://127.0.0.1:8443/game/level?seed=7#spawn"]);
   expect(config.url).toBe("https://devbox.example:8443/game/level?seed=7#spawn");
 });

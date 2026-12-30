@@ -145,6 +145,7 @@ export type ILoopPhase<TState extends object, TPhysics> = Pick<
   | "projection"
   | "renderer"
   | "renderMetricsEnabled"
+  | "sceneName"
   | "scene"
   | "sceneResourceStats"
   | "sceneScope"

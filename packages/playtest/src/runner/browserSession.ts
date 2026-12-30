@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 
 import type { Browser, BrowserContext, Page } from "playwright";
 
@@ -53,6 +53,11 @@ export function openRunnerPage(
   // This copy is navigation-only. Reports and operator diagnostics retain the URL supplied on
   // the command line, while Android Chrome reaches the same server through its reverse tunnel.
   return installBootFailure(page, scenario)
+    // The game's freeze report names this scenario in the command that checks a fix.
+    .then(() => page.addInitScript(
+      (name) => { Reflect.set(globalThis, "__tnPlaytestScenario", name); },
+      relative(config.projectPath, resolve(config.projectPath, config.scenarioPath)),
+    ))
     // Only a scenario that scripts a pad pays for the override: every other page keeps the browser's
     // own `navigator.getGamepads`, untouched.
     .then(() =>

@@ -228,6 +228,7 @@ export function createQualitySettings<
   const monitor = createSlowdownMonitor();
   return {
     /** The live values. Read them, and write only with `change`. */
+    // quality-allow: State is the caller's generic type for this same record, which TypeScript cannot prove
     settings: settings as unknown as Readonly<State>,
     /** A change of the player. A level sets its rows, a row of a level makes the quality `custom`, and both stop Auto. */
     change(part: Partial<State>): void {

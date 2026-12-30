@@ -5,6 +5,7 @@ import type {
   StorageBufferAttribute,
   StorageInstancedBufferAttribute,
 } from "three/webgpu";
+import { mergeUpdateRange } from "./engine-hooks.js";
 import type { IKernelOcclusion } from "./render/depth-pyramid.js";
 
 /**
@@ -230,6 +231,7 @@ export function addRange(
   start: number,
   count: number,
 ): void {
+  if (mergeUpdateRange(attribute, start, count)) return;
   const last = attribute.updateRanges[attribute.updateRanges.length - 1];
   if (last === undefined || start > last.start + last.count || start + count < last.start) {
     attribute.addUpdateRange(start, count);

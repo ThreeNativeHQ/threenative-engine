@@ -27,6 +27,7 @@ async function boot(
     setSize: () => undefined,
     compileAsync: async () => undefined,
     holdPicture: vi.fn(),
+    runQueuedCompute: vi.fn(),
     setPageInUse: vi.fn(),
     ...(info && { info }),
   };
@@ -112,6 +113,73 @@ describe("ctx.cover", () => {
     expect(drawn).toHaveLength(0);
     expect(prepared).toBe(2);
   });
+
+  // The Wasm engine keeps queued kernels until the next draw. After 150 s in a menu the first draw sent
+  // 17 364 frames of grass at once, and Chromium killed the GPU process.
+  it("asks for no picture-only kernels in 60 covered frames, and for one set a draw after them", async () => {
+    const { ctx, drawn, pump } = await start();
+    const process = vi.fn();
+    const grass = Object.assign(new Group(), {
+      warmupNodes: [],
+      attachRenderer: () => undefined,
+      detach: () => undefined,
+      released: false,
+      processCadence: "render" as const,
+      processDuringStartup: true,
+      onlyForDraw: true,
+      process,
+    });
+    ctx.add(grass);
+    await pump(2);
+    expect(process).toHaveBeenCalledTimes(2);
+    ctx.cover.show("menu");
+    process.mockClear();
+    drawn.length = 0;
+    await pump(60);
+    expect(process).not.toHaveBeenCalled();
+    void ctx.cover.lift();
+    await pump(4);
+    expect(process).toHaveBeenCalledTimes(drawn.length);
+    expect(drawn).toHaveLength(4);
+  });
+
+  // One bake, one simulation: what a game asks for behind a cover runs once, in order, in its own frame.
+  it.each(["menu", "canvas layer"])(
+    "runs every other kernel in its frame behind a %s",
+    async (kind) => {
+      const { ctx, pump, raw } = await start();
+      const queued: string[] = [];
+      const ran: string[][] = [];
+      raw.runQueuedCompute.mockImplementation(() => {
+        if (queued.length > 0) ran.push(queued.splice(0));
+      });
+      let step = 0;
+      const simulation = Object.assign(new Group(), {
+        warmupNodes: [],
+        attachRenderer: () => undefined,
+        detach: () => undefined,
+        released: false,
+        process: () => {
+          step += 1;
+          queued.push(`step ${String(step)}`);
+        },
+      });
+      ctx.add(simulation);
+      if (kind === "menu") ctx.cover.show("menu");
+      else ctx.canvasLayer.opaque = true;
+      await pump(1);
+      ran.length = queued.length = step = 0;
+      queued.push("bake");
+      await pump(600);
+      expect(queued).toEqual([]);
+      expect(ran.flat()).toEqual([
+        "bake",
+        ...Array.from({ length: step }, (_, at) => `step ${String(at + 1)}`),
+      ]);
+      expect(step).toBeGreaterThan(500);
+      expect(Math.max(...ran.map((kernels) => kernels.length))).toBeLessThanOrEqual(3);
+    },
+  );
 
   it("draws exactly what a request asks for, of the visible scene, then stops again", async () => {
     const { ctx, drawn, pump } = await start();

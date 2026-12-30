@@ -531,6 +531,8 @@ export type {
  * @constraint placing after build() throws, and build() returns an empty array when nothing was placed
  * @override cellSize sets the XZ spatial cell edge in metres (default 48), or false for one bucket across all placements
  * @override autoLod, skip, castShadow and receiveShadow pass through cleanly to the underlying meshes
+ * @situation build a hedge row, a crowd of props or a planted field during play without a freeze: `buildAsync`
+ * @constraint `build` fills every batch in one frame; `await model.buildAsync(options)` does the same work in slices
  * @example const trees = new InstancedModel({ source: model.scene, cellSize: 48 });
  * trees.place({ position: [x, 0, z], rotation: [0, yaw, 0], scale });
  * trees.build({ castShadow: true, name: "trees", parent: ctx.scene });
@@ -598,6 +600,19 @@ export type { IMergePart, IMergePartsOptions } from "./merge-parts.js";
  * const [steady] = mergeByMaterial(ship, { label: "ship", skip: (mesh) => mesh.name === "radar" });
  */
 export { mergeByMaterial } from "./merge-parts.js";
+/**
+ * Merge a hierarchy by material during play without a freeze: `mergeByMaterial` in slices.
+ *
+ * @situation merge a house, village or ship while the game runs without a freeze or a hitch
+ * @situation a frame freezes in mergeByMaterial when a new area loads
+ * @constraint the work runs in the time that all loading work shares, so the result comes some frames later: start it before the player can see the place
+ * @constraint keep the tree still and its meshes alive until the promise resolves
+ * @constraint the merged meshes come back unparented, as from `mergeByMaterial`: attach them with `addInSlices`
+ * @override maxGroupVertices sets how large one merged mesh may be (default 131,072 vertices, about 4 MiB)
+ * @example const parts = await mergeByMaterialAsync(house, { label: "house" });
+ * await addInSlices(parts, (mesh) => scene.add(mesh));
+ */
+export { mergeByMaterialAsync } from "./merge-parts.js";
 export type { IMergeByMaterialOptions } from "./merge-parts.js";
 /**
  * Read a debug switch from the URL, or from `TN_DEBUG_*` in the environment on a native launch.
@@ -1767,7 +1782,8 @@ export type { IScatterGroup, IScatterView, ScatterEmit } from "./gpu-scatter.js"
 
 /**
  * Stream instanced copies of any baked mesh around a follow point, with distance thinning and levels
- * of detail, from the game's own placement rule.
+ * of detail, from the game's own placement rule. `ScatterField3D.inTurns(groups)` updates one field
+ * of each group per frame, since each field builds at least one tile per update whatever its budget.
  * @situation scatter fallen logs, twigs, leaf litter, stones and ferns over a forest floor
  * @situation scatter fallen logs, twigs and leaf litter on the forest floor
  * @situation stream instanced props around the player without one draw per prop
@@ -2294,6 +2310,22 @@ export type {
   SpritePlaybackMode,
 } from "./sprite-animator.js";
 /**
+ * Draw many camera-facing atlas sprites in one instanced draw.
+ * @situation draw smoke, fire, sparks or flashes from one atlas in a single draw call
+ * @situation billboard thousands of sprites toward the camera each frame
+ * @situation sort translucent sprites far to near before drawing
+ * @constraint geometry and material come from the game; the atlas layout and every sprite's look stay there
+ * @constraint call begin(camera) once per frame, then put(...) per sprite, then flush()
+ * @constraint the owned engine fills matrices, atlas cells, lighting and sorting in C++; plain three.js runs the same algorithm in JavaScript
+ * @override columns and rows set the atlas grid; sorted draws far to near; light adds the spriteLight direction attribute
+ * @example const smoke = new SpriteBatch3D({ geometry: new PlaneGeometry(), material, capacity: 1600, columns: 8, rows: 8, sorted: true, light: new Vector3(0.3, 0.6, 0.4) });
+ * smoke.begin(camera);
+ * smoke.put(x, y, z, width, height, frame, 1, alpha, rotation);
+ * smoke.flush();
+ */
+export { SpriteBatch3D } from "./sprite-batch.js";
+export type { ISpriteBatchOptions } from "./sprite-batch.js";
+/**
  * Keep transient render surfaces in the renderer's pipeline cache before first use.
  * @situation prewarm a projectile, tracer, particle, or other transient effect
  * @situation avoid a long first-use frame for a newly visible effect
@@ -2583,3 +2615,32 @@ export type { IGroundOffsetOptions } from "./ground-offsets.js";
  */
 export { planeGrid } from "./plane-grid.js";
 export type { IPlaneGrid } from "./plane-grid.js";
+/**
+ * Read the world positions of a fixed set of objects in one engine call.
+ * @situation read the world positions of many bones and props per tick
+ * @situation avoid one engine call per object when following several limbs or passengers
+ * @constraint the answer is packed x,y,z per object in the order given and is valid until the next read
+ * @constraint the engine path attaches the set once; plain three.js updates each shared ancestor once
+ * @example const positions = worldPositions([leftHand, rightHand]); const read = positions.read(); const x = read[0];
+ */
+export { worldPositions } from "./world-positions.js";
+/**
+ * Ask whether one point sees another over live terrain and static boxes, in one engine call.
+ * @situation check line of sight between many soldiers, turrets or guards per tick
+ * @situation let hills, walls, trenches and craters block a shot or a look
+ * @constraint boxes are static; put boxes that come and go in a named `group` and call `show(group, visible)`
+ * @constraint terrain must be a packed PlaneGeometry in XZ; its heights are read live, so a crater counts at once
+ * @constraint `heightAt` runs in JavaScript for each sample in a `special` area, so keep those areas small
+ * @constraint the owned engine runs the query in C++; plain three.js gets the same answer in JavaScript
+ * @override `step` metres between two ground samples (0.25) and `floor` the lowest height that blocks, for water
+ * @example const sight = new SightField(); sight.add({ x: 4, z: -10, halfX: 2, halfZ: 0.3, top: 1.6 });
+ * sight.setGround([{ grid: terrain, minX: -100, maxX: 100, minZ: -100, maxZ: 100 }], () => 0);
+ * const seen = sight.clear(ax, ay, az, bx, by, bz);
+ */
+export { SightField } from "./sight-field.js";
+export type {
+  ISightArea,
+  ISightBox,
+  ISightFieldOptions,
+  ISightGround,
+} from "./sight-field.js";

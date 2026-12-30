@@ -184,6 +184,19 @@ class RenderDatabase {
     };
     std::unordered_map<uint64_t, InstanceBounds> instanceBounds_;
     std::unordered_map<uint64_t, MapDemand> demands_;
+    struct MapGrow {
+        std::weak_ptr<const Texture> source;
+        uint32_t wanted = UINT32_MAX;
+        double distance = 0;
+        bool visible = false, urgent = false;
+    };
+    std::unordered_map<uint64_t, MapGrow> grows_;  // maps that need more levels: the urgent now, the others a few in each frame
+    struct WaitingMesh {
+        Sphere sphere;
+        uint64_t pass = 0;
+    };
+    std::unordered_map<uint64_t, WaitingMesh> waiting_;  // out of the picture or hidden, with a map too coarse to be seen
+    uint64_t residencyPass_ = 0;
     Object3D::SubtreeKey residencyKey_ = Object3D::kNoSubtree;
     std::vector<uint64_t> residencyMeshes_, residencyTouched_, residencyLate_;  // object ids: the walk's order, and draws whose material moved
     struct ResidencyMesh {

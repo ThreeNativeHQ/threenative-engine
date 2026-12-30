@@ -383,7 +383,7 @@
 <rect x="1134.7991978957339" y="98" width="49.20080210426613" height="62.20428185753386" rx="2" fill="#4a86d6"><title>Texture + mesh streaming · Texture instance tracking · Not started</title></rect>
 <text x="1137.7991978957339" y="109" class="l">Texture…</text>
 <rect x="1134.7991978957339" y="161.20428185753386" width="49.20080210426613" height="40.97992838465868" rx="2" fill="#d9961f"><title>Texture + mesh streaming · Mesh LOD streaming · In progress</title></rect>
-<rect x="1134.7991978957339" y="199.18421024219253" width="12.300200526066533" height="3" fill="#fff" opacity=".85"/>
+<rect x="1134.7991978957339" y="199.18421024219253" width="19.680320841706454" height="3" fill="#fff" opacity=".85"/>
 <text x="1137.7991978957339" y="172.20428185753386" class="l">Mesh LO…</text>
 <rect x="1134.7991978957339" y="203.18421024219253" width="49.20080210426613" height="18.494722230226557" rx="2" fill="#4a86d6"><title>Texture + mesh streaming · Build-time texel density · Not started</title></rect>
 <text x="1137.7991978957339" y="214.18421024219253" class="l">Build-t…</text>

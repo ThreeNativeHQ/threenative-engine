@@ -1760,6 +1760,23 @@ describe("the Wasm engine's cover repaint under the frame gate", () => {
   });
 });
 
+describe("the Wasm engine behind a static screen", () => {
+  it("runs the queued kernels when core has no draw for them", async () => {
+    const flush = vi.fn();
+    const { Renderer, canvas, module } = host();
+    (module as unknown as Record<string, unknown>)._tnw_web_compute_flush = flush;
+    const renderer = new Renderer({ canvas }) as {
+      init(): Promise<unknown>;
+      runQueuedCompute(): void;
+    };
+    renderer.runQueuedCompute();
+    expect(flush).not.toHaveBeenCalled();
+    await renderer.init();
+    renderer.runQueuedCompute();
+    expect(flush).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("the Wasm engine's environment preparation deadline", () => {
   it("gives up at the caller's deadline instead of preparing an unbaked environment forever", async () => {
     const prepare = vi.fn((..._args: number[]) => 0);

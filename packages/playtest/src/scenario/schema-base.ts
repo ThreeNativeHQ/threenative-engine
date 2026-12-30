@@ -528,6 +528,10 @@ export interface IPlaytestPerformanceAssertion {
    * Fewer than 60 frames, or a frame without its phase split, fails closed.
    */
   maxFrameSpikeRatio?: number;
+  /** The longest single frame, in milliseconds. */
+  maxFrameMs?: number;
+  /** Frames over 50 ms, which a player sees as a freeze. */
+  maxFreezes?: number;
 }
 
 /** The stage expectations a render-chain assertion can hold, without its own per-adapter branches. */

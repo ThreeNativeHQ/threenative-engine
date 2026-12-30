@@ -27,6 +27,24 @@ BufferStore::BufferStore(Scalar scalar, uint64_t count) : scalar_(scalar) {
     bytes_.resize(count <= std::numeric_limits<uint64_t>::max() / size ? count * size : 0);
 }
 
+void BufferStore::mergeUpdateRange(uint64_t start, uint64_t count) {
+    if (ranges_.empty()) {
+        ranges_.push_back({start, count});
+        return;
+    }
+    UpdateRange& last = ranges_.back();
+    const uint64_t lastEnd = last.start + last.count;
+    const uint64_t end = start + count;
+    if (start > lastEnd || end < last.start) {
+        ranges_.push_back({start, count});
+        return;
+    }
+    const uint64_t mergedStart = std::min(last.start, start);
+    const uint64_t mergedEnd = std::max(lastEnd, end);
+    last.start = mergedStart;
+    last.count = mergedEnd - mergedStart;
+}
+
 BufferError BufferStore::validate(uint64_t byteOffset, uint64_t byteLength, uint64_t byteStride) const {
     const uint64_t capacity = bytes_.size();
     // Subtraction, not addition: offset + length can wrap, capacity - offset cannot once offset fits.

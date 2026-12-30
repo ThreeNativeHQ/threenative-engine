@@ -8,7 +8,7 @@
  * the test; an empty diff is the only pass.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -83,6 +83,19 @@ describe("the catalog and the binding registry", () => {
       .filter((entry) => entry.status.kind === "supported")
       .map((entry) => entry.name);
     expect(sorted(supported)).toEqual(sorted(Object.keys(dump.classes)));
+  });
+
+  it("lists every engine method that the C++ defines, or the browser hides it", () => {
+    const abi = path.join(REPO, "packages", "runtime-native", "src", "engine", "abi");
+    const defined = readdirSync(abi)
+      .filter((file) => file.startsWith("bindings_") && file.endsWith(".cpp"))
+      .flatMap((file) => [
+        ...readFileSync(path.join(abi, file), "utf8").matchAll(/\.methods\["(__\w+)"\]/gu),
+      ])
+      .map((match) => match[1] as string);
+    const listed = new Set(Object.values(dump.classes).flatMap((entry) => entry.methods));
+    expect(defined).toContain("__tnSightClear");
+    expect(defined.filter((name) => !listed.has(name))).toEqual([]);
   });
 
   it("supports exactly the members the registry binds, per class", () => {

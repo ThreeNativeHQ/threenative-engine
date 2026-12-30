@@ -172,7 +172,7 @@
       "query": "**Hears** every player gunshot within 26 m and grows suspicious; **sees** the player within its vision cone when nothing blocks the line between them.",
       "scope": "mechanic",
       "source": "brief:fps#11",
-      "expect": ["NavigationAgent3D", "PhysicsDirectSpaceState3D"],
+      "expect": ["NavigationAgent3D", "PhysicsDirectSpaceState3D", "SightField"],
       "reject": ["attachToBone", "Heightfield"]
     },
     {

@@ -308,9 +308,11 @@ const LEGACY_SCAFFOLD_FRAME_REASON =
 
 export function validatePerformanceAssertion(value: unknown, scenarioPath: string, objectPath: string): IPlaytestPerformanceAssertion {
   const record = requireRecord(value, scenarioPath, objectPath);
-  rejectUnknownKeys(record, ["maxDrawCalls", "maxFrameMsP95", "maxFrameMsReason", "maxFrameSpikeRatio", "maxPassDrawCalls", "maxPassTriangles", "maxPhaseMsP95", "maxTriangles", "minFps"], scenarioPath, objectPath);
+  rejectUnknownKeys(record, ["maxDrawCalls", "maxFrameMs", "maxFrameMsP95", "maxFrameMsReason", "maxFrameSpikeRatio", "maxFreezes", "maxPassDrawCalls", "maxPassTriangles", "maxPhaseMsP95", "maxTriangles", "minFps"], scenarioPath, objectPath);
   const assertion = {
     ...present("maxDrawCalls", optionalNonNegativeNumber(record, "maxDrawCalls", scenarioPath, objectPath)),
+    ...present("maxFrameMs", optionalNonNegativeNumber(record, "maxFrameMs", scenarioPath, objectPath)),
+    ...present("maxFreezes", optionalNonNegativeNumber(record, "maxFreezes", scenarioPath, objectPath)),
     ...present("maxFrameMsP95", optionalNonNegativeNumber(record, "maxFrameMsP95", scenarioPath, objectPath)),
     ...present("maxFrameMsReason", optionalString(record, "maxFrameMsReason", scenarioPath, objectPath)),
     ...present("maxFrameSpikeRatio", optionalNonNegativeNumber(record, "maxFrameSpikeRatio", scenarioPath, objectPath)),
@@ -342,7 +344,7 @@ export function validatePerformanceAssertion(value: unknown, scenarioPath: strin
   if (Object.keys(assertion).length === 0) {
     throw invalidScenario(
       scenarioPath,
-      `'${objectPath}' must set at least one of maxDrawCalls, maxFrameMsP95, maxFrameSpikeRatio, maxPassDrawCalls, maxPassTriangles, maxPhaseMsP95, maxTriangles, or minFps.`,
+      `'${objectPath}' must set at least one of maxDrawCalls, maxFrameMs, maxFrameMsP95, maxFrameSpikeRatio, maxFreezes, maxPassDrawCalls, maxPassTriangles, maxPhaseMsP95, maxTriangles, or minFps.`,
     );
   }
   return assertion;
