@@ -16,6 +16,7 @@ export const ASSETS_CONFIG_KEYS: readonly string[] = [
   "nativePackage",
   "source",
   "output",
+  "surfaceLock",
   "targets",
   "textures",
 ];

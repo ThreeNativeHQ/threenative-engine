@@ -501,6 +501,11 @@ export interface IThreeNativeConfig {
      * Absent or `false` leaves the output set unchanged.
      */
     readonly nativePackage?: boolean;
+    /**
+     * Record the relief, shine, triangles and clips of every model in `assets.lock.json`, and stop
+     * the build when a new version of a model loses them. Commit the file. Default true.
+     */
+    readonly surfaceLock?: boolean;
     readonly output?: string;
     readonly source?: string;
     readonly targets?: {

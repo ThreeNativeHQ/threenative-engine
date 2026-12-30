@@ -218,6 +218,17 @@ export { formatHealthReport } from "./health.js";
  * @example const report = await runHealthReport(inputs, { maxTextureDimension: 2048 });
  */
 export { runHealthReport } from "./health.js";
+
+/**
+ * Compares models with the version a committed lock file recorded, and names lost relief, shine, triangles and clips.
+ * @situation an export or bake script silently dropped a model's normal map or roughness map
+ * @situation a model looks flat or like plastic after a new export
+ * @situation stop a build when a new version of a model lost surface detail
+ * @constraint compileAssets already runs it; call it directly only for models a game packs with its own script
+ * @constraint the first run records what it sees, so a model that is already flat is accepted
+ * @example const lost = await checkAssetLock([{ data: await readFile("public/man.glb"), logicalPath: "man.glb" }], "assets.lock.json");
+ */
+export { checkAssetLock } from "./asset-lock.js";
 export type { IAssetWatchHandle, IAssetWatchOptions, IAssetWatchSummary } from "./watch.js";
 /**
  * Watches an asset source directory and recompiles settled changes during development.
