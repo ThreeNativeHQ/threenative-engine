@@ -20287,7 +20287,10 @@
 "tileable PBR ground texture with normal and roughness maps",
 "wet, worn, mossy, muddy, snowy, frosty or leaf-covered ground",
 "wooden floorboards, parquet, terrazzo, mosaic or tread plate floor",
-"ground material or floor texture: paving stones, asphalt road surface, gravel, dirt"
+"ground material or floor texture: paving stones, asphalt road surface, gravel, dirt",
+"garden path, grass path, dirt road, village street, sidewalk paving, brick floor",
+"beach sand, cracked dry desert ground, puddles on the road, tire tracks in mud",
+"the floor looks flat and boring, make the ground look realistic"
 ],
 "summary": "Bake a tile of ground to GLBs, one per level of detail: gravel, sand, snow, mud, forest floor, soil, lawn, cobbles, asphalt, concrete, slabs, tiles, planks, parquet, tram tracks, crossings, lava and ice. Each GLB is standard PBR: colour, normal and occlusion-roughness-metalness textures in WebP, relief as real geometry, and loose stones, leaves, moss, blades and water as their own meshes.",
 "supersedes": [],

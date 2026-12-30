@@ -17,6 +17,13 @@ describe("ground discovery", () => {
     "muddy ground",
     "wooden floor",
     "realistic floor for my level",
+    "garden path",
+    "village street",
+    "brick floor",
+    "beach sand",
+    "cracked desert ground",
+    "puddles on the road",
+    "my floor looks flat and boring",
   ])("answers '%s' with bakeGround first", (query) => {
     expect(searchCapabilities(query, manifest).results[0]?.symbol).toBe("bakeGround");
   });

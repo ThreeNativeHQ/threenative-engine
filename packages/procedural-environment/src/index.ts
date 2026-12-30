@@ -1950,6 +1950,9 @@ export async function bakeNarva(options: IBakeNarvaOptions): Promise<IEnvironmen
  * @situation wet, worn, mossy, muddy, snowy, frosty or leaf-covered ground
  * @situation wooden floorboards, parquet, terrazzo, mosaic or tread plate floor
  * @situation ground material or floor texture: paving stones, asphalt road surface, gravel, dirt
+ * @situation garden path, grass path, dirt road, village street, sidewalk paving, brick floor
+ * @situation beach sand, cracked dry desert ground, puddles on the road, tire tracks in mud
+ * @situation the floor looks flat and boring, make the ground look realistic
  * @constraint `environmentElements({ kind: "ground" })` lists every id; +Y is up and the tile is centred on its origin
  * @constraint neighbours tile without a seam: bake each with `offset` one `size` apart; laid stones (`stones-*`) have no offset
  * @constraint a ground that cannot show `wear` or `wetness` rejects it by name; `seed` moves litter beds and what weather adds, so tracks, blades and stone fields are the same for every seed
