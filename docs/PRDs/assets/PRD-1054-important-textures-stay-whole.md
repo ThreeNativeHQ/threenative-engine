@@ -64,7 +64,7 @@ No new option for the normal case. A game that sets nothing gets the safe result
 - [x] AC-1: without any setting, the color pictures of a skinned model leave the compiler with zero changed pixels.
 - [x] AC-2: a `glob` protects a static model, and another one releases a skinned model.
 - [x] AC-3: the build names each color picture of 1024 pixels or more that stays uncompressed, with its reason.
-- [ ] AC-4: the sizes of the example games before and after are recorded here.
+- [x] AC-4: the sizes of the example games before and after are recorded here.
 - [ ] AC-5: a blind judge sees no loss at playing distance on the two files of Omaha Beach.
 
 ## 6. Results
@@ -78,5 +78,11 @@ No new option for the normal case. A game that sets nothing gets the safe result
 | The JPEG models | smaller, lossless repack | the same |
 
 A desktop target takes no WebP from the cook, so a WebP color picture becomes a PNG there. It is larger on disk and equal in every pixel.
+
+**2026-12-30, example games (AC-4).** The sizes do not change. Of the 24 tracked models in `examples/` and the templates, seven have a skeleton, and none of these has a color picture. This is read from the GLB files, not from a build. Models that a template downloads later are not in this count.
+
+**2026-12-30, blind judge (AC-5, not passed).** `village/interiors.glb` and `village/street.glb` were compressed with the ETC1S tool of the game, without the ladder and the floor of this compiler. The judge saw square blocks and pink and olive blotches on a stone fireplace in two of three rooms, at normal size. The two street views showed none. The files also grew: 5.72 to 7.28 MB and 11.52 to 13.95 MB. So Omaha Beach keeps these two files uncompressed.
+
+The compressed views ran at a higher render resolution than the others, so the test says nothing about general sharpness. Next: put the same two files through the ladder of this compiler, and see whether its floor rejects ETC1S for the fireplace.
 
 **Tests.** `packages/assets`: every file passes. `compile.spec.ts` needs Node 20: on Node 24.22.1 the process stops with `Check failed: (location_) != nullptr` near test 35. `develop` without this change does the same, 2 of 2 runs.
