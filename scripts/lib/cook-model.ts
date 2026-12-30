@@ -83,15 +83,13 @@ export async function cookModel(
 }
 
 /** Stores a model's cooked entries, which must exist before the model itself uploads. */
-export async function uploadCooks(
+export async function uploadCooked(
   slug: string,
-  bytes: Uint8Array,
+  bundles: readonly ICookedBundle[],
   target: string,
   token: string,
   fetcher: typeof fetch = fetch,
-  options: ICookOptions = {},
 ): Promise<number> {
-  const bundles = await cookModel(slug, bytes, options);
   if (bundles.length === 0) throw new Error(`${slug}: the asset pipeline cooked no entry`);
   for (const bundle of bundles) {
     const reply = await fetcher(new URL(OPS_COOK_PATH, target), {
@@ -102,4 +100,16 @@ export async function uploadCooks(
     if (!reply.ok) throw new Error(`${slug} cook: ${reply.status} ${await reply.text()}`);
   }
   return bundles.length;
+}
+
+/** Cooks a model and stores its entries at once. */
+export async function uploadCooks(
+  slug: string,
+  bytes: Uint8Array,
+  target: string,
+  token: string,
+  fetcher: typeof fetch = fetch,
+  options: ICookOptions = {},
+): Promise<number> {
+  return uploadCooked(slug, await cookModel(slug, bytes, options), target, token, fetcher);
 }

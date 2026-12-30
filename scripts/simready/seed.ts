@@ -1,18 +1,21 @@
 /**
  * PRD-1055. Puts NVIDIA's SimReady props (CC BY 4.0) into the shared Cloudflare asset catalog.
  *
- *   pnpm tsx scripts/simready/seed.ts --packages <list.json> --out <dir>           # build only, upload nothing
- *   OPS_TOKEN=… pnpm tsx scripts/simready/seed.ts … --studio <studio checkout> --yes
+ *   pnpm tsx scripts/simready/seed.ts --packages <list.json> --out <dir>           # build the GLBs only
+ *   pnpm tsx scripts/simready/seed.ts … --build --studio <checkout>                # build, draw, cook; store in out
+ *   OPS_TOKEN=… pnpm tsx scripts/simready/seed.ts … --upload                       # upload what --build stored
+ *   OPS_TOKEN=… pnpm tsx scripts/simready/seed.ts … --studio <checkout> --yes      # build and upload in one pass
  *   … --every 45      # one package in 45, a pilot across every category
  *   … --shard 0/4     # one of four processes (the cook cache is per process, so shards, not threads)
  *
  * Files and descriptions come from NVIDIA: the packages from the Hugging Face dataset at a pinned
  * revision, the captions and tags from SimReady Central's search API. Per package: download, convert
  * with Blender (`convert.py`), shrink, draw the preview, cook, upload. A slug already in the public
- * catalog is skipped, so a stopped run resumes.
+ * catalog is skipped, so a stopped run resumes. `--build` holds no token, so the slow half can run on
+ * another machine and the desktop only uploads what it stored.
  */
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -22,8 +25,13 @@ import { type Document, NodeIO, getBounds } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { dedup, prune, simplify, textureCompress, weld } from "@gltf-transform/functions";
 import { MeshoptSimplifier } from "meshoptimizer";
-import { type AssetPipeline, uploadCooks } from "../lib/cook-model.js";
-import { openModelPreview } from "../lib/model-preview.js";
+import {
+  type AssetPipeline,
+  type ICookedBundle,
+  cookModel,
+  uploadCooked,
+} from "../lib/cook-model.js";
+import { type IModelPreview, openModelPreview } from "../lib/model-preview.js";
 
 const DATASET = "nvidia/simready-assets";
 const HUB = "https://huggingface.co";
@@ -176,8 +184,12 @@ function trianglesOf(document: Document): number {
   return total / 3;
 }
 
+/** The pinned Hugging Face package page a row names as its source. */
+export const sourceUrlOf = (item: ISimReadyItem): string =>
+  `${HUB}/datasets/${DATASET}/tree/${item.revision}/${item.package}`;
+
 export const creditOf = (item: ISimReadyItem): string =>
-  `"${item.facts.caption?.[0]}" (${item.package}) by NVIDIA, SimReady Assets, licensed under CC BY 4.0 (${LICENSE_URL}). Source: ${HUB}/datasets/${DATASET}/tree/${item.revision}/${item.package}. Modified by ThreeNative: converted from OpenUSD to GLB, textures resized to at most ${TEXTURE_EDGE} px, dense meshes simplified, physics data removed. NVIDIA does not endorse this copy.`;
+  `"${item.facts.caption?.[0]}" (${item.package}) by NVIDIA, SimReady Assets, licensed under CC BY 4.0 (${LICENSE_URL}). Source: ${sourceUrlOf(item)}. Modified by ThreeNative: converted from OpenUSD to GLB, textures resized to at most ${TEXTURE_EDGE} px, dense meshes simplified, physics data removed. NVIDIA does not endorse this copy.`;
 
 async function build(item: ISimReadyItem, sharp: unknown) {
   const work = await mkdtemp(path.join(tmpdir(), "tn-simready-"));
@@ -235,59 +247,178 @@ async function build(item: ISimReadyItem, sharp: unknown) {
   }
 }
 
-interface IRow {
+/** What `--build` stores for one slug: the row `--upload` sends, plus the files beside it. */
+export interface ISeedRow {
+  readonly bytes: number;
+  readonly credit: string;
+  /** The package's `LICENSE.txt`, base64. */
+  readonly licenseBase64: string;
+  readonly package: string;
   readonly prompt: string;
   readonly slug: string;
+  readonly source: number;
+  readonly sourceUrl: string;
   readonly tags: string;
+  readonly triangles: number;
 }
 interface IOperator {
-  readonly pipeline: AssetPipeline | undefined;
   readonly target: string;
   readonly token: string;
 }
 
+/** The stored file of one slug: `<out>/<slug><extension>`. */
+const stored = (out: string, slug: string, extension: string): string =>
+  path.join(out, `${slug}${extension}`);
+
 /** The cooked entries, then the row with its license text, credit and provenance. */
-async function upload(
-  item: ISimReadyItem,
-  { prompt, slug, tags }: IRow,
-  { glb, license }: { readonly glb: Uint8Array; readonly license: Uint8Array },
-  picture: Uint8Array,
-  { pipeline, target, token }: IOperator,
+async function uploadRow(
+  row: ISeedRow,
+  {
+    glb,
+    picture,
+    cooked,
+  }: {
+    readonly glb: Uint8Array;
+    readonly picture: Uint8Array;
+    readonly cooked: readonly ICookedBundle[];
+  },
+  { target, token }: IOperator,
 ): Promise<string> {
-  // One key: the cook a project with no Basis textures of its own reads. A project that ships its own
-  // cooks the other key once on first use (PRD-1055).
-  await uploadCooks(slug, glb, target, token, fetch, { keys: "first", pipeline });
+  await uploadCooked(row.slug, cooked, target, token, fetch);
   const base64 = (data: Uint8Array | string) => Buffer.from(data).toString("base64");
   const reply = await json<{ id: string }>(`${target}/ops/asset-cache/public`, {
     body: JSON.stringify({
       author: "NVIDIA (SimReady Assets)",
       companions: {
         members: [
-          { base64: base64(license), path: "LICENSE.txt", role: "license" },
-          { base64: base64(`${creditOf(item)}\n`), path: "CREDITS.txt", role: "attachment" },
+          { base64: row.licenseBase64, path: "LICENSE.txt", role: "license" },
+          { base64: base64(`${row.credit}\n`), path: "CREDITS.txt", role: "attachment" },
         ],
         provenance: {
           author: "NVIDIA",
           importer: { name: "threenative simready seeder" },
           license: { name: "CC-BY-4.0", url: LICENSE_URL },
-          nativeId: item.package,
+          nativeId: row.package,
           provider: "huggingface",
-          sourceUrl: `${HUB}/datasets/${DATASET}/tree/${item.revision}/${item.package}`,
+          sourceUrl: row.sourceUrl,
         },
       },
       glbBase64: base64(glb),
       license: "CC-BY-4.0",
       origin: "custom",
       previewBase64: base64(picture),
-      prompt,
-      slug,
-      tags,
+      prompt: row.prompt,
+      slug: row.slug,
+      tags: row.tags,
       type: "model",
     }),
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     method: "POST",
   });
   return reply.id;
+}
+
+/** Uploads what `--build` stored for one slug: its cooked entries, then the row. */
+async function uploadStored(out: string, row: ISeedRow, operator: IOperator): Promise<string> {
+  const [glb, picture, cooked] = await Promise.all([
+    readFile(stored(out, row.slug, ".glb")),
+    readFile(stored(out, row.slug, ".png")),
+    readFile(stored(out, row.slug, ".cook.json"), "utf8").then(
+      (text) => JSON.parse(text) as ICookedBundle[],
+    ),
+  ]);
+  return uploadRow(row, { cooked, glb, picture }, operator);
+}
+
+/** Uploads every row `--build` stored in `out` that is not live yet, and stores nothing itself. */
+async function uploadBuilds(out: string, operator: IOperator): Promise<void> {
+  const names = (await readdir(out))
+    .filter((name) => name.endsWith(".json") && !name.endsWith(".cook.json"))
+    .sort();
+  const live = new Set(
+    (await json<{ items: { slug: string }[] }>(CATALOG)).items.map(({ slug }) => slug),
+  );
+  let uploaded = 0;
+  let failed = 0;
+  for (const name of names) {
+    const row = JSON.parse(await readFile(path.join(out, name), "utf8")) as ISeedRow;
+    if (live.has(row.slug)) continue;
+    try {
+      const id = await uploadStored(out, row, operator);
+      uploaded += 1;
+      console.info(`[${uploaded + failed}/${names.length}] ${row.slug} ${id}`);
+    } catch (error) {
+      failed += 1;
+      console.error(
+        `FAIL ${row.slug}: ${error instanceof Error ? error.message.slice(0, 400) : String(error)}`,
+      );
+    }
+  }
+  console.info(`uploaded ${uploaded}, ${failed} failed of ${names.length} rows in ${out}`);
+  if (failed > 0) process.exitCode = 1;
+}
+
+/** A `--build` run already finished this slug: its row, preview, GLB and cooked entries are stored. */
+async function isStored(out: string, slug: string): Promise<boolean> {
+  const files = [".json", ".png", ".glb", ".cook.json"].map((extension) =>
+    stored(out, slug, extension),
+  );
+  const present = await Promise.all(
+    files.map((file) =>
+      access(file).then(
+        () => true,
+        () => false,
+      ),
+    ),
+  );
+  return present.every(Boolean);
+}
+
+interface IStore {
+  readonly cook: boolean;
+  readonly out: string;
+  readonly pipeline: AssetPipeline | undefined;
+  readonly preview: IModelPreview;
+  readonly sharp: unknown;
+}
+
+/** One package through build, preview and (unless a plain run) cook, its files written into `out`. */
+async function storeOne(
+  item: ISimReadyItem,
+  { cook, out, pipeline, preview, sharp }: IStore,
+): Promise<{
+  readonly cooked: readonly ICookedBundle[];
+  readonly glb: Uint8Array;
+  readonly picture: Uint8Array;
+  readonly row: ISeedRow;
+}> {
+  const slug = slugOf(item);
+  const built = await build(item, sharp);
+  const { glb, size, source, triangles } = built;
+  if (glb.byteLength > MAX_BYTES) throw new Error(`${glb.byteLength} bytes is over 25 MB`);
+  const picture = await preview.render(glb);
+  if (!picture) throw new Error("no preview could be drawn");
+  const prompt = promptOf(item, size, triangles);
+  const row: ISeedRow = {
+    bytes: glb.byteLength,
+    credit: creditOf(item),
+    licenseBase64: Buffer.from(built.license).toString("base64"),
+    package: item.package,
+    prompt,
+    slug,
+    source,
+    sourceUrl: sourceUrlOf(item),
+    tags: tagsOf(item, prompt),
+    triangles,
+  };
+  await writeFile(stored(out, slug, ".png"), picture);
+  await writeFile(stored(out, slug, ".json"), JSON.stringify(row));
+  await writeFile(stored(out, slug, ".glb"), glb);
+  // One key: the cook a project with no Basis textures of its own reads. A project that ships its own
+  // cooks the other key once on first use (PRD-1055).
+  const cooked = cook ? await cookModel(slug, glb, { keys: "first", pipeline }) : [];
+  if (cook) await writeFile(stored(out, slug, ".cook.json"), JSON.stringify(cooked));
+  return { cooked, glb, picture, row };
 }
 
 /** CC BY grants no trademark right, so a prop that shows NVIDIA's own brand stays out. */
@@ -313,29 +444,69 @@ async function selection(values: {
     .filter((item) => !live.has(slugOf(item)));
 }
 
-async function main(): Promise<void> {
+/** Loads a module from a checkout that installs it (Studio's `@threenative/assets`). */
+async function checkoutModule(checkout: string, name: string): Promise<unknown> {
+  const from = createRequire(path.resolve(checkout, "package.json"));
+  const manifest = from.resolve(`${name}/package.json`);
+  const { main: file } = JSON.parse(await readFile(manifest, "utf8")) as { main: string };
+  return await import(pathToFileURL(path.join(path.dirname(manifest), file)).href);
+}
+
+interface ISettings {
+  readonly buildOnly: boolean;
+  readonly cook: boolean;
+  readonly out: string;
+  readonly pipeline: AssetPipeline | undefined;
+  readonly target: string;
+  readonly token: string;
+  readonly uploadOnly: boolean;
+  readonly values: { every: string; packages?: string | undefined; shard: string };
+  readonly yes: boolean;
+}
+
+/** The command line, its required companions, and the cook pipeline when this run builds. */
+async function settings(): Promise<ISettings> {
   const { values } = parseArgs({
     options: {
+      build: { default: false, type: "boolean" },
       every: { default: "1", type: "string" },
       out: { type: "string" },
       packages: { type: "string" },
       shard: { default: "0/1", type: "string" },
       studio: { type: "string" },
       target: { default: "https://studio.threenative.com", type: "string" },
+      upload: { default: false, type: "boolean" },
       yes: { default: false, type: "boolean" },
     },
   });
-  const { out, studio, target, yes } = values;
+  const { out, studio, target, yes, build: buildOnly, upload: uploadOnly } = values;
   if (!out) throw new Error("--out <dir> is required");
+  if (yes && uploadOnly)
+    throw new Error("--yes builds and uploads; --upload uploads only; pick one");
   const token = process.env.OPS_TOKEN ?? "";
-  if (yes && (!token || !studio)) throw new Error("--yes needs OPS_TOKEN and --studio <checkout>");
-  const studioModule = async (name: string) => {
-    const from = createRequire(path.resolve(studio ?? ".", "package.json"));
-    const manifest = from.resolve(`${name}/package.json`);
-    const { main: file } = JSON.parse(await readFile(manifest, "utf8")) as { main: string };
-    return await import(pathToFileURL(path.join(path.dirname(manifest), file)).href);
+  if ((yes || uploadOnly) && !token) throw new Error("--yes and --upload need OPS_TOKEN");
+  if ((yes || buildOnly) && !studio)
+    throw new Error("--build and --yes need --studio <checkout> for the cook pipeline");
+  const pipeline = studio
+    ? ((await checkoutModule(studio, "@threenative/assets")) as AssetPipeline)
+    : undefined;
+  return {
+    buildOnly,
+    cook: yes || buildOnly,
+    out,
+    pipeline,
+    target,
+    token,
+    uploadOnly,
+    values,
+    yes,
   };
-  const pipeline = yes ? await studioModule("@threenative/assets") : undefined;
+}
+
+async function main(): Promise<void> {
+  const { buildOnly, cook, out, pipeline, target, token, uploadOnly, values, yes } =
+    await settings();
+  if (uploadOnly) return await uploadBuilds(out, { target, token });
   const { default: sharp } = await import(
     pathToFileURL(
       createRequire(new URL("../../packages/assets/package.json", import.meta.url)).resolve(
@@ -353,30 +524,17 @@ async function main(): Promise<void> {
       const slug = slugOf(item);
       const started = Date.now();
       try {
-        const built = await build(item, sharp);
-        const { glb, size, source, triangles } = built;
-        if (glb.byteLength > MAX_BYTES) throw new Error(`${glb.byteLength} bytes is over 25 MB`);
-        const picture = await preview.render(glb);
-        if (!picture) throw new Error("no preview could be drawn");
-        const prompt = promptOf(item, size, triangles);
-        const row = {
-          bytes: glb.byteLength,
-          package: item.package,
-          prompt,
-          slug,
-          source,
-          tags: tagsOf(item, prompt),
-          triangles,
-        };
-        await writeFile(path.join(out, `${slug}.png`), picture);
-        await writeFile(path.join(out, `${slug}.json`), JSON.stringify(row));
-        if (!yes) await writeFile(path.join(out, `${slug}.glb`), glb);
-        let id = "";
-        if (yes) {
-          id = await upload(item, row, built, picture, { pipeline, target, token });
-        }
+        if (buildOnly && (await isStored(out, slug))) continue;
+        const { cooked, glb, picture, row } = await storeOne(item, {
+          cook,
+          out,
+          pipeline,
+          preview,
+          sharp,
+        });
+        const id = yes ? await uploadRow(row, { cooked, glb, picture }, { target, token }) : "";
         console.info(
-          `[${at + 1}/${items.length}] ${slug} ${(glb.byteLength / 1e6).toFixed(2)} MB ${source}→${triangles} tris ${((Date.now() - started) / 1000).toFixed(1)}s ${id}`,
+          `[${at + 1}/${items.length}] ${slug} ${(glb.byteLength / 1e6).toFixed(2)} MB ${row.source}→${row.triangles} tris ${((Date.now() - started) / 1000).toFixed(1)}s ${id}`,
         );
       } catch (error) {
         failed += 1;
@@ -388,7 +546,9 @@ async function main(): Promise<void> {
   } finally {
     await preview.close();
   }
-  console.info(`${yes ? "seeded" : "dry run"}: ${items.length - failed} ok, ${failed} failed`);
+  console.info(
+    `${yes ? "seeded" : buildOnly ? "built" : "dry run"}: ${items.length - failed} ok, ${failed} failed`,
+  );
   if (failed > 0) process.exitCode = 1;
 }
 
