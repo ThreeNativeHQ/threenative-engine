@@ -15,7 +15,8 @@
  * another machine and the desktop only uploads what it stored.
  */
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -44,6 +45,13 @@ const MAX_TRIANGLES = 50_000;
 /** How far a simplified surface may move, as a share of the mesh's size. The cap yields to it. */
 const SIMPLIFY_ERROR = 0.002;
 const MAX_BYTES = 25 * 1024 * 1024;
+/**
+ * SHA-256 of `convert.py`, written into every built row: a stored result from another converter stands
+ * unless its glass came out opaque (PRD-1055 glass).
+ */
+const CONVERTER = createHash("sha256")
+  .update(readFileSync(fileURLToPath(new URL("./convert.py", import.meta.url))))
+  .digest("hex");
 const run = promisify(execFile);
 
 export interface ISimReadyItem {
@@ -272,6 +280,8 @@ async function build(item: ISimReadyItem, sharp: unknown) {
 /** What `--build` stores for one slug: the row `--upload` sends, plus the files beside it. */
 export interface ISeedRow {
   readonly bytes: number;
+  /** SHA-256 of the `convert.py` that built this GLB. */
+  readonly converter: string;
   readonly credit: string;
   /** The package's `LICENSE.txt`, base64. */
   readonly licenseBase64: string;
@@ -398,7 +408,13 @@ async function isStored(out: string, slug: string): Promise<boolean> {
       ),
     ),
   );
-  return present.every(Boolean);
+  if (!present.every(Boolean)) return false;
+  const row = JSON.parse(await readFile(stored(out, slug, ".json"), "utf8")) as {
+    converter?: string;
+  };
+  if (row.converter === CONVERTER) return true;
+  // A result from an earlier converter stands unless its glass came out opaque: that one is rebuilt.
+  return opaqueGlassMaterial(await readFile(stored(out, slug, ".glb"))) === undefined;
 }
 
 interface IStore {
@@ -428,6 +444,7 @@ async function storeOne(
   const prompt = promptOf(item, size, triangles);
   const row: ISeedRow = {
     bytes: glb.byteLength,
+    converter: CONVERTER,
     credit: creditOf(item),
     licenseBase64: Buffer.from(built.license).toString("base64"),
     package: item.package,

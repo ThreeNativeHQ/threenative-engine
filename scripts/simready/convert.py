@@ -10,6 +10,7 @@ copied into a fresh scene, each with its evaluated world matrix, and that scene 
 import sys
 
 import bpy
+from pxr import Usd, UsdShade
 
 entry, out = sys.argv[sys.argv.index("--") + 1 :]
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -31,6 +32,25 @@ placed = [
 ]
 if not placed:
     raise SystemExit("the stage places no mesh")
+# NVIDIA keeps glass in its own OmniGlass shader and leaves the UsdPreviewSurface that Blender reads opaque.
+GLASS_ALPHA = 0.3
+stage = Usd.Stage.Open(entry)  # keep the reference: the prims expire with it
+glass = {
+    prim.GetName()
+    for prim in stage.Traverse(Usd.TraverseInstanceProxies(Usd.PrimAllPrimsPredicate))
+    if prim.IsA(UsdShade.Material)
+    and (
+        "visually_transparent" in (prim.GetAttribute("omni:simready:nonvisual:attributes").Get() or [])
+        or any("OmniGlass" in str(child.GetAttribute("info:mdl:sourceAsset").Get()) for child in prim.GetChildren())
+    )
+}
+for material in bpy.data.materials:
+    if material.name.rsplit(".", 1)[0] not in glass and material.name not in glass:
+        continue
+    for node in material.node_tree.nodes if material.node_tree else []:
+        alpha = node.inputs.get("Alpha") if node.type == "BSDF_PRINCIPLED" else None
+        if alpha and not alpha.is_linked and alpha.default_value == 1:
+            alpha.default_value = GLASS_ALPHA
 scene = bpy.data.scenes.new("simready")
 for source, matrix in placed:
     copy = bpy.data.objects.new(source.name, source.data)
