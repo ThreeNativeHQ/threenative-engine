@@ -1,6 +1,6 @@
 # PRD-1054: Important textures stay whole, all others compress by themselves
 
-**Status:** PLANNED. No code yet.
+**Status:** IN PROGRESS
 **Priority:** P2
 **Complexity:** 4, LOW mode (5 files in `packages/assets`, no new system)
 **Depends on:** PRD-351 (quality floor), PR #1087 (a model arrives with its pictures on the card)
@@ -27,9 +27,10 @@ A skeleton separates the two groups without a list. One file is on the wrong sid
 
 ## 2. Solution
 
-- **The rule:** the color pictures of a model with a skeleton stay as authored. All other models use the ladder and the floor of today.
-- **The exception:** `overrides` of models takes an optional `glob`, with the same meaning as in `assets.textures.overrides`. The last match wins. `{ glob: "arms.glb", slot: "baseColorTexture", codec: "none" }` protects a model without a skeleton. A codec for a skinned model turns the protection off.
-- **The report:** the build prints one line for each color picture of 1024 pixels or more that stays uncompressed: the file, its size on the card, and the reason (`skeleton`, `override` or `floor`).
+- **The rule:** the color pictures of a model with a skeleton keep every pixel. All other models use the ladder and the floor of today. A lossless repack to fewer bytes and a `maxSize` of the project still apply.
+- **Phones:** raw ASTC targets still compress all models, because a phone cannot hold these pictures uncompressed.
+- **The exception:** `overrides` of models takes an optional `glob`, with the same meaning as in `assets.textures.overrides`. The first match wins, as it does there. `{ glob: "arms.glb", slot: "baseColorTexture", codec: "none" }` protects a model without a skeleton. A codec for a skinned model turns the protection off.
+- **The report:** the build prints one line for each color picture of 1024 pixels or more that stays uncompressed: the file, its size on the card, and the reason (`skinned`, `override`, `jpeg`, `below-floor`, `not-smaller` or `block-size`).
 
 No new option for the normal case. A game that sets nothing gets the safe result.
 
@@ -48,7 +49,7 @@ No new option for the normal case. A game that sets nothing gets the safe result
 ### Phase 1: the rule and the exception
 - `passes/model-textures.ts`: skip the color slots when the model has a skin and no override matches.
 - `compile-config.ts`: accept and check `glob` for models.
-- Tests that fail first: a skinned model keeps its color bytes, a static model does not, a `glob` changes each of them, and an unknown key still stops the build.
+- Tests that fail first: a skinned model keeps every pixel of its color, a static model does not, a `glob` changes each of them, and an unknown key still stops the build.
 
 ### Phase 2: the report
 - `report.ts`: the line for each large uncompressed picture, with its reason.
@@ -60,7 +61,7 @@ No new option for the normal case. A game that sets nothing gets the safe result
 
 ## 5. Acceptance criteria
 
-- [ ] AC-1: without any setting, the color pictures of a skinned model leave the compiler byte for byte as authored.
+- [ ] AC-1: without any setting, the color pictures of a skinned model leave the compiler with zero changed pixels.
 - [ ] AC-2: a `glob` protects a static model, and another one releases a skinned model.
 - [ ] AC-3: the build names each color picture of 1024 pixels or more that stays uncompressed, with its reason.
 - [ ] AC-4: the sizes of the example games before and after are recorded here.

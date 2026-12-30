@@ -1,5 +1,5 @@
 import type { IBudgetReport } from "./budget.js";
-import { IMAGE_QUALITY_VERSION, type ITextureQuality } from "./image-quality.js";
+import { COLOUR_SLOTS, IMAGE_QUALITY_VERSION, type ITextureQuality } from "./image-quality.js";
 import type { IModelCompactSummary } from "./passes/compact.js";
 import type { TextureSkipReason } from "./passes/texture.js";
 
@@ -510,6 +510,24 @@ function lodLine(row: IModelSizeRow): readonly string[] {
   return [`lod ${row.logicalPath}: ${outcome}${join}; fingerprint ${lod.fingerprint}`];
 }
 
+/** From this edge on, a picture without GPU compression is worth a line: 1024 x 1024 takes 5.3 MB. */
+const LARGE_PICTURE_EDGE = 1024;
+
+/** Every large colour picture that stays uncompressed on the graphics card, with the reason. */
+function uncompressedLines(logicalPath: string, embedded: IEmbeddedTextureRow): readonly string[] {
+  return Object.entries(embedded.quality ?? {}).flatMap(([name, score]) => {
+    if (embedded.formats?.[name] !== "none") return [];
+    if (Math.max(score.width, score.height) < LARGE_PICTURE_EDGE) return [];
+    if (!score.slots.some((slot) => COLOUR_SLOTS.has(slot))) return [];
+    const reason =
+      embedded.skippedCompression?.[name] ?? (score.codec === "jpeg" ? "jpeg" : "override");
+    const megabytes = ((score.width * score.height * 4 * 4) / 3 / 2 ** 20).toFixed(1);
+    return [
+      `embedded texture ${logicalPath}#${name}: ${String(score.width)}x${String(score.height)} uncompressed on the GPU, ${megabytes} MB: ${reason}`,
+    ];
+  });
+}
+
 export function formatModelSizes(rows: readonly IModelSizeRow[]): readonly string[] {
   if (rows.length === 0) return [];
   const lines = rows.flatMap((row) => {
@@ -527,6 +545,7 @@ export function formatModelSizes(rows: readonly IModelSizeRow[]): readonly strin
               ([name, reason]) =>
                 `embedded texture ${row.logicalPath}#${name}: compression skipped: ${reason}`,
             ),
+            ...uncompressedLines(row.logicalPath, embedded),
             ...Object.entries(embedded.projected ?? {}).map(
               ([name, atlas]) =>
                 `embedded texture ${row.logicalPath}#${name}: textureProjection atlas ${String(atlas)} px`,
