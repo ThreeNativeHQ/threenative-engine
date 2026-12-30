@@ -44,7 +44,7 @@ One run each, on a laptop without other jobs.
 
 - [x] A map that grows sends its rows in parts over several frames. The picture keeps the old map until the new one is whole. A map that the picture needs now still goes at once. proof: `native_engine_renderer_residency_parts`. Red first: 10 of its checks failed, all about the parts. Then it passed, with the six other residency cases.
 - [x] The host's copy takes a range of rows, also for a flipped picture. proof: the same test, and in Chromium on Intel HD 620 a whole copy against parts of 256 rows: 0 different texels in 16 comparisons (alpha kept or multiplied, linear and sRGB, both directions).
-- [ ] The web engine stays in its size budget of 4,560,896 bytes. proof: `pnpm wasm:build`
+- [x] The web engine stays in its size budget of 4,560,896 bytes. proof: `pnpm wasm:build`: 4,520,105 bytes, and 4,534,950 with threads.
 
 The related suite, `tn-native-engine-render-database-test` and the residency cases on the software renderer: 174 of 175 pass. The one that
 fails, `native_engine_frame_slab_is_per_program`, pins an exact count of changed channels. Two older builds without this change fail the same check there.
