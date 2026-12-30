@@ -83,6 +83,11 @@ A desktop target takes no WebP from the cook, so a WebP color picture becomes a 
 
 **2026-12-30, blind judge (AC-5, not passed).** `village/interiors.glb` and `village/street.glb` were compressed with the ETC1S tool of the game, without the ladder and the floor of this compiler. The judge saw square blocks and pink and olive blotches on a stone fireplace in two of three rooms, at normal size. The two street views showed none. The files also grew: 5.72 to 7.28 MB and 11.52 to 13.95 MB. So Omaha Beach keeps these two files uncompressed.
 
-The compressed views ran at a higher render resolution than the others, so the test says nothing about general sharpness. Next: put the same two files through the ladder of this compiler, and see whether its floor rejects ETC1S for the fireplace.
+The compressed views ran at a higher render resolution than the others, so the test says nothing about general sharpness. 
+**2026-12-30, the same two files through the ladder of this compiler.** It keeps the fireplace stone as it is, because ETC1S falls below the floor. That is the picture with the blotches. In both files it compresses one picture of 97 (`rubble`), and the others stay because KTX2 is not smaller than their WebP. The files go from 5.72 to 5.71 MB and from 11.52 to 9.11 MB. So on the web this rule protects the look, and saves almost no card memory for a game whose pictures are WebP already.
+
+AC-5 stays open for one picture: `rubble` was not in a close-up view.
+
+**Before Omaha Beach can use this compiler for its web build:** the compiler moves the scale of a quantized mesh into its node, and the game reads the mesh without the node. The telephone poles of `street.glb` disappeared in this test.
 
 **Tests.** `packages/assets`: every file passes. `compile.spec.ts` needs Node 20: on Node 24.22.1 the process stops with `Check failed: (location_) != nullptr` near test 35. `develop` without this change does the same, 2 of 2 runs.
