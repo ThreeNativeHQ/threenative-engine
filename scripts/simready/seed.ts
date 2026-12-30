@@ -149,6 +149,17 @@ export function tagsOf(item: ISimReadyItem, prompt: string): string {
   return out;
 }
 
+/** Hugging Face answers 429 and names its wait when a whole queue pulls packages at once. */
+async function huggingFace(url: string): Promise<Response> {
+  for (let attempt = 0; ; attempt += 1) {
+    const reply = await fetch(url, { signal: AbortSignal.timeout(120_000) });
+    if (reply.status !== 429 || attempt >= 4) return reply;
+    const wait = Number(reply.headers.get("retry-after") ?? 30) * 1000;
+    await reply.arrayBuffer().catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, wait + 1000));
+  }
+}
+
 const json = async <T>(url: string, init?: RequestInit): Promise<T> => {
   const reply = await fetch(url, { ...init, signal: AbortSignal.timeout(60_000) });
   if (!reply.ok)
@@ -183,9 +194,9 @@ async function index(): Promise<ISimReadyItem[]> {
 
 async function download(item: ISimReadyItem, into: string): Promise<void> {
   const at = `${item.revision}/${item.package}`;
-  const files = await json<{ type: string; path: string }[]>(
-    `${HUB}/api/datasets/${DATASET}/tree/${at}?recursive=true`,
-  );
+  const tree = await huggingFace(`${HUB}/api/datasets/${DATASET}/tree/${at}?recursive=true`);
+  if (!tree.ok) throw new Error(`${item.package}: tree ${tree.status}`);
+  const files = (await tree.json()) as { type: string; path: string }[];
   const wanted = files.filter(
     ({ path: file, type }) =>
       type === "file" && !file.includes("/.thumbs/") && !file.split("/").includes(".."),
@@ -193,7 +204,7 @@ async function download(item: ISimReadyItem, into: string): Promise<void> {
   await Promise.all(
     wanted.map(async ({ path: file }) => {
       const url = `${HUB}/datasets/${DATASET}/resolve/${item.revision}/${file.split("/").map(encodeURIComponent).join("/")}`;
-      const reply = await fetch(url, { signal: AbortSignal.timeout(120_000) });
+      const reply = await huggingFace(url);
       if (!reply.ok) throw new Error(`${file}: ${reply.status}`);
       const to = path.join(into, file);
       await mkdir(path.dirname(to), { recursive: true });
