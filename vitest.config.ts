@@ -38,6 +38,8 @@ export default defineConfig({
   ],
   test: {
     environment: "node",
+    // A spec must not depend on a cook cache in the caller's environment; see the setup file.
+    setupFiles: [path.join(root, "test-support/isolated-cook-cache.ts")],
     // `scripts/lib/gh.mjs` backs off between read retries in real time; a spec with a failing fake
     // `gh` proves the attempt count, not the wait.
     env: { TN_GH_RETRY_DELAY_MS: "0" },
@@ -51,6 +53,8 @@ export default defineConfig({
     reporters: ["default"],
     // PRD-987: heavy specs are dealt across `--shard` slices by weight instead of path hash.
     sequence: { sequencer: BalancedSequencer },
+    // The Strata example's specs read generated world files a bare root run has not baked yet.
+    globalSetup: [path.join(root, "test-support/bake-strata.ts")],
     coverage: {
       provider: "v8",
       reporter: ["text", "json", "json-summary"],

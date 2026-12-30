@@ -1,3 +1,4 @@
+import { pow } from "./pow.js";
 import type { IGrid, ISampledGrid } from "./types.js";
 
 export const clamp = (x: number, a = 0, b = 1): number => Math.max(a, Math.min(b, x));
@@ -9,6 +10,27 @@ export const smoothstep = (a: number, b: number, x: number): number => {
   const t = clamp((x - a) / (b - a));
   return t * t * (3 - 2 * t);
 };
+
+/** A stamp's normalised height profile for one cell, before amplitude and falloff. */
+export function stampProfile(
+  shape: string,
+  u: number,
+  v: number,
+  d: number,
+  rough: number,
+): number {
+  if (shape === "crater")
+    return (
+      (Math.exp(-(((d - 0.67) / 0.14) ** 2)) * 0.48 - Math.exp(-pow(d / 0.49, 4)) * 0.6) *
+      (1 - smoothstep(0.85, 1, d))
+    );
+  if (shape === "ridge")
+    return pow(Math.max(0, 1 - Math.abs(v)), 1.7) * (1 - smoothstep(0.35, 1, Math.abs(u))) * rough;
+  if (shape === "mesa") return (1 - smoothstep(0.5, 1, d)) * rough;
+  if (shape === "valley") return -(1 - smoothstep(0, 1, d)) * rough;
+  if (shape === "dune") return pow(Math.max(0, 1 - d), 1.2) * (1 + 0.25 * u) * rough;
+  return pow(Math.max(0, 1 - d), 1.65) * rough;
+}
 
 /** FNV-1a over the layer ID, so a deferred rule's placement is reproducible from its name. */
 export const hashString = (text: string): number => {
@@ -101,7 +123,10 @@ export function fbm(
   let total = 0;
   for (let i = 0; i < octaves; i += 1) {
     let n = noise2(x + 13.17, z - 8.71, seed + i * 71);
-    if (mode === "ridged") n = (1 - Math.abs(n)) ** 2 * 2 - 1;
+    if (mode === "ridged") {
+      const ridge = 1 - Math.abs(n);
+      n = ridge * ridge * 2 - 1;
+    }
     if (mode === "billow") n = Math.abs(n) * 2 - 1;
     value += n * amplitude;
     total += amplitude;
