@@ -3,12 +3,12 @@ import { playtest } from "@threenative/core/playtest";
 import config from "../threenative.config.js";
 import { Gallery, budgetKnob, drainGalleryEvents } from "./scenes/Gallery.js";
 import type { GalleryState } from "./scenes/Gallery.js";
+import { Library } from "./scenes/Library.js";
 import { Volumes } from "./scenes/Volumes.js";
 
-// `?scene=volumes` opens one volumetric effect at its reference pose.
-const volumes =
-  typeof location !== "undefined" &&
-  new URLSearchParams(location.search).get("scene") === "volumes";
+// `?scene=volumes` opens one volumetric effect at its reference pose, `?scene=library` the spell effects.
+const wanted =
+  typeof location === "undefined" ? null : new URLSearchParams(location.search).get("scene");
 
 const game = defineGame<GalleryState>({
   camera: { far: 100, near: 0.1, projection: "perspective", fov: 60 },
@@ -51,9 +51,9 @@ const game = defineGame<GalleryState>({
     },
   },
   renderer: config.renderer,
-  scenes: { gallery: Gallery, volumes: Volumes },
+  scenes: { gallery: Gallery, volumes: Volumes, library: Library },
   seed: 316,
-  start: volumes ? "volumes" : "gallery",
+  start: wanted === "volumes" || wanted === "library" ? wanted : "gallery",
 });
 
 export default game;

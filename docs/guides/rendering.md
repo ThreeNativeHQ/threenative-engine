@@ -80,6 +80,25 @@ therefore never mistaken for one you turned off. Colours, strengths outside a ti
 are arguments you pass, and they stay in `src/render/`. Auto exposure has its own page:
 [auto exposure](../../packages/create-threenative/agent-docs/references/auto-exposure.md).
 
+## Picture settings for the player
+
+`createQualitySettings` from `@threenative/core/quality-settings` holds the levels of a settings
+menu. The game names the levels, from the best to the cheapest, and draws its own panel.
+
+```ts
+import { createQualitySettings } from "@threenative/core/quality-settings";
+
+const quality = createQualitySettings({
+  levels: { high: { resolution: 1, samples: 4 }, low: { resolution: 0.7, samples: 1 } },
+  start: { integrated: "low" },
+});
+quality.attach(ctx.renderer);
+```
+
+The player's choice is saved and always wins. Auto starts from the graphics card and only goes down,
+and only from the frame reports of real play. Pass each report to `observe`, and call `ignore()` in
+each step that is not play, such as a menu or a load.
+
 ## Frame budget
 
 At 60 fps you have about 16.7 ms per frame. At 30 fps you have 33.3 ms. The fix depends on where

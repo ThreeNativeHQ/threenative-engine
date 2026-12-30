@@ -76,15 +76,70 @@ describe("template vite configs", () => {
       "threenative-scaffold-required",
       "threenative-engine-freshness",
       "threenative-web-brand",
+      "threenative-freeze-report",
       "threenative-engine-catalog",
       "threenative-kernels",
       "threenative-asset-library",
       "threenative-assets-watch",
+      "threenative-pack-animations",
       "threenative-kit-defaults",
     ]);
     expect(
       threenative({ assetLibrary: false, assetsWatch: false }).map((p) => p.name),
     ).not.toContain("threenative-asset-library");
+  });
+
+  // PRD-1048. A game that runs plain `vite build` gets the packed clips too, and nothing else changes.
+  it("packs the clips of the models a plain vite build copies or imports", async () => {
+    const model = await readFile(
+      path.resolve("packages/create-threenative/template-assets/assets/mannequin.glb"),
+    );
+    const built = async (config: object) => {
+      const root = await makeTempDir("tn-kit-clips-");
+      await mkdir(path.join(root, "public/men"), { recursive: true });
+      await writeFile(path.join(root, "package.json"), '{"name":"clips","version":"1.0.0"}\n');
+      await writeFile(
+        path.join(root, "index.html"),
+        '<!doctype html><title>t</title><script type="module" src="/main.js"></script>',
+      );
+      await writeFile(
+        path.join(root, "main.js"),
+        'console.log(new URL("./gun.glb", import.meta.url).href);\n',
+      );
+      await writeFile(path.join(root, "gun.glb"), model);
+      await writeFile(
+        path.join(root, "threenative.config.ts"),
+        `export default ${JSON.stringify(config)};\n`,
+      );
+      await writeFile(path.join(root, "public/men/hero.glb"), model);
+      await build({
+        root,
+        configFile: false,
+        logLevel: "silent",
+        plugins: [
+          threenative().filter((p) => p.name === "threenative-pack-animations"),
+          {
+            name: "own-assets",
+            generateBundle() {
+              this.emitFile({ type: "asset", fileName: "own.glb", source: model });
+            },
+          },
+        ],
+      });
+      const read = (file: string) => readFile(path.join(root, file));
+      expect((await read("public/men/hero.glb")).equals(model)).toBe(true);
+      // The game's own next tool may have to open what its own plugin wrote.
+      expect((await read("dist/own.glb")).equals(model)).toBe(true);
+      const gun = (await readdir(path.join(root, "dist/assets"))).find((f) => f.endsWith(".glb"));
+      return Promise.all(
+        ["dist/men/hero.glb", `dist/assets/${gun}`].map(async (file) =>
+          (await read(file)).includes("TN_animation_acl"),
+        ),
+      );
+    };
+    expect(await built({})).toEqual([true, true]);
+    expect(await built({ engine: "threejs" })).toEqual([false, false]);
+    expect(await built({ assets: { models: "none" } })).toEqual([false, false]);
   });
 
   it("keeps a build's own single input: the native HUD build does not get main.html back", async () => {

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { packModelAnimations } from "./animation/pack.js";
 import {
   MANIFEST_NAME,
   PENDING_RECEIPT_NAME,
@@ -484,12 +485,16 @@ export function isLeftover(relative: string): boolean {
  * anything else a CPU Buffer. Cook outputs (this bake's or a previous one's), the manifest, the
  * receipts, the package itself and editor leftovers are not web-root files. An empty file is left
  * out and counted, never silently padded.
+ *
+ * With `acl` the clips of a web-root model are packed on their way in (PRD-1048), as the cook packs its own.
+ * The file in the web root keeps its bytes, and one that cannot be packed ships as it is.
  */
 export async function nativePackageEntries(
   outputRoot: string,
   entries: Readonly<Record<string, IAssetManifestEntry>>,
   cookOutputs: ReadonlySet<string>,
   exclude: readonly string[] = [],
+  acl = false,
 ): Promise<{ entries: INativePackageEntry[]; excluded: number[]; skipped: number }> {
   const specs: INativePackageEntry[] = [];
   const excluded: number[] = [];
@@ -551,7 +556,13 @@ export async function nativePackageEntries(
     const scene = data.length >= 4 && data.toString("latin1", 0, 4) === "glTF";
     specs.push(
       texture ?? {
-        data,
+        data:
+          scene && acl
+            ? await packModelAnimations(data).catch((error: unknown) => {
+                console.log(`TN_ASSETS_ANIMATION_KEPT: ${name}: ${messageOf(error)}`);
+                return data;
+              })
+            : data,
         kind: scene ? NativeEntryKind.Scene : NativeEntryKind.Buffer,
         name,
         uploadSize: 0,
@@ -571,8 +582,9 @@ export async function writeNativePackageOutput(
   entries: Readonly<Record<string, IAssetManifestEntry>>,
   cookOutputs: ReadonlySet<string>,
   exclude: readonly string[] = [],
+  acl = false,
 ): Promise<IBakeReceiptOutput | undefined> {
-  const native = await nativePackageEntries(outputRoot, entries, cookOutputs, exclude);
+  const native = await nativePackageEntries(outputRoot, entries, cookOutputs, exclude, acl);
   // The web build still serves these files, so a glob that is too wide shows only here.
   if (native.excluded.length > 0)
     console.log(

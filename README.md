@@ -112,6 +112,18 @@ Start in your browser with Studio or work locally with the CLI. Both produce the
 | ✈️ **[Midway](https://midway.threenative.com/)** | Flagship demo: carrier strikes over the open Pacific, live in your browser. |
 | 💬 **[Discord](https://discord.gg/mWxTQByxFR)** | Chat with the team and other ThreeNative developers. |
 
+### ThreeNative repositories
+
+| Repository | What it does |
+| --- | --- |
+| [Engine (this repo)](https://github.com/ThreeNativeHQ/threenative-engine) | Three.js-first game framework for WebGPU, with the same source on web and native |
+| [Gamedev skills](https://github.com/ThreeNativeHQ/threenative-gamedev-skills) | Agent skills for animation, texturing, level art and performance |
+| [Asset MCP](https://github.com/ThreeNativeHQ/threenative-asset-mcp) | MCP server that finds, inspects, converts and downloads game assets |
+| [Sculpt MCP](https://github.com/ThreeNativeHQ/threenative-sculpt-mcp) | MCP server that guides and checks procedural Three.js models built from a reference image |
+| [Game references](https://github.com/ThreeNativeHQ/threenative-reverse-engineer-mcp) | Mechanic cards and repository maps from classic 3D games |
+| [Sample games](https://github.com/ThreeNativeHQ/threenative-sandbox) | Sample games built on ThreeNative |
+| [ThreeBlood](https://github.com/ThreeNativeHQ/threeblood) | The Three.js API in Blood, for browser Wasm and native |
+
 ## The asset MCP: every asset library, one prompt away
 
 > **Why it matters:** art is where most game prototypes stall. A coding agent can write a game

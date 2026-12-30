@@ -6,6 +6,10 @@
       "evidence": "packages/runtime-native/src/engine/player/v8_main.cpp"
     },
     {
+      "name": "__tnFrameWork",
+      "evidence": "packages/runtime-native/src/engine/player/v8_main.cpp"
+    },
+    {
       "name": "__THREENATIVE_DEBUG__",
       "evidence": "packages/runtime-native/src/engine/player/v8_main.cpp"
     },

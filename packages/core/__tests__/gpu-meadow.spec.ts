@@ -11,6 +11,7 @@ import {
 import { vec3 } from "three/tsl";
 import { MeshBasicNodeMaterial } from "three/webgpu";
 import { describe, expect, it } from "vitest";
+import { ComputeDrivenRegistry } from "../src/compute-driven.js";
 import { type IFoliageLook, type IFoliagePrototype, LeafFoliage3D } from "../src/leaf-foliage.js";
 import {
   type IGrassLook,
@@ -169,6 +170,28 @@ describe("MeadowGrass3D", () => {
     frame();
     frame();
     expect(submissions).toEqual([1, 1, 1]);
+  });
+
+  // A static screen (`ctx.cover`) stops the world draws, not the frames: 150 s in a menu is 9000 of them.
+  it("asks for no work on a frame that a cover leaves undrawn", () => {
+    const grass = meadow();
+    const dispatched: unknown[] = [];
+    const registry = new ComputeDrivenRegistry();
+    new Group().add(grass);
+    registry.add(grass, renderer(dispatched));
+    const frame = (drawsWorld: boolean) =>
+      registry.processRender(
+        renderer(dispatched),
+        new PerspectiveCamera(),
+        true,
+        undefined,
+        drawsWorld,
+      );
+    for (let at = 0; at < 60; at += 1) frame(false);
+    expect(dispatched).toEqual([]);
+    // Startup draws the world behind its own cover, and that picture needs the grass.
+    frame(true);
+    expect(dispatched).toEqual([grass.warmupNodes]);
   });
 
   it("stops and lets go of its draws when it leaves the tree", () => {

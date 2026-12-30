@@ -14,6 +14,8 @@ import {
 import type { IInstancedLodOptions } from "./instanced-batch-lod.js";
 import { type IInstancedPlacement, InstancedBatch, composePlacement } from "./instanced-batch.js";
 import { baseGeometryOf } from "./model-lod.js";
+import { noteFrameEvent } from "./profiling/frame-events.js";
+import { runAtOnce, runInSlices } from "./streaming.js";
 import { meshSections } from "./world-model-sections.js";
 
 /** Default XZ spatial cell edge length, in metres, used to bucket instanced models for culling. */
@@ -298,14 +300,39 @@ export class InstancedModel {
    * asset provenance stamps. Returns an empty array when nothing was placed.
    */
   build(options: IInstancedModelBuildOptions = {}): InstancedMesh[] {
+    this.#close();
+    const started = performance.now();
+    const built = runAtOnce(this.#buildSteps(options));
+    this.#note(performance.now() - started, options);
+    return built;
+  }
+
+  /**
+   * {@link build} that gives the frame back between batches, in the time that all loading work shares.
+   * With a `parent`, each batch joins it as soon as it is built, so their uploads are spread too.
+   */
+  async buildAsync(options: IInstancedModelBuildOptions = {}): Promise<InstancedMesh[]> {
+    this.#close();
+    return runInSlices(this.#buildSteps(options), (ms) => this.#note(ms, options));
+  }
+
+  #close(): void {
     if (this.#built)
       throw new Error("InstancedModel.build was already called; the instance count is fixed.");
     this.#built = true;
-    if (this.#placements.length === 0) return [];
+  }
+
+  #note(ms: number, options: IInstancedModelBuildOptions): void {
+    if (this.#placements.length > 0)
+      noteFrameEvent("instancedModel.build", ms, this.#placements.length, options.name);
+  }
+
+  *#buildSteps(options: IInstancedModelBuildOptions): Generator<void, InstancedMesh[]> {
     const buckets = this.#bucketPlacements();
     const built: InstancedMesh[] = [];
     for (const [cellKey, placements] of buckets) {
-      this.#parts.forEach((part, partIndex) => {
+      for (const [partIndex, part] of this.#parts.entries()) {
+        yield;
         const batch = new InstancedBatch({
           geometry: part.geometry,
           material: part.material,
@@ -323,10 +350,10 @@ export class InstancedModel {
           parent: options.parent,
           receiveShadow: options.receiveShadow,
         });
-        if (mesh === undefined) return;
+        if (mesh === undefined) continue;
         stampPartProvenance(mesh, part.provenance);
         built.push(mesh);
-      });
+      }
     }
     this.#meshes = built;
     return [...built];

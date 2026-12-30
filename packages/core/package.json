@@ -1,6 +1,6 @@
 {
   "name": "@threenative/core",
-  "version": "0.3.44",
+  "version": "0.3.45",
   "license": "MIT AND GPL-2.0-or-later",
   "description": "The small vanilla Three.js game runtime foundation.",
   "keywords": [
@@ -35,7 +35,9 @@
     "capabilities.json",
     "README.md",
     "src/**/*.ts",
-    "src/vfx/volumes/LICENSE-FireyJS.txt"
+    "src/vfx/volumes/LICENSE-FireyJS.txt",
+    "vendor/spell-effects/LICENSE",
+    "vendor/spell-effects/NOTICE.md"
   ],
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -81,6 +83,10 @@
       "types": "./dist/render-environment.d.ts",
       "import": "./dist/render-environment.js"
     },
+    "./quality-settings": {
+      "types": "./dist/quality-settings.d.ts",
+      "import": "./dist/quality-settings.js"
+    },
     "./net": {
       "types": "./dist/net.d.ts",
       "import": "./dist/net.js"
@@ -105,7 +111,7 @@
   "sideEffects": false,
   "scripts": {
     "postinstall": "node ./scripts/postinstall.mjs",
-    "build": "node scripts/generate-version.mjs && tsup --config tsup.config.ts && node scripts/strip-dist-comments.mjs && node scripts/bundle-engine-mcp.mjs && node scripts/bundle-animation-mcp.mjs && publint",
+    "build": "node scripts/generate-version.mjs && node --max-old-space-size=4096 node_modules/tsup/dist/cli-default.js --config tsup.config.ts && node scripts/strip-dist-comments.mjs && node scripts/bundle-engine-mcp.mjs && node scripts/bundle-animation-mcp.mjs && publint",
     "typecheck": "tsc --noEmit",
     "test": "publint --strict"
   },
@@ -134,7 +140,7 @@
     "@typescript/native": "catalog:"
   },
   "peerDependencies": {
-    "@threenative/playtest": ">=0.3.44 <0.4.0",
+    "@threenative/playtest": ">=0.3.45 <0.4.0",
     "react": ">=19.2.0 <20",
     "react-reconciler": ">=0.33.0 <0.34"
   },

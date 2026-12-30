@@ -225,6 +225,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_renderer_coalesce_dirty_ranges=coalesce_dirty_ranges
         native_engine_renderer_uniform_scan_counters=uniform_scan_counters
         native_engine_shared_view_uniforms=shared_view_uniforms
+        native_engine_lights_node_outside_the_scene=lights_node_outside_the_scene
+        native_engine_listed_lights_keep_their_programs=listed_lights_keep_their_programs
         native_engine_shadow_batch_lod_rungs=shadow_batch_lod_rungs
         native_engine_geometry_cache_quick_slots=geometry_cache_quick_slots
         native_engine_velocity_and_shadow_group_caches=velocity_and_shadow_group_caches
@@ -375,6 +377,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     tn_native_engine_test(tn-native-engine-render-database-test tests/native-engine/render_database_test.cpp
         native_engine_compile_sends_geometry=compile_sends_geometry
         native_engine_compile_paces_geometry=compile_paces_geometry
+        native_engine_compile_in_parts=compile_in_parts
         native_engine_rigid_and_skinned_uses_keep_their_shadow_lods=rigid_and_skinned_uses_keep_their_shadow_lods
         native_engine_deforming_caster_stops_rebuilding_its_shadow_lods=deforming_caster_stops_rebuilding_its_shadow_lods
         native_engine_still_transparent_run_uploads_once=still_transparent_run_uploads_once
@@ -587,6 +590,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_renderer_pipeline_compile_async=compile_before_render
         native_engine_renderer_init_texture=init_texture
         native_engine_renderer_recent_bind_groups=recent_bind_groups
+        native_engine_renderer_frame_work_names_the_object=frame_work_names_the_object
         native_engine_renderer_line_depth_bias=line_depth_bias)
     target_link_libraries(tn-native-engine-renderer-caches-test PRIVATE tn_engine_renderer tn_host_services)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND MYSTRAL_USE_DAWN)

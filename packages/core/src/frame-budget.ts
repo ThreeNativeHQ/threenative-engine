@@ -33,6 +33,7 @@ import {
   formatDebugReport,
 } from "./profiling/debug-telemetry.js";
 import { rotateFrameEvents } from "./profiling/frame-events.js";
+import { FREEZE_MS, type FreezeLog } from "./profiling/freeze-log.js";
 import { type IHitchCause, hitchCause } from "./profiling/hitch-cause.js";
 import {
   type ITelemetrySelector,
@@ -305,6 +306,8 @@ export interface IFrameBudgetWindow {
   readonly simulatedSeconds?: number;
   /** Frames excluded from the window because their present gap exceeded `hitchMs`. */
   readonly hitches: number;
+  /** Presented gaps over 50 ms and the longest of them. Zero is measured; absent, nobody looked. */
+  readonly freezes?: { readonly count: number; readonly worstMs: number };
   /**
    * Derived from the mean interval between loop frames. The number a player would read off a
    * counter only where the loop's cadence is the display's, as it is on the web via rAF.
@@ -515,6 +518,8 @@ export interface IFrameBudgetOptions {
   readonly simulation?: IFrameBudgetSimulation;
   /** A present gap at or above this is a hitch, not a frame. Default 2000 ms. */
   readonly hitchMs?: number;
+  /** Takes each presented gap over 50 ms once the cover is off. Absent, no gap under `hitchMs` is noticed. */
+  readonly freezes?: FreezeLog;
   /** Ring capacity per series. Default 1024. */
   readonly capacity?: number;
   /** Where marker lines go. Default `console.log`. In defineGame, also receives all window telemetry; without a custom sink its existing info/warn severities remain. */
@@ -770,6 +775,16 @@ export class FrameBudget {
   readonly reportEvery: number;
   readonly minFrames: number;
   readonly hitchMs: number;
+  readonly #freezes: FreezeLog | undefined;
+  /** Infinite while nobody listens or the cover is up, so a frame pays the one comparison either way. */
+  #freezeMs = Number.POSITIVE_INFINITY;
+  #freezesInWindow = 0;
+  #worstFreezeMs = 0;
+  /** Ticks counted between two frames, and the frame they followed: a playtest's work, not the game's gap. */
+  #batchMs = 0;
+  #batchAfter: number | undefined;
+  /** The last frame that was still behind the cover when it lifted. */
+  #revealedAfter: number | undefined;
   readonly #simulation: IFrameBudgetSimulation | undefined;
   #windowStartTick: number | undefined;
   #report: (line: string) => void;
@@ -881,6 +896,8 @@ export class FrameBudget {
     );
     this.minFrames = requirePositiveInteger(options.minFrames, 1, "minFrames");
     this.hitchMs = requirePositiveNumber(options.hitchMs, DEFAULT_HITCH_MS, "hitchMs");
+    this.#freezes = options.freezes;
+    if (this.#freezes !== undefined) this.#freezeMs = FREEZE_MS;
     const capacity = requirePositiveInteger(options.capacity, DEFAULT_CAPACITY, "capacity");
     this.#capacity = capacity;
     this.#report = options.report ?? ((line) => console.log(line));
@@ -967,6 +984,7 @@ export class FrameBudget {
    * @param nowMs the monotonic clock at callback entry.
    */
   dispose(): void {
+    this.#freezes?.dispose();
     this.#flushDebugReport();
     this.#completed.length = 0;
     this.#inferred?.clear();
@@ -980,11 +998,14 @@ export class FrameBudget {
   markCovered(): void {
     this.#covered = true;
     this.#windowCovered = true;
+    this.#freezeMs = Number.POSITIVE_INFINITY;
   }
 
   /** Marks the cover lifted: the next window that begins reports hot calls again. */
   markRevealed(): void {
     this.#covered = false;
+    this.#revealedAfter = this.#lastTimestamp;
+    if (this.#freezes !== undefined) this.#freezeMs = FREEZE_MS;
   }
 
   beginFrame(timestampMs: number, nowMs: number): void {
@@ -1011,8 +1032,26 @@ export class FrameBudget {
     this.#hostGap = this.#lastFrameEnd === undefined ? 0 : Math.max(0, nowMs - this.#lastFrameEnd);
     this.#presentedDelta =
       this.#lastTimestamp === undefined ? 0 : Math.max(0, timestampMs - this.#lastTimestamp);
+    if (this.#presentedDelta >= this.#freezeMs) this.#noteFreeze(timestampMs, nowMs);
     this.#lastTimestamp = timestampMs;
     this.#frameTimestamp = timestampMs;
+  }
+
+  /** The gap that just closed was long enough to see. Its cause ran in the frame before, or outside any. */
+  #noteFreeze(timestampMs: number, nowMs: number): void {
+    // The first gap after the reveal opened behind the cover.
+    if (!this.#firstFrameReported || this.#lastTimestamp === this.#revealedAfter) return;
+    const gapMs =
+      this.#presentedDelta - (this.#batchAfter === this.#lastFrameEnd ? this.#batchMs : 0);
+    if (gapMs < FREEZE_MS) return;
+    this.#freezesInWindow += 1;
+    this.#worstFreezeMs = Math.max(this.#worstFreezeMs, gapMs);
+    this.#freezes?.record(
+      gapMs,
+      timestampMs,
+      nowMs,
+      hitchCause(gapMs, this.#prevFrameMs, this.#prevPhases),
+    );
   }
 
   /** The boundary between the fixed-step simulation and everything the render phase does. */
@@ -1056,6 +1095,9 @@ export class FrameBudget {
     }
     this.#phaseRings.update.push(ms);
     this.#substeps.push(ticks);
+    if (this.#batchAfter !== this.#lastFrameEnd) this.#batchMs = 0;
+    this.#batchAfter = this.#lastFrameEnd;
+    this.#batchMs += ms;
   }
 
   addRender(ms: number): void {
@@ -1576,6 +1618,9 @@ export class FrameBudget {
               this.#simulation.step,
           }),
       hitches: this.#hitchesInWindow,
+      ...(this.#freezes === undefined
+        ? {}
+        : { freezes: { count: this.#freezesInWindow, worstMs: round(this.#worstFreezeMs) } }),
       phases,
       presented,
       drawn,
@@ -1805,6 +1850,8 @@ export class FrameBudget {
     this.#framesInWindow = 0;
     this.#windowStartTick = this.#simulation?.tick();
     this.#hitchesInWindow = 0;
+    this.#freezesInWindow = 0;
+    this.#worstFreezeMs = 0;
     this.#taskCount = 0;
     this.#longestTaskMs = 0;
     this.#renderOverTarget = 0;
@@ -1818,39 +1865,3 @@ export class FrameBudget {
 }
 
 let debugSessions = 0;
-
-type DrawWindow = {
-  readonly drawn: Pick<IFrameBudgetSummary, "samples" | "mean" | "max">;
-  readonly surface?: { readonly compiling?: boolean; readonly recording?: boolean };
-  readonly targetFps?: number;
-};
-
-/** Flag sustained misses without changing the game's settings. */
-export function createSlowdownMonitor(): {
-  ignore(): void;
-  observe(report: DrawWindow, targetFps?: number): boolean;
-} {
-  let slow = 0;
-  let excluded = false;
-  return {
-    ignore() {
-      excluded = true;
-    },
-    observe(report, targetFps = report.targetFps ?? 60) {
-      const { samples, mean, max } = report.drawn;
-      const skip =
-        excluded ||
-        report.surface?.compiling ||
-        report.surface?.recording ||
-        samples < 5 ||
-        !(targetFps > 0);
-      excluded = false;
-      if (skip) return false;
-      const trimmedMean = (mean * samples - max) / (samples - 1);
-      slow = trimmedMean > 1000 / (0.95 * targetFps) ? slow + 1 : 0;
-      if (slow < 2) return false;
-      slow = 0;
-      return true;
-    },
-  };
-}

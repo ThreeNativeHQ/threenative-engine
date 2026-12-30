@@ -1694,8 +1694,6 @@ describe("CI pipeline structure", () => {
         "android-parity-shards",
         "publish-android-v8",
         "publish-linux-arm64-v8",
-        // PRD-1003: the ScriptW census builds its own engine and runs players on lavapipe.
-        "scriptw-census",
       ]),
     ],
     [
@@ -3747,6 +3745,22 @@ describe("CI pipeline structure", () => {
     expect(ci).not.toContain("template-engine-cost:");
     expect(requiredJob(ci, "ci-required")).not.toMatch(/needs: \[[^\]]*\btemplate-engine-cost\b/u);
     expect(requiredJob(ci, "template-nonvisual")).toContain("timeout-minutes: 60");
+  });
+
+  it("installs Chromium without managing system packages on self-hosted runners", async () => {
+    const action = await readFile(
+      path.join(repo, ".github/actions/playwright-chromium/action.yml"),
+      "utf8",
+    );
+    const steps = action.split("\n    - name: ").slice(1);
+    const browser = steps.find((step) => step.includes("pnpm exec playwright install chromium"));
+    expect(browser).toBeDefined();
+    expect(browser).not.toMatch(/runner\.environment|sudo|install-deps/u);
+    const system = steps.filter((step) => /sudo|playwright-debs|apt\/archives/u.test(step));
+    expect(system.length).toBeGreaterThan(0);
+    for (const step of system) {
+      expect(step).toContain("if: runner.environment == 'github-hosted' && runner.os == 'Linux'");
+    }
   });
 
   it("retries Chromium dependency downloads without timing out dpkg", async () => {

@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 
 namespace tn::engine {
 
@@ -1278,6 +1279,11 @@ void RenderDatabase::projectGroups(const Mesh& mesh, const Camera& camera, std::
         project(*part, camera, items, lights, false, false, nullptr, true, false, excluded);
     }
 }
+
+/** The direct lights that only a lightsNode lists, in the order of their places after a scene's own. One list for every
+ *  database: a start compiles each part in a database of its own, and the frame's must ask for the same programs. */
+static std::mutex listedLightsMutex;
+static std::vector<std::pair<uint64_t, std::weak_ptr<const void>>> listedLights;
 
 /** One light's term this render. `inScene`: every material sums it; otherwise only a material whose lightsNode lists it. */
 void RenderDatabase::collectLight(Object3D& object, const Camera& camera, LightState& lights, bool inScene) {
@@ -2669,26 +2675,42 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
     for (const auto& [id, light] : direct_) { lights.direct.push_back(light); lights.direct.back().id = id; }
     lights.sceneDirect = lights.direct.size();
     // NodeMaterial.lightsNode sums the lights it lists wherever they live, a first-person rig's outside the scene too.
-    // They follow the scene's own, so a rig that comes or goes moves no other program's light layout.
+    // They follow the scene's own, and each keeps its place while nothing that lists it draws, so a rig that comes or
+    // goes moves no other program's light layout.
     direct_.clear();
-    std::vector<uint64_t> collected;
+    std::vector<std::pair<uint64_t, std::weak_ptr<const void>>> collected;
     const auto collectListed = [&](const shader::graph::Node& listed) {
         if (!listed) return;
         for (const auto& entry : listed->args) {
             auto& light = *static_cast<Light*>(const_cast<void*>(entry->object.get()));  // its shadow camera moves
             const uint64_t id = light.id();
             const auto has = [id](const auto& list, auto key) { return std::any_of(list.begin(), list.end(), [&](const auto& l) { return key(l) == id; }); };
-            if (has(collected, [](uint64_t seen) { return seen; }) || has(lights.direct, [](const auto& l) { return l.id; }) ||
+            if (has(collected, [](const auto& l) { return l.first; }) || has(lights.direct, [](const auto& l) { return l.id; }) ||
                 has(lights.ambients, [](const auto& l) { return l.first; }) || has(lights.hemispheres, [](const auto& l) { return l.id; }))
                 continue;
-            collected.push_back(id);
+            collected.emplace_back(id, entry->object);
             collectLight(light, camera, lights, false);
         }
     };
     for (const DrawItem& item : items) if (item.nodes) collectListed(item.nodes->lightsNode);
     for (const auto& member : batchMeshes_) if (member.mesh->material) collectListed(member.mesh->material->nodes.lightsNode);
     std::stable_sort(direct_.begin(), direct_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    for (const auto& [id, light] : direct_) { lights.direct.push_back(light); lights.direct.back().id = id; }
+    // An undrawn light's place holds an empty light, which no program reads: it costs neither a term nor a shadow map.
+    if (!direct_.empty()) {
+        std::lock_guard lock(listedLightsMutex);
+        for (const auto& [id, light] : direct_) {
+            const auto owner = std::find_if(collected.begin(), collected.end(), [&](const auto& l) { return l.first == id; });
+            auto place = std::find_if(listedLights.begin(), listedLights.end(), [&](const auto& l) { return l.first == id; });
+            if (place == listedLights.end())  // a new light takes the place of one that is gone
+                place = std::find_if(listedLights.begin(), listedLights.end(), [](const auto& l) { return l.second.expired(); });
+            if (place == listedLights.end()) place = listedLights.insert(place, *owner);
+            else *place = *owner;
+            const std::size_t at = lights.sceneDirect + std::size_t(place - listedLights.begin());
+            if (lights.direct.size() <= at) lights.direct.resize(at + 1);
+            lights.direct[at] = light;
+            lights.direct[at].id = id;
+        }
+    }
     // Callbacks may detach members or edit their transforms. Snapshot their draws before invoking
     // any hook, just as the exact path does; the common hook-free path stays compact.
     if (!callbacks_.empty()) {
@@ -3030,7 +3052,56 @@ void hiddenRoots(Object3D& node, bool hidden, bool warming, const std::unordered
     }
     for (Object3D* child : node.children) hiddenRoots(*child, hidden, warming, done, out);
 }
+
+/** The units of `node` not compiled yet, in draw order: small subtrees whole, a big group by its children. */
+void compileUnits(Object3D& node, const std::unordered_set<uint64_t>& done, std::vector<Object3D*>& out) {
+    if (node.batchHidden() || typeid(node) == typeid(Bone) || done.contains(node.id())) return;
+    constexpr std::size_t kUnitNodes = 48;
+    const bool group = typeid(node) == typeid(Group) || typeid(node) == typeid(Object3D) || typeid(node) == typeid(Scene);
+    if (!group || nodeCount(node, kUnitNodes) <= kUnitNodes) out.push_back(&node);
+    else for (Object3D* child : node.children) compileUnits(*child, done, out);
+}
 }  // namespace
+
+bool CompileParts::step(Renderer& renderer, Object3D& root, Camera& camera, Object3D* targetScene,
+                        WGPUTextureFormat outputFormat, double budgetMs,
+                        std::vector<std::shared_ptr<PipelineCompilation>>& out) {
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    Renderer::ProgramLimit limit{start + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(std::min(budgetMs, 1e6)))};
+    // One node material took 50 ms on a slow PC, so a part ends between two programs, not between two units.
+    const auto compile = [&](Object3D& unit, Object3D* target) {
+        struct Limited {
+            Renderer& renderer;
+            ~Limited() { renderer.programLimit = nullptr; }
+        } limited{renderer};
+        renderer.programLimit = &limit;
+        auto pipelines = database.compileAsync(renderer, unit, camera, target, outputFormat);
+        out.insert(out.end(), pipelines.begin(), pipelines.end());
+        diagnostics.insert(diagnostics.end(), database.diagnostics().begin(), database.diagnostics().end());
+    };
+    do {
+        // An object removed from the root or destroyed in it changes the key, so the units hold live objects while it stands.
+        if (const auto key = root.subtreeKey(); key != key_) {
+            key_ = key;
+            units_.clear();
+            compileUnits(root, done_, units_);
+            std::reverse(units_.begin(), units_.end());
+        }
+        // Nothing left, or the root is one unit itself: its own compile is the whole one.
+        if (units_.empty() || units_.back() == &root) {
+            compile(root, targetScene);
+            return !limit.cut;  // the next step goes on: what is built stays in the cache
+        }
+        Object3D& unit = *units_.back();
+        const uint64_t id = unit.id();
+        compile(unit, targetScene ? targetScene : &root);
+        if (limit.cut) return false;
+        units_.pop_back();
+        done_.insert(id);
+    } while (std::chrono::duration<double, std::milli>(Clock::now() - start).count() < budgetMs);
+    return false;
+}
 
 void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera& camera) {
     // An object removed from the scene or destroyed in it changes the key, so the queue holds live objects while it stands.
@@ -3203,6 +3274,9 @@ void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera
                            eye.distanceTo(residencyEye_) > residency::reach / 2 || !store.residencyEnabled;
     if (immediate || !residencyCursor_) {
         demands_.clear();
+        grows_.clear();  // this pass asks again
+        if (immediate) waiting_.clear();
+        ++residencyPass_;
         for (const auto id : residencyLate_)
             if (const auto found = residencyById_.find(id); found != residencyById_.end()) found->second.late = false;
         residencyLate_.clear();
@@ -3229,12 +3303,14 @@ void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera
         pin(world->backgroundTexture.get());
     }
     for (const auto& node : renderer.postTextureNodes_) pin(static_cast<const Texture*>(node->textureObject().get()));
-    std::vector<MapDemand*> grows;
+    const auto shown = [](const Mesh& mesh) {
+        for (const auto* node = static_cast<const Object3D*>(&mesh); node; node = node->parent)
+            if (!node->visible()) return false;
+        return true;
+    };
     const auto measure = [&](Mesh& mesh) {
         if (!mesh.material && mesh.materials.empty()) return;
-        bool visible = true;
-        for (auto* node = static_cast<Object3D*>(&mesh); node; node = node->parent)
-            if (!node->visible()) { visible = false; break; }
+        const bool visible = shown(mesh);
         // The normal matrix walk prunes a hidden subtree until the frame it shows.
         if (!visible) mesh.updateWorldMatrix(true, false);
         const auto visit = [&](const std::shared_ptr<Material>& material) {
@@ -3276,6 +3352,8 @@ void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera
                 distance = eye.distanceTo(sphere.center);
                 densities = &uvDensity(*mesh.geometry, budget);
             }
+            if (!(scale > 0)) sphere = Sphere(Vector3(), std::numeric_limits<double>::infinity());  // it can be anywhere
+            const bool seen = visible && (!mesh.frustumCulled || frustum_.intersectsSphere(sphere));
             const auto use = [&](const std::shared_ptr<const Texture>& map, double repeat) {
                 if (!map) return;
                 const auto id = map->ident.value();
@@ -3290,14 +3368,26 @@ void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera
                 // A rectangular image can put its short axis along the steepest UV gradient.
                 const auto size = std::max(map->width(), map->height());
                 if (size) repeat *= double(std::min(map->width(), map->height())) / size;
-                auto level = residency::level(distance, sphere.radius, density, repeat, scale, size,
+                auto level = residency::level(distance, sphere.radius, density, repeat / store.detail, scale, size,
                                               projection > 0 ? height / projection : 0, height);
                 // Rounding an odd dimension down changes the sampler's implicit LOD.
                 while (level && ((map->width() | map->height()) & ((1u << level) - 1))) --level;
                 if (level < demand.wanted || (level == demand.wanted && distance - sphere.radius < demand.distance))
                     demand.distance = distance - sphere.radius;
-                if (level < record.base && (demand.wanted >= record.base || revealed) && record.version == map->version())
-                    grows.push_back(&demand);
+                if (level < record.base && record.version == map->version()) {
+                    // The level before the last is the spare one: the picture does not read it yet.
+                    const bool coarse = record.base > (level ? level + 1 : 0);
+                    const bool urgent = !store.residencyEnabled || (coarse && seen);
+                    if (coarse && !urgent) waiting_[mesh.id()] = {sphere, residencyPass_};
+                    if (demand.wanted >= record.base || revealed || urgent) {
+                        auto& grow = grows_[id];
+                        grow.source = map;
+                        grow.wanted = std::min(grow.wanted, level);
+                        grow.distance = demand.distance;
+                        grow.visible |= visible;
+                        grow.urgent |= urgent;
+                    }
+                }
                 demand.add(level);
             };
             // A shadow pass sees an alpha-tested caster from the light, not from the camera.
@@ -3343,23 +3433,49 @@ void RenderDatabase::updateResidency(Renderer& renderer, Object3D& scene, Camera
         for (const auto id : residencyTouched_) changedMesh(id);
     }
     residencyTouched_.clear();
+    if (!immediate && !waiting_.empty()) {
+        // A turn or a reveal brought it into the picture: its maps do not wait for their turn.
+        std::vector<uint64_t> entered;
+        std::erase_if(waiting_, [&](const auto& entry) {
+            if (!frustum_.intersectsSphere(entry.second.sphere)) return false;
+            const auto found = residencyById_.find(entry.first);
+            if (found == residencyById_.end()) return true;
+            if (!shown(*found->second.mesh)) return false;
+            entered.push_back(entry.first);
+            return true;
+        });
+        for (const auto id : entered) measureId(id);
+    }
     for (; residencyCursor_ < end; ++residencyCursor_) measureId(residencyMeshes_[residencyCursor_]);
 
-    // A new fine demand is actionable immediately. Shrinking needs every user in the pass.
-    std::sort(grows.begin(), grows.end(), [](auto a, auto b) {
-        return a->visible != b->visible ? a->visible : a->distance < b->distance;
-    });
-    const auto uploadStart = Clock::now();
-    for (auto* demand : grows) {
-        if (!demand->visible && store.residencyEnabled && Clock::now() - uploadStart > std::chrono::milliseconds(2))
-            break;
-        if (auto map = demand->source.lock()) {
-            auto& record = store.records.at(map->ident.value());
-            if (record.base > demand->wanted) renderer.resizeMap(record, *map, demand->wanted);
+    // What the picture reads now grows now. The rest goes a few maps in each frame: after a film cut it is hundreds
+    // of maps, and all of them at once stop the game for a third of a second.
+    // Shrinking needs every user in the pass.
+    if (!grows_.empty()) {
+        std::vector<std::pair<uint64_t, MapGrow*>> order;
+        order.reserve(grows_.size());
+        for (auto& [id, grow] : grows_) order.emplace_back(id, &grow);
+        std::sort(order.begin(), order.end(), [](const auto& x, const auto& y) {
+            const auto &a = *x.second, &b = *y.second;
+            if (a.urgent != b.urgent) return a.urgent;
+            if (a.visible != b.visible) return a.visible;
+            return a.distance != b.distance ? a.distance < b.distance : x.first < y.first;
+        });
+        uint64_t sent = 0;
+        for (const auto& [id, grow] : order) {
+            if (!grow->urgent && sent >= residency::growBytes) break;
+            const auto map = grow->source.lock();
+            const auto it = store.records.find(id);
+            if (map && it != store.records.end() && it->second.base > grow->wanted && it->second.version == map->version()) {
+                sent += uint64_t(map->width()) * map->height() * map->bytesPerTexel();
+                renderer.resizeMap(it->second, *map, grow->wanted);
+            }
+            grows_.erase(id);
         }
     }
     if (end < residencyMeshes_.size()) return;
     residencyCursor_ = 0;
+    std::erase_if(waiting_, [&](const auto& entry) { return entry.second.pass != residencyPass_; });
     using Record = Renderer::MaterialTexture;
     // Each swap costs one record of the draw lists, so many go together.
     const unsigned room = now - store.shrunk >= 0.5 ? 32 : 0;
@@ -3550,7 +3666,9 @@ void RenderDatabase::precacheReflections(Renderer& renderer, Object3D& root, Cam
         // A camera under the plane leaves the mirror's last pose: a program does not depend on where it looks.
         poseReflection(*reflector, camera, *reflector->camera);
         pass.database->activeReflector_ = reflector.get();
+        pass.renderer->programLimit = renderer.programLimit;
         auto more = pass.database->compileAsync(*pass.renderer, root, *reflector->camera, targetScene);
+        pass.renderer->programLimit = nullptr;
         pass.database->activeReflector_ = nullptr;
         compilations.insert(compilations.end(), more.begin(), more.end());
     }

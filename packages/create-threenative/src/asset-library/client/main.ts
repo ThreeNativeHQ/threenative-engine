@@ -8,6 +8,7 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
+import { registerAclAnimation } from "../../../../three-native/src/addons/acl-animation.js";
 import type {
   IAssetBake,
   IAssetCatalog,
@@ -156,7 +157,7 @@ const facet = (id: (typeof facetIds)[number]) => $<HTMLSelectElement>(id).value;
 /** A story: a kind overview (optionally one category of it) or one element. */
 let route: { kind: string; id?: string; category?: string; tiled?: string } = { kind: "" };
 let token = 0;
-const loader = new GLTFLoader();
+const loader = registerAclAnimation(new GLTFLoader());
 loader.setMeshoptDecoder(MeshoptDecoder);
 const status = $("status");
 const say = (text: string, error = false) => {

@@ -1,4 +1,5 @@
 #include "check.h"
+#include "engine/foundation/frame_work.h"
 #include "engine/foundation/waste_counters.h"
 #include "engine/renderer/geometry_cache.h"
 #include "engine/renderer/compute.h"
@@ -645,6 +646,67 @@ void compileReachesOffScreenDraws() {
     std::printf("compile off screen: %llu pipelines compiled by the turn\n",
                 static_cast<unsigned long long>(renderer.pipelines().compiles() - warmed));
     CHECK(renderer.pipelines().compiles() == warmed);
+}
+
+// A freeze asks which object went up and whose shader was built: the first frame of a named mesh says both, a
+// frame that draws the same scene again says nothing.
+void frameWorkNamesTheObject() {
+    // A shader build after an upload asks its own question: the upload still waits for its name.
+    FrameWork work;
+    const int store = 0;
+    work.nextFrame();
+    const auto now = FrameWork::Clock::now();
+    work.note(FrameWork::Kind::Geometry, now, 20'900'000, {}, &store);
+    work.note(FrameWork::Kind::Shader, now, 0, {}, &FrameWork::kDraw);
+    work.name(FrameWork::Kind::Shader, "leaves");
+    CHECK(work.unnamed(FrameWork::Kind::Geometry) == &store);
+    work.name(FrameWork::Kind::Geometry, "hills");
+    CHECK(work.report(60000).find("\thills\n") != std::string::npos && work.report(60000).find("\tleaves\n") != std::string::npos);
+
+    CompileDevice d;
+    CHECK(d.device != nullptr);
+    if (!d.device) return;
+    Renderer renderer(d.instance, d.device, d.queue, d.events);
+    renderer.setSize(32, 32);
+    RenderDatabase database;
+    Scene scene;
+    PerspectiveCamera camera;
+    camera.position.z = 8;
+    Mesh wall(makeBoxGeometry(), std::make_shared<Material>(MaterialType::Standard));
+    wall.name = "hedge\trow";  // a tab in a name must not add a field
+    scene.add(wall);
+    database.render(renderer, scene, camera);
+    const std::string first = frameWork().report(60000);
+    std::printf("frame work:\n%s", first.c_str());
+    const auto row = [](const std::string& report, const std::string& kind) {
+        const auto at = report.find(kind + "\t");
+        return at == std::string::npos ? std::string{} : report.substr(at, report.find('\n', at) - at);
+    };
+    CHECK(row(first, "geometry").ends_with("\thedge row"));
+    CHECK(row(first, "shader").ends_with("\thedge row"));
+    // A shader built after the longest upload of a frame took that upload's name: both draws keep their own.
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    Mesh cliff(makePlaneGeometry(1, 1, 200, 200), wall.material), pebble(makeBoxGeometry(), std::make_shared<Material>(MaterialType::Basic));
+    cliff.name = "cliff";
+    pebble.name = "pebble";
+    cliff.position.z = 2;
+    pebble.position.z = -2;
+    auto picture = std::make_shared<Texture>();
+    picture->width() = picture->height() = 64;
+    picture->data().assign(64 * 64 * 4, 255);
+    pebble.material->maps["map"] = picture;
+    scene.add(cliff);
+    scene.add(pebble);
+    const auto began = std::chrono::steady_clock::now();
+    database.render(renderer, scene, camera);
+    const std::string second = frameWork().report(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count() + 5);
+    std::printf("second frame:\n%s", second.c_str());
+    CHECK(row(second, "geometry").ends_with("\tcliff"));
+    CHECK(row(second, "shader").ends_with("\tpebble"));
+    CHECK(row(second, "texture").ends_with("\tpebble 64x64"));  // a picture without a name: who draws it, and its size
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    database.render(renderer, scene, camera);
+    CHECK(frameWork().report(20).empty());
 }
 
 // A render target draws on a sibling renderer. It shares the device's pipeline and layout caches, so
@@ -1307,7 +1369,7 @@ void recentBindGroups() {
     groups.clear();
 }
 
-TN_TEST_MAIN({"attribute_disposal_lifetime", attributeDisposalLifetime}, {"sync_creates_counted", syncCreatesCounted}, {"compile_reaches_off_screen", compileReachesOffScreenDraws}, {"geometry", geometry}, {"geometry_trickle", geometryTrickle}, {"geometry_trickle_never_waits", geometryTrickleNeverWaits}, {"geometry_usage_union", geometryUsageUnion}, {"pipelines", pipelines}, {"sibling_pipelines", siblingSharesPipelines}, {"sibling_texture_change", siblingTextureChangeSettles}, {"texture_update_in_place", textureUpdateInPlace}, {"texture_update_reallocates", textureUpdateReallocates}, {"compile_before_render", compileBeforeRender}, {"init_texture", initializeTexture}, {"recent_bind_groups", recentBindGroups}, {"line_depth_bias", lineDepthBias}
+TN_TEST_MAIN({"attribute_disposal_lifetime", attributeDisposalLifetime}, {"sync_creates_counted", syncCreatesCounted}, {"frame_work_names_the_object", frameWorkNamesTheObject}, {"compile_reaches_off_screen", compileReachesOffScreenDraws}, {"geometry", geometry}, {"geometry_trickle", geometryTrickle}, {"geometry_trickle_never_waits", geometryTrickleNeverWaits}, {"geometry_usage_union", geometryUsageUnion}, {"pipelines", pipelines}, {"sibling_pipelines", siblingSharesPipelines}, {"sibling_texture_change", siblingTextureChangeSettles}, {"texture_update_in_place", textureUpdateInPlace}, {"texture_update_reallocates", textureUpdateReallocates}, {"compile_before_render", compileBeforeRender}, {"init_texture", initializeTexture}, {"recent_bind_groups", recentBindGroups}, {"line_depth_bias", lineDepthBias}
 #ifdef TN_TEST_PIPELINE_WORKERS
     , {"failed_ticket", failedTicket}, {"synchronous_adoption", synchronousAdoption},
     {"shutdown_queue", shutdownQueue}, {"nonstandard_exception", nonStandardException},

@@ -49,6 +49,10 @@ removing them, and gives a source back the moment the game changes it. It reads 
 render flags to decide and decides no appearance. Named overrides: `userData.batch = "off"` on a
 mesh or ancestor, `autoBatch: false`, and `autoBatch: { guard: "everyFrame" }`; `TN_AUTO_BATCH`
 reports each one.
+The cover (`Cover`, `ctx.cover`) is admitted as mechanism by PRD-047 of the Omaha Beach game: it owns
+"a static screen stands over the world", draws the world behind it only on request, and leaves the page
+time to paint. The screen itself, its look and its timing belong to the game. See `CHARTER.md`'s
+"`Cover` is mechanism".
 Optional portable message transport is admitted by PRD-359 at the `@threenative/core/net` subpath.
 `connect` opens an authenticated HTTPS WebTransport session first and, with the default
 `transport: "auto"`, falls back to WebSocket on the same host, port and path (`https:` → `wss:`)
@@ -114,7 +118,10 @@ Changing that containment is a `CHARTER.md` question, not an implementation deta
   `@threenative/core/vfx` ship a stock look with named overrides on each call. In `src/vfx/`, the
   recipes are particle data and `src/vfx/volumes/` holds the 14 volumetric effects (PRD-1028). Each
   volume is one `Group` with an absolute clock, no per-frame history on the GPU and no scene-depth
-  read, so it needs no compute support.
+  read, so it needs no compute support. `src/vfx/library/` holds the 104 spell effects of PRD-1049:
+  `packages/core/vendor/spell-effects/` is donor code with its GLSL, `effect.ts` checks the overrides and feeds the clock, and
+  `src/vfx/glsl/` turns the GLSL into TSL when an effect is made. The translator is internal, takes only
+  what those effects use, and throws `TN_VFX_GLSL` on the rest.
 - **React from the main entry or scene graph.** The optional `@threenative/core/react` subpath is
   UI plumbing: its peer dependencies are optional, the main entry cannot reach it, and it renders
   generated game appearance into `CanvasLayer`. Core stays consumable from R3F; React never owns

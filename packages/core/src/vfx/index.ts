@@ -732,3 +732,4 @@ export type {
   ISmokePalette,
 } from "./volumes/distant-smoke.js";
 export { DistantSmokeEffect, createDistantSmoke } from "./volumes/distant-smoke.js";
+export * from "./library/index.js";

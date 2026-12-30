@@ -1952,3 +1952,20 @@ async function writeStaticKit(
     },
   ];
 }
+
+export {
+  type IBakeSeedThreeEntry,
+  type IBakeSeedThreeOptions,
+  type ISeedThreeControl,
+  type ISeedThreeElement,
+  type ISeedThreeSpeciesInfo,
+  type SeedThreeSlot,
+  bakeSeedThree,
+  seedThreeControls,
+  seedThreeElements,
+  seedThreeKind,
+  seedThreeMaterialSlots,
+  seedThreeSlots,
+  seedThreeSpecies,
+} from "./seedthree.js";
+export { seedThreeAssetsAvailable } from "./seedthree-assets.js";

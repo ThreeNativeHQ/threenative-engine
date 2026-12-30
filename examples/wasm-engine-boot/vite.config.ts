@@ -32,6 +32,7 @@ export default defineConfig({
             ]
           : [
               "index.html",
+              "quality.html",
               "runtime-stability.html",
               "renderer.html",
               "post.html",

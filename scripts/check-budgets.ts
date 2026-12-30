@@ -42,7 +42,9 @@ const LIMITS = {
   // PR #907 (PRD-976) took both engines about 17 KB over (threaded 4,540,931 bytes, +0.4%): the Scriptw
   // binding entries (component setters, the numbered Texture constructor, Raycaster points) sit in the shared
   // registry the web backend reads, so the web engine binds them too. Owner raised the budget 20 KB, 2026-12-14.
-  webEngineBytes: 4_544_512,
+  // PR #1078 (`ctx.cover`: no world draw behind a static screen, and a scene that compiles in parts) took the threaded
+  // engine to 4,549,158 bytes. Owner raised the budget 16 KiB, 2026-12-28.
+  webEngineBytes: 4_560_896,
   proceduralPackedBytes: 6_000_000,
   proceduralUnpackedBytes: 10_000_000,
 } as const;
@@ -591,8 +593,13 @@ export async function threenativeTarballErrors(root: string): Promise<string[]> 
   );
 }
 
+/**
+ * PRD-1049: the 104 spell effects of `@threenative/core/vfx` keep the donor's code and baked meshes,
+ * about 1.7 MB packed. The tarball packed 5 632 800 B on 2026-12-27, so 6 MB is the ceiling. A game
+ * bundles only the effects that it imports.
+ */
 export async function coreTarballErrors(root: string): Promise<string[]> {
-  return await packageTarballErrors(root, "core", "@threenative/core", "dist/index.js", 4_000_000);
+  return await packageTarballErrors(root, "core", "@threenative/core", "dist/index.js", 6_000_000);
 }
 
 async function releasePackSizes(cwd: string) {

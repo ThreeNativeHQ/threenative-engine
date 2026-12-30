@@ -148,6 +148,7 @@ describe("telemetry", () => {
       "TN_BRIDGE_CENSUS",
       "TN_PROGRAM_LATE",
       "TN_FRAME_BUDGET",
+      "TN_FRAME_HITCH",
     ]) {
       const line = `${marker}: local diagnostic`;
       console.warn(line);

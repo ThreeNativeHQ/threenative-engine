@@ -94,6 +94,7 @@ import {
   resolveColorGrade,
 } from "./filmic-tone-mapping.js";
 import { cacheFallback, giCache } from "./gi-registry.js";
+import { type ILensFlare, lensFlareLight } from "./lens-flare.js";
 import { LocalExposureNode } from "./local-exposure.js";
 import { lookDiagnostics } from "./look-diagnostics.js";
 import { motionBlur } from "./motion-blur.js";
@@ -485,6 +486,8 @@ export interface IWorldEnvironmentOptions {
   readonly sharpenStrength?: number;
   /** Unreal's VignetteIntensity (Scene.cpp default 0.4), the cosine-fourth law. Zero disables it. */
   readonly vignetteAmount?: number;
+  /** Glow, streak and ghosts of a light in the lens. Left out, as in a fresh Unreal project, no stage is built. */
+  readonly lensFlare?: ILensFlare;
   /** Unreal's default motion blur on the velocity the render chain provisions (harness overlay). */
   readonly motionBlurEnabled?: boolean;
   /**
@@ -852,6 +855,8 @@ export type OutputRenderer = {
   kind: string;
   raw: unknown;
   createResolutionSubrect?: () => ResolutionSubrectController;
+  /** The owned engine draws every pass with the renderer's own count, so `samples` goes there. */
+  setSampleCount?(samples: number): void;
   /**
    * Installs a node graph directly. Only reached when a `baseColour` is composed and every
    * stage is off: the chain installs nothing for an empty stage list, and dropping the game's
@@ -903,12 +908,14 @@ type UnsetOptions =
   | "ssgiProbeRays"
   | "ssgiTimedPass"
   | "gtaoRadius"
-  | "gtaoDenoiseRadius";
+  | "gtaoDenoiseRadius"
+  | "lensFlare";
 
 export class WorldEnvironment {
   // The picked options stay optional: unset, each one keeps the engine's own value.
   readonly #options: Required<Omit<IWorldEnvironmentOptions, UnsetOptions>> &
     Pick<IWorldEnvironmentOptions, UnsetOptions>;
+  readonly #ownSamples: number | undefined;
 
   /**
    * A scene with no options starts from the `high` quality tier, a fresh Unreal 5.8.3 project's look; the tier named by
@@ -963,6 +970,8 @@ export class WorldEnvironment {
       throw new Error(
         `TN_GI_VISUALIZE_NEEDS_GATHER: giVisualize '${giVisualize}' shows a term of the gather, and this chain does not run it.`,
       );
+    // The count of the default tier does not move the renderer's own: only one that the caller gave does.
+    this.#ownSamples = given.samples;
     this.#options = {
       samples: options.samples,
       // A kit with no stages of its own is the common case, so both default to empty rather
@@ -1014,6 +1023,7 @@ export class WorldEnvironment {
       sharpenEnabled: options.sharpenEnabled ?? false,
       sharpenStrength: options.sharpenStrength ?? 0.2,
       vignetteAmount: options.vignetteAmount ?? 0,
+      lensFlare: options.lensFlare,
       motionBlurEnabled: options.motionBlurEnabled ?? false,
       screenSpaceAA: options.screenSpaceAA ?? "smaa",
       temporalAA: options.temporalAA ?? false,
@@ -1142,6 +1152,7 @@ export class WorldEnvironment {
         "motionBlur",
         "sharpen",
         "bloom",
+        "lensFlare",
         "vignette",
       ] as const
     ).filter(
@@ -1153,6 +1164,7 @@ export class WorldEnvironment {
         (name === "motionBlur" && options.motionBlurEnabled) ||
         (name === "sharpen" && options.sharpenEnabled) ||
         (name === "bloom" && options.bloomEnabled) ||
+        (name === "lensFlare" && options.lensFlare !== undefined) ||
         (name === "vignette" && options.vignetteAmount > 0),
     );
     requested.push(...options.authoredStageNames);
@@ -1202,6 +1214,7 @@ export class WorldEnvironment {
         `TN_RESOLUTION_SUBRECT ${JSON.stringify({ applied: [], refused: [resolutionSubrectRefusal] })}`,
       );
     raw.toneMappingExposure = 1;
+    if (this.#ownSamples !== undefined) renderer.setSampleCount?.(this.#ownSamples > 1 ? 4 : 1);
 
     // The engine counts the frames its temporal pass has resolved, so a graph that never reached it reads `active: false`.
     const temporalReport = temporal
@@ -1985,6 +1998,18 @@ export class WorldEnvironment {
             : vec4(colour.rgb.add(unreal.bloomNode), colour.a);
         },
       }),
+      {
+        name: "lensFlare",
+        after: "bloom",
+        supportsResolutionSubrect: true,
+        build: (input) => {
+          const picture = input as ChainNode;
+          if (options.lensFlare === undefined) return picture;
+          const reversed = (raw as { reversedDepthBuffer?: boolean }).reversedDepthBuffer === true;
+          const light = lensFlareLight(options.lensFlare, camera, depth(), colour, reversed);
+          return vec4(picture.rgb.add(light), picture.a);
+        },
+      },
       stage({
         name: "vignette",
         supportsResolutionSubrect: true,
@@ -2207,6 +2232,7 @@ export class WorldEnvironment {
       temporalAA: "temporalAA is false",
       ssgi: "ssgiEnabled is false",
       ssr: "ssrEnabled is false",
+      lensFlare: "lensFlare is not set",
       vignette: "vignetteAmount is 0",
       kuwahara: "kuwaharaEnabled is false",
       outline: "outlineEnabled is false",

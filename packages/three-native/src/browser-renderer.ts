@@ -42,14 +42,17 @@ type HostCall =
   | "_tnw_web_poll"
   | "_tnw_web_error"
   | "_tnw_web_adapter"
+  | "_tnw_web_frame_work"
   | "_tnw_web_resize"
   | "_tnw_web_render"
   | "_tnw_web_prepare_environment"
   | "_tnw_web_set_presentation_hold"
+  | "_tnw_web_set_page_in_use"
   | "_tnw_web_compile_async"
   | "_tnw_web_compile_status"
   | "_tnw_web_renderer_state"
   | "_tnw_web_frame"
+  | "_tnw_web_compute_flush"
   | "_tnw_web_staged_draw_frame"
   | "_tnw_web_render_target"
   | "_tnw_web_clear_target"
@@ -77,7 +80,7 @@ export function isWebHostModule(module: TnAbiModule): module is WebEngineModule 
  * The tnw_* contract this facade speaks (web_host.cpp `kWebHostAbi`). Bump both on every tnw_*
  * signature change: web-host-abi.spec.ts pins the signatures per number, and a mismatch fails init.
  */
-export const WEB_HOST_ABI = 16;
+export const WEB_HOST_ABI = 19;
 
 /**
  * The device features three reads by name, as `tnw_web_device_feature`'s argument (web_host.cpp): every
@@ -124,10 +127,15 @@ interface IColorLike {
 }
 
 /** Resolves once compilation `id` (0: it never started) has built every pipeline; rejects naming the refusal. */
-async function compiled(module: WebEngineModule, id: number): Promise<void> {
+async function compiled(
+  module: WebEngineModule,
+  id: number,
+  beforeStep: () => void,
+): Promise<void> {
   const refused = (): Error => new Error(module.UTF8ToString(module._tnw_web_error()));
   if (id === 0) throw refused();
   for (;;) {
+    beforeStep();
     const status = module._tnw_web_compile_status(id);
     if (status === 1) return;
     if (status < 0) throw refused();
@@ -252,6 +260,8 @@ export function defineWebRenderer(
     /** The native scene pass draws to the surface; there is no frame RenderTarget to retain. */
     readonly supportsRetainedTargetSubrect = false;
     renderScale = 1;
+    /** How many texels of a far map stay, 0.125 to 1 (`residency::level`). */
+    textureDetail = 1;
     get temporalUpscale(): boolean {
       return module._tnw_web_frame(WEB_FRAME_FIELD.temporalUpscale) === 1;
     }
@@ -465,6 +475,7 @@ export function defineWebRenderer(
           shadowType: number;
           samples: number;
           renderScale: number;
+          textureDetail: number;
           trackTimestamp: boolean;
         }
       | undefined;
@@ -473,6 +484,8 @@ export function defineWebRenderer(
     #timestampFrames: number[] = [];
     /** The host's presentation hold is engaged, so this renderer has one of its own to release. */
     #presentationHeld = false;
+    #pageInUse = false;
+    #inParts = false;
 
     constructor(parameters: Record<string, unknown> = {}) {
       if (claimed)
@@ -984,6 +997,7 @@ export function defineWebRenderer(
         shadowMap,
         samples,
         renderScale,
+        textureDetail,
       } = this;
       this.library.apply(toneMapping);
       const shadowEnabled = shadowMap.enabled;
@@ -999,6 +1013,7 @@ export function defineWebRenderer(
         prev.shadowType === shadowType &&
         prev.samples === samples &&
         prev.renderScale === renderScale &&
+        prev.textureDetail === textureDetail &&
         prev.trackTimestamp === trackTimestamp
       )
         return;
@@ -1013,6 +1028,7 @@ export function defineWebRenderer(
             shadowType,
             samples,
             renderScale,
+            textureDetail,
             trackTimestamp ? 1 : 0,
           ),
         );
@@ -1027,6 +1043,7 @@ export function defineWebRenderer(
         shadowType,
         samples,
         renderScale,
+        textureDetail,
         trackTimestamp,
       };
     }
@@ -1146,12 +1163,13 @@ export function defineWebRenderer(
       writeHandle(0, scene, "scene");
       writeHandle(12, camera, "camera");
       if (targetScene != null) writeHandle(24, targetScene, "target scene");
+      this.#noteHidden();
       const id = module._tnw_web_compile_async(
         handles,
         handles + 12,
         targetScene == null ? 0 : handles + 24,
       );
-      await compiled(module, id);
+      await compiled(module, id, () => this.#noteHidden());
     }
 
     /**
@@ -1167,6 +1185,30 @@ export function defineWebRenderer(
       // The release is the moment the next world frame is the one the player sees: watch it leave the GPU.
       if (!next) this.info.engine.startup.worldPresented = false;
       module._tnw_web_set_presentation_hold(next ? 1 : 0);
+    }
+
+    /**
+     * core calls this in a frame without a world draw: no draw takes the queued kernels, so they run now, in call order.
+     * Kept, the first draw after a long menu sends minutes of them at once and Chromium kills the GPU process.
+     */
+    runQueuedCompute(): void {
+      if (this.#adapter === undefined || this.#lost) return;
+      noteUpload();
+      module._tnw_web_compute_flush();
+    }
+
+    /** A person uses a menu over the world: compilations run in parts, with a turn for the page between them. */
+    setPageInUse(inUse: boolean): void {
+      this.#pageInUse = inUse;
+      this.#noteHidden();
+    }
+
+    /** Nobody uses a hidden tab, and its timers come once a second: a compilation in parts would take minutes. */
+    #noteHidden(): void {
+      const parts = this.#pageInUse && globalThis.document?.hidden !== true;
+      if (parts === this.#inParts) return;
+      this.#inParts = parts;
+      module._tnw_web_set_page_in_use(parts ? 1 : 0);
     }
 
     /**
@@ -1210,7 +1252,8 @@ export function defineWebRenderer(
       const compiling = (async () => {
         const compiles: Promise<unknown>[] = [];
         let since = performance.now();
-        for (const part of [...children, undefined]) {
+        // While a person uses the page, the engine cuts the whole scene into parts itself.
+        for (const part of this.#pageInUse ? [undefined] : [...children, undefined]) {
           compiles.push(
             part === undefined
               ? this.compileAsync(scene, camera)

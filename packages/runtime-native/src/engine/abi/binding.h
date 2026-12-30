@@ -48,8 +48,9 @@ struct Value {
     std::string text;
     bool flag = false;
     std::vector<double> numbers;  // a numeric array (`elements`, `toArray()`)
-    // A typed array's own bytes, in place of `numbers`, for a constructor that keeps them
-    // (ClassBinding::ctorTakesBytes); `text` names the array. Valid for the call only.
+    // A typed array's own bytes, in place of `numbers`, for a constructor, setter or method that
+    // keeps them (ClassBinding::ctorTakesBytes/settersTakeBytes/methodsTakeBytes); `text` names the
+    // array. Valid for the call only.
     std::string_view bytes;
 
     engine::shader::graph::Node node;
@@ -275,6 +276,8 @@ struct ClassBinding {
     bool ctorTakesBytes = false;
     // The setters that read a typed array value as Value::bytes in the same way.
     std::set<std::string, std::less<>> settersTakeBytes;
+    // The methods that read a typed array argument as Value::bytes instead of widening it to doubles.
+    std::set<std::string, std::less<>> methodsTakeBytes;
     // std::less<>: a name from the caller is compared as it is, no string is built to look it up.
     std::map<std::string, Method, std::less<>> methods;
     std::map<std::string, Getter, std::less<>> getters;  // keyed by full path: "x", "position.x", "matrixWorld.elements"

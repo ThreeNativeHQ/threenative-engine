@@ -1,4 +1,5 @@
-import type { Matrix4, Object3D } from "three";
+import type { InstancedBufferAttribute, Matrix4, Object3D } from "three";
+import { reportMarkerOnce } from "./report-once.js";
 
 /**
  * The method the owned engine puts on every `Object3D` to copy its world matrix into a caller's
@@ -39,6 +40,22 @@ export function hasCopyMatrixWorldHook(object: Object3D): boolean {
 }
 
 /**
+ * The method `name` of `object` in the owned engine, or undefined on plain three.js. The owned engine
+ * without this method is an error: the slow TypeScript path runs then, and nobody would see it.
+ */
+export function engineHook(object: object, name: string): unknown {
+  const hook = (object as Record<string, unknown>)[name];
+  if (typeof hook === "function") return hook;
+  if (hookOf(object as Object3D) !== undefined)
+    reportMarkerOnce(
+      `TN_ENGINE_HOOK_MISSING ${name}`,
+      "the engine runs, but it does not have this method, so TypeScript does the work. Install the @threenative packages of one release.",
+      "error",
+    );
+  return undefined;
+}
+
+/**
  * Copy `object`'s current world matrix into `target` through the engine's hook.
  * @returns false when the object has no hook, so the caller reads `object.matrixWorld` itself
  */
@@ -71,6 +88,85 @@ export const GROUND_SNAP_APPLY_ALL_HOOK = "__tnGroundSnapApplyAll";
 
 /** Single-call Billboard3D facing computation on the owned engine. */
 export const BILLBOARD_FACE_HOOK = "__tnBillboardFace";
+
+/** Queue an update range, merging it into the last range when they touch or overlap, in C++. */
+export const MERGE_UPDATE_RANGE_HOOK = "__tnMergeUpdateRange";
+
+/** PRD-1048: the owned engine's batch world-position read, answering packed x,y,z per attached object. */
+export const WORLD_POSITIONS_HOOK = "__tnWorldPositions";
+
+/** PRD-1048: the owned engine's SpriteBatch3D fill, matrix sort and upload queue in one call. */
+export const FILL_SPRITES_HOOK = "__tnFillSprites";
+
+/** The object set is handed to the engine once; each read then takes no arguments. */
+export const WORLD_POSITIONS_ATTACH_HOOK = "__tnWorldPositionsAttach";
+
+/** PRD-1048: SightField's boxes, its visible groups, its ground, and one line-of-sight query, on a carrier object. */
+export const SIGHT_BOXES_HOOK = "__tnSightBoxes";
+export const SIGHT_GROUPS_HOOK = "__tnSightGroups";
+export const SIGHT_GROUND_HOOK = "__tnSightGround";
+export const SIGHT_CLEAR_HOOK = "__tnSightClear";
+
+type MergeUpdateRangeHook = (this: unknown, start: number, count: number) => void;
+
+type FillSpritesHook = (
+  this: unknown,
+  records: Float32Array,
+  count: number,
+  columns: number,
+  rows: number,
+  sorted: boolean,
+  camera: Float64Array,
+  way: Float64Array | null,
+  cell: InstancedBufferAttribute,
+  ways: InstancedBufferAttribute | null,
+) => void;
+
+/**
+ * Fill a sprite batch through the engine's `__tnFillSprites` hook: matrices, atlas cells, lighting,
+ * far-to-near sorting and the prefix uploads happen in C++.
+ * @returns false on plain three.js, where the caller runs the JavaScript path
+ */
+export function fillSprites(
+  mesh: object,
+  records: Float32Array,
+  count: number,
+  columns: number,
+  rows: number,
+  sorted: boolean,
+  camera: Float64Array,
+  way: Float64Array | null,
+  cell: InstancedBufferAttribute,
+  ways: InstancedBufferAttribute | null,
+): boolean {
+  const hook = engineHook(mesh, FILL_SPRITES_HOOK);
+  if (hook === undefined) return false;
+  (hook as FillSpritesHook).call(
+    mesh,
+    records,
+    count,
+    columns,
+    rows,
+    sorted,
+    camera,
+    way,
+    cell,
+    ways,
+  );
+  return true;
+}
+
+/**
+ * Add an update range through the engine's `__tnMergeUpdateRange` hook, which widens the last range
+ * when the two touch or overlap.
+ * @returns false on plain three.js, where the caller updates `updateRanges` itself
+ */
+export function mergeUpdateRange(attribute: object, start: number, count: number): boolean {
+  const hook = (attribute as Record<string, unknown>)[MERGE_UPDATE_RANGE_HOOK];
+  if (typeof hook !== "function") return false;
+  (hook as MergeUpdateRangeHook).call(attribute, start, count);
+  return true;
+}
 
 type BillboardFaceHook = (camera: Object3D, lockAxis: number) => void;
 

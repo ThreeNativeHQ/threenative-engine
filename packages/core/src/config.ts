@@ -331,6 +331,10 @@ export interface IThreeNativePerformanceBudget {
   readonly maxFrameMsReason?: string;
   /** Hitch bound: the costliest frame may cost at most this many times the median frame (median floored at 4 ms). */
   readonly maxFrameSpikeRatio?: number;
+  /** The longest single frame, in milliseconds. */
+  readonly maxFrameMs?: number;
+  /** Frames over 50 ms, which a player sees as a freeze. */
+  readonly maxFreezes?: number;
   /** Maximum renderer triangle count across every pass combined. */
   readonly maxTriangles?: number;
   /** Frame-budget floor: the median presented frame must sustain at least this many frames a second. */

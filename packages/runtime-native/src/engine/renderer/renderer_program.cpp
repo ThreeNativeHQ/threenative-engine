@@ -138,6 +138,10 @@ Renderer::Program* Renderer::program(MaterialKind kind, const shader::VertexVari
             throw std::runtime_error(refusedPrograms_.at(key));
         return found->second ? found->second.get() : refuse(refusedPrograms_.at(key));
     }
+    if (programLimit && programLimit->built++ > 0 && std::chrono::steady_clock::now() >= programLimit->until) {
+        programLimit->cut = true;
+        return nullptr;
+    }
     // PRD-876 Phase 1: past the cache, this call compiles the program however it resolves.
     if (textures_->betweenUploads) textures_->betweenUploads();
     const CompileMeter meter("program");
@@ -156,6 +160,7 @@ Renderer::Program* Renderer::program(MaterialKind kind, const shader::VertexVari
     // The program's light fields, on a built program and on one whose stages equal an earlier program's alike.
     const auto lit = [&](Program& built) {
         built.kind = kind; built.variant = vv; built.lightKinds = layout.kinds;
+        built.variant.nodes.lightsNode = nullptr;  // the ids below stand for it, so a rig that is thrown away frees its lights
         if (selection != std::string::npos) {
             built.selective = true;
             for (std::size_t at = selection + 1; at < lights.size(); at = lights.find(',', at) + 1)
