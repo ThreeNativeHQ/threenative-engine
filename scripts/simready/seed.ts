@@ -541,7 +541,12 @@ interface ISettings {
   readonly target: string;
   readonly token: string;
   readonly uploadOnly: boolean;
-  readonly values: { every: string; packages?: string | undefined; shard: string };
+  readonly values: {
+    every: string;
+    packages?: string | undefined;
+    replace: boolean;
+    shard: string;
+  };
   readonly yes: boolean;
 }
 

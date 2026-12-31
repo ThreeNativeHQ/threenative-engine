@@ -20,6 +20,14 @@ horrd.com/nvidia lists), with their descriptive metadata. The owner chose: 50 mo
 - **One cook key:** the seeder stores only the first cooked entry, the key a project without Basis textures of its
   own reads. A project that ships its own Basis textures cooks the SimReady model once on first use; backfilling
   that key is a follow-up.
+- **Glass:** NVIDIA keeps glass in its `OmniGlass` MDL shader and leaves `UsdPreviewSurface` opacity at 1, so the
+  first converter exported those models with solid white glass. `scripts/simready/convert.py` now reads the USD
+  materials (`OmniGlass` or the `visually_transparent` attribute) and sets their Principled Alpha to 0.3 (BLEND).
+  `--upload` refuses a GLB whose `m_trans__*` material is opaque; every stored row records the converter's
+  SHA-256 and a stored result from an earlier converter whose glass is opaque is rebuilt, not uploaded. Rows this
+  run already published with solid glass are rebuilt and re-seeded under the same slug (`--replace`): the gateway
+  stores the new files first and swaps the row in one transaction, so the old row retires after the new one is
+  written.
 
 ## Phases
 
