@@ -1,6 +1,6 @@
 # PRD-1055 — NVIDIA SimReady props in the shared asset library
 
-**Status:** PARTIAL
+**Status:** DONE (2026-12-31)
 **Priority:** P2
 Owner request, 2026-12-30: "see if we can bring all of these to our asset library" (the 2,287 NVIDIA models that
 horrd.com/nvidia lists), with their descriptive metadata. The owner chose: 50 models first, check, then the rest.
@@ -22,7 +22,8 @@ horrd.com/nvidia lists), with their descriptive metadata. The owner chose: 50 mo
   that key is a follow-up.
 - **Glass:** NVIDIA keeps glass in its `OmniGlass` MDL shader and leaves `UsdPreviewSurface` opacity at 1, so the
   first converter exported those models with solid white glass. `scripts/simready/convert.py` now reads the USD
-  materials (`OmniGlass` or the `visually_transparent` attribute) and sets their Principled Alpha to 0.3 (BLEND).
+  materials (`OmniGlass`, the `visually_transparent` attribute, or NVIDIA's `m_trans__*` material name) and sets
+  their Principled Alpha to 0.3 (BLEND).
   `--upload` refuses a GLB whose `m_trans__*` material is opaque; every stored row records the converter's
   SHA-256 and a stored result from an earlier converter whose glass is opaque is rebuilt, not uploaded. Rows this
   run already published with solid glass are rebuilt and re-seeded under the same slug (`--replace`): the gateway
@@ -44,8 +45,19 @@ horrd.com/nvidia lists), with their descriptive metadata. The owner chose: 50 mo
   `evidence/viewer-sheet.png`.
 
 #### Phase 2: The remaining models
-- [ ] Every selected package is live or listed with its failure. proof:
-- [ ] No earlier catalog row changed. proof:
+- [x] Every selected package is live or listed with its failure. proof: 2,283 of the 2,284 selectable packages
+  (`packages.json` 2,287 minus the 3 branded `dishware_mug_a02`, `dishware_mug_b01`, `primitives_cube_nvidia_a01`)
+  are live `simready-*` rows (`tools/sweep.mts` 2026-12-31 08:44 UTC: live 2,283, built not live 0, missing 1);
+  the one failure is `suspension_coilover_rear_b01` (`simready-suspension-coilover-rear-b01`): Blender's glTF
+  export hangs on its two-tile UDIM texture set (`Splitting UDIM tiles into different primitives/materials`, killed
+  at the 180 s limit; reproduced by hand: still running at 200 s, exit 124). Contact sheets of all previews 000–2199
+  looked at: no blank, black or untextured model. Live glass: 210 glass packages all live, 209 with the local GLB
+  hash equal to `contentHash` and BLEND > 0, the one without a local GLB (`simready-warehouse-cardboardbox-sealed-d05`)
+  fetched from the gateway with `m_trans__plastic__cardboardBox_d05:BLEND`; `tools/verify-glass.mjs`: 2,134 live
+  rows with a local GLB, 0 hash mismatches, 0 opaque `m_trans__*`.
+- [x] No earlier catalog row changed. proof: `tools/catalog-diff.mjs catalog-before.json` at 2026-12-31 08:44 UTC:
+  before 13,791 rows, 13,791 still identical in id, contentHash, prompt, tags and license; 0 missing, 0 changed;
+  added non-SimReady rows 0; new rows 2,283, all `simready-*`, 2,423,533,352 bytes.
 
 ## Out of scope
 
