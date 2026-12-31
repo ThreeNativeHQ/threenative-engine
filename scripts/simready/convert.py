@@ -40,7 +40,8 @@ glass = {
     for prim in stage.Traverse(Usd.TraverseInstanceProxies(Usd.PrimAllPrimsPredicate))
     if prim.IsA(UsdShade.Material)
     and (
-        "visually_transparent" in (prim.GetAttribute("omni:simready:nonvisual:attributes").Get() or [])
+        prim.GetName().startswith("m_trans__")
+        or "visually_transparent" in (prim.GetAttribute("omni:simready:nonvisual:attributes").Get() or [])
         or any("OmniGlass" in str(child.GetAttribute("info:mdl:sourceAsset").Get()) for child in prim.GetChildren())
     )
 }
