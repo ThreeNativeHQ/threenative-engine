@@ -172,7 +172,14 @@ export async function openModelPreview(): Promise<IModelPreview> {
       );
     }
   };
-  let held = await launch();
+  let held: Browser;
+  try {
+    held = await launch();
+  } catch (error) {
+    // A failed start must not leave the preview server listening and the process alive.
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    throw error;
+  }
   const draw = async (page: Page): Promise<Uint8Array | undefined> => {
     await page.goto(`http://127.0.0.1:${port}/`, { timeout: TIMEOUT_MS });
     await page.waitForFunction("window.__tnPreview !== undefined", null, { timeout: TIMEOUT_MS });

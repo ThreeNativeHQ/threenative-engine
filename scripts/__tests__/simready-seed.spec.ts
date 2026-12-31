@@ -1,10 +1,14 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { type AssetPipeline, cookModel } from "../lib/cook-model.js";
 import {
   creditOf,
   isBranded,
+  isStored,
   opaqueGlassMaterial,
   promptOf,
   simReadyItem,
@@ -123,5 +127,47 @@ describe("SimReady seed rows (PRD-1055)", () => {
   it("leaves out a prop that shows NVIDIA's own brand", () => {
     expect(isBranded(kettle)).toBe(false);
     expect(isBranded({ ...kettle, facts: { ...facts, visible_text: ["NVIDIA"] } })).toBe(true);
+  });
+
+  it("stores a slug only while its manifest's generation is complete and its converter current", async () => {
+    const out = await mkdtemp(path.join(tmpdir(), "tn-simready-out-"));
+    const slug = "simready-kitchenware-kettle-p01";
+    const text = new TextEncoder().encode(JSON.stringify({ materials: [{ name: "paint" }] }));
+    const glb = new Uint8Array(20 + ((text.length + 3) & ~3)).fill(0x20);
+    const view = new DataView(glb.buffer);
+    view.setUint32(0, 0x46546c67, true);
+    view.setUint32(12, glb.length - 20, true);
+    view.setUint32(16, 0x4e4f534a, true);
+    glb.set(text, 20);
+    const generation = "0123456789abcdef";
+    const current = createHash("sha256")
+      .update(readFileSync(new URL("../simready/convert.py", import.meta.url)))
+      .digest("hex");
+    const files = async (prefix: string) => {
+      await writeFile(path.join(out, `${prefix}.png`), "png");
+      await writeFile(path.join(out, `${prefix}.glb`), glb);
+      await writeFile(path.join(out, `${prefix}.cook.json`), "[]");
+    };
+    const manifest = async (converter: string, extra: object = { generation }) =>
+      await writeFile(path.join(out, `${slug}.json`), JSON.stringify({ converter, ...extra }));
+    // A legacy row (no generation) still reads its canonical files.
+    await files(slug);
+    await manifest("old-converter", {});
+    expect(await isStored(out, slug)).toBe(true);
+    expect(await isStored(out, slug, true)).toBe(false);
+    // With a generation, the manifest's own files are the ones checked, never the legacy ones.
+    await manifest("old-converter");
+    expect(await isStored(out, slug)).toBe(false);
+    await files(`${slug}.${generation}`);
+    expect(await isStored(out, slug)).toBe(true);
+    // An interrupted rebuild (cook missing) is not stored, though an old canonical cook exists.
+    await rm(path.join(out, `${slug}.${generation}.cook.json`));
+    expect(await isStored(out, slug)).toBe(false);
+    // `--replace` refuses a generation from an older converter even when its glass looks fine.
+    await files(`${slug}.${generation}`);
+    await manifest(current);
+    expect(await isStored(out, slug, true)).toBe(true);
+    await manifest("old-converter");
+    expect(await isStored(out, slug, true)).toBe(false);
   });
 });

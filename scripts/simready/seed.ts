@@ -17,7 +17,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -306,6 +306,8 @@ export interface ISeedRow {
   /** SHA-256 of the `convert.py` that built this GLB. */
   readonly converter: string;
   readonly credit: string;
+  /** The generation of files this manifest publishes: `<slug>.<generation>.*`. */
+  readonly generation?: string;
   /** The package's `LICENSE.txt`, base64. */
   readonly licenseBase64: string;
   readonly package: string;
@@ -324,6 +326,17 @@ interface IOperator {
 /** The stored file of one slug: `<out>/<slug><extension>`. */
 const stored = (out: string, slug: string, extension: string): string =>
   path.join(out, `${slug}${extension}`);
+
+/** One generation of a slug's files: `<out>/<slug>.<generation><extension>`; legacy rows have none. */
+const generated = (
+  out: string,
+  slug: string,
+  generation: string | undefined,
+  extension: string,
+): string =>
+  generation === undefined
+    ? stored(out, slug, extension)
+    : path.join(out, `${slug}.${generation}${extension}`);
 
 /** The cooked entries, then the row with its license text, credit and provenance. */
 async function uploadRow(
@@ -381,9 +394,9 @@ async function uploadRow(
 /** Uploads what `--build` stored for one slug: its cooked entries, then the row. */
 async function uploadStored(out: string, row: ISeedRow, operator: IOperator): Promise<string> {
   const [glb, picture, cooked] = await Promise.all([
-    readFile(stored(out, row.slug, ".glb")),
-    readFile(stored(out, row.slug, ".png")),
-    readFile(stored(out, row.slug, ".cook.json"), "utf8").then(
+    readFile(generated(out, row.slug, row.generation, ".glb")),
+    readFile(generated(out, row.slug, row.generation, ".png")),
+    readFile(generated(out, row.slug, row.generation, ".cook.json"), "utf8").then(
       (text) => JSON.parse(text) as ICookedBundle[],
     ),
   ]);
@@ -413,6 +426,13 @@ async function uploadBuilds(
     const row = JSON.parse(await readFile(path.join(out, name), "utf8")) as ISeedRow;
     if (only !== undefined && !only.has(row.slug)) continue;
     if (live.has(row.slug) && !replace) continue;
+    if (replace && !(await isStored(out, row.slug, true))) {
+      failed += 1;
+      console.error(
+        `FAIL ${row.slug}: no bundle built by the current converter to replace the live row with`,
+      );
+      continue;
+    }
     if (!(await isStored(out, row.slug))) continue;
     try {
       const id = await uploadStored(out, row, operator);
@@ -429,10 +449,18 @@ async function uploadBuilds(
   if (failed > 0) process.exitCode = 1;
 }
 
-/** A `--build` run already finished this slug: its row, preview, GLB and cooked entries are stored. */
-async function isStored(out: string, slug: string): Promise<boolean> {
-  const files = [".json", ".png", ".glb", ".cook.json"].map((extension) =>
-    stored(out, slug, extension),
+/** A `--build` run already finished this slug: its manifest points at a complete generation of files. */
+export async function isStored(
+  out: string,
+  slug: string,
+  requireCurrentConverter = false,
+): Promise<boolean> {
+  const row = JSON.parse(
+    await readFile(stored(out, slug, ".json"), "utf8").catch(() => "null"),
+  ) as { converter?: string; generation?: string } | null;
+  if (row === null) return false;
+  const files = [".png", ".glb", ".cook.json"].map((extension) =>
+    generated(out, slug, row.generation, extension),
   );
   const present = await Promise.all(
     files.map((file) =>
@@ -443,12 +471,13 @@ async function isStored(out: string, slug: string): Promise<boolean> {
     ),
   );
   if (!present.every(Boolean)) return false;
-  const row = JSON.parse(await readFile(stored(out, slug, ".json"), "utf8")) as {
-    converter?: string;
-  };
   if (row.converter === CONVERTER) return true;
+  // `--replace` must not publish an older converter's GLB, even one whose glass looks fine.
+  if (requireCurrentConverter) return false;
   // A result from an earlier converter stands unless its glass came out opaque: that one is rebuilt.
-  return opaqueGlassMaterial(await readFile(stored(out, slug, ".glb"))) === undefined;
+  return (
+    opaqueGlassMaterial(await readFile(generated(out, slug, row.generation, ".glb"))) === undefined
+  );
 }
 
 interface IStore {
@@ -476,10 +505,12 @@ async function storeOne(
   const picture = await preview.render(glb);
   if (!picture) throw new Error("no preview could be drawn");
   const prompt = promptOf(item, size, triangles);
+  const generation = createHash("sha256").update(glb).digest("hex").slice(0, 16);
   const row: ISeedRow = {
     bytes: glb.byteLength,
     converter: CONVERTER,
     credit: creditOf(item),
+    generation,
     licenseBase64: Buffer.from(built.license).toString("base64"),
     package: item.package,
     prompt,
@@ -489,13 +520,17 @@ async function storeOne(
     tags: tagsOf(item, prompt),
     triangles,
   };
-  await writeFile(stored(out, slug, ".png"), picture);
-  await writeFile(stored(out, slug, ".json"), JSON.stringify(row));
-  await writeFile(stored(out, slug, ".glb"), glb);
+  // All files of one generation first, then the manifest rename publishes them atomically: an interrupted
+  // rebuild never leaves a cook from other GLB bytes looking complete.
+  await writeFile(generated(out, slug, generation, ".png"), picture);
+  await writeFile(generated(out, slug, generation, ".glb"), glb);
   // One key: the cook a project with no Basis textures of its own reads. A project that ships its own
   // cooks the other key once on first use (PRD-1055).
   const cooked = cook ? await cookModel(slug, glb, { keys: "first", pipeline }) : [];
-  if (cook) await writeFile(stored(out, slug, ".cook.json"), JSON.stringify(cooked));
+  if (cook) await writeFile(generated(out, slug, generation, ".cook.json"), JSON.stringify(cooked));
+  const manifest = stored(out, slug, ".json");
+  await writeFile(`${manifest}.tmp`, JSON.stringify(row));
+  await rename(`${manifest}.tmp`, manifest);
   return { cooked, glb, picture, row };
 }
 
@@ -620,7 +655,7 @@ async function main(): Promise<void> {
       const slug = slugOf(item);
       const started = Date.now();
       try {
-        if (buildOnly && (await isStored(out, slug))) continue;
+        if (buildOnly && (await isStored(out, slug, replace))) continue;
         const { cooked, glb, picture, row } = await storeOne(item, {
           cook,
           out,
