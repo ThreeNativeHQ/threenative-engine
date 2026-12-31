@@ -15,7 +15,7 @@
  * another machine and the desktop only uploads what it stored.
  */
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { access, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -422,27 +422,45 @@ async function uploadBuilds(
     : undefined;
   let uploaded = 0;
   let failed = 0;
+  const fail = (slug: string, error: unknown) => {
+    failed += 1;
+    console.error(
+      `FAIL ${slug}: ${error instanceof Error ? error.message.slice(0, 400) : String(error)}`,
+    );
+  };
+  if (replace && only !== undefined) {
+    // Every requested slug is checked and uploaded from one manifest read: a missing or stale bundle fails.
+    for (const slug of [...only].sort()) {
+      try {
+        const row = JSON.parse(
+          await readFile(stored(out, slug, ".json"), "utf8").catch(() => {
+            throw new Error("no stored bundle to replace the live row with");
+          }),
+        ) as ISeedRow;
+        if (row.converter !== CONVERTER)
+          throw new Error("no bundle built by the current converter to replace the live row with");
+        const id = await uploadStored(out, row, operator);
+        uploaded += 1;
+        console.info(`[${uploaded + failed}/${only.size}] ${slug} ${id}`);
+      } catch (error) {
+        fail(slug, error);
+      }
+    }
+    console.info(`uploaded ${uploaded}, ${failed} failed of ${only.size} rows in ${out}`);
+    if (failed > 0) process.exitCode = 1;
+    return;
+  }
   for (const name of names) {
     const row = JSON.parse(await readFile(path.join(out, name), "utf8")) as ISeedRow;
     if (only !== undefined && !only.has(row.slug)) continue;
-    if (live.has(row.slug) && !replace) continue;
-    if (replace && !(await isStored(out, row.slug, true))) {
-      failed += 1;
-      console.error(
-        `FAIL ${row.slug}: no bundle built by the current converter to replace the live row with`,
-      );
-      continue;
-    }
+    if (live.has(row.slug)) continue;
     if (!(await isStored(out, row.slug))) continue;
     try {
       const id = await uploadStored(out, row, operator);
       uploaded += 1;
       console.info(`[${uploaded + failed}/${names.length}] ${row.slug} ${id}`);
     } catch (error) {
-      failed += 1;
-      console.error(
-        `FAIL ${row.slug}: ${error instanceof Error ? error.message.slice(0, 400) : String(error)}`,
-      );
+      fail(row.slug, error);
     }
   }
   console.info(`uploaded ${uploaded}, ${failed} failed of ${names.length} rows in ${out}`);
@@ -505,7 +523,8 @@ async function storeOne(
   const picture = await preview.render(glb);
   if (!picture) throw new Error("no preview could be drawn");
   const prompt = promptOf(item, size, triangles);
-  const generation = createHash("sha256").update(glb).digest("hex").slice(0, 16);
+  // Unique per attempt: a rebuild never writes into the generation the live manifest points at.
+  const generation = randomBytes(8).toString("hex");
   const row: ISeedRow = {
     bytes: glb.byteLength,
     converter: CONVERTER,
@@ -529,8 +548,9 @@ async function storeOne(
   const cooked = cook ? await cookModel(slug, glb, { keys: "first", pipeline }) : [];
   if (cook) await writeFile(generated(out, slug, generation, ".cook.json"), JSON.stringify(cooked));
   const manifest = stored(out, slug, ".json");
-  await writeFile(`${manifest}.tmp`, JSON.stringify(row));
-  await rename(`${manifest}.tmp`, manifest);
+  const temporary = `${manifest}.${generation}.tmp`;
+  await writeFile(temporary, JSON.stringify(row));
+  await rename(temporary, manifest);
   return { cooked, glb, picture, row };
 }
 
