@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { makeTempDir } from "../../test-support/temp-dir.js";
 import { type AssetPipeline, cookModel } from "../lib/cook-model.js";
 import {
   creditOf,
@@ -130,7 +130,7 @@ describe("SimReady seed rows (PRD-1055)", () => {
   });
 
   it("stores a slug only while its manifest's generation is complete and its converter current", async () => {
-    const out = await mkdtemp(path.join(tmpdir(), "tn-simready-out-"));
+    const out = await makeTempDir("tn-simready-out-");
     const slug = "simready-kitchenware-kettle-p01";
     const text = new TextEncoder().encode(JSON.stringify({ materials: [{ name: "paint" }] }));
     const glb = new Uint8Array(20 + ((text.length + 3) & ~3)).fill(0x20);
