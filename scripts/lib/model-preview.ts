@@ -154,25 +154,32 @@ export async function openModelPreview(): Promise<IModelPreview> {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   const port = typeof address === "object" && address !== null ? address.port : 0;
-  let browser: Browser | undefined;
+  const launch = async (): Promise<Browser> => {
+    try {
+      return await chromium.launch({
+        // No GPU here: Chromium's WebGL runs on SwiftShader, and a container runs as root.
+        args: [
+          "--no-sandbox",
+          "--use-gl=angle",
+          "--use-angle=swiftshader",
+          "--enable-unsafe-swiftshader",
+        ],
+        headless: true,
+      });
+    } catch (error) {
+      throw new Error(
+        `TN_PREVIEW_UNAVAILABLE: Chromium could not start (${error instanceof Error ? error.message : String(error)}); run \`pnpm exec playwright install chromium\`.`,
+      );
+    }
+  };
+  let held: Browser;
   try {
-    browser = await chromium.launch({
-      // No GPU here: Chromium's WebGL runs on SwiftShader, and a container runs as root.
-      args: [
-        "--no-sandbox",
-        "--use-gl=angle",
-        "--use-angle=swiftshader",
-        "--enable-unsafe-swiftshader",
-      ],
-      headless: true,
-    });
+    held = await launch();
   } catch (error) {
-    server.close();
-    throw new Error(
-      `TN_PREVIEW_UNAVAILABLE: Chromium could not start (${error instanceof Error ? error.message : String(error)}); run \`pnpm exec playwright install chromium\`.`,
-    );
+    // A failed start must not leave the preview server listening and the process alive.
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    throw error;
   }
-  const held = browser;
   const draw = async (page: Page): Promise<Uint8Array | undefined> => {
     await page.goto(`http://127.0.0.1:${port}/`, { timeout: TIMEOUT_MS });
     await page.waitForFunction("window.__tnPreview !== undefined", null, { timeout: TIMEOUT_MS });
@@ -200,21 +207,31 @@ export async function openModelPreview(): Promise<IModelPreview> {
     },
     render: async (glb) => {
       model = glb;
-      // `browser.newPage` opens its own context, so the next model never comes from this one's cache.
-      const page = await held
-        .newPage({ viewport: { height: SIZE, width: SIZE } })
-        .catch(() => undefined);
-      if (page === undefined) return undefined;
-      try {
-        return await draw(page);
-      } catch (error) {
-        console.info(
-          `TN_PREVIEW_FAILED: ${error instanceof Error ? error.message : String(error)}`,
-        );
-        return undefined;
-      } finally {
-        await page.close().catch(() => undefined);
+      for (let tries = 0; tries < 2; tries += 1) {
+        // A crashed renderer closes the browser, and every later newPage would fail: relaunch it.
+        if (!held.isConnected()) held = await launch();
+        // `browser.newPage` opens its own context, so the next model never comes from this one's cache.
+        const page = await held
+          .newPage({ viewport: { height: SIZE, width: SIZE } })
+          .catch((error) => {
+            console.info(
+              `TN_PREVIEW_FAILED: newPage: ${error instanceof Error ? error.message : String(error)}`,
+            );
+            return undefined;
+          });
+        if (page === undefined) continue;
+        try {
+          return await draw(page);
+        } catch (error) {
+          console.info(
+            `TN_PREVIEW_FAILED: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          if (held.isConnected()) return undefined;
+        } finally {
+          await page.close().catch(() => undefined);
+        }
       }
+      return undefined;
     },
   };
 }

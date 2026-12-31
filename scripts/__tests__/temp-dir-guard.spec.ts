@@ -15,6 +15,10 @@ const allowedProductionCreators = new Map<string, string>([
     "The character-asset archive extracts into a sibling scratch directory renamed into the cache and removed in finally.",
   ],
   [
+    "scripts/simready/seed.ts",
+    "The SimReady seeder downloads and converts one package in one scratch folder and removes it in finally.",
+  ],
+  [
     "scripts/bench-lightmap-backends.ts",
     "The lightmap benchmark compiles the CUDA kernel into one cold cache directory and removes it in finally.",
   ],
