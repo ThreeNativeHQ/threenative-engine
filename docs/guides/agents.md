@@ -109,7 +109,7 @@ flags. With nothing installed, each one starts from npm at the version the engin
 | Server | Package | Start it with nothing installed |
 | --- | --- | --- |
 | `threenative-engine` | `threenative-engine-mcp` | `npx -y threenative-engine-mcp@0.2.45` (with the manifest above) |
-| `threenative-assets` | `threenative-asset-mcp` | `npx -y threenative-asset-mcp@0.24.1` |
+| `threenative-assets` | `threenative-asset-mcp` | `npx -y threenative-asset-mcp@0.24.2` |
 | `threenative-sculpt` | `threenative-sculpt-mcp` | `npx -y threenative-sculpt-mcp@0.2.4` |
 | `threenative-animation` | `threenative-animation-mcp` | `npx -y threenative-animation-mcp@0.1.42` |
 | `threenative-terrain` | `@threenative/terrain` | `npx -y -p @threenative/terrain@0.1.41 terrain` |
