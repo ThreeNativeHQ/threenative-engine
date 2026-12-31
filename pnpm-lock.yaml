@@ -1522,8 +1522,8 @@ importers:
         specifier: 'catalog:'
         version: 0.9.14(three@0.188.0(patch_hash=bd7f27173695a777d585013c18a40e8d3d75d86709ceab24cc0fca25224a1a7d))
       threenative-asset-mcp:
-        specifier: 0.24.1
-        version: 0.24.1(@threenative/playtest@packages+playtest)(@types/node@20.19.43)(playwright@1.62.1)(three@0.188.0(patch_hash=bd7f27173695a777d585013c18a40e8d3d75d86709ceab24cc0fca25224a1a7d))
+        specifier: 0.24.2
+        version: 0.24.2(@threenative/playtest@packages+playtest)(@types/node@20.19.43)(playwright@1.62.1)(three@0.188.0(patch_hash=bd7f27173695a777d585013c18a40e8d3d75d86709ceab24cc0fca25224a1a7d))
       threenative-sculpt-mcp:
         specifier: 0.2.4
         version: 0.2.4(@types/node@20.19.43)
@@ -4793,8 +4793,8 @@ packages:
   three@0.188.0:
     resolution: {integrity: sha512-GaivmqgAanchd5Jcw3qV2BY6HwWjkJsYDIuG7MHFNAiVFqrJJjgUtZR+wfCNNIfoWb7pFGcI5nywzfeyvCamYg==}
 
-  threenative-asset-mcp@0.24.1:
-    resolution: {integrity: sha512-78j0UgSMEk1ESusSQdiftxW03O1V4wy2T9RMPWPKelmladSpSxsLfNIufRCe2E3oetHQW4mV3Ptep57dm0yL5Q==}
+  threenative-asset-mcp@0.24.2:
+    resolution: {integrity: sha512-D8B4wiPVfLlqM3xA+joM0a4nwXVCNPl4eGfFIu5FNBMG5CwmGMCMHQbP9QfHWMrcYqBENmPp8RouP2oXq0yxBg==}
     engines: {node: '>=20.19.0'}
     hasBin: true
     peerDependencies:
@@ -7603,7 +7603,7 @@ snapshots:
 
   three@0.188.0(patch_hash=bd7f27173695a777d585013c18a40e8d3d75d86709ceab24cc0fca25224a1a7d): {}
 
-  threenative-asset-mcp@0.24.1(@threenative/playtest@packages+playtest)(@types/node@20.19.43)(playwright@1.62.1)(three@0.188.0(patch_hash=bd7f27173695a777d585013c18a40e8d3d75d86709ceab24cc0fca25224a1a7d)):
+  threenative-asset-mcp@0.24.2(@threenative/playtest@packages+playtest)(@types/node@20.19.43)(playwright@1.62.1)(three@0.188.0(patch_hash=bd7f27173695a777d585013c18a40e8d3d75d86709ceab24cc0fca25224a1a7d)):
     dependencies:
       '@gltf-transform/core': 4.4.2
       '@gltf-transform/extensions': 4.4.2
