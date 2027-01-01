@@ -127,6 +127,26 @@ void paletteLifetime() {
     rigs[0]->setVisible(true);
     camera.position.z = -20;
     prepare();
+    // The upload compares versions, not bytes. A scene that gains and loses an object every frame makes its palettes
+    // new every frame, and a moved pose must still read as a new version (a busy battle froze its crowd).
+    Object3D spark;
+    std::vector<float> bytes;
+    uint64_t version = 0;
+    for (int frame = 0; frame < 6; ++frame) {
+        if (frame % 2) scene.remove(spark);
+        else scene.add(spark);
+        for (auto& bone : bones) bone->position.x += 0.25;
+        prepare();
+        const auto batch = std::find_if(database.drawn().begin(), database.drawn().end(),
+                                        [](const DrawItem& item) { return item.boneMatrices && item.boneStride; });
+        CHECK(batch != database.drawn().end());
+        if (batch == database.drawn().end()) break;
+        CHECK(*batch->boneMatrices != bytes);
+        CHECK(batch->boneVersion != version);
+        bytes = *batch->boneMatrices;
+        version = batch->boneVersion;
+    }
+    scene.remove(spark);
     CHECK(database.diagnostics().empty());
 }
 

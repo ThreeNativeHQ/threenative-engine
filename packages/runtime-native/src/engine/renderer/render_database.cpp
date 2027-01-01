@@ -1927,6 +1927,9 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
             if (!held || held->bones() != bones || held->capacity() < g.size()) {
                 held = std::make_unique<SkinnedPalette>(bones, g.size(), false);
                 ++paletteBuilds_;
+                // A new palette counts its writes from zero. A scene that changes every frame makes one every frame, and each
+                // ends at the same count: without this the upload takes its new poses for the ones the GPU holds.
+                if (slot < paletteVersionCaches_.size()) paletteVersionCaches_[slot].writes = ~uint32_t(0);
             }
             palette = held.get();
             palette->begin();
