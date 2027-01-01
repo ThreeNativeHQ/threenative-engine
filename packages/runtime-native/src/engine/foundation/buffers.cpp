@@ -28,6 +28,11 @@ BufferStore::BufferStore(Scalar scalar, uint64_t count) : scalar_(scalar) {
 }
 
 void BufferStore::mergeUpdateRange(uint64_t start, uint64_t count) {
+    // A range that the list already covers adds nothing. Without this, two slots that do not touch grow the list on
+    // each write of a set that is not drawn.
+    // ponytail: linear search, sorted intervals if a set ever holds thousands of separate slots
+    for (const UpdateRange& range : ranges_)
+        if (start >= range.start && start + count <= range.start + range.count) return;
     if (ranges_.empty()) {
         ranges_.push_back({start, count});
         return;

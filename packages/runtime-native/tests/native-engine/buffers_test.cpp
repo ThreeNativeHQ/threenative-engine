@@ -70,6 +70,14 @@ void lease() {
     CHECK(store.updateRanges()[1].start == 10 && store.updateRanges()[1].count == 2);
     store.clearUpdateRanges();
     CHECK(store.updateRanges().empty());
+
+    // Two slots that do not touch, written again and again: a game updates instance 2 and instance 0 in each picture.
+    for (int i = 0; i < 1000; ++i) {
+        store.mergeUpdateRange(2, 1);
+        store.mergeUpdateRange(0, 1);
+    }
+    CHECK(store.updateRanges().size() == 2);
+    store.clearUpdateRanges();
 }
 
 void views() {

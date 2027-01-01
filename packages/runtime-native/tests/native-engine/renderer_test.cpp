@@ -4864,6 +4864,12 @@ void mainInstanceFrustumCull() {
         CHECK(renderer.lastFrame().triangles == output + 200);
         CHECK(renderer.lastFrame().instanceCopies == 0);
 
+        // The draw that uploads a written set also empties its update ranges.
+        matrices.mergeUpdateRange(0, 16);
+        matrices.needsUpdate();
+        renderer.render({&item, 1}, frontCam, lights, {0, 0, 0, 1});
+        CHECK(matrices.updateRanges().empty());
+
         // Moving through a batch changes its visible prefix, not its GPU allocation.
         CameraState midway = frontCam;
         midway.matrixWorld[14] = -10;
