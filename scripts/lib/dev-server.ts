@@ -3,6 +3,7 @@
 // dependency, a bad flag) left the other four polling a closed port until their deadline ran out —
 // 90 to 240 seconds of a lane spent waiting for a process that had already exited.
 import type { ChildProcess } from "node:child_process";
+import { createServer } from "node:net";
 
 /** How long a server gets to answer, and what to call it when it does not. */
 export interface IDevServerWait {
@@ -81,4 +82,21 @@ export async function waitForServer(wait: IDevServerWait): Promise<void> {
     "TN_DEV_SERVER_TIMEOUT",
     `${label} did not answer at ${wait.url} within ${timeoutMs}ms (last: ${lastError}).${suffix}`,
   );
+}
+
+/** Reserves an ephemeral loopback TCP port and releases it so a dev server can bind it. */
+export async function freePort(errorMessage = "no port"): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  const address = server.address();
+  await new Promise<void>((resolve, reject) =>
+    server.close((error) => (error ? reject(error) : resolve())),
+  );
+  if (address === null || typeof address === "string") {
+    throw new Error(errorMessage);
+  }
+  return address.port;
 }

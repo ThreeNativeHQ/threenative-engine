@@ -12,6 +12,7 @@ import {
   fuseCapabilityRanks,
   loadCapabilityModel2Vec,
 } from "./capability-search-model2vec.js";
+import { isRecord } from "./lib/utils.js";
 
 /**
  * Replay the same frozen queries on the pinned baseline and the candidate. Keep each arm's
@@ -156,10 +157,6 @@ export interface ILiveArm {
 
 const KINDS: readonly GoldKind[] = ["exact-symbol", "mechanic", "request"];
 const SPLITS: readonly GoldSplit[] = ["dev", "heldout"];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function metadataError(message: string): Error {
   return new Error(`TN_CAPABILITY_SEARCH_GOLD: ${message}`);

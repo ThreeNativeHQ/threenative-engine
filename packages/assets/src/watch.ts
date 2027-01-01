@@ -1,6 +1,7 @@
 import { type FSWatcher, watch } from "node:fs";
 import { stat } from "node:fs/promises";
 import path from "node:path";
+import { DEFAULT_SOURCE } from "./compile-rows.js";
 import { messageOf } from "./compile-types.js";
 import {
   type IAssetCompileOptions,
@@ -70,7 +71,6 @@ export interface IAssetWatchHandle {
   close(): void;
 }
 
-const DEFAULT_SOURCE = "assets";
 const DEFAULT_DEBOUNCE_MS = 100;
 
 export function watchAssets(options: IAssetWatchOptions = {}): IAssetWatchHandle {

@@ -1,3 +1,5 @@
+import { isRecord } from "../lib/utils.js";
+
 export type DirtyRatio = 0 | 0.1 | 1;
 export type Hierarchy = "deep" | "flat";
 /**
@@ -66,10 +68,6 @@ export interface IKernelDecision {
 
 const UINT32_MAX = 0xffff_ffff;
 const DEEP_CHAIN_LENGTH = 64;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
 
 const WORKLOAD_CONFIG_KEYS = new Set([
   "dirtyRatio",
