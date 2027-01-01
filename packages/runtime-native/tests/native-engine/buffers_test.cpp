@@ -78,6 +78,12 @@ void lease() {
     }
     CHECK(store.updateRanges().size() == 2);
     store.clearUpdateRanges();
+
+    // A list that no draw empties stops at its limit: one range covers all of it.
+    for (int i = 0; i <= 4096; ++i) store.mergeUpdateRange(i * 2, 1);
+    CHECK(store.updateRanges().size() == 1);
+    CHECK(store.updateRanges()[0].start == 0 && store.updateRanges()[0].count == 8193);
+    store.clearUpdateRanges();
 }
 
 void views() {

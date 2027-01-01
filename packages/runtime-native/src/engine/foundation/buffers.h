@@ -181,6 +181,9 @@ private:
     uint32_t leases_ = 0;
     uint32_t version_ = 0;
     uint32_t gpuReleases_ = 0;
+    // More separate ranges than this is a fault, not a workload: each web upload copies the whole list.
+    static constexpr size_t kMaxUpdateRanges = 4096;
+    void collapseUpdateRanges();
     mutable std::vector<UpdateRange> ranges_;
     mutable bool dirtyAll_ = true;
     mutable std::vector<UpdateRange> dirtyByteRanges_;
