@@ -1,6 +1,7 @@
 import { type FSWatcher, watch } from "node:fs";
 import { stat } from "node:fs/promises";
 import path from "node:path";
+import { messageOf } from "./compile-types.js";
 import {
   type IAssetCompileOptions,
   type IAssetCookOptions,
@@ -71,10 +72,6 @@ export interface IAssetWatchHandle {
 
 const DEFAULT_SOURCE = "assets";
 const DEFAULT_DEBOUNCE_MS = 100;
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export function watchAssets(options: IAssetWatchOptions = {}): IAssetWatchHandle {
   const { debounceMs, onChange, ...compileOverrides } = options;

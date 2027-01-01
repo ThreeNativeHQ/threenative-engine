@@ -2672,7 +2672,6 @@
 "pause(): void",
 "resume(): void",
 "setCamera(camera: Object3D): void",
-"reparent(camera: Object3D): void",
 "async unlock(): Promise<void>",
 "play(buffer: AudioBuffer, options: IAudioPlayOptions = {}): ThreeAudio",
 "playAt( buffer: AudioBuffer, source: Object3D | Vector3, options: IAudioPlayOptions = {}, ): PositionalAudio",

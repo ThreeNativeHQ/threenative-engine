@@ -3,6 +3,7 @@ import { EXTTextureWebP, KHRTextureBasisu } from "@gltf-transform/extensions";
 import { getTextureColorSpace, listTextureInfo, listTextureSlots } from "@gltf-transform/functions";
 import { KHR_DF_MODEL_UASTC, read as readKTX2 } from "ktx-parse";
 import { PNG } from "pngjs";
+import { messageOf } from "../compile-types.js";
 import { EXTTextureAstc, isRawAstc } from "../gltf-io.js";
 import { textureStats } from "../health.js";
 import {
@@ -649,10 +650,6 @@ async function encodeJpegCandidate(
 
 function gpuBytes(width: number, height: number, codec: string): number {
   return Math.round(width * height * (GPU_BYTES_PER_PIXEL[codec] ?? 4) * MIP_FACTOR);
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**

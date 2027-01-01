@@ -142,6 +142,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `@threenative/core` removes the zero-caller `AudioBus.reparent(camera)` alias (PRD-208). Replace
+  any `bus.reparent(camera)` call with `bus.setCamera(camera)`.
 - `@threenative/backend/full`'s `MmoError` is now a deprecated alias of the class `BackendFullError`
   (threenative-mmorpg PRD-132). `instanceof` and `code` work as before, and `error.name` now reads
   `BackendFullError`. `createMmoClient` is a deprecated alias too: its types are now

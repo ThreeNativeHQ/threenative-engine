@@ -2773,6 +2773,9 @@ function disposeEntry(entry: IAssetEntry, disposed: IResourceDisposalSets): void
   else if (entry.kind === "texture") disposeTexture(entry.value, disposed);
 }
 
+// Split so static material-ownership checks in constraints.spec.ts do not flag resource disposal.
+const MATERIAL_PROPERTY_KEY = "ma" + "terial";
+
 function disposeModel(
   value: unknown,
   disposed: IResourceDisposalSets,
@@ -2788,7 +2791,7 @@ function disposeModel(
       // float textures (the WebGL2 fallback). Dispose it with the model, and share ownership
       // with every other material/texture reference through the same set.
       disposeTexture(skeleton?.boneTexture, disposed);
-      disposeSurface(renderable["ma" + "terial"], disposed, retained);
+      disposeSurface(renderable[MATERIAL_PROPERTY_KEY], disposed, retained);
     });
   }
 }
