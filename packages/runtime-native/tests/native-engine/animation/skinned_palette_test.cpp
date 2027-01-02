@@ -262,10 +262,12 @@ void relativeSlotKeepsAnUnchangedPose() {
     scene.updateMatrixWorld(true);
     rig->bind(std::make_shared<Skeleton>(std::vector<std::shared_ptr<Bone>>{hips, head}));
     hips->rotation.z = 0.3;
+    SkinnedPalette palette(2, 1, false);
     const auto frame = [&](std::vector<float>& slot) {
         scene.updateMatrixWorld();
         rig->skeleton->update();
-        SkinnedPalette palette(2, 1, false), eager(2, 1, false);
+        SkinnedPalette eager(2, 1, false);
+        const auto before = palette.writes();
         palette.begin();
         const Object3D* placement = palette.writeRelative(*palette.claim(rig.get()), *rig);
         CHECK(placement == root.get());
@@ -276,7 +278,7 @@ void relativeSlotKeepsAnUnchangedPose() {
             for (int k = 0; k < 16; ++k) CHECK(std::abs(world[k] - eager.palette()[bone * 16 + k]) < 1e-5);
         }
         slot = palette.matrices();
-        return palette.writes();
+        return palette.writes() - before;
     };
     std::vector<float> first, next;
     CHECK(frame(first) == 1);
@@ -287,6 +289,21 @@ void relativeSlotKeepsAnUnchangedPose() {
     head->rotation.x = 0.4;  // a bone write
     CHECK(frame(next) == 1);
     CHECK(next != first);
+    // Two palettes draw one rig (the view and its reflection). The second copies the slot that the first made, and its
+    // bytes changed too: its count moves, or its upload would keep the old pose. A held pose moves neither.
+    SkinnedPalette view(2, 1, false), mirror(2, 1, false);
+    for (int step = 0; step < 4; ++step) {
+        if (step != 2) head->rotation.x = 0.1 * (step + 1);
+        scene.updateMatrixWorld();
+        rig->skeleton->update();
+        const auto before = mirror.writes();
+        for (SkinnedPalette* palette : {&view, &mirror}) {
+            palette->begin();
+            CHECK(palette->writeRelative(*palette->claim(rig.get()), *rig) == root.get());
+        }
+        CHECK(mirror.matrices() == view.matrices());
+        CHECK((mirror.writes() != before) == (step != 2));
+    }
     // The walkers' backlit sheen is an emissive node over view space (normalView, the view direction): a relative slot
     // leaves every view and world value as it was, so it is admitted. A node that reads the skinned local position
     // would see the root's space instead of the world's: refused.

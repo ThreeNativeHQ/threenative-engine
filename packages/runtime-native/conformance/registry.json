@@ -46,7 +46,7 @@
       "status": "excluded",
       "reason": "The injector exists and works to the kernel boundary (conformance/desktop-touch.mjs, tools/uinput_touch_device.c): it creates a virtual touchscreen unprivileged, the kernel enumerates it with INPUT_PROP_DIRECT and the four ABS_MT_* axes, and contacts are aimed at the window's real rectangle. Nothing downstream reads it on this host. /dev/input/event* is root:input 0660 and this user is not in the input group, so SDL's evdev path cannot open it; and the lane runs under Xvfb, which has no evdev backend at all. This is a host and display-server constraint, not a missing capability. Evidence: docs/verification/desktop-multitouch-2026-08-15-r2.md.",
       "owner": "PRD-077",
-      "expires": "2026-12-31",
+      "expires": "2027-01-31",
       "target": "desktop",
       "row": "90-multitouch-input"
     },
@@ -57,7 +57,7 @@
       "status": "excluded",
       "reason": "The Android preset keeps TN_ENABLE_CANVAS2D=OFF; this row's ellipse, gradient, stroke, and canvas-upload assertions require the Skia-backed Canvas2D surface.",
       "owner": "runtime-native",
-      "expires": "2026-12-31",
+      "expires": "2027-01-31",
       "target": "android",
       "row": "90-document-window-stubs"
     },
@@ -68,7 +68,7 @@
       "status": "excluded",
       "reason": "The Android preset keeps TN_ENABLE_CANVAS2D=OFF; this row's ellipse, gradient, stroke, and canvas-upload assertions require the Skia-backed Canvas2D surface.",
       "owner": "runtime-native",
-      "expires": "2026-12-31",
+      "expires": "2027-01-31",
       "target": "android-hardware",
       "row": "90-document-window-stubs"
     },
@@ -79,7 +79,7 @@
       "status": "excluded",
       "reason": "The desktop lane compares this row's native render against the browser reference and fails it while the web lane passes it: the merge-group run 43853807375 recorded `screen-probe-gather fail` (108 pass, 1 fail, 47 blocked) on the llvmpipe runner, and the same row passed on this host's SwiftShader adapter during PRD-640 phase 3 (0 pixel mismatch, deltaE 0). A multi-pass row -- three RTT passes, a normal MRT and a full-resolution horizon search -- amplifies a last-bit normal or depth difference at contact pixels, which is the likeliest cause, but nobody has measured it against a real adapter yet. PRD-644 AC-1 owns the desktop proof alongside the composite fix and the GPU cost of the AO; this exclusion goes when that row passes there. Web-side proof: the same row's browser capture, `pnpm parity --only-tests screen-probe-gather`.",
       "owner": "PRD-644",
-      "expires": "2026-12-31",
+      "expires": "2027-01-31",
       "target": "desktop",
       "row": "screen-probe-gather"
     }

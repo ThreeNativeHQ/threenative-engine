@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import * as ts from "typescript";
+import { isRecord } from "./lib/utils.js";
 import { publicWorkspacePackagesWithExports, workspacePackages } from "./workspace-packages.js";
 
 export interface ICapabilityExport {
@@ -422,10 +423,6 @@ export function missingDocTags(entry: IManifestEntry | undefined): readonly DocT
 
 interface ICapabilityManifestPackageEntry {
   readonly package?: unknown;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 async function manifestPackageNames(root: string): Promise<ReadonlySet<string>> {

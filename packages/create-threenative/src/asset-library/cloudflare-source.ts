@@ -40,6 +40,8 @@ const KAWAII_KIND = "cloud-fable-kawaii";
 const KAWAII_LABEL = "Kawaii Dioramas";
 const KAWAII_META =
   /^(.+?)\. (.*) \(([a-z-]+); fable-kawaii; ([\d.]+)m; ([a-z,-]*); ([a-z,-]*)\)$/su;
+/** PRD-1055: `Caption (Food; simready; 0.1 x 0.1 x 0.2 m; …)`, as scripts/simready/seed.ts writes it. */
+const SIMREADY_META = /\s*\(([^;)]+); simready; [^)]*\)$/u;
 const kawaiiMeta = (item: IPublicCatalogItem) =>
   item.slug.startsWith("kawaii-") ? KAWAII_META.exec(item.prompt) : null;
 const titleCase = (id: string, join: string) =>
@@ -117,6 +119,7 @@ function categoryForSlug(slug: string): string {
 function displayNameFor(item: IPublicCatalogItem): string {
   // Asset Library prompts carry trailing ` (Category; kind; ...)` metadata; keep the readable title.
   const stripped = item.prompt
+    .replace(SIMREADY_META, "")
     .replace(
       /\s*\([^)]*\b(?:tree|cover|debris|rock|city|station|frontier|pickup|mechanism|rail|sports|logistics|workshop|tavern|stylized|dungeon|village|toybox)\b[^)]*\)$/iu,
       "",
@@ -199,7 +202,7 @@ function toAssetElement(item: IPublicCatalogItem): IAssetElement {
   }
   return {
     bake: `asset_download({ provider: "threenative", id: "${item.id}", slug: "${item.slug}" })`,
-    category: categoryForSlug(item.slug),
+    category: SIMREADY_META.exec(item.prompt)?.[1] ?? categoryForSlug(item.slug),
     collection: SHARED_ASSETS,
     id: item.slug,
     kind: "cloud",

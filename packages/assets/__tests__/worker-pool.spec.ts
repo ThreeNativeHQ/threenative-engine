@@ -273,4 +273,41 @@ describe("asset worker pool failure settling", () => {
       vi.doUnmock("node:worker_threads");
     }
   });
+
+  it("starts a worker only for a job, and stops none that still loads", async () => {
+    // V8 aborts the whole process when a worker is terminated while its modules load.
+    vi.resetModules();
+    const created: FakeWorker[] = [];
+    class FakeWorker extends EventEmitter {
+      stopped = false;
+      constructor() {
+        super();
+        created.push(this);
+      }
+      postMessage(): void {}
+      terminate(): Promise<number> {
+        this.stopped = true;
+        return Promise.resolve(1);
+      }
+    }
+    vi.doMock("node:worker_threads", async (importOriginal) => ({
+      ...(await importOriginal<typeof WorkerThreads>()),
+      Worker: FakeWorker,
+    }));
+    try {
+      const { createPassPool } = await import("../src/worker-pool.js");
+      const pool = createPassPool(4, [], process.cwd());
+      expect(created).toHaveLength(0);
+      const job = pool.run("a.bin", Buffer.from("a")).catch((error: Error) => error.message);
+      expect(created).toHaveLength(1);
+      const disposal = pool.dispose();
+      expect(await job).toContain("TN_ASSETS_POOL_DISPOSED");
+      expect(created[0]?.stopped).toBe(false);
+      created[0]?.emit("message", { loaded: true });
+      await disposal;
+      expect(created[0]?.stopped).toBe(true);
+    } finally {
+      vi.doUnmock("node:worker_threads");
+    }
+  });
 });

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createCanvas } from "@napi-rs/canvas";
+import sharp from "sharp";
 import { Box3, type BufferGeometry, type Group, type Mesh, type MeshStandardMaterial } from "three";
 import Arbor, { type IArborPart, type IArborPreset, type IArborTree } from "../vendor/arbor.js";
 import ForestKit, {
@@ -35,6 +36,15 @@ import {
   frontierAccent,
   frontierModules,
 } from "./frontier.js";
+import {
+  type IBakeGroundOptions,
+  buildGround,
+  buildGroundTexture,
+  groundBiomes,
+  groundKind,
+  groundModules,
+  resolveGround,
+} from "./ground.js";
 import {
   type IBakeLogisticsOptions,
   buildLogistics,
@@ -798,6 +808,7 @@ export type EnvironmentKind =
   | "tavern"
   | "meadow"
   | typeof narvaKind
+  | typeof groundKind
   | "desert-courtyard"
   | typeof cargoShipKind;
 
@@ -841,6 +852,7 @@ const KINDS: readonly EnvironmentKind[] = [
   courtyardId,
   cargoShipKind,
   narvaKind,
+  groundKind,
 ];
 
 /**
@@ -1031,6 +1043,16 @@ export function environmentElements(filter: IEnvironmentFilter = {}): IEnvironme
       bake: `bakeNarva({ module: "${narvaKind}-${id}", out: "assets/narva" })`,
     }),
   );
+  const ground = groundModules().map(
+    ({ id, name, category }): IEnvironmentElement => ({
+      id: `${groundKind}-${id}`,
+      name,
+      kind: groundKind,
+      biomes: groundBiomes[id] ?? [],
+      category,
+      bake: `bakeGround({ ground: "${id}", seed: 1, out: "assets/ground" })`,
+    }),
+  );
   const elements = [
     ...plants,
     ...rocks,
@@ -1048,6 +1070,7 @@ export function environmentElements(filter: IEnvironmentFilter = {}): IEnvironme
     ...courtyard,
     ...cargoShip,
     ...narva,
+    ...ground,
   ];
   return elements.filter((element) => {
     if (biome !== undefined && !element.biomes.includes(biome.id)) return false;
@@ -1918,12 +1941,139 @@ export async function bakeNarva(options: IBakeNarvaOptions): Promise<IEnvironmen
   );
 }
 
+/**
+ * Bake a tile of ground to GLBs, one per level of detail: gravel, sand, snow, mud, forest floor, soil,
+ * lawn, cobbles, asphalt, concrete, slabs, tiles, planks, parquet, tram tracks, crossings, lava and
+ * ice. Each GLB is standard PBR: colour, normal and occlusion-roughness-metalness textures in WebP,
+ * relief as real geometry, and loose stones, leaves, moss, blades and water as their own meshes.
+ * @situation a realistic floor, road, path, yard, plaza, field or street surface for a level
+ * @situation cobblestone street, gravel path, muddy tractor track, forest floor, snowy or sandy ground
+ * @situation tileable PBR ground texture with normal and roughness maps
+ * @situation wet, worn, mossy, muddy, snowy, frosty or leaf-covered ground
+ * @situation wooden floorboards, parquet, terrazzo, mosaic or tread plate floor
+ * @situation ground material or floor texture: paving stones, asphalt road surface, gravel, dirt
+ * @situation garden path, grass path, dirt road, village street, sidewalk paving, brick floor
+ * @situation beach sand, cracked dry desert ground, puddles on the road, tire tracks in mud
+ * @situation the floor looks flat and boring, make the ground look realistic
+ * @constraint `environmentElements({ kind: "ground" })` lists every id; +Y is up and the tile is centred on its origin
+ * @constraint neighbours tile without a seam: bake each with `offset` one `size` apart; laid stones (`stones-*`) have no offset
+ * @constraint a ground that cannot show `wear` or `wetness` rejects it by name; `seed` moves litter beds and what weather adds, so tracks, blades and stone fields are the same for every seed
+ * @constraint LOD 0 can carry 60 000 triangles of stones and blades; lower `dressing` or use a later LOD for wide areas
+ * @constraint an override in `materials` names a slot from the bake's `materialSlots` and must exist in at least one LOD
+ * @requires npm i -D @threenative/procedural-environment
+ * @example await bakeGround({ ground: "cobbles", seed: 1, lods: [0, 1, 2], out: "assets/ground" });
+ * @example await bakeGround({ ground: "cobbles", wetness: 0.6, weather: { moss: 0.4 }, litter: "autumn", out: "assets/ground" });
+ */
+export async function bakeGround(options: IBakeGroundOptions): Promise<IEnvironmentBake[]> {
+  const { lods = [0], materials, out, seed = 1 } = options;
+  checkSeedAndLods("bakeGround", seed, lods);
+  const recipe = resolveGround(options, (id, ids) => nearestPresets(id, 3, ids));
+  const overrides = await prepareMaterialOverrides(materials);
+  const levels: { lod: number; group: Group }[] = [];
+  for await (const level of buildGround(recipe, lods)) levels.push(level);
+  // A far level drops its loose pieces, so an override has to find its slot in one level only.
+  const slots = new Set(levels.flatMap(({ group }) => [...staticKitMaterials(group).keys()]));
+  for (const slot of overrides.slots.keys())
+    if (!slots.has(slot))
+      throw new Error(
+        `bakeGround: ${recipe.element.id} has no material slot "${slot}". Choose ${[...slots].sort().join(", ")}.`,
+      );
+  const baked: IEnvironmentBake[] = [];
+  for (const { group, lod } of levels) {
+    const present = staticKitMaterials(group);
+    const own = Object.fromEntries(
+      Object.entries(materials ?? {}).filter(([slot]) => present.has(slot)),
+    );
+    const filename = `${recipe.filename}${overrides.suffix}-lod${lod}.glb`;
+    const [entry] = await writeStaticKit(group, out, filename, own, true, false);
+    if (entry) baked.push({ ...entry, lod });
+  }
+  return baked;
+}
+
+export interface IBakeGroundTextureOptions
+  extends Omit<IBakeGroundOptions, "dressing" | "lods" | "materials"> {
+  /** Metres the maps cover before they repeat, 0.5 to 8. Default 4 by 4, or the preset's own. */
+  readonly size?: readonly [number, number];
+  /** How far wide light and dark patches fade, 0 to 1, so they do not mark the repeat. Default 0.7. */
+  readonly even?: number;
+}
+
+/** Three images that repeat without a seam in both directions. */
+export interface IGroundTextureBake {
+  /** sRGB color. */
+  readonly color: string;
+  /** Tangent-space normal, green up. */
+  readonly normal: string;
+  /** Linear data: occlusion in red, roughness in green, metalness in blue. */
+  readonly surface: string;
+  /** Metres one repeat covers. It snaps to the pattern, so use this and not the size you asked for. */
+  readonly size: readonly [number, number];
+}
+
+/**
+ * Bake a ground to a color, a normal and a surface map that repeat without a seam, for a whole field,
+ * road, plaza or terrain. The bake finds the pattern's own repeat and cuts along joints and around
+ * stones, so no straight edge shows. Fallen leaves, stones and blades are painted in from above.
+ * @situation cover a full field, a large plaza or a whole terrain with one ground
+ * @situation seamless repeating ground texture, tiling floor material, endless ground
+ * @situation a big open area of cobbles, gravel, soil, sand or forest floor
+ * @constraint takes the options of `bakeGround` except `lods`, `materials` and `dressing`; `size` is at most 8 metres
+ * @constraint repeat every `size` from the result, in metres: it snaps within 10 percent to the pattern
+ * @constraint a large repeat with one strong feature, such as one manhole, still shows that feature again; choose a plain surface for wide areas
+ * @constraint for a moving meadow with a path, lay this under `MeadowGrass3D` and return 0 on the path from its `getDensity`
+ * @constraint in plain Three.js set `RepeatWrapping` and `texture.repeat` to the plane's metres over `size`; in a world package give `loadTerrainSplat` the three files as a layer's `maps` and `size` as its `tile`
+ * @requires npm i -D @threenative/procedural-environment
+ * @override size
+ * @override resolution
+ * @override even
+ * @example const cobbles = await bakeGroundTexture({ ground: "cobbles", size: [6, 6], resolution: 2048, out: "assets/ground" });
+ */
+export async function bakeGroundTexture(
+  options: IBakeGroundTextureOptions,
+): Promise<IGroundTextureBake> {
+  const { even = 0.7, out, seed = 1, size } = options;
+  if (!(even >= 0 && even <= 1))
+    throw new Error(`bakeGroundTexture: even must be 0 to 1, got ${even}`);
+  checkSeedAndLods("bakeGroundTexture", seed, [0]);
+  for (const key of ["dressing", "lods", "materials"])
+    if (key in options) throw new Error(`bakeGroundTexture: ${key} belongs to bakeGround`);
+  if (size && Math.max(...size) > 8)
+    throw new Error(`bakeGroundTexture: size must be 0.5 to 8, got ${size.join(" by ")}`);
+  const recipe = resolveGround(options, (id, ids) => nearestPresets(id, 3, ids));
+  const { maps, size: found } = await buildGroundTexture(recipe, even);
+  const { height, width } = maps;
+  await mkdir(out, { recursive: true });
+  const write = async (kind: "color" | "normal" | "surface") => {
+    const file = path.join(
+      out,
+      `${recipe.filename}-repeat${even === 0.7 ? "" : `-even${even}`}-${kind}.webp`,
+    );
+    await sharp(maps[kind], { raw: { channels: 3, height, width } })
+      // Lossy blocks do not know that the edges meet, and a normal map shows it as a line.
+      .webp(
+        kind === "color"
+          ? { quality: 90, smartSubsample: true }
+          : { nearLossless: true, quality: 60 },
+      )
+      .toFile(file);
+    return file;
+  };
+  const [color, normal, surface] = await Promise.all([
+    write("color"),
+    write("normal"),
+    write("surface"),
+  ]);
+  return { color, normal, size: found, surface };
+}
+
 async function writeStaticKit(
   group: Group,
   out: string,
   filename: string,
   materials?: object,
   compressTextures = false,
+  nameOverrides = true,
 ): Promise<IEnvironmentBake[]> {
   const surfaces = staticKitMaterials(group);
   const overrides = await prepareMaterialOverrides(materials);
@@ -1935,7 +2085,10 @@ async function writeStaticKit(
     if (mesh.isMesh)
       triangles += (mesh.geometry.index?.count ?? mesh.geometry.getAttribute("position").count) / 3;
   });
-  const file = path.join(out, filename.replace(/\.glb$/u, `${overrides.suffix}.glb`));
+  const file = path.join(
+    out,
+    nameOverrides ? filename.replace(/\.glb$/u, `${overrides.suffix}.glb`) : filename,
+  );
   const bytes = await exportStaticGlb(group);
   await mkdir(out, { recursive: true });
   await writeAtomic(
@@ -1968,4 +2121,11 @@ export {
   seedThreeSlots,
   seedThreeSpecies,
 } from "./seedthree.js";
+export type {
+  GroundGrowth,
+  GroundLitter,
+  GroundMaterialSlot,
+  GroundWeatherKey,
+  IBakeGroundOptions,
+} from "./ground.js";
 export { seedThreeAssetsAvailable } from "./seedthree-assets.js";

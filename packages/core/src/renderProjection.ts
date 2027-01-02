@@ -850,8 +850,6 @@ export class SceneRenderProjection {
   }
 }
 
-export type ProjectionCamera = Camera;
-
 function resolveVelocityEnabled(value: boolean | (() => boolean)): boolean {
   const enabled = typeof value === "function" ? value() : value;
   if (typeof enabled !== "boolean")

@@ -1362,6 +1362,7 @@ const SEAM_SAMPLE = {
     },
   },
   nativePackage: true,
+  surfaceLock: true,
   output: "public",
   source: "assets",
   targets: { maxTriangles: 100_000, maxTextureDimension: 2048 },

@@ -84,6 +84,7 @@ import {
   type IRecalledTexture,
   assertNoTextureDrift,
   compressEmbeddedTextures,
+  modelTextureOptions,
   textureBindings,
   textureKeys,
   textureMaxSize,
@@ -943,6 +944,7 @@ export function modelPass(options: IModelPassOptions = {}): IAssetPass {
               keepSmallerSource: keepSmallerSource(options.textures),
               overrides: options.textures?.overrides ?? [],
               quality: options.textures?.quality ?? null,
+              skinned: "colour-as-authored-v1",
             },
     },
     cacheKey: "embedded-texture-budget-v1",
@@ -967,7 +969,10 @@ export function modelPass(options: IModelPassOptions = {}): IAssetPass {
       };
       // Embedded-texture compression and simplification are switched separately from the
       // geometry sub-passes: a model whose geometry is already final still ships images.
-      const textureOptions = options.textures === "none" ? undefined : (options.textures ?? {});
+      const textureOptions =
+        options.textures === "none"
+          ? undefined
+          : modelTextureOptions(options.textures ?? {}, logicalPath);
       // Absent means on, exactly as `textures` reads it.
       const virtualOptions = options.virtual === "none" ? undefined : (options.virtual ?? {});
       const lodOptions =
@@ -1328,7 +1333,11 @@ async function recallSharedImages(
       keys.push("");
       continue;
     }
-    const key = sharedImageKey(image, sharedSettings(texture, textureOptions));
+    // The same bytes on a static model compress, so the two never share an output.
+    const key = sharedImageKey(image, {
+      ...sharedSettings(texture, textureOptions),
+      ...(document.getRoot().listSkins().length > 0 ? { skinned: "colour-as-authored-v1" } : {}),
+    });
     keys.push(key);
     const stored = await store.get(key);
     if (stored === undefined) continue;

@@ -182,6 +182,8 @@ export interface IThreeNativeModelsConfig {
         readonly maxSize?: number | Readonly<Record<string, number>>;
         readonly quality?: number;
         readonly overrides?: readonly {
+          /** Models it applies to, by path. Absent: all. The first match wins. Colour of a model with a skeleton stays as authored unless an override names it. */
+          readonly glob?: string;
           readonly slot: string;
           readonly codec: "etc1s" | "none" | "uastc";
         }[];
@@ -501,6 +503,11 @@ export interface IThreeNativeConfig {
      * Absent or `false` leaves the output set unchanged.
      */
     readonly nativePackage?: boolean;
+    /**
+     * Record the relief, shine, triangles and clips of every model in `assets.lock.json`, and stop
+     * the build when a new version of a model loses them. Commit the file. Default true.
+     */
+    readonly surfaceLock?: boolean;
     readonly output?: string;
     readonly source?: string;
     readonly targets?: {

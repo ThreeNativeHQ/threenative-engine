@@ -127,6 +127,26 @@ void paletteLifetime() {
     rigs[0]->setVisible(true);
     camera.position.z = -20;
     prepare();
+    // The upload compares versions, not bytes. A scene that gains and loses an object every frame makes its palettes
+    // new every frame, and a moved pose must still read as a new version (a busy battle froze its crowd).
+    Object3D spark;
+    std::vector<float> bytes;
+    uint64_t version = 0;
+    for (int frame = 0; frame < 6; ++frame) {
+        if (frame % 2) scene.remove(spark);
+        else scene.add(spark);
+        for (auto& bone : bones) bone->position.x += 0.25;
+        prepare();
+        const auto batch = std::find_if(database.drawn().begin(), database.drawn().end(),
+                                        [](const DrawItem& item) { return item.boneMatrices && item.boneStride; });
+        CHECK(batch != database.drawn().end());
+        if (batch == database.drawn().end()) break;
+        CHECK(*batch->boneMatrices != bytes);
+        CHECK(batch->boneVersion != version);
+        bytes = *batch->boneMatrices;
+        version = batch->boneVersion;
+    }
+    scene.remove(spark);
     CHECK(database.diagnostics().empty());
 }
 
@@ -4031,6 +4051,23 @@ void steadyCacheInvalidation() {
     const auto frame = [&] { database.render(renderer, scene, camera, {0, 0, 0, 1}); events.drain(); };
     for (int i = 0; i < 4; ++i) frame();
     CHECK(database.diagnostics().empty());
+    // `uploadTextures` sends a map before the game sets how it is sampled. The first draw takes the later setting,
+    // without `needsUpdate` and without a second upload: a house wall lost its anisotropy this way.
+    auto early = texture();
+    renderer.initTexture(*early);
+    early->anisotropy = 16;
+    auto materialEarly = std::make_shared<Material>(MaterialType::Standard);
+    materialEarly->maps["map"] = early;
+    Mesh meshEarly{geometry, materialEarly};
+    scene.add(meshEarly);
+    scene.updateMatrixWorld(true);
+    const auto sentBefore = renderer.samplersCreated();
+    frame();
+    CHECK(renderer.samplersCreated() == sentBefore + 1);
+    frame();
+    CHECK(renderer.samplersCreated() == sentBefore + 1);
+    scene.remove(meshEarly);
+    frame();
     const auto created = renderer.samplersCreated(), distinct = renderer.samplerCount();
     // Anisotropy is part of the descriptor: a changed value yields a new sampler (a changed key).
     mapA->anisotropy = 8;

@@ -3,6 +3,7 @@ import type { Heightfield } from "@threenative/core/world";
 import { ImprovedNoise } from "three/addons/math/ImprovedNoise.js";
 import type { IBiomeSpec, IUnderstoreySpec } from "../biome/biome.js";
 import { slopeQuantile } from "../core/math.js";
+import { pow } from "../core/pow.js";
 import type { IErosionMaps, IPlacement } from "../core/types.js";
 import { createSegmentIndex } from "../water/water.js";
 import { type ICoverField, MATS_FIELD, STAND_FIELD, fieldWeight } from "./cover-field.js";
@@ -413,7 +414,7 @@ export function scatterProps(
     // mid-sized, a few are veterans, and the young crowd the light gaps.
     const age = sample01(x * 0.021, 7, z * 0.021);
     const scale = temperate
-      ? 0.42 + 1.18 * age ** 1.6 + random() * 0.16
+      ? 0.42 + 1.18 * pow(age, 1.6) + random() * 0.16
       : (tundra ? 0.25 : 0.55) + random() * 0.35;
     const standing = !BANK.some(([dx, dz]) => wet(x + dx, z + dz) || nearRiver(x + dx, z + dz));
     bucket.push([x, z, reach, standing ? scale : 0]);
@@ -762,8 +763,10 @@ export function scatterProps(
             const o = (random() - 0.5) * 18;
             const d = depth(o);
             // A cobble 0.16-0.6 m across; the generator's boulder is 2 x ROCK.radius wide.
-            if (d > 0.05 && d < 1.6)
-              put("pebble", ...across(o), (0.08 + random() ** 2 * 0.22) / rules.stoneRadius);
+            if (d > 0.05 && d < 1.6) {
+              const size = random();
+              put("pebble", ...across(o), (0.08 + size * size * 0.22) / rules.stoneRadius);
+            }
           }
           for (const side of [-1, 1]) {
             let edge = 0;
@@ -782,7 +785,7 @@ export function scatterProps(
                 put(
                   "riverrock",
                   ...across(side * (edge - 1.1 + random() * 1.2)),
-                  0.6 + random() ** 1.5 * 1.6,
+                  0.6 + pow(random(), 1.5) * 1.6,
                 );
           }
         }

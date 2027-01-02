@@ -216,6 +216,10 @@ export const uploadFrame = {
   get visible(): boolean {
     return loopFrames.visible && hostDocument()?.hidden !== true;
   },
+  /** The world is on screen and no menu covers it, so a slow frame is a freeze that a player sees. */
+  get playing(): boolean {
+    return this.visible && !loopFrames.covered;
+  },
   next: nextLoopFrame,
 };
 

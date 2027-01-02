@@ -1,6 +1,6 @@
 {
   "name": "@threenative/core",
-  "version": "0.3.45",
+  "version": "0.3.46",
   "license": "MIT AND GPL-2.0-or-later",
   "description": "The small vanilla Three.js game runtime foundation.",
   "keywords": [
@@ -119,7 +119,7 @@
     "chrome-devtools-mcp": "1.11.0",
     "three": "catalog:",
     "three-mesh-bvh": "catalog:",
-    "threenative-asset-mcp": "0.24.1",
+    "threenative-asset-mcp": "0.24.2",
     "threenative-sculpt-mcp": "0.2.4",
     "zustand": "catalog:"
   },
@@ -140,7 +140,7 @@
     "@typescript/native": "catalog:"
   },
   "peerDependencies": {
-    "@threenative/playtest": ">=0.3.45 <0.4.0",
+    "@threenative/playtest": ">=0.3.46 <0.4.0",
     "react": ">=19.2.0 <20",
     "react-reconciler": ">=0.33.0 <0.34"
   },

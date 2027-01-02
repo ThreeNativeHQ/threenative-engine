@@ -41,7 +41,7 @@ correction under `## Verification notes`). Retain the rest with a named reason (
 row per group; several rows cover more than one numbered audit finding, so they carry no count).
 Defer the duplicate-helper refactors
 that touch live code for a ~21-line net win, leaving them to
-[PRD-208](../tech-debt-code-quality/PRD-208-tier-four-hygiene-sweep.md), which already owns single-sourcing debt.
+[PRD-208](./PRD-208-tier-four-hygiene-sweep.md), which already owns single-sourcing debt.
 
 ## Acceptance Criteria
 

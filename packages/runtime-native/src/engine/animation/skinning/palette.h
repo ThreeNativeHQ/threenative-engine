@@ -83,7 +83,7 @@ class SkinnedPalette {
     }
 
     [[nodiscard]] std::uint32_t used() const { return used_; }
-    /** How many times `write` ran. */
+    /** How many times a slot got new matrices: the same count means the same bytes. */
     [[nodiscard]] std::uint32_t writes() const { return writes_; }
     /** How many times `write` called `skeleton.update` (once per skeleton per frame). */
     [[nodiscard]] std::uint32_t skeletonUpdates() const { return skeletonUpdates_; }

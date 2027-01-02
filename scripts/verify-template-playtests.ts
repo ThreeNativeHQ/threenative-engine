@@ -10,6 +10,7 @@ import {
   runKitContract,
 } from "./kit-contract.js";
 import { runAsync } from "./lib/exec.js";
+import { isRecord } from "./lib/utils.js";
 import { TEMPLATE_NAMES, inspectAllTemplates, packageLocalFramework } from "./visual-gate.js";
 
 /**
@@ -315,10 +316,6 @@ function hasExplicitStart(scenario: IJsonRecord): boolean {
     throw new Error("TN_TEMPLATE_PLAYTEST_AUDIT_INVALID: steps is not an array.");
   }
   return steps.some((step) => isRecord(step) && step.label === "start-game");
-}
-
-function isRecord(value: unknown): value is IJsonRecord {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

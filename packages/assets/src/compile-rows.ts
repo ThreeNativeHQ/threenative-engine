@@ -353,7 +353,10 @@ export function embeddedTextureRow(value: unknown): IEmbeddedTextureRow | undefi
           skippedCompression: Object.fromEntries(
             Object.entries(value.skippedCompression).filter(
               ([, reason]) =>
-                reason === "block-size" || reason === "not-smaller" || reason === "below-floor",
+                reason === "block-size" ||
+                reason === "not-smaller" ||
+                reason === "below-floor" ||
+                reason === "skinned",
             ),
           ) as Record<string, TextureSkipReason>,
         }

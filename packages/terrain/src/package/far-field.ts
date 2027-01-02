@@ -3,6 +3,7 @@ import type { HeightfieldCollar } from "@threenative/core/world";
 import { type BufferAttribute, MathUtils } from "three";
 import { ImprovedNoise } from "three/addons/math/ImprovedNoise.js";
 import type { IFarFieldRule } from "../biome/biome.js";
+import { pow } from "../core/pow.js";
 import type { IPlacement } from "../core/types.js";
 import { STAND_FIELD, fieldWeight } from "../population/cover-field.js";
 import { createSegmentIndex } from "../water/water.js";
@@ -152,7 +153,8 @@ export function farForestPlacements(options: IFarFieldOptions): IPlacement[] {
         rules.spacing[1],
         MathUtils.smoothstep(past, rules.spacingAt[0], rules.spacingAt[1]),
       );
-      const spaced = Math.min(1, (rules.cell / spacing) ** 2);
+      const reach = rules.cell / spacing;
+      const spaced = Math.min(1, reach * reach);
       if (keep >= spaced) continue;
       if ((options.clear ?? []).some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r)) continue;
       const height = collar.at(x, z);
@@ -190,7 +192,7 @@ export function farForestPlacements(options: IFarFieldOptions): IPlacement[] {
       if (random() >= meadow * stand * alpine * flat) continue;
       const age = MathUtils.clamp(macroNoise.noise(x * 0.021, 7, z * 0.021) * 0.5 + 0.5, 0, 1);
       const scale =
-        (0.55 + 1.05 * age ** 1.6 + random() * 0.16) *
+        (0.55 + 1.05 * pow(age, 1.6) + random() * 0.16) *
         (0.6 + 0.4 * Math.min(stand, alpine)) *
         (1 + 0.25 * damp);
       const index = placements.length;

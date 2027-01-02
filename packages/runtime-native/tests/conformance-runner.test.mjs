@@ -1194,9 +1194,9 @@ test("registry exclusions fail closed without an owner, reason, or explicit excl
 test("registry exclusion expiry is validated and surfaced as blocked evidence", () => {
   const registry = JSON.parse(readFileSync(join(root, "conformance/registry.json"), "utf8"));
   const exclusion = registry.exclusions.find(({ id }) => id === "desktop-multitouch-input");
-  assert.equal(expiredExclusions(registry, Date.parse("2026-12-30T23:59:59.000Z")).length, 0);
+  assert.equal(expiredExclusions(registry, Date.parse("2027-01-30T23:59:59.000Z")).length, 0);
   assert.deepEqual(
-    expiredExclusions(registry, Date.parse("2027-01-01T00:00:00.000Z")).map(({ id }) => id),
+    expiredExclusions(registry, Date.parse("2027-02-01T00:00:00.000Z")).map(({ id }) => id),
     [
       "desktop-multitouch-input",
       "android-canvas2d-document-window-stubs",

@@ -10,11 +10,10 @@ import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { createProject } from "../../packages/create-threenative/src/index.js";
-import { waitForServer } from "../lib/dev-server.js";
+import { freePort, waitForServer } from "../lib/dev-server.js";
 import {
   LOCAL_FRAMEWORK_PACKAGES,
   assertVisualPortAvailable,
@@ -304,20 +303,7 @@ export async function scaffold(work: string, reuse: boolean, baseline: boolean):
   return target;
 }
 
-export function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const probe = createServer();
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
-      const address = probe.address();
-      probe.close(() =>
-        typeof address === "object" && address
-          ? resolve(address.port)
-          : reject(new Error("no port")),
-      );
-    });
-  });
-}
+export { freePort };
 
 export const HIDE_UI = `body * { visibility: hidden !important; }
 [data-threenative-canvas], [data-threenative-canvas] * { visibility: visible !important; }`;

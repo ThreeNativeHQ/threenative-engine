@@ -80,6 +80,28 @@
 {
 "aliases": [],
 "constraints": [
+"compileAssets already runs it; call it directly only for models a game packs with its own script",
+"the first run records what it sees, so a model that is already flat is accepted"
+],
+"example": "const lost = await checkAssetLock([{ data: await readFile(\"public/man.glb\"), logicalPath: \"man.glb\" }], \"assets.lock.json\");",
+"importPath": "@threenative/assets",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/assets",
+"members": ["inputs: readonly IAssetHealthInput[]", "lockPath: string"],
+"signature": "export async function checkAssetLock( inputs: readonly IAssetHealthInput[], lockPath: string, ): Promise<readonly IAssetFinding[]> { … }",
+"situations": [
+"an export or bake script silently dropped a model's normal map or roughness map",
+"a model looks flat or like plastic after a new export",
+"stop a build when a new version of a model lost surface detail"
+],
+"summary": "Compares models with the version a committed lock file recorded, and names lost relief, shine, triangles and clips.",
+"supersedes": [],
+"symbol": "checkAssetLock"
+},
+{
+"aliases": [],
+"constraints": [
 "source and output directories must be disjoint; a pass failure stops the build with the asset path"
 ],
 "example": "const result = await compileAssets({ source: \"assets\", output: \"public\" });",
@@ -350,12 +372,14 @@
 "constraints": [
 "the pass self-verifies reachable geometry, animation, bounds, and embedded texture bindings before returning output",
 "each colour texture climbs a codec ladder (ETC1S, then UASTC with RDO, then plain UASTC) and keeps the smallest rung that meets the quality floor (SSIM 0.95, ΔE00 3); a data slot such as a normal or metallic-roughness map takes UASTC only, as ETC1S is forbidden there (`TN_ASSETS_TEXTURE_SLOT_CODEC`); a result is kept only when it is smaller than the source, else the source stays and the report says `not-smaller`",
-"a PNG or JPEG source can always be kept; a WebP source can be kept only on a web target, whose runtimes all decode WebP, so on desktop and mobile it always becomes KTX2"
+"a PNG or JPEG source can always be kept; a WebP source can be kept only on a web target, whose runtimes all decode WebP, so on desktop and mobile it always becomes KTX2",
+"the colour textures of a model with a skeleton (characters, creatures, first-person weapons) keep every pixel, unless an override names their slot; the report says `skinned`. Raw ASTC targets (phones) still compress them"
 ],
 "example": "const pass = modelPass({ simplify: { ratio: 0.5 } });",
 "importPath": "@threenative/assets",
 "kind": "function",
 "overrides": [
+"`textures: { overrides: [{ glob: \"loot/*.glb\", slot: \"baseColorTexture\", codec: \"none\" }] }` limits an override to the models whose path matches; the first match wins",
 "`textures: { overrides: [{ slot: \"baseColorTexture\", codec: \"uastc\" }] }` forces one glTF slot's codec (`etc1s`, `uastc` or `none`); `textures: { floor }` moves the quality floor; `textures: \"none\"` keeps every embedded texture as authored"
 ],
 "package": "@threenative/assets",
@@ -567,7 +591,8 @@
 "inputs: readonly IAssetHealthInput[]",
 "targets.maxMaterials?: number",
 "targets.maxTriangles?: number",
-"targets.maxTextureDimension?: number"
+"targets.maxTextureDimension?: number",
+"known: readonly IAssetFinding[]"
 ],
 "signature": "export async function runHealthReport( inputs: readonly IAssetHealthInput[], targets: IAssetTargets = { … }",
 "situations": [
@@ -2647,7 +2672,6 @@
 "pause(): void",
 "resume(): void",
 "setCamera(camera: Object3D): void",
-"reparent(camera: Object3D): void",
 "async unlock(): Promise<void>",
 "play(buffer: AudioBuffer, options: IAudioPlayOptions = {}): ThreeAudio",
 "playAt( buffer: AudioBuffer, source: Object3D | Vector3, options: IAudioPlayOptions = {}, ): PositionalAudio",
@@ -3450,7 +3474,6 @@
 "options.texture?: (url: string) => Promise<Texture>",
 "options.audio?: (url: string) => Promise<AudioBuffer>",
 "options.renderer?: unknown",
-"options.uploadWhile?: () => boolean",
 "options.cache?: boolean",
 "options.backgroundFill?: boolean",
 "options.streamMeshes?: boolean",
@@ -20246,6 +20269,96 @@
 "summary": "Bake Frontier Kit buildings, utility structures or a resource deposit as a grounded PBR GLB.",
 "supersedes": [],
 "symbol": "bakeFrontier"
+},
+{
+"aliases": [],
+"constraints": [
+"`environmentElements({ kind: \"ground\" })` lists every id; +Y is up and the tile is centred on its origin",
+"neighbours tile without a seam: bake each with `offset` one `size` apart; laid stones (`stones-*`) have no offset",
+"a ground that cannot show `wear` or `wetness` rejects it by name; `seed` moves litter beds and what weather adds, so tracks, blades and stone fields are the same for every seed",
+"LOD 0 can carry 60 000 triangles of stones and blades; lower `dressing` or use a later LOD for wide areas",
+"an override in `materials` names a slot from the bake's `materialSlots` and must exist in at least one LOD"
+],
+"example": "await bakeGround({ ground: \"cobbles\", seed: 1, lods: [0, 1, 2], out: \"assets/ground\" });\nawait bakeGround({ ground: \"cobbles\", wetness: 0.6, weather: { moss: 0.4 }, litter: \"autumn\", out: \"assets/ground\" });",
+"importPath": "@threenative/procedural-environment",
+"kind": "function",
+"overrides": [],
+"package": "@threenative/procedural-environment",
+"requires": ["npm i -D @threenative/procedural-environment"],
+"members": [
+"options.ground: string",
+"options.out: string",
+"options.size?: readonly [number, number]",
+"options.offset?: readonly [number, number]",
+"options.lods?: readonly number[]",
+"options.resolution?: number",
+"options.seed?: number",
+"options.wetness?: number",
+"options.wear?: number",
+"options.scale?: number",
+"options.angle?: number",
+"options.weather?: Readonly<Partial<Record<GroundWeatherKey, number>>>",
+"options.growth?: GroundGrowth",
+"options.litter?: GroundLitter",
+"options.dressing?: number",
+"options.materials?: Readonly<Partial<Record<Slot, IProceduralMaterialOverride>>>"
+],
+"signature": "export async function bakeGround(options: IBakeGroundOptions): Promise<IEnvironmentBake[]> { … }",
+"situations": [
+"a realistic floor, road, path, yard, plaza, field or street surface for a level",
+"cobblestone street, gravel path, muddy tractor track, forest floor, snowy or sandy ground",
+"tileable PBR ground texture with normal and roughness maps",
+"wet, worn, mossy, muddy, snowy, frosty or leaf-covered ground",
+"wooden floorboards, parquet, terrazzo, mosaic or tread plate floor",
+"ground material or floor texture: paving stones, asphalt road surface, gravel, dirt",
+"garden path, grass path, dirt road, village street, sidewalk paving, brick floor",
+"beach sand, cracked dry desert ground, puddles on the road, tire tracks in mud",
+"the floor looks flat and boring, make the ground look realistic"
+],
+"summary": "Bake a tile of ground to GLBs, one per level of detail: gravel, sand, snow, mud, forest floor, soil, lawn, cobbles, asphalt, concrete, slabs, tiles, planks, parquet, tram tracks, crossings, lava and ice. Each GLB is standard PBR: colour, normal and occlusion-roughness-metalness textures in WebP, relief as real geometry, and loose stones, leaves, moss, blades and water as their own meshes.",
+"supersedes": [],
+"symbol": "bakeGround"
+},
+{
+"aliases": [],
+"constraints": [
+"takes the options of `bakeGround` except `lods`, `materials` and `dressing`; `size` is at most 8 metres",
+"repeat every `size` from the result, in metres: it snaps within 10 percent to the pattern",
+"a large repeat with one strong feature, such as one manhole, still shows that feature again; choose a plain surface for wide areas",
+"for a moving meadow with a path, lay this under `MeadowGrass3D` and return 0 on the path from its `getDensity`",
+"in plain Three.js set `RepeatWrapping` and `texture.repeat` to the plane's metres over `size`; in a world package give `loadTerrainSplat` the three files as a layer's `maps` and `size` as its `tile`"
+],
+"example": "const cobbles = await bakeGroundTexture({ ground: \"cobbles\", size: [6, 6], resolution: 2048, out: \"assets/ground\" });",
+"importPath": "@threenative/procedural-environment",
+"kind": "function",
+"overrides": ["size", "resolution", "even"],
+"package": "@threenative/procedural-environment",
+"requires": ["npm i -D @threenative/procedural-environment"],
+"members": [
+"options.size?: readonly [number, number]",
+"options.even?: number",
+"options.offset?: readonly [number, number]",
+"options.ground: string",
+"options.litter?: GroundLitter",
+"options.out: string",
+"options.resolution?: number",
+"options.seed?: number",
+"options.wetness?: number",
+"options.wear?: number",
+"options.scale?: number",
+"options.angle?: number",
+"options.weather?: Readonly<Partial<Record<GroundWeatherKey, number>>>",
+"options.growth?: GroundGrowth"
+],
+"signature": "export async function bakeGroundTexture( options: IBakeGroundTextureOptions, ): Promise<IGroundTextureBake> { … }",
+"situations": [
+"cover a full field, a large plaza or a whole terrain with one ground",
+"seamless repeating ground texture, tiling floor material, endless ground",
+"a big open area of cobbles, gravel, soil, sand or forest floor"
+],
+"summary": "Bake a ground to a color, a normal and a surface map that repeat without a seam, for a whole field, road, plaza or terrain. The bake finds the pattern's own repeat and cuts along joints and around stones, so no straight edge shows. Fallen leaves, stones and blades are painted in from above.",
+"supersedes": [],
+"symbol": "bakeGroundTexture"
 },
 {
 "aliases": [],

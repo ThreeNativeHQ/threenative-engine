@@ -109,6 +109,8 @@ export interface IResolvedThreeNativeConfig {
     readonly models?: "none" | IThreeNativeModelsConfig;
     /** Also emit the native cooked package beside the existing outputs. */
     readonly nativePackage?: boolean;
+    /** Stop the build when a new version of a model loses relief, shine or parts; default true. */
+    readonly surfaceLock?: boolean;
     readonly output?: string;
     readonly source?: string;
     readonly targets?: {
@@ -187,6 +189,8 @@ export interface IThreeNativeModelsConfig {
         readonly maxSize?: number | Readonly<Record<string, number>>;
         readonly quality?: number;
         readonly overrides?: readonly {
+          /** Models it applies to, by path. Absent: all. The first match wins. Colour of a model with a skeleton stays as authored unless an override names it. */
+          readonly glob?: string;
           readonly slot: string;
           readonly codec: "etc1s" | "none" | "uastc";
         }[];
@@ -1296,6 +1300,7 @@ export const ASSETS_CONFIG_KEYS = [
   "nativePackage",
   "source",
   "output",
+  "surfaceLock",
   "targets",
   "textures",
 ] as const;
@@ -1768,6 +1773,9 @@ function validateAssets(raw: unknown): IResolvedThreeNativeConfig["assets"] {
   if (assets.nativePackage !== undefined && typeof assets.nativePackage !== "boolean") {
     fail("TN_CONFIG_ASSETS_INVALID", "assets.nativePackage must be true or false.");
   }
+  if (assets.surfaceLock !== undefined && typeof assets.surfaceLock !== "boolean") {
+    fail("TN_CONFIG_ASSETS_INVALID", "assets.surfaceLock must be true or false.");
+  }
   if (
     assets.deduplicateStandalone !== undefined &&
     typeof assets.deduplicateStandalone !== "boolean"
@@ -1804,6 +1812,7 @@ function validateAssets(raw: unknown): IResolvedThreeNativeConfig["assets"] {
     ...(lod === undefined ? {} : { lod }),
     ...(models === undefined ? {} : { models }),
     ...(assets.nativePackage === undefined ? {} : { nativePackage: assets.nativePackage }),
+    ...(assets.surfaceLock === undefined ? {} : { surfaceLock: assets.surfaceLock }),
     ...(textures === undefined ? {} : { textures }),
   };
 }

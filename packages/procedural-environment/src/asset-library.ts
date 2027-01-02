@@ -27,6 +27,15 @@ import {
 } from "./desert-courtyard.js";
 import { isMarketProp } from "./desert-market-props.js";
 import { frontierAccent, frontierModules } from "./frontier.js";
+import {
+  type GroundGrowth,
+  type GroundLitter,
+  groundGrowths,
+  groundKind,
+  groundLitter,
+  groundModules,
+  groundWeatherKeys,
+} from "./ground.js";
 import type { EnvironmentKind, IEnvironmentBake } from "./index.js";
 import { logisticsAccent, logisticsModules, logisticsShelfCount } from "./logistics.js";
 import { meadowBarkTint, meadowFullness, meadowLeafTint } from "./meadow-plants.js";
@@ -145,6 +154,91 @@ const TEXTURES: IControl = {
   default: "scans",
 };
 
+const groundsWhere = (keep: (ground: ReturnType<typeof groundModules>[number]) => boolean) =>
+  groundModules()
+    .filter(keep)
+    .map(({ id }) => `${groundKind}-${id}`);
+const GROUND_SURFACES = groundsWhere(({ type }) => type === "surface");
+const GROUND_LITTERED = groundsWhere(({ type }) => type !== "stones");
+const GROUND_WEATHER: IControl[] = groundWeatherKeys.map((key) =>
+  unit(key, key.charAt(0).toUpperCase() + key.slice(1), "Weather"),
+);
+const metres = (key: string, label: string, min: number, max: number): IControl => ({
+  key,
+  label,
+  type: "range",
+  group: "Tile",
+  min,
+  max,
+  step: 0.5,
+});
+const GROUND: IControl[] = [
+  metres("width", "Width", 0.5, 12),
+  metres("depth", "Depth", 0.5, 12),
+  { ...metres("offsetX", "Offset X", -24, 24), only: GROUND_LITTERED },
+  { ...metres("offsetZ", "Offset Z", -24, 24), only: GROUND_LITTERED },
+  {
+    key: "resolution",
+    label: "Texture size",
+    group: "Tile",
+    type: "select",
+    options: ["256", "512", "1024", "2048"],
+    default: "1024",
+  },
+  {
+    key: "scale",
+    label: "Pattern scale",
+    group: "Pattern",
+    type: "range",
+    min: 0.25,
+    max: 4,
+    step: 0.05,
+    default: 1,
+    only: GROUND_SURFACES,
+  },
+  {
+    key: "angle",
+    label: "Pattern angle",
+    group: "Pattern",
+    type: "range",
+    min: -180,
+    max: 180,
+    step: 5,
+    default: 0,
+    only: GROUND_SURFACES,
+  },
+  { ...unit("wetness", "Wetness", "Condition"), only: groundsWhere(({ wets }) => wets) },
+  { ...unit("wear", "Wear", "Condition"), only: groundsWhere(({ wears }) => wears) },
+  ...GROUND_WEATHER,
+  {
+    key: "growth",
+    label: "Growth",
+    group: "Dressing",
+    type: "select",
+    options: ["none", ...groundGrowths],
+    default: "none",
+  },
+  {
+    key: "bed",
+    label: "Litter bed",
+    group: "Dressing",
+    type: "select",
+    options: ["none", ...Object.keys(groundLitter)],
+    labels: ["None", ...Object.values(groundLitter)],
+    default: "none",
+    only: GROUND_LITTERED,
+  },
+  unit("dressing", "Loose pieces kept", "Dressing"),
+  {
+    key: "groundTint",
+    label: "Ground tint",
+    group: "Materials",
+    type: "color",
+    default: "#ffffff",
+  },
+  { ...unit("groundRoughness", "Ground roughness", "Materials"), default: 1 },
+];
+
 /** The panel each kind shows. A kind missing here gets seed and LOD only. */
 function controls(biomes: string[], scannedCover: string[]): Record<string, IControl[]> {
   const roadsWithSockets = cityModules()
@@ -154,6 +248,7 @@ function controls(biomes: string[], scannedCover: string[]): Record<string, ICon
   const finish = (control: IControl): IControl => ({ group: "Road finish", ...control });
   return {
     [seedThreeKind]: seedThreeCatalogControls()[seedThreeKind] ?? [],
+    [groundKind]: GROUND,
     tree: [
       TEXTURES,
       {
@@ -847,6 +942,39 @@ function queryValue(value: string): unknown {
   return value;
 }
 
+function groundBake(
+  pkg: Package,
+  q: URLSearchParams,
+  base: { seed: number; lods: number[]; out: string },
+) {
+  const pair = (a: string, b: string, rest: number): [number, number] | undefined =>
+    q.has(a) || q.has(b) ? [num(q, a) ?? rest, num(q, b) ?? rest] : undefined;
+  const choice = (key: string) => {
+    const value = q.get(key);
+    return value === null || value === "none" ? undefined : value;
+  };
+  const finish = {
+    ...opt("color", q.get("groundTint") ?? undefined),
+    ...opt("roughness", num(q, "groundRoughness")),
+  };
+  return pkg.bakeGround({
+    ground: (q.get("id") ?? "").replace(`${groundKind}-`, ""),
+    ...base,
+    ...opt("size", pair("width", "depth", 4)),
+    ...opt("offset", pair("offsetX", "offsetZ", 0)),
+    ...opt("resolution", num(q, "resolution")),
+    ...opt("scale", num(q, "scale")),
+    ...opt("angle", num(q, "angle")),
+    ...opt("wetness", num(q, "wetness")),
+    ...opt("wear", num(q, "wear")),
+    ...opt("weather", pick(q, GROUND_WEATHER)),
+    ...opt("growth", choice("growth") as GroundGrowth | undefined),
+    ...opt("litter", choice("bed") as GroundLitter | undefined),
+    ...opt("dressing", num(q, "dressing")),
+    ...opt("materials", Object.keys(finish).length ? { ground: finish } : undefined),
+  });
+}
+
 function cityBake(pkg: Package, q: URLSearchParams, base: { seed: number; out: string }) {
   return pkg.bakeCity({
     module: q.get("id") ?? "",
@@ -891,6 +1019,8 @@ function bake(pkg: Package, q: URLSearchParams, cache: string): Promise<IEnviron
     }
     case "rock":
       return rockBake(pkg, q, { seed, lods, out });
+    case groundKind:
+      return groundBake(pkg, q, { seed, lods, out });
     case "city":
       return cityBake(pkg, q, { seed, out });
     case narvaKind:
@@ -1066,6 +1196,7 @@ const KINDS = {
   cover: { lod: true },
   debris: { lod: true },
   rock: { lod: true },
+  [groundKind]: { name: "Grounds and Floors", lod: true },
   city: {},
   [narvaKind]: { name: "Narva City Kit" },
   [courtyardId]: { name: "Desert Courtyard", pack: "Desert Courtyard Editor" },
@@ -1109,6 +1240,7 @@ const CATALOG_TAGS: Record<
   cover: { style: "realistic", settings: ["natural"], category: "Ground cover" },
   debris: { style: "realistic", settings: ["natural"], category: "Forest debris" },
   rock: { style: "realistic", settings: ["natural"], category: "Rock formations" },
+  [groundKind]: { style: "realistic", settings: ["natural"] },
   city: { style: "realistic", settings: ["modern"] },
   [narvaKind]: { style: "realistic", settings: ["modern"] },
   [courtyardId]: { style: "realistic", settings: ["desert", "medieval"] },
@@ -1133,6 +1265,20 @@ const SETTING_OVERRIDES: Readonly<Partial<Record<string, readonly SettingTag[]>>
     narvaModules
       .filter(({ settings }) => settings)
       .map(({ id, settings }) => [`${narvaKind}-${id}`, settings]),
+  ),
+  ...Object.fromEntries(
+    groundModules()
+      .filter(
+        ({ category }) => !["Loose ground", "Living ground", "Finished grounds"].includes(category),
+      )
+      .map(({ category, id }): [string, SettingTag[]] => [
+        `${groundKind}-${id}`,
+        category === "Metal floors"
+          ? ["industrial"]
+          : category === "Laid stones" || id.includes("cobble")
+            ? ["medieval", "modern"]
+            : ["modern"],
+      ]),
   ),
   "pickup-potion": ["medieval", "fantasy"],
   "pickup-keycard": ["modern", "sci-fi"],

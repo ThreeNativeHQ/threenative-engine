@@ -73,6 +73,8 @@ export type {
  * @constraint the pass self-verifies reachable geometry, animation, bounds, and embedded texture bindings before returning output
  * @constraint each colour texture climbs a codec ladder (ETC1S, then UASTC with RDO, then plain UASTC) and keeps the smallest rung that meets the quality floor (SSIM 0.95, ΔE00 3); a data slot such as a normal or metallic-roughness map takes UASTC only, as ETC1S is forbidden there (`TN_ASSETS_TEXTURE_SLOT_CODEC`); a result is kept only when it is smaller than the source, else the source stays and the report says `not-smaller`
  * @constraint a PNG or JPEG source can always be kept; a WebP source can be kept only on a web target, whose runtimes all decode WebP, so on desktop and mobile it always becomes KTX2
+ * @constraint the colour textures of a model with a skeleton (characters, creatures, first-person weapons) keep every pixel, unless an override names their slot; the report says `skinned`. Raw ASTC targets (phones) still compress them
+ * @override `textures: { overrides: [{ glob: "loot/*.glb", slot: "baseColorTexture", codec: "none" }] }` limits an override to the models whose path matches; the first match wins
  * @override `textures: { overrides: [{ slot: "baseColorTexture", codec: "uastc" }] }` forces one glTF slot's codec (`etc1s`, `uastc` or `none`); `textures: { floor }` moves the quality floor; `textures: "none"` keeps every embedded texture as authored
  * @example const pass = modelPass({ simplify: { ratio: 0.5 } });
  */
@@ -218,6 +220,17 @@ export { formatHealthReport } from "./health.js";
  * @example const report = await runHealthReport(inputs, { maxTextureDimension: 2048 });
  */
 export { runHealthReport } from "./health.js";
+
+/**
+ * Compares models with the version a committed lock file recorded, and names lost relief, shine, triangles and clips.
+ * @situation an export or bake script silently dropped a model's normal map or roughness map
+ * @situation a model looks flat or like plastic after a new export
+ * @situation stop a build when a new version of a model lost surface detail
+ * @constraint compileAssets already runs it; call it directly only for models a game packs with its own script
+ * @constraint the first run records what it sees, so a model that is already flat is accepted
+ * @example const lost = await checkAssetLock([{ data: await readFile("public/man.glb"), logicalPath: "man.glb" }], "assets.lock.json");
+ */
+export { checkAssetLock } from "./asset-lock.js";
 export type { IAssetWatchHandle, IAssetWatchOptions, IAssetWatchSummary } from "./watch.js";
 /**
  * Watches an asset source directory and recompiles settled changes during development.

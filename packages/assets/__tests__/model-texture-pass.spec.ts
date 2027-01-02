@@ -51,10 +51,13 @@ async function fixtureWithTextures(options: {
   readonly projection?: number;
   /** A smooth photo-like base colour, where JPEG downloads smaller than any KTX2 rung. */
   readonly photo?: boolean;
+  /** Keep the skeleton of the fixture. The cook leaves the colour of a skinned model alone. */
+  readonly skinned?: boolean;
 }): Promise<Buffer> {
   const { width } = options;
   const height = options.height ?? width;
   const document = buildFixtureDocument();
+  if (options.skinned !== true) for (const skin of document.getRoot().listSkins()) skin.dispose();
   const [baseColor, normal] = document.getRoot().listTextures();
   baseColor
     ?.setImage(
@@ -173,8 +176,9 @@ async function tinyWebp(size = 4): Promise<Buffer> {
  * The shared fixture with its base colour replaced by an `EXT_texture_webp` image, which is what
  * a Fab or McD export ships: the extension declared and required, the payload in a WebP.
  */
-async function fixtureWithWebp(size?: number): Promise<Buffer> {
+async function fixtureWithWebp(size?: number, skinned = false): Promise<Buffer> {
   const document = buildFixtureDocument();
+  if (!skinned) for (const skin of document.getRoot().listSkins()) skin.dispose();
   document.createExtension(EXTTextureWebP).setRequired(true);
   document
     .getRoot()
@@ -1500,6 +1504,97 @@ describe("embedded model textures", () => {
       expect(texture.getMimeType()).toBe("image/png");
     }
     expect(entry.embeddedTextures).toBeUndefined();
+  });
+
+  describe("a model with a skeleton (PRD-1054)", () => {
+    type Summary = {
+      readonly formats: Readonly<Record<string, string>>;
+      readonly skippedCompression: Readonly<Record<string, string>>;
+    };
+    /** The pixels that differ between the authored colour picture and the cooked one. */
+    async function changedPixels(input: Buffer, output: Buffer): Promise<number> {
+      const [before, after] = await Promise.all(
+        [input, output].map(async (buffer) => {
+          const texture = (await readOutput(buffer))
+            .getRoot()
+            .listMaterials()
+            .find((material) => material.getName() === "cloth")
+            ?.getBaseColorTexture();
+          expect(texture?.getMimeType()).not.toBe("image/ktx2");
+          return decodeImageBytes(Buffer.from(texture?.getImage() ?? new Uint8Array()), "cloth");
+        }),
+      );
+      if (before === undefined || after === undefined) throw new Error("no picture");
+      expect([after.width, after.height]).toEqual([before.width, before.height]);
+      let changed = 0;
+      for (let i = 0; i < before.data.length; i += 4)
+        if ([0, 1, 2, 3].some((c) => before.data[i + c] !== after.data[i + c])) changed += 1;
+      return changed;
+    }
+
+    it.each([{}, { webp: true }])("keeps every pixel of its colour with %j", async (target) => {
+      for (const photo of [false, true]) {
+        const input = await fixtureWithTextures({ photo, skinned: true, width: 64 });
+        const { buffer, entry } = await compiled(input, { textures: target });
+        const summary = entry.embeddedTextures as Summary;
+        expect(summary.formats.checker).toBe("none");
+        expect(summary.skippedCompression.checker).toBe("skinned");
+        expect(await changedPixels(input, buffer)).toBe(0);
+      }
+    });
+
+    it.each([
+      [{ webp: true }, "image/webp"],
+      [{}, "image/png"],
+    ])("keeps the pixels of a WebP with %j as %s", async (target, mimeType) => {
+      const input = await fixtureWithWebp(64, true);
+      const { buffer } = await compiled(input, { textures: target });
+      const types = (await readOutput(buffer))
+        .getRoot()
+        .listTextures()
+        .map((t) => t.getMimeType());
+      expect(types).toContain(mimeType);
+      expect(await changedPixels(input, buffer)).toBe(0);
+    });
+
+    it("still obeys a size cap of the project, without a codec", async () => {
+      const input = await fixtureWithTextures({ skinned: true, width: 64 });
+      const { buffer, entry } = await compiled(input, { textures: { maxSize: 32 } });
+      expect((entry.embeddedTextures as Summary).formats.checker).toBe("none");
+      expect(await cookedColourSize(buffer)).toEqual([32, 32]);
+    });
+
+    it("compresses the same picture on a model without a skeleton", async () => {
+      const { entry } = await compiled(await fixtureWithTextures({ width: 64 }));
+      expect((entry.embeddedTextures as Summary).formats.checker).not.toBe("none");
+    });
+
+    it("does not hand its picture to a static model through the shared store", async () => {
+      const sharedImages = createSharedImageStore();
+      const cook = async (skinned: boolean): Promise<string | undefined> =>
+        (
+          (await compiled(await fixtureWithTextures({ skinned, width: 64 }), { sharedImages }))
+            .entry.embeddedTextures as Summary
+        ).formats.checker;
+      expect(await cook(true)).toBe("none");
+      expect(await cook(false)).not.toBe("none");
+      expect(await cook(true)).toBe("none");
+    });
+
+    it("lets the first override whose glob matches decide, in both directions", async () => {
+      const cook = async (skinned: boolean, glob: string, codec: "none" | "etc1s") =>
+        (
+          (
+            await compiled(await fixtureWithTextures({ skinned, width: 64 }), {
+              textures: { overrides: [{ codec, glob, slot: "baseColorTexture" }] },
+            })
+          ).entry.embeddedTextures as Summary
+        ).formats.checker;
+      expect(await cook(true, "character.glb", "etc1s")).toBe("etc1s");
+      expect(await cook(true, "house.glb", "etc1s")).toBe("none");
+      expect(await cook(false, "*.glb", "none")).toBe("none");
+      expect(await cook(false, "house.glb", "none")).not.toBe("none");
+    });
   });
 
   it("should honour a per-slot codec override", async () => {

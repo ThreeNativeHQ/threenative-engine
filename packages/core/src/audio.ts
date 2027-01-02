@@ -259,6 +259,8 @@ function adoptWorkerAudioContext(): void {
   }
 }
 
+const GESTURE_EVENTS = ["keydown", "pointerdown", "touchstart"] as const;
+
 export class AudioBus {
   readonly listener: AudioListener;
   #camera: Object3D;
@@ -300,7 +302,7 @@ export class AudioBus {
     this.#gesture = () => {
       void this.unlock().catch(() => undefined);
     };
-    for (const event of ["keydown", "pointerdown", "touchstart"] as const) {
+    for (const event of GESTURE_EVENTS) {
       this.#gestureTarget?.addEventListener(event, this.#gesture);
     }
     if (this.#unsupported.size > 0) this.#flushUnsupported();
@@ -518,10 +520,6 @@ export class AudioBus {
     camera.add(this.listener);
   }
 
-  reparent(camera: Object3D): void {
-    this.setCamera(camera);
-  }
-
   async unlock(): Promise<void> {
     if (this.#disposed || this.#unlocked) return;
     const context = this.listener.context as AudioContext & { resume?: () => Promise<void> };
@@ -681,7 +679,7 @@ export class AudioBus {
     this.#freeFlat = [];
     this.#freePositional = [];
     this.listener.removeFromParent();
-    for (const event of ["keydown", "pointerdown", "touchstart"] as const) {
+    for (const event of GESTURE_EVENTS) {
       if (this.#gesture !== undefined)
         this.#gestureTarget?.removeEventListener(event, this.#gesture);
     }

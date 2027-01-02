@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isRecord } from "./lib/utils.js";
 import {
   type ProofFile,
   type SandboxArm,
@@ -211,10 +212,6 @@ function prepareProject(source: string, archive: boolean): { project: string; cl
     fs.rmSync(project, { recursive: true, force: true });
     throw error;
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isAssertionResult(value: unknown): boolean {

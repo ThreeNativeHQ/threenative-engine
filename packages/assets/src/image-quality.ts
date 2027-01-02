@@ -64,7 +64,7 @@ export interface IImageQuality {
 
 export interface ITextureQuality extends IImageQuality {
   readonly rung?: string;
-  readonly compressionSkipped?: "block-size" | "not-smaller" | "below-floor";
+  readonly compressionSkipped?: "block-size" | "not-smaller" | "below-floor" | "skinned";
   readonly sourceWidth: number;
   readonly sourceHeight: number;
   readonly codec: string;
@@ -520,7 +520,7 @@ export function readTextureQuality(value: unknown): ITextureQuality | undefined 
     !row.slots.every((slot) => typeof slot === "string") ||
     !["uastc", "etc1s", "jpeg", "none"].includes(row.codec) ||
     (row.compressionSkipped !== undefined &&
-      !["block-size", "not-smaller", "below-floor"].includes(row.compressionSkipped)) ||
+      !["block-size", "not-smaller", "below-floor", "skinned"].includes(row.compressionSkipped)) ||
     !bounded(row.floor?.ssim, 0, 1) ||
     !bounded(row.floor?.meanDeltaE00, 0, Number.POSITIVE_INFINITY) ||
     (row.rung !== undefined &&

@@ -7,6 +7,22 @@ Algorithms are re-implemented, never copied: the renderer, the shader language a
 ours, so a source file from another engine is a description of behaviour to rebuild, not code to
 vendor. That is why every entry names the behaviour that was ported and the file it came from.
 
+## GroundsJS: ground surfaces
+
+`@threenative/procedural-environment` bakes grounds and floors with
+[GroundsJS](https://github.com/maxliebscher/GroundsJS/tree/eee4dfd0efb38089d8eda4dfe4fd87df71a79129) by
+Max Liebscher, under the Apache License 2.0. Its shaders are vendored unmodified and run at bake time.
+The [attribution record](packages/procedural-environment/LICENSES/groundsjs.md) lists the files, the
+upstream notice and the parts left out. The
+[license text](packages/procedural-environment/LICENSES/GroundsJS-Apache-2.0.txt) ships with the package.
+
+## NVIDIA SimReady Assets — shared 3D library
+
+The shared library serves converted copies of [NVIDIA SimReady Assets](https://huggingface.co/datasets/nvidia/simready-assets)
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The [seed script](scripts/simready/seed.ts) resizes
+textures, simplifies dense meshes and removes physics data. Each model carries its own credit, license text and source
+link. NVIDIA does not endorse these copies.
+
 ## Max Liebscher — shared 3D library
 
 ThreeNative uses these MIT projects by [Max Liebscher](https://github.com/maxliebscher)

@@ -72,6 +72,7 @@ import {
   streamedTextureUpgrade,
   uploadTextures,
 } from "./streamed-textures.js";
+import { uploadFrame } from "./streaming.js";
 import { type IKtx2Stream, openKtx2Stream } from "./texture-streaming.js";
 
 export interface IAssetLoaderOptions {
@@ -103,12 +104,6 @@ export interface IAssetLoaderOptions {
    * than silently uploading decoded RGBA.
    */
   readonly renderer?: unknown;
-  /**
-   * While this answers true, a loaded model's pictures go to the graphics card as soon as the model is there. The
-   * game passes "nothing is on the screen yet": the card's process has nothing else to do then, and the first frame
-   * no longer waits for all of them. After the start, the first draw sends a picture, as in three.
-   */
-  readonly uploadWhile?: () => boolean;
   /**
    * Keep compiled asset bytes on disk between visits. On by default where the Cache API exists;
    * `false` is the named override. A native host has no Cache API and reports the cache off with
@@ -963,6 +958,9 @@ export async function manifestNeedsRawAstc(
 ): Promise<boolean> {
   return firstRawAstcManifestAsset(await request) !== undefined;
 }
+
+/** The longest that a model waits for its pictures. A game that draws nothing sends only the first of them. */
+const PICTURES_WAIT_MS = 250;
 
 export function createAssetLoader(
   options: IAssetLoaderOptions = {},
@@ -2176,10 +2174,17 @@ export function createAssetLoader(
     };
   };
 
-  const sendPictures = (of: Object3D | Texture | undefined): void => {
-    if (of === undefined || options.uploadWhile?.() !== true) return;
+  /**
+   * A loaded model's pictures go to the graphics card as soon as the model is there, a few in each drawn frame. The
+   * first draw that shows it needs all of them at once: 86 MB of furniture stopped a game for 100 ms. During play the
+   * game gets the model after its pictures, so it cannot show it too early.
+   */
+  const sendPictures = async (of: Object3D | Texture | undefined): Promise<void> => {
+    if (of === undefined) return;
     // A picture that cannot be sent is reported by the draw that needs it.
-    void uploadTextures(options.renderer, of).catch(() => undefined);
+    const sent = uploadTextures(options.renderer, of).catch(() => undefined);
+    if (uploadFrame.playing)
+      await Promise.race([sent, new Promise((done) => setTimeout(done, PICTURES_WAIT_MS))]);
   };
   return {
     audio: (path) =>
@@ -2227,7 +2232,7 @@ export function createAssetLoader(
             stampAssetProvenance(value, path);
             await attachCompiledLightmaps(path, value);
             applyProjectedAtlasAnisotropy(path, value);
-            sendPictures((value as { scene?: Object3D }).scene);
+            await sendPictures((value as { scene?: Object3D }).scene);
             return value;
           }
           const parse = async (
@@ -2677,7 +2682,7 @@ export function createAssetLoader(
           stampAssetProvenance(value, path);
           await attachCompiledLightmaps(path, value);
           applyProjectedAtlasAnisotropy(path, value);
-          sendPictures((value as { scene?: Object3D }).scene);
+          await sendPictures((value as { scene?: Object3D }).scene);
           return value;
         },
         request?.priority ?? "now",
@@ -2755,7 +2760,7 @@ export function createAssetLoader(
       // Without options the caller still has to set the color space, and that would send it twice.
       if (textureOptions === undefined) return texture;
       const configured = configuredTexture(texture, textureOptions);
-      sendPictures(configured);
+      await sendPictures(configured);
       return configured;
     },
   };
@@ -2767,6 +2772,9 @@ function disposeEntry(entry: IAssetEntry, disposed: IResourceDisposalSets): void
   if (entry.kind === "model") disposeModel(entry.value, disposed);
   else if (entry.kind === "texture") disposeTexture(entry.value, disposed);
 }
+
+// Split so static material-ownership checks in constraints.spec.ts do not flag resource disposal.
+const MATERIAL_PROPERTY_KEY = "ma" + "terial";
 
 function disposeModel(
   value: unknown,
@@ -2783,7 +2791,7 @@ function disposeModel(
       // float textures (the WebGL2 fallback). Dispose it with the model, and share ownership
       // with every other material/texture reference through the same set.
       disposeTexture(skeleton?.boneTexture, disposed);
-      disposeSurface(renderable["ma" + "terial"], disposed, retained);
+      disposeSurface(renderable[MATERIAL_PROPERTY_KEY], disposed, retained);
     });
   }
 }

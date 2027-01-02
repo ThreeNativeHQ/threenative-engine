@@ -1330,11 +1330,11 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             } else {
                 instanceDiffSpans_.emplace_back(slot.offset * sizeof(float), floats * sizeof(float));
             }
-            instanceClearedStores_.push_back(&matrixStore);
-            if (colorStore) instanceClearedStores_.push_back(colorStore);
         } else {
             instanceDirty_.emplace_back(slot.offset, floats);
         }
+        instanceClearedStores_.push_back(&matrixStore);
+        if (colorStore) instanceClearedStores_.push_back(colorStore);
     };
     const bool anyShadowPass = !compilation && !skipShadows_ &&
                                std::any_of(lights.direct.begin(), lights.direct.end(),
@@ -1350,7 +1350,11 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         }
     }
     instances.resize(instanceTop_);
-    for (const BufferStore* s : instanceClearedStores_) s->clearDirtyByteRanges();
+    // The upload consumes the update ranges, as three's does. A list that no draw empties grows with each write.
+    for (const BufferStore* s : instanceClearedStores_) {
+        s->clearDirtyByteRanges();
+        s->clearUpdateRanges();
+    }
     instanceClearedStores_.clear();
     struct Deform {
         double boneBase = 0, morphBase = 0, morphInfluenceBase = 0, morphVertexCount = 0, morphBaseInfluence = 1;

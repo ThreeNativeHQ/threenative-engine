@@ -20,7 +20,9 @@ export async function bakeElement(bake: string, out: string): Promise<string[]> 
   const options = new Function(`return (${call[2]})`)() as Record<string, unknown>;
   const fn = (environment as unknown as Record<string, Baker>)[call[1] ?? ""];
   if (fn === undefined) throw new Error(`no export ${call[1]}`);
-  return (await fn({ ...options, out })).map((baked) => baked.path);
+  // A ground's texture size does not reach its accessors, which are what this gate reads.
+  const pixels = call[1] === "bakeGround" ? { resolution: 128 } : {};
+  return (await fn({ ...options, ...pixels, out })).map((baked) => baked.path);
 }
 
 const out = process.argv[2];

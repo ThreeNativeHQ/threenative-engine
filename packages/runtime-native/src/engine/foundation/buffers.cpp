@@ -1,9 +1,14 @@
 #include "buffers.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <utility>
+#ifdef __EMSCRIPTEN__
+#include <emscripten/console.h>
+#endif
 
 namespace tn::engine {
 
@@ -27,7 +32,32 @@ BufferStore::BufferStore(Scalar scalar, uint64_t count) : scalar_(scalar) {
     bytes_.resize(count <= std::numeric_limits<uint64_t>::max() / size ? count * size : 0);
 }
 
+// One range over all of them uploads more bytes than needed, and the same data.
+void BufferStore::collapseUpdateRanges() {
+    uint64_t from = ranges_.front().start, to = 0;
+    for (const UpdateRange& range : ranges_) {
+        from = std::min(from, range.start);
+        to = std::max(to, range.start + range.count);
+    }
+    ranges_.assign(1, {from, to - from});
+    static std::atomic_flag warned{};
+    if (warned.test_and_set(std::memory_order_relaxed)) return;
+    constexpr const char* message =
+        "TN_UPDATE_RANGES_COLLAPSED: an attribute held more than 4096 update ranges, so the engine merged them "
+        "into one. No draw consumes this attribute, or the game writes thousands of separate slots between two draws.";
+#ifdef __EMSCRIPTEN__
+    emscripten_console_warn(message);
+#else
+    std::fprintf(stderr, "%s\n", message);
+#endif
+}
+
 void BufferStore::mergeUpdateRange(uint64_t start, uint64_t count) {
+    // A range that the list already covers adds nothing. Without this, two slots that do not touch grow the list on
+    // each write of a set that is not drawn.
+    // ponytail: linear search, sorted intervals if a set ever holds thousands of separate slots
+    for (const UpdateRange& range : ranges_)
+        if (start >= range.start && start + count <= range.start + range.count) return;
     if (ranges_.empty()) {
         ranges_.push_back({start, count});
         return;
@@ -37,6 +67,7 @@ void BufferStore::mergeUpdateRange(uint64_t start, uint64_t count) {
     const uint64_t end = start + count;
     if (start > lastEnd || end < last.start) {
         ranges_.push_back({start, count});
+        if (ranges_.size() > kMaxUpdateRanges) collapseUpdateRanges();
         return;
     }
     const uint64_t mergedStart = std::min(last.start, start);

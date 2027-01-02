@@ -341,9 +341,8 @@ export async function startGameWorld<TState extends object, TPhysics>(
     cover.dispose();
   });
   const lazyKtx2 = web && rendererFacts(renderer).ownedEngine;
-  let starting = true;
   const assets = createAssetLoader(
-    { uploadWhile: () => starting, ...game.config.assets, renderer: renderer.raw },
+    { ...game.config.assets, renderer: renderer.raw },
     { lazyKtx2, manifest },
   );
   game.cleanup.push(() => assets.dispose());
@@ -685,7 +684,6 @@ export async function startGameWorld<TState extends object, TPhysics>(
   };
   void startupReadiness.whenReady().then(
     () => {
-      starting = false;
       if (game.aborted || checkStartupFailure()) return;
       // Revealed: a failure from here on is the game's, never a reason to change engines.
       markLaunchRevealed();

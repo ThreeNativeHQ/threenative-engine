@@ -212,11 +212,16 @@ export class WebGPURenderer {
     this.__held = true;
     globalThis.tn.holdPicture(true);
   }
+  // Every way to draw the world calls this first (render() here and RenderPipeline.render()): it ends a held
+  // picture, and an overlay of this frame then lies over the world.
+  __drawsWorld() {
+    this.__worldFrame = this.info.frame;
+    if (!this.__held) return;
+    this.__held = false;
+    globalThis.tn.holdPicture(false);
+  }
   render(scene, camera) {
-    if (this.__held) {
-      this.__held = false;
-      globalThis.tn.holdPicture(false);
-    }
+    this.__drawsWorld();
     updateTempNodes(this, scene, camera);
     drawSecondaryPasses(this);
     globalThis.__tnGameSpan?.(GAME_SPANS.transport, 0);
@@ -228,7 +233,6 @@ export class WebGPURenderer {
       this.library.apply(this.toneMapping);
       globalThis.tn.setRendererState(this);
     } finally { globalThis.__tnGameSpan?.(GAME_SPANS.publish, 1); }
-    this.__worldFrame = this.info.frame;
   }
   // core's canvas layer (a loading screen, a canvas HUD), drawn over this frame's world with no post and no temporal
   // step (Renderer::overlayRenderer), and never published as tn.scene: as the world, it moved the world's temporal
@@ -340,6 +344,7 @@ export class RenderPipeline {
     globalThis.tn.setPostGraph(this.outputColorTransform ? this.outputNode : this._graph);
   };
   render() {
+    this.renderer.__drawsWorld();
     this.context.onBeforeRenderPipeline?.();
     try {
     updateTempNodes(this.renderer, globalThis.tn.scene, globalThis.tn.camera);

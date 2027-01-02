@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { isRecord } from "./lib/utils.js";
 import {
   type ProofFile,
   type SandboxArm,
@@ -97,10 +98,6 @@ function isDirectory(directory: string): boolean {
 
 function isFile(file: string): boolean {
   return fs.existsSync(file) && fs.statSync(file).isFile();
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isStoredProofAssertion(value: unknown): value is StoredProofAssertion {

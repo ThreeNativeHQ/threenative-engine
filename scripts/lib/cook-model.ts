@@ -1,7 +1,22 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { PIPELINE_VERSION, compileAssets, resolveBasisTranscoder } from "@threenative/assets";
+
+export type AssetPipeline = Pick<
+  typeof import("@threenative/assets"),
+  "PIPELINE_VERSION" | "compileAssets" | "resolveBasisTranscoder"
+>;
+
+export interface ICookOptions {
+  /** Studio's own installed `@threenative/assets`, when it lags this checkout. */
+  readonly pipeline?: AssetPipeline;
+  /**
+   * `"both"` (the default) stores the cook a project with no Basis textures of its own reads and the one
+   * a project that already pays for the transcoder reads. `"first"` stores only the first, so a project
+   * with its own Basis textures cooks the model once on first use (PRD-1055).
+   */
+  readonly keys?: "both" | "first";
+}
 
 export const OPS_COOK_PATH = "/ops/asset-cache/cooked";
 
@@ -13,8 +28,17 @@ export interface ICookedBundle {
 /**
  * Cooks one GLB as a game's web build cooks it and returns the cook cache's entries. The operator
  * route refuses a model whose raw bytes have none (`TN_ASSET_COOK_REQUIRED`, Studio PRD-155).
+ *
+ * Studio accepts only entries of the pipeline version its image installs. When that lags this checkout,
+ * pass Studio's own installed `@threenative/assets` as `pipeline`.
  */
-export async function cookModel(slug: string, bytes: Uint8Array): Promise<ICookedBundle[]> {
+export async function cookModel(
+  slug: string,
+  bytes: Uint8Array,
+  { pipeline, keys: transcoderKeys = "both" }: ICookOptions = {},
+): Promise<ICookedBundle[]> {
+  const { PIPELINE_VERSION, compileAssets, resolveBasisTranscoder } =
+    pipeline ?? (await import("@threenative/assets"));
   const work = await mkdtemp(path.join(tmpdir(), "tn-seed-cook-"));
   const held = [process.env.THREENATIVE_COOK_CACHE_DIR, process.env.THREENATIVE_COOK_CACHE_URL];
   process.env.THREENATIVE_COOK_CACHE_DIR = path.join(work, "cache");
@@ -30,7 +54,7 @@ export async function cookModel(slug: string, bytes: Uint8Array): Promise<ICooke
     };
     await compileAssets(options);
     // A game whose own textures already pay for the Basis decoder cooks under a second key.
-    await compileAssets({ ...options, modelTranscoderBytes: 0 });
+    if (transcoderKeys === "both") await compileAssets({ ...options, modelTranscoderBytes: 0 });
     const root = path.join(work, "cache", String(PIPELINE_VERSION));
     const keys = (await readdir(root)).filter((key) => /^[a-f0-9]{64}$/u.test(key));
     return await Promise.all(
@@ -59,14 +83,13 @@ export async function cookModel(slug: string, bytes: Uint8Array): Promise<ICooke
 }
 
 /** Stores a model's cooked entries, which must exist before the model itself uploads. */
-export async function uploadCooks(
+export async function uploadCooked(
   slug: string,
-  bytes: Uint8Array,
+  bundles: readonly ICookedBundle[],
   target: string,
   token: string,
   fetcher: typeof fetch = fetch,
 ): Promise<number> {
-  const bundles = await cookModel(slug, bytes);
   if (bundles.length === 0) throw new Error(`${slug}: the asset pipeline cooked no entry`);
   for (const bundle of bundles) {
     const reply = await fetcher(new URL(OPS_COOK_PATH, target), {
@@ -77,4 +100,16 @@ export async function uploadCooks(
     if (!reply.ok) throw new Error(`${slug} cook: ${reply.status} ${await reply.text()}`);
   }
   return bundles.length;
+}
+
+/** Cooks a model and stores its entries at once. */
+export async function uploadCooks(
+  slug: string,
+  bytes: Uint8Array,
+  target: string,
+  token: string,
+  fetcher: typeof fetch = fetch,
+  options: ICookOptions = {},
+): Promise<number> {
+  return uploadCooked(slug, await cookModel(slug, bytes, options), target, token, fetcher);
 }

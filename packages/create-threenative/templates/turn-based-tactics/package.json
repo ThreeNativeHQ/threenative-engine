@@ -19,36 +19,36 @@
     "format:check": "biome format src"
   },
   "dependencies": {
-    "@threenative/backend": ">=0.2.22",
-    "@threenative/core": ">=0.3.45",
-    "@threenative/physics": ">=0.3.45",
-    "@threenative/ui": ">=0.3.45",
+    "@threenative/backend": ">=0.2.23",
+    "@threenative/core": ">=0.3.46",
+    "@threenative/physics": ">=0.3.46",
+    "@threenative/ui": ">=0.3.46",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "three": "0.188.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.3",
-    "@threenative/assets": ">=0.3.47",
-    "@threenative/playtest": ">=0.3.45",
+    "@threenative/assets": ">=0.3.48",
+    "@threenative/playtest": ">=0.3.46",
     "@types/react": "19.2.0",
     "@types/react-dom": "19.2.0",
     "@types/three": "0.188.0",
     "@vitejs/plugin-react": "6.0.5",
-    "create-threenative": "0.2.50",
+    "create-threenative": "0.2.51",
     "esbuild": "0.27.0",
     "playwright": "1.62.1",
     "tailwindcss": "4.3.3",
     "typescript": "7.0.2",
-    "vite": "8.2.0",
+    "vite": "8.2.6",
     "@biomejs/biome": "1.9.4",
     "eslint": "10.13.0"
   },
   "optionalDependencies": {
-    "@threenative/runtime-native": ">=0.3.46"
+    "@threenative/runtime-native": ">=0.3.47"
   },
   "overrides": {
-    "sharp": ">=0.35.4",
+    "sharp": ">=0.35.5",
     "@vitejs/devtools": "0.4.1",
     "lightningcss": "1.33.0",
     "@types/three": {
@@ -57,7 +57,7 @@
   },
   "pnpm": {
     "overrides": {
-      "sharp": ">=0.35.4",
+      "sharp": ">=0.35.5",
       "lightningcss": "1.33.0",
       "@types/three>@dimforge/rapier3d-compat": "0.19.3"
     },
@@ -67,7 +67,7 @@
     "onlyBuiltDependencies": ["@threenative/core"],
     "patchedDependencies": {
       "three@0.188.0": "patches/three@0.188.0.patch",
-      "vite@8.2.0": "patches/vite@8.2.0.patch",
+      "vite@8.2.6": "patches/vite@8.2.6.patch",
       "@tailwindcss/node@4.3.3": "patches/@tailwindcss__node@4.3.3.patch"
     }
   }

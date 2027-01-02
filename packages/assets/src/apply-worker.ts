@@ -85,3 +85,5 @@ port.on("message", (message: IWorkerBootstrap | IWorkerJob) => {
     }
   })();
 });
+// The pool stops no worker before this first message.
+port.postMessage({ loaded: true });

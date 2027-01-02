@@ -354,7 +354,7 @@ export function validateModelTextureOverrides(raw: unknown): readonly IModelText
     const label = `assets.models.textures.overrides[${String(index)}]`;
     if (!isRecord(item)) throw new Error(`TN_ASSETS_CONFIG_INVALID: ${label} must be an object.`);
     for (const key of Object.keys(item)) {
-      if (key !== "slot" && key !== "codec") {
+      if (key !== "slot" && key !== "codec" && key !== "glob") {
         throw new Error(
           `TN_ASSETS_CONFIG_UNKNOWN_KEY: assets.models.textures.overrides.${key} is not recognised.`,
         );
@@ -367,6 +367,7 @@ export function validateModelTextureOverrides(raw: unknown): readonly IModelText
     }
     return {
       codec: item.codec as IModelTextureOverride["codec"],
+      ...(item.glob === undefined ? {} : { glob: nonEmptyString(item.glob, `${label}.glob`) }),
       slot: nonEmptyString(item.slot, `${label}.slot`),
     };
   });

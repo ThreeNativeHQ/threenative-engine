@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isRecord } from "./lib/utils.js";
 
 import {
   type IRealismEffectsPlatformResult,
@@ -242,13 +243,7 @@ function validateTemporalRegistration(value: unknown, exportName: string, errors
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return asRecord(value) !== undefined;
+  return isRecord(value) ? value : undefined;
 }
 
 function nonEmpty(value: string | undefined): string | undefined {

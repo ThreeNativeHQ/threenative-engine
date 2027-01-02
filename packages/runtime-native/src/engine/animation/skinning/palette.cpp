@@ -320,7 +320,12 @@ const Object3D* SkinnedPalette::writeRelative(std::uint32_t slot, SkinnedMesh& r
         return true;
     };
     if (cache.pose == pose && cache.matrices.size() == count && near()) {
-        std::copy(cache.matrices.begin(), cache.matrices.end(), current_.begin() + static_cast<std::ptrdiff_t>(begin));
+        // Another palette that draws this rig can have made the new slot this frame. Its bytes are new here, so they count
+        // as a write: the upload reads the count, and a batch that only copied would keep its old pose on the GPU.
+        if (!std::equal(cache.matrices.begin(), cache.matrices.end(), current_.begin() + static_cast<std::ptrdiff_t>(begin))) {
+            std::copy(cache.matrices.begin(), cache.matrices.end(), current_.begin() + static_cast<std::ptrdiff_t>(begin));
+            writes_ += 1;
+        }
         return root;
     }
     write(slot, rig, false);

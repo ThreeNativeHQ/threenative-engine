@@ -1,6 +1,7 @@
 # PRD-774 — Take the render plan off the main thread
 
-**Status:** PARTIAL — Phase 1 merged, Phase 2 closed. Phase 3 passed its size gate, and a web prototype cut CPU frame p50 by 17% to 22% (2026-12-28). The engine build is open. Epic: [rendering-performance](../rendering-performance/README.md).
+**Status:** PARTIAL
+**Blocker:** Phase 1 is merged and Phase 2 is closed. Phase 3 passed in the stress lab (17% to 22%), but a first-person game showed less than half of it on a busy PC (2026-12-29). The first box of Phase 3 decides if the build starts. Epic: [rendering-performance](../rendering-performance/README.md).
 **Priority:** P1 — the C++ render plan runs on the main thread for about 7 ms per frame while 8 workers idle, which caps every web game's CPU frame (Phases 1-3).
 **Owner:** João · 2026-10-30
 **Depends on:** PRD-771 Phase 1 to price each step. PRD-770 Phase 1 for the paired A/B.
@@ -55,6 +56,7 @@ Closed without code: see the 2026-10-30 lane decision under `## Decisions`.
 
 ### Phase 3 — TR2: the plan overlaps the next update
 
+- [ ] **Gate, before any engine code:** on a quiet PC (load under 6), the prototype makes a picture with a game step at least 1.0 ms shorter in at least two of the three game views, at fixed High quality, and slower in none. If it fails, record the decision here and close Phase 3. proof: `spike/ab.mjs` with 7 rounds, evaluated in pairs (see "Game reading")
 - [ ] The JobPool async task (`submit`/`join`) merges, after review of the `CheckNoBlockingWaits` regex change. proof: `job_pool_test` cases, `native_engine_no_blocking_waits`
   Review 2026-10-30: the regex change is safe. It adds only an optional `taskQueued_ ||` to the one reviewed worker park, and `join()` spins with `yield` like the `forEach` join, so the browser main thread never parks. Merge it in the same commit as its first caller (the box below), not alone: an API with no caller is dead code.
 - [ ] `renderPrepared` splits at the GPU phase, and the worker half reads no live scene state. Every engine call joins the plan unless it is on a reviewed list of calls that touch nothing the worker reads. Uniform writes wait in a queue until the join. Rig boxes are read before the hand-off. proof: native red-green case that moves a bone, writes a uniform and releases an object while a plan is in flight, and matches the serial frame
@@ -120,9 +122,30 @@ Same scene and card, uncapped, web engine with threads. One binary per arm, `?tn
 - The first join is now `needsUpdate` on an attribute or `__tnGuardCheckAncestors`. The main thread waits 0.5 to 0.8 ms per frame for a worker half of about 2.3 ms.
 - Not covered yet: instance bytes that the game writes while the worker reads them, a visual check, native, and any engine test.
 
+## Game reading (2026-12-29)
+
+The prototype ran in the first-person WWII game (about 170 soldiers, 500 to 1,000 meshes). RTX 2080, 1440x810, uncapped, web engine with threads. One game switched the overlap on and off each second, in mirrored order, so both arms share the load of the PC. Host load 13 to 24, which is too high for a final answer.
+
+Difference of the CPU time per picture, on against off, median of the pairs with a 95% bootstrap interval:
+
+| Picture | Off | Difference | Pairs that got faster |
+| --- | --- | --- | --- |
+| Without a game step | 8.0 ms | **-0.75 ms** (-1.48 to -0.40) | 23 of 29 |
+| With a game step | 15.1 ms | -0.91 ms (-2.52 to +0.22) | 22 of 33 |
+
+- **The gain is real without a step and not proven with a step.** The step pictures are the slow ones, so they decide.
+- **By view, with a step:** hill -0.91 ms, village -2.09 ms, a bunker lookout +0.39 ms. Only the hill interval excludes zero.
+- **The ceiling here is about 1.6 ms.** The worker carries 2.1 ms of the plan, and the main thread still waits 0.5 ms for it.
+- **More free calls do not help.** The sight query `__tnSightClear` was the most frequent first join. With that query allowed beside the plan, the gain did not grow, because another conflicting call follows soon after. Keep the list of free calls short.
+- **`tn_anim_tick` needs a fence.** The first prototype left it open, and it writes bones. With the fence, it was never the first call that forced the wait.
+- **The game step costs more than the whole plan.** It adds about 7 ms to a picture. This PRD cannot remove that part.
+- **Limits of this reading:** in the first of the two runs, the game lowered its own quality to Low at an unknown moment. The second run was fixed at High. Pictures of both arms looked equal by eye in three views. No visual judge, no ThreadSanitizer run and no native run.
+
+Prototype: local branch `spike/plan-overlap-game` (`6a9623b23c`), on the engine commit `6949b79011` that the game ships. `globalThis.__tnOverlap` switches the arms for each picture. Scripts and raw data: `~/.local/share/omaha-spikes/plan-overlap/`.
+
 ## Blocked on
 
-- Nothing outside the repo.
+- A quiet PC (load under 6) for the gate of Phase 3 — unblocked by João or by the other agent lanes when they pause.
 
 ## Decisions
 
@@ -131,3 +154,5 @@ Same scene and card, uncapped, web engine with threads. One binary per arm, `?tn
 - 2026-10-30, lane 774: TR3 rejected on the stage meters, and its two boxes are deleted as moot. `planDraws` reads p50 0.07 ms,
   p95 0.09 ms (`hunt/s771-b5-on.json`, frame p50 14.7 ms). The pack cannot clear a 0.5 ms bar, and the pool join costs the same order.
   Recorded here on 2026-11-02 from `.worktrees/stress-fix-tr2/FIX-REPORT.md`.
+- 2026-12-29 (Claude, open to change): no second PRD for "the engine works on one thread". This PRD already owns that fix.
+- 2026-12-29 (Claude, open to change): Phase 3 gets a gate in a real game before the engine build. The stress lab promised 17% to 22%, and the game showed about 5% to 10%.

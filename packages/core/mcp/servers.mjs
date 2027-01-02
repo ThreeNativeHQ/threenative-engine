@@ -51,11 +51,11 @@ export const MCP_SERVERS = Object.freeze({
  * separately. The pinned engine version remains an emergency fallback for a legacy development
  * checkout whose bundle has not been built. */
 export const MCP_PACKAGES = Object.freeze({
-  assets: Object.freeze({ name: "threenative-asset-mcp", version: "0.24.1" }),
-  terrain: Object.freeze({ name: "@threenative/terrain", version: "0.1.41" }),
+  assets: Object.freeze({ name: "threenative-asset-mcp", version: "0.24.2" }),
+  terrain: Object.freeze({ name: "@threenative/terrain", version: "0.1.42" }),
   sculpt: Object.freeze({ name: "threenative-sculpt-mcp", version: "0.2.4" }),
-  engine: Object.freeze({ name: "threenative-engine-mcp", version: "0.2.45" }),
-  animation: Object.freeze({ name: "threenative-animation-mcp", version: "0.1.42" }),
+  engine: Object.freeze({ name: "threenative-engine-mcp", version: "0.2.46" }),
+  animation: Object.freeze({ name: "threenative-animation-mcp", version: "0.1.43" }),
   // `args` fixes the launch for every host. The Chrome flags are `WEBGPU_BROWSER_ARGS` from
   // `@threenative/playtest`, so a DevTools trace profiles the same adapter a playtest does and not
   // SwiftShader. An isolated profile keeps the user's own Chrome profile out, and the two opt-outs

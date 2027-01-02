@@ -445,7 +445,7 @@ function vanillaPackageJson(projectName: string, playtestTarball: string): strin
         "@types/three": "0.188.0",
         playwright: "1.62.1",
         typescript: "7.0.2",
-        vite: "8.2.0",
+        vite: "8.2.6",
       },
     },
     null,

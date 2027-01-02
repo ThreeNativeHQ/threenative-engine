@@ -63,6 +63,7 @@ describe("seed-cf-procedural-catalog", () => {
     }
     expect(catalog.find((item) => item.id === "narva-tracked-wreck")?.license).toBe("MIT");
     expect(catalog.find((item) => item.id === "narva-customs-plaza")?.license).toBe("MIT");
+    expect(catalog.find((item) => item.id === "ground-cobbles")?.license).toBe("Apache-2.0");
   });
 
   it("bakes the wolf into a skinned GLB with one joint per bone", async () => {
@@ -168,8 +169,8 @@ describe("seed-cf-procedural-catalog", () => {
     const lib = await assetLibraryCatalog();
     expect(lib.filter(({ kind }) => kind === "narva")).toHaveLength(76);
     // 500 before PRD-1025 added 6 fungi and 14 trees out of leaf, 520 before the 5 meadow plants,
-    // 525 before the 40 SeedThree plants.
-    expect(lib.filter(({ kind }) => kind !== "narva")).toHaveLength(565);
+    // 525 before the 40 SeedThree plants, 565 before the 80 grounds.
+    expect(lib.filter(({ kind }) => kind !== "narva")).toHaveLength(645);
 
     const combined = [
       ...core.map((s) => ({

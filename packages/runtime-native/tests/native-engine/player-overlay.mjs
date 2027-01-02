@@ -11,7 +11,8 @@ assert(executable, "Usage: player-overlay.mjs <tn-native-engine-player-v8>");
 
 const { verdict, output } = await runComputeGame(executable, `
 import { Mesh, MeshBasicMaterial, OrthographicCamera, PlaneGeometry, Scene, Vector2 } from "three";
-import { WebGPURenderer } from "three/webgpu";
+import { pass } from "three/tsl";
+import { RenderPipeline, WebGPURenderer } from "three/webgpu";
 
 const view = () => new OrthographicCamera(-1, 1, 1, -1, 0, 10);
 const world = new Scene();
@@ -36,6 +37,7 @@ const read = (name) => globalThis.tn.readFrame().then((pixels) => {
 });
 const near = (seen, want) => seen.length === 3 && want.every((value, i) => Math.abs(value - seen[i]) <= 3);
 let frame = 0;
+let pipeline;
 globalThis.tn.onUpdate(() => {});
 globalThis.tn.onFrame(() => {
   frame += 1;
@@ -55,8 +57,17 @@ globalThis.tn.onFrame(() => {
   if (frame === 25) worldPlane.material.color.setHex(0xff0000);
   if (frame >= 25 && frame <= 32) renderer.holdPicture?.();
   if (frame === 32) read("covered");
-  if (frame >= 33) renderer.render(world, worldCamera);
-  if (frame === 38) read("lifted").then(() => {
+  if (frame >= 33 && frame <= 38) renderer.render(world, worldCamera);
+  if (frame === 38) read("lifted");
+  // 39..44: a second menu. 45..50: a post pipeline draws the world, now yellow. 51..56: the overlay over that world, now white.
+  if (frame === 39) worldPlane.material.color.setHex(0xffff00);
+  if (frame >= 39 && frame <= 44) renderer.holdPicture?.();
+  if (frame === 45) pipeline = new RenderPipeline(renderer, pass(world, worldCamera).getTextureNode());
+  if (frame >= 45) pipeline.render();
+  if (frame === 50) read("pipelineLifted");
+  if (frame === 51) worldPlane.material.color.setHex(0xffffff);
+  if (frame >= 51) drawOverlay();
+  if (frame === 56) read("pipelineOverlay").then(() => {
     const faults = [];
     if (!near(reads.loading.left, [0, 255, 0])) faults.push("loading screen not presented before the world: " + reads.loading.left);
     if (!near(reads.world.left, [0, 255, 0])) faults.push("overlay missing over the world: " + reads.world.left);
@@ -64,10 +75,12 @@ globalThis.tn.onFrame(() => {
     if (near(reads.held.right, [255, 255, 0])) faults.push("held loader frame drew the world: " + reads.held.right);
     if (!near(reads.covered.right, [0, 255, 0])) faults.push("the world was drawn behind a cover: " + reads.covered.right);
     if (!near(reads.lifted.right, [255, 0, 0])) faults.push("no world after the cover: " + reads.lifted.right);
+    if (!near(reads.pipelineLifted.right, [255, 255, 0])) faults.push("a post pipeline shows no world after the cover: " + reads.pipelineLifted.right);
+    if (!near(reads.pipelineOverlay.right, [255, 255, 255])) faults.push("a post pipeline shows no world under the overlay: " + reads.pipelineOverlay.right);
     if (globalThis.tn.scene !== world) faults.push("the overlay was published as tn.scene");
     globalThis.tn.log(faults.length === 0 ? "COMPUTE_OK" : "COMPUTE_BAD " + faults.join(" | "));
   }, (error) => globalThis.tn.log("COMPUTE_ERROR " + error.message));
 });
 `);
 assert.equal(verdict, "COMPUTE_OK", `${verdict}\n${output.slice(-2000)}`);
-console.log("PASS renderOverlay composites over the world frame, presents before the world and draws no world when held or covered");
+console.log("PASS renderOverlay composites over the world frame, presents before the world and draws no world when held or covered, also with a post pipeline");

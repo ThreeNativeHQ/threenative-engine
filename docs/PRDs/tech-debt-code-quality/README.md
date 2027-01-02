@@ -32,7 +32,7 @@ fail-closed correctness debt, but it is not one of the twelve findings in the 20
 | [205](../done/PRD-205-webgpu-bindings-register-from-a-table-and-get-linted.md) **(done)** | Table-driven registration replaces 100 nested lambdas; Biome covers runtime-native | #10, #12 | 8 → HIGH | after 197 |
 | [206](./PRD-206-shared-behaviours-have-one-definition.md) | Input, pointer math, error contract, reachability and teardown each collapse to one definition | #18, #20, #21, #22, #23 | 5 → MEDIUM | none |
 | [207](../done/PRD-207-native-internals-shed-their-shortcuts.md) **(done)** | Build tools leave the runtime binary; embedded JS shrinks; handles own their lifetime; polls become fences | #17, #27, #28, #29 | 8 → HIGH | after 205 starts, coordinates |
-| [208](./PRD-208-tier-four-hygiene-sweep.md) | Dead API deleted, stale anchors re-anchored, mirrored constants single-sourced | Tier 4 | 5 → MEDIUM | none |
+| [208](../done/PRD-208-tier-four-hygiene-sweep.md) **(done)** | Dead API deleted, stale anchors re-anchored, mirrored constants single-sourced | Tier 4 | 5 → MEDIUM | none |
 
 ## Order
 

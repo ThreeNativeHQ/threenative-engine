@@ -11,6 +11,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { type IMcpClient, startMcpServer } from "./lib/mcp-client.js";
+import { isRecord } from "./lib/utils.js";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const SNAPSHOT_DIR = path.join(REPO, "packages/create-threenative");
@@ -68,10 +69,6 @@ const SERVERS: readonly PublishedServer[] = [
 ] as const;
 
 const scratch: string[] = [];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 /** Read every page and refuse to overwrite the snapshot with a partial surface. */
 export async function listTools(

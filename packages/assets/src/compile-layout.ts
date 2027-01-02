@@ -84,6 +84,10 @@ export function resolveLayout(cwd: string, options: IAssetCompileOptions): IComp
   if (typeof nativePackage !== "boolean") {
     throw new Error("TN_ASSETS_CONFIG_INVALID: assets.nativePackage must be a boolean.");
   }
+  const surfaceLock = config.surfaceLock ?? true;
+  if (typeof surfaceLock !== "boolean") {
+    throw new Error("TN_ASSETS_CONFIG_INVALID: assets.surfaceLock must be a boolean.");
+  }
   const deduplicateStandalone = config.deduplicateStandalone ?? true;
   if (typeof deduplicateStandalone !== "boolean") {
     throw new Error("TN_ASSETS_CONFIG_INVALID: assets.deduplicateStandalone must be a boolean.");
@@ -278,6 +282,7 @@ export function resolveLayout(cwd: string, options: IAssetCompileOptions): IComp
     skippedPasses,
     passes: [...builtinPasses, ...customPasses],
     sourceRoot,
+    surfaceLock,
     targets: config.targets === undefined ? {} : validateTargets(config.targets),
     budget: parseBudget(config.budget),
     textureCompressionReason:
