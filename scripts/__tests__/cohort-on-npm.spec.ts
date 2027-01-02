@@ -1,14 +1,14 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { makeTempDirSync } from "../../test-support/temp-dir.js";
 import { cohortManifests, cohortPublished } from "../cohort-on-npm.mjs";
 import { publicWorkspacePackages } from "../workspace-packages.js";
 
 const repo = path.resolve(import.meta.dirname, "../..");
 
 function workspace(manifests: Record<string, unknown>): string {
-  const root = mkdtempSync(path.join(os.tmpdir(), "tn-cohort-on-npm-"));
+  const root = makeTempDirSync("tn-cohort-on-npm-");
   for (const [directory, manifest] of Object.entries(manifests)) {
     mkdirSync(path.join(root, "packages", directory), { recursive: true });
     writeFileSync(path.join(root, "packages", directory, "package.json"), JSON.stringify(manifest));
