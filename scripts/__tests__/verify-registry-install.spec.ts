@@ -22,6 +22,7 @@ import {
   childOutputTail,
   cleanRoomEnvironment,
   mcpRequests,
+  realMcpRunner,
   realRunner,
   registryEnvironment,
   tarballIntegrity,
@@ -1497,6 +1498,41 @@ describe("a failed child command", () => {
   it("says nothing extra when the child was quiet", () => {
     expect(childOutputTail(new Error("Command failed: pnpm install"))).toBe("");
     expect(childOutputTail("not an error")).toBe("");
+  });
+});
+
+/** `@modelcontextprotocol/server` 2.4 closes its stdio transport the moment stdin ends and drops a
+ * request still in flight. The runner writes every request and keeps stdin open until all of them
+ * are answered, which the fake server here enforces: it answers after a delay and exits on EOF at
+ * once, as the 2.4 transport does. */
+describe("the stdio MCP runner", () => {
+  const server = `
+    const readline = require("node:readline");
+    const lines = readline.createInterface({ input: process.stdin });
+    lines.on("line", (line) => {
+      const message = JSON.parse(line);
+      if (message.id === undefined) return;
+      setTimeout(() => {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: {} }) + "\\n");
+      }, 40);
+    });
+    lines.on("close", () => process.exit(0));
+  `;
+
+  it("keeps stdin open until every request has its answer", async () => {
+    const out = await realMcpRunner(
+      "threenative-animation",
+      process.execPath,
+      ["-e", server],
+      process.cwd(),
+      {},
+      mcpRequests("threenative-animation", { glb: "empty.glb" }),
+    );
+    const ids = out
+      .split(/\r?\n/u)
+      .filter((line) => line.trim().length > 0)
+      .map((line) => (JSON.parse(line) as { id?: number }).id);
+    expect(ids).toEqual([1, 2, 3]);
   });
 });
 
