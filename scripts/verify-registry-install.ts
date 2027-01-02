@@ -16,7 +16,7 @@
  * into a pass.
  */
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -146,7 +146,7 @@ export type McpRunner = (
   cwd: string,
   env?: Readonly<Record<string, string>>,
   requests?: string,
-) => string;
+) => string | Promise<string>;
 
 /**
  * The invoking package manager's configuration, removed.
@@ -444,6 +444,15 @@ function assertMcpHandshake(serverName: string, output: string, expectedTool: st
   return { messages, operation };
 }
 
+/**
+ * Run one MCP handshake against the installed server over stdio.
+ *
+ * The requests are written but stdin stays open until every request has an answer: since
+ * `@modelcontextprotocol/server` 2.4 the stdio transport closes the moment stdin ends and drops
+ * whatever request is still in flight, so a caller that writes and closes at once (what
+ * `execFileSync`'s `input` does) loses the `tools/call` response. A real client keeps stdin open
+ * until it has read the answers, and so does this.
+ */
 export function realMcpRunner(
   serverName: string,
   command: string,
@@ -451,14 +460,70 @@ export function realMcpRunner(
   cwd: string,
   env: Readonly<Record<string, string>> = {},
   requests?: string,
-): string {
-  return execFileSync(command, [...args], {
-    cwd,
-    encoding: "utf8",
-    env: { ...process.env, ...env },
-    input: requests ?? mcpRequests(serverName),
-    stdio: ["pipe", "pipe", "pipe"],
-    timeout: 30_000,
+): Promise<string> {
+  const input = requests ?? mcpRequests(serverName);
+  const expected = new Set(
+    input
+      .split(/\r?\n/u)
+      .filter((line) => line.trim().length > 0)
+      .flatMap((line) => {
+        const id = (JSON.parse(line) as { id?: unknown }).id;
+        return typeof id === "number" ? [id] : [];
+      }),
+  );
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, [...args], {
+      cwd,
+      env: { ...process.env, ...env },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let pending = "";
+    const seen = new Set<number>();
+    let settled = false;
+    const finish = (error?: Error): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error !== undefined) {
+        child.kill();
+        reject(error);
+        return;
+      }
+      // A missing answer is named by the handshake, which reads this output again.
+      resolve(stdout);
+    };
+    const timer = setTimeout(
+      () => finish(new Error(`MCP server '${serverName}' never answered within 30 s.`)),
+      30_000,
+    );
+    const onLine = (line: string): void => {
+      if (line.trim().length === 0) return;
+      let message: unknown;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (typeof message !== "object" || message === null) return;
+      const id = (message as { id?: unknown }).id;
+      if (typeof id === "number") seen.add(id);
+    };
+    child.stdout.on("data", (chunk: Buffer) => {
+      const text = chunk.toString("utf8");
+      stdout += text;
+      pending += text;
+      const lines = pending.split(/\r?\n/u);
+      pending = lines.pop() ?? "";
+      for (const line of lines) onLine(line);
+      if ([...expected].every((id) => seen.has(id))) child.stdin.end();
+    });
+    child.on("error", (error: Error) => finish(error));
+    child.on("close", () => {
+      onLine(pending);
+      finish();
+    });
+    child.stdin.write(input);
   });
 }
 
@@ -1215,7 +1280,7 @@ function emptyGlb(): Buffer {
   return Buffer.concat([header, padded]);
 }
 
-function mcpStep(project: string, runner: McpRunner): string {
+async function mcpStep(project: string, runner: McpRunner): Promise<string> {
   const configPath = path.join(project, ".mcp.json");
   if (!fs.existsSync(configPath)) throw new Error(`MCP configuration is missing: ${configPath}.`);
   const parsed = JSON.parse(fs.readFileSync(configPath, "utf8")) as {
@@ -1263,7 +1328,7 @@ function mcpStep(project: string, runner: McpRunner): string {
       }
       const first = assertMcpHandshake(
         name,
-        runner(
+        await runner(
           name,
           server.command,
           server.args as string[],
@@ -1324,7 +1389,7 @@ function mcpStep(project: string, runner: McpRunner): string {
         };
         const detail = assertMcpHandshake(
           name,
-          runner(
+          await runner(
             name,
             server.command,
             server.args as string[],
@@ -1609,7 +1674,7 @@ export async function verifyRegistryInstall(
           androidStep(project, run, command, script("build:android")),
         ),
       );
-      steps.push(step(prefix("mcp"), () => mcpStep(project, mcp)));
+      steps.push(await stepAsync(prefix("mcp"), () => mcpStep(project, mcp)));
     }
   } finally {
     // TN_KEEP_CLEAN_ROOT keeps the scaffolded games so a red step's playtest reports can be read.
