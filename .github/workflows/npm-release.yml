@@ -43,11 +43,22 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
+      # PRD-630: a main commit whose version is already on npm does nothing. Ask that question before
+      # the receipts are resolved: a promotion that only moves CI fixes carries no `release-proof`
+      # proof, so there is no receipt for its tree and nothing to publish either. Node alone answers
+      # it, so a commit with nothing to publish stops in seconds and needs no GPU gate receipt.
+      - name: Nothing to ship when this commit's cohort is already on npm
+        id: cohort
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/cohort-on-npm.mjs >> "$GITHUB_OUTPUT"
       # PRD-987: `pnpm release` refuses to qualify the Zero Build and the engine folder without a
       # hardware gate receipt, and this hosted runner has no GPU. Resolve the receipts the promotion
       # proof attached for this exact source tree first: a missing one fails in seconds instead of
       # after the JDK, Android SDK and `pnpm build` setup below were already paid for.
       - name: Resolve release gate receipts
+        if: steps.cohort.outputs.published != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -56,7 +67,9 @@ jobs:
           tree="$(git rev-parse HEAD^{tree})"
           node scripts/release-gate-receipts.mjs --tree "$tree" --out "$RUNNER_TEMP/release-gate-receipts"
       - uses: pnpm/action-setup@v6
+        if: steps.cohort.outputs.published != 'true'
       - uses: actions/setup-node@v7
+        if: steps.cohort.outputs.published != 'true'
         with:
           node-version: 20.19.0
           cache: pnpm
@@ -65,27 +78,37 @@ jobs:
       # job's OIDC token for a publish token only from npm 11.5.1. Node 20.19 bundles npm 10, which
       # falls back to NPM_TOKEN, and that secret was rejected with E404 on 0.3.10 and 0.3.11.
       - run: npm install -g npm@11.18.0
+        if: steps.cohort.outputs.published != 'true'
       - uses: actions/setup-java@v5
+        if: steps.cohort.outputs.published != 'true'
         with:
           distribution: temurin
           java-version: "17"
       - uses: android-actions/setup-android@v4
+        if: steps.cohort.outputs.published != 'true'
         with:
           packages: platform-tools
       - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        if: steps.cohort.outputs.published != 'true'
       # The upgrade proof installs the previous `latest`, whose packager needs this key.
       - name: Create the default Android debug keystore
+        if: steps.cohort.outputs.published != 'true'
         run: |
           mkdir -p ~/.android
           test -f ~/.android/debug.keystore || keytool -genkeypair -keystore ~/.android/debug.keystore \
             -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
             -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
       - run: pnpm install --frozen-lockfile
+        if: steps.cohort.outputs.published != 'true'
       - uses: ./.github/actions/native-engine-wasm
+        if: steps.cohort.outputs.published != 'true'
       - run: node packages/runtime-native/scripts/download-deps.mjs --only gradle-wrapper
+        if: steps.cohort.outputs.published != 'true'
       # `release.ts` checks the bundled MCP servers before it builds anything.
       - run: pnpm build
+        if: steps.cohort.outputs.published != 'true'
       - name: Install native desktop runtime dependencies
+        if: steps.cohort.outputs.published != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y libvulkan1 mesa-vulkan-drivers libwebkit2gtk-4.1-0 x11-utils
@@ -114,6 +137,7 @@ jobs:
       #   threenative-engine-mcp
       # END GENERATED WORKSPACE PUBLISH SET
       - name: Ship this commit
+        if: steps.cohort.outputs.published != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
