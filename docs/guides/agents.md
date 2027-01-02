@@ -79,8 +79,8 @@ The engine server needs Node and the capability manifest of the engine version y
 from public, version-pinned URLs:
 
 ```sh
-curl -sfo capabilities.json https://cdn.jsdelivr.net/npm/@threenative/core@0.3.45/capabilities.json
-THREENATIVE_CAPABILITIES_MANIFEST=./capabilities.json npx -y threenative-engine-mcp@0.2.45 \
+curl -sfo capabilities.json https://cdn.jsdelivr.net/npm/@threenative/core@0.3.46/capabilities.json
+THREENATIVE_CAPABILITIES_MANIFEST=./capabilities.json npx -y threenative-engine-mcp@0.2.46 \
   engine_search_capabilities '{"situation":"particles for an explosion","scope":"mechanic"}'
 ```
 
@@ -93,7 +93,7 @@ that holds `capabilities.json`:
   "mcpServers": {
     "threenative-engine": {
       "command": "npx",
-      "args": ["-y", "threenative-engine-mcp@0.2.45"],
+      "args": ["-y", "threenative-engine-mcp@0.2.46"],
       "env": { "THREENATIVE_CAPABILITIES_MANIFEST": "./capabilities.json" }
     }
   }
@@ -108,11 +108,11 @@ flags. With nothing installed, each one starts from npm at the version the engin
 
 | Server | Package | Start it with nothing installed |
 | --- | --- | --- |
-| `threenative-engine` | `threenative-engine-mcp` | `npx -y threenative-engine-mcp@0.2.45` (with the manifest above) |
+| `threenative-engine` | `threenative-engine-mcp` | `npx -y threenative-engine-mcp@0.2.46` (with the manifest above) |
 | `threenative-assets` | `threenative-asset-mcp` | `npx -y threenative-asset-mcp@0.24.2` |
 | `threenative-sculpt` | `threenative-sculpt-mcp` | `npx -y threenative-sculpt-mcp@0.2.4` |
-| `threenative-animation` | `threenative-animation-mcp` | `npx -y threenative-animation-mcp@0.1.42` |
-| `threenative-terrain` | `@threenative/terrain` | `npx -y -p @threenative/terrain@0.1.41 terrain` |
+| `threenative-animation` | `threenative-animation-mcp` | `npx -y threenative-animation-mcp@0.1.43` |
+| `threenative-terrain` | `@threenative/terrain` | `npx -y -p @threenative/terrain@0.1.42 terrain` |
 | `threenative-devtools` | `chrome-devtools-mcp` | `npx -y chrome-devtools-mcp@1.11.0 --isolated --no-usage-statistics --no-performance-crux --chromeArg=--ozone-platform=x11 --chromeArg=--disable-backgrounding-occluded-windows --chromeArg=--disable-renderer-backgrounding --chromeArg=--disable-background-timer-throttling --chromeArg=--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling --chromeArg=--enable-unsafe-webgpu --chromeArg=--disable-gpu-sandbox --chromeArg=--disable-gpu-watchdog --chromeArg=--ignore-gpu-blocklist --chromeArg=--enable-features=Vulkan` |
 
 The launcher in a generated project also sets `ASSET_DOWNLOAD_DIR=./public/assets` and
@@ -127,11 +127,11 @@ schema. [MCP security](security.md) covers what each server may read, write and 
 A CDN serves files. These files are public, pinned to one engine version and open to cross-origin
 reads, so an agent or a page can fetch them:
 
-- `https://cdn.jsdelivr.net/npm/@threenative/core@0.3.45/capabilities.json`: every public API, with
+- `https://cdn.jsdelivr.net/npm/@threenative/core@0.3.46/capabilities.json`: every public API, with
   its import path, signature, example and constraints. The engine search reads this file.
-- `https://cdn.jsdelivr.net/npm/@threenative/core@0.3.45/mcp/servers.mjs`: the server table and the
+- `https://cdn.jsdelivr.net/npm/@threenative/core@0.3.46/mcp/servers.mjs`: the server table and the
   pinned package of each server.
-- `https://cdn.jsdelivr.net/npm/threenative@0.3.45/dist/threenative.mjs`: the engine and Three.js
+- `https://cdn.jsdelivr.net/npm/threenative@0.3.46/dist/threenative.mjs`: the engine and Three.js
   as one browser module (the npm package `threenative`), for a game page with no build step. See
   [Zero Build](zero-build.md). It runs a game. It does not run an MCP server.
 - `https://threenative.com/llms.txt`, and every docs page as Markdown when you add `.md` to its URL.

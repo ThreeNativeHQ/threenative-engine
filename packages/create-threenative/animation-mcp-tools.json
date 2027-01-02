@@ -1,9 +1,9 @@
 {
-  "comment": "The animation MCP surface a generated project actually gets. `tools` is set-equal to the live tools/list response of version 0.1.42, packed from this workspace and installed from that tarball into a clean directory — never read from src/. `recommended` is the ordered loop the shipped agent docs describe. Regenerate with `pnpm tsx scripts/capture-mcp-tools.ts`.",
-  "version": "0.1.42",
+  "comment": "The animation MCP surface a generated project actually gets. `tools` is set-equal to the live tools/list response of version 0.1.43, packed from this workspace and installed from that tarball into a clean directory — never read from src/. `recommended` is the ordered loop the shipped agent docs describe. Regenerate with `pnpm tsx scripts/capture-mcp-tools.ts`.",
+  "version": "0.1.43",
   "serverInfo": {
     "name": "threenative-animation",
-    "version": "0.1.42"
+    "version": "0.1.43"
   },
   "recommended": ["animation_inspect", "animation_attach", "animation_open_view"],
   "tools": [
@@ -81,7 +81,10 @@
                       {
                         "type": "number"
                       }
-                    ]
+                    ],
+                    "items": false,
+                    "minItems": 3,
+                    "maxItems": 3
                   },
                   "rotation": {
                     "type": "array",
@@ -95,7 +98,10 @@
                       {
                         "type": "number"
                       }
-                    ]
+                    ],
+                    "items": false,
+                    "minItems": 3,
+                    "maxItems": 3
                   },
                   "scale": {
                     "type": "array",
@@ -109,7 +115,10 @@
                       {
                         "type": "number"
                       }
-                    ]
+                    ],
+                    "items": false,
+                    "minItems": 3,
+                    "maxItems": 3
                   }
                 },
                 "required": ["position", "rotation", "scale"]
