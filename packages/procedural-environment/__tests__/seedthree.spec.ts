@@ -379,152 +379,160 @@ describe("SeedThree metadata, controls and asset plan", () => {
 });
 
 describe("SeedThree baking with synthetic donor assets", () => {
-  it("bakes deterministic, seedable, per-LOD GLBs with valid glTF and stable metadata", async () => {
-    const root = await makeTempDir("tn-seedthree-synth-");
-    const fixture = await makeSeedThreeFixture(root);
-    const outA = path.join(root, "a");
-    const outB = path.join(root, "b");
-    const outC = path.join(root, "c");
-    const first = await bakeSeedThree({
-      species: "whiteOak",
-      seed: 7,
-      lods: [0, 1, 2],
-      out: outA,
-      assetsDir: fixture,
-    });
-    expect(first.map((entry) => entry.lod)).toEqual([0, 1, 2]);
-    expect(first.map((entry) => path.basename(entry.path))).toEqual([
-      "seedthree-white-oak-7-lod0.glb",
-      "seedthree-white-oak-7-lod1.glb",
-      "seedthree-white-oak-7-lod2.glb",
-    ]);
-    for (const entry of first) {
-      expect(entry.species).toBe("whiteOak");
-      expect(entry.name).toBe("White Oak");
-      expect(entry.generator).toBe("weber-penn");
-      expect(entry.materialSlots).toEqual(["bark", "leaves"]);
-      expect(entry.triangles).toBeGreaterThan(0);
-      expect(entry.bytes).toBeGreaterThan(500);
-      expect(entry.warnings).toEqual([]);
-      expect(entry.lods).toEqual([entry.lod]);
-      expect(entry.bounds.max[1]).toBeGreaterThan(0);
-      expect(Math.abs(entry.bounds.min[1])).toBeLessThan(1);
-      expect((await readFile(entry.path)).readUInt32LE(0)).toBe(0x46546c67);
-    }
-    expect(first[0]?.triangles ?? 0).toBeGreaterThan(first[1]?.triangles ?? 0);
-    expect(first[1]?.triangles ?? 0).toBeGreaterThan(first[2]?.triangles ?? 0);
-
-    const again = await bakeSeedThree({
-      species: "seedthree-white-oak",
-      seed: 7,
-      lods: [0, 1, 2],
-      out: outB,
-      assetsDir: fixture,
-    });
-    for (const [index, entry] of first.entries()) {
-      expect(await readFile(at(again, index).path)).toEqual(await readFile(entry.path));
-    }
-
-    const differentSeed = await bakeSeedThree({
-      species: "whiteOak",
-      seed: 8,
-      lods: [0],
-      out: outC,
-      assetsDir: fixture,
-    });
-    expect(at(differentSeed, 0).path).toMatch(/seedthree-white-oak-8-lod0\.glb$/u);
-    expect(at(differentSeed, 0).bytes).not.toBe(at(first, 0).bytes);
-    expect(await readFile(at(differentSeed, 0).path)).not.toEqual(
-      await readFile(at(first, 0).path),
-    );
-
-    const lodZero = await readGlb(at(first, 0).path);
-    const json = lodZero.json;
-    expect(json.asset.version).toBe("2.0");
-    expect(json.extensionsUsed).toEqual(
-      expect.arrayContaining(["KHR_materials_diffuse_transmission", "EXT_texture_webp"]),
-    );
-    expect(json.extensionsRequired).toContain("EXT_texture_webp");
-    expect(json.images?.every((image: Json) => image.mimeType === "image/webp")).toBe(true);
-    expect(json.asset.extras?.seedthree).toMatchObject({
-      species: "whiteOak",
-      name: "White Oak",
-      generator: "weber-penn",
-      seed: 7,
-      lod: 0,
-      lods: [0],
-      materialSlots: ["bark", "leaves"],
-      license: expect.stringContaining("MIT"),
-      wind: expect.stringContaining("not exported"),
-    });
-    expect(json.scenes?.[json.scene ?? 0]?.extras?.seedthree).toEqual(json.asset.extras.seedthree);
-    const bark = materialFor(json, "bark");
-    const leaves = materialFor(json, "leaves");
-    expect(bark.name).toBe("White_Oak_bark");
-    expect(bark.pbrMetallicRoughness).toMatchObject({
-      baseColorTexture: { index: expect.any(Number) },
-      metallicRoughnessTexture: { index: expect.any(Number) },
-    });
-    expect(bark.normalTexture).toMatchObject({ index: expect.any(Number) });
-    expect(leaves.name).toBe("White_Oak_leaves");
-    expect(leaves.alphaMode).toBe("MASK");
-    expect(leaves.alphaCutoff).toBe(0.4);
-    expect(leaves.doubleSided).toBeUndefined();
-    expect(leaves.extensions?.KHR_materials_diffuse_transmission).toBeDefined();
-    expect(leaves.extras?.alphaCutoffs?.[0]).toBeCloseTo(0.4, 4);
-    const nodeNames = (json.nodes ?? []).map((node: Json) => node.name);
-    expect(nodeNames).toContain("White_Oak_LOD0");
-    expect(nodeNames).toEqual(expect.arrayContaining([expect.stringContaining("_leaves")]));
-    const primitives = (json.meshes ?? []).flatMap((mesh: Json) => mesh.primitives);
-    for (const primitive of primitives) {
-      expect(primitive.attributes.POSITION).toEqual(expect.any(Number));
-      expect(primitive.attributes.NORMAL).toEqual(expect.any(Number));
-      expect(primitive.attributes.TEXCOORD_0).toEqual(expect.any(Number));
-      expect(Object.keys(primitive.attributes).some((name) => /wind/iu.test(name))).toBe(false);
-    }
-    await validate(lodZero.bytes);
-
-    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const scope = globalThis as { self?: unknown };
-    const previousSelf = scope.self;
-    scope.self ??= globalThis;
-    try {
-      const loader = new GLTFLoader();
-      const gltf = await loader.parseAsync(
-        lodZero.bytes.buffer.slice(
-          lodZero.bytes.byteOffset,
-          lodZero.bytes.byteOffset + lodZero.bytes.byteLength,
-        ) as ArrayBuffer,
-        "",
-      );
-      expect(gltf.scene.userData.seedthree).toMatchObject({
+  // Three full bakes (two identical, one seeded differently): 14 s on an idle box, past the 60 s
+  // hang detector on a loaded runner, so it carries its own budget like the other heavy bakes.
+  it(
+    "bakes deterministic, seedable, per-LOD GLBs with valid glTF and stable metadata",
+    { timeout: 300_000 },
+    async () => {
+      const root = await makeTempDir("tn-seedthree-synth-");
+      const fixture = await makeSeedThreeFixture(root);
+      const outA = path.join(root, "a");
+      const outB = path.join(root, "b");
+      const outC = path.join(root, "c");
+      const first = await bakeSeedThree({
         species: "whiteOak",
         seed: 7,
+        lods: [0, 1, 2],
+        out: outA,
+        assetsDir: fixture,
       });
-      const loadedMaterials: Json[] = [];
-      gltf.scene.traverse((object) => {
-        const mesh = object as Mesh;
-        if (!mesh.isMesh) return;
-        loadedMaterials.push(mesh.material);
-        expect(mesh.geometry.getAttribute("position").count).toBeGreaterThan(0);
-        expect(mesh.geometry.getAttribute("normal").count).toBeGreaterThan(0);
-        expect(mesh.geometry.getAttribute("uv").count).toBeGreaterThan(0);
+      expect(first.map((entry) => entry.lod)).toEqual([0, 1, 2]);
+      expect(first.map((entry) => path.basename(entry.path))).toEqual([
+        "seedthree-white-oak-7-lod0.glb",
+        "seedthree-white-oak-7-lod1.glb",
+        "seedthree-white-oak-7-lod2.glb",
+      ]);
+      for (const entry of first) {
+        expect(entry.species).toBe("whiteOak");
+        expect(entry.name).toBe("White Oak");
+        expect(entry.generator).toBe("weber-penn");
+        expect(entry.materialSlots).toEqual(["bark", "leaves"]);
+        expect(entry.triangles).toBeGreaterThan(0);
+        expect(entry.bytes).toBeGreaterThan(500);
+        expect(entry.warnings).toEqual([]);
+        expect(entry.lods).toEqual([entry.lod]);
+        expect(entry.bounds.max[1]).toBeGreaterThan(0);
+        expect(Math.abs(entry.bounds.min[1])).toBeLessThan(1);
+        expect((await readFile(entry.path)).readUInt32LE(0)).toBe(0x46546c67);
+      }
+      expect(first[0]?.triangles ?? 0).toBeGreaterThan(first[1]?.triangles ?? 0);
+      expect(first[1]?.triangles ?? 0).toBeGreaterThan(first[2]?.triangles ?? 0);
+
+      const again = await bakeSeedThree({
+        species: "seedthree-white-oak",
+        seed: 7,
+        lods: [0, 1, 2],
+        out: outB,
+        assetsDir: fixture,
       });
-      expect(loadedMaterials.some((material) => material.userData?.materialSlot === "bark")).toBe(
-        true,
+      for (const [index, entry] of first.entries()) {
+        expect(await readFile(at(again, index).path)).toEqual(await readFile(entry.path));
+      }
+
+      const differentSeed = await bakeSeedThree({
+        species: "whiteOak",
+        seed: 8,
+        lods: [0],
+        out: outC,
+        assetsDir: fixture,
+      });
+      expect(at(differentSeed, 0).path).toMatch(/seedthree-white-oak-8-lod0\.glb$/u);
+      expect(at(differentSeed, 0).bytes).not.toBe(at(first, 0).bytes);
+      expect(await readFile(at(differentSeed, 0).path)).not.toEqual(
+        await readFile(at(first, 0).path),
       );
-      const reloadedLeaf = loadedMaterials.find(
-        (material) => material.userData?.materialSlot === "leaves",
+
+      const lodZero = await readGlb(at(first, 0).path);
+      const json = lodZero.json;
+      expect(json.asset.version).toBe("2.0");
+      expect(json.extensionsUsed).toEqual(
+        expect.arrayContaining(["KHR_materials_diffuse_transmission", "EXT_texture_webp"]),
       );
-      expect(reloadedLeaf?.alphaTest).toBeCloseTo(0.4, 4);
-      expect(reloadedLeaf?.side).toBe(0);
-      expect(reloadedLeaf?.vertexColors).toBe(true);
-    } finally {
-      warnings.mockRestore();
-      if (previousSelf === undefined) Reflect.deleteProperty(scope, "self");
-      else scope.self = previousSelf;
-    }
-  });
+      expect(json.extensionsRequired).toContain("EXT_texture_webp");
+      expect(json.images?.every((image: Json) => image.mimeType === "image/webp")).toBe(true);
+      expect(json.asset.extras?.seedthree).toMatchObject({
+        species: "whiteOak",
+        name: "White Oak",
+        generator: "weber-penn",
+        seed: 7,
+        lod: 0,
+        lods: [0],
+        materialSlots: ["bark", "leaves"],
+        license: expect.stringContaining("MIT"),
+        wind: expect.stringContaining("not exported"),
+      });
+      expect(json.scenes?.[json.scene ?? 0]?.extras?.seedthree).toEqual(
+        json.asset.extras.seedthree,
+      );
+      const bark = materialFor(json, "bark");
+      const leaves = materialFor(json, "leaves");
+      expect(bark.name).toBe("White_Oak_bark");
+      expect(bark.pbrMetallicRoughness).toMatchObject({
+        baseColorTexture: { index: expect.any(Number) },
+        metallicRoughnessTexture: { index: expect.any(Number) },
+      });
+      expect(bark.normalTexture).toMatchObject({ index: expect.any(Number) });
+      expect(leaves.name).toBe("White_Oak_leaves");
+      expect(leaves.alphaMode).toBe("MASK");
+      expect(leaves.alphaCutoff).toBe(0.4);
+      expect(leaves.doubleSided).toBeUndefined();
+      expect(leaves.extensions?.KHR_materials_diffuse_transmission).toBeDefined();
+      expect(leaves.extras?.alphaCutoffs?.[0]).toBeCloseTo(0.4, 4);
+      const nodeNames = (json.nodes ?? []).map((node: Json) => node.name);
+      expect(nodeNames).toContain("White_Oak_LOD0");
+      expect(nodeNames).toEqual(expect.arrayContaining([expect.stringContaining("_leaves")]));
+      const primitives = (json.meshes ?? []).flatMap((mesh: Json) => mesh.primitives);
+      for (const primitive of primitives) {
+        expect(primitive.attributes.POSITION).toEqual(expect.any(Number));
+        expect(primitive.attributes.NORMAL).toEqual(expect.any(Number));
+        expect(primitive.attributes.TEXCOORD_0).toEqual(expect.any(Number));
+        expect(Object.keys(primitive.attributes).some((name) => /wind/iu.test(name))).toBe(false);
+      }
+      await validate(lodZero.bytes);
+
+      const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const scope = globalThis as { self?: unknown };
+      const previousSelf = scope.self;
+      scope.self ??= globalThis;
+      try {
+        const loader = new GLTFLoader();
+        const gltf = await loader.parseAsync(
+          lodZero.bytes.buffer.slice(
+            lodZero.bytes.byteOffset,
+            lodZero.bytes.byteOffset + lodZero.bytes.byteLength,
+          ) as ArrayBuffer,
+          "",
+        );
+        expect(gltf.scene.userData.seedthree).toMatchObject({
+          species: "whiteOak",
+          seed: 7,
+        });
+        const loadedMaterials: Json[] = [];
+        gltf.scene.traverse((object) => {
+          const mesh = object as Mesh;
+          if (!mesh.isMesh) return;
+          loadedMaterials.push(mesh.material);
+          expect(mesh.geometry.getAttribute("position").count).toBeGreaterThan(0);
+          expect(mesh.geometry.getAttribute("normal").count).toBeGreaterThan(0);
+          expect(mesh.geometry.getAttribute("uv").count).toBeGreaterThan(0);
+        });
+        expect(loadedMaterials.some((material) => material.userData?.materialSlot === "bark")).toBe(
+          true,
+        );
+        const reloadedLeaf = loadedMaterials.find(
+          (material) => material.userData?.materialSlot === "leaves",
+        );
+        expect(reloadedLeaf?.alphaTest).toBeCloseTo(0.4, 4);
+        expect(reloadedLeaf?.side).toBe(0);
+        expect(reloadedLeaf?.vertexColors).toBe(true);
+      } finally {
+        warnings.mockRestore();
+        if (previousSelf === undefined) Reflect.deleteProperty(scope, "self");
+        else scope.self = previousSelf;
+      }
+    },
+  );
 
   it("lights both faces of a leaf from outside the crown and shades the crown's inside", async () => {
     const root = await makeTempDir("tn-seedthree-crown-");
