@@ -535,8 +535,15 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - uses: ./.github/actions/playwright-chromium
-      - name: Build this commit's public bridge and runner
-        run: pnpm --filter @threenative/playtest build
+      # The fixture's vite config imports `create-threenative` and the runner is `@threenative/playtest`:
+      # both resolve through `packages/*/dist`, which only a workspace build writes. Building playtest
+      # alone died in 15 s at `Failed to resolve entry for package "create-threenative"` on every
+      # scheduled run since it landed. The workspace action builds this commit's bundles (or restores
+      # the cached bytes for these sources) and validates every bundling package has one.
+      - uses: ./.github/actions/workspace-dist
+        with:
+          pack-archives: "false"
+          save-bundles: "false"
       - name: Measure the temporal-off CPU submission cost
         run: pnpm exec tsx scripts/verify-velocity-history.ts --variant=cost
       - uses: actions/upload-artifact@v7
