@@ -75,7 +75,7 @@ public:
     void addUpdateRange(uint64_t start, uint64_t count) { ranges_.push_back({start, count}); }
     /** Adds one range, widening the last one when they touch or overlap (three's addRange merge). */
     void mergeUpdateRange(uint64_t start, uint64_t count);
-    void clearUpdateRanges() { ranges_.clear(); }
+    void clearUpdateRanges() const { ranges_.clear(); }
     std::span<const UpdateRange> updateRanges() const { return ranges_; }
     /** PRD-913 Phase 3: byte-level dirty ranges recorded since the last clear (resize/data() sets dirtyAll). */
     bool dirtyAll() const {
@@ -181,7 +181,10 @@ private:
     uint32_t leases_ = 0;
     uint32_t version_ = 0;
     uint32_t gpuReleases_ = 0;
-    std::vector<UpdateRange> ranges_;
+    // More separate ranges than this is a fault, not a workload: each web upload copies the whole list.
+    static constexpr size_t kMaxUpdateRanges = 4096;
+    void collapseUpdateRanges();
+    mutable std::vector<UpdateRange> ranges_;
     mutable bool dirtyAll_ = true;
     mutable std::vector<UpdateRange> dirtyByteRanges_;
     void recordDirtyBytes(uint64_t byteOffset, uint64_t byteLength) const;
