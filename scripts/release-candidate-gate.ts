@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gunzipSync } from "node:zlib";
+import { isRecord } from "./lib/utils.js";
 import { publicWorkspacePackages } from "./workspace-packages.js";
 
 const REPO = resolve(import.meta.dirname, "..");
@@ -370,10 +371,6 @@ const PROVENANCE_REPORT_SHA_FIELDS = [
   "pnpmLockSha256",
   "cargoLockSha256",
 ] as const;
-
-function isRecord(value: unknown): value is RecordValue {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function keysOf(value: RecordValue): string[] {
   return Object.keys(value);

@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { isRecord } from "../lib/utils.js";
 import { sealedProofFiles } from "../make-sandbox.js";
 
 /**
@@ -42,10 +43,6 @@ interface IStringPin {
 interface IPinGroup {
   readonly path: string;
   readonly alternatives: readonly (IStringPin | undefined)[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function stringPin(record: Record<string, unknown>): IStringPin | undefined {

@@ -8,6 +8,7 @@ import {
   searchCapabilities,
 } from "../packages/engine-mcp/src/index.js";
 import { briefGenres, templateNames } from "./lib/repo-inventory.mjs";
+import { isRecord } from "./lib/utils.js";
 
 export type CapabilityRecallScope = "request" | "mechanic";
 
@@ -125,10 +126,6 @@ const HEADING_PATTERN = /^\s{0,3}#{1,6}\s+(.+?)\s*#?\s*$/u;
 
 function recallError(message: string): CapabilityRecallError {
   return new CapabilityRecallError(message);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function strings(value: unknown): value is readonly string[] {

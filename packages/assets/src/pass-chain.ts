@@ -1,3 +1,4 @@
+import { messageOf } from "./compile-types.js";
 import type { IAssetAuxiliaryOutput, IAssetPass, IAssetPassOutput } from "./compile.js";
 
 /**
@@ -19,10 +20,6 @@ export interface IAppliedPasses {
   readonly extension: string | undefined;
   /** One duration per pass, opened and closed by the driver around each `apply`. */
   readonly timings: readonly IPassTiming[];
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**

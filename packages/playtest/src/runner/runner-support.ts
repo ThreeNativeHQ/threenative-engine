@@ -60,7 +60,6 @@ import {
   startFramebufferCoverageProbe,
 } from "./framebufferCoverage.js";
 import { STANDALONE_PLAYTEST_OBSERVATION_FIELDS } from "./observationFields.js";
-// Extracted verbatim from runner.ts (PRD-182 Phase 4); do not edit semantics here.
 import { componentObservations, buildObservations, collectTrivialityOptOuts } from "./steps.js";
 import {
   entityRotation,
@@ -71,7 +70,6 @@ import {
 import { cameraReport, evaluateCamera } from "./camera.js";
 import type { IStandalonePlaytestReport } from "./shared.js";
 import type { ILabeledPlaytestSample, IMovementSampleInterval, IRunnerConsoleEntry } from "./shared.js";
-// Extracted verbatim from runner.ts (PRD-182 Phase 4); do not edit semantics here.
 
 /** Align only explicitly anchored scenarios; sample again even when already at the target. */
 export async function alignScenarioStartTick(

@@ -1,5 +1,5 @@
 import { type Document, ImageUtils } from "@gltf-transform/core";
-import { type AssetKind, type IAssetTargets, classify } from "./compile-types.js";
+import { type AssetKind, type IAssetTargets, classify, messageOf } from "./compile-types.js";
 import { createGltfReader, readGltfDocument } from "./gltf-io.js";
 import { parsePng } from "./png.js";
 
@@ -62,10 +62,6 @@ const UNKNOWN_LICENSE = "unknown";
 const MODE_TRIANGLES = 4;
 const MODE_TRIANGLE_STRIPS = 5;
 const MODE_TRIANGLE_FANS = 6;
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function isPowerOfTwo(value: number): boolean {
   return value > 0 && (value & (value - 1)) === 0;

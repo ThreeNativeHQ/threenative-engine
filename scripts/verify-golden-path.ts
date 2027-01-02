@@ -16,13 +16,14 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
-import { type AddressInfo, createServer } from "node:net";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { discoverKitManifests, templateRoot } from "../packages/create-threenative/src/index.js";
-import { waitForServer } from "./lib/dev-server.js";
+import { freePort, waitForServer } from "./lib/dev-server.js";
 import { startMcpServer } from "./lib/mcp-client.js";
+import { isRecord } from "./lib/utils.js";
 import { isPackedArchiveOf, workspacePackageSourceFlag } from "./workspace-packages.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -293,10 +294,6 @@ export async function workspacePackages(
     throw new Error("TN_GOLDEN_PATH_PACKAGES_EMPTY: no packages found.");
   }
   return packages.sort((left, right) => left.manifest.name.localeCompare(right.manifest.name));
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isStringRecord(value: unknown): value is Record<string, string> {
@@ -944,22 +941,6 @@ export async function scaffold(
   await cp(path.join(directory, "scaffold-pnpmfile.cjs"), path.join(target, ".pnpmfile.cjs"));
 }
 
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => resolve());
-  });
-  const address = server.address();
-  await new Promise<void>((resolve, reject) =>
-    server.close((error) => (error ? reject(error) : resolve())),
-  );
-  if (address === null || typeof address === "string") {
-    throw new Error("TN_GOLDEN_PATH_PORT_INVALID");
-  }
-  return address.port;
-}
-
 /** The dev server answers only after the cold asset cook: one ETC1S encode of a template's
  * 4096x2048 sky is 21 s on an idle desktop and passed 30 s on a loaded merge-queue runner (PR 473). */
 function waitForDevServer(
@@ -1124,7 +1105,7 @@ async function runTemplate(
   sources: PackageSources,
   templatesRoot: string,
 ): Promise<readonly TemplateStep[]> {
-  const port = await freePort();
+  const port = await freePort("TN_GOLDEN_PATH_PORT_INVALID");
   return runGoldenPathTemplate(
     template,
     {

@@ -3,7 +3,7 @@
 // rather than after the deadline it was given.
 import { type ChildProcess, spawn } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { DevServerError, waitForServer } from "../lib/dev-server.js";
+import { DevServerError, freePort, waitForServer } from "../lib/dev-server.js";
 
 /** A process that exits immediately with `code`, so the wait has a dead child to notice. */
 function deadChild(code: number): ChildProcess {
@@ -61,5 +61,12 @@ describe("the dev-server wait", () => {
         url: "http://127.0.0.1:1/",
       }),
     ).rejects.toThrow(/corrective command: pnpm --filter starter dev/u);
+  });
+
+  it("should reserve and release a usable ephemeral loopback port", async () => {
+    const port = await freePort();
+    expect(Number.isInteger(port)).toBe(true);
+    expect(port).toBeGreaterThan(0);
+    expect(port).toBeLessThanOrEqual(65_535);
   });
 });
